@@ -26,9 +26,10 @@ export interface FeedOptions {
   /**
    * What the price does between two bars. `hold`: it stays until the next bar ends, so
    * the bot sees exactly what the backtest sees. `line`: it goes there in a straight
-   * line, which is what the backtest assumes about an order on its way.
+   * line. `jump`: a second later it is where the next bar ends, which is the hard case
+   * of a backtest (`ReplaySettings.gone`) for a bot that is a second late.
    */
-  between?: "hold" | "line"
+  between?: "hold" | "line" | "jump"
   /** Contracts on offer at the best price. */
   depth?: number
   /** From a market's close to its result. The backtest has it at once. */
@@ -82,7 +83,7 @@ export function priceAt(
   market: MarketBars,
   side: "bid" | "ask",
   ts: number,
-  between: "hold" | "line"
+  between: NonNullable<FeedOptions["between"]>
 ): Price | null {
   const { openTs, stepMs } = market
   const column = market[side]
@@ -93,6 +94,7 @@ export function priceAt(
   const passed = (ts - openTs - (bar + 1) * stepMs) / stepMs
   if (between === "hold" || passed === 0 || bar + 1 >= column.length)
     return from === 0 ? null : from
+  if (between === "jump") return column[bar + 1] || null
   const worst = side === "bid" ? 0 : PRICE_ONE
   const start = from || worst
   const price = start + ((column[bar + 1] || worst) - start) * passed
