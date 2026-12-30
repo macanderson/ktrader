@@ -32,6 +32,26 @@ describe("createBudget", () => {
     expect(time.slept).toEqual([200, 2_000])
   })
 
+  it("holds savings back that are larger than what may go out at once", async () => {
+    const time = clock()
+    const budget = createBudget({
+      capacity: 600,
+      perSecond: 10,
+      burst: { capacity: 200, perSecond: 100 },
+      ...time,
+    })
+    const sentAt: number[] = []
+    const send = () =>
+      budget.take(100).then(() => {
+        sentAt.push(time.now())
+      })
+    await Promise.all(Array.from({ length: 6 }, send))
+    expect(sentAt).toEqual([0, 0, 1_000, 2_000, 3_000, 4_000])
+    // The savings are spent but for what four seconds brought. From here on the pace holds.
+    await send()
+    expect(time.now()).toBe(10_000)
+  })
+
   it("never saves up more than the bucket holds", async () => {
     const time = clock()
     const budget = createBudget({ capacity: 100, perSecond: 50, ...time })

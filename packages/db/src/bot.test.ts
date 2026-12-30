@@ -82,6 +82,8 @@ describe("the bot's control document", () => {
     flattenOnStop: false,
     clearedOrders: [],
   }
+  /** What a damaged document takes with it. */
+  const lost = ["plan", "money", "limits"]
 
   it("is read back as it was written", async () => {
     await store.write(FILE, JSON.stringify(armed))
@@ -154,6 +156,7 @@ describe("the bot's control document", () => {
         expect(await readBotControl(store, owner), text).toEqual({
           control: off,
           problem: "damaged",
+          lost,
         })
       }
   })
@@ -164,6 +167,7 @@ describe("the bot's control document", () => {
     expect(await readBotControl(store, owner)).toEqual({
       control: off,
       problem: "damaged",
+      lost,
     })
   })
 
@@ -219,6 +223,7 @@ describe("the bot's control document", () => {
       expect(await readBotControl(store, owner)).toEqual({
         control: off,
         problem: "damaged",
+        lost,
       })
     }
   })
@@ -298,6 +303,7 @@ describe("the bot's control document", () => {
     expect(await readBotControl(store, owner)).toEqual({
       control: { ...off, flattenOnStop: true, revision: NOW, updatedTs: NOW },
       problem: null,
+      lost,
     })
   })
 
@@ -577,7 +583,7 @@ describe("the commands", () => {
   }
 
   it("never name the money settings to a bot from before there were any", async () => {
-    const commands: (() => Promise<void>)[] = [
+    const commands: (() => Promise<unknown>)[] = [
       () => armBot(store, owner, NOW, 3_600_000, false),
       () => setBotLimits(store, owner, NOW + 1, PAPER_LIMITS),
       () => clearBotOrder(store, owner, NOW + 2, "run-1-A-1"),

@@ -33,6 +33,7 @@ export {
   clearBotOrder,
   type ControlReading,
   type MoneySettings,
+  neededOf,
   readBotControl,
   readBotStatus,
   setBotLimits,

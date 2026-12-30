@@ -4,7 +4,7 @@
  * taken and a sentence says so. The one exception is a setting that names an
  * exchange this project may not use: then nothing is recorded.
  */
-import { COINS, FAMILIES, INDEX_IDS } from "../families"
+import { COINS, FIRST_FAMILIES, INDEX_IDS } from "../families"
 import type { Coin } from "../families"
 import { MINUTE, SECOND } from "../format"
 import { forbiddenIn, VENUES } from "../sources"
@@ -43,7 +43,7 @@ export function readShiftSettings(env: Env): ShiftSettings {
     )
     return [...fallback]
   }
-  const families = names("RECORDER_FAMILIES", FAMILIES)
+  const families = names("RECORDER_FAMILIES", FIRST_FAMILIES)
 
   let indexIds: Record<string, string> = { ...INDEX_IDS }
   const ids = env.RECORDER_INDEX_IDS?.trim() ?? ""

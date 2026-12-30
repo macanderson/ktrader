@@ -13,6 +13,8 @@ import process from "node:process"
 import { isBotSilent } from "@ktrader/core/bot"
 import { getViewer, openDocuments, readBotStatus } from "@ktrader/db"
 
+import { reasonOf } from "../../src/log"
+
 /**
  * @param {import("@ktrader/db").DocumentStore} store
  * @param {number} now
@@ -37,7 +39,7 @@ if (process.argv[1] === import.meta.filename) {
   ).catch(
     /** @param {unknown} error */ (error) => ({
       isAlive: false,
-      says: `The status could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      says: `The status could not be read: ${reasonOf(error)}`,
     })
   )
   process.stdout.write(`${says}\n`)

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { impliedOdds, isOlder, isSamePrice, quoteAge } from "./market"
+import {
+  impliedOdds,
+  isOlder,
+  isSamePrice,
+  oldestQuoteAge,
+  quoteAge,
+} from "./market"
 import type { Quote } from "./market"
 
 describe("impliedOdds", () => {
@@ -62,6 +68,11 @@ describe("the age of a price", () => {
 
   it("has no limit while nothing is proven", () => {
     expect(quoteAge(at(NOW, 0), NOW)).toBe(Infinity)
+  })
+
+  it("is that of the oldest one for several prices", () => {
+    expect(oldestQuoteAge([at(NOW, NOW - 300), at(NOW - 900)], NOW)).toBe(900)
+    expect(oldestQuoteAge([], NOW)).toBeNull()
   })
 
   it("does not take a difference between two clocks for a difference in age", () => {

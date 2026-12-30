@@ -185,7 +185,10 @@ shift's start and about 5 to 6 a second on average with three shifts. The
 shifts have their own pace, 8 tokens a second for all shifts in one process
 (`SHIFT_PACE`). The other jobs read at 30 tokens a second at most: 20 for
 bulk reading and 10 for quick reads. Together that is 38, below the 40 a second
-the project allows itself. If Kalshi answers "too many requests", the client waits as long as
+the project allows itself. A shift saves up 1,200 tokens for its start, but no more
+than two lists go out at once and then one a second. Kalshi takes 600 tokens from an
+address at once, so the other jobs still fit beside a start. Each process counts for
+itself: processes that start at the same moment can still ask too much together. If Kalshi answers "too many requests", the client waits as long as
 Kalshi says and tries again. If that shows up in the answers, record fewer
 families (`RECORDER_FAMILIES`).
 

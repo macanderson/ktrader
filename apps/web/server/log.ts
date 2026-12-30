@@ -43,6 +43,28 @@ export const whereOf = (request: Request): Where => ({
   requestId: requestIdOf(request.headers),
 })
 
+/**
+ * Writes one line about a change that an account may not make. The list of
+ * commands on the Bot page belongs to one account, and nobody else may write
+ * into it, so this is where such a request leaves its trace.
+ */
+export function logRefusal(
+  reason: string,
+  account: string,
+  where: Where | undefined = current.getStore()
+): void {
+  console.warn(
+    toJson({
+      event: "request_refused",
+      route: where?.route ?? null,
+      method: where?.method ?? null,
+      requestId: where?.requestId ?? null,
+      reason,
+      account,
+    })
+  )
+}
+
 interface Cause {
   name: string
   message: string

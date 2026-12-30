@@ -34,6 +34,8 @@ export interface ReadingParts {
   commit: string | null
   control: BotControl
   controlProblem: BotReading["controlProblem"]
+  /** Nothing when it is left out. */
+  lost?: BotReading["lost"]
   status: (BotStatus & BotStatusDetails) | null
   statusUnreachable: boolean
   /** None when it is left out. */

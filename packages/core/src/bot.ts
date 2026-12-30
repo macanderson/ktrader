@@ -123,6 +123,9 @@ export interface BotControl {
   clearedOrders: string[]
 }
 
+/** A part of the commands that the owner chose, and that a damaged document takes with it. */
+export type OwnChoice = "plan" | "money" | "limits"
+
 /** Which exchange the bot's process is connected to. */
 export interface BotSwitches {
   /** `BOT_ALLOW_DEMO=true`: Kalshi's demo exchange, with its own prices and its own key. */

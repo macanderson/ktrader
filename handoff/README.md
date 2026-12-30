@@ -85,10 +85,4 @@ only what someone who works in this repository should know first.
 
 ## Open doubts
 
-- Flow says "Live prices are not connected" in its page title when prices are
-  off: [#82](https://github.com/macanderson/ktrader/issues/82).
-- The Markets tables redraw every second, and their quotes can be up to 15
-  seconds old: [#82](https://github.com/macanderson/ktrader/issues/82).
-- A refused request from another account is not written to the bot's list of
-  commands: [#82](https://github.com/macanderson/ktrader/issues/82).
 - Nobody has opened each kind of contract link once to check where it leads: [#82](https://github.com/macanderson/ktrader/issues/82).

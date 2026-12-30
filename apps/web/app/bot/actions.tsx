@@ -245,7 +245,10 @@ export function BotActions({
             <NotNow />
             <Button
               disabled={
-                isSending || startWaits || noBotForReal(reading, now) !== null
+                isSending ||
+                startWaits ||
+                (isStrategy && (reading.lost ?? []).length > 0) ||
+                noBotForReal(reading, now) !== null
               }
               onClick={() =>
                 void send(

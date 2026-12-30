@@ -6,6 +6,7 @@ import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
+  type OwnChoice,
   PAPER_LIMITS,
   planFor,
   type SignalCost,
@@ -35,6 +36,7 @@ import {
   isBehind,
   limitChangeWords,
   logWords,
+  lostWords,
   mustStartWait,
   noBotForReal,
   PAPER_RUN_TERMS,
@@ -748,10 +750,45 @@ describe("what could not be read", () => {
 
   it("says that damaged commands read as off", () => {
     expect(
-      readingProblems({ controlProblem: "damaged", statusUnreachable: false })
+      readingProblems({
+        controlProblem: "damaged",
+        lost: ["plan", "money", "limits"],
+        statusUnreachable: false,
+      })
     ).toEqual([
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Start the bot to write them anew.",
+      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. The strategy, the trade size and the limits that you chose are lost. Assign a strategy on the Strategies page and save the trading settings again. Then start the bot.",
     ])
+  })
+
+  it("says what is still lost once a part of it is saved again", () => {
+    const problems = (lost: OwnChoice[]) =>
+      readingProblems({ controlProblem: null, lost, statusUnreachable: false })
+    expect(problems(["plan"])).toEqual([
+      "The bot's commands in file storage were damaged. The strategy that you chose is lost. Assign a strategy on the Strategies page. Then start the bot.",
+    ])
+    expect(problems(["money"])).toEqual([
+      "The bot's commands in file storage were damaged. The trade size that you chose is lost. Save the trading settings again. Then start the bot.",
+    ])
+    expect(problems([])).toEqual([])
+  })
+
+  it("does not say that a start trades the standard settings while the owner's are lost", () => {
+    const off = { enabled: false, plan: null }
+    const live = { ...off, mode: "live" as const }
+    for (const lost of [["plan", "money", "limits"], ["limits"]] as const)
+      for (const damaged of [
+        reading({ state: "off" }, live),
+        reading({}, off),
+      ]) {
+        const one = { ...damaged, lost }
+        expect(runningWords(one, NOW)).toBeNull()
+        expect(actionWords("arm", one, NOW)).toEqual([lostWords(lost)])
+      }
+    // The form starts from the standard settings, and says so.
+    const settings = (lost: OwnChoice[]) =>
+      actionWords("money", { ...reading({}, live), lost }, NOW).join(" ")
+    expect(settings(["money"])).toContain("the fields start from the standard")
+    expect(settings(["plan"])).not.toContain("the standard")
   })
 
   it("says once that file storage did not answer", () => {
