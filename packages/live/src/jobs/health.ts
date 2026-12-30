@@ -26,6 +26,7 @@ import type { JournalSpace } from "@ktrader/db/journal"
 
 import { dateOf, GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
+import { NIGHT_LATE_MS, NIGHT_LEFT_MS } from "../nights"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { readCandidatesDue } from "./candidates"
@@ -98,13 +99,6 @@ const LEARNING_LATE_MS = 6 * HOUR
 const RESULTS_LATE_MS = 2 * HOUR
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
-/** A night's numbers are there minutes after its midnight, and hold until the next one. */
-const NIGHT_LATE_MS = 27 * HOUR
-/**
- * The same where the bot's server has made the nights in place of the job: two of them. The
- * job cannot make up for the first one, so only the next midnight shows whether it works.
- */
-const NIGHT_LEFT_MS = NIGHT_LATE_MS + DAY
 
 export interface JobHealth extends JobRun {
   lateAfterMs: number

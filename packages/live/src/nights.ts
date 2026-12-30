@@ -25,7 +25,16 @@ import type { Check } from "@ktrader/db/check"
 
 import { midnightBefore } from "./nightly-odds"
 
-const DAY = 86_400_000
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** A night's numbers are there minutes after its midnight, and hold until the next one. An older one is late. */
+export const NIGHT_LATE_MS = 27 * HOUR
+/**
+ * The same for the last night that the web app made, where the bot's server makes them: two
+ * are missing. The job cannot make up for the first one, so that one says nothing about
+ * whether it works by now. The next midnight does.
+ */
+export const NIGHT_LEFT_MS = NIGHT_LATE_MS + DAY
 /** More than any rule that is replayed needs: the odds of older days are saved with their markets. */
 const NIGHTS = 200
 

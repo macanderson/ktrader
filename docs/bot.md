@@ -898,8 +898,8 @@ of what Kalshi allows an address. Orders are counted by account, so it takes no 
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at
 most. It takes the lease of the jobs and writes what they would have written, but for
-`standInFrom`: nothing is learned twice, and a version of the bot from before there was such a process reads it like
-the rest.
+`standInFrom`: nothing is learned twice, and a version of the bot from before there was such a
+process reads it like the rest.
 
 ## The signal log
 

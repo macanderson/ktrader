@@ -51,8 +51,8 @@ function botAt(start: number, soFar: Partial<LearnedSoFar>) {
   const lines: { level: string; message: string; detail?: string }[] = []
   const turns: Turn[] = []
   const state = {
-    soFar: { usual: {}, nightly: {}, nights: {}, ...soFar } as LearnedSoFar,
-    standInFrom: { usual: {}, nightly: {}, nights: {} } as StandInFrom,
+    soFar: { usual: {}, nightly: {}, nights: {}, ...soFar },
+    standInFrom: { usual: {}, nightly: {}, nights: {} },
     /** What starting a process throws. */
     failure: null as Error | null,
   }
@@ -97,7 +97,7 @@ function botAt(start: number, soFar: Partial<LearnedSoFar>) {
     const all = { usual: {}, nightly: {}, nights: {}, ...moved }
     const { soFar: before, standInFrom } = state
     const from = (side: keyof StandInFrom): Record<string, number> => {
-      const next = new Map(Object.entries(standInFrom[side]))
+      const next = new Map<string, number>(Object.entries(standInFrom[side]))
       for (const [name, ts] of Object.entries(all[side]))
         if (isStandIn)
           next.set(name, next.get(name) ?? before[side][name] ?? ts)

@@ -422,15 +422,16 @@ describe("the learning that the bots trade by", () => {
 
   it("names every job that has stopped, in one message when they stopped together", () => {
     const { look } = owner()
-    // At ten in the evening. The newest night was that of the midnight before.
-    const [both, ...rest] = look(byServer({ Bitcoin: 37, KXBTC15M: 15 }))
+    // They stopped at ten in the evening. The newest night was that of the midnight before.
+    expect(look(byServer({ Bitcoin: 51, KXBTC15M: 29 }))).toEqual([])
+    const [both, ...rest] = look(byServer({ Bitcoin: 51.5, KXBTC15M: 29.5 }))
     expect(rest).toEqual([])
     expect(both?.text).toMatch(
-      /^The web app's minute job has learned nothing about KXBTC15M since \S+ \S+ UTC\. The web app's nights job has made no nightly numbers for Bitcoin since those of 2026-12-27 02:00 UTC\.\n\n/
+      /^The web app's minute job has learned nothing about KXBTC15M since \S+ \S+ UTC\. The web app's nights job has made no nightly numbers for Bitcoin since those of 2026-12-26 11:30 UTC\.\n\n/
     )
-    expect(look(byServer({ Bitcoin: 60, KXBTC15M: 40 }))).toEqual([])
+    expect(look(byServer({ Bitcoin: 62, KXBTC15M: 40 }))).toEqual([])
     // The next night shows that the nights job works, a day after the minute job.
-    expect(look(byServer({ Bitcoin: 60 }))).toEqual([])
+    expect(look(byServer({ Bitcoin: 62 }))).toEqual([])
     expect(look(WELL)).toMatchObject([
       {
         subject: BACK,
@@ -443,16 +444,25 @@ describe("the learning that the bots trade by", () => {
 
   it("is told of the second job when that stops while the first one is still away", () => {
     const { look } = owner()
-    expect(subjects(look(byServer({ Bitcoin: 40 })))).toEqual([TOLD])
+    expect(subjects(look(byServer({ Bitcoin: 52 })))).toEqual([TOLD])
     // The hourly contracts wait for hours for a result, so the server learns them along with the night.
-    expect(look(byServer({ Bitcoin: 40, KXBTCD: 5 }))).toEqual([])
-    const [second, ...rest] = look(byServer({ Bitcoin: 40, KXBTCD: 37 }))
+    expect(look(byServer({ Bitcoin: 76, KXBTCD: 5 }))).toEqual([])
+    const [second, ...rest] = look(byServer({ Bitcoin: 100, KXBTCD: 37 }))
     expect(rest).toEqual([])
     expect(second?.subject).toBe(TOLD)
     expect(second?.text).toContain(
       "minute job has learned nothing about KXBTCD"
     )
-    expect(look(byServer({ Bitcoin: 40, KXBTCD: 37 }))).toEqual([])
+    expect(look(byServer({ Bitcoin: 101, KXBTCD: 38 }))).toEqual([])
+  })
+
+  it("is told nothing of a single night, which the web app could not make up for", () => {
+    const { look } = owner()
+    // The web app was away for a night. The day after nobody can tell whether it works by now.
+    expect(look(byServer({ Bitcoin: 28 }))).toEqual([])
+    expect(look(byServer({ Bitcoin: 48 }))).toEqual([])
+    // It has made the next night in time.
+    expect(look(WELL)).toEqual([])
   })
 
   it("says nothing about the web app when the bots trade something else by now", () => {

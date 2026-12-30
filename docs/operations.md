@@ -145,13 +145,14 @@ be a wrong clock.
 
 **"The bot's server learns in place of the web app"**
 
-The bots are well, and nothing is urgent. The job that the message names has learned nothing
-for a day and a half, and the bot's server learns in its place. The rest of that work
-waits, so the pages show old results. Take the steps for "A scheduled job of the web app
-needs a look". When its runs end well all the same, look at what they answer in Vercel's log:
-`problem` in `did.learning` of the minute job, and in `did` of the nights job. The job goes on
-where the bot's server stopped. For the nights job the message that the web app learns again
-comes after the next midnight UTC, because the night of today is there already.
+The bots are well, and nothing is urgent. The minute job has learned nothing for a day and a
+half, or the nights job has missed two nights, and the bot's server learns in its place. The
+rest of what the named job does waits, so the pages show old results. Take the steps for "A
+scheduled job of the web app needs a look". When its runs end well all the same, look at what
+they answer in Vercel's log: `problem` in `did.learning` of the minute job, and in `did` of the
+nights job. The job goes on where the bot's server stopped. For the nights job the message that
+the web app learns again comes after the next midnight UTC, because the night of today is there
+already.
 
 **"What the bots have learned is old or gone"**
 

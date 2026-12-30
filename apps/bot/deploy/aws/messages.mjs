@@ -90,16 +90,19 @@
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
 import { DOLLAR } from "@ktrader/core/units"
+import { NIGHT_LEFT_MS } from "@ktrader/live/nights"
 
 import { LEARNING_OLD_MS, minuteOf } from "../../src/inputs"
 import { listed } from "../../src/nights"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+/** How far behind a job is when the owner hears that the bot's server does its work. */
+const LEFT_MS = { minute: LEARNING_OLD_MS, nights: NIGHT_LEFT_MS }
 /**
- * A message about one job names every job that has left its work to the server for this
- * long. When all jobs stop at once, the newest night is up to a day older than the last
- * contract, so the nights job is a day and a half behind first and the other one is not.
+ * That message names every job that has left its work to the server for this long. Jobs that
+ * stop at the same time are not as far behind at the same time: a night is up to a day older
+ * than the last contract. The other way round it is half a day at least.
  */
 const LEFT_TOO_MS = DAY / 2
 /** The bot tries to put an end right again and again. After this long it needs a look. */
@@ -522,9 +525,9 @@ const doTheirWork = (jobs) =>
 
 /**
  * One message at most. What the bot's server learned last says so, and how far the web app
- * had come before (`apps/bot/src/self-learning.ts`). The owner hears of a job once it is as
- * far behind as makes learning old, and again once it has learned by itself what the server
- * did for it. That a bot trades something else by now is no sign of that.
+ * had come before (`apps/bot/src/self-learning.ts`). The owner hears of a job once it is far
+ * behind (`LEFT_MS`), and again once it has learned by itself what the server did for it.
+ * That a bot trades something else by now is no sign of that.
  *
  * @param {Learning} learning
  * @param {Pick<Memory, "isLearningOld" | "standsIn">} memory
@@ -540,14 +543,14 @@ function newsOfLearning(
   const toldJobs = LEARNING_JOBS.filter((job) =>
     told.some((one) => one.job === job)
   )
-  /** @param {number} ms */
-  const leftFor = (ms) =>
-    standIn.filter(({ isTraded, ts }) => isTraded && now - ts > ms)
+  const traded = standIn.filter(({ isTraded }) => isTraded)
   // While nobody learns, the server does not stand in. What was told of it stands.
   const isNew =
     !isOld &&
-    leftFor(LEARNING_OLD_MS).some(({ job }) => !toldJobs.includes(job))
-  const named = isNew ? leftFor(LEFT_TOO_MS) : []
+    traded.some(
+      ({ job, ts }) => !toldJobs.includes(job) && now - ts > LEFT_MS[job]
+    )
+  const named = isNew ? traded.filter(({ ts }) => now - ts > LEFT_TOO_MS) : []
   const jobs = [...toldJobs, ...named.map(({ job }) => job)]
   const left = standIn.filter(({ job }) => jobs.includes(job))
   const keys = new Map([...told, ...left].map(({ key, job }) => [key, job]))
