@@ -295,7 +295,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           size="large"
           label="Trades"
           value={count(trades.settled)}
-          note={`Markets with a result. ${count(trades.waiting)} more wait for theirs`}
+          note={`Markets with a result. ${count(trades.waiting)} more waiting for one`}
         />
         <StatTile
           size="large"

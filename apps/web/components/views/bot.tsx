@@ -525,7 +525,7 @@ function Profit({
       : undefined
   return (
     <Panel
-      title="Profit of one run"
+      title="Profit"
       description={
         run
           ? `Dollars after fees. The run that started ${runWords(run)}`
