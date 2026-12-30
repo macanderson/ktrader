@@ -510,9 +510,9 @@ function botSample({
       runs: [
         {
           id: status.runId ?? "r1",
-          startedTs: status.heartbeatTs - 5 * 3_600_000,
-          endedTs: null,
-          stopReason: null,
+          startedTs: RUN_START,
+          endedTs: status.stopReason ? SAMPLE_NOW - 40 * SECOND : null,
+          stopReason: status.stopReason,
           markets: 3,
           sent: 13,
           filled: 11,
@@ -521,8 +521,8 @@ function botSample({
         },
         {
           id: "sample-run-before",
-          startedTs: status.heartbeatTs - 26 * 3_600_000,
-          endedTs: status.heartbeatTs - 6 * 3_600_000,
+          startedTs: RUN_START - 24 * 3_600_000,
+          endedTs: RUN_START - 4 * 3_600_000,
           stopReason: "stopped_by_owner",
           markets: 12,
           sent: 104,
