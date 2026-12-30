@@ -29,6 +29,8 @@ export interface Banner {
 /** One buy of the bot, in words. */
 export interface BuyNews {
   ticker: string
+  /** The strategy that bought, where the bot names one (`PlanLeg.id`). */
+  leg: string | null
   side: Side
   title: string
   detail: string
@@ -178,9 +180,11 @@ export const browserBanner: Banner = {
 }
 
 /** A notification about a buy of the bot. A click on it opens the contract. */
-export function showBuy({ ticker, title, detail }: BuyNews): void {
+export function showBuy({ ticker, leg, title, detail }: BuyNews): void {
   if (notificationAccess() !== "granted") return
-  const text = { body: detail, tag: `bot ${ticker}` }
+  // A strategy's newer buy replaces its older one, and never that of another strategy on the contract.
+  const tag = leg === null ? `bot ${ticker}` : `bot ${leg} ${ticker}`
+  const text = { body: detail, tag }
   void display(title, text, contractUrl({ ticker }))
 }
 
