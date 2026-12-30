@@ -67,6 +67,7 @@ import {
 } from "@/app/bot/money"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
+import { PlanIndexes } from "@/app/bot/plan-indexes"
 import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
@@ -1254,6 +1255,7 @@ function Strategy({ reading }: { reading: BotReading }) {
         <div className="grid gap-3">
           {planProblem !== null && <Problems problems={[planProblem]} />}
           <PlanLegs legs={plan.legs} />
+          <PlanIndexes legs={plan.legs} indexes={status?.indexes} />
         </div>
       </Panel>
     )

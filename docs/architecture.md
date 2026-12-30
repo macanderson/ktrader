@@ -153,7 +153,8 @@ counted as a turn without odds.
 Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
 once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
 `indexlist`), on a short line of its own. The answer is one line in the log and
-`indexes` in the bot's status. It is news and nothing else: the bot goes by the
+`indexes` in the bot's status. The Bot page shows it under a plan with a coin that is
+traded on its official index alone. It is news and nothing else: the bot goes by the
 readings that arrive, and when Kalshi does not say, nothing changes.
 
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
