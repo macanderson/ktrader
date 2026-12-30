@@ -1489,7 +1489,7 @@ test.describe("Bot", () => {
     await expect(cards).toHaveCount(2)
     await expect(cards.nth(1)).toContainText("Hourly levels above 98¢ 1")
     await expect(cards.nth(1)).toContainText(
-      "Bitcoin, hourly levels, last 15 minutes25% of the stake"
+      "Bitcoin, hourly levels, last 15 minutesStake now 25%, began at 25%"
     )
     await looksRight(page, "bot-hours")
     await strategies.getByRole("button", { name: "Change strategies" }).click()

@@ -19,7 +19,7 @@ import {
   type SettledTrade,
 } from "@ktrader/core/edge-track"
 import { market } from "@ktrader/core/flow/testing"
-import type { LegStatus } from "@ktrader/core/plan-legs"
+import { growsFrom, type LegStatus } from "@ktrader/core/plan-legs"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { CONTRACT } from "@ktrader/core/units"
@@ -58,7 +58,9 @@ export function legOf(
     (sum, trade) => addTrade(sum, trade, DEFAULT_EDGE.halfLifeDays),
     NO_TALLY
   )
-  const reading = readEdge(tally, BOT_SAMPLE_NOW, DEFAULT_EDGE)
+  // The bot reads the edge of a part that grows from the share it began with.
+  const from = markets.map(growsFrom).find((share) => share < 1)
+  const reading = readEdge(tally, BOT_SAMPLE_NOW, DEFAULT_EDGE, from)
   return {
     id,
     strategy: bodyHash(ruleNamed(strategy, null) ?? RULE),
