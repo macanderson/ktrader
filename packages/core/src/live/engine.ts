@@ -89,16 +89,23 @@ export interface Reading {
   orders: ParentOrder[]
 }
 
+/** One contract as a trading rule sees it, before what the account holds there. */
+export type LiveView = Omit<MarketView, "position" | "orders"> & {
+  /**
+   * When the newest minute ended that the odds rest on, by the exchange's clock.
+   * Null without odds. The reading that ends a minute arrives a moment after it, so
+   * whoever decides on the minute waits until it is this one.
+   */
+  minuteTs?: number | null
+}
+
 export interface Engine {
   push(event: LiveEvent): void
   /** Replaces what is given and keeps the rest. A new history is added to what was seen live. */
   update(inputs: Partial<EngineInputs>): void
   read(now: number): Reading
   /** One contract as a trading rule sees it. Use it before the next `push`. Null when it is not followed. */
-  view(
-    ticker: string,
-    now: number
-  ): Omit<MarketView, "position" | "orders"> | null
+  view(ticker: string, now: number): LiveView | null
   /** What the odds of one contract rest on, to save with a prediction. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
 }
@@ -587,6 +594,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         ...lateness(ticker, view.fair, now),
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
+        minuteTs: price.volatility(now + indexAheadMs)?.last.ts ?? null,
         lastWindowSd,
         newsWindow,
         past: {

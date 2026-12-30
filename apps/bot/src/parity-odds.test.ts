@@ -136,10 +136,13 @@ const middleOf = (sorted: readonly number[]): number =>
 
 const LONG = 120_000
 
-it(
-  "gives the odds of a backtest from the second reading of a minute on",
-  () => {
-    const found = distances("moves", SECOND + 90)
+it.each([
+  ["at the reading that ends a minute, when a turn begins", 90],
+  ["a second later", SECOND + 90],
+])(
+  "gives the odds of a backtest %s",
+  (_when, lookMs) => {
+    const found = distances("moves", lookMs)
     expect(found).toHaveLength(WINDOWS * 14)
     expect(found.at(-1)).toBeLessThan(0.3)
   },
@@ -147,13 +150,11 @@ it(
 )
 
 it(
-  "lacks the minute that has just ended until its next reading, a second after a turn can begin",
+  "would differ from a backtest that lacks the minute which has just ended",
   () => {
-    // The engine closes a minute when a reading of the next one arrives. So in the first second the
-    // newest minute that it has measured ended a minute before the price it reads.
-    expect(middleOf(distances("moves", 90))).toBeCloseTo(0.427, 2)
-    // That is the whole difference: a backtest that lacks the minute too says the same.
-    expect(distances("late", 90).at(-1)).toBeLessThan(0.3)
+    // The bot decided without that minute once. The engine closed a minute only when a reading of the
+    // next one arrived, a second after a turn begins.
+    expect(middleOf(distances("late", 90))).toBeCloseTo(0.427, 2)
   },
   LONG
 )

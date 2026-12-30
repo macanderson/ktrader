@@ -97,7 +97,11 @@ real-time index. If the key is entitled to it we use it (`official`). Otherwise 
 use the median of several exchanges (`estimate`), and the page says so. When the
 official index says nothing for more than two seconds, the estimate stands in until it
 is back. Odds need a reading that is at most two seconds old, so they go on without a
-break (`live/coin-price.ts`). The
+break (`live/coin-price.ts`). The odds also rest on how much the coin moved in each
+minute that has ended. A minute ends with the reading that is dated exactly on it, and
+it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
+minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
+decision on the minute waits for it: one second at most. The
 official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.

@@ -1521,6 +1521,29 @@ describe("one contract for a trading rule", () => {
     })
   })
 
+  it("says which minute the odds rest on, so that a decision on the minute can wait for its last reading", () => {
+    const engine = start()
+    const minuteTs = (seconds: number) =>
+      engine.view(window.ticker, at(seconds))?.minuteTs
+    play(engine, hello(120), markets(window))
+    play(engine, ...range(121, 239).map((s) => tick(s, 50_000 + s)))
+    // Four minutes into the window. The reading that ends the fourth is still on its way.
+    expect(minuteTs(240.1)).toBe(at(180))
+    const before = engine.view(window.ticker, at(240.1))?.model
+    play(engine, tick(240, 50_239))
+    expect(minuteTs(240.1)).toBe(at(240))
+    // The price is the same. The odds have one minute more to go by.
+    expect(engine.view(window.ticker, at(240.1))?.model).not.toBe(before)
+    expect(minuteTs(299.9)).toBe(at(240))
+
+    const young = start({ closes: [] })
+    play(young, hello(200), markets(window), tick(200, 50_000))
+    expect(young.view(window.ticker, at(200))).toMatchObject({
+      model: null,
+      minuteTs: null,
+    })
+  })
+
   describe("the dollars of big orders", () => {
     const { ticker } = window
     const bigNet = (engine: Engine, seconds: number, span = 60) =>
