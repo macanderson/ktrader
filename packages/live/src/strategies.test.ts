@@ -135,9 +135,7 @@ describe("advanceStrategies", () => {
     const { nights } = learnFrom(null, bars)
     const trades = bars.flatMap(
       (one) =>
-        playWindow(
-          one,
-          [{ id: "it", rule: LEARNED_ODDS }],
+        playWindow(one, [{ id: "it", rule: LEARNED_ODDS }], () =>
           trustOn(nights, one.openTs)
         ).trades.get("it") ?? []
     )

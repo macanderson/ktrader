@@ -28,12 +28,13 @@ import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
 import type { BookSide } from "../orders"
+import { marketsWith, numbersOf } from "../pricing/nightly"
 import { feeOnFill } from "../risk/account"
 import type { Rule } from "../rule"
 import { newYorkDay } from "../time"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
-import { backtestProblem, replayRun, runSettings } from "./backtest"
+import { backtestProblem, marketsFor, replayRun, runSettings } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
 import { offeredAt } from "./gone"
 import { replayMarket, startReplay } from "./replay"
@@ -110,7 +111,7 @@ type Replay = (
 /** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
 function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
   const { rule, reaction, dataset, locked } = input
-  const known = input.markets.filter(({ kind }) => kind === rule.market)
+  const known = marketsFor(rule, input.markets)
   const own = known.filter(
     ({ closeTs }) => closeTs > dataset.lockedFrom === locked
   )
@@ -126,7 +127,8 @@ function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
     null,
     usesBlendedOdds(rule) ? known : []
   ).nights
-  const on: Replay = (markets, missed) => {
+  const on: Replay = (others, missed) => {
+    const markets = marketsWith(numbersOf(rule), others)
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
@@ -429,8 +431,10 @@ export function withOldSignals(
         compare(a.floorStrike, b.floorStrike) || compare(a.ticker, b.ticker)
     )
 
-  return markets.map((market) => {
-    const place = moments.get(momentOf(market, 0))?.indexOf(market) ?? -1
+  return markets.map((one) => {
+    // Odds from other numbers would say what the market's own signal said that day.
+    const { nightly: _, ...market } = one
+    const place = moments.get(momentOf(market, 0))?.indexOf(one) ?? -1
     const then = moments.get(momentOf(market, days * DAY)) ?? []
     const old = then[Math.max(0, place) % Math.max(1, then.length)]
     const bars = market.odds.length
@@ -887,12 +891,14 @@ export function runChecks(
     worseBy = CENT,
   }: CheckSettings = {}
 ): Checks {
-  const { markets, trades } = ownRun(input)
-  const known = input.markets.filter(({ kind }) => kind === input.rule.market)
+  const known = marketsFor(input.rule, input.markets)
+  // Every check trades these markets, the very same objects.
+  const run = { ...input, markets: known }
+  const { markets, trades } = ownRun(run)
   const days = tallyDays(trades)
   const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
-  const onOthers = readsSignals(input.rule) ? replayOf(input).on : null
-  const later = laterFills(input, laterMs)
+  const onOthers = readsSignals(input.rule) ? replayOf(run).on : null
+  const later = laterFills(run, laterMs)
   return {
     real: summarize(trades),
     luck: luckOf(trades, createRandom(seed), runs, input.tried),

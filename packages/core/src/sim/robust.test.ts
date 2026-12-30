@@ -1364,6 +1364,42 @@ describe("withWorseFills", () => {
   })
 })
 
+describe("the checks of a rule that goes by the numbers of each night", () => {
+  const nightly = ruleWith({
+    entry: { kind: "edge", minEdge: 1, odds: "blended", numbers: "nightly" },
+  })
+  /** The odds that know something are those of the nights. The usual ones know nothing. */
+  const markets = informed.map((bars, i): MarketBars => ({
+    ...bars,
+    odds: bars.bid,
+    nightly: {
+      odds: bars.odds,
+      expectedMove: null,
+      lastWindowSd: (i % 5) - 2,
+    },
+  }))
+  const onlyNightly = markets.map(
+    ({ nightly: known, ...bars }): MarketBars => ({ ...bars, ...known })
+  )
+
+  it("answer what they answer for its twin where these are the only odds", () => {
+    const settings = { runs: 50 }
+    const found = runChecks(inputOf(nightly, markets), settings)
+    expect(found).toEqual(runChecks(inputOf(byBothOdds, onlyNightly), settings))
+    expect(found.real.trades).toBeGreaterThan(100)
+    expect(found.oldSignals?.[0]?.stats.trades).toBeGreaterThan(100)
+  })
+
+  it("give it signals of another day that know nothing of the market's own", () => {
+    const old = withOldSignals(markets, 1)
+    expect(old.some((bars) => bars.nightly !== undefined)).toBe(false)
+    // Whatever is handed in, the rule trades on the odds that it asks for.
+    expect(replayOn(inputOf(nightly, markets), markets)).toEqual(
+      everyTrade(inputOf(nightly, markets))
+    )
+  })
+})
+
 describe("runChecks", () => {
   const input = inputOf(byBothOdds, informed)
   const checks = runChecks(input, { seed: 1 })

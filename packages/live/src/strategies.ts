@@ -157,7 +157,10 @@ export async function advanceStrategies(
   const traded = new Map<string, DayTally[]>()
   for (const markets of byClose(next.bars)) {
     const openTs = markets[0]?.openTs ?? 0
-    const window = playEvent(markets, rules, trustOn(trust.nights, openTs))
+    // Nobody learns yet how far the odds of the nightly numbers can be trusted.
+    const window = playEvent(markets, rules, (numbers) =>
+      numbers === "nightly" ? [] : trustOn(trust.nights, openTs)
+    )
     if (!window) continue
     for (const [hash, trades] of window.trades)
       if (trades.length > 0)
