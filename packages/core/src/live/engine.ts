@@ -1,6 +1,7 @@
 /**
- * Turns the live stream into one picture of the market: Bitcoin, both sets of
- * odds for every contract, who is buying, and what deserves an alert.
+ * Turns the live stream into one picture of the market: the coin's price, both
+ * sets of odds for every contract, who is buying, and what deserves an alert.
+ * One engine follows one coin: its index and the markets about it.
  *
  * The browser worker, the scheduled jobs and the bot push the same events and
  * read the same numbers. The engine has no clock. Every question comes with the
@@ -30,13 +31,15 @@ import { planOf } from "../plan"
 import { fairValue } from "../pricing/fair-value"
 import { forecastAverage, settling } from "../pricing/settlement"
 import type { AverageForecast } from "../pricing/settlement"
+import type { FairValue } from "../score"
 import { returnVariance } from "../pricing/volatility"
 import type { MinuteClose } from "../pricing/volatility"
+import { BITCOIN, coinOf, modelOf } from "../pricing/volatility-coins"
 import type { FeedHealth, FeedMode, LiveEvent } from "../stream"
 import { PRICE_ONE } from "../units"
 import type { Micros } from "../units"
 import { createAlertTracker } from "./alerts"
-import { createBitcoin, READING_MS } from "./bitcoin"
+import { createCoinPrice, READING_MS } from "./coin-price"
 import { isQuiet, nextEvent } from "./calendar"
 import { hourView, QUOTE_MS } from "./hour"
 import { createRecent } from "./recent"
@@ -58,7 +61,13 @@ const MOST_MISSING = 5
 export type EngineSettings = Sizing
 
 export interface EngineInputs {
-  /** Bitcoin at the end of every minute, oldest first. Odds need at least the last 24 hours. */
+  /**
+   * The coin whose index and markets this engine follows, by its symbol: "ETH".
+   * Left out it is Bitcoin. It is set once, and `update` does not change it. A coin
+   * without numbers of its own (`modelOf`) has its price followed and gets no odds.
+   */
+  coin?: string
+  /** The coin at the end of every minute, oldest first. Odds need at least the last 24 hours. */
   closes: readonly MinuteClose[]
   /** What results have taught about our own odds, by series. Without it only Kalshi's price counts. */
   learned: Readonly<Record<string, Learned>>
@@ -92,13 +101,14 @@ interface Assessment {
   view: ContractView
   /** The last window's move, for a 15-minute contract. */
   lastWindowSd: number | null
-  /** False when our own odds rest on an old Bitcoin price, or on that of a single exchange. */
+  /** False when our own odds rest on an old price of the coin, or on that of a single exchange. */
   isSound: boolean
 }
 
 export function createEngine(inputs: EngineInputs): Engine {
   let { learned, events, settings } = inputs
-  const bitcoin = createBitcoin()
+  const coin = inputs.coin ?? BITCOIN
+  const price = createCoinPrice(modelOf(coin))
   const trades = createTrades()
   const alerts = createAlertTracker()
 
@@ -124,7 +134,7 @@ export function createEngine(inputs: EngineInputs): Engine {
   let indexAheadMs = 0
   /** The last sign of life from Kalshi's side. The exchanges can go on without it. */
   let kalshiTs = 0
-  /** The window on the chart: Bitcoin and our own odds by the second, as they were known then. */
+  /** The window on the chart: the coin's price and our own odds by the second, as they were known then. */
   let chart = {
     openTs: 0,
     points: new Map<number, Omit<PathPoint, "market">>(),
@@ -142,11 +152,18 @@ export function createEngine(inputs: EngineInputs): Engine {
   }
 
   function forecastAt(closeTs: number, ts: number): AverageForecast | null {
-    const volatility = bitcoin.volatility(ts)
+    const volatility = price.volatility(ts)
     return (
-      volatility && forecastAverage(bitcoin.settlement(closeTs, ts), volatility)
+      volatility && forecastAverage(price.settlement(closeTs, ts), volatility)
     )
   }
+
+  /** Our own odds of one contract. The index of this engine's coin says nothing about a market on another one. */
+  const fairOf = (
+    spec: MarketSpec,
+    forecast: AverageForecast | null
+  ): FairValue | null =>
+    forecast && coinOf(spec) === coin ? fairValue(spec, forecast) : null
 
   function push(event: LiveEvent): void {
     switch (event.type) {
@@ -218,10 +235,10 @@ export function createEngine(inputs: EngineInputs): Engine {
     indexAheadMs = tick.provenTs === 0 ? -Infinity : tick.ts - confirmedTs(tick)
     // Our own clock dates the estimates, so the ones before this say nothing any more either.
     if (tick.source === "estimate" && tick.provenTs === 0) {
-      bitcoin.dropEstimates()
+      price.dropEstimates()
       return
     }
-    if (!bitcoin.add(tick)) return
+    if (!price.add(tick)) return
     newestTs = Math.max(newestTs, tick.ts)
     const window = windowAt(tick.ts)
     if (!window || window.openTs < chart.openTs) return
@@ -236,19 +253,19 @@ export function createEngine(inputs: EngineInputs): Engine {
   /** Puts one second on the chart, if there is a reading that counts. */
   function draw(window: MarketSpec, ts: number): void {
     const second = Math.floor(ts / SECOND) * SECOND
-    const reading = bitcoin.latest(second + SECOND - 1)
+    const reading = price.latest(second + SECOND - 1)
     if (!reading || reading.ts < second) return
     const forecast = forecastAt(window.closeTs, reading.ts)
     chart.points.set(second, {
       ts: reading.ts,
       index: reading.value,
-      model: forecast && (fairValue(window, forecast)?.yes ?? null),
+      model: fairOf(window, forecast)?.yes ?? null,
     })
   }
 
   function addHistory(closes: readonly MinuteClose[]): void {
-    const hadOdds = bitcoin.volatility(newestTs) !== null
-    bitcoin.addHistory(closes)
+    const hadOdds = price.volatility(newestTs) !== null
+    price.addHistory(closes)
     const window = windowAt(newestTs)
     if (window?.openTs !== chart.openTs) return
     // Fills the minutes nobody watched. What was on the chart stays as it was shown.
@@ -258,18 +275,18 @@ export function createEngine(inputs: EngineInputs): Engine {
 
   /** @param now By the clock of the index. */
   function indexAt(now: number): IndexView | null {
-    const reading = bitcoin.latest(now)
+    const reading = price.latest(now)
     if (!reading || now - reading.ts > READING_MS) return null
     const { ts, value, source } = reading
-    const volatility = bitcoin.volatility(now)
+    const volatility = price.volatility(now)
     const since = (then: number | null): number | null =>
       then === null ? null : value - then
     return {
       ts,
       value,
       source,
-      change1m: since(bitcoin.at(ts - MINUTE)),
-      change1h: since(bitcoin.at(ts - HOUR) ?? bitcoin.closeBefore(ts - HOUR)),
+      change1m: since(price.at(ts - MINUTE)),
+      change1h: since(price.at(ts - HOUR) ?? price.closeBefore(ts - HOUR)),
       sd15m:
         volatility &&
         value * Math.sqrt(returnVariance(volatility, ts, ts + WINDOW)),
@@ -283,7 +300,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     const newsWindow = isQuiet(events, now)
     const sizes = sizesOf(settings)
     /** One exchange alone can be wrong without anyone noticing. */
-    const isConfirmed = bitcoin.latest(indexNow)?.venues !== 1
+    const isConfirmed = price.latest(indexNow)?.venues !== 1
     const trusts = new Map(
       Object.entries(learned).map(([series, known]) => [
         series,
@@ -307,8 +324,7 @@ export function createEngine(inputs: EngineInputs): Engine {
       const last = quotes.get(ticker) ?? null
       const quote = last && quoteAge(last, now) <= QUOTE_MS ? last : null
       const market = quote && impliedOdds(quote)
-      const expected = forecast(closeTs)
-      const fair = expected && fairValue(spec, expected)
+      const fair = fairOf(spec, forecast(closeTs))
       const isSound =
         fair !== null &&
         isConfirmed &&
@@ -339,7 +355,7 @@ export function createEngine(inputs: EngineInputs): Engine {
           score: { ...score(known), market },
           plan: planOf(known, sides.get(ticker)),
         },
-        lastWindowSd: kind === "updown" ? bitcoin.windowBefore(openTs) : null,
+        lastWindowSd: kind === "updown" ? price.windowBefore(openTs) : null,
         isSound,
       }
     }
@@ -378,7 +394,7 @@ export function createEngine(inputs: EngineInputs): Engine {
           spec,
           quote: quote ?? { bid: null, ask: null },
           fair,
-          index: (secondsAgo) => bitcoin.at(indexNow - secondsAgo * SECOND),
+          index: (secondsAgo) => price.at(indexNow - secondsAgo * SECOND),
           sd15m: index?.sd15m ?? null,
           lastWindowSd,
           flow: isFlowKnown ? trades.stats(spec.ticker, MINUTE, now) : null,
@@ -393,7 +409,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     { closeTs, floorStrike }: MarketSpec,
     now: number
   ): Settling | null {
-    const known = settling(bitcoin.settlement(closeTs, now), floorStrike)
+    const known = settling(price.settlement(closeTs, now), floorStrike)
     const passed = 60 - Math.ceil((closeTs - now) / SECOND)
     return known && passed - known.readings <= MOST_MISSING ? known : null
   }
@@ -545,7 +561,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         past: {
           mid: (secondsAgo) => middleAt(ticker, now - secondsAgo * SECOND),
           index: (secondsAgo) =>
-            bitcoin.at(now + indexAheadMs - secondsAgo * SECOND),
+            price.at(now + indexAheadMs - secondsAgo * SECOND),
           bigNet: (seconds) => bigNetOf(spec, seconds, now),
         },
       }

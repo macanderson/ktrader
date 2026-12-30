@@ -72,7 +72,6 @@ export const MODELLED_COINS: readonly string[] = [
 export const modelOf = (coin: string = BITCOIN): CoinModel | null =>
   MODELS.get(coin) ?? null
 
-/** The coin a market is on. */
-export const coinOf = (
-  spec: Pick<MarketSpec, "ticker"> & { coin?: string }
-): string => spec.coin ?? BITCOIN
+/** The coin a market is about. */
+export const coinOf = ({ coin }: Pick<MarketSpec, "coin">): string =>
+  coin ?? BITCOIN

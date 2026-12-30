@@ -1,6 +1,6 @@
 /**
  * What the page would have said about finished markets at the time: our own odds,
- * and how far Bitcoin was expected to move. Rules that trade on them can then be
+ * and how far the coin was expected to move. Rules that trade on them can then be
  * tested on the past, and the learner can see how good they were.
  */
 import type { MarketBars } from "../backtest"
@@ -18,12 +18,14 @@ import {
   returnVariance,
 } from "./volatility"
 import type { MinuteClose, Volatility } from "./volatility"
+import { coinOf, modelOf } from "./volatility-coins"
+import type { CoinModel } from "./volatility-coins"
 
 export type PastMarket = Pick<
   MarketBars,
   "kind" | "openTs" | "closeTs" | "floorStrike" | "capStrike" | "stepMs"
 > &
-  Pick<MarketSpec, "decimals"> & {
+  Pick<MarketSpec, "decimals" | "coin"> & {
     /** The index at the end of each bar, 0 where unknown. */
     index: ArrayLike<number>
   }
@@ -43,6 +45,10 @@ interface Moment {
 /**
  * `minutes` are oldest first and start at least a day before the first market.
  * What is later than a moment has no influence on what was said then.
+ *
+ * One call is about one coin: `minutes` are that coin's, and its numbers make the
+ * forecast. The coin is the first market's. A market about another coin gets no
+ * odds, and neither does a coin that has no numbers.
  */
 export function pastForecasts(
   markets: readonly PastMarket[],
@@ -54,7 +60,10 @@ export function pastForecasts(
     lastWindowSd: null,
   }))
   const windows = markets.map(({ closeTs }) => createWindow(closeTs))
-  const volatilityAt = replayVolatility(minutes)
+  const coin = markets[0] && coinOf(markets[0])
+  const model = coin === undefined ? null : modelOf(coin)
+  if (!model) return forecasts
+  const volatilityAt = replayVolatility(minutes, model)
   const closes = new Map(minutes.map(({ ts, close }) => [ts, close]))
   const closeAt = (ts: number): number | undefined => closes.get(ts)
 
@@ -68,7 +77,7 @@ export function pastForecasts(
     const past = markets[market]
     const before = windows[market]
     const said = forecasts[market]
-    if (!past || !before || !said) continue
+    if (!past || !before || !said || coinOf(past) !== coin) continue
     const volatility = volatilityAt(ts)
     if (bar < 0) {
       if (!volatility) continue
@@ -103,7 +112,8 @@ const MINUTE = 60_000
 
 /** The forecast as it was at `ts`, null when it was out of date. Ask in order of time. */
 function replayVolatility(
-  minutes: readonly MinuteClose[]
+  minutes: readonly MinuteClose[],
+  model: CoinModel
 ): (ts: number) => Volatility | null {
   let known = 0
   let volatility: Volatility | null = null
@@ -118,7 +128,8 @@ function replayVolatility(
     // At the start, and after a hole in the history.
     if (known > before)
       volatility ??= createVolatility(
-        minutes.slice(Math.max(0, known - 2 * HISTORY_MINUTES), known)
+        minutes.slice(Math.max(0, known - 2 * HISTORY_MINUTES), known),
+        model
       )
     const oldest = ts - (LONGEST_GAP + 1) * MINUTE
     return volatility && volatility.last.ts >= oldest ? volatility : null

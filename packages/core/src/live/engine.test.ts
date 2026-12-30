@@ -13,7 +13,10 @@ import {
   createWindow,
   forecastAverage,
 } from "../pricing/settlement"
-import { createVolatility } from "../pricing/volatility"
+import { createVolatility, returnVariance } from "../pricing/volatility"
+import type { MinuteClose } from "../pricing/volatility"
+import { modelOf } from "../pricing/volatility-coins"
+import type { CoinModel } from "../pricing/volatility-coins"
 import type { CompleteFrom, LiveEvent, TradesReadAt } from "../stream"
 import { createScenario } from "../testing/scenario"
 import { DOLLAR } from "../units"
@@ -153,12 +156,32 @@ describe("Bitcoin and the odds", () => {
       value: 50_060,
       source: "official",
     })
-    // After five seconds without it the estimate has to do.
+    // Once the official one is too old for a trade, the estimate has to do.
     play(engine, tick(205, 50_905, "estimate"))
     const { desk } = engine.read(at(205))
     expect(desk.index).toMatchObject({ value: 50_905, source: "estimate" })
     play(engine, tick(206, 50_061), tick(206.5, 50_910, "estimate"))
     expect(engine.read(at(207)).desk.index?.value).toBe(50_061)
+  })
+
+  it("goes on with our own estimate as soon as the official index is too old for a trade", () => {
+    const engine = start(proven)
+    play(engine, hello(0), markets(window))
+    play(engine, ...range(1, 194).map((s) => tick(s, 50_300)))
+    // The official index stops after second 200. Our own estimate comes half a second after every second.
+    for (let half = 390; half <= 420; half++) {
+      const seconds = half / 2
+      if (half % 2 === 0 && seconds <= 200) play(engine, tick(seconds, 50_300))
+      if (half % 2 === 1) play(engine, tick(seconds, 50_305, "estimate", 2))
+      play(engine, quote(seconds, 60, 61))
+      const { desk } = engine.read(at(seconds))
+      expect(current(desk).score.verdict.kind, `second ${seconds}`).toBe(
+        "trade"
+      )
+      expect(desk.index?.source, `second ${seconds}`).toBe(
+        seconds <= 202 ? "official" : "estimate"
+      )
+    }
   })
 
   it("measures moves against a minute and an hour ago", () => {
@@ -259,6 +282,148 @@ describe("Bitcoin and the odds", () => {
         .path.map(({ ts }) => ts)
         .slice(-2)
     ).toEqual([at(200), at(260)])
+  })
+})
+
+describe("another coin", () => {
+  /** Two days in which Ether went up and down by $2 every minute, ending at $3,000. */
+  const etherHistory = history().map((minute) => ({
+    ...minute,
+    close: minute.close === 50_000 ? 3_000 : 3_002,
+  }))
+  const ether = market({
+    ticker: "KXETH15M-26DEC281015-15",
+    coin: "ETH",
+    floorStrike: 3_000,
+  })
+  const etherQuote = (seconds: number): LiveEvent =>
+    quote(seconds, 60, 61, { ticker: ether.ticker })
+
+  function numbersOf(coin: string): CoinModel {
+    const model = modelOf(coin)
+    if (!model) throw new Error(`${coin} has no numbers`)
+    return model
+  }
+
+  /** The odds after one official reading at second 200, from the pieces the engine uses. Without `model`: Bitcoin's numbers. */
+  function oddsOf(
+    spec: MarketSpec,
+    closes: readonly MinuteClose[],
+    value: number,
+    model?: CoinModel
+  ) {
+    const volatility = model
+      ? createVolatility(closes, model)
+      : createVolatility(closes)
+    const reading = { ts: at(200), value, source: "official" } as const
+    const forecast =
+      volatility &&
+      forecastAverage(
+        addReading(createWindow(spec.closeTs), reading),
+        volatility
+      )
+    return { volatility, fair: forecast && fairValue(spec, forecast) }
+  }
+
+  it("prices a window of Ether with Ether's numbers", () => {
+    const engine = start({ coin: "ETH", closes: etherHistory })
+    play(engine, hello(200), markets(ether), tick(200, 3_004))
+    const { desk } = engine.read(at(200.5))
+
+    const own = oddsOf(ether, etherHistory, 3_004, numbersOf("ETH"))
+    expect(own.fair?.yes).toBeGreaterThan(0.6)
+    expect(current(desk).fair).toEqual(own.fair)
+    expect(desk.index?.sd15m).toBe(
+      own.volatility &&
+        3_004 *
+          Math.sqrt(returnVariance(own.volatility, at(200), at(200 + 900)))
+    )
+    // Bitcoin's numbers expect other moves at this hour, and so other odds.
+    const bitcoins = oddsOf(ether, etherHistory, 3_004)
+    expect(
+      Math.abs((bitcoins.fair?.yes ?? NaN) - (own.fair?.yes ?? NaN))
+    ).toBeGreaterThan(0.001)
+  })
+
+  it("trades Ether on Ether's odds once results have backed them", () => {
+    const learned = { KXETH15M: learnedWith(0.5, 0.02, OPEN) }
+    const engine = start({ coin: "ETH", closes: etherHistory, learned })
+    play(engine, hello(200), markets(ether), tick(200, 3_020), etherQuote(200))
+    const { score, fair } = current(engine.read(at(200)).desk)
+    expect(fair).toEqual(
+      oddsOf(ether, etherHistory, 3_020, numbersOf("ETH")).fair
+    )
+    expect(score.verdict).toMatchObject({ kind: "trade", side: "yes" })
+    expect(engine.view(ether.ticker, at(200))?.model).toBe(fair?.yes)
+    expect(engine.features(ether.ticker, at(200))).toHaveLength(FEATURES.length)
+  })
+
+  it("is a Bitcoin engine whether Bitcoin is named or not", () => {
+    const [named, plain] = [start({ ...proven, coin: "BTC" }), start(proven)]
+    for (const engine of [named, plain])
+      play(
+        engine,
+        hello(200),
+        markets(window),
+        tick(200, 50_300),
+        quote(200, 60, 61)
+      )
+    expect(current(plain.read(at(200)).desk).score.verdict.kind).toBe("trade")
+    expect(named.read(at(200))).toEqual(plain.read(at(200)))
+  })
+
+  it("follows the price of a coin without numbers, and has no odds for it", () => {
+    const unknown = market({ ticker: "KXNOPE15M-26DEC281015-15", coin: "NOPE" })
+    const learned = { KXNOPE15M: learnedWith(0.5, 0.02, OPEN) }
+    const engine = start({ coin: "NOPE", learned })
+    play(engine, hello(0), markets(unknown))
+    play(
+      engine,
+      ...range(0, 200).map((s) => tick(s, 50_300)),
+      quote(200, 60, 61, { ticker: unknown.ticker })
+    )
+    const { desk } = engine.read(at(200))
+    expect(desk.index).toMatchObject({
+      value: 50_300,
+      change1m: 0,
+      sd15m: null,
+    })
+    expect(current(desk)).toMatchObject({
+      fair: null,
+      score: { model: null, market: 0.605, blended: null },
+    })
+    expect(current(desk).score.verdict.kind).toBe("wait")
+    expect(current(desk).path).toHaveLength(201)
+    expect(current(desk).path.every(({ model }) => model === null)).toBe(true)
+    expect(engine.view(unknown.ticker, at(200))).toMatchObject({
+      model: null,
+      blended: null,
+      lastWindowSd: null,
+    })
+    expect(engine.features(unknown.ticker, at(200))).toBeNull()
+  })
+
+  it("has no odds for a market about another coin than its own", () => {
+    // An engine follows one index. Bitcoin's says nothing about Ether, even where the strike would fit.
+    const other = market({ ticker: ether.ticker, coin: "ETH" })
+    expect(other.floorStrike).toBe(window.floorStrike)
+    const learned = { ...proven.learned, KXETH15M: proven.learned.KXBTC15M }
+    const engine = start({ learned })
+    play(engine, hello(200), markets(window, other), tick(200, 50_300))
+    play(engine, quote(200, 60, 61), etherQuote(200))
+    expect(engine.view(window.ticker, at(200))?.model).toBeGreaterThan(0.8)
+    expect(engine.view(other.ticker, at(200))).toMatchObject({
+      bid: 6_000,
+      model: null,
+      blended: null,
+    })
+    expect(engine.features(other.ticker, at(200))).toBeNull()
+    // The other way round: Ether's engine has nothing to say about a Bitcoin market.
+    const ethers = start({ coin: "ETH", learned })
+    play(ethers, hello(200), markets(other, window), tick(200, 50_300))
+    play(ethers, quote(200, 60, 61), etherQuote(200))
+    expect(ethers.view(other.ticker, at(200))?.model).toBeGreaterThan(0.8)
+    expect(ethers.view(window.ticker, at(200))?.model).toBeNull()
   })
 })
 

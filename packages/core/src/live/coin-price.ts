@@ -1,10 +1,11 @@
 /**
- * What the engine knows about Bitcoin's price: every reading of the last 20
+ * What the engine knows about one coin's price: every reading of the last 20
  * minutes, the last hour by the second and two days by the minute.
  *
  * The official index and our own estimate can arrive side by side. They are kept
  * apart, and wherever there is an official reading, that one counts.
  */
+import { THRESHOLDS } from "../decide"
 import type { IndexTick } from "../market"
 import { addReading, createWindow } from "../pricing/settlement"
 import type { SettlementWindow } from "../pricing/settlement"
@@ -16,6 +17,8 @@ import {
   returnVariance,
 } from "../pricing/volatility"
 import type { MinuteClose, Volatility } from "../pricing/volatility"
+import { BITCOIN_MODEL } from "../pricing/volatility-coins"
+import type { CoinModel } from "../pricing/volatility-coins"
 import { squaredMoves } from "../readings"
 import { createRecent } from "./recent"
 
@@ -23,7 +26,14 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const WINDOW = 15 * MINUTE
 
-/** The official index comes once a second. After this long without it our own estimate takes over. */
+/**
+ * The official index comes once a second. When its newest reading is older than
+ * this, our own estimate counts, if it has reached a later second. This is the age
+ * up to which a reading is good for odds, so the odds go on without a break while
+ * one of the two sources does.
+ */
+const SILENCE_MS = THRESHOLDS.maxIndexAgeMs
+/** How long one official reading stands for the seconds after it: in the price of a moment long ago, and in the measure of a minute. */
 const OFFICIAL_MS = 5 * SECOND
 /** After this long without any reading the price is unknown. */
 export const READING_MS = 15 * SECOND
@@ -32,14 +42,14 @@ const MINUTES_OF_READINGS = 20
 const READINGS_KEPT = MINUTES_OF_READINGS * 60
 const MINUTES_KEPT = 2 * HISTORY_MINUTES
 
-export interface Bitcoin {
+export interface CoinPrice {
   /** Late and repeated readings are fine. False when this one adds nothing. */
   add(tick: IndexTick): boolean
   /** Adds a longer history, oldest first. Minutes seen here are kept if they ended later or were measured by official readings. */
   addHistory(closes: readonly MinuteClose[]): void
   /** Forgets our own estimates, because the clock that dated them was set back. Finished minutes stay. */
   dropEstimates(): void
-  /** The newest reading at or before `ts` that counts. */
+  /** The reading that counts at `ts`: the newest official one, or our own estimate once the official index has been silent for too long. */
   latest(ts: number): IndexTick | null
   /** The price at `ts`. Null when unknown, or when the last reading before it was too old by then. */
   at(ts: number): number | null
@@ -47,13 +57,22 @@ export interface Bitcoin {
   closeBefore(ts: number): number | null
   /** What was known at `ts` about the average that settles everything closing at `closeTs`. */
   settlement(closeTs: number, ts: number): SettlementWindow
-  /** How lively Bitcoin was expected to be at `ts`. Null without enough history or when that was out of date. */
+  /** How lively the coin was expected to be at `ts`. Null without enough history, when that was out of date, and for a coin without numbers. */
   volatility(ts: number): Volatility | null
-  /** How far Bitcoin moved in the 15 minutes before `openTs`, in standard deviations expected at that moment. Null while unknown. */
+  /** How far the coin moved in the 15 minutes before `openTs`, in standard deviations expected at that moment. Null while unknown. */
   windowBefore(openTs: number): number | null
 }
 
-export function createBitcoin(): Bitcoin {
+/**
+ * @param model The coin's numbers (`modelOf` in pricing/volatility-coins.ts). Left out, they are Bitcoin's.
+ *   Null for a coin that has none: its price is followed, and nothing is forecast.
+ */
+export function createCoinPrice(
+  model: CoinModel | null = BITCOIN_MODEL
+): CoinPrice {
+  const forecastFrom = (closes: readonly MinuteClose[]): Volatility | null =>
+    model && createVolatility(closes, model)
+
   /** By source, at most one reading a second, newest last. */
   const readings = { official: [] as IndexTick[], estimate: [] as IndexTick[] }
   const recent = {
@@ -72,9 +91,19 @@ export function createBitcoin(): Bitcoin {
   function latest(ts: number): IndexTick | null {
     const official = readings.official[lastBefore(readings.official, ts)]
     const own = readings.estimate[lastBefore(readings.estimate, ts)]
-    const leads = official && !(own && own.ts - official.ts >= OFFICIAL_MS)
-    return (leads ? official : own) ?? null
+    if (!official || !own) return official ?? own ?? null
+    // A second that the official index has reached is never the estimate's.
+    const isSilent =
+      ts - official.ts > SILENCE_MS && secondOf(own) > secondOf(official)
+    return isSilent ? own : official
   }
+
+  /** The time of the newest reading of either source. */
+  const newestTs = (): number =>
+    Math.max(
+      readings.official.at(-1)?.ts ?? -Infinity,
+      readings.estimate.at(-1)?.ts ?? -Infinity
+    )
 
   function at(ts: number): number | null {
     const reading = latest(ts)
@@ -88,7 +117,7 @@ export function createBitcoin(): Bitcoin {
     const minute = Math.floor(ts / MINUTE) * MINUTE
     if (earlier?.minute !== minute) {
       const known = minutes.filter((one) => one.ts <= minute)
-      earlier = { minute, volatility: createVolatility(known) }
+      earlier = { minute, volatility: forecastFrom(known) }
     }
     return earlier.volatility
   }
@@ -109,7 +138,7 @@ export function createBitcoin(): Bitcoin {
     earlier = null
     // After a long gap the forecast starts again from the minutes that are known.
     volatility =
-      (volatility && addMinute(volatility, minute)) ?? createVolatility(minutes)
+      (volatility && addMinute(volatility, minute)) ?? forecastFrom(minutes)
   }
 
   /** The minute that ended at `ts` as the official index saw it. Null when part of that is missing or still to come. */
@@ -135,7 +164,7 @@ export function createBitcoin(): Bitcoin {
     const measured = measure(ts)
     if (!measured) return
     minutes = minutes.with(place, measured)
-    volatility = createVolatility(minutes) ?? volatility
+    volatility = forecastFrom(minutes) ?? volatility
     earlier = null
   }
 
@@ -145,7 +174,7 @@ export function createBitcoin(): Bitcoin {
       if (!insert(readings[tick.source], tick)) return false
       recent[tick.source].add(tick)
 
-      const { ts, value } = latest(Infinity) ?? tick
+      const { ts, value } = latest(newestTs()) ?? tick
       // A reading exactly on the minute is the last one of the minute that ends there.
       const end = Math.ceil(ts / MINUTE) * MINUTE
       if (running && end > running.ts) finish(running)
@@ -168,7 +197,7 @@ export function createBitcoin(): Bitcoin {
         ),
         ...minutes.filter(({ ts }) => ts > last.ts),
       ]
-      volatility = createVolatility(minutes) ?? volatility
+      volatility = forecastFrom(minutes) ?? volatility
       earlier = null
       // A minute that nobody watched is still known by its last price on one exchange.
       for (const { ts, close: value } of closes.slice(-MINUTES_OF_READINGS))

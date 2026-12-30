@@ -94,7 +94,10 @@ its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
-use the median of several exchanges (`estimate`), and the page says so. The
+use the median of several exchanges (`estimate`), and the page says so. When the
+official index says nothing for more than two seconds, the estimate stands in until it
+is back. Odds need a reading that is at most two seconds old, so they go on without a
+break (`live/coin-price.ts`). The
 official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
@@ -112,8 +115,10 @@ every hour in a private S3 bucket and the shifts keep theirs in the Blob store. 
 
 ## From price to verdict
 
-1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
-   volatility into odds. Kalshi's price is not an input.
+1. `pricing/` turns the coin's price, the strike, the time left and recent
+   volatility into odds. Kalshi's price is not an input. Every coin has numbers of its
+   own for this, fitted on its own index (`pricing/volatility-coins.ts`). One engine
+   follows one coin, and a coin without numbers gets no odds of our own.
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.
