@@ -250,6 +250,31 @@ test.describe("Strategies", () => {
     await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
   })
 
+  test("asks before one strategy takes the place of several", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "set")
+    const button = card(main, "4.").getByRole("button", {
+      name: "Assign to the paper bot: Learned odds 4",
+    })
+    await button.click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("Trade only this strategy?")
+    await expect(dialog).toContainText(/The paper bot has \d strategies\./)
+    // The way to keep them all leads to where they are changed.
+    await expect(
+      dialog.getByRole("link", { name: "Change the strategies" })
+    ).toHaveAttribute("href", "/bot?side=paper&tab=setup")
+    await looksRight(page, "strategies-in-place-of-several")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await button.click()
+    await dialog.getByRole("button", { name: "Trade only this one" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
+  })
+
   test("deletes a saved rule after asking", async ({ page, context }) => {
     const main = await open(page, context)
     await card(main, "My patient one")

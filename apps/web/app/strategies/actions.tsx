@@ -2,7 +2,7 @@
 
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
-import { Button } from "@ktrader/ui/components/button"
+import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
   Dialog,
   DialogContent,
@@ -14,16 +14,18 @@ import {
 import { dollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as React from "react"
 
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
-import type { BotSide } from "@/app/bot/side"
+import { type BotSide, sidePath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
 import { BOT_NAMES } from "@/components/strategy-results/words"
 
+import type { StrategiesRead } from "./load"
 import type { StrategyRef } from "./names"
 
 const OFFLINE =
@@ -83,27 +85,68 @@ function useRequest(onDone?: () => void) {
   return { busy, ended, isReading, run, forget: () => setEnded(null) }
 }
 
+/** What a bot asks before a strategy takes the place of what it trades. */
+interface Asks {
+  side: BotSide
+  title: string
+  text: string
+  /** The button that goes on. */
+  yes: string
+  /** Whether the strategy can also be added to the ones that the bot has. */
+  canAdd: boolean
+}
+
+/** Null when the strategy takes the place of one other, which its button says well enough. */
+function asksFirst(
+  side: BotSide,
+  {
+    isPaperRun,
+    strategiesOn,
+  }: Pick<StrategiesRead, "isPaperRun" | "strategiesOn">
+): Asks | null {
+  if (side === "paper" && isPaperRun)
+    return {
+      side,
+      title: "End the paper run?",
+      text: `The paper bot is on the paper run, which trades one frozen rule. Another strategy ends that run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+      yes: "End the run and assign",
+      canAdd: false,
+    }
+  const count = strategiesOn[side]
+  if (count < 2) return null
+  return {
+    side,
+    title: "Trade only this strategy?",
+    text: `The ${BOT_NAMES[side]} has ${count} strategies. This one takes the place of all of them. To trade it beside them, change the strategies on the Bot page.`,
+    yes: "Trade only this one",
+    canAdd: true,
+  }
+}
+
 /**
  * A button for each bot that puts this strategy on duty there, or a word that it is.
- * The paper bot asks once more while it is on the paper run, because that ends with it.
+ * A bot asks once more when more than one other strategy ends with it: the paper run,
+ * or a set of strategies.
  */
 export function AssignButtons({
   strategy,
   label,
   assigned,
   isPaperRun,
+  strategiesOn,
   onAssigned,
 }: {
   strategy: StrategyRef
   /** What the strategy is called, for a screen reader that hears only the button. */
   label: string
   assigned: readonly BotSide[]
-  isPaperRun: boolean
   /** For a page that asked for the strategy itself: it has to ask again. */
   onAssigned?: () => void
-}) {
+} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn">) {
   const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
+  // It stays when the dialog closes, so that the words do not go before the dialog does.
+  const [asks, setAsks] = React.useState<Asks | null>(null)
   const send = (side: BotSide): Promise<Ended> =>
     run(side, () => assign(side, strategy))
   return (
@@ -123,8 +166,10 @@ export function AssignButtons({
               aria-label={`Assign to the ${BOT_NAMES[side]}: ${label}`}
               onClick={() => {
                 forget()
-                if (side === "paper" && isPaperRun) setAsking(true)
-                else void send(side)
+                const first = asksFirst(side, { isPaperRun, strategiesOn })
+                if (first === null) return void send(side)
+                setAsks(first)
+                setAsking(true)
               }}
               className="touch-target"
             >
@@ -149,32 +194,40 @@ export function AssignButtons({
           if (!isOpen && busy === null) setAsking(false)
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>End the paper run?</DialogTitle>
-            <DialogDescription>
-              The paper bot is on the paper run, which trades one frozen rule.
-              Another strategy ends that run, which cannot be taken up again,
-              and opens a new paper account with{" "}
-              {dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.
-            </DialogDescription>
-          </DialogHeader>
-          <Problem problem={ended?.ok === false ? ended.text : null} />
-          <DialogFooter>
-            <NotNow />
-            <Button
-              disabled={busy !== null}
-              onClick={() =>
-                void send("paper").then(({ ok }) => {
-                  if (ok) setAsking(false)
-                })
-              }
-              className="touch-target"
-            >
-              {busy === "paper" ? "Assigning" : "End the run and assign"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        {asks !== null && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{asks.title}</DialogTitle>
+              <DialogDescription>{asks.text}</DialogDescription>
+            </DialogHeader>
+            <Problem problem={ended?.ok === false ? ended.text : null} />
+            <DialogFooter>
+              <NotNow />
+              {asks.canAdd && (
+                <Link
+                  href={sidePath(asks.side, "setup")}
+                  className={cn(
+                    buttonVariants({ variant: "outline" }),
+                    "touch-target"
+                  )}
+                >
+                  Change the strategies
+                </Link>
+              )}
+              <Button
+                disabled={busy !== null}
+                onClick={() =>
+                  void send(asks.side).then(({ ok }) => {
+                    if (ok) setAsking(false)
+                  })
+                }
+                className="touch-target"
+              >
+                {busy === null ? asks.yes : "Assigning"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
       </Dialog>
     </div>
   )

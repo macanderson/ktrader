@@ -698,9 +698,18 @@ describe("a bot that trades several strategies at once", () => {
         .filter((row) => row[key].includes("paper"))
         .map(({ ref }) => ref)
     const both = ["version:learned-odds@2", "version:learned-odds@4"]
+    expect((await readStrategiesPage(tools)).strategiesOn).toEqual({
+      paper: 1,
+      real: 1,
+    })
     await assignSet(store, viewer, NOW, LEGS)
     expect(await refsWith("assigned")).toEqual(both)
     expect(await refsWith("trading")).toEqual([])
+    // The buttons ask before one strategy takes the place of both.
+    expect((await readStrategiesPage(tools)).strategiesOn).toEqual({
+      paper: 2,
+      real: 1,
+    })
     await writeBotStatus(store, viewer, {
       ...STATUS,
       strategy: bodyHash(FAVORITES),

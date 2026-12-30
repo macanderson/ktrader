@@ -141,6 +141,8 @@ export interface StrategiesRead {
   own: StrategyRow[]
   /** True while the paper bot is on the paper run, which any other strategy ends. */
   isPaperRun: boolean
+  /** How many strategies each bot trades, or will from its next start on. 1 for a bot that nobody can read. */
+  strategiesOn: Record<BotSide, number>
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
   problems: string[]
@@ -450,6 +452,7 @@ export interface StrategyResult {
   title: string
   row: StrategyRow
   isPaperRun: boolean
+  strategiesOn: Record<BotSide, number>
   problems: string[]
 }
 
@@ -470,9 +473,9 @@ const titleOf = ({ ref, name }: StrategyRow): string => {
 export async function readStrategiesPage(
   bots: Record<BotSide, BotTools>
 ): Promise<StrategiesRead> {
-  const { strategies, own, isPaperRun, testedTs, problems } =
+  const { strategies, own, isPaperRun, strategiesOn, testedTs, problems } =
     await readEverything(bots)
-  return { strategies, own, isPaperRun, testedTs, problems }
+  return { strategies, own, isPaperRun, strategiesOn, testedTs, problems }
 }
 
 /**
@@ -484,12 +487,15 @@ export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
 ): Promise<(StrategyResult | null)[]> {
-  const { byHash, assigned, isPaperRun, problems } = await readEverything(bots)
+  const { byHash, assigned, isPaperRun, strategiesOn, problems } =
+    await readEverything(bots)
   const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
   // One rule on two coins is one strategy.
   return [...new Set(hashes)].map((hash) => {
     const row = hash === null ? undefined : byHash.get(hash)
-    return row ? { title: titleOf(row), row, isPaperRun, problems } : null
+    return row
+      ? { title: titleOf(row), row, isPaperRun, strategiesOn, problems }
+      : null
   })
 }
 
@@ -626,6 +632,10 @@ async function readEverything(
     own,
     isPaperRun:
       readings.paper !== null && paperRunStart(readings.paper.control) !== null,
+    strategiesOn: {
+      paper: assigned.paper?.length ?? 1,
+      real: assigned.real?.length ?? 1,
+    },
     testedTs: nightly
       .flatMap(({ lines }) => Object.values(lines))
       .reduce<number | null>(
