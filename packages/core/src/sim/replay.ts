@@ -66,12 +66,14 @@ export interface ReplaySettings {
  * It is asked when an order goes out, with the order's own limit. It is asked once
  * more when an order that trades at once finds a worse price than its limit, with
  * that price: the money that was meant for it may no longer buy all of it.
+ * `hasArrived` says which of the two it is, so that one order is not taken for two.
  */
 export type Fit = (
   order: Pick<OrderRequest, "book" | "price" | "qty" | "postOnly">,
   ts: number,
   held: Position,
-  entries: readonly Order[]
+  entries: readonly Order[],
+  hasArrived: boolean
 ) => Qty
 
 export interface Replay {
@@ -102,6 +104,8 @@ interface Arriving {
   order: Order
   at: number
   pricedAt: number
+  /** What the rule knew before it sent the order. */
+  before: RuleState
 }
 
 /** An order that waits at the exchange, or is on its way there. */
@@ -240,10 +244,10 @@ export function startReplay(
     const at = now.ts + delayMs
     if (at >= closeTs) return
     const qty = fit
-      ? fit(request, now.ts, run.position, entries())
+      ? fit(request, now.ts, run.position, entries(), false)
       : request.qty
     if (!(qty > 0)) {
-      freeTurn(before)
+      freeTurn(before, now.ts)
       return
     }
     const order: Order = {
@@ -261,7 +265,7 @@ export function startReplay(
     }
     if (!request.postOnly) {
       const pricedAt = Math.max(at, now.ts + LEAST_DELAY_MS)
-      run.arriving = { order, at, pricedAt }
+      run.arriving = { order, at, pricedAt, before }
       return
     }
     // It lives as long as the rule wanted, only everything happens later.
@@ -271,14 +275,15 @@ export function startReplay(
   }
 
   /**
-   * An order that did not go out bought nothing. For a rule that buys in turns it
-   * is then none of the buys that the rule may make, and no pause follows it. The
-   * turn itself is over. The bot counts the same way.
+   * An order that the money did not take bought nothing. For a rule that buys in
+   * turns it is then none of the buys that the rule may make, and no pause follows
+   * it. The turn of the moment `ts` is over. The bot counts the same way when an
+   * order of its own is refused.
    */
-  function freeTurn({ entries: bought }: RuleState): void {
+  function freeTurn({ entries: bought }: RuleState, ts: number): void {
     if (rule.every === undefined) return
     const everyMs = rule.every * 1_000
-    const turn = now.ts - sinceTurn(everyMs, closeTs, now.ts)
+    const turn = ts - sinceTurn(everyMs, closeTs, ts)
     run.state = {
       ...run.state,
       entries: bought,
@@ -286,7 +291,7 @@ export function startReplay(
     }
   }
 
-  function arrive({ order, at, pricedAt }: Arriving): void {
+  function arrive({ order, at, pricedAt, before }: Arriving): void {
     const { book, reduceOnly, price: limit } = order
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
     const qty = reduceOnly ? Math.min(order.qty, held) : order.qty
@@ -303,9 +308,16 @@ export function startReplay(
     const isWorse = book === "bid" ? found > limit : found < limit
     const taken =
       fit && isWorse
-        ? fit({ ...order, price: found, qty }, at, run.position, entries())
+        ? fit(
+            { ...order, price: found, qty },
+            at,
+            run.position,
+            entries(),
+            true
+          )
         : qty
     if (taken > 0) fill(order, found, taken, at)
+    else if (!reduceOnly) freeTurn(before, at)
     decide(at, false)
   }
 

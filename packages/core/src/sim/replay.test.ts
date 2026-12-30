@@ -1030,16 +1030,17 @@ describe("the money behind a rule", () => {
   })
 
   it("is asked again when the price ran past the limit on the way", () => {
-    const asked: [price: number, qty: number, ts: number][] = []
-    const fit: Fit = ({ price, qty }, ts) => {
-      asked.push([price, qty, ts])
+    const asked: [price: number, qty: number, ts: number, again: boolean][] = []
+    const fit: Fit = ({ price, qty }, ts, _held, _entries, hasArrived) => {
+      asked.push([price, qty, ts, hasArrived])
       return asked.length === 1 ? qty : 2 * CONTRACT
     }
     const { trades } = replay(jumping, five, { fit })
     // A sixtieth of the way from 50 to 90 cents is 50.67, and the closest price is 51.
+    // The second time it is told that the order has arrived, so that it is not taken for a new one.
     expect(asked).toEqual([
-      [5_000, 500, OPEN + 60_000],
-      [5_100, 500, OPEN + 60_000 + BOT],
+      [5_000, 500, OPEN + 60_000, false],
+      [5_100, 500, OPEN + 60_000 + BOT, true],
     ])
     expect(trades).toMatchObject([{ qty: 2 * CONTRACT, entryPrice: 5_100 }])
   })
@@ -1098,6 +1099,35 @@ describe("the money behind a rule", () => {
     expect(asked).toBe(7)
     expect(trades).toMatchObject([
       { qty: 2 * CONTRACT, entryTs: OPEN + 6 * 60_000 + BOT },
+    ])
+  })
+})
+
+describe("a turn whose order the money does not take on arrival", () => {
+  it("is not one of the buys that the rule may make", () => {
+    // Our odds say 99% all the time. YES costs 50 cents for a minute and 90 cents after that.
+    const bars = barsFrom(
+      Array.from({ length: 15 }, (_, bar): Row =>
+        bar === 0 ? [48, 50] : [88, 90]
+      ),
+      { odds: new Uint16Array(15).fill(9_900) }
+    )
+    const once: Rule = {
+      ...EVERY_MINUTE,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+      maxEntries: 1,
+    }
+    // The first order finds 51 cents where its limit was 50, and the money takes none of it at that price.
+    const fit: Fit = ({ qty }, _ts, _held, _entries, hasArrived) =>
+      hasArrived ? 0 : qty
+    const { trades } = replay(bars, once, { fit })
+    // So the one buy is still to come, and the next turn makes it at 90 cents.
+    expect(trades).toMatchObject([
+      { entryPrice: 9_000, entryTs: OPEN + 120_000 + BOT, exit: "result" },
+    ])
+    // Without the money in the way the first order fills at the 51 cents, and that was the one buy.
+    expect(replay(bars, once).trades).toMatchObject([
+      { entryPrice: 5_100, entryTs: OPEN + 60_000 + BOT },
     ])
   })
 })

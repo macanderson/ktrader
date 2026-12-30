@@ -47,7 +47,11 @@ export interface AccountMonth {
   trades: number
 }
 
-/** What the same days could have brought in another order. */
+/**
+ * What the same days could have brought in another order. A day that is drawn
+ * again trades in the account as it stands by then: every order gets the size
+ * that the same settings give it there, and none is larger than `mostContracts`.
+ */
 export interface AccountRange {
   /** How many times the days were drawn again. */
   paths: number
@@ -77,14 +81,15 @@ export interface AccountResult {
   tradingDays: number
   trades: number
   /**
-   * Trades cut down to `mostContracts`, and trades left out because the account
+   * Orders cut down to `mostContracts`, and trades left out because the account
    * could not pay for one contract: the stake was too small for one, or the cash
    * at hand was. A rule that looks again and again counts once until it gets in.
-   * A rule that buys in turns counts every turn.
+   * A rule that buys in turns counts every turn. An order is in one of the three
+   * counts at most: left out, or else cut to the cash, or else cut to the bound.
    */
   capped: number
   skipped: number
-  /** Trades made smaller because the cash at hand did not pay for all of the stake. Missing in results from before it was counted. */
+  /** Orders made smaller because the cash at hand did not pay for all of the stake. Missing in results from before it was counted. */
   trimmed?: number
   fees: Micros
   /** Growth in an average month of 30 days as a share: 0.25 is 25%. Null with fewer than two days. */
