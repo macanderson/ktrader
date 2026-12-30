@@ -1,7 +1,8 @@
 /**
  * The command line. It knows no capability by name: it reads the list from the web app and
- * sends the input there, so a new capability is a new command at once. A change is only
- * asked for. There is no command that approves one, and the token could not.
+ * sends the input there, so a new capability is a new command at once. A change to a bot
+ * happens at once, and one marked with a star is only asked for. There is no command that
+ * approves one, and the token could not.
  */
 import { flagOf, inputFrom, type Schema, typesOf, UsageError } from "./flags"
 
@@ -23,15 +24,24 @@ export interface Surroundings {
 /** How it ends, for scripts. */
 export const EXIT = { done: 0, failed: 1, usage: 2, asked: 3 } as const
 
+/** The owner's own ktrader. Its address is public, on the page of the repository. */
+const OWNERS = "https://ktrader-alpha.vercel.app"
+
 const HELP = `ktrader <command> [--flag value]
 
   ktrader help              every command
   ktrader help <command>    what one takes
   ktrader <command> --json '{"side":"paper"}'
 
-Settings: KTRADER_URL, the address of your ktrader, and KTRADER_TOKEN, the value
-of AGENT_ACCESS_TOKEN there. Answers are JSON.
+Commands for the bots happen at once, also with real money.
+Settings: KTRADER_TOKEN, the value of AGENT_ACCESS_TOKEN in Vercel. A cloud session
+leaves it out: its network adds the saved token. KTRADER_URL only for another
+address than ${OWNERS}. Answers are JSON.
 Exit code: 0 done, 1 failed, 2 wrong use, 3 waits for your approval in the app.`
+
+const NO_TOKEN = `ktrader does not know this caller. On your own computer, set KTRADER_TOKEN to the
+value of AGENT_ACCESS_TOKEN in Vercel. In a cloud session, save it as a network
+secret of the environment for this host. docs/agent.md says how.`
 
 /** Something that the person can put right. The message says how. */
 class Problem extends Error {}
@@ -74,10 +84,8 @@ export async function run(
   { env, fetch: send, out, err }: Surroundings
 ): Promise<number> {
   async function ask(path: string, body?: unknown): Promise<unknown> {
-    const url = env.KTRADER_URL?.trim()
+    const url = env.KTRADER_URL?.trim() || OWNERS
     const token = env.KTRADER_TOKEN?.trim()
-    if (!url || !token)
-      throw new Problem("Set KTRADER_URL and KTRADER_TOKEN first.")
     const base = URL.parse(url)
     const isHere =
       base?.hostname === "localhost" || base?.hostname === "127.0.0.1"
@@ -89,7 +97,7 @@ export async function run(
       answer = await send(new URL(path, base), {
         method: body === undefined ? "GET" : "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
+          ...(token && { Authorization: `Bearer ${token}` }),
           "Content-Type": "application/json",
           "X-Ktrader-Client": "cli",
         },
@@ -98,8 +106,11 @@ export async function run(
         ...(body !== undefined && { body: JSON.stringify(body) }),
       })
     } catch {
-      throw new Problem(`${base.host} did not answer.`)
+      throw new Problem(
+        `${base.host} did not answer. In a cloud session, its network has to allow this host.`
+      )
     }
+    if (answer.status === 401) throw new Problem(NO_TOKEN)
     const said = (await answer.json().catch(() => null)) as unknown
     if (answer.ok && said !== null) return said
     const error = (said as { error?: unknown } | null)?.error
