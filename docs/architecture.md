@@ -229,11 +229,11 @@ The Backtest page shows them below the money, under "Can it be trusted?", each a
 question with its answer: holds, fails or open. The numbers are per contract, or of the
 rule at its own size, because they are about the rule and not about the money: a result
 that is counted again with other money keeps them. A weak result under the hard case of
-the later run is open, not failed. The worker posts the result first and then goes on to the checks,
-which arrive as a message of their own (`checks`), so no number of the result waits for
-them. The page keeps that worker until they are there and takes them only from the worker
-of the last result. When they cannot be worked out, the page says so and the result
-stands. The sentences are in `apps/web/lib/backtest/checks.ts`.
+the later run is open, not failed. The worker posts the result first and then goes on to
+the checks, which arrive as a message of their own (`checks`), so no number of the result
+waits for them. The page keeps that worker until they are there and takes them only from
+the worker of the last result. When they cannot be worked out, the page says so and the
+result stands. The sentences are in `apps/web/lib/backtest/checks.ts`.
 
 `runBacktest` takes no period and reports no progress, on purpose:
 

@@ -221,11 +221,12 @@ function laterLine({ later, real }: Checks): CheckLine {
     }
 
   // Bars have one price each, so they cannot show a price that is gone a second later.
+  const they = missed.orders === 1 ? "it" : "they"
   const gone =
     missed.orders === 0
       ? []
       : [
-          `An order to get in that allows no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more, and the rule looked again later. That happened to ${counted(missed.orders, "order", "orders")}. Bought at the price seen and held to the result, ${missed.orders === 1 ? "it" : "they"} would have ${madeEach(missed.paper / missed.qty)}.`,
+          `An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to ${counted(missed.orders, "order", "orders")}, and the rule looked again later. Bought at the price ${they} saw and held to the result, ${they} would have ${madeEach(missed.paper / missed.qty)}.`,
         ]
   const then =
     stats.trades === 0
@@ -234,7 +235,7 @@ function laterLine({ later, real }: Checks): CheckLine {
   const asItIs = `As it is, it ${madeEach(real.net)} in ${counted(real.trades, "trade", "trades")}.`
   const detail = [arrived, ...gone, then, asItIs].join(" ")
   const hardCase =
-    "This is the hard case. The data shows that a price moved, not when, and here every such move counts as one that came before the order. Live, part of these orders still fill. How many, this data cannot say."
+    "This is the hard case: the data shows that a price moved, not when, and every such move counts as one that came before the order. Live, part of these orders still fill."
 
   // A rule that loses as it is has nothing to keep.
   if (real.pnl <= 0)

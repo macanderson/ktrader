@@ -364,9 +364,9 @@ describe("orders a second later", () => {
   const how = (made: string) =>
     `${arrived} Then the rule ${made} a contract in 950 trades. ${asItIs}`
   const gone =
-    "An order to get in that allows no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more, and the rule looked again later. That happened to 210 orders. Bought at the price seen and held to the result, they would have made $0.099 a contract."
+    "An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to 210 orders, and the rule looked again later. Bought at the price they saw and held to the result, they would have made $0.099 a contract."
   const hardCase =
-    "This is the hard case. The data shows that a price moved, not when, and here every such move counts as one that came before the order. Live, part of these orders still fill. How many, this data cannot say."
+    "This is the hard case: the data shows that a price moved, not when, and every such move counts as one that came before the order. Live, part of these orders still fill."
 
   it("holds when the rule keeps half or more of its profit", () => {
     expect(lineOf("later")).toEqual({
@@ -441,7 +441,7 @@ describe("orders a second later", () => {
       { orders: 1, qty: 3 * CONTRACT, paper: -1.56 * DOLLAR }
     )
     expect(lineOf("later", one).detail).toContain(
-      "That happened to 1 order. Bought at the price seen and held to the result, it would have lost $0.52 a contract."
+      "That happened to 1 order, and the rule looked again later. Bought at the price it saw and held to the result, it would have lost $0.52 a contract."
     )
   })
 
