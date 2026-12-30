@@ -149,6 +149,35 @@ test.describe("Strategies", () => {
     await looksRight(page, "strategies")
   })
 
+  test("shows the last days beside what the bots bought, and moves a bot by one press", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const recent = main.getByRole("group", {
+      name: "The last 7, 28, and 90 days",
+    })
+    for (const days of [7, 28, 90])
+      await expect(
+        recent.getByRole("columnheader", { name: `Last ${days} days` })
+      ).toHaveCount(1)
+    await expect(
+      recent.getByRole("row").filter({ hasText: "Paper bot" })
+    ).not.toHaveCount(0)
+    const proposal = main
+      .getByRole("listitem")
+      .filter({ hasText: "For the paper bot" })
+    await expect(proposal).toContainText("in place of Learned odds 5")
+    await looksRight(page, "strategies-proposal")
+    // Nobody pressed yet, so the bot still trades version 5.
+    const onDuty = card(main, "5. Favorites, pays up to 10¢ more")
+    await expect(onDuty).toContainText("Assigned to the paper bot")
+    await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
+    await expect(onDuty).not.toContainText("Assigned to the paper bot")
+    // The better version is on duty: nothing is left to propose for this bot.
+    await expect(proposal).toHaveCount(0)
+  })
+
   test("assigns a version to the bot with real money, which the Bot page then names", async ({
     page,
     context,

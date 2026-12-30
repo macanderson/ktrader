@@ -30,7 +30,6 @@ import { BOT_NAMES } from "@/components/strategy-results/words"
 
 import type { StrategiesRead } from "./load"
 import type { StrategyRef } from "./names"
-import type { Proposal } from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
@@ -260,8 +259,8 @@ export function Proposals({
   if (proposals.length === 0)
     return (
       <p className="text-ui text-muted-foreground">
-        Nothing to propose today. No other version of a strategy that your bots
-        trade made more in the last 28 days and in the last 90.
+        Nothing to propose today. For every strategy that your bots trade, no
+        other version of it was surely better in the last days.
       </p>
     )
   return (
