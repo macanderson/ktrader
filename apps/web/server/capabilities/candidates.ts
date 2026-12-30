@@ -9,7 +9,7 @@
 import type { InputOf } from "@ktrader/capabilities/registry"
 import type { Rule } from "@ktrader/core"
 import { toRule } from "@ktrader/core/strategy/body"
-import { versionOf } from "@ktrader/core/strategy/catalog"
+import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
 import { readBody } from "@ktrader/core/strategy/upgrade"
 import { priceFromCents, priceToCents } from "@ktrader/core/units"
 import type {
@@ -17,12 +17,12 @@ import type {
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
 import {
+  candidateSeriesOf,
   type CandidateWritten,
   readCandidateList,
   wouldWriteCandidateDown,
   writeCandidateDown,
 } from "@ktrader/live/candidate-store"
-import { seriesOfMarket } from "@ktrader/live/strategies"
 
 import type { Answer } from "../http"
 
@@ -48,12 +48,16 @@ const centsWords = (cents: number): string =>
 /** The label of a rule's hash without its size, where the owner reads it. */
 const HASH_LABEL = "Hash of the rule, whatever its size"
 
+/** The latest moment that a date can hold. A list that was changed by hand can name a later one. */
+const LAST_DATE = 8.64e15
+
 function told(entry: CandidateEntry) {
   const rule = ruleOf(entry.body)
   const version = rule && versionOf(rule)
   return {
     place: entry.place,
-    written: at(entry.ts),
+    // Null for a time that is none: the list is then shown with its problem.
+    written: Math.abs(entry.ts) <= LAST_DATE ? at(entry.ts) : null,
     by:
       entry.by.kind === "person"
         ? "a signed-in person"
@@ -84,10 +88,11 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
       candidates: entries.slice(from, upTo).reverse().map(told),
       older: from > 0 ? from + 1 : null,
       problem,
+      // Empty for a kind of market on which no candidate is judged yet.
       replayedOn: {
-        updown: seriesOfMarket("updown"),
-        above: seriesOfMarket("above"),
-        range: seriesOfMarket("range"),
+        updown: candidateSeriesOf("updown"),
+        above: candidateSeriesOf("above"),
+        range: candidateSeriesOf("range"),
       },
       // Until candidates are replayed: `advanceStrategies` follows only the catalog.
       rounds:
@@ -107,9 +112,24 @@ const wishOf = (
   series,
   claim,
   line: priceFromCents(lineCents),
-  // Written down by the owner's yes: `approve.ts` is the only caller of `run`.
+  // Written down by the owner's yes: `approve.ts` is the only caller of `run`
+  // (`boundary.test.ts`).
   by: { kind: "person", id: viewer.userId },
 })
+
+/**
+ * Null for a line that a `Price` holds as it was given. A finer one is refused here and
+ * not by the schema: a step in a tool's schema is a word that not every model's
+ * provider takes.
+ */
+const lineProblem = ({ lineCents }: Asked): Answer<never> | null =>
+  Math.abs(priceToCents(priceFromCents(lineCents)) - lineCents) < 1e-9
+    ? null
+    : no(
+        400,
+        "bad_line",
+        "The line is finer than a hundredth of a cent. Give it in cents with two decimals at most: 1.5 for a cent and a half."
+      )
 
 const STATUS: Partial<
   Record<Extract<CandidateWritten, { ok: false }>["error"], number>
@@ -127,17 +147,23 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       if (!meant.ok) return meant
       const { rule, name } = meant.value
       // What cannot be written down is refused now, and not after the owner said yes.
+      const badLine = lineProblem(input)
+      if (badLine) return badLine
       const would = await wouldWriteCandidateDown(
         context.tools.store,
         wishOf(rule, input, context),
         context.tools.now()
       )
       if (!would.ok) return refused(would)
+      // The rule as the entry will hold it, which is how the engine rounds it.
+      const held = ruleOf(would.entry.body) ?? rule
+      const version = versionOf(held)
       // Not its place: another candidate may get that one first, and the yes holds all the same.
       return plan(
         "Write a rule down as a candidate. The entry can never be changed or taken out, and every later candidate has to show more.",
-        detail("Strategy", name),
-        detail("Rule", plainRule(rule)),
+        // As `candidates_list` will name it: by the catalog's version when the rule is one.
+        detail("Strategy", version ? versionName(version) : name),
+        detail("Rule", plainRule(held)),
         detail(HASH_LABEL, would.entry.bodyHash),
         detail("Replayed on", would.entry.series.join(", ")),
         detail("Has to make", centsWords(priceToCents(would.entry.line))),
@@ -147,10 +173,11 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
     async run(input, context) {
       const meant = await ruleMeant(input, context)
       if (!meant.ok) return meant
+      // A line that is too fine was refused when the request was made (`prepare`).
       const written = await writeCandidateDown(
         context.tools.store,
         wishOf(meant.value.rule, input, context),
-        context.tools.now()
+        () => context.tools.now()
       )
       return written.ok
         ? yes(

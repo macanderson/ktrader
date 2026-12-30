@@ -29,7 +29,8 @@
  */
 import { isId, isMoment } from "../go-live/values"
 import { parseRule } from "../rules/schema"
-import { toBody } from "../strategy/body"
+import type { RuleProblem } from "../rules/schema"
+import { parseBody, toBody } from "../strategy/body"
 import type { StrategyBody } from "../strategy/body"
 import { contentHash } from "../strategy/canonical"
 import { CONTRACT_TYPES } from "../strategy/catalog"
@@ -140,11 +141,13 @@ const isLine = (line: unknown): line is Price =>
   line >= 0 &&
   line < PRICE_ONE
 
+/** Without the character with code zero: a store refuses a text that holds it (`isText` in `@ktrader/db/check`). */
 const isClaim = (claim: unknown): claim is string =>
   typeof claim === "string" &&
   claim.trim() === claim &&
   claim.length > 0 &&
-  claim.length <= MOST_CLAIM_LENGTH
+  claim.length <= MOST_CLAIM_LENGTH &&
+  !claim.includes("\0")
 
 /** Looked at as it arrives: a stored entry or a wish from a door can hold anything. */
 const isWriter = (by: Readonly<Record<"kind" | "id", unknown>>): boolean =>
@@ -222,6 +225,12 @@ export const candidateAs = (
     (entry) => entry.bodyHash === bodyHash && sameSeries(entry.series, series)
   ) ?? null
 
+/** Where a rule does not work, in one sentence. */
+const ruleSentence = ([first]: readonly RuleProblem[]): string =>
+  first?.field
+    ? `The rule does not work at ${first.field}. ${first.message.replace(/\.?$/, ".")}`
+    : "This is no rule. Give the whole rule as data."
+
 /**
  * Writes a candidate down at the end of the list. The list that is passed in stays as
  * it is.
@@ -244,15 +253,15 @@ export function addCandidate(
       `${damage} Nothing is written down until the list is sound again.`
     )
   const parsed = parseRule(wish.rule)
-  if (!parsed.ok) {
-    const [first] = parsed.problems
-    return no(
-      "bad_rule",
-      first?.field
-        ? `The rule does not work at ${first.field}. ${first.message.replace(/\.?$/, ".")}`
-        : "This is no rule. Give the whole rule as data."
-    )
-  }
+  if (!parsed.ok) return no("bad_rule", ruleSentence(parsed.problems))
+  // The entry holds the rule as the engine rounds it, and rounding can bring two
+  // prices together: 19.999 and 20.001 cents are both 20. So the rule is checked a
+  // second time as it will stand. An entry that no engine can read would hold its
+  // place for good.
+  const checked = parseBody(
+    toBody(parsed.rule, CONTRACT_TYPES[parsed.rule.market])
+  )
+  if (!checked.ok) return no("bad_rule", ruleSentence(checked.problems))
   const series = seriesOf(wish.series)
   if (series === null)
     return no(
@@ -267,17 +276,22 @@ export function addCandidate(
   if (!isClaim(wish.claim))
     return no(
       "bad_claim",
-      `Say what the rule claims, in ${MOST_CLAIM_LENGTH.toString()} characters at most, without spaces around it.`
+      `Say what the rule claims, in ${MOST_CLAIM_LENGTH.toString()} characters at most, without spaces around it and without the character with code zero.`
     )
   if (!isWriter(wish.by))
     return no("bad_writer", "The candidate does not say who wrote it down.")
-  const last = entries.at(-1)
-  if (!isMoment(ts) || (last !== undefined && ts < last.ts))
+  if (!isMoment(ts))
     return no(
       "bad_time",
-      "The time of the entry lies before the newest entry of the list, or is no time. Check the clock."
+      "The clock gave no usable time, so the entry could not say when it was written. Try again."
     )
-  const body = toBody(parsed.rule, CONTRACT_TYPES[parsed.rule.market])
+  const last = entries.at(-1)
+  if (last !== undefined && ts < last.ts)
+    return no(
+      "bad_time",
+      "The newest entry of the list is from a later time than now. Try again in a minute. If this stays, a clock was wrong when that entry was written, and the list takes no entry until its time has come."
+    )
+  const { body } = checked
   const bodyHash = contentHash(body)
   const listed = candidateAs(entries, bodyHash, series)
   if (listed)

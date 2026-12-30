@@ -255,8 +255,11 @@ How a new rule earns its place:
    `packages/core/src/watch/candidate-list.ts` gives the entry its place, its time and a hash that holds the hash
    of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
    the same series gets no second place. The list is one stored document
-   (`packages/live/src/candidate-store.ts`): two writers get two places, a document that cannot be read is left
-   as it is, and a series on which the rule could never be replayed is refused. The capability
+   (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
+   left as it is. A candidate is a rule for up-or-down contracts, on series that are kept
+   (`candidateSeriesOf`). The test has to know before a round opens how many orders the round can hold, because
+   that says how far it can fall. For the price levels of an hour that depends on how many levels Kalshi lists,
+   and nothing reads that number yet, so such a rule is refused. The capability
    `candidates_list` reads it. `candidate_write` writes an entry down, and it asks the owner each time like
    every capability that reaches something saved: an entry is never taken back, and every later candidate has
    to show more because of it.

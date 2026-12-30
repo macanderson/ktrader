@@ -7,12 +7,12 @@
  *  - Two writers at once get two places. The document is written only while it is still
  *    the one that was read (`updateDocument`), so a place is given once.
  *  - A write whose answer was lost is not written a second time: the entry is there
- *    already, and it is told as written.
+ *    already, known by its hash at its place, and it is told as written.
  *  - A document that cannot be read is left as it is. Writing a new list over it would
  *    give the places 1, 2, 3 a second time, and the bar of every candidate with them.
  *  - A store that forgets at the next start gives no place at all.
- *  - A candidate names only series on which its kind of rule is replayed
- *    (`seriesOfMarket`). On any other it would use up its place and never see a round.
+ *  - A candidate names only series on which it can be judged (`candidateSeriesOf`).
+ *    On any other it would hold its place and never see a round.
  *
  * The whole list lies in one document, read and written whole. That suits a list of a
  * few thousand candidates. A longer one is cut into chapters: an entry's hash holds the
@@ -21,6 +21,11 @@
  * What it cannot see: that the newest entries were cut off, for example when an older
  * copy of the document was put back. The stored tests of the candidates, one for each
  * place with the hash of its entry, are the second witness for that.
+ *
+ * The list belongs to the deployment and not to an account: it is ktrader's own
+ * research. Its two capabilities need the feature `backtest`, which only the owner has
+ * today. Before customers get that feature, give the list an owner, or every customer
+ * reads it and writes into it.
  *
  * Nothing here can assign a rule, start a bot or change what one trades.
  */
@@ -116,22 +121,17 @@ export async function readCandidateList(
 export type CandidateWritten =
   CandidateAdded | { ok: false; error: "no_storage"; problem: string }
 
-/**
- * Whether the entry that the list holds for a wish's rule and series is what this very
- * wish wrote at this very time: everything else of it is the same too.
- */
-const isSameWriting = (
-  entry: CandidateEntry,
-  { line, claim, by }: CandidateWish,
-  ts: number
-): boolean =>
-  entry.ts === ts &&
-  entry.line === line &&
-  entry.claim === claim &&
-  entry.by.kind === by.kind &&
-  entry.by.id === by.id
-
 type FollowedOn = (market: RuleMarket) => readonly string[]
+
+/**
+ * The series on which a candidate for one kind of market can be judged: those of the
+ * up-or-down contracts. Before a round opens, the test has to know how many orders the
+ * round can hold, because that says how far it can fall. For up-or-down contracts the
+ * rule and its series say it. For the price levels of an hour it depends on how many
+ * levels Kalshi lists, and nothing reads that number yet.
+ */
+export const candidateSeriesOf: FollowedOn = (market) =>
+  market === "updown" ? seriesOfMarket("updown") : []
 
 /** What is refused before the list is read. Null when nothing is. */
 function refusedAtOnce(
@@ -150,16 +150,21 @@ function refusedAtOnce(
   const parsed = parseRule(wish.rule)
   if (!parsed.ok) return null
   const followed = followedOn(parsed.rule.market)
+  // Whatever series it names, and also when it names none.
+  if (followed.length === 0)
+    return {
+      ok: false,
+      error: "bad_series",
+      problem:
+        "Only a rule for up-or-down contracts can be written down as a candidate. A rule for another kind of market is not judged yet. Test it on past markets on the Backtest page.",
+    }
   const others = wish.series.filter((one) => !followed.includes(one))
   return others.length === 0
     ? null
     : {
         ok: false,
         error: "bad_series",
-        problem:
-          followed.length === 0
-            ? "No finished markets are kept for this kind of rule, so a candidate for it could never be replayed. Its place would be used up for nothing."
-            : `A rule of this kind is replayed on ${followed.join(", ")}. ${others.join(", ")} ${others.length === 1 ? "is" : "are"} not among them. Name only series from that list.`,
+        problem: `A rule of this kind is replayed on ${followed.join(", ")}. ${others.join(", ")} ${others.length === 1 ? "is" : "are"} not among them. Name only series from that list.`,
       }
 }
 
@@ -182,7 +187,7 @@ export async function wouldWriteCandidateDown(
   store: DocumentStore,
   wish: CandidateWish,
   ts: number,
-  followedOn: FollowedOn = seriesOfMarket
+  followedOn: FollowedOn = candidateSeriesOf
 ): Promise<CandidateWritten> {
   const refused = refusedAtOnce(store, wish, followedOn)
   if (refused) return refused
@@ -198,36 +203,39 @@ export async function wouldWriteCandidateDown(
  * A list whose newest entry lies in the future takes no entry until that time has come
  * (`bad_time`): a clock was wrong when it was written, and nothing here can tell which.
  *
- * @param ts Now, in epoch milliseconds. The caller reads the clock once, so a write
- *   that is made again after a lost answer finds its own entry.
- * @param followedOn The series on which a rule for one kind of market is replayed.
+ * @param now The clock, in epoch milliseconds. It is read each time the list is read:
+ *   when another writer came first, this entry is written after that one, and its time
+ *   says so.
+ * @param followedOn The series on which a rule for one kind of market can be judged.
  */
 export async function writeCandidateDown(
   store: DocumentStore,
   wish: CandidateWish,
-  ts: number,
-  followedOn: FollowedOn = seriesOfMarket
+  now: () => number,
+  followedOn: FollowedOn = candidateSeriesOf
 ): Promise<CandidateWritten> {
   const refused = refusedAtOnce(store, wish, followedOn)
   if (refused) return refused
   let written: CandidateWritten | null = null
+  // The entry that an earlier turn of the callback below sent to the store.
+  let sent: CandidateEntry | null = null
   await updateDocument(store, candidateListDocument, (saved, isDamaged) => {
-    const answer = answerOf(saved, isDamaged, wish, ts)
-    if (answer.ok) {
-      written = answer
-      return { entries: answer.entries }
-    }
     // This call's own write, of which the answer was lost on the way: `updateDocument`
-    // then asks again with the document that holds it.
-    written =
-      answer.error === "listed" && isSameWriting(answer.entry, wish, ts)
-        ? {
-            ok: true,
-            entries: [...(saved?.entries ?? [])],
-            entry: answer.entry,
-          }
-        : answer
-    return null
+    // then asks again with the document that holds it. A hash stands for every field
+    // of its entry and for the entry before it, so at that place it names this write
+    // and no other. Asked first: whoever wrote after it must not turn it into a refusal.
+    if (sent && saved) {
+      const mine = saved.entries[sent.place - 1]
+      if (mine?.hash === sent.hash) {
+        written = { ok: true, entries: [...saved.entries], entry: mine }
+        return null
+      }
+    }
+    const answer = answerOf(saved, isDamaged, wish, now())
+    written = answer
+    if (!answer.ok) return null
+    sent = answer.entry
+    return { entries: answer.entries }
   })
   // Assigned in the callback above, which the type checker does not follow.
   const answered = written as CandidateWritten | null

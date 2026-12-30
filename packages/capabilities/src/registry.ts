@@ -427,7 +427,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out, and every later candidate has to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out, and every later candidate has to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -452,10 +452,9 @@ export const CAPABILITIES = {
         .number()
         .min(0)
         .max(99.99)
-        .multipleOf(0.01)
         .default(0)
         .describe(
-          "What one contract has to make on average after fees before the rule counts as earning, in cents: 1.5 for a cent and a half."
+          "What one contract has to make on average after fees before the rule counts as earning, in cents with two decimals at most: 1.5 for a cent and a half."
         ),
     }),
   }),

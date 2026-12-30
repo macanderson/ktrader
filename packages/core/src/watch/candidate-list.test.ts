@@ -1,9 +1,23 @@
+/**
+ * The tests of the list of candidate rules, in these parts:
+ *
+ * 1. `addCandidate`: what gets a place, what an entry holds, and each refusal with its
+ *    sentence
+ * 2. `candidateListProblem`: each way in which a stored list can be wrong. A changed
+ *    field is tried with every hash worked out anew (`rehashed`), so only the check of
+ *    that field can find it
+ * 3. a damaged list: it takes no new candidate
+ * 4. `candidateAs` and `countsForCandidate`
+ */
 import { describe, expect, it } from "vitest"
 
 import type { Rule } from "../rule"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { LEARNED_ODDS } from "../rules/learned-odds"
+import { parseRule } from "../rules/schema"
+import { parseBody } from "../strategy/body"
 import { bodyHash } from "../strategy/catalog"
+import { sha256 } from "../strategy/sha256"
 import { PRICE_ONE } from "../units"
 import {
   addCandidate,
@@ -50,6 +64,39 @@ function refusal(
   const added = addCandidate(entries, one, ts)
   if (added.ok) throw new Error("It was written down.")
   return added
+}
+
+/**
+ * The hash of an entry, worked out here a second time in the form "c1". With it a test
+ * changes a field and keeps every hash sound, as somebody would who changes the list
+ * with care: then only the check of that field can find the change.
+ */
+const hashAgain = (
+  before: string,
+  { place, ts, bodyHash: name, series, line, claim, by }: CandidateEntry
+): string =>
+  sha256(
+    JSON.stringify([
+      "c1",
+      before,
+      place,
+      ts,
+      name,
+      series,
+      line,
+      claim,
+      by.kind,
+      by.id,
+    ])
+  )
+
+/** The list with every hash worked out anew. */
+function rehashed(entries: readonly CandidateEntry[]): CandidateEntry[] {
+  let before = ""
+  return entries.map((entry) => {
+    before = hashAgain(before, entry)
+    return { ...entry, hash: before }
+  })
 }
 
 const THREE = (): CandidateEntry[] =>
@@ -230,13 +277,50 @@ describe("addCandidate", () => {
     })
   })
 
-  it("refuses a time before the newest entry, and one that is no moment", () => {
+  it("refuses a time before the newest entry, and says to try again", () => {
     const entries = listOf(wish(FAVORITES))
-    expect(refusal(entries, wish(LEARNED_ODDS), NOW - 1).error).toBe("bad_time")
-    // Seconds in the place of milliseconds.
-    expect(refusal([], wish(FAVORITES), NOW / 1_000).error).toBe("bad_time")
-    expect(refusal([], wish(FAVORITES), NOW + 0.5).error).toBe("bad_time")
-    expect(refusal([], wish(FAVORITES), Number.NaN).error).toBe("bad_time")
+    const early = refusal(entries, wish(LEARNED_ODDS), NOW - 1)
+    expect(early.error).toBe("bad_time")
+    expect(early.problem).toMatch(/later time than now. Try again in a minute/)
+  })
+
+  it("refuses a time that is no moment", () => {
+    // Seconds in the place of milliseconds, half a millisecond, and no number.
+    for (const ts of [NOW / 1_000, NOW + 0.5, Number.NaN]) {
+      const answer = refusal(listOf(wish(FAVORITES)), wish(LEARNED_ODDS), ts)
+      expect(answer.error, ts.toString()).toBe("bad_time")
+      expect(answer.problem).toMatch(/no usable time/)
+    }
+  })
+
+  it("refuses a rule that works as it was typed and not as the engine rounds it", () => {
+    // 19.999 and 20.001 cents are both 20 cents to the engine, and a lowest price at
+    // the highest lets nothing through.
+    const tight = {
+      ...FAVORITES,
+      filters: {
+        ...FAVORITES.filters,
+        price: { min: 19.999, max: 20.001 },
+      },
+    }
+    expect(parseRule(tight).ok).toBe(true)
+
+    const answer = refusal([], wish(tight))
+    expect(answer.error).toBe("bad_rule")
+    expect(answer.problem).toMatch(/^The rule does not work at filters\.price/)
+  })
+
+  it("holds every rule in a form that the check of a stored rule passes", () => {
+    for (const { body } of THREE()) {
+      const checked = parseBody(body)
+      expect(checked.ok && checked.body).toEqual(body)
+    }
+  })
+
+  it("refuses a claim with the character with code zero, which no store keeps", () => {
+    const answer = refusal([], wish(FAVORITES, { claim: "It wins.\0More." }))
+    expect(answer.error).toBe("bad_claim")
+    expect(answer.problem).toMatch(/code zero/)
   })
 
   it("takes two candidates in the same millisecond, in the order they came", () => {
@@ -365,11 +449,94 @@ describe("candidateListProblem", () => {
     ).toMatch(/place 2\b/)
   })
 
-  it("finds a rule that stands in the list twice, though each entry is whole", () => {
-    // Two lists that were each written honestly, put one after the other by hand.
-    const [first] = listOf(wish(FAVORITES))
-    if (!first) throw new Error("One entry.")
-    expect(candidateListProblem([first, { ...first, place: 2 }])).not.toBeNull()
+  it("works the hashes out as this file does a second time", () => {
+    expect(rehashed(THREE())).toEqual(THREE())
+  })
+
+  // Every hash is sound in these lists, so only the check of the field itself can
+  // find what is wrong.
+  it.each<[string, RegExp, (entry: CandidateEntry) => Partial<CandidateEntry>]>(
+    [
+      [
+        "a time before the entry ahead of it",
+        /has a time that is no time, or one before/,
+        () => ({ ts: NOW - 1 }),
+      ],
+      [
+        "a time that is no moment",
+        /has a time that is no time/,
+        ({ ts }) => ({ ts: ts + 0.5 }),
+      ],
+      [
+        "series out of order",
+        /sorted list without repeats/,
+        () => ({ series: ["KXSOL15M", "KXETH15M"] }),
+      ],
+      [
+        "a series twice",
+        /sorted list without repeats/,
+        () => ({ series: ["KXETH15M", "KXETH15M"] }),
+      ],
+      ["no series", /sorted list without repeats/, () => ({ series: [] })],
+      ["half a line", /a line, a claim or a writer/, () => ({ line: 12.5 })],
+      [
+        "a line of a whole dollar",
+        /a line, a claim or a writer/,
+        () => ({ line: PRICE_ONE }),
+      ],
+      [
+        "a claim with a space ahead",
+        /a line, a claim or a writer/,
+        () => ({ claim: " It wins." }),
+      ],
+      [
+        "a claim with the character with code zero",
+        /a line, a claim or a writer/,
+        () => ({ claim: "It wins.\0" }),
+      ],
+      [
+        "a writer of no kind",
+        /a line, a claim or a writer/,
+        ({ by }) => ({ by: { ...by, kind: "robot" as "agent" } }),
+      ],
+      [
+        "a writer without an id",
+        /a line, a claim or a writer/,
+        ({ by }) => ({ by: { ...by, id: "" } }),
+      ],
+    ]
+  )("finds %s, though every hash is sound", (_, sentence, changed) => {
+    for (const at of [1, 2]) {
+      const list = rehashed(
+        change(at, (entry) => ({ ...entry, ...changed(entry) }))
+      )
+      const problem = candidateListProblem(list)
+      expect(problem).toMatch(new RegExp(`place ${(at + 1).toString()}\\b`))
+      expect(problem).toMatch(sentence)
+    }
+  })
+
+  it("finds a rule that stands in the list twice, though every hash is sound", () => {
+    const [first, second] = THREE()
+    if (!first || !second) throw new Error("Two entries.")
+    const twice = rehashed([
+      first,
+      second,
+      { ...first, place: 3, ts: second.ts },
+    ])
+    expect(candidateListProblem(twice)).toMatch(
+      /place 3\b.*holds already, on the same series/
+    )
+    // On other series it is another candidate.
+    expect(
+      candidateListProblem(
+        rehashed([
+          first,
+          second,
+          { ...first, place: 3, ts: second.ts, series: ["KXXRP15M"] },
+        ])
+      )
+    ).toBeNull()
   })
 
   it("cannot see that the newest entries were cut off: what is left is a sound list", () => {
