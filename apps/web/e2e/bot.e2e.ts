@@ -632,6 +632,58 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Nothing trades now.")
   })
 
+  test("gives the bot with real money five strategies with one click, and leaves its settings and its start to the owner", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "choose", true)
+    const main = await openReal(page)
+    const best = panel(main, "Our best setup")
+    const setups = best.getByRole("button", {
+      name: /^Trade this setup with real money: .+$/,
+    })
+    await expect(setups).toHaveCount(3)
+    await expect(setups.first()).toHaveText("Trade this setup")
+    // The same scores and the same order as on paper.
+    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
+    await expect(setups.first()).toHaveAttribute(
+      "aria-label",
+      "Trade this setup with real money: Bitcoin, both rules"
+    )
+    await expect(best).toContainText(
+      "The bot trades the setup with the trading settings of this page, which stay as they are."
+    )
+    await expect(best).toContainText("It begins when you start the bot.")
+    await looksRight(page, "bot-real-setups")
+    await best
+      .getByRole("button", { name: /: Four coins, five strategies$/ })
+      .click()
+
+    // The bot has it, so the card makes room. Nothing is started.
+    await expect(best).toHaveCount(0)
+    await expect(main).toContainText(
+      "5 strategies are assigned. The next start trades them."
+    )
+    await expect(panel(main, "Bot status")).toContainText("Nothing trades now.")
+    await expect(
+      main.getByRole("button", { name: "Start the bot" })
+    ).toBeVisible()
+    await show(main, "History")
+    const commands = panel(main, "Commands").getByRole("listitem")
+    await expect(commands).toHaveCount(1)
+    await expect(commands).toContainText(
+      "Assign 5 strategies on Bitcoin, Ethereum, Solana, and XRP"
+    )
+    await show(main, "Setup")
+    await expect(best).toContainText("The next start trades this.")
+    await expect(setups).toHaveCount(2)
+    await expect(panel(main, "Trading settings")).toContainText(
+      "Trade size10Contracts each time"
+    )
+    await expect(panel(main, "Limits")).toContainText("Loss in a day$60.00")
+    await looksRight(page, "bot-real-setups-chosen")
+  })
+
   test("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async ({
     page,
     context,

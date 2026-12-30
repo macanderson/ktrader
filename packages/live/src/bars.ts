@@ -170,17 +170,30 @@ export function createBarsLoader(
     if (!first || !last) return []
     const hours = Math.ceil((last.closeTs - first.openTs) / HOUR) + HOURS_BEFORE
     const marketsTs = await archiveEnd(signal)
+    // Nobody wants the rest once a part has failed. Whoever reads next would stand in line
+    // behind it, for four minutes after a day of the archive.
+    const givenUp = new AbortController()
+    const wanted = signal
+      ? AbortSignal.any([signal, givenUp.signal])
+      : givenUp.signal
     const [index, found] = await Promise.all([
-      indexOf(coin)(last.closeTs, hours),
+      indexOf(coin)(last.closeTs, hours).then((read) => {
+        // A hole for want of an answer would stay in the data for good.
+        if (read.failed > 0)
+          throw new Error(
+            `Kalshi's chart of the ${coin.name} index did not load.`
+          )
+        return read
+      }),
       Promise.all(
         groups.map((group) =>
-          readGroup(group, group.openTs < marketsTs, signal, onWaiting)
+          readGroup(group, group.openTs < marketsTs, wanted, onWaiting)
         )
       ),
-    ])
-    // A hole for want of an answer would stay in the data for good.
-    if (index.failed > 0)
-      throw new Error(`Kalshi's chart of the ${coin.name} index did not load.`)
+    ]).catch((error: unknown) => {
+      givenUp.abort(error)
+      throw error
+    })
 
     const closes = new Map(index.minutes.map(({ ts, close }) => [ts, close]))
     const bars = found

@@ -9,7 +9,7 @@ import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
-import { planOfSetup } from "./setups"
+import { commandOfSetup, planOfSetup } from "./setups"
 
 const NEWEST = { engine: ENGINE_VERSION, sets: true, grows: true }
 const LEARNED = "learned-odds@10"
@@ -91,5 +91,37 @@ describe("the plan of a setup", () => {
     ])
     expect(planOfSetup(set, { ...NEWEST, grows: undefined })).toBeNull()
     expect(planOfSetup(set, null)).not.toBeNull()
+  })
+})
+
+describe("the command of a setup", () => {
+  const sent = (side: "paper" | "real", ...strategies: SetupStrategy[]) => {
+    const found = planOfSetup(of(...strategies), NEWEST)
+    if (found === null) throw new Error("This bot cannot trade it.")
+    return commandOfSetup(found, side)
+  }
+  const strategy = `version:${LEARNED}`
+
+  it("starts the bot on paper over, and gives the bot with real money the strategies alone", () => {
+    const eth = {
+      ...{ ...bitcoin, coin: "ETH", share: 0.25 },
+      grows: true as const,
+    }
+    const legs = [
+      { id: "btc", strategy, markets: [{ series: "KXBTC15M", share: 1 }] },
+      {
+        id: "eth",
+        strategy,
+        markets: [{ series: "KXETH15M", share: 0.25, grows: true }],
+      },
+    ]
+    expect(sent("paper", bitcoin, eth)).toEqual({ kind: "start_over", legs })
+    expect(sent("real", bitcoin, eth)).toEqual({ kind: "assign_set", legs })
+  })
+
+  it("names one strategy with the whole stake on Bitcoin alone, which a bot of any age trades", () => {
+    expect(sent("paper", bitcoin)).toEqual({ kind: "start_over", strategy })
+    expect(sent("real", bitcoin)).toEqual({ kind: "assign", strategy })
+    expect(sent("real", { ...bitcoin, share: 0.5 }).kind).toBe("assign_set")
   })
 })
