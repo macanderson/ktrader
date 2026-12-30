@@ -1,12 +1,12 @@
 /** What recovery puts into books that do not know an order: what counts, and what is not asked for. */
 import type { MarketSpec } from "@ktrader/core"
-import { CONTRACT } from "@ktrader/core"
+import { CONTRACT, UNKNOWN_SHARD } from "@ktrader/core"
 import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import type { BotSaved } from "@ktrader/db"
 import { memoryStore, readBotState } from "@ktrader/db"
 import type { OrderReport } from "@ktrader/kalshi/order-wire"
-import { NOON } from "@ktrader/kalshi/testing/markets"
+import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
@@ -14,6 +14,7 @@ import {
   kalshiBookkeeper,
   withLostOrders,
 } from "./journal-recovery"
+import { shardOf } from "./saved"
 import { market } from "./testing/bench"
 import { dollars } from "./testing/shared-account"
 import { A, setUp, stopAll, TAKE } from "./testing/exchange-desk"
@@ -86,6 +87,32 @@ describe("orders that the books do not know", () => {
     expect(others).toEqual([])
     expect(rule).toEqual({ ...NEW_RULE_STATE, entries: 1, sent: 5 })
     expect(Object.keys(whole.rules)).toEqual([ruleKey(null, A)])
+  })
+
+  it("take the books to the exchange that the newest of them went to", async () => {
+    const { saved, runId, spec } = await running()
+    const at = (n: number, ticker: string) =>
+      report(`${runId}-${ticker}-${n}`, {
+        ticker,
+        createdTs: spec.openTs + n * 1_000,
+        isOpen: true,
+      })
+    const found = async (
+      reports: readonly OrderReport[],
+      shards: Record<string, number>,
+      books: Parameters<typeof withLostOrders>[0] = saved
+    ) => {
+      const { saved: whole } = await withLostOrders(books, reports, (ticker) =>
+        Promise.resolve({ ...spec, ticker, shard: shards[ticker] ?? 2 })
+      )
+      return shardOf(whole)
+    }
+    const both = [at(7, "NEXT"), at(4, A)]
+    expect(await found(both, { NEXT: 5 })).toBe(5)
+    // Books that are on it already, and nothing new.
+    expect(await found([], {}, { ...saved, shard: 5 })).toBe(5)
+    expect(await found(both, { [A]: 5 }, { ...saved, shard: 5 })).toBe(2)
+    expect(await found(both, { NEXT: UNKNOWN_SHARD })).toBe(2)
   })
 
   it("do not ask for a market that nothing needs", async () => {
@@ -161,5 +188,36 @@ describe("the orders that Kalshi is asked for", () => {
     }
     expect(await found(3)).toEqual(["ours"])
     expect(await found(undefined)).toEqual([])
+  })
+
+  it("are those of all of Kalshi's exchanges, because the bot may have gone to another one", async () => {
+    const desk = await setUp("real")
+    const { floor, credentials, hosts } = desk.exchange
+    const there = windowSpec(NOON, { ticker: "THERE", shard: 5 })
+    desk.list(there)
+    floor.deposit(dollars(10), 5)
+    for (const ticker of [A, there.ticker])
+      floor.place({
+        clientId: ticker,
+        ticker,
+        book: "bid",
+        price: 1_000,
+        qty: CONTRACT,
+        tif: "gtc",
+        postOnly: false,
+        reduceOnly: false,
+        expiresTs: null,
+        groupId: null,
+      })
+    const bookkeeper = kalshiBookkeeper(
+      credentials,
+      hosts,
+      desk.clock.now,
+      undefined
+    )
+    const found = await bookkeeper.orders(0, 0)
+    expect(found.map(({ clientId }) => clientId).sort()).toEqual(
+      [A, there.ticker].sort()
+    )
   })
 })

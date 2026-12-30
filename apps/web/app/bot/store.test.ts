@@ -1,4 +1,5 @@
 import {
+  type BotPlan,
   type BotStatus,
   type BotStatusDetails,
   type BotTurn,
@@ -6,7 +7,9 @@ import {
   defaultPlan,
   type Order,
   planFor,
+  type Rule,
 } from "@ktrader/core"
+import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { tradeOf, tradeStats } from "@ktrader/core/records/bot-trades"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { describe, expect, it } from "vitest"
@@ -339,6 +342,45 @@ describe("the page's side of the bot", () => {
     answers.reading = () => ({
       ok: true,
       value: running(5, { turns: [decided()] }),
+    })
+    await watch()
+    expect(calls.reading).toBe(2)
+    await watch()
+    expect(calls.reading).toBe(2)
+  })
+
+  it("goes on asking until every strategy of a set has said what came of its turn", async () => {
+    const leg = (id: string, rule: Rule): PlanLeg => ({
+      id,
+      rule,
+      markets: [{ series: "KXBTC15M", share: 0.5 }],
+    })
+    // The first one looks all the time and has no turns. The other two decide every minute.
+    const { every: _, ...always } = EVERY_MINUTE
+    const plan: BotPlan = {
+      kind: "set",
+      legs: [
+        leg("always", always),
+        leg("one", EVERY_MINUTE),
+        leg("two", EVERY_MINUTE),
+      ],
+    }
+    const withTurns = (secondsPast: number, turns: BotTurn[]): BotReading => {
+      const from = running(secondsPast, { turns })
+      return { ...from, control: { ...from.control, plan } }
+    }
+    const { desk, calls, answers, settle, watch } = bench(withTurns(1, []))
+    desk.start()
+    await settle()
+    answers.reading = () => ({
+      ok: true,
+      value: withTurns(3, [decided({ leg: "one" })]),
+    })
+    await watch()
+    expect(calls.reading).toBe(1)
+    answers.reading = () => ({
+      ok: true,
+      value: withTurns(5, [decided({ leg: "one" }), decided({ leg: "two" })]),
     })
     await watch()
     expect(calls.reading).toBe(2)

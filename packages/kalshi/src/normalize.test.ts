@@ -1,4 +1,4 @@
-import { endingProblem } from "@ktrader/core"
+import { endingProblem, UNKNOWN_SHARD } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -81,6 +81,11 @@ describe("specFrom", () => {
       result: null,
       settledAt: null,
     })
+  })
+
+  it("does not guess where a market is that names no exchange", () => {
+    const { exchange_index: _exchange, ...unsaid } = window
+    expect(specFrom(unsaid, { fees }).shard).toBe(UNKNOWN_SHARD)
   })
 
   it("knows the strike only once there is one", () => {
