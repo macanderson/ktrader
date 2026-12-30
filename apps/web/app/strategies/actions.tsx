@@ -255,70 +255,69 @@ export function Proposals({
   paperRunEnds,
 }: Pick<StrategiesRead, "proposals" | "paperRunEnds">) {
   const { busy, ended, isReading, run } = useRequest()
-  const [pressed, setPressed] = React.useState<string | null>(null)
-  if (proposals.length === 0)
-    return (
-      <p className="text-ui text-muted-foreground">
-        Nothing to propose today. For every strategy that your bots trade, no
-        other version of it was surely better in the last days.
-      </p>
-    )
   return (
-    <ul className="grid gap-5">
-      {proposals.map((proposal) => {
-        const { key, side, command } = proposal
-        const title = proposalTitle(proposal)
-        return (
-          <li
-            key={key}
-            className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
-          >
-            <div className="grid gap-1">
-              <p className="text-ui text-muted-foreground">
-                For the {BOT_NAMES[side]}
-              </p>
-              <h3 className="text-lg headline">{title}</h3>
-            </div>
-            {proposalWords(proposal).map((words) => (
-              <p key={words} className="max-w-[75ch] text-ui">
-                {words}
-              </p>
-            ))}
-            <p className="max-w-[75ch] text-ui text-muted-foreground">
-              Everything else stays: the other strategies, the coins, the
-              shares, and the money settings. A bot that is on changes over by
-              itself.
-              {side === "paper" && paperRunEnds !== null
-                ? ` The paper run ends with it. ${paperRunEnds}`
-                : ""}
-            </p>
-            <div>
-              <Button
-                disabled={busy !== null || isReading}
-                aria-label={`${moveWords(side)}: ${title}`}
-                onClick={() => {
-                  setPressed(key)
-                  void run(key, () => send(side, command))
-                }}
-                className="touch-target"
+    <div className="grid gap-5">
+      {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
+      <p
+        aria-live="polite"
+        className={cn(
+          "text-ui font-medium",
+          ended === null && "sr-only",
+          ended?.ok === false && "text-destructive"
+        )}
+      >
+        {ended?.text}
+      </p>
+      {proposals.length === 0 ? (
+        <p className="text-ui text-muted-foreground">
+          Nothing to propose now. For every strategy that your bots trade, no
+          other version of it was surely better in the last days.
+        </p>
+      ) : (
+        <ul className="grid gap-5">
+          {proposals.map((proposal) => {
+            const { key, side, command } = proposal
+            const title = proposalTitle(proposal)
+            return (
+              <li
+                key={key}
+                className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
               >
-                {busy === key ? "Moving" : moveWords(side)}
-              </Button>
-            </div>
-            <p
-              aria-live="polite"
-              className={cn(
-                "text-ui font-medium",
-                (ended === null || pressed !== key) && "sr-only",
-                ended?.ok === false && "text-destructive"
-              )}
-            >
-              {pressed === key ? ended?.text : null}
-            </p>
-          </li>
-        )
-      })}
-    </ul>
+                <div className="grid gap-1">
+                  <p className="text-ui text-muted-foreground">
+                    For the {BOT_NAMES[side]}
+                  </p>
+                  <h3 className="text-lg headline">{title}</h3>
+                </div>
+                {proposalWords(proposal).map((words) => (
+                  <p key={words} className="max-w-[75ch] text-ui">
+                    {words}
+                  </p>
+                ))}
+                <p className="max-w-[75ch] text-ui text-muted-foreground">
+                  Everything else stays: the other strategies, the coins, the
+                  shares, and the money settings. A bot that is on changes over
+                  by itself.
+                  {side === "paper" && paperRunEnds !== null
+                    ? ` ${paperRunEnds}`
+                    : ""}
+                </p>
+                <div>
+                  <Button
+                    disabled={busy !== null || isReading}
+                    aria-label={`${moveWords(side)}: ${title}`}
+                    onClick={() => void run(key, () => send(side, command))}
+                    className="touch-target"
+                  >
+                    {busy === key ? "Moving" : moveWords(side)}
+                  </Button>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }
 
