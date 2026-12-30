@@ -1,29 +1,45 @@
-import { DEFAULT_LIMITS, planFor, type Rule } from "@ktrader/core"
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  planFor,
+  type Rule,
+} from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { PRICE_ONE } from "@ktrader/core/units"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
   type Db,
   type DocumentStore,
   memoryStore,
+  NO_SIGNALS,
   recordTrial,
   saveBotHistory,
   saveRule,
   startPaperRun,
+  writeBotStatus,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
 import {
   openTestDatabase,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
-import { trial } from "@ktrader/db/testing/samples"
+import { fill, outcome, trial } from "@ktrader/db/testing/samples"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { BotTools } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
-import { readStrategiesPage, type StrategyRow } from "./load"
+import {
+  readStrategiesPage,
+  readStrategyResult,
+  type StrategyRow,
+} from "./load"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -54,6 +70,35 @@ const toolsFor = (
     newId: () => "id",
   })
   return { paper: tools("paper"), real: tools("real") }
+}
+
+const STATUS: BotStatus = {
+  runId: "r",
+  heartbeatTs: NOW,
+  revision: 0,
+  mode: "paper",
+  state: "running",
+  stopReason: null,
+  note: "",
+  limits: DEFAULT_LIMITS,
+  cash: 0,
+  atRisk: 0,
+  pnlToday: 0,
+  pnlTotal: 0,
+  feesTotal: 0,
+  drawdown: 0,
+  openOrders: [],
+  positions: [],
+  armedUntil: 0,
+  rule: null,
+  shift: {
+    holder: "shift-1",
+    startedTs: NOW - HOUR,
+    endsTs: null,
+    leaseUntil: NOW + HOUR,
+  },
+  signals: NO_SIGNALS,
+  problem: null,
 }
 
 const blobStore = (): DocumentStore => ({ ...memoryStore(), kind: "blob" })
@@ -166,6 +211,90 @@ describe("the Strategies page", () => {
       traded: { paper: { runs: 1 }, real: null },
       assigned: ["paper"],
     })
+  })
+
+  it("counts how often a bot traded, and what one contract brought it", async () => {
+    const who = { userId: "live", role: "owner" } as const
+    const { db } = test
+    const tools = toolsFor("live", blobStore(), () => Promise.resolve(db))
+    const history = runOf("two-days", "paper", FAVORITES, NOW - 2 * DAY)
+    await saveBotHistory(db, who, {
+      ...history,
+      run: { ...history.run, updatedTs: NOW },
+      fills: [1, 2, 3, 4].map((n) =>
+        fill({
+          id: `live-${n}`,
+          ticker: `LIVE-${n}`,
+          ts: NOW - 2 * DAY + n * HOUR,
+        })
+      ),
+    })
+    // Two of the four won. Each cost 56 cents.
+    await db.insert(outcomes).values(
+      [1, 2, 3, 4].map((n) => ({
+        ...outcome({ ticker: `LIVE-${n}`, result: n < 3 ? "yes" : "no" }),
+        recordedTs: NOW,
+      }))
+    )
+    const { strategies } = await readStrategiesPage(tools)
+    const paper = strategies
+      .flatMap(({ rows }) => rows)
+      .find(({ ref }) => ref === "version:learned-odds@4")?.traded.paper
+    expect(paper?.tradesADay).toBe(2)
+    expect(paper?.each).toMatchObject({
+      trades: 4,
+      winRate: 0.5,
+      net: -600,
+    })
+  })
+
+  it("tells the bot that trades a strategy from one that is only assigned to it", async () => {
+    const store = blobStore()
+    const tools = toolsFor("runs", store, () => Promise.resolve(null))
+    const running = (heartbeatTs: number) =>
+      writeBotStatus(store, tools.paper.viewer, {
+        ...STATUS,
+        heartbeatTs,
+        strategy: bodyHash(FAVORITES),
+      })
+    const favorites = async () =>
+      (await readStrategyResult(tools, { hash: bodyHash(FAVORITES) }))?.row
+    await running(NOW)
+    expect(await favorites()).toMatchObject({
+      trading: ["paper"],
+      // The next start takes what is assigned, which is another one.
+      assigned: [],
+    })
+    // A bot that has gone silent trades nothing.
+    await running(NOW - HOUR)
+    expect((await favorites())?.trading).toEqual([])
+  })
+
+  it("finds the strategy of a bot and a tested rule that nobody saved", async () => {
+    const who = { userId: "asks", role: "owner" } as const
+    const { db } = test
+    const store = blobStore()
+    const tools = toolsFor("asks", store, () => Promise.resolve(db))
+    await recordTrial(db, who, trial({ id: "asked", ts: NOW, rule: UNNAMED }))
+    expect(await readStrategyResult(tools, { bot: "paper" })).toMatchObject({
+      title: "Learned odds 2: every minute",
+      row: { ref: "version:learned-odds@2", assigned: ["paper", "real"] },
+    })
+    // It can be assigned by the name of its run, and is not listed until a bot has it.
+    const which = { hash: bodyHash(UNNAMED) }
+    expect(await readStrategyResult(tools, which)).toMatchObject({
+      title: "A rule of your own",
+      row: { ref: "trial:asked", backtested: { count: 1, id: "asked" } },
+    })
+    expect((await readStrategiesPage(tools)).own).toEqual([])
+    await assignRule(store, tools.paper.viewer, NOW, UNNAMED)
+    expect((await readStrategiesPage(tools)).own).toMatchObject([
+      { ref: "trial:asked", assigned: ["paper"], trading: [] },
+    ])
+    expect(await readStrategyResult(tools, { bot: "paper" })).toMatchObject({
+      row: { ref: "trial:asked" },
+    })
+    expect(await readStrategyResult(tools, { hash: bodyHash(OWN) })).toBeNull()
   })
 
   it("says that the paper bot is on the 90-day run", async () => {

@@ -85,7 +85,9 @@ export function testWords(
   const where =
     kind === "followed" && followed !== null
       ? `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test`
-      : "Its newest backtest"
+      : backtested !== null && backtested.count > 1
+        ? `The newest of its ${backtested.count.toLocaleString("en-US")} backtests, on ${dayOfYear(backtested.ts)},`
+        : `Its backtest${backtested === null ? "" : ` on ${dayOfYear(backtested.ts)}`}`
   return `${where} ${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
 }
 
