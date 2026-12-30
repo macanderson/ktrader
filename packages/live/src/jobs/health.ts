@@ -11,6 +11,7 @@
  *  2. What the answer holds: `JobsHealth`.
  *  3. The checks that read more than one document: `incompleteDays`, `staleScores`,
  *     `hasStaleSet`, `silentSigns` for the watch and `silentJudge` for the candidates.
+ *     What the check of the books found is said by `booksProblems` in `books.ts`.
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -27,6 +28,7 @@ import { dateOf, GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
+import { booksProblems, readBooksChecks } from "./books"
 import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
@@ -55,6 +57,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   pack: 2 * HOUR + 30 * MINUTE,
   nights: 3 * HOUR,
   repair: 3 * HOUR,
+  books: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
   watch: 3 * HOUR,
@@ -403,6 +406,8 @@ export async function jobsHealth({
       `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
   for (const why of await silentJudge(store, now)) markLate("candidates", why)
+  for (const why of booksProblems(await readBooksChecks(store, viewer), now))
+    markLate("books", why)
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

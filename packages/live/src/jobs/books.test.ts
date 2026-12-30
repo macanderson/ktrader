@@ -25,7 +25,7 @@ import {
 } from "vitest"
 
 import type { Clock } from "../clock"
-import { booksProblems, runBooks } from "./books"
+import { booksProblems, openAccount, runBooks } from "./books"
 import type { BooksRequest } from "./books"
 import { blobLike } from "./testing/market"
 
@@ -474,6 +474,27 @@ describe("the results that the paper bot went by", () => {
       exchange.requests.filter(({ call }) => call.includes("/portfolio"))
     ).toEqual([])
     expect(endingOf(missing)).toBeNull()
+  })
+})
+
+describe("the account that the web app reads", () => {
+  const key = () => ({ credentials: exchange.credentials })
+
+  it("is the main one, or the subaccount that the bot trades in", () => {
+    expect(openAccount(key(), {})).toMatchObject({ subaccount: 0 })
+    expect(
+      openAccount(key(), { KALSHI_TRADE_SUBACCOUNT: " 3 " })
+    ).toMatchObject({ subaccount: 3 })
+  })
+
+  it("is nothing but a sentence without a key or with a wrong number", () => {
+    expect(openAccount({ credentials: null }, {})).toEqual({
+      problem: expect.stringContaining("KALSHI_PRIVATE_KEY") as string,
+    })
+    for (const wrong of ["64", "-1", "1.5", "two"])
+      expect(openAccount(key(), { KALSHI_TRADE_SUBACCOUNT: wrong })).toEqual({
+        problem: expect.stringContaining(`is "${wrong}"`) as string,
+      })
   })
 })
 

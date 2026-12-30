@@ -43,6 +43,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/record/route.ts": () => import("./record/route"),
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
   "app/api/cron/repair/route.ts": () => import("./repair/route"),
+  "app/api/cron/books/route.ts": () => import("./books/route"),
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
@@ -133,6 +134,12 @@ describe("vercel.json", () => {
     // The database is awake then, and is not woken once more.
     const repair = settings.crons.find(({ path }) => path.endsWith("/repair"))
     expect(repair?.schedule).toBe("16 * * * *")
+  })
+
+  it("compares the books two minutes after that, with the results that came late", () => {
+    // Every other minute of the hour is taken by a job that works longer.
+    const books = settings.crons.find(({ path }) => path.endsWith("/books"))
+    expect(books?.schedule).toBe("18 * * * *")
   })
 
   it("has schedules of five fields, the two fast jobs every minute", () => {

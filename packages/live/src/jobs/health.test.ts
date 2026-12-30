@@ -8,7 +8,8 @@
  *    read nothing
  * 4. the judge of the candidates: its three hours, a day that it has not taken, what
  *    it leaves out
- * 5. days that lack events, results that cannot be looked up, the journal, no file
+ * 5. a day on which the books differ from Kalshi's
+ * 6. days that lack events, results that cannot be looked up, the journal, no file
  *    storage
  */
 import type { MarketBars } from "@ktrader/core"
@@ -18,6 +19,7 @@ import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+import { saveBooksCheck } from "@ktrader/db/books-check"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
@@ -636,6 +638,37 @@ describe("jobsHealth", () => {
     expect(health.problems).toEqual([
       "The database holds 630 MB of the 900 MB the journal may fill (70%). At 100% nothing more is copied into it.",
     ])
+  })
+
+  it("names a day on which the books differ from the account at Kalshi, under the name of the job", async () => {
+    const day = {
+      day: "2026-12-27",
+      comparedTs: NOW - HOUR,
+      orders: 1,
+      markets: 0,
+      waiting: 0,
+      totals: null,
+      differences: [],
+      more: 0,
+    }
+    const real = { ...OWNER, side: "real" } as const
+    await saveBooksCheck(store, real, { days: [day] })
+    expect((await look()).ok).toBe(true)
+    const fee = {
+      kind: "fee",
+      ticker: "T",
+      orderId: "o",
+      booked: 0,
+      kalshi: 7_654_321,
+    } as const
+    await saveBooksCheck(store, real, {
+      days: [{ ...day, differences: [fee] }],
+    })
+    const health = await look()
+    expect(health).toMatchObject({ ok: false, late: ["books"] })
+    expect(health.problems).toHaveLength(1)
+    expect(health.problems[0]).toContain("2026-12-27")
+    expect(health.problems[0]).not.toMatch(/7[.,]?65/)
   })
 
   it("knows nothing without file storage, and says so", async () => {

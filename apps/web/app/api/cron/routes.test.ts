@@ -7,10 +7,11 @@
  * 3. /api/cron/minute
  * 4. /api/cron/news
  * 5. /api/cron/repair
- * 6. /api/cron/scores
- * 7. /api/cron/candidates
- * 8. /api/cron/watch
- * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 6. /api/cron/books
+ * 7. /api/cron/scores
+ * 8. /api/cron/candidates
+ * 9. /api/cron/watch
+ * 10. /api/cron/history, /api/cron/archive and /api/cron/nights
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -20,6 +21,7 @@ import { memoryStore } from "@ktrader/db"
 import type { HistoryDid } from "@ktrader/live/jobs/history"
 import { readEarlierDays } from "@ktrader/live/earlier-days"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
+import type { BooksDid } from "@ktrader/live/jobs/books"
 import type { CandidatesDid } from "@ktrader/live/jobs/candidates"
 import type { EarlierDaysDid } from "@ktrader/live/jobs/earlier-days"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
@@ -65,6 +67,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   minute: () => import("./minute/route"),
   news: () => import("./news/route"),
   repair: () => import("./repair/route"),
+  books: () => import("./books/route"),
   history: () => import("./history/route"),
   nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
@@ -264,6 +267,17 @@ describe("GET /api/cron/repair", () => {
     expect(status).toBe(200)
     expect(report.missing).toEqual(["database"])
     expect(report.did).toMatchObject({ state: "no_database", contracts: 0 })
+  })
+})
+
+describe("GET /api/cron/books", () => {
+  it("compares nothing without a database, and says so", async () => {
+    connect(blobLike())
+    const { status, report } = await call<BooksDid>("books")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toEqual({ real: null, paper: null })
+    expect(offline).not.toHaveBeenCalled()
   })
 })
 

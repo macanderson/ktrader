@@ -764,6 +764,7 @@ export const CAPABILITIES = {
         "record",
         "pack",
         "repair",
+        "books",
         "scores",
         "watch",
         "candidates",
