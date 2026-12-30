@@ -389,32 +389,55 @@ describe("the days of a set", () => {
     expect(play(parts).kScores).toEqual(result.kScores)
   })
 
-  it("are those for which every strategy has data", () => {
-    const yes = days("A", "yes", "yes", "yes", "yes", "yes")
-    const late = days("B", "no", "no", "no", "no", "no", "no", "no")
-    // The first one has days 0 to 4 without day 3, and the second one days 2 to 6.
-    const parts = [
+  const yes = days("A", "yes", "yes", "yes", "yes", "yes")
+  const other = days("B", "no", "no", "no", "no", "no", "no", "no")
+  /** A set of two: the days of data of the first one, and those of the second. */
+  const withDays = (first: number[], second: number[]) =>
+    test([
       part(
         BY_ODDS,
-        yes.filter((_, day) => day !== 3)
+        first.flatMap((day) => yes[day] ?? [])
       ),
-      part(BY_ODDS, late.slice(2)),
-    ]
-    const result = test(parts)
-    expect(result).toMatchObject({
-      from: OPEN + 2 * DAY,
+      part(
+        BY_ODDS,
+        second.flatMap((day) => other[day] ?? [])
+      ),
+    ])
+
+  it("are those of the first strategy, and one whose data begins later joins then", () => {
+    expect(withDays([0, 1, 2, 4], [2, 3, 4, 5, 6])).toMatchObject({
+      from: OPEN,
       to: OPEN + 4 * DAY + 15 * MINUTE,
-      days: 2,
+      days: 4,
+      joined: [null, OPEN + 2 * DAY],
       account: {
-        days: 3,
-        tradingDays: 2,
-        parts: [{ trades: 2 }, { trades: 2 }],
+        days: 5,
+        tradingDays: 4,
+        parts: [{ trades: 4 }, { trades: 2 }],
       },
     })
-    expect(() =>
-      test([part(BY_ODDS, yes.slice(0, 2)), part(BY_ODDS, late.slice(2))])
-    ).toThrow("There is no day for which every strategy of this set has data.")
-    expect(() => test([])).toThrow("There is no day")
+    // What the first one has no data for is not tested, however old the data of another one is.
+    expect(withDays([1, 2], [0, 1, 2, 3])).toMatchObject({
+      from: OPEN + DAY,
+      days: 2,
+      joined: [null, null],
+    })
+  })
+
+  it("leave out a day without data of a strategy that has joined", () => {
+    expect(withDays([0, 1, 2, 3, 4], [1, 2, 4])).toMatchObject({
+      days: 4,
+      joined: [null, OPEN + DAY],
+      account: { parts: [{ trades: 4 }, { trades: 3 }] },
+    })
+  })
+
+  it("are none when no day has data for all of them", () => {
+    const none =
+      "There is no day for which every strategy of this set has data."
+    expect(() => withDays([0, 1], [2, 3])).toThrow(none)
+    expect(() => withDays([2, 3], [0, 1])).toThrow(none)
+    expect(() => test([])).toThrow(none)
   })
 
   it("before that still teach how far our own odds can be trusted", () => {
@@ -434,7 +457,8 @@ describe("the days of a set", () => {
     const idle = Array.from({ length: 3 }, (_, day) =>
       sixty({ ticker: `B-${day}`, openTs: from + day * DAY, odds: even })
     )
-    const set = play([part(blended, long), part(BY_ODDS, idle)])
+    // The first one says which days are tested.
+    const set = play([part(BY_ODDS, idle), part(blended, long)])
     const alone = runBacktest({
       ...part(blended, long),
       dataset: { ...dataset, lockedFrom: from },
@@ -444,11 +468,11 @@ describe("the days of a set", () => {
       account: account(),
     }).account
     expect(alone?.trades).toBeGreaterThan(0)
-    expect(set.parts[0]?.made).toBe((alone?.end ?? 0) - 100 * DOLLAR)
+    expect(set.parts[1]?.made).toBe((alone?.end ?? 0) - 100 * DOLLAR)
     // Without those days nobody knows whether our odds are any good.
     const recent = long.filter(({ openTs }) => openTs >= from)
-    const fresh = play([part(blended, recent), part(BY_ODDS, idle)])
-    expect(fresh.parts[0]?.made).not.toBe(set.parts[0]?.made)
+    const fresh = play([part(BY_ODDS, idle), part(blended, recent)])
+    expect(fresh.parts[1]?.made).not.toBe(set.parts[1]?.made)
   })
 })
 

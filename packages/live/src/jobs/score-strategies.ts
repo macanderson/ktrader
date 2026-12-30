@@ -62,6 +62,7 @@ import {
   saveSet,
   SCORED_SETS,
   type ScoredSet,
+  SET_DAYS,
   testSet,
 } from "./score-sets"
 
@@ -83,7 +84,10 @@ export interface ScoreStrategiesRequest extends JobTools {
   catalog?: readonly ScoredStrategy[]
   datasets?: readonly ScoredDataset[]
   sets?: readonly ScoredSet[]
+  /** The most markets of a dataset that a strategy is tested on. */
   maxMarkets?: number
+  /** How many days a set is tested on at most. */
+  setDays?: number
 }
 
 export interface ScoreStrategiesDid {
@@ -116,6 +120,7 @@ export async function runScoreStrategies(
     datasets = DATASETS,
     sets = SCORED_SETS,
     maxMarkets = MAX_MARKETS,
+    setDays = SET_DAYS,
   } = request
   const startedTs = clock.now()
   const end = request.deadline - END_MARGIN_MS
@@ -227,7 +232,7 @@ export async function runScoreStrategies(
       }
       const before = clock.now()
       try {
-        const score = await testSet(store, one, before, signal)
+        const score = await testSet(store, one, before, setDays, signal)
         await saveSet(store, viewer, wantedSets, { [one.key]: score })
         did.tested.sets = (did.tested.sets ?? 0) + 1
         if ("problem" in score) failed.set(one.name, score.problem)

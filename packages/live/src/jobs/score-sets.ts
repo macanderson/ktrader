@@ -139,16 +139,17 @@ export async function dueSets(
 }
 
 /**
- * Tests one set on the newest `SET_DAYS` days of its first strategy. Throws when a saved
- * day cannot be read: the next run tries again.
+ * Tests one set on the newest days of its first strategy, so many of them. Throws when a
+ * saved day cannot be read: the next run tries again.
  */
 export async function testSet(
   store: DocumentStore,
   { parts }: DueSet,
   now: number,
+  newest: number,
   signal: AbortSignal
 ): Promise<SetScore> {
-  const since = (parts[0]?.manifest.info.to ?? 0) - SET_DAYS * DAY
+  const since = (parts[0]?.manifest.info.to ?? 0) - newest * DAY
   const contracts = new Map<string, MarketBars[]>()
   const found: Testable<TestMarket>[] = []
   for (const { rule, manifest } of parts) {

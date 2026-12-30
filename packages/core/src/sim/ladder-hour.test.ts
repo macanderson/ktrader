@@ -127,6 +127,18 @@ describe("ladderHours", () => {
     }
   })
 
+  it("keeps nothing of the memory of the saved day that its levels came from", () => {
+    const held = hours.flatMap(({ strikes }) =>
+      strikes.flatMap((strike) =>
+        Object.values(strike).filter(ArrayBuffer.isView)
+      )
+    )
+    // Four strikes an hour with eight columns each.
+    expect(held).toHaveLength(24 * 4 * 8)
+    for (const { buffer, byteLength } of held)
+      expect(buffer.byteLength).toBe(byteLength)
+  })
+
   it("leaves out an hour whose window is not known, or that has levels on one side only", () => {
     const [first, second] = hours
     if (!first || !second) throw new Error("There are too few hours.")
