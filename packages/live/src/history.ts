@@ -1,5 +1,6 @@
 /**
- * Bitcoin by the minute, for the forecast of how far it may still move.
+ * A coin by the minute, for the forecast of how far it may still move.
+ * Bitcoin unless another coin is named.
  *
  * The last day comes from the official index: these contracts settle on it, and
  * its charts show how lively every minute was. Bitstamp and Kraken fill in the
@@ -9,6 +10,8 @@ import type { SourceStatus } from "@ktrader/core"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import { loadMinuteHistory } from "@ktrader/feeds/history"
 import { createIndexHistory } from "@ktrader/kalshi/chart"
+import { BITCOIN } from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 /** The forecast looks back a day. The rest is for a chart that comes late. */
@@ -20,16 +23,31 @@ export interface MinuteHistory {
   statuses: SourceStatus[]
 }
 
+/** The last hours of any coin, Bitcoin's unless another is named. Keep the result: it keeps one reader for each coin. */
+export function createMinuteHistories(
+  rest: Pick<KalshiRest, "read">,
+  loadExchanges: typeof loadMinuteHistory = loadMinuteHistory
+): (now: number, coin?: Coin) => Promise<MinuteHistory> {
+  const readers = new Map<string, (now: number) => Promise<MinuteHistory>>()
+  return (now, coin = BITCOIN) => {
+    const read =
+      readers.get(coin.id) ?? createMinuteHistory(rest, loadExchanges, coin)
+    readers.set(coin.id, read)
+    return read(now)
+  }
+}
+
 /** Keep the result: it remembers the charts that no longer change. */
 export function createMinuteHistory(
   rest: Pick<KalshiRest, "read">,
-  loadExchanges: typeof loadMinuteHistory = loadMinuteHistory
+  loadExchanges: typeof loadMinuteHistory = loadMinuteHistory,
+  coin: Coin = BITCOIN
 ): (now: number) => Promise<MinuteHistory> {
-  const readIndex = createIndexHistory(rest)
+  const readIndex = createIndexHistory(rest, coin)
 
   return async (now) => {
     const [exchanges, official] = await Promise.all([
-      loadExchanges({ now }),
+      loadExchanges({ now, ...(coin !== BITCOIN && { symbol: coin.id }) }),
       readIndex(now, HOURS),
     ])
     const minutes = new Map<number, MinuteClose>()

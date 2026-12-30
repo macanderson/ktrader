@@ -64,7 +64,7 @@ const isMissing = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ENOENT"
 
 /** Makes sure a file's bytes are on the disk before it gets its final name. */
-async function syncFile(path: string): Promise<void> {
+export async function syncFile(path: string): Promise<void> {
   const handle = await open(path, "r")
   try {
     await handle.sync()

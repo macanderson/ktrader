@@ -569,6 +569,18 @@ function address(base: string, { path, params = {}, query = {} }: Call): URL {
   return url
 }
 
+/**
+ * What a refusal means for whoever reads it, for documented codes whose own words do not say it.
+ * They are at https://docs.kalshi.com/getting_started/order_errors. These are words only: nothing
+ * else goes by them.
+ */
+const MEANINGS = new Map<string | null, string>([
+  [
+    "invalid_order_size",
+    "This market does not take an order of this size. Some markets trade whole contracts only.",
+  ],
+])
+
 async function readAnswer(
   response: Response
 ): Promise<Omit<Answer, "signedTs">> {
@@ -587,15 +599,17 @@ async function readAnswer(
     (part) => typeof part === "string" && part !== ""
   )
   const after = headerNumber(response, "retry-after")
+  const answered =
+    `Kalshi answered ${response.status}: ${words.join(", ") || (code ?? "no reason given")}`.slice(
+      0,
+      300
+    )
+  const meaning = MEANINGS.get(code)
   return {
     status: response.status,
     body,
     code,
-    message:
-      `Kalshi answered ${response.status}: ${words.join(", ") || (code ?? "no reason given")}`.slice(
-        0,
-        300
-      ),
+    message: meaning === undefined ? answered : `${meaning} ${answered}`,
     retryAfterMs: after === null ? null : after * 1_000,
   }
 }

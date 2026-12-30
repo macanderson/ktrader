@@ -1,4 +1,5 @@
 import type { MarketSpec } from "@ktrader/core"
+import { UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
@@ -6,11 +7,13 @@ import { describe, expect, it } from "vitest"
 
 import {
   beginningOf,
+  countBetween,
   createBarsLoader,
   eventsIn,
   goOnFrom,
   nextBars,
   openBefore,
+  PAST_SERIES,
   RESULT_WAIT_MS,
   startFor,
 } from "./bars"
@@ -50,6 +53,9 @@ interface FakeOptions {
   change?: (spec: MarketSpec) => Partial<MarketRow>
   archivedBefore?: number
   missingCharts?: boolean
+  /** What the coin costs, and how many decimals a reading of its index has. Bitcoin's unless told otherwise. */
+  costs?: (ts: number) => number
+  indexDecimals?: number
 }
 
 /** Kalshi after everything up to 3 PM has settled. */
@@ -58,10 +64,15 @@ function kalshi({
   change = () => ({}),
   archivedBefore = 0,
   missingCharts = false,
+  costs = price,
+  indexDecimals = 2,
 }: FakeOptions = {}) {
   const asked: { count: number; archive: boolean | undefined }[] = []
+  /** The events whose charts were read. */
+  const charts: string[] = []
+  const { read } = fakeCharts(CLOSE, costs, () => missingCharts, indexDecimals)
   const settled = (spec: MarketSpec): MarketRow => {
-    const floorStrike = spec.floorStrike ?? price(spec.openTs)
+    const floorStrike = spec.floorStrike ?? costs(spec.openTs)
     const row: MarketRow = {
       spec: { ...spec, floorStrike, status: "settled", result: "yes" },
       quote: {
@@ -79,7 +90,10 @@ function kalshi({
     return { ...row, ...change(row.spec) }
   }
   const rest: BarsRest = {
-    ...fakeCharts(CLOSE, price, () => missingCharts),
+    read: (path, call) => {
+      charts.push(call?.params?.event_ticker ?? "")
+      return read(path, call)
+    },
     cutoff: () =>
       Promise.resolve({ marketsTs: archivedBefore, tradesTs: archivedBefore }),
     markets: ({ tickers = [], eventTicker = "", archive }) => {
@@ -88,7 +102,11 @@ function kalshi({
       const specs = closeTs
         ? hourSpecs({ closeTs, lowest: 49_800, count: 5 })
         : tickers.map((ticker) =>
-            windowSpec((parseMarket(ticker)?.closeTs ?? 0) - WINDOW)
+            windowSpec(
+              (parseMarket(ticker)?.closeTs ?? 0) - WINDOW,
+              {},
+              upDownOfTicker(ticker) ?? undefined
+            )
           )
       return Promise.resolve(
         specs
@@ -111,12 +129,40 @@ function kalshi({
       )
     },
   }
-  return { rest, asked }
+  return { rest, asked, charts }
 }
 
 const lastWindow = { series: "KXBTC15M", from: CLOSE, to: CLOSE } as const
 
+describe("PAST_SERIES", () => {
+  it("has Bitcoin's two first, then the up-or-down series of every other coin, each once", () => {
+    expect(PAST_SERIES.slice(0, 2)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(PAST_SERIES.slice(2)).toEqual(
+      UPDOWN_SERIES.map(({ series }) => series).filter(
+        (series) => series !== "KXBTC15M"
+      )
+    )
+    expect(PAST_SERIES).toEqual(
+      expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
+    )
+    expect(new Set(PAST_SERIES).size).toBe(PAST_SERIES.length)
+  })
+})
+
 describe("createBarsLoader", () => {
+  it("keeps a market that was settled between yes and no, with what it paid", async () => {
+    const { rest } = kalshi({
+      change: (spec) => ({ spec: { ...spec, result: null, payout: 4_000 } }),
+    })
+    const waiting: number[] = []
+    const bars = await createBarsLoader(rest)(lastWindow, undefined, (ts) =>
+      waiting.push(ts)
+    )
+    expect(bars.map(({ result }) => result)).toEqual([4_000])
+    expect(waiting).toEqual([])
+    expect(countBetween(bars)).toBe(1)
+  })
+
   it("puts prices, the index and our odds side by side", async () => {
     const { rest } = kalshi()
     const [bars, ...others] = await createBarsLoader(rest)(lastWindow)
@@ -150,6 +196,58 @@ describe("createBarsLoader", () => {
       const actual = price(openTs - (30 - i) * MINUTE)
       expect(Math.abs(value - actual)).toBeLessThan(2)
     })
+  })
+
+  it("loads another coin's contracts with that coin's own index and decimals", async () => {
+    // XRP costs less than a dollar. It crosses its price at the open twice in these 15 minutes.
+    const strike = 0.7512
+    const xrp = (ts: number): number =>
+      strike + 0.0006 * Math.sin((ts - (CLOSE - WINDOW)) / 1.1e5)
+    const { rest, charts } = kalshi({ costs: xrp, indexDecimals: 5 })
+    const load = createBarsLoader(rest)
+    const [bars, ...others] = await load({
+      series: "KXXRP15M",
+      from: CLOSE,
+      to: CLOSE,
+    })
+    expect(others).toEqual([])
+    expect(bars).toMatchObject({
+      ticker: "KXXRP15M-26DEC281000-00",
+      kind: "updown",
+      coin: "XRP",
+      decimals: 4,
+      floorStrike: strike,
+    })
+    // Its index comes from the charts of its own hourly series, not from Bitcoin's.
+    expect(charts.length).toBeGreaterThan(0)
+    expect(charts.every((event) => event.startsWith("KXXRPD-"))).toBe(true)
+
+    const { index, odds } = bars ?? {}
+    const sides = new Set<boolean>()
+    index?.forEach((value, bar) => {
+      const actual = xrp(CLOSE - WINDOW + (bar + 1) * MINUTE)
+      expect(Math.abs(value - actual)).toBeLessThan(0.000_05)
+      // Too close to the strike to call.
+      if (bar === 14 || Math.abs(actual - strike) < 0.000_2) return
+      // In whole cents the strike would be 75 cents, and every minute would look like a sure win.
+      expect((odds?.[bar] ?? 0) > 5_000).toBe(actual > strike)
+      sides.add(actual > strike)
+    })
+    expect(sides.size).toBe(2)
+    // Bitcoin's bars say neither: that is what leaving them out means.
+    const [bitcoin] = await load(lastWindow)
+    expect(bitcoin).not.toHaveProperty("coin")
+    expect(bitcoin).not.toHaveProperty("decimals")
+  })
+
+  it("refuses a series whose past it cannot load", async () => {
+    const { rest } = kalshi()
+    const load = createBarsLoader(rest)
+    // Not followed at all, and Bitcoin's hourly ranges, which nobody loads.
+    for (const series of ["KXGOLD15M", "KXBTC"])
+      await expect(load({ series, from: CLOSE, to: CLOSE })).rejects.toThrow(
+        `${series} is not a series whose past can be loaded.`
+      )
   })
 
   it("keeps the last quote through a minute without a candle", async () => {

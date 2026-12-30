@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { ruleChecksum } from "../bot"
+import { probeAnswers, ruleChecksum } from "../bot"
+import type { Rule } from "../rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
-import { parseRule } from "../rules/schema"
+import { parseRule, ruleHash } from "../rules/schema"
 import {
   bodyHash,
   findStrategy,
@@ -12,6 +13,65 @@ import {
   versionName,
   versionOf,
 } from "./catalog"
+import { engineNeeded } from "./version"
+
+/**
+ * Every version with the checksum of how this code trades it and the hash that
+ * names its rule. A version is never edited: when one of these fails, add a
+ * version instead.
+ */
+const PINS: [id: string, checksum: string, hash: string][] = [
+  [
+    "learned-odds@1",
+    "r1-1b6d588ca912fe0f84f8644cd82d",
+    "96b946ffb3614b3db074536458454aa884fe0c2bca418c8a92e3245a29a1e984",
+  ],
+  [
+    "learned-odds@2",
+    "r1-0847eec978deb71d3b1611a67156",
+    "dc1abd46d44b5c7924a3f9269522153af750e3fa049a53223a7e572102f9fe18",
+  ],
+  [
+    "learned-odds@3",
+    "r1-1283cd2029a5481415563c7d9019",
+    "6db706d8e986381b0986fe110af362b986afdbfbbb518c39e4c602747e516b68",
+  ],
+  [
+    "learned-odds@4",
+    "r1-0777cd13f675da1e3104c1d205a5",
+    "03c805ae7066ae932ea7ff731b77930e91137ec1a15d55e26d51beab657da2b4",
+  ],
+  [
+    "learned-odds@5",
+    "r1-0b68526461b4561c1ede7fa41766",
+    "288a5d4ccfc642843d5adecdc8907d2605b3328fd693278a75c0334dfb1c413c",
+  ],
+  [
+    "learned-odds@6",
+    "r1-09bc87e719c939071ba47b216552",
+    "e8a9931038fe7018be3ba37a1edaa02e2e2645b054bb82aeb9fef4631aea5726",
+  ],
+  [
+    "learned-odds@7",
+    "r1-1bb78ae85396e90035900f35afc5",
+    "44b2a85e0e11cb94932587dd339f0276fc0095a3fcbcfd9fccacd83763206702",
+  ],
+  [
+    "learned-odds@8",
+    "r1-031fc2453d872201ee1eee06d93c",
+    "dce7ccd3df055dd2420e0aa851c8ef03e592089525881ac6b5ab6d399251560a",
+  ],
+  [
+    "learned-odds@9",
+    "r1-09f577e74c390e1265a507ab31ae",
+    "b6ff2c2cd4867be39e98bf2c4fe611b7ab247ece7f1e5b7ab3828e0f0e2ebdb9",
+  ],
+  [
+    "patient-favorite@1",
+    "r1-08edf12cac8474089108ecd39002",
+    "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
+  ],
+]
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -32,16 +92,49 @@ describe("the list of strategies", () => {
     expect(parseRule(rule).ok).toBe(true)
   })
 
-  // A version is never edited. When one of these fails, add a version instead.
-  it.each([
-    ["learned-odds@1", "r1-1b6d588ca912fe0f84f8644cd82d"],
-    ["learned-odds@2", "r1-0847eec978deb71d3b1611a67156"],
-    ["learned-odds@3", "r1-1283cd2029a5481415563c7d9019"],
-    ["learned-odds@4", "r1-0777cd13f675da1e3104c1d205a5"],
-    ["patient-favorite@1", "r1-08edf12cac8474089108ecd39002"],
-  ])("still trades %s as it was tested", (id, checksum) => {
-    expect(ruleChecksum(findVersion(id)!.rule)).toBe(checksum)
+  it.each(PINS)("still trades %s as it was tested", (id, checksum, hash) => {
+    const version = findVersion(id)!
+    expect(ruleChecksum(version.rule)).toBe(checksum)
+    expect(version.hash).toBe(hash)
   })
+
+  it("has no version without such a line", () => {
+    expect(PINS.map(([id]) => id)).toEqual(
+      STRATEGY_VERSIONS.map(({ id }) => id)
+    )
+  })
+
+  it("still names the four versions from before the others as it always did", () => {
+    // Written down from `main`, where these four were all there was.
+    expect(
+      ["1", "2", "3", "4"].map((n) =>
+        ruleChecksum(findVersion(`learned-odds@${n}`)!.rule)
+      )
+    ).toEqual([
+      "r1-1b6d588ca912fe0f84f8644cd82d",
+      "r1-0847eec978deb71d3b1611a67156",
+      "r1-1283cd2029a5481415563c7d9019",
+      "r1-0777cd13f675da1e3104c1d205a5",
+    ])
+  })
+
+  it.each(STRATEGY_VERSIONS)(
+    "names $id the same with the numbers behind its odds left out or not set",
+    ({ rule, hash }) => {
+      const { entry } = rule
+      expect(JSON.stringify(rule)).not.toContain("numbers")
+      if (entry.kind !== "edge") return
+      const unset: Rule = { ...rule, entry: { ...entry, numbers: undefined } }
+      expect(bodyHash(unset)).toBe(hash)
+      expect(ruleHash(unset)).toBe(ruleHash(rule))
+      expect(ruleChecksum(unset)).toBe(ruleChecksum(rule))
+      // Set, it is another strategy with another name.
+      const nightly: Rule = { ...rule, entry: { ...entry, numbers: "nightly" } }
+      expect(bodyHash(nightly)).not.toBe(hash)
+      expect(ruleChecksum(nightly)).not.toBe(ruleChecksum(rule))
+      expect(versionOf(nightly)).toBeNull()
+    }
+  )
 
   it("says what each one bets on in one line and without promises", () => {
     for (const { note } of [...STRATEGIES, ...STRATEGY_VERSIONS]) {
@@ -57,6 +150,43 @@ describe("the list of strategies", () => {
       filters: { ...EVERY_MINUTE.filters, price: { min: 70, max: 98 } },
     })
   })
+
+  it("changes the order, the least edge or both in the versions after the favorites", () => {
+    const rule = (n: number): unknown => findVersion(`learned-odds@${n}`)!.rule
+    const favorites = findVersion("learned-odds@4")!.rule
+    const more = { kind: "take", maxSlippage: 10 }
+    const first = { kind: "take", maxSlippage: 10, bidFirst: 5 }
+    const low = { kind: "edge", minEdge: 0.5, odds: "blended" }
+    expect(rule(5)).toEqual({ ...favorites, order: more })
+    expect(rule(6)).toEqual({ ...favorites, order: first })
+    expect(rule(7)).toEqual({ ...favorites, entry: low })
+    expect(rule(8)).toEqual({ ...favorites, entry: low, order: more })
+    expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
+  })
+
+  it("needs a newer engine only where a bid goes first", () => {
+    const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
+    expect(newer.map(({ id }) => id)).toEqual([
+      "learned-odds@6",
+      "learned-odds@9",
+    ])
+  })
+
+  // Few of the made-up markets show a favorite, so these checksums rest on few orders. The engine's own tests say the rest.
+  it.each(["learned-odds@6", "learned-odds@9"])(
+    "has a checksum from markets on which %s bids, and bids again a turn later",
+    (id) => {
+      const answers = probeAnswers(findVersion(id)!.rule)
+      const bids = (one: unknown): boolean =>
+        JSON.stringify(one).includes('"postOnly":true')
+      const fresh = answers.filter(([first]) => bids(first))
+      const again = answers.filter(
+        ([, held, later]) => bids(held) && bids(later)
+      )
+      expect(fresh.length).toBeGreaterThan(3)
+      expect(again.length).toBeGreaterThan(3)
+    }
+  )
 })
 
 describe("the version of a rule", () => {

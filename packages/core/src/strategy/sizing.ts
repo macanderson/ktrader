@@ -11,7 +11,6 @@ import { fitOrder } from "../risk/fit"
 import type { OrderContext } from "../risk/limits"
 import type { Sizing } from "../rule"
 import { entryPrice, entrySize } from "../rules/signal"
-import { CONTRACT } from "../units"
 import type { Qty } from "../units"
 import { toRule } from "./body"
 import type { StrategyBody } from "./body"
@@ -32,9 +31,9 @@ export type SizingAccount = Pick<
 >
 
 export type SizedOrder =
-  /** Whole contracts, at least one. */
+  /** At least a hundredth of a contract. */
   | { qty: Qty; reason: null }
-  /** Not one contract fits, and why. */
+  /** Nothing fits, and why. */
   | { qty: 0; reason: string }
 
 /**
@@ -58,13 +57,16 @@ export function sizeOrder(
   const side = order.book === "bid" ? "yes" : "no"
   const price = entryPrice(rule, side, view)
   if (price === null) return { qty: 0, reason: "There is no price to buy at." }
-  const wanted = Math.floor(entrySize(rule, side, price, view) / CONTRACT)
-  if (!(wanted >= 1))
-    return { qty: 0, reason: "The stake does not buy one contract." }
+  const qty = entrySize(rule, side, price, view)
+  if (!(qty >= 1))
+    return {
+      qty: 0,
+      reason: "The stake does not buy a hundredth of a contract.",
+    }
 
   const { spec, quoteAgeMs } = view
   const fitted = fitOrder(
-    { ...order, qty: wanted * CONTRACT },
+    { ...order, qty },
     { ...account, spec, quoteAgeMs, limits }
   )
   return fitted.ok

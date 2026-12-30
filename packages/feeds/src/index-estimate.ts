@@ -94,7 +94,26 @@ interface Venue {
   lessons: { ts: number; weight: number; sum: number }
 }
 
-export function createIndexEstimator(): IndexEstimator {
+export interface EstimatorOptions {
+  /**
+   * How many decimals one reading of the index has. An estimate is rounded to
+   * them. Whole cents unless given, which a coin under a dollar cannot do with.
+   */
+  decimals?: number
+}
+
+export function createIndexEstimator({
+  decimals = 2,
+}: EstimatorOptions = {}): IndexEstimator {
+  const unit = 10 ** decimals
+  const rounded = (value: number): number => Math.round(value * unit) / unit
+  const orNull = (value: number | null): number | null =>
+    value === null ? null : rounded(value)
+  /** Whole dollars, as people say them. A gap under a dollar keeps its decimals. */
+  const dollars = (value: number): string => {
+    const size = Math.abs(value)
+    return `$${size >= 1 ? size.toFixed(0) : size.toFixed(decimals)}`
+  }
   const venues = new Map<string, Venue>()
   const settled = new Set<number>()
   let official: { ts: number; value: number; seenTs: number } | null = null
@@ -201,7 +220,7 @@ export function createIndexEstimator(): IndexEstimator {
       const ours = estimate(now)
       const check = {
         used: ours?.used ?? [],
-        disagreement: cents(ours?.disagreement ?? null),
+        disagreement: orNull(ours?.disagreement ?? null),
       }
       if (official && now - official.seenTs <= OFFICIAL_MS) {
         const { ts, value } = official
@@ -212,7 +231,7 @@ export function createIndexEstimator(): IndexEstimator {
           value,
           source: "official",
           ...check,
-          drift: cents(gap),
+          drift: orNull(gap),
           confidence: isOff ? "fair" : "good",
           note: isOff
             ? `The official index has been ${dollars(gap)} ${gap > 0 ? "below" : "above"} the exchanges.`
@@ -220,10 +239,10 @@ export function createIndexEstimator(): IndexEstimator {
         }
       }
       if (!ours) return null
-      const { confidence, note } = trust(ours.value, ours.disagreement)
+      const { confidence, note } = trust(ours.value, ours.disagreement, dollars)
       return {
         ts: ours.ts,
-        value: Math.round(ours.value * 100) / 100,
+        value: rounded(ours.value),
         source: "estimate",
         venues: confidence === "poor" ? 1 : ours.used.length,
         ...check,
@@ -237,7 +256,8 @@ export function createIndexEstimator(): IndexEstimator {
 
 function trust(
   value: number,
-  disagreement: number | null
+  disagreement: number | null,
+  dollars: (value: number) => string
 ): Pick<IndexReading, "confidence" | "note"> {
   if (disagreement === null)
     return {
@@ -305,12 +325,4 @@ function usualDifference(lessons: Venue["lessons"], now: number): number {
 
 function fade(elapsed: number): number {
   return 0.5 ** (Math.max(elapsed, 0) / HALF_LIFE_MS)
-}
-
-function cents(value: number | null): number | null {
-  return value === null ? null : Math.round(value * 100) / 100
-}
-
-function dollars(value: number): string {
-  return `$${Math.abs(value).toFixed(0)}`
 }

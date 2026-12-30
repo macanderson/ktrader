@@ -6,6 +6,8 @@ import { Suspense } from "react"
 
 import { backtestTools } from "@/app/api/backtest/tools"
 import { Bench } from "@/app/backtest/bench"
+import { PracticeBench } from "@/app/backtest/practice"
+import { SampleNote } from "@/app/journal/sample-note"
 import { SetupStatus } from "@/components/setup"
 import {
   BacktestHeader,
@@ -17,20 +19,24 @@ import { inRequest, requestIdOf } from "@/server/log"
 
 export const metadata: Metadata = { title: "Backtest" }
 
-export default function BacktestPage() {
+type Asked = Pick<PageProps<"/backtest">, "searchParams">
+
+export default function BacktestPage({ searchParams }: PageProps<"/backtest">) {
   return (
     <>
       <BacktestHeader />
       <Suspense fallback={<BacktestSkeleton />}>
-        <BacktestBody />
+        <BacktestBody searchParams={searchParams} />
       </Suspense>
     </>
   )
 }
 
 /** What there is to test on is read when the page is asked for. Missing storage is said, not thrown. */
-async function BacktestBody() {
+async function BacktestBody({ searchParams }: Asked) {
   await connection()
+  const { rule: asked, practice } = await searchParams
+  const rule = typeof asked === "string" ? asked : null
   const notice = <SetupStatus only={["storage", "journal", "jobs"]} />
   const tools = await backtestTools()
   if (!can(tools.viewer, "backtest"))
@@ -44,10 +50,17 @@ async function BacktestBody() {
         }}
       />
     )
+  if (practice !== undefined)
+    return (
+      <>
+        <SampleNote sample="practice" />
+        <PracticeBench rule={rule} />
+      </>
+    )
   const requestId = requestIdOf(await headers())
   const setup = await inRequest(
     { route: "/backtest", method: "GET", requestId },
     () => readSetup(tools)
   )
-  return <Bench setup={setup} notice={notice} />
+  return <Bench setup={setup} notice={notice} rule={rule} />
 }

@@ -53,7 +53,8 @@ describe("a relay of shifts on a bad line", () => {
         expect(seen.gaps).toBeGreaterThan(0)
       }
     },
-    Math.max(60_000, SEEDS * 5_000)
+    // In CI a seed took three seconds in one run and more than five in another.
+    Math.max(60_000, SEEDS * 10_000)
   )
 
   it("hands every book over without a gap when nothing goes wrong", async () => {

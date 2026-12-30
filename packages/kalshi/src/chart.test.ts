@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { averagesFrom, chartsFor, createIndexHistory } from "./chart"
+import { coinOf } from "./coins"
 import { KalshiError } from "./rest"
 import { formatEvent } from "./tickers"
 import type { Row } from "./wire"
@@ -35,8 +36,11 @@ function chart(closeTs: number, now = NOW): Row {
   }
 }
 
-/** A client that knows every chart except the ones `refuse` picks. */
-function connect(refuse: (event: string) => boolean = () => false) {
+/** A client that knows every chart of one series except the ones `refuse` picks. */
+function connect(
+  refuse: (event: string) => boolean = () => false,
+  series = "KXBTCD"
+) {
   const asked: string[] = []
   const state = { now: NOW }
   const read = (_: string, call: { params?: Record<string, string> } = {}) => {
@@ -46,7 +50,7 @@ function connect(refuse: (event: string) => boolean = () => false) {
       return Promise.reject(new KalshiError("No such event.", 404, null))
     const closeTs = [...Array(40).keys()]
       .map((i) => Math.ceil(state.now / HOUR + 1) * HOUR - i * HOUR)
-      .find((ts) => formatEvent("KXBTCD", ts) === event)
+      .find((ts) => formatEvent(series, ts) === event)
     return Promise.resolve({
       live_data: { details: chart(closeTs ?? 0, state.now) },
     })
@@ -90,6 +94,34 @@ describe("averagesFrom", () => {
       { ts: T + SECOND, values: [50_000, 50_001] },
       { ts: T + HOUR + 61 * SECOND, values: tail },
     ])
+  })
+})
+
+describe("the averages of a coin whose readings have five decimals", () => {
+  const T = Date.UTC(2026, 11, 28, 14)
+  /** A made-up reading that moves by a few steps of its last decimal. */
+  const reading = (i: number): number => 75_140 + ((i * 7) % 13)
+  /** The mean of the 60 readings up to `i`, in dollars. */
+  const mean = (i: number): number => {
+    let sum = 0
+    for (let ago = 0; ago < 60; ago++) sum += reading(i - ago)
+    return sum / 60 / 100_000
+  }
+  const details = {
+    timeseries: Array.from({ length: 90 }, (_, i) => ({
+      t: T + i * SECOND,
+      v: mean(i),
+    })),
+  }
+
+  it("keeps every second of a whole minute", () => {
+    expect(averagesFrom(details, 5)[0]?.values).toHaveLength(90)
+    expect(averagesFrom(details, 5)[0]?.ts).toBe(T + SECOND)
+  })
+
+  it("would take a whole minute for a partial one if it counted in cents", () => {
+    // That is why each coin's row says how many decimals a reading has.
+    expect(averagesFrom(details, 2)[0]?.values).toHaveLength(30)
   })
 })
 
@@ -158,6 +190,17 @@ describe("createIndexHistory", () => {
     expect((await load(NOW, 26)).minutes.some(({ ts }) => ts === missing)).toBe(
       true
     )
+  })
+
+  it("reads another coin's index from the events of that coin's own series", async () => {
+    const ether = coinOf("ETH")
+    if (!ether) throw new Error("ETH is not followed")
+    const { rest, asked } = connect(() => false, "KXETHD")
+    const { minutes, failed } = await createIndexHistory(rest, ether)(NOW, 26)
+    expect(failed).toBe(0)
+    expect(minutes.length).toBeGreaterThanOrEqual(26 * 60 - 2)
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.every((event) => event.startsWith("KXETHD-"))).toBe(true)
   })
 
   it("is empty when Kalshi has no chart at all", async () => {

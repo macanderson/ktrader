@@ -27,14 +27,17 @@ import { setTimeout as sleep } from "node:timers/promises"
 import {
   type BotControl,
   knowsMoney,
+  knowsShares,
   knowsOpenEnds,
   planProblem,
+  type Rule,
   type RunMode,
   signalCosts,
   type SignalHead,
   usesMoney,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
+import { rulesOf } from "@ktrader/core/plan-legs"
 import {
   mergeTallies,
   orderStats,
@@ -42,6 +45,7 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { moveProblem, withMove } from "@ktrader/core/release"
+import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { Db, DocumentStore } from "@ktrader/db"
 import {
@@ -57,6 +61,7 @@ import {
   listRuns,
   listTradeTallies,
   neededOf,
+  notedPayouts,
   readBotActivity,
   readBotControl,
   readBotRelease,
@@ -94,7 +99,7 @@ import type {
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
-import { moneyProblem } from "../../bot/money"
+import { moneyProblem, needsShares } from "../../bot/money"
 import {
   choosesSale,
   keepsPaperRun,
@@ -108,8 +113,10 @@ import {
   noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
+  OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
+  oldForStrategy,
 } from "../../bot/words"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
@@ -230,8 +237,8 @@ export async function readAccounts(
 }
 
 export interface HistoryRequest {
-  /** Also prove the chain of the signal log, which reads every line of it. */
-  check: boolean
+  /** Also prove the chain of the signal log, from the newest checkpoint on. `all` reads every line of it. */
+  check: boolean | "all"
   /** The run whose orders are wanted. Null for the newest. */
   run: string | null
   /** `older` of the answer before, for the next page of orders. */
@@ -241,25 +248,24 @@ export interface HistoryRequest {
 async function readCheck(
   { store, viewer }: BotTools,
   expected: SignalHead | null,
+  all: boolean,
   now: number
 ): Promise<LogCheck> {
-  const { ok, count, head, at, problem } = await checkSignalLog(
-    store,
-    viewer,
-    expected
-  )
-  return { ts: now, ok, count, head, expected, at, problem }
+  const check = await checkSignalLog(store, viewer, expected, { all })
+  return { ts: now, expected, ...check }
 }
 
 async function readLog(
   tools: BotTools,
-  check: boolean,
+  check: HistoryRequest["check"],
   now: number
 ): Promise<Pick<BotHistory, "check" | "log">> {
   const { store, viewer } = tools
   try {
     const expected = (await readBotStatus(store, viewer))?.signals ?? null
-    const proof = check ? await readCheck(tools, expected, now) : null
+    const proof = check
+      ? await readCheck(tools, expected, check === "all", now)
+      : null
     // The newest lines, wherever the chain says it ends.
     const end = Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
     const from = end === 0 ? 1 : Math.max(1, end - LOG_LINES + 1)
@@ -387,9 +393,12 @@ async function readRecord({
     const db = await openDb()
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
+    const noted = await notedPayouts(store).catch(
+      unread("reading what markets paid")
+    )
     const [runs, tallies, orders] = await Promise.all([
-      listRuns(db, viewer, { limit: 1, modes: [mode] }),
-      listTradeTallies(db, viewer, mode, MOST_TRADES),
+      listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
+      listTradeTallies(db, viewer, mode, MOST_TRADES, noted ?? undefined),
       listOrderTallies(db, viewer, mode),
     ])
     const viewOf = (isIn: (runId: string) => boolean): RecordView => {
@@ -408,6 +417,23 @@ async function readRecord({
       mode,
       all: viewOf(() => true),
       run: newest ? viewOf((runId) => runId === newest.id) : null,
+      runs: runs.rows.map(({ id, startedTs, endedTs, stopReason, pnl }) => {
+        const { sent, filled, partly, filledQty } = orderStats(
+          orders.filter(({ runId }) => runId === id)
+        )
+        const own = tallies.filter(({ runId }) => runId === id)
+        return {
+          id,
+          startedTs,
+          endedTs,
+          stopReason,
+          markets: mergeTallies(own).length,
+          sent,
+          filled: filled + partly,
+          qty: filledQty,
+          pnl,
+        }
+      }),
       isCut: tallies.length === MOST_TRADES,
     }
   } catch (error) {
@@ -664,6 +690,17 @@ async function mustKnowOpenLimits(
     throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
 }
 
+/** An older bot refuses a rule that it cannot read, and ends its run over it. So it gets no such rule, and no start on one. */
+function mustKnowRules(
+  status: { engine?: number } | null,
+  rules: readonly Rule[]
+): void {
+  for (const rule of rules) {
+    const gap = engineGap(status, rule)
+    if (gap !== null) throw new Refused("old_bot", oldForStrategy(gap))
+  }
+}
+
 /** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
 async function carryOut(
   tools: BotTools,
@@ -695,6 +732,8 @@ async function carryOut(
         now
       )
       if (missing !== null) throw new Refused("no_bot", missing)
+      // A bot that was assigned nothing takes the plan of its own code.
+      mustKnowRules(status, plan === null ? [] : rulesOf(plan))
       const { forMs } = command
       if (
         !knowsOpenEnds(status) &&
@@ -741,8 +780,11 @@ async function carryOut(
           "not_paper",
           "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
         )
-      if (!knowsMoney(await readBotStatus(store, viewer)))
-        throw new Refused("old_bot", OLD_BOT)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
+      // A bot from before there were shares takes commands that name one for damaged, and stays off.
+      if (needsShares(money) && !knowsShares(status))
+        throw new Refused("old_bot", OLD_FOR_SHARES)
       await mustKnowOpenLimits(tools, limits)
       await setBotMoney(store, viewer, now, money, limits, newAccount)
       break
@@ -776,6 +818,7 @@ async function carryOut(
           "no_such_strategy",
           "This strategy is not there any more. Load the page again and choose another one."
         )
+      mustKnowRules(await readBotStatus(store, viewer), [rule])
       await controlNow(store, viewer)
       await assignRule(store, viewer, now, rule)
       break

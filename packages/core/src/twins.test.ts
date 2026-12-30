@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { ContractView, HourView, WindowView } from "./desk"
 import type { MarketSpec } from "./market"
+import { modelOf } from "./pricing/volatility-coins"
 import { WHOLE_CENTS } from "./ticks"
 import { findTwins } from "./twins"
 
@@ -141,5 +142,61 @@ describe("findTwins", () => {
     const up = window(contract("updown", 50_000, null, 6_800))
     const twins = findTwins(up, hour(...LADDER), NOW)
     expect(twins.map((t) => t.side)).toEqual(["yes"])
+  })
+})
+
+describe("the same bet on another coin", () => {
+  /** The same contract on another coin. */
+  const on = (coin: string, view: ContractView): ContractView => {
+    const spec = { ...view.spec, coin }
+    return { ...view, spec }
+  }
+  const ladder = (step: number, middle: number) => [
+    contract("above", middle + step, 3_900, 4_100),
+    contract("above", middle, 6_900, 7_100),
+    contract("above", middle - step, 8_900, 9_100),
+  ]
+  /** Whether a window whose strike is `gap` dollars above a level is called the same bet as that level. */
+  const same = (coin: string, middle: number, step: number, gap: number) => {
+    const up = contract("updown", middle + gap, 6_000, 6_200)
+    const twins = findTwins(
+      window(on(coin, up)),
+      hour(...ladder(step, middle)),
+      NOW
+    )
+    return twins.length > 0
+  }
+
+  it("is as far apart as the coin's own numbers allow", () => {
+    const ether = modelOf("ETH")?.twinGap ?? Number.NaN
+    expect(ether).toBeGreaterThan(0.1)
+    expect(ether).toBeLessThan(2)
+    expect(same("ETH", 2_300, 10, ether * 0.9)).toBe(true)
+    expect(same("ETH", 2_300, 10, ether * 1.1)).toBe(false)
+    // For Bitcoin both are a few cents next to its 15 dollars.
+    expect(same("BTC", 2_300, 10, ether * 1.1)).toBe(true)
+
+    const xrp = modelOf("XRP")?.twinGap ?? Number.NaN
+    expect(xrp).toBeLessThan(0.001)
+    expect(same("XRP", 1.27, 0.01, xrp * 0.9)).toBe(true)
+    expect(same("XRP", 1.27, 0.01, xrp * 1.1)).toBe(false)
+  })
+
+  it("keeps Bitcoin's 15 dollars, named or not", () => {
+    for (const coin of [undefined, "BTC"]) {
+      const view = (gap: number) => {
+        const up = contract("updown", 50_000 + gap, 6_000, 6_200)
+        return window(coin ? on(coin, up) : up)
+      }
+      expect(findTwins(view(15), hour(...LADDER), NOW).length).toBeGreaterThan(
+        0
+      )
+      expect(findTwins(view(15.01), hour(...LADDER), NOW)).toEqual([])
+    }
+  })
+
+  it("is never found for a coin without numbers", () => {
+    expect(same("NOPE", 50_000, 100, 0)).toBe(false)
+    expect(same("BTC", 50_000, 100, 0)).toBe(true)
   })
 })

@@ -26,8 +26,11 @@ import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
+  type EdgeFollowing,
+  type EdgeStatus,
   type Fill,
   hasDefaultLimits,
+  type MoneyShares,
   type MoneySizing,
   type Order,
   type OrderStatus,
@@ -37,6 +40,7 @@ import {
   planFor,
   type Position,
   REAL_LIMITS,
+  type RulePlan,
   REAL_MONEY,
   type RiskLimits,
   type Rule,
@@ -53,6 +57,15 @@ import {
   paperRunMoney,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import { isLegId } from "@ktrader/core/plan-legs"
+import type {
+  LegStatus,
+  PlanLeg,
+  PlanMarket,
+  SetPlan,
+} from "@ktrader/core/plan-legs"
+import { readSpeedReport } from "@ktrader/core/records/speed"
+import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
 import { type BotOwner, botFolder } from "./bot-owner"
@@ -168,12 +181,48 @@ export const isPosition = shape<Position>({
 export const isChecksum: Check<string> = (value): value is string =>
   typeof value === "string" && /^r\d{1,3}-[0-9a-f]{28}$/.test(value)
 
-export const isPlan = exactly<BotPlan>({
+const isRulePlan = exactly<RulePlan>({
   kind: oneOf({ rule: true }),
   rule: isRule,
   counted: isBoolean,
   checksum: orNull(isChecksum),
 })
+
+/** One series that a strategy trades, with its share of the stake. */
+export const isPlanMarket = exactly<PlanMarket>({
+  series: isId,
+  share: isNumber,
+})
+
+/** The shape of a set. What makes no sense in it, such as a share of zero, is `planProblem`'s to say in words. */
+const isSetPlan = exactly<SetPlan>({
+  kind: oneOf({ set: true }),
+  legs: listOf(
+    exactly<PlanLeg>({
+      id: isLegId,
+      rule: isRule,
+      markets: listOf(isPlanMarket),
+    })
+  ),
+})
+
+export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
+  isRulePlan(value) || isSetPlan(value)
+
+/** A stored plan with every rule in the shape of today. Use it before the check of the document. */
+export const planOfToday = (plan: unknown): unknown =>
+  typeof plan === "object" &&
+  plan !== null &&
+  "legs" in plan &&
+  Array.isArray(plan.legs)
+    ? { ...plan, legs: plan.legs.map(withRuleOfToday) }
+    : withRuleOfToday(plan)
+
+/** The way back: every rule is written as it was in storage. */
+export const planToStore = (plan: BotPlan): unknown =>
+  plan.kind === "set"
+    ? { ...plan, legs: plan.legs.map((leg) => withStoredRule(leg)) }
+    : withStoredRule(plan)
 
 /** An amount of money: whole, and not below zero. `isCount` ends at some two thousand dollars. */
 const isCash: Check<number> = (value): value is number =>
@@ -198,12 +247,36 @@ const isContracts = exactly<Extract<MoneySizing, { kind: "contracts" }>>({
 const isSizing: Check<MoneySizing> = (value): value is MoneySizing =>
   isKelly(value) || isPercent(value) || isDollars(value) || isContracts(value)
 
+/** A share of the account: more than nothing, and all of it at most. */
+const isShare: Check<number> = (value): value is number =>
+  isNumber(value) && value > 0 && value <= 1
+
+const isShares = exactly<MoneyShares>({
+  minTrade: orMissing(isShare),
+  maxTrade: orMissing(isShare),
+  maxMarketLoss: orMissing(isShare),
+  maxOpenLoss: orMissing(isShare),
+  maxDailyLoss: orMissing(isShare),
+  maxTotalLoss: orMissing(isShare),
+  maxDrawdown: orMissing(isShare),
+})
+
+const isEdgeFollowing = exactly<EdgeFollowing>({
+  follows: isBoolean,
+  priorOrders: (value): value is number => isAmount(value) && value <= 1e9,
+  halfLifeDays: (value): value is number =>
+    isNumber(value) && value > 0 && value <= 36_500,
+})
+
+/** Settings from before there were shares and the edge following have neither, and still load. */
 export const isMoney = exactly<BotMoney>({
   bankroll: isCash,
   openedTs: isMoment,
   sizing: isSizing,
   minTrade: isCash,
   maxTrade: orNull(isCash),
+  shares: orMissing(isShares),
+  edge: orMissing(isEdgeFollowing),
 })
 
 /** Everything that the owner chooses. */
@@ -263,7 +336,7 @@ const parseControl = (saved: unknown): StoredControl | null => {
           money: null,
           ...saved,
           ...("plan" in saved && {
-            plan: isOldPicker(saved.plan) ? null : withRuleOfToday(saved.plan),
+            plan: isOldPicker(saved.plan) ? null : planOfToday(saved.plan),
           }),
         }
       : saved
@@ -276,12 +349,23 @@ const parseControl = (saved: unknown): StoredControl | null => {
  * The same goes for what is lost, and until all of it is back the bot is off anyway.
  */
 const writeControl = ({ money, ...rest }: BotControl): unknown => {
-  const plan = rest.plan && withStoredRule(rest.plan)
+  const plan = rest.plan && planToStore(rest.plan)
   return { ...rest, plan, ...(money !== null && { money }) }
 }
 
 const controlOf = (owner: BotOwner): JsonDocument<StoredControl> =>
   jsonDocument(`${botFolder(owner)}control.json`, parseControl, writeControl)
+
+/** The switch of the command document, read without the rest. */
+const switchOf = (owner: BotOwner): JsonDocument<{ enabled: boolean }> =>
+  jsonDocument(`${botFolder(owner)}control.json`, (saved) =>
+    typeof saved === "object" &&
+    saved !== null &&
+    "enabled" in saved &&
+    typeof saved.enabled === "boolean"
+      ? { enabled: saved.enabled }
+      : null
+  )
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", without a plan. */
@@ -313,6 +397,21 @@ export async function readBotControl(
     onError?.(error)
     return { control: off(owner), problem: "unreachable" }
   }
+}
+
+/**
+ * What the command document says about the switch alone: true for on, false for
+ * off. This is for a document that cannot be read as a whole, as one that a newer
+ * web app wrote for a bot that does not know all of its fields yet. A stop in it
+ * still counts. Null when there is no document, or when not even the switch can
+ * be read. Throws when the store does not answer.
+ */
+export async function readBotSwitch(
+  store: DocumentStore,
+  owner: BotOwner
+): Promise<boolean | null> {
+  const { value } = await switchOf(owner).load(store)
+  return value?.enabled ?? null
 }
 
 /**
@@ -381,8 +480,11 @@ async function changeUnlessLost(
  * not: then the bot trades `defaultPlan` with the money and the limits of a first
  * start, in a new paper account.
  *
- * On paper the first start also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
- * in place of limits that nobody chose. Limits that the owner chose stay.
+ * A start without money settings also sets them: `DEFAULT_MONEY` on paper and
+ * `REAL_MONEY` with real money, with `PAPER_LIMITS` or `REAL_LIMITS` in place of
+ * limits that nobody chose. Limits that the owner chose stay. The real-money bot
+ * has its settings from the beginning, so this is for commands from before there
+ * were any, and for the start after one that an older bot took them out of.
  *
  * On paper, whether a stop also sells is chosen at each stop, so a start goes back to holding.
  * Otherwise a loss limit or the end of the permission would sell much later, too.
@@ -415,11 +517,18 @@ export const armBot = (
     ...(!withMoney && { money: null }),
     ...(withMoney &&
       current.money === null &&
-      current.mode === "paper" &&
-      usesMoney(current) && {
-        money: DEFAULT_MONEY,
-        ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
-      }),
+      usesMoney(current) &&
+      (current.mode === "live"
+        ? {
+            money: { ...REAL_MONEY },
+            ...(hasDefaultLimits(current.limits) && {
+              limits: { ...REAL_LIMITS },
+            }),
+          }
+        : {
+            money: DEFAULT_MONEY,
+            ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+          })),
   }))
 
 /**
@@ -541,9 +650,29 @@ export const assignRule = (
   owner: BotOwner,
   now: number,
   rule: Rule
+): Promise<void> => assignPlan(store, owner, now, planFor(rule))
+
+/**
+ * Puts several strategies on duty, side by side: each trades the series it names
+ * with its share of the stake. The bot goes on with them the way it does after
+ * `assignRule`. Check the set with `planProblem` first: this writes what it is given.
+ */
+export const assignSet = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  legs: readonly PlanLeg[]
+): Promise<void> =>
+  assignPlan(store, owner, now, { kind: "set", legs: [...legs] })
+
+const assignPlan = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  plan: BotPlan
 ): Promise<void> =>
   changeBotControl(store, owner, now, (current) => ({
-    plan: planFor(rule),
+    plan,
     ...(paperRunStart(current) !== null && {
       limits: PAPER_LIMITS,
       money: { ...DEFAULT_MONEY, openedTs: now },
@@ -612,6 +741,28 @@ const isStatus = shape<BotStatus>({
   problem: orNull(isText),
 })
 
+/** The page says these numbers as they are, so an edge reading that it cannot read is left out. */
+const isEdgeStatus = shape<EdgeStatus>({
+  share: isOdds,
+  measured: isNumber,
+  orders: isAmount,
+  contracts: isAmount,
+  expected: isInteger,
+  made: isInteger,
+  follows: isBoolean,
+  sentence: isText,
+})
+
+/** The page shows what each strategy made as it is, so a list that it cannot read is left out. */
+const isLegStatus = shape<LegStatus>({
+  id: isLegId,
+  strategy: isId,
+  markets: listOf(isPlanMarket),
+  pnl: isInteger,
+  fees: isInteger,
+  edge: orNull(isEdgeStatus),
+})
+
 /** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
@@ -655,18 +806,42 @@ const isTurn = shape<BotTurn>({
     })
   ),
   refused: orNull(isText),
+  indexDelayMs: orMissing(isInteger),
+  minuteAgeMs: orMissing(isInteger),
 })
 
 /**
- * The page draws the turns as they are, so ones that it cannot read are left out.
+ * The page draws the turns and their counts as they are, so ones that it cannot read are left out.
  * That is no reason to do without the rest of the status.
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, ...rest } = saved
-  return turns !== undefined && listOf(isTurn)(turns)
-    ? { ...rest, turns }
-    : rest
+  const {
+    turns,
+    counts,
+    speed,
+    worth,
+    edge,
+    sets,
+    legs,
+    indexes,
+    oldSizes,
+    ...rest
+  } = saved
+  const report = readTurnReport(counts)
+  const measured = readSpeedReport(speed)
+  return {
+    ...rest,
+    ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
+    ...(report && { counts: report }),
+    ...(measured && { speed: measured }),
+    ...(isInteger(worth) && { worth }),
+    ...(orNull(isEdgeStatus)(edge) && { edge }),
+    ...(sets === true && { sets }),
+    ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
+    ...(orNull(isText)(indexes) && { indexes }),
+    ...(oldSizes === true && { oldSizes }),
+  }
 }
 
 const statusOf = (

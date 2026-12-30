@@ -22,6 +22,8 @@ const CALENDAR_KEPT = 6 * HOUR
 const PARTIAL_CALENDAR_KEPT = HOUR
 /** The browser gives up after 20 seconds. What takes longer is there the next time it asks. */
 const PATIENCE = 10 * SECOND
+/** A load that has not ended by then never will. Whoever asks next starts another one. */
+const LOAD_LIMIT = 20 * SECOND
 
 /** Those that the web app uses. The bot's belong to the bot. */
 const SETTINGS = [
@@ -141,29 +143,37 @@ async function attempt(
   }
 }
 
-/** Loads once at a time and gives everyone the same answer for as long as it is good. A failure is not kept. */
+/**
+ * Loads once at a time and gives everyone the same answer for as long as it is
+ * good. A failure is not kept, and neither is a load past its limit. The limit
+ * goes by `now` and not by a timer, because a sleeping server's timers sleep too.
+ */
 function remember<T>(
   load: (now: number) => Promise<T>,
   goodFor: (answer: T) => number
 ): (now: number) => Promise<T> {
-  let answer: Promise<T> | null = null
-  let goodUntil = 0
-
-  async function reload(now: number): Promise<T> {
-    // Until it is there, whoever asks waits for this one.
-    goodUntil = Infinity
-    try {
-      const loaded = await load(now)
-      goodUntil = now + goodFor(loaded)
-      return loaded
-    } catch (error) {
-      goodUntil = 0
-      throw error
-    }
+  interface Kept {
+    answer: Promise<T>
+    goodUntil: number
   }
+  let kept: Kept | null = null
 
-  return (now) => {
-    if (!answer || now >= goodUntil) answer = reload(now)
+  function reload(now: number): Promise<T> {
+    // Until it is there, whoever asks waits for this one.
+    const answer = load(now)
+    const mine: Kept = { answer, goodUntil: now + LOAD_LIMIT }
+    kept = mine
+    // Only its own entry: once it was given up on, another one has taken its place.
+    answer.then(
+      (loaded) => {
+        mine.goodUntil = now + goodFor(loaded)
+      },
+      () => {
+        mine.goodUntil = 0
+      }
+    )
     return answer
   }
+
+  return (now) => (kept && now < kept.goodUntil ? kept.answer : reload(now))
 }

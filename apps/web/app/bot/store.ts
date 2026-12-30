@@ -27,7 +27,8 @@ export type Reply<T> =
   { ok: true; value: T } | { ok: false; refusal: Refusal | "offline" }
 
 export interface HistoryAsk {
-  check: boolean
+  /** Prove the chain of the signal log: from the newest checkpoint on, or `all` of it. */
+  check: boolean | "all"
   run: string | null
   before: string | null
 }
@@ -53,7 +54,7 @@ export interface DeskState {
   /** The last chain check. It stays while the history is read again without one. */
   check: LogCheck | null
   busy: {
-    /** The whole signal log is being read and its chain proven. */
+    /** The signal log is being read and its chain proven. */
     check: boolean
     older: boolean
     run: boolean
@@ -76,8 +77,8 @@ export interface Desk {
   watch(): void
   /** Writes down what the owner paid for one contract. */
   ownPrice(price: OwnPrice): Promise<Sent>
-  /** Reads the whole signal log again and proves its chain. */
-  checkLog(): Promise<void>
+  /** Reads the signal log again and proves its chain, from the newest checkpoint on or from the first line. */
+  checkLog(from?: "checkpoint" | "start"): Promise<void>
   /** Lists the orders of another run. */
   showRun(runId: string): Promise<void>
   /** Adds the next page of the run's orders. */
@@ -346,9 +347,10 @@ export function createDesk({
             : "Your price is saved.",
       }
     },
-    async checkLog() {
+    async checkLog(from = "checkpoint") {
       if (state.busy.check) return
-      await readHistory({ check: true, run: shownRun(), before: null })
+      const check = from === "start" ? "all" : true
+      await readHistory({ check, run: shownRun(), before: null })
     },
     async showRun(runId) {
       if (state.busy.run) return

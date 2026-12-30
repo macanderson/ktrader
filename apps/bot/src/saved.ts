@@ -11,28 +11,61 @@ import type {
   LimitChange,
   Micros,
   Order,
+  Qty,
   RiskLimits,
 } from "@ktrader/core"
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
+import { NEW_RUN_SIZES } from "@ktrader/core/money"
+import type { SizeChoices } from "@ktrader/core/money"
+import { readSpeed } from "@ktrader/core/records/speed"
+import type { SpeedCounts } from "@ktrader/core/records/speed"
+import { readCounts } from "@ktrader/core/records/turn-counts"
+import type { TurnCounts } from "@ktrader/core/records/turn-counts"
 import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
 import type { Shares } from "./books"
+import { gainsOf, isOrderOf, partsOf } from "./legs"
+import type { LegGains, Parts } from "./legs"
+import { edgeBooksOf } from "./edge"
+import type { EdgeBooks } from "./edge"
 
 export type RunRow = BotHistory["run"]
 
+/**
+ * How the bot goes on after a run that ended over something it could not know.
+ * It reads the exchange again until the books and the exchange agree, and then
+ * starts the next run by itself.
+ */
+export interface Comeback {
+  /** How often it has read the exchange again so far. */
+  tries: number
+  /** When it does so next. */
+  nextTs: number
+}
+
 /** A run as this bot starts it. */
 export interface TradedRun extends SavedRun {
-  /** The limits it started with. Changes that the owner makes later do not change them. */
+  /** The limits it started with: a share of the account as the sum that it stood for then. Changes that the owner makes later do not change them. */
   limits?: RiskLimits
+  /** The owner's limits and shares as they were last written down. A change of them is a change of limits. A share that stands for another sum because the account moved is none. */
+  limitsKey?: string
   /** Those changes, oldest first. */
   limitChanges?: LimitChange[]
   /** What is in the account and is not this run's: what it has booked since the run started for orders of other runs, profit after fees, and fees. The fees of earlier runs too, when the run went on with their books. */
   elsewhere?: { pnl: Micros; fees: Micros }
+  /** How its stakes become orders, written by the owner's start. Left out by a bot from before there was a choice, so `sizesOf` then says what it did. */
+  sizes?: SizeChoices
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
   isReplaced?: boolean
+  /** What each strategy of a run that trades several has made so far, after fees. By the strategy's id. */
+  gains?: LegGains
+  /** Set when it ended over something the bot could not know, and not over money or by the owner's word. Then the next run needs no new start either, only books that agree with the exchange. */
+  comeback?: Comeback
+  /** For a run that the bot started by itself after such an end: how often it had read the exchange by then. When it ends the same way soon after, the count goes on from there, so the waits keep growing. */
+  cameBackAfter?: number
 }
 
 /** An earlier run that the history has not heard the last of. */
@@ -40,6 +73,8 @@ export interface PastRun {
   row: RunRow
   /** True once the history has this row. Then it is kept for late news about its orders. */
   isSaved: boolean
+  /** What each of its strategies made, for a run that traded several. */
+  gains?: LegGains
 }
 
 /** A row that waits for the history, with the run it belongs to. */
@@ -66,20 +101,32 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   paperRecord: PaperRecord | null
   /** What each run has traded on the markets that have no result yet. */
   shares: Shares
+  /**
+   * By market: what a person holds there by hand, so the account's position less
+   * what the shares add up to. Below zero for the other side. With it the shares
+   * still fit the account after a restart. Without it they would be thrown away,
+   * and the bot would take a person's contracts for its own and sell them.
+   */
+  byHand: Readonly<Record<string, Qty>>
+  /** The same for each strategy of a run that trades several: `legs.ts`. */
+  parts: Parts
   /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
   signalOf: Record<string, number>
   /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
   groups: string[]
+  /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
+  edge: EdgeBooks
+  /** How many turns were taken and what came of them. Null before the first one. */
+  counts: TurnCounts | null
+  /** How late the numbers of its turns were. Null before the first measure. */
+  speed: SpeedCounts | null
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
 export const runIdOf = (
   clientId: string,
   runIds: readonly string[]
-): string | null =>
-  runIds.find(
-    (id) => clientId.startsWith(`${id}-`) || clientId.startsWith(`${id}x-`)
-  ) ?? null
+): string | null => runIds.find((id) => isOrderOf(id, clientId)) ?? null
 
 type Unread = Record<
   | "pastRuns"
@@ -88,8 +135,13 @@ type Unread = Record<
   | "paperOpenedTs"
   | "paperRecord"
   | "shares"
+  | "byHand"
+  | "parts"
   | "signalOf"
-  | "groups",
+  | "groups"
+  | "edge"
+  | "counts"
+  | "speed",
   unknown
 >
 
@@ -135,12 +187,25 @@ const isPosition = (value: unknown): boolean =>
   )
 
 /**
- * The shares as they were saved, as far as they fit the account. An older bot
- * does not keep them, and one that ran in between leaves them behind. What is held
- * on a market without a fitting share counts to the last run, as it did then.
+ * The shares as they were saved, and what a person holds by hand, as far as the
+ * two together fit the account. An older bot does not keep them, and one that ran
+ * in between leaves them behind. What is held on a market where they do not fit
+ * counts to the last run, as it did then.
  */
-function sharesOf({ account, markets, run }: BotSaved, value: unknown): Shares {
+function sharesOf(
+  { account, markets, run }: BotSaved,
+  { shares: value, byHand: noted }: Pick<Partial<Unread>, "shares" | "byHand">
+): Pick<Books, "shares" | "byHand"> {
   const saved = isRecord(value) ? (value as Shares) : {}
+  const theirs = Object.fromEntries(
+    Object.entries(isRecord(noted) ? noted : {}).filter(
+      (one): one is [string, number] =>
+        Number.isSafeInteger(one[1]) &&
+        one[1] !== 0 &&
+        !account.results[one[0]] &&
+        markets[one[0]] !== undefined
+    )
+  )
   const heldOn = (ticker: string): number => account.positions[ticker]?.qty ?? 0
   const fitting = Object.entries(saved).filter(
     ([ticker, runs]) =>
@@ -149,14 +214,21 @@ function sharesOf({ account, markets, run }: BotSaved, value: unknown): Shares {
       (heldOn(ticker) !== 0 || markets[ticker] !== undefined) &&
       isRecord(runs) &&
       Object.values(runs).every(isPosition) &&
-      Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) ===
+      Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) +
+        (theirs[ticker] ?? 0) ===
         heldOn(ticker)
   )
   const shares = Object.fromEntries(fitting)
+  const byHand = Object.fromEntries(
+    Object.entries(theirs).filter(
+      ([ticker, qty]) => shares[ticker] !== undefined || qty === heldOn(ticker)
+    )
+  )
   if (run)
     for (const position of openPositions(account))
-      shares[position.ticker] ??= { [run.id]: position }
-  return shares
+      if (byHand[position.ticker] === undefined)
+        shares[position.ticker] ??= { [run.id]: position }
+  return { shares, byHand }
 }
 
 /** The signal lines of the orders. An older bot knows only those that it still follows. */
@@ -174,20 +246,51 @@ function signalLinesOf(
 }
 
 /**
+ * The last run as it was saved. A mark for the way back that cannot be read counts
+ * as a new one: the bot reads the exchange at once.
+ */
+function runOf(saved: BotSaved["run"]): TradedRun | null {
+  if (saved === null) return null
+  // What the strategies of the run made is read with the same care: a number that is none would end up in the status.
+  const kept: unknown = (saved as TradedRun).gains
+  const run: TradedRun =
+    kept === undefined ? saved : { ...saved, gains: gainsOf(kept) ?? {} }
+  const { comeback } = run as { comeback?: unknown }
+  if (comeback === undefined) return run
+  const { tries, nextTs } = isRecord(comeback) ? comeback : {}
+  const isRead =
+    typeof tries === "number" &&
+    Number.isSafeInteger(tries) &&
+    tries >= 0 &&
+    typeof nextTs === "number" &&
+    Number.isFinite(nextTs)
+  return {
+    ...run,
+    comeback: isRead ? { tries, nextTs } : { tries: 0, nextTs: 0 },
+  }
+}
+
+/**
  * A state document as it was read, with everything the trader needs. A row that
  * an older bot saved names no run; its order's id does. One that belongs to no
  * run in the document cannot be saved anywhere: it is counted in `lost`.
  */
 export function booksOf(saved: BotSaved): { books: Books; lost: number } {
   const more = saved as BotSaved & Partial<Unread>
-  const pastRuns = listOf(more.pastRuns, isPastRun).map((past) => ({
-    ...past,
-    // An older bot did not note them.
-    row: {
-      ...past.row,
-      limitChanges: listOf(past.row.limitChanges, isLimitChange),
-    },
-  }))
+  const pastRuns = listOf(more.pastRuns, isPastRun).map(
+    ({ gains: kept, ...past }) => {
+      const gains = gainsOf(kept)
+      return {
+        ...past,
+        ...(gains && { gains }),
+        // An older bot did not note them.
+        row: {
+          ...past.row,
+          limitChanges: listOf(past.row.limitChanges, isLimitChange),
+        },
+      }
+    }
+  )
   const runIds = pastRuns.map(({ row }) => row.id)
   if (saved.run) runIds.unshift(saved.run.id)
   const known = <T extends { clientId: string; runId?: unknown }>(
@@ -202,9 +305,11 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
+  const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
       ...saved,
+      run: runOf(saved.run),
       unsaved,
       pastRuns,
       equity: listOf(more.equity, isPoint).filter(({ runId }) =>
@@ -214,9 +319,14 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       paperOpenedTs:
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
       paperRecord: isPaperRecord(more.paperRecord) ? more.paperRecord : null,
-      shares: sharesOf(saved, more.shares),
+      shares,
+      byHand,
+      parts: partsOf(shares, more.parts),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),
+      edge: edgeBooksOf(more.edge),
+      counts: readCounts(more.counts),
+      speed: readSpeed(more.speed),
     },
     lost:
       orders.length +
@@ -225,6 +335,26 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       unsaved.fills.length,
   }
 }
+
+/**
+ * How a run sizes its orders. One that an older bot started has nothing written
+ * down, and goes on as it did.
+ */
+export const sizesOf = (run: TradedRun | null): SizeChoices =>
+  run === null ? NEW_RUN_SIZES : (run.sizes ?? {})
+
+/**
+ * How the run after `last` sizes its orders. The owner's start takes the new way. A
+ * run that the bot starts by itself, after one that ended over something it could
+ * not know, goes on with the way of the run before: nobody chose another.
+ */
+export const nextSizes = (
+  last: TradedRun | null,
+  armedTs: number | null
+): SizeChoices =>
+  last?.comeback && (armedTs ?? 0) <= (last.endedTs ?? 0)
+    ? sizesOf(last)
+    : NEW_RUN_SIZES
 
 /** What a run brought by itself, and its fees. Only while no later run has started: then its row is put aside. */
 export function gainOfRun(

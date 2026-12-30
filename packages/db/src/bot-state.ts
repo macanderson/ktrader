@@ -11,8 +11,10 @@
  * Books that cannot be read are never repaired by guessing. `readBotState` says
  * what is wrong, and the bot stays off until the owner has looked.
  */
+import { isEnding } from "@ktrader/core"
 import type {
   BotShift,
+  Ending,
   Fill,
   MarketSpec,
   Micros,
@@ -34,6 +36,8 @@ import type {
   OrderLedger,
   TrackedOrder,
 } from "@ktrader/core/risk/order-machine"
+import { isLegId } from "@ktrader/core/plan-legs"
+import type { PlanLeg } from "@ktrader/core/plan-legs"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { SCHEMA_VERSION } from "@ktrader/core/strategy/body"
 
@@ -43,6 +47,7 @@ import {
   isFill,
   isMode,
   isOrder,
+  isPlanMarket,
   isPosition,
   isSignalHead,
   isStopReason,
@@ -68,6 +73,14 @@ import {
 import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
 import { type BotOwner, botFolder } from "./bot-owner"
 
+/** One strategy of a run that trades several, as it was when the run started. */
+export interface RunLeg extends PlanLeg {
+  /** What the bot's code called its rule at the start, as the run's own `checksum` does for a run of one rule. */
+  checksum: string
+  /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
+  behaviour: string
+}
+
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
 export interface SavedRun {
   id: string
@@ -82,6 +95,12 @@ export interface SavedRun {
   rule: Rule
   checksum: string
   counted: boolean
+  /**
+   * The strategies of a run that trades several, each on the series it names.
+   * Left out for a run of one rule. With them, `rule` and `checksum` are those of
+   * the first one, so that a reader from before still finds a rule there.
+   */
+  legs?: RunLeg[]
   /** What the books already held when the run started: what the day had brought, or all of the paper run that it goes on with. The run's own profit is their total less this. */
   carried: Micros
 }
@@ -131,7 +150,7 @@ export interface BotSaved {
   /** Every market the account has a position on or the ledger an order, so that its result is found even after it is no longer listed. */
   markets: Record<string, MarketSpec>
   /** Results that wait for the last order of their market, with the time they were heard. */
-  results: Record<string, { result: Side; ts: number }>
+  results: Record<string, { result: Ending; ts: number }>
   signals: SavedSignals
   /** What still has to go into the history in Postgres: the last word on every order that changed, and every new fill. Stays empty when the bot runs without a database. */
   unsaved: { orders: Order[]; fills: Fill[] }
@@ -143,7 +162,7 @@ const isAccount = shape<Account>({
   start: isInteger,
   cash: isInteger,
   positions: recordOf(isPosition),
-  results: recordOf(isSide),
+  results: recordOf(isEnding),
   settled: recordOf(
     shape<SettledMarket>({ ts: isMoment, qty: isInteger, cost: isInteger })
   ),
@@ -187,6 +206,10 @@ const isRuleState = shape<RuleState>({
       side: oneOf({ yes: true, no: true, both: true }),
       ts: isMoment,
       index: orNull(isNumber),
+      // Only a turn that bids first has these, and states of an older version have none.
+      from: orMissing(isInteger),
+      goal: orMissing(isInteger),
+      limit: orMissing(isPrice),
     })
   ),
   trade: orNull(
@@ -215,6 +238,8 @@ const isSpec = shape<MarketSpec>({
   floorStrike: orNull(isNumber),
   capStrike: orNull(isNumber),
   floorInclusive: isBoolean,
+  decimals: orMissing(isCount),
+  coin: orMissing(isId),
   bands: listOf(shape({ from: isInteger, to: isInteger, step: isInteger })),
   fees: shape({
     kind: oneOf({
@@ -235,6 +260,7 @@ const isSpec = shape<MarketSpec>({
     settled: true,
   }),
   result: orNull(isSide),
+  payout: orMissing(isPrice),
   settledAt: orNull(isNumber),
 })
 
@@ -263,6 +289,17 @@ const isSaved = shape<BotSaved>({
       rule: isRule,
       checksum: isChecksum,
       counted: isBoolean,
+      legs: orMissing(
+        listOf(
+          shape<RunLeg>({
+            id: isLegId,
+            rule: isRule,
+            markets: listOf(isPlanMarket),
+            checksum: isChecksum,
+            behaviour: isChecksum,
+          })
+        )
+      ),
       carried: isInteger,
     })
   ),
@@ -272,7 +309,7 @@ const isSaved = shape<BotSaved>({
   fills: recordOf(listOf(isId)),
   rules: recordOf(isRuleState),
   markets: recordOf(isSpec),
-  results: recordOf(shape({ result: isSide, ts: isMoment })),
+  results: recordOf(shape({ result: isEnding, ts: isMoment })),
   signals: shape<SavedSignals>({
     head: isSignalHead,
     outbox: listOf(isSignalEntry),
@@ -295,18 +332,37 @@ const isSaved = shape<BotSaved>({
   }),
 })
 
-/** The saved state with the rule of its run in the shape of today. The rest stays as it is. */
+/** A run with its rule, and the rule of each of its strategies, in the shape of today. */
+function runOfToday(run: unknown): unknown {
+  const today = withRuleOfToday(run)
+  return isRecord(today) && Array.isArray(today.legs)
+    ? { ...today, legs: today.legs.map(withRuleOfToday) }
+    : today
+}
+
+/** The way back: every rule of the run is written as it was in storage. */
+const runToStore = (run: SavedRun): unknown => ({
+  ...withStoredRule(run),
+  ...(run.legs && { legs: run.legs.map((leg) => withStoredRule(leg)) }),
+})
+
+/** The saved state with the rules of its run in the shape of today. The rest stays as it is. */
 const inShapeOfToday = (saved: unknown): unknown =>
   isRecord(saved) && "run" in saved
-    ? { ...saved, run: withRuleOfToday(saved.run) }
+    ? { ...saved, run: runOfToday(saved.run) }
     : saved
 
-/** Whether the rule of the run was written by a newer version, in a shape this one does not know. */
+const isNewer = (part: unknown): boolean =>
+  isRecord(part) &&
+  isRecord(part.rule) &&
+  Number(part.rule.schemaVersion) > SCHEMA_VERSION
+
+/** Whether a rule of the run was written by a newer version, in a shape this one does not know. */
 const isFromNewer = (saved: unknown): boolean =>
   isRecord(saved) &&
   isRecord(saved.run) &&
-  isRecord(saved.run.rule) &&
-  Number(saved.run.rule.schemaVersion) > SCHEMA_VERSION
+  (isNewer(saved.run) ||
+    (Array.isArray(saved.run.legs) && saved.run.legs.some(isNewer)))
 
 /** Moving these books away would lose what the bot holds, so nothing here says to. */
 const FROM_NEWER =
@@ -377,7 +433,7 @@ export async function replaceBotState(
 ): Promise<string | null> {
   const text = JSON.stringify({
     ...saved,
-    run: saved.run && withStoredRule(saved.run),
+    run: saved.run && runToStore(saved.run),
   })
   // A number that is not finite becomes null in JSON. Better to fail now than to find the books damaged later.
   const problem = problemWith(inShapeOfToday(JSON.parse(text)))
@@ -396,6 +452,12 @@ export type LeaseAnswer =
  * back is the state as the last holder left it: its open orders and positions
  * are read back before anything is sent. `fresh` makes the state of a bot that
  * has never run.
+ *
+ * @param abandoned A lease that the caller has seen unchanged for a whole lease
+ *   time. Its holder renews it far more often than that, so the holder is gone,
+ *   whatever the end of the lease says: a clock that ran ahead can have written a
+ *   time that is hours away. Such a lease counts as run out, as long as it is
+ *   still the one in the store.
  */
 export async function takeBotLease(
   store: DocumentStore,
@@ -403,12 +465,17 @@ export async function takeBotLease(
   me: Pick<BotShift, "holder" | "startedTs" | "endsTs">,
   now: number,
   leaseMs: number,
-  fresh: () => Omit<BotSaved, "lease">
+  fresh: () => Omit<BotSaved, "lease">,
+  abandoned: Pick<BotShift, "holder" | "leaseUntil"> | null = null
 ): Promise<LeaseAnswer> {
   const { saved, etag, problem } = await readBotState(store, owner)
   if (problem !== null) return { kind: "unreadable", problem }
-  if (saved && saved.lease.holder !== me.holder && saved.lease.leaseUntil > now)
-    return { kind: "held", lease: saved.lease }
+  const isAbandoned =
+    saved?.lease.holder === abandoned?.holder &&
+    saved?.lease.leaseUntil === abandoned?.leaseUntil
+  const isHeld =
+    saved && saved.lease.holder !== me.holder && saved.lease.leaseUntil > now
+  if (isHeld && !isAbandoned) return { kind: "held", lease: saved.lease }
   const lease: BotShift = { ...me, leaseUntil: now + leaseMs }
   const mine: BotSaved = { ...(saved ?? fresh()), lease }
   const version = await replaceBotState(store, owner, mine, etag)

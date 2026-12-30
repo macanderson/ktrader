@@ -1,8 +1,9 @@
 /**
  * Kalshi's live market data over one connection: exact order books, prices,
- * trades, news about markets and, when the key may read it, the official Bitcoin
- * index. Reconnects, skipped messages and refusals are dealt with here. Whoever
- * listens gets plain events and one answer to "can I trust this now?". Server only.
+ * trades, news about markets and, when the key may read it, the official index
+ * of one coin. Reconnects, skipped messages and refusals are dealt with here.
+ * Whoever listens gets plain events and one answer to "can I trust this now?".
+ * Server only.
  */
 import type { Agent } from "node:http"
 
@@ -16,6 +17,7 @@ import type {
   Quote,
 } from "@ktrader/core"
 
+import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
 import type { Channel, Dial, Timers, Timing } from "./connection"
 import { LIVE_HOSTS } from "./hosts"
@@ -29,7 +31,7 @@ import {
 import type { MarketChange } from "./normalize"
 import { LiveBook } from "./orderbook"
 import type { KalshiCredentials } from "./sign"
-import { BITCOIN_SERIES, parseMarket } from "./tickers"
+import { BITCOIN_SERIES, parseMarket, windowMs } from "./tickers"
 import {
   asRow,
   optional,
@@ -87,7 +89,7 @@ export type SocketEvent =
    */
   | { type: "gap"; ticker: string; fromTs: number | null; toTs: number }
   | { type: "index"; tick: IndexTick }
-  /** News about a Bitcoin market, followed or not. */
+  /** News about a market of the series this connection is for, followed or not. */
   | ({ type: "market" } & MarketChange)
   /** An event got fees of its own, or with null those of its series again. */
   | { type: "fees"; eventTicker: string; fees: FeeSchedule | null }
@@ -97,6 +99,10 @@ export type SocketEvent =
 export interface SocketOptions {
   credentials: KalshiCredentials
   onEvent: (event: SocketEvent) => void
+  /** The id of the official index to receive, as `Coin.index` has it. Bitcoin's unless told otherwise. */
+  index?: string
+  /** The series whose news to pass on. Bitcoin's three unless told otherwise. */
+  series?: readonly string[]
   /** The real exchange unless told otherwise. */
   url?: string
   /** For networks that need a proxy. */
@@ -140,6 +146,8 @@ export class KalshiSocket {
   private readonly now: () => number
   private readonly emit: (event: SocketEvent) => void
   private readonly timers: Timers
+  private readonly indexId: string
+  private readonly series: ReadonlySet<string>
   private stopTicking: (() => void) | undefined
   private secondTs = 0
 
@@ -170,10 +178,12 @@ export class KalshiSocket {
   private index: { tick: IndexTick; setBacks: number } | null = null
   private indexDelayMs: number | null = null
 
-  constructor({ onEvent, url, now, ...options }: SocketOptions) {
+  constructor({ onEvent, url, now, index, series, ...options }: SocketOptions) {
     this.now = now ?? Date.now
     this.emit = onEvent
     this.timers = options.timers ?? REAL_TIMERS
+    this.indexId = index ?? BITCOIN.index
+    this.series = new Set(series ?? BITCOIN_SERIES)
     this.connection = new Connection({
       ...options,
       url: url ?? LIVE_HOSTS.socket,
@@ -322,8 +332,11 @@ export class KalshiSocket {
       },
       {
         name: INDEX,
-        params: { index_ids: ["BRTI"] },
+        params: { index_ids: [this.indexId] },
         onMessage: ({ msg, sentTs }) => {
+          // Every reading names its index. One of another coin must never pass for ours.
+          const id = optional(readText, asRow(msg, INDEX), "index_id")
+          if (id !== null && id !== this.indexId) return
           const reading = indexTickFrom(msg)
           // The same reading once more, as after a new start of the channel.
           if (this.index && reading.ts <= this.index.tick.ts) return
@@ -379,7 +392,8 @@ export class KalshiSocket {
     // Everything that happens on Kalshi passes through here.
     const ticker = row.market_ticker ?? row.event_ticker
     const series = typeof ticker === "string" ? ticker.split("-")[0] : null
-    if (!BITCOIN_SERIES.some((ours) => ours === series)) return
+    if (series === undefined || series === null || !this.series.has(series))
+      return
     if (type === "event_fee_update") {
       const eventTicker = readText(row, "event_ticker")
       this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
@@ -618,9 +632,8 @@ export class KalshiSocket {
 /** The next window is followed before it opens. Until then its book may not exist. */
 function hasOpened(ticker: string, now: number): boolean {
   const market = parseMarket(ticker)
-  return (
-    market?.series !== "KXBTC15M" || now >= market.closeTs - 15 * 60 * SECOND
-  )
+  const window = market && upDownOf(market.series)
+  return !market || !window || now >= market.closeTs - windowMs(window)
 }
 
 /** Whether there can be news about a market. After its close Kalshi has nothing more to send. */

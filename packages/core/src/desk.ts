@@ -6,7 +6,7 @@
  * decision. Pages only draw it. A number that is not in here does not get shown.
  */
 import type { FlowStats, ParentOrder } from "./flow"
-import type { Book, IndexTick, MarketSpec, Quote, Side } from "./market"
+import type { Book, Ending, IndexTick, MarketSpec, Quote, Side } from "./market"
 import type { CalendarEvent, NewsItem } from "./news"
 import type { FairValue, Score, Verdict } from "./score"
 import type { FeedHealth, FeedMode } from "./stream"
@@ -195,7 +195,7 @@ export type Alert = { id: string; ts: number } & (
   | { kind: "big_order"; spec: MarketSpec; order: ParentOrder }
   | { kind: "opened"; spec: MarketSpec }
   /** `call` is the side of the last edge announced on this contract. Null when there was none. */
-  | { kind: "settled"; spec: MarketSpec; result: Side; call: Side | null }
+  | { kind: "settled"; spec: MarketSpec; result: Ending; call: Side | null }
   | { kind: "event"; event: CalendarEvent }
   | { kind: "news"; item: NewsItem }
 )

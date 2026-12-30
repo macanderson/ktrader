@@ -1,9 +1,11 @@
 import { FEATURES } from "@ktrader/core/learning/features"
-import { memoryStore, readMinutes } from "@ktrader/db"
+import { memoryStore, notedPayouts, readMinutes } from "@ktrader/db"
 import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
 import { readLearned } from "../trust"
@@ -16,6 +18,7 @@ import type { FakeMarket } from "./testing/market"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday in winter, five minutes after noon in New York. */
 const START = Date.UTC(2026, 11, 28, 17, 5)
 const CLOSE = Date.UTC(2026, 11, 28, 17, 15)
@@ -37,7 +40,7 @@ async function run(
     deadline: at + 300 * SECOND,
     openHub: market.openHub,
     rest: market.rest,
-    load: fakePast({ ours: 0.7 }).load,
+    load: fakePast({ ours: 0.7, since: START - 2 * DAY }).load,
     history: market.history,
     viewer,
     openDb: () => Promise.resolve(null),
@@ -105,6 +108,36 @@ describe("runMinute", { timeout: 60_000 }, () => {
     )
   })
 
+  it("gives a hub of another coin an engine of that coin, and that coin's last hours", async () => {
+    const store = blobLike()
+    const market = fakeMarket({
+      price: 3_010,
+      of: upDownOf("KXETH15M") ?? BITCOIN_15M,
+    })
+    const asked: string[] = []
+    const report = await run(store, market, START, {
+      history(now, coin) {
+        asked.push(coin?.id ?? "no coin")
+        return market.history(now)
+      },
+    })
+
+    expect(asked).toEqual(["ETH"])
+    expect(report.did.desk).toBe("whole")
+    const { predictions } = await readMinutes(store, START, START)
+    expect(predictions.map(({ ticker }) => ticker)).toEqual([
+      "KXETH15M-26DEC281215-15",
+    ])
+    // Odds of our own: an engine of Bitcoin has none for a market about Ether.
+    expect(predictions[0]).toMatchObject({
+      kind: "updown",
+      floorStrike: 3_000,
+      index: 3_010,
+      indexSource: "estimate",
+    })
+    expect(predictions[0]?.model).toBeGreaterThan(0.5)
+  })
+
   it("keeps the first prediction of a minute when it runs twice", async () => {
     const store = blobLike()
     const market = fakeMarket()
@@ -123,6 +156,33 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(market.hubsRunning()).toBe(0)
   })
 
+  it("notes what a contract paid that was settled between yes and no", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    const { rest } = market
+    const report = await run(store, market, CLOSE, {
+      rest: {
+        ...rest,
+        event: async (ticker, signal) => {
+          const answer = await rest.event(ticker, signal)
+          return {
+            ...answer,
+            markets: answer.markets.map((row) =>
+              row.spec.ticker === WINDOW
+                ? { ...row, spec: { ...row.spec, result: null, payout: 4_000 } }
+                : row
+            ),
+          }
+        },
+      },
+    })
+    expect(report.did.results).toMatchObject({ outcomes: 0, between: 1 })
+    expect(await notedPayouts(store)).toEqual(new Map([[WINDOW, 4_000]]))
+    const { events } = await readResultsState(store)
+    expect(events.flatMap(({ open }) => open)).not.toContain(WINDOW)
+  })
+
   it("looks up the result and the trades once a contract has finished", async () => {
     const store = blobLike()
     const market = fakeMarket()
@@ -133,6 +193,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 1,
       waiting: 0,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -188,6 +249,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 0,
       waiting: 1,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -199,19 +261,21 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(next.did.results).toMatchObject({ tapes: 1, waiting: 0 })
   })
 
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("learns alongside, and uses what it learned for the odds", async () => {
     const store = blobLike()
     const market = fakeMarket()
-    const report = await run(store, market, START)
+    const { load } = fakePast({ ours: 0.7 })
+    const report = await run(store, market, START, { load })
     expect(report.did.learning).toMatchObject({
       state: "up_to_date",
       problem: null,
     })
     expect(report.did.learning.steps).toBeGreaterThan(45)
-    expect(Object.keys(await readLearned(store)).sort()).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-    ])
+    // Every series that has a past, each by itself.
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
     // The past says that our own odds were right, so they count for something now.
     const { predictions } = await readMinutes(store, START, START)
     const window = predictions.find(({ ticker }) => ticker === WINDOW)
@@ -220,13 +284,14 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(["margin", "backed"]).toContain(window?.pick?.confidence)
     expect(window?.pick?.buyUpTo).toBeGreaterThan(0)
 
-    const again = await run(store, market, START + MINUTE)
+    const again = await run(store, market, START + MINUTE, { load })
     expect(again.did.learning).toEqual({
       steps: 0,
       state: "up_to_date",
+      between: 0,
       problem: null,
     })
-  })
+  }, 240_000)
 
   it("works without file storage and without a database, and says so", async () => {
     const store = memoryStore()
@@ -426,6 +491,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(report.did.learning).toEqual({
       steps: 0,
       state: "behind",
+      between: 0,
       problem: null,
     })
     expect(report.left).toContain(

@@ -1,9 +1,10 @@
 /**
- * Kalshi's Bitcoin tickers and the timetable behind them. Safe in the browser.
+ * Kalshi's crypto tickers and the timetable behind them. Safe in the browser.
  *
  * The time in a ticker is when the contract closes, read off a New York clock:
  *
  *   KXBTC15M-26DEC271530-30       15 minutes up or down, closing at 3:30 PM
+ *   KXETH15M-26DEC271530-30       the same for another coin: see `UPDOWN_SERIES`
  *   KXBTCD-26DEC2715-T50199.99    "$50,200 or above" at 3 PM
  *   KXBTC-26DEC2715-B50150        "$50,100 to 50,199.99", named after its middle
  *   KXBTC-26DEC2715-T39200        the bucket below all others; T57799.99 is the one above
@@ -14,8 +15,16 @@
  */
 import { fromNewYork, newYork } from "@ktrader/core"
 
+import { BITCOIN_15M, UPDOWN_SERIES, upDownOf } from "./coins"
+import type { UpDownSeries } from "./coins"
+
+/** Bitcoin's hourly ladders. No other coin's are followed. */
 export type HourlySeries = "KXBTCD" | "KXBTC"
 export type BitcoinSeries = "KXBTC15M" | HourlySeries
+
+/** Whether a series is one of Bitcoin's hourly ladders. */
+export const isHourly = (series: string): series is HourlySeries =>
+  series === "KXBTCD" || series === "KXBTC"
 
 export const BITCOIN_SERIES: readonly BitcoinSeries[] = [
   "KXBTC15M",
@@ -23,8 +32,14 @@ export const BITCOIN_SERIES: readonly BitcoinSeries[] = [
   "KXBTC",
 ]
 
+/** Every series whose tickers are read here: Bitcoin's three, then the up-or-down series of the other coins. */
+export const SERIES: readonly string[] = [
+  ...new Set([...BITCOIN_SERIES, ...UPDOWN_SERIES.map(({ series }) => series)]),
+]
+
 export interface EventName {
-  series: BitcoinSeries
+  /** One of `SERIES`. */
+  series: string
   eventTicker: string
   closeTs: number
 }
@@ -45,18 +60,23 @@ export interface MarketName extends EventName {
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
-const WINDOW = 15 * MINUTE
 
 const MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ")
 const EVENT =
-  /^(KXBTC15M|KXBTCD|KXBTC)-(\d\d)([A-Z]{3})(\d\d)([01]\d|2[0-3])(00|15|30|45)?(EST)?$/
+  /^([A-Z0-9]+)-(\d\d)([A-Z]{3})(\d\d)([01]\d|2[0-3])([0-5]\d)?(EST)?$/
+const FOLLOWED: ReadonlySet<string> = new Set(SERIES)
 
-/** Reads an event ticker. Null when it is not one of the three Bitcoin series, or names a time that never happens. */
-export function parseEvent(eventTicker: string): EventName | null {
+/** How far apart the closes of a series are: the length of a window, or an hour. */
+const stepOf = (series: string): number =>
+  (upDownOf(series)?.minutes ?? 60) * MINUTE
+
+/** What an event ticker says by itself, whatever its series. Null when it names a time that never happens. */
+function readEvent(
+  eventTicker: string
+): (EventName & { saysMinute: boolean }) | null {
   const match = EVENT.exec(eventTicker)
   if (!match) return null
-  const [, series, year, month = "", day, hour, minute, second] = match
-  if ((series === "KXBTC15M") !== (minute !== undefined)) return null
+  const [, series = "", year, month = "", day, hour, minute, second] = match
   const closeTs = fromNewYork(
     2000 + Number(year),
     MONTHS.indexOf(month) + 1,
@@ -69,7 +89,29 @@ export function parseEvent(eventTicker: string): EventName | null {
   // February 31 would quietly become March 3, and an unknown month last December.
   const date = newYork(closeTs)
   if (date.day !== Number(day) || MONTHS[date.month - 1] !== month) return null
-  return { series: series as BitcoinSeries, eventTicker, closeTs }
+  return { series, eventTicker, closeTs, saysMinute: minute !== undefined }
+}
+
+/** Reads an event ticker. Null when it is not of a series in `SERIES`, or names a time that nothing closes at. */
+export function parseEvent(eventTicker: string): EventName | null {
+  const event = readEvent(eventTicker)
+  if (!event || !FOLLOWED.has(event.series)) return null
+  const { series, closeTs, saysMinute } = event
+  // Only the up-or-down contracts say the minute. The hourly ones close on the hour.
+  if ((upDownOf(series) !== null) !== saysMinute) return null
+  if (closeTs % stepOf(series) !== 0) return null
+  return { series, eventTicker, closeTs }
+}
+
+/**
+ * When a market or an event closes, read off its ticker. For every series that
+ * carries Kalshi's usual date, also one that is not followed here: whoever has
+ * an order there still has to know when it is over. Null when the ticker does
+ * not say.
+ */
+export function closeOf(ticker: string): number | null {
+  const event = ticker.slice(0, ticker.lastIndexOf("-"))
+  return (readEvent(event) ?? readEvent(ticker))?.closeTs ?? null
 }
 
 /** Reads a market ticker. Null when it is not one of ours. */
@@ -82,7 +124,7 @@ export function parseMarket(ticker: string): MarketName | null {
 }
 
 function parseStrike(event: EventName, text: string): StrikeName | null {
-  if (event.series === "KXBTC15M")
+  if (upDownOf(event.series))
     return text === two(newYork(event.closeTs).minute)
       ? { kind: "updown" }
       : null
@@ -96,13 +138,18 @@ function parseStrike(event: EventName, text: string): StrikeName | null {
   return { kind: "tail", edge: value, end }
 }
 
-/** The event ticker for a close time, which has to be one Kalshi can use: a quarter hour, or a full hour for the hourly series. */
-export function formatEvent(series: BitcoinSeries, closeTs: number): string {
-  if (closeTs % (series === "KXBTC15M" ? WINDOW : HOUR) !== 0)
+/**
+ * The event ticker for a close time, which has to be one Kalshi can use: a
+ * multiple of the window's length for an up-or-down series, and a full hour for
+ * any other. Any hourly series will do, also one whose contracts are not
+ * followed: the series that draws a coin's index, for its chart.
+ */
+export function formatEvent(series: string, closeTs: number): string {
+  if (closeTs % stepOf(series) !== 0)
     throw new RangeError(`${series} has no event closing at ${closeTs}`)
   const { year, month, day, hour, minute } = newYork(closeTs)
   const date = `${two(year % 100)}${MONTHS[month - 1] ?? ""}${two(day)}`
-  const time = `${two(hour)}${series === "KXBTC15M" ? two(minute) : ""}`
+  const time = `${two(hour)}${upDownOf(series) ? two(minute) : ""}`
   const secondPass =
     fromNewYork(year, month, day, hour, minute, true) === closeTs
   return `${series}-${date}${time}${secondPass ? "EST" : ""}`
@@ -143,51 +190,65 @@ function windowListed(closeTs: number): boolean {
   return weekday !== 4 || clock <= 3 * 60 || clock > 5 * 60
 }
 
-const windowClosing = (closeTs: number): Window => ({
+/** How long one contract of an up-or-down series trades, in ms. */
+export const windowMs = ({ minutes }: UpDownSeries): number => minutes * MINUTE
+
+const windowClosing = (closeTs: number, of: UpDownSeries): Window => ({
   ticker: formatMarket({
-    series: "KXBTC15M",
+    series: of.series,
     closeTs,
     strike: { kind: "updown" },
   }),
-  eventTicker: formatEvent("KXBTC15M", closeTs),
-  openTs: closeTs - WINDOW,
+  eventTicker: formatEvent(of.series, closeTs),
+  openTs: closeTs - windowMs(of),
   closeTs,
 })
 
-/** The first quarter hour after `ts`. */
-const quarterAfter = (ts: number): number =>
-  (Math.floor(ts / WINDOW) + 1) * WINDOW
+/** The first close of a window after `ts`. */
+const closeAfter = (ts: number, of: UpDownSeries): number =>
+  (Math.floor(ts / windowMs(of)) + 1) * windowMs(of)
 
-/** The 15-minute contract trading at this moment. Null during the weekly maintenance. */
-export function currentWindow(now: number): Window | null {
-  const closeTs = quarterAfter(now)
-  return windowListed(closeTs) ? windowClosing(closeTs) : null
+/**
+ * The up-or-down contract trading at this moment. Null during the weekly
+ * maintenance. Bitcoin's 15-minute one unless another series is named: every
+ * series keeps the same hours.
+ */
+export function currentWindow(
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
+): Window | null {
+  const closeTs = closeAfter(now, of)
+  return windowListed(closeTs) ? windowClosing(closeTs, of) : null
 }
 
-/** The next 15-minute contract to open after this moment. */
-export function nextWindow(now: number): Window {
-  let closeTs = quarterAfter(now) + WINDOW
-  while (!windowListed(closeTs)) closeTs += WINDOW
-  return windowClosing(closeTs)
+/** The next up-or-down contract to open after this moment. */
+export function nextWindow(
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
+): Window {
+  let closeTs = closeAfter(now, of) + windowMs(of)
+  while (!windowListed(closeTs)) closeTs += windowMs(of)
+  return windowClosing(closeTs, of)
 }
 
 /**
- * The 15-minute contracts worth listening to: the one trading now, the next one
+ * The up-or-down contracts worth listening to: the one trading now, the next one
  * from `lead` ms before it opens, and the last one until `tail` ms after it
  * closed. Following these is what makes the change from one to the next seamless.
  */
 export function windowsAround(
   now: number,
   lead: number,
-  tail: number
+  tail: number,
+  of: UpDownSeries = BITCOIN_15M
 ): Window[] {
   const windows: Window[] = []
   for (
-    let closeTs = quarterAfter(now - tail);
-    closeTs - WINDOW - lead <= now;
-    closeTs += WINDOW
+    let closeTs = closeAfter(now - tail, of);
+    closeTs - windowMs(of) - lead <= now;
+    closeTs += windowMs(of)
   )
-    if (windowListed(closeTs)) windows.push(windowClosing(closeTs))
+    if (windowListed(closeTs)) windows.push(windowClosing(closeTs, of))
   return windows
 }
 

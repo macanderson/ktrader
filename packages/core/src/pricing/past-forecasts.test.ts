@@ -1,25 +1,34 @@
 import { describe, expect, it } from "vitest"
 
-import { createBitcoin } from "../live/bitcoin"
+import { createCoinPrice } from "../live/coin-price"
 import { createRandom } from "../testing/random"
 import { fairValue } from "./fair-value"
+import { modelOn } from "./nightly"
+import type { ModelNight } from "./nightly"
 import { pastForecasts } from "./past-forecasts"
 import type { PastMarket } from "./past-forecasts"
 import { addReading, createWindow, forecastAverage } from "./settlement"
 import { createVolatility, returnVariance } from "./volatility"
 import type { MinuteClose } from "./volatility"
+import {
+  BITCOIN_MODEL,
+  coinOf,
+  modelOf,
+  modelProblem,
+} from "./volatility-coins"
+import type { CoinModel } from "./volatility-coins"
 
 const MINUTE = 60_000
 const OPEN = Date.UTC(2026, 9, 14, 15)
 const DAY = 1_440
 
 /** A day and more of minutes before the open, and an hour after it. */
-function minutes(seed: number): MinuteClose[] {
+function minutes(seed: number, open = OPEN): MinuteClose[] {
   const random = createRandom(seed)
   let close = 50_000
   return Array.from({ length: DAY + 120 }, (_, i) => {
     close *= Math.exp(random.normal() * 6e-4)
-    return { ts: OPEN + (i - DAY - 59) * MINUTE, close, moved: 3.6e-7 }
+    return { ts: open + (i - DAY - 59) * MINUTE, close, moved: 3.6e-7 }
   })
 }
 
@@ -45,15 +54,19 @@ function marketFrom(
   }
 }
 
-/** The same question put to the pieces the live page uses. */
+/** The same question put to the pieces the live page uses. Without `model`: Bitcoin's numbers. */
 function liveOdds(
   market: PastMarket,
   closes: readonly MinuteClose[],
-  bar: number
+  bar: number,
+  model?: CoinModel
 ): number {
   const { openTs, closeTs, kind, floorStrike, capStrike } = market
   const ts = openTs + (bar + 1) * MINUTE
-  const volatility = createVolatility(closes.filter((one) => one.ts <= ts))
+  const known = closes.filter((one) => one.ts <= ts)
+  const volatility = model
+    ? createVolatility(known, model)
+    : createVolatility(known)
   const window = addReading(createWindow(closeTs), {
     ts,
     value: priceAt(closes, ts),
@@ -174,7 +187,7 @@ describe("pastForecasts", () => {
       [marketFrom(closes, { openTs }), marketFrom(closes, level)],
       closes
     )
-    const bitcoin = createBitcoin()
+    const bitcoin = createCoinPrice()
     bitcoin.addHistory(closes.filter(({ ts }) => ts <= openTs))
     const move = bitcoin.windowBefore(openTs)
     expect(move).not.toBeNull()
@@ -207,5 +220,147 @@ describe("pastForecasts", () => {
       )[0]?.expectedMove
     expect(opened(6)).toBeGreaterThan(0)
     expect(opened(7)).toBeNull()
+  })
+
+  it("goes by all decimals of a coin that costs less than a dollar", () => {
+    const closes = minutes(5).map((one) => ({
+      ...one,
+      close: one.close / 65_000,
+    }))
+    const strike = Math.round(priceAt(closes, OPEN) * 10_000) / 10_000
+    // Half a cent below and above it, which is one whole cent apart.
+    const [below, above] = [-0.004, 0.004].map((distance) =>
+      pastForecasts(
+        [
+          {
+            ...marketFrom(closes, { floorStrike: strike, decimals: 4 }),
+            index: [strike + distance],
+          },
+        ],
+        closes
+      )
+    )
+    expect(below?.[0]?.odds[0]).toBeLessThan(2_000)
+    expect(above?.[0]?.odds[0]).toBeGreaterThan(8_000)
+  })
+})
+
+describe("the markets of another coin", () => {
+  const closes = minutes(7)
+  const nothing = {
+    odds: new Uint16Array(15),
+    expectedMove: null,
+    lastWindowSd: null,
+  }
+
+  function numbersOf(coin: string): CoinModel {
+    const model = modelOf(coin)
+    if (!model) throw new Error(`${coin} has no numbers`)
+    return model
+  }
+
+  it.each(["ETH", "SOL", "XRP"])("get the odds of %s's own numbers", (coin) => {
+    const market = marketFrom(closes, { coin })
+    const [said] = pastForecasts([market], closes)
+    for (const bar of [0, 1, 7, 13])
+      expect(said?.odds[bar]).toBe(
+        liveOdds(market, closes, bar, numbersOf(coin))
+      )
+    // What was expected at the open comes from the same numbers.
+    const price = createCoinPrice(numbersOf(coin))
+    price.addHistory(closes.filter(({ ts }) => ts <= OPEN))
+    const volatility = price.volatility(OPEN)
+    expect(said?.expectedMove).toBeCloseTo(
+      volatility
+        ? Math.sqrt(returnVariance(volatility, OPEN, market.closeTs))
+        : NaN,
+      12
+    )
+    expect(said?.lastWindowSd).toBeCloseTo(price.windowBefore(OPEN) ?? NaN, 10)
+    // The same prices with Bitcoin's numbers: another forecast.
+    const [bitcoins] = pastForecasts([marketFrom(closes)], closes)
+    expect(said?.expectedMove).not.toBeCloseTo(bitcoins?.expectedMove ?? NaN, 6)
+    expect(Array.from(said?.odds ?? [])).not.toEqual(
+      Array.from(bitcoins?.odds ?? [])
+    )
+  })
+
+  it("are Bitcoin's whether they name Bitcoin or not", () => {
+    const named = pastForecasts([marketFrom(closes, { coin: "BTC" })], closes)
+    expect(named).toEqual(pastForecasts([marketFrom(closes)], closes))
+    expect(named[0]?.odds[7]).toBe(liveOdds(marketFrom(closes), closes, 7))
+  })
+
+  it("get no forecast for a coin without numbers, and the reason in words", () => {
+    const market = marketFrom(closes, { coin: "NOPE" })
+    expect(pastForecasts([market], closes)).toEqual([nothing])
+    // Bitcoin's numbers would have made odds here. The caller asks why there are none.
+    expect(pastForecasts([marketFrom(closes)], closes)).not.toEqual([nothing])
+    expect(modelProblem(coinOf(market))).toBe(
+      "The price model has no numbers for NOPE yet, so NOPE gets no odds of our own. Fit them with research/model/export_coins.py."
+    )
+    expect(modelProblem(coinOf(marketFrom(closes)))).toBeNull()
+  })
+
+  it("get no forecast from the prices of another coin", () => {
+    // The minutes are those of the first market's coin. They say nothing about the second one.
+    const ether = marketFrom(closes, { coin: "ETH" })
+    const bitcoin = marketFrom(closes, { openTs: OPEN + 15 * MINUTE })
+    const [first, second] = pastForecasts([ether, bitcoin], closes)
+    expect(first).toEqual(pastForecasts([ether], closes)[0])
+    expect(first?.odds[7]).toBeGreaterThan(0)
+    expect(second).toEqual(nothing)
+  })
+})
+
+describe("odds with the numbers of each night", () => {
+  // A window that opens half an hour after midnight, and one from the evening before.
+  const midnight = Date.UTC(2026, 9, 14)
+  const closes = minutes(6, midnight)
+  const evening = marketFrom(closes, { openTs: midnight - 30 * MINUTE })
+  const morning = marketFrom(closes, { openTs: midnight + 30 * MINUTE })
+  /** A night whose numbers expect livelier times than the fixed ones. */
+  const night = (ts: number, more: number): ModelNight => ({
+    ts,
+    hours: BITCOIN_MODEL.hours.map((hour, i) => hour * (i % 2 ? 1.2 : 0.8)),
+    minutes: BITCOIN_MODEL.minutes,
+    horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+      ...horizon,
+      weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+    })),
+  })
+  const first = night(midnight - DAY * MINUTE, 0.4)
+  const second = night(midnight, 0.9)
+
+  it("judge every moment with the night that held then", () => {
+    const [before, after] = pastForecasts([evening, morning], closes, [
+      first,
+      second,
+    ])
+    for (const bar of [0, 1, 7, 13]) {
+      expect(before?.odds[bar]).toBe(
+        liveOdds(evening, closes, bar, modelOn(BITCOIN_MODEL, first))
+      )
+      expect(after?.odds[bar]).toBe(
+        liveOdds(morning, closes, bar, modelOn(BITCOIN_MODEL, second))
+      )
+    }
+    // A night that comes later changes nothing about what was said before it.
+    expect(pastForecasts([evening], closes, [first])).toEqual([before])
+    // The fixed numbers would have said something else, also about the next move.
+    const [fixed] = pastForecasts([morning], closes)
+    expect(after?.expectedMove).not.toBeCloseTo(fixed?.expectedMove ?? NaN, 6)
+    expect(after?.odds).not.toEqual(fixed?.odds)
+  })
+
+  it("are not there before the first night", () => {
+    const [before, after] = pastForecasts([evening, morning], closes, [second])
+    expect(before).toEqual({
+      odds: new Uint16Array(evening.index.length),
+      expectedMove: null,
+      lastWindowSd: null,
+    })
+    expect(after?.odds[7]).toBeGreaterThan(0)
+    expect(pastForecasts([morning], closes, [])).toEqual([before])
   })
 })

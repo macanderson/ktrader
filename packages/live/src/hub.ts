@@ -2,6 +2,10 @@
  * Joins Kalshi, and where there is no browser also the exchanges, into one
  * stream of events. It remembers how things stand, so that a listener can join
  * at any moment and be caught up at once.
+ *
+ * A hub is about one series of up-or-down contracts and its coin: that series'
+ * contracts, that coin's index. Bitcoin's 15-minute series comes with Bitcoin's
+ * hourly ladders. For several series, see `live-desk.ts`.
  */
 import { confirmedTs, isOlder } from "@ktrader/core"
 import type {
@@ -14,11 +18,14 @@ import type {
   LiveEventOf,
   Quote,
 } from "@ktrader/core"
+import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
 import type {
   ExchangeWatch,
   watchExchanges,
 } from "@ktrader/feeds/exchanges/watch"
 import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
+import { BITCOIN, BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 import { systemClock } from "./clock"
@@ -53,6 +60,11 @@ const REFRESH_EVERY = {
 export type Listener = (event: LiveEvent) => void
 
 export interface Hub {
+  /**
+   * The series this hub is about. Whoever builds an engine for a hub takes the
+   * coin from here. A stand-in may leave it out: Bitcoin's 15-minute contracts.
+   */
+  readonly of?: UpDownSeries
   start(): void
   /** For good: to start again, create a new hub. */
   stop(): void
@@ -66,6 +78,11 @@ export type HubRest = Pick<KalshiRest, "event" | "books" | "list">
 
 export interface HubOptions {
   rest: HubRest
+  /**
+   * The series this hub is about. Bitcoin's 15-minute contracts, with its hourly
+   * ladders, unless given. A live feed has to be opened for the same series.
+   */
+  of?: UpDownSeries
   /** Kalshi's live feed. Null reads the public endpoints every few seconds. */
   openFeed: OpenFeed | null
   /** Why there is no live feed, as one sentence for the page. */
@@ -78,6 +95,12 @@ export interface HubOptions {
 
 export function createHub(options: HubOptions): Hub {
   const { rest, clock = systemClock, pollEvery = POLL_EVERY } = options
+  const of = options.of ?? BITCOIN_15M
+  /** A reading as an event. Another coin's than Bitcoin's names its coin, so that no engine takes it for its own. */
+  const indexEvent = (tick: IndexTick): LiveEventOf<"index"> =>
+    of.coin.id === BITCOIN.id
+      ? { type: "index", tick }
+      : { type: "index", tick, coin: of.coin.id }
   const listeners = new Set<Listener>()
   let cancelPulse: (() => void) | null = null
 
@@ -92,7 +115,7 @@ export function createHub(options: HubOptions): Hub {
     trades: { okTs: null, problem: null },
   }
   let exchanges: ExchangeWatch | null = null
-  const estimator = createIndexEstimator()
+  const estimator = createIndexEstimator({ decimals: of.coin.indexDecimals })
 
   let following = FOLLOWING_NOTHING
   let followed: ReadonlySet<string> = new Set()
@@ -117,8 +140,9 @@ export function createHub(options: HubOptions): Hub {
   const listing = createListing({
     rest,
     clock,
+    of,
     refreshEvery: (series) =>
-      REFRESH_EVERY[mode][series === "KXBTC15M" ? "window" : "hourly"],
+      REFRESH_EVERY[mode][upDownOf(series) ? "window" : "hourly"],
     onRead(rows) {
       answered()
       for (const { spec, quote } of rows) listed.set(spec.ticker, quote)
@@ -160,7 +184,7 @@ export function createHub(options: HubOptions): Hub {
       if (last?.ts === tick.ts && last.provenTs && tick.provenTs === 0) {
         // The same reading, but nobody knows any more how old it is.
         index[at] = tick
-        emit({ type: "index", tick })
+        emit(indexEvent(tick))
         return
       }
       // Our own estimates are dated by our own clock, so that one says which is newer.
@@ -170,7 +194,7 @@ export function createHub(options: HubOptions): Hub {
       if (tick.source === "official") estimator.addOfficial(tick, clock.now())
       index.push(tick)
       while (index[0] && index[0].ts < tick.ts - INDEX_KEPT) index.shift()
-      emit({ type: "index", tick })
+      emit(indexEvent(tick))
     },
     change(ticker, change) {
       if (listing.change(ticker, change)) refollow()
@@ -197,7 +221,7 @@ export function createHub(options: HubOptions): Hub {
     polled.problem = null
   }
 
-  /** Where Bitcoin is, roughly. A window's strike is the index at its open, so the newest one will do. */
+  /** Where the coin is, roughly. A window's strike is the index at its open, so the newest one will do. */
   function price(now: number): number | null {
     const last = index.at(-1)
     if (last && now - confirmedTs(last) < PRICE_FRESH) return last.value
@@ -228,8 +252,9 @@ export function createHub(options: HubOptions): Hub {
     emit({ type: "markets", markets })
     const unpriced = markets.filter(({ ticker }) => !quotes.has(ticker))
     sink.quotes(unpriced.flatMap(({ ticker }) => listed.get(ticker) ?? []))
-    for (const { kind, closeTs, settledAt } of markets)
-      if (kind === "updown" && settledAt !== null)
+    // Only what this hub's own series settled on teaches it where its coin's index was.
+    for (const { seriesTicker, closeTs, settledAt } of markets)
+      if (seriesTicker === of.series && settledAt !== null)
         estimator.addSettlement(closeTs, settledAt)
     if (!poller) return
     emit({ type: "prints", prints: [], completeFrom: unreadTrades() })
@@ -322,9 +347,9 @@ export function createHub(options: HubOptions): Hub {
       : (options.whyPolling ?? "Prices are read every few seconds.")
     return [
       status && mode === "socket"
-        ? liveHealth(status, now)
-        : pollHealth(polled, why, now),
-      indexHealth(status?.index ?? null, now),
+        ? liveHealth(status, now, of)
+        : pollHealth(polled, why, now, of),
+      indexHealth(status?.index ?? null, now, of.coin),
       ...(exchanges?.health() ?? []),
     ]
   }
@@ -349,7 +374,7 @@ export function createHub(options: HubOptions): Hub {
     return [
       { type: "hello", mode, now, lifetimeMs: Number.MAX_SAFE_INTEGER },
       ...(markets.length > 0 ? [{ type: "markets", markets } as const] : []),
-      ...index.map((tick) => ({ type: "index", tick }) as const),
+      ...index.map(indexEvent),
       { type: "quotes", quotes: [...quotes.values()] },
       ...Array.from(
         books.values(),
@@ -373,7 +398,7 @@ export function createHub(options: HubOptions): Hub {
     index = index.filter(({ source }) => source !== "estimate")
     snapshot().forEach(emit)
     // Listeners keep readings of their own, and this tells them to forget the estimates.
-    if (estimate) emit({ type: "index", tick: { ...estimate, provenTs: 0 } })
+    if (estimate) emit(indexEvent({ ...estimate, provenTs: 0 }))
   }
 
   function everySecond(): void {
@@ -386,6 +411,7 @@ export function createHub(options: HubOptions): Hub {
   }
 
   return {
+    of,
     start() {
       let second = 0
       let lastNow = -Infinity
@@ -403,6 +429,7 @@ export function createHub(options: HubOptions): Hub {
       exchanges =
         options.watchExchanges?.({
           onQuote: (quote) => estimator.addQuote(quote),
+          exchanges: exchangesFor(of.coin.id, of.coin.exchanges),
         }) ?? null
       feedTs = clock.now()
       if (options.openFeed) feed = options.openFeed(sink)

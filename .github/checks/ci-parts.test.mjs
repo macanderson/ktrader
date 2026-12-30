@@ -1,0 +1,149 @@
+/**
+ * CI runs lint, types, and tests in parts that work beside each other: the job `part` in
+ * .github/workflows/ci.yml. What is in no part is never run, and nothing else would show it.
+ * So this asks turbo what each part runs, and compares that with everything there is.
+ */
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, it } from "node:test"
+
+const ROOT = join(import.meta.dirname, "../..")
+const CI = ".github/workflows/ci.yml"
+const workflow = readFileSync(join(ROOT, CI), "utf8")
+
+/** The lines of one job. @param {string} name @param {string} text */
+const job = (name, text = workflow) =>
+  (text.split(new RegExp(`^ {2}${name}:\\n`, "m"))[1] ?? "").split(
+    /^ {2}\S/m
+  )[0]
+
+const asked = new Map()
+/** What `turbo run` starts with these arguments, as "workspace#task". @param {string} args */
+const planned = (args) => {
+  if (!asked.has(args)) {
+    const plan = JSON.parse(
+      execFileSync(
+        "pnpm",
+        ["exec", "turbo", "run", ...args.split(" "), "--dry=json"],
+        { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+      )
+    )
+    // Turbo also lists a workspace that has no script for the task.
+    asked.set(
+      args,
+      plan.tasks
+        .filter(({ command }) => command !== "<NONEXISTENT>")
+        .map(({ taskId }) => taskId)
+    )
+  }
+  return asked.get(args)
+}
+
+/** Every task that the parts leave out, run twice, or run without all of its shards. */
+const problems = (text = workflow) => {
+  const parts = [
+    ...job("part", text).matchAll(
+      /^ +- part: .+\n +run: (.+)\n(?: +files: --shard=(\d+)\/(\d+)\n)?/gm
+    ),
+  ]
+  assert.equal(
+    parts.length,
+    job("part", text).match(/^ {10}- /gm)?.length,
+    `Write each part in ${CI} as "part", "run", and, when it is a shard, "files: --shard=1/2".`
+  )
+  const shards = new Map(planned("lint typecheck test").map((id) => [id, []]))
+  for (const [, run, shard = "1", of = "1"] of parts)
+    for (const id of planned(run)) shards.get(id).push(`${shard}/${of}`)
+  return [...shards]
+    .filter(([, found]) => {
+      const count = Number(found[0]?.split("/")[1] ?? 1)
+      const wanted = Array.from(
+        { length: count },
+        (_, i) => `${i + 1}/${count}`
+      )
+      return found.toSorted().join() !== wanted.toSorted().join()
+    })
+    .map(([id, found]) => `${id}: ${found.join(", ") || "in no part"}`)
+}
+
+describe("the parts of CI", () => {
+  it("run the lint, the types, and the tests of every workspace once", () => {
+    assert.deepEqual(
+      problems(),
+      [],
+      `Each of these has to run once, whole or in all of its shards. See the job "part" in ${CI}.`
+    )
+  })
+
+  it("give turbo what each part says", () => {
+    assert.match(
+      job("part"),
+      /- run: pnpm exec turbo run \$\{\{ matrix\.run \}\} .*-- \$\{\{ matrix\.files \}\}\n/
+    )
+  })
+
+  /** @param {string} from @param {string} to */
+  const changed = (from, to) => {
+    assert.ok(workflow.includes(from), `${CI} no longer has "${from}".`)
+    return problems(workflow.replace(from, to))
+  }
+
+  it("may not leave a workspace out", () => {
+    assert.deepEqual(
+      changed("--filter=recorder --filter=@ktrader/db", "--filter=recorder"),
+      ["@ktrader/db#test: in no part"]
+    )
+  })
+
+  it("may not leave a shard out, or run a workspace twice", () => {
+    assert.deepEqual(changed("--shard=2/2", "--shard=2/3"), [
+      "bot#test: 1/2, 2/3",
+    ])
+    assert.deepEqual(changed("--filter=!bot ", ""), ["bot#test: 1/2, 2/2, 1/1"])
+  })
+
+  it("leave no test file without a script that runs it", () => {
+    const folders = new Set(
+      execFileSync("git", ["ls-files", "apps", "packages"], {
+        cwd: ROOT,
+        encoding: "utf8",
+      }).match(/^(apps|packages)\/[^/]+(?=\/.*\.test\.[cm]?[jt]sx?$)/gm)
+    )
+    const tested = planned("test").map((id) => id.split("#test")[0])
+    const forgotten = [...folders].filter((folder) => {
+      const file = join(ROOT, folder, "package.json")
+      return !tested.includes(JSON.parse(readFileSync(file, "utf8")).name)
+    })
+    assert.ok(folders.size > 10)
+    assert.deepEqual(
+      forgotten,
+      [],
+      `These have tests, but no "test" script in their package.json, so nothing runs them.`
+    )
+  })
+})
+
+describe("the last job", () => {
+  const last = job("check")
+
+  it("waits for the parts and the build, under the name that main requires", () => {
+    assert.match(last, /^ {4}name: Lint, type-check, test, build$/m)
+    assert.match(last, /^ {4}needs: \[part, build\]\n {4}if: always\(\)$/m)
+    // An image goes to its server only when this job is green.
+    assert.match(job("release"), /^ {6}- check$/m)
+  })
+
+  it("is green only when all of them are", () => {
+    const [, command = ""] = /^ {6}- run: (.+)$/m.exec(last) ?? []
+    const isGreen = (PARTS, BUILD) =>
+      spawnSync("bash", ["-ec", command], { env: { PARTS, BUILD } }).status ===
+      0
+    assert.ok(isGreen("success", "success"))
+    for (const result of ["failure", "cancelled", "skipped", ""]) {
+      assert.equal(isGreen(result, "success"), false, `parts: ${result}`)
+      assert.equal(isGreen("success", result), false, `build: ${result}`)
+    }
+  })
+})

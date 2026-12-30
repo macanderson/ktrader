@@ -5,6 +5,7 @@ import type {
   PickLine,
   PickRecord,
   Prediction,
+  Price,
   ScoreLine,
 } from "@ktrader/core"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -20,18 +21,24 @@ import { SizeTierLabel } from "@ktrader/ui/kit/size-tier"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   compactDollars,
-  cents,
   dayOfYear,
   decimal,
   odds,
   percent,
+  rangeEach,
   signedCents,
+  signedEachDollars,
   signedCompactDollars,
   signedDecimal,
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { callWord, CONFIDENCE_WORDS, sideWord } from "@ktrader/ui/lib/words"
+import {
+  callWord,
+  CONFIDENCE_WORDS,
+  payoutWords,
+  sideWord,
+} from "@ktrader/ui/lib/words"
 import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 
 import { DataTable } from "@/components/data-table"
@@ -65,6 +72,8 @@ interface Entry {
   outcome: Pick<Outcome, "result"> | null
   /** True while the result is held back. */
   held?: boolean
+  /** What one YES contract paid, when the contract was settled between yes and no. */
+  payout?: Price
 }
 
 export interface JournalData {
@@ -252,7 +261,7 @@ function TrackRecord({ score }: { score: ScoreLine }) {
           note={
             verdict === "early"
               ? "Two days are needed to tell skill from luck"
-              : `Give or take ${decimal(score.margin, 4)}. Below zero is better`
+              : `95% sure: ${signedDecimal(score.versusMarket - score.margin, 4)} to ${signedDecimal(score.versusMarket + score.margin, 4)}. Below zero is better`
           }
         />
       </StatRow>
@@ -306,14 +315,14 @@ function Picks({
 const rightRange = ({ low, high, days }: PickLine): string | null =>
   days < 2 ? null : `${percent(low)} to ${percent(high)}`
 
-/** "3.1¢" each way. One day has no margin. */
-const madeMargin = ({ margin }: PickBuying): string | null =>
-  margin === null ? null : cents(margin, 1)
+/** Where the average can lie, as "$0.012 to $0.034". One day cannot say. */
+const madeRange = ({ made, margin }: PickBuying): string | null =>
+  made === null || margin === null ? null : rangeEach(made, margin)
 
 function PickNumbers({ line }: { line: PickLine }) {
   const { buying } = line
   const range = rightRange(line)
-  const margin = madeMargin(buying)
+  const made = madeRange(buying)
   return (
     <StatRow>
       <StatTile
@@ -337,12 +346,12 @@ function PickNumbers({ line }: { line: PickLine }) {
       />
       <StatTile
         label="Made each"
-        value={buying.made === null ? null : signedCents(buying.made)}
+        value={buying.made === null ? null : signedEachDollars(buying.made)}
         note={
           buying.made === null
             ? "Nothing was on offer at the price"
-            : margin
-              ? `After the fee. Give or take ${margin}`
+            : made
+              ? `One contract, after the fee. 95% sure: ${made}`
               : "After the fee. One day has no margin of error"
         }
       />
@@ -418,11 +427,10 @@ function PickLines({ lines }: { lines: readonly PickLine[] }) {
           numeric: true,
           cell: ({ buying }) => {
             if (buying.made === null) return "–"
-            const margin = madeMargin(buying)
             return (
               <WithMargin
-                value={signedCents(buying.made)}
-                margin={margin && `± ${margin}`}
+                value={signedEachDollars(buying.made)}
+                margin={madeRange(buying)}
               />
             )
           },
@@ -479,8 +487,15 @@ function Predictions({ entries }: { entries: readonly Entry[] }) {
   )
 }
 
-function Result({ entry: { prediction, outcome, held } }: { entry: Entry }) {
+function Result({
+  entry: { prediction, outcome, held, payout },
+}: {
+  entry: Entry
+}) {
   if (held) return <span className="text-muted-foreground">Held back</span>
+  // Neither side was right, so the call was neither right nor wrong.
+  if (payout !== undefined)
+    return `Settled at ${payoutWords(payout, callWord(prediction.kind, "yes"))}`
   if (!outcome) return <span className="text-muted-foreground">Open</span>
   const word =
     prediction.kind === "updown"

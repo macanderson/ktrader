@@ -16,9 +16,11 @@ import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
-import { flushJournal, recordMinute } from "@ktrader/db"
+import { flushJournal, notePayouts, recordMinute } from "@ktrader/db"
 import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader } from "../bars"
 import type { MinuteHistory } from "../history"
@@ -52,8 +54,9 @@ const FLUSH_NEEDS_MS = 15 * SECOND
 export const MODEL_VERSION = "engine-1"
 
 /**
- * The journal is one for everybody, so its predictions use the settings a new
- * visitor starts with and not one person's own.
+ * The journal is one for everybody, so its predictions use one set of settings
+ * and not one person's own. They never change: the sizes in the journal stay
+ * comparable from year to year, whatever a new visitor starts with.
  */
 export const JOURNAL_SETTINGS: EngineSettings = {
   bankroll: 1_000 * DOLLAR,
@@ -66,8 +69,8 @@ export interface MinuteRequest extends JobTools {
   rest: ResultsRest
   /** Finished markets, for learning. Keep one: it remembers the charts it has read. */
   load: BarsLoader
-  /** Bitcoin by the minute. Keep one as well. */
-  history: (now: number) => Promise<MinuteHistory>
+  /** The last hours by the minute of the coin that the hub is about, Bitcoin's when none is named. Keep one as well. */
+  history: (now: number, coin?: Coin) => Promise<MinuteHistory>
   viewer: Viewer
   /** The permanent journal. Null when there is none. */
   openDb?: () => Promise<Db | null>
@@ -149,9 +152,12 @@ export async function runMinute(
     null
   )
 
-  // Only what is in the journal may be forgotten as waiting.
+  // Only what is written down may be forgotten as waiting.
   if (results && (await record(results.rows)))
-    await attempt(results.commit(), undefined)
+    await attempt(
+      notePayouts(store, results.payouts).then(() => results.commit()),
+      undefined
+    )
 
   let journal: FlushReport | null = null
   let copyFailed = false
@@ -202,6 +208,7 @@ export async function runMinute(
         outcomes: 0,
         tapes: 0,
         waiting: 0,
+        between: 0,
         gaveUp: 0,
         problem: null,
       },
@@ -225,7 +232,11 @@ async function predict(
 }> {
   const { store, clock, signal } = request
   const now = clock.now()
+  // The hub says whose contracts it lists. An engine of another coin would have no odds for them.
+  const hub = request.openHub()
+  const { coin } = hub.of ?? BITCOIN_15M
   const engine = createEngine({
+    coin: coin.id,
     closes: [],
     learned: {},
     events: [],
@@ -233,7 +244,7 @@ async function predict(
   })
   const until = Math.min(now + DESK_PATIENCE_MS, end - RESULTS_MS)
   // Each part on its own: odds without the calendar are better than no odds.
-  const history = request.history(now).then(
+  const history = request.history(now, coin).then(
     ({ closes }) => {
       engine.update({ closes })
       return closes.length > 0
@@ -247,7 +258,7 @@ async function predict(
   let hasHistory = false
 
   const reading = await readDesk({
-    openHub: request.openHub,
+    openHub: () => hub,
     engine,
     clock,
     listenMs: LISTEN_MS,

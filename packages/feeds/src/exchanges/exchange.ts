@@ -21,7 +21,7 @@ export interface Exchange {
   read(message: unknown): ExchangeEvent | null
 }
 
-/** One exchange's Bitcoin price in dollars. */
+/** One exchange's price of a coin in dollars. */
 export interface VenueQuote {
   venue: string
   /** When the exchange says these prices were current, and when they reached us. */

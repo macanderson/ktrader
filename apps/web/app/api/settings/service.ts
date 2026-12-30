@@ -8,7 +8,7 @@ import { readSettings, saveSetting } from "@ktrader/db"
 
 import { lockedSettings, mayUse } from "../../../lib/settings/access"
 import type { AccountReading, SettingsRefusal } from "../../../lib/settings/api"
-import { isValid } from "../../../lib/settings/fields"
+import { readValue } from "../../../lib/settings/fields"
 import {
   ACCOUNT_KEYS,
   fieldsIn,
@@ -75,7 +75,8 @@ export async function saveAccount(
   const asked = Object.entries(fieldsIn(fieldsIn(body).values))
   if (asked.length === 0)
     return refuse(400, "bad_request", "There is nothing to save.")
-  for (const [key, value] of asked) {
+  const known: [key: string, value: unknown][] = []
+  for (const [key, given] of asked) {
     const field = findSetting(key)
     if (!field)
       return refuse(400, "bad_request", "There is no setting with that name.")
@@ -91,12 +92,14 @@ export async function saveAccount(
         "not_allowed",
         `Your plan does not include ${field.label}.`
       )
-    if (!isValid(field, value))
+    const value = readValue(field, given)
+    if (value === null)
       return refuse(
         400,
         "bad_request",
         `${field.label} cannot have that value.`
       )
+    known.push([key, value])
   }
   const db = await tools.openDb()
   if (!db)
@@ -106,7 +109,7 @@ export async function saveAccount(
       "No database is connected, so nothing can be saved in an account."
     )
   const now = tools.now()
-  for (const [key, value] of asked)
+  for (const [key, value] of known)
     await saveSetting(db, tools.viewer, key, value, now)
   return readAccount({ ...tools, openDb: () => Promise.resolve(db) })
 }

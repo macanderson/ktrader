@@ -51,6 +51,49 @@ describe("estimate", () => {
     })
   })
 
+  it("rounds to the decimals of the coin's index, so a coin under a dollar keeps its price", () => {
+    const cheap = (venue: string, ts: number, price: number) => ({
+      venue,
+      ts,
+      seenTs: ts + 50,
+      bid: price - 0.00005,
+      ask: price + 0.00005,
+      last: null,
+    })
+    const estimator = createIndexEstimator({ decimals: 5 })
+    estimator.addQuote(cheap("kraken", T - 400, 0.75141))
+    estimator.addQuote(cheap("bitstamp", T - 100, 0.75144))
+    expect(estimator.read(T)).toMatchObject({
+      value: 0.75143,
+      venues: 2,
+      disagreement: 0.00003,
+      confidence: "good",
+    })
+    // In whole cents the same prices would read 0.75, a fifth of a percent off.
+    const cents = createIndexEstimator()
+    cents.addQuote(cheap("kraken", T - 400, 0.75141))
+    cents.addQuote(cheap("bitstamp", T - 100, 0.75144))
+    expect(cents.read(T)?.value).toBe(0.75)
+  })
+
+  it("says how far apart the exchanges are in the coin's own decimals", () => {
+    const cheap = (venue: string, price: number) => ({
+      venue,
+      ts: T - 100,
+      seenTs: T - 50,
+      bid: price - 0.00005,
+      ask: price + 0.00005,
+      last: null,
+    })
+    const estimator = createIndexEstimator({ decimals: 5 })
+    estimator.addQuote(cheap("kraken", 0.75))
+    estimator.addQuote(cheap("bitstamp", 0.7506))
+    expect(estimator.read(T)).toMatchObject({
+      confidence: "fair",
+      note: "The exchanges are $0.00060 apart.",
+    })
+  })
+
   it("starts over when the clock was set back", () => {
     const estimator = createIndexEstimator()
     estimator.addQuote(quote("kraken", T, 60_000))

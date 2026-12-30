@@ -327,6 +327,8 @@ describe("GET /api/bot/history", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store")
     const checked = (await response.json()) as BotHistory
     expect(checked.check).toMatchObject({ ok: true, count: 0 })
+    const all = (await (await history("?check=all")).json()) as BotHistory
+    expect(all.check).toMatchObject({ ok: true, count: 0 })
   })
 
   it("refuses somebody who may not use the bot", async () => {

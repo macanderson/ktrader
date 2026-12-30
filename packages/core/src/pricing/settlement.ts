@@ -1,5 +1,5 @@
 /**
- * The number these contracts settle on: the average of the Bitcoin index over
+ * The number these contracts settle on: the average of the coin's index over
  * the last 60 seconds, one reading a second. The first reading counts one second
  * after that minute starts, the last one at the close itself. Checked on 8,800
  * finished windows: that average is the official result, give or take a cent.
@@ -12,6 +12,7 @@ import type { Settling } from "../desk"
 import type { IndexTick } from "../market"
 import {
   LONGEST_GAP,
+  modelBehind,
   returnVariance,
   settlementVariance,
   type Volatility,
@@ -20,14 +21,6 @@ import {
 const SECOND = 1_000
 const READINGS = 60
 const MINUTE = READINGS * SECOND
-
-/**
- * How far our own estimate of the index is from the official average, as a share
- * of the price (one standard deviation). Measured on 94 settled windows with
- * Kraken and Bitstamp prices. The official index has no such error. It hardly
- * changes within a minute, so 20 estimated seconds out of 60 leave a third of it.
- */
-const ESTIMATE_ERROR = 0.7e-4
 
 /** With more missing seconds than this, the average so far is a guess and is not shown as a fact. */
 const MOST_MISSING = 5
@@ -155,7 +148,8 @@ export function forecastAverage(
       returnVariance(volatility, closeTs - MINUTE, closeTs) / READINGS
     variance = ((doubt + ahead) * oneSecond) / READINGS ** 2
   }
-  const error = estimated * ESTIMATE_ERROR
+  // The error of our own estimate hardly changes within a minute, so 20 estimated seconds out of 60 leave a third of it.
+  const error = estimated * modelBehind(volatility).estimateError
   const sd = value * Math.sqrt(variance + error * error)
   if (!Number.isFinite(mean + sd)) return null
   return { ts, ...(provenTs !== undefined && { provenTs }), closeTs, mean, sd }

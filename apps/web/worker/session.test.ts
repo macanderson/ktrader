@@ -1,6 +1,7 @@
 import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
 import { market, OPEN, print } from "@ktrader/core/flow/testing"
 import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
 import { DEFAULT_SETTINGS } from "../lib/live/settings"
@@ -23,14 +24,21 @@ afterEach(() => {
 })
 
 /** A session on a source that says only what the test tells it to. */
-function start(visible = true, settings: Settings = DEFAULT_SETTINGS) {
+function start(
+  visible = true,
+  settings: Settings = DEFAULT_SETTINGS,
+  of = BITCOIN_15M
+) {
   const updates: Update[] = []
   const calls: string[] = []
   let intake: Intake | null = null
   const running = startSession({
+    of,
     settings,
     visible,
-    createSource(engine) {
+    createSource(engine, asked) {
+      // The engine and its source are about the same coin.
+      expect(asked).toBe(of)
       intake = engine
       return {
         open: () => void calls.push("open"),
@@ -53,9 +61,10 @@ const prints = (...some: Print[]): LiveEvent => ({
   type: "prints",
   prints: some,
 })
-const tick = (value: number): LiveEvent => ({
+const tick = (value: number, coin?: string): LiveEvent => ({
   type: "index",
   tick: { ts: Date.now(), value, source: "official" },
+  ...(coin !== undefined && { coin }),
 })
 const settled = { ...window, status: "settled", result: "yes" } as const
 const show = (visible: boolean) => ({ type: "visible", visible }) as const
@@ -100,6 +109,23 @@ describe("posting", () => {
     const alerts = updates.flatMap((update) => update.alerts ?? [])
     expect(alerts.map(({ kind }) => kind)).toEqual(["big_order", "settled"])
   })
+})
+
+it("shows the price of the coin that the page is about, and of no other", () => {
+  const ether = upDownOf("KXETH15M")
+  if (ether === null) throw new Error("nobody follows Ethereum")
+  for (const [of, value] of [
+    [BITCOIN_15M, 50_000],
+    [ether, 3_000],
+  ] as const) {
+    const { updates, push, running } = start(true, DEFAULT_SETTINGS, of)
+    // A reading without a name is Bitcoin's.
+    push(tick(50_000))
+    push(tick(3_000, "ETH"))
+    vi.advanceTimersByTime(SECOND)
+    expect(updates.at(-1)?.desk?.index?.value, of.series).toBe(value)
+    running.stop()
+  }
 })
 
 describe("the rule that is followed", () => {

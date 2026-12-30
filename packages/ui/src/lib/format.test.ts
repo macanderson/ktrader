@@ -104,6 +104,84 @@ describe("money", () => {
   })
 })
 
+describe("a result in dollars", () => {
+  it.each([
+    [100_000_000, "$100"],
+    [93_420_000, "$93.42"],
+    [999_990_000, "$999.99"],
+    // Rounds up to a whole dollar, so it reads as one.
+    [99_996_000, "$100"],
+    [1_240_400_000, "$1,240"],
+    [-5_600_000, "\u2212$5.60"],
+    [0, "$0"],
+    [-1_000, "$0"],
+  ])("%d micros in a sentence is %s", (micros, text) =>
+    expect(f.plainDollars(micros)).toBe(text)
+  )
+
+  it("signs a profit and a loss", () => {
+    expect(f.signedPlainDollars(1_140_000_000)).toBe("+$1,140")
+    expect(f.signedPlainDollars(-6_580_000)).toBe("\u2212$6.58")
+    expect(f.signedPlainDollars(0)).toBe("$0")
+  })
+
+  it("says what a sum became", () => {
+    expect(f.became(100_000_000, 1_240_000_000)).toBe("$100 became $1,240")
+    expect(f.became(100_000_000, 93_420_000)).toBe("$100 became $93.42")
+    expect(f.became(100_000_000, 100_000_000)).toBe("$100 became $100")
+  })
+
+  it("shows the cents when a sum hardly changed", () => {
+    expect(f.became(5_000_000_000, 5_000_400_000)).toBe(
+      "$5,000.00 became $5,000.40"
+    )
+  })
+
+  it("names a range between two sums", () => {
+    expect(f.betweenDollars(81_250_000, 3_400_000_000)).toBe(
+      "between $81.25 and $3,400"
+    )
+  })
+
+  it.each([
+    [230, "$0.023", "+$0.023"],
+    [-560, "\u2212$0.056", "\u2212$0.056"],
+    [1240, "$0.12", "+$0.12"],
+    [994, "$0.099", "+$0.099"],
+    [996, "$0.10", "+$0.10"],
+    [4, "$0.000", "$0.000"],
+    [-4, "$0.000", "$0.000"],
+  ])("%d price units on one contract is %s", (amount, text, withSign) => {
+    expect(f.eachDollars(amount)).toBe(text)
+    expect(f.signedEachDollars(amount)).toBe(withSign)
+    expect(f.perContract(amount)).toBe(`${text} a contract`)
+  })
+
+  it("says where an average can lie", () => {
+    expect(f.betweenEach(230, 110)).toBe("between $0.012 and $0.034")
+    expect(f.betweenEach(2000, 500)).toBe("between $0.15 and $0.25")
+    // Both ends show as many decimals as the finer one.
+    expect(f.betweenEach(1000, 500)).toBe("between $0.050 and $0.150")
+  })
+
+  it("fits the same range into a column", () => {
+    expect(f.rangeEach(230, 110)).toBe("$0.012 to $0.034")
+    expect(f.rangeEach(125, 215)).toBe("\u2212$0.009 to $0.034")
+    expect(f.rangeEach(1000, 500)).toBe("$0.050 to $0.150")
+  })
+
+  it("calls a loss a loss", () => {
+    expect(f.betweenEach(125, 215)).toBe(
+      "between a loss of $0.009 and a profit of $0.034"
+    )
+    expect(f.betweenEach(-560, 220)).toBe(
+      "between a loss of $0.078 and a loss of $0.034"
+    )
+    // An end that rounds to nothing is no loss.
+    expect(f.betweenEach(100, 103)).toBe("between $0.000 and $0.020")
+  })
+})
+
 describe("sizes and shares", () => {
   it("counts whole contracts and shows fractions only when there are any", () => {
     expect(f.contracts(16_000)).toBe("160")
@@ -142,6 +220,14 @@ describe("Bitcoin", () => {
     expect(f.strike(50_299.99)).toBe("$50,300")
     expect(f.strike(50_300)).toBe("$50,300")
     expect(f.strike(50_075.22)).toBe("$50,075.22")
+    // Solana and XRP have four decimals. The last one is added back, and no other price is rounded.
+    expect(f.strike(2.1234, 4)).toBe("$2.1234")
+    expect(f.strike(1.9899, 4)).toBe("$1.99")
+    expect(f.strike(1.9999, 4)).toBe("$2")
+    expect(f.strike(2.99, 4)).toBe("$2.99")
+    expect(f.strike(2.125, 4)).toBe("$2.125")
+    expect(f.strike(142.4999, 4)).toBe("$142.50")
+    expect(f.strike(142, 4)).toBe("$142")
   })
 })
 

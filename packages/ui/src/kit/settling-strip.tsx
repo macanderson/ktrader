@@ -13,10 +13,17 @@ const WIDEST = bitcoin(100_000)
 /** The most this strip ever says. A price belongs between each two. */
 const LONGEST = [
   "The average so far is ",
-  ", above the target of ",
+  ", level with the target of ",
   ". To change the result, the rest has to average above ",
   ".",
 ]
+
+/**
+ * How far the average is above the target, in the last decimal that the coin settles on.
+ * Kalshi rounds the average to it before it compares, and level with the target is a win for up.
+ */
+const stepsAbove = (average: number, target: number, decimals: number) =>
+  Math.round(average * 10 ** decimals) - Math.round(target * 10 ** decimals)
 
 /**
  * The last minute. The result is the average of 60 readings, so as they come in
@@ -28,6 +35,7 @@ const LONGEST = [
 export function SettlingStrip({
   settling,
   target,
+  decimals = 2,
   closeTs,
   now,
   className,
@@ -36,6 +44,8 @@ export function SettlingStrip({
   settling: Settling | null
   /** The strike the average is compared with. Null while it is not known. */
   target: number | null
+  /** How many decimals of a dollar the coin settles on: `MarketSpec.decimals`. */
+  decimals?: number
   closeTs: number
   /** The current time. Null while it is still unknown. */
   now: number | null
@@ -43,7 +53,10 @@ export function SettlingStrip({
 }) {
   const startTs = closeTs - FINAL_MINUTE
   const readings = settling?.readings ?? 0
-  const above = settling && target !== null ? settling.average >= target : null
+  const above =
+    settling && target !== null
+      ? stepsAbove(settling.average, target, decimals) >= 0
+      : null
   return (
     <section
       aria-label="Final minute"
@@ -78,14 +91,19 @@ export function SettlingStrip({
       <div className="mt-3 grid text-ui text-soft *:col-start-1 *:row-start-1">
         <RoomForLongest />
         {settling && target !== null ? (
-          <AverageSoFar settling={settling} target={target} />
+          <AverageSoFar
+            settling={settling}
+            target={target}
+            decimals={decimals}
+          />
         ) : (
           <p>
             The average of {READINGS} readings, one a second, is the result.
             {target !== null && (
               <>
                 {" "}
-                Up wins at the target of <Price value={target} /> or above.
+                Up wins at the target of{" "}
+                <Price value={target} decimals={decimals} /> or above.
               </>
             )}
           </p>
@@ -98,23 +116,28 @@ export function SettlingStrip({
 function AverageSoFar({
   settling: { average, needed },
   target,
+  decimals,
 }: {
   settling: Settling
   target: number
+  decimals: number
 }) {
-  const above = average >= target
+  const ahead = stepsAbove(average, target, decimals)
+  const place = ahead > 0 ? "above" : ahead < 0 ? "below" : "level with"
   // A reading can get lost, so the count may stop short of 60. What tells the
   // end is that no reading is left to change anything.
   const done = needed === null
   return (
     <p>
-      The average {done ? "is" : "so far is"} <Price value={average} />,{" "}
-      {above ? "above" : "below"} the target of <Price value={target} />.
+      The average {done ? "is" : "so far is"}{" "}
+      <Price value={average} decimals={decimals} />, {place} the target of{" "}
+      <Price value={target} decimals={decimals} />.
       {needed !== null && (
         <>
           {" "}
           To change the result, the rest has to average{" "}
-          {above ? "below" : "above"} <Price value={needed} />.
+          {ahead >= 0 ? "below" : "above"}{" "}
+          <Price value={needed} decimals={decimals} />.
         </>
       )}
     </p>
@@ -122,8 +145,8 @@ function AverageSoFar({
 }
 
 /** Its own line height is low: the other typeface would make every line with a price in it a little taller. */
-const Price = ({ value }: { value: number }) => (
-  <span className={PRICE}>{bitcoin(value)}</span>
+const Price = ({ value, decimals }: { value: number; decimals: number }) => (
+  <span className={PRICE}>{bitcoin(value, decimals)}</span>
 )
 
 /**

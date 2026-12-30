@@ -3,15 +3,21 @@
  * hours in a moment. Strikes and results appear as late as they really do.
  */
 import type { Book, MarketSpec, Print, Quote, Side } from "@ktrader/core"
+import { BITCOIN_15M, upDownOf, upDownOfTicker } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
-import { nextEvents, parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
+import {
+  isHourly,
+  nextEvents,
+  parseEvent,
+  parseMarket,
+  windowMs,
+} from "@ktrader/kalshi/tickers"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { HubRest } from "../hub"
 import { hourSpecs, windowSpec } from "./specs"
 
 const SECOND = 1_000
-const MINUTE = 60 * SECOND
 
 /** What each request costs at the real one. */
 const TOKENS = { event: 10, books: 10, trades: 50 }
@@ -39,14 +45,17 @@ export interface FakeKalshi {
 
 export interface FakeOptions {
   now?: () => number
-  /** What Bitcoin costs, always. Contracts settle there too. */
+  /** What the coin costs, always. Contracts settle there too. Bitcoin's price unless told otherwise. */
   price?: number
+  /** How far below the price the strike of an up-or-down contract is. */
+  below?: number
   tradesPerSecond?: number
 }
 
 export function fakeKalshi({
   now = Date.now,
   price = 50_010,
+  below = 10,
   tradesPerSecond = 5,
 }: FakeOptions = {}): FakeKalshi {
   const every = SECOND / tradesPerSecond
@@ -56,9 +65,12 @@ export function fakeKalshi({
     if (!event || fake.unlisted.has(eventTicker))
       throw new KalshiError("Kalshi answered 404: not found", 404, "not_found")
     const { closeTs, series } = event
-    if (series === "KXBTC15M")
-      return [current(windowSpec(closeTs - 15 * MINUTE), 2 * SECOND)]
-    const [hour] = nextEvents(series, closeTs - 1, 1)
+    const upDown = upDownOf(series)
+    if (upDown) {
+      const openTs = closeTs - windowMs(upDown)
+      return [current(windowSpec(openTs, {}, upDown), 2 * SECOND)]
+    }
+    const [hour] = isHourly(series) ? nextEvents(series, closeTs - 1, 1) : []
     if (!hour) throw new Error(`no such hour: ${eventTicker}`)
     return hourSpecs({ closeTs, openTs: hour.openTs, spacing: hour.spacing })
       .filter((spec) => spec.eventTicker === eventTicker)
@@ -70,7 +82,7 @@ export function fakeKalshi({
     const { openTs, closeTs, kind, capStrike } = spec
     const isStruck = ts >= openTs + SECOND / 2
     const floorStrike =
-      kind === "updown" && isStruck ? price - 10 : spec.floorStrike
+      kind === "updown" && isStruck ? price - below : spec.floorStrike
     const pays =
       price >= (floorStrike ?? 0) && (capStrike === null || price <= capStrike)
     const result: Side | null =
@@ -96,7 +108,8 @@ export function fakeKalshi({
 
   function tradesBetween(ticker: string, from: number, to: number): Print[] {
     const closeTs = parseMarket(ticker)?.closeTs ?? 0
-    const firstTs = Math.max(from, closeTs - 15 * MINUTE)
+    const length = windowMs(upDownOfTicker(ticker) ?? BITCOIN_15M)
+    const firstTs = Math.max(from, closeTs - length)
     const prints: Print[] = []
     for (
       let n = Math.ceil(firstTs / every);

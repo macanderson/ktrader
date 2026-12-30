@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest"
 import { ConfigError, readConfig } from "./config"
 
 describe("the bot's settings", () => {
-  it("allow paper only when nothing is set", () => {
+  it("allow paper only when nothing is set, with the hundred dollars a new paper account starts with", () => {
     expect(readConfig({})).toEqual({
       switches: { allowDemo: false },
-      paperCash: 1_000 * DOLLAR,
+      paperCash: 100 * DOLLAR,
       shiftMs: null,
     })
   })
@@ -17,6 +17,21 @@ describe("the bot's settings", () => {
       allowDemo: true,
     })
     expect(() => readConfig({ BOT_ALLOW_DEMO: "1" })).toThrow(ConfigError)
+  })
+
+  it("put real money in the subaccount that is named, and in none when nothing is", () => {
+    const read = (value: string) =>
+      readConfig({ KALSHI_TRADE_SUBACCOUNT: value }).switches
+    expect(read("3")).toEqual({ allowDemo: false, tradeSubaccount: 3 })
+    // Zero is the main account, and saying so has Kalshi asked whether the key may use it.
+    expect(read("0")).toEqual({ allowDemo: false, tradeSubaccount: 0 })
+    expect(read("63").tradeSubaccount).toBe(63)
+    // The start on the server passes on an empty line when the setting is missing.
+    expect(read("")).toEqual({ allowDemo: false })
+    for (const wrong of ["64", "-1", "1.5", "main"])
+      expect(() => read(wrong)).toThrow(
+        `KALSHI_TRADE_SUBACCOUNT is "${wrong}". Set it to a whole number from 0 to 63`
+      )
   })
 
   it("read the paper money in dollars and the shift in minutes", () => {

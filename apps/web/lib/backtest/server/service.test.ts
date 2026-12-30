@@ -798,6 +798,31 @@ describe("finishRun", () => {
     }
   })
 
+  it("keeps what the run made of a sum of money, and nothing else about it", async () => {
+    const tools = await desk()
+    const { run } = ticketOf(await startRun(tools, openStart()))
+    const account = { start: 100_000_000, end: 124_000_000, days: 5 }
+    const answer = await finishRun(tools, run.id, {
+      datasetId: SAMPLE_DATASET,
+      end: {
+        kind: "result",
+        stats: STATS,
+        verdict: "too_few",
+        account: { ...account, curve: [1, 2, 3] },
+      },
+    })
+    expect(answer.ok && answer.value.dataset.runs[0]?.end).toEqual({
+      kind: "result",
+      ts: NOW,
+      stats: STATS,
+      verdict: "too_few",
+      account,
+    })
+    // And it is still there when the record is read again.
+    const setup = await readSetup(tools)
+    expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({ account })
+  })
+
   it("copies a result into the trials, with the run's own settings", async () => {
     const tools = await desk()
     const ruleId = await committed(tools)
@@ -875,6 +900,15 @@ describe("finishRun", () => {
       {
         datasetId: SAMPLE_DATASET,
         end: { kind: "result", stats: STATS, verdict: "certain" },
+      },
+      {
+        datasetId: SAMPLE_DATASET,
+        end: {
+          kind: "result",
+          stats: STATS,
+          verdict: "too_few",
+          account: { start: 100, end: "200", days: 5 },
+        },
       },
       { datasetId: SAMPLE_DATASET, end: { kind: "problem" } },
     ]

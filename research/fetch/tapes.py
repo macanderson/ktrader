@@ -96,6 +96,7 @@ class Refused(RuntimeError):
 
 
 def get(client: httpx.Client, budget: Budget, stop: threading.Event, path: str, params: dict, cost: float) -> dict:
+    refusals = 0
     for attempt in range(60):
         if stop.is_set():
             raise InterruptedError
@@ -114,7 +115,9 @@ def get(client: httpx.Client, budget: Budget, stop: threading.Event, path: str, 
             return {}
         if r.status_code == 429:
             retry = r.headers.get("retry-after")
-            budget.pause(float(retry) if retry else random.uniform(0.05, 0.15))
+            refusals += 1
+            budget.pause((float(retry) if retry else min(64, 2 ** (refusals - 1))) * random.uniform(1, 1.5))
+            continue
         else:
             budget.errors += 1
         time.sleep(min(4.0, 0.2 * 1.5 ** min(attempt, 7)) * random.uniform(0.6, 1.4))

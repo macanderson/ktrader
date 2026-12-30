@@ -97,22 +97,35 @@ export const readTrust = async (
   series: PastSeries
 ): Promise<TrustState | null> => (await documentOf(series).load(store)).value
 
-/** What was learned about every series, the way the engine wants it. */
-export async function readLearned(
-  store: DocumentStore
-): Promise<Record<string, Learned>> {
-  const found = await Promise.all(
-    PAST_SERIES.map(async (series) => ({
-      series,
-      learned: (await readTrust(store, series))?.learned,
-    }))
-  )
-  return Object.fromEntries(
-    found.flatMap(({ series, learned }) =>
-      learned ? [[series, learned] as const] : []
-    )
-  )
+export interface Learning {
+  /** By series, the way the engine wants it. */
+  learned: Record<string, Learned>
+  /** By series, the moment up to which it learned from what had closed. */
+  through: Record<string, number>
 }
+
+/** What was learned about these series, and how far each has come. One without a usable document is left out. */
+export async function readLearning(
+  store: DocumentStore,
+  wanted: readonly PastSeries[] = PAST_SERIES
+): Promise<Learning> {
+  const states = await Promise.all(
+    wanted.map((series) => readTrust(store, series))
+  )
+  const learning: Learning = { learned: {}, through: {} }
+  states.forEach((state, index) => {
+    const series = wanted[index]
+    if (series === undefined || !state?.learned) return
+    learning.learned[series] = state.learned
+    learning.through[series] = state.through
+  })
+  return learning
+}
+
+/** What was learned about every series, the way the engine wants it. */
+export const readLearned = async (
+  store: DocumentStore
+): Promise<Record<string, Learned>> => (await readLearning(store)).learned
 
 /**
  * Learns from what has finished since the last time, as much as `nextBars` reads at once. True while

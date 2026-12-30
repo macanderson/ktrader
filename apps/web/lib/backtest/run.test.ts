@@ -1,13 +1,17 @@
 import type { BacktestResult, CalendarEvent, MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
+import type { BacktestInput } from "@ktrader/core/sim/backtest"
+import { runChecks } from "@ktrader/core/sim/robust"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { errorsForTries, triesBar } from "@ktrader/core/tries"
 import { packBars } from "@ktrader/db/bars"
 import { describe, expect, it } from "vitest"
 
 import type { DayView, RunTicket } from "./api"
+import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
 import { runTicket } from "./run"
 import { sampleDays } from "./testing"
@@ -95,12 +99,15 @@ function loader(fail: (day: DayView) => string | null = () => null) {
 
 async function run(
   ticket: RunTicket,
-  load = loader()
+  load = loader(),
+  account = DEFAULT_ACCOUNT,
+  checks?: boolean
 ): Promise<{ posted: FromWorker[]; load: ReturnType<typeof loader> }> {
   const posted: FromWorker[] = []
-  await runTicket(ticket, {
+  await runTicket(ticket, account, {
     loadDay: (day) => load.loadDay(day),
     post: (message) => posted.push(structuredClone(message)),
+    checks,
   })
   return { posted, load }
 }
@@ -141,7 +148,15 @@ describe("runTicket", () => {
 
   it("gives the numbers the engine gives for the same markets", async () => {
     const ticket = ticketFor(OPEN, {}, 4)
-    const { posted } = await run(ticket)
+    // A size that needs no odds of ours: this data has none.
+    const account = {
+      ...DEFAULT_ACCOUNT,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: { kind: "contracts" as const, contracts: 5 },
+      },
+    }
+    const { posted } = await run(ticket, loader(), account)
     const markets: MarketBars[] = SAMPLE.slice(0, 7).flat()
     const expected = runBacktest({
       rule: ticket.run.rule,
@@ -150,14 +165,45 @@ describe("runTicket", () => {
       markets,
       locked: false,
       tried: 4,
+      account,
     })
     const result = resultOf(posted)
     expect(result.all.trades).toBe(42)
     expect(result).toEqual(expected)
     expect(result.tried).toBe(4)
+    expect(result.account?.trades).toBeGreaterThan(0)
     const last = posted.at(-1)
     expect(last?.type === "done" && last.bar).toEqual(triesBar(expected.all, 4))
-    expect(last?.type === "done" && last.bar.errors).toBe(errorsForTries(4))
+    // Of the two bars after four runs, the higher one: on seven days that is the verdict's own.
+    expect(expected.neededT).toBeGreaterThan(errorsForTries(4))
+    expect(last?.type === "done" && last.bar.errors).toBe(expected.neededT)
+  })
+
+  it("tests the rule all the same when the size needs odds that the data lacks", async () => {
+    const { posted } = await run(ticketFor(OPEN))
+    const last = posted.at(-1)
+    expect(last).toMatchObject({
+      type: "done",
+      noMoney:
+        "Sizing by the edge needs ktrader's own odds, and this data comes without them. Choose another size for the trades.",
+    })
+    expect(resultOf(posted).account).toBeUndefined()
+    expect(resultOf(posted).all.trades).toBeGreaterThan(0)
+  })
+
+  it("trades the sum of money that the page asks for", async () => {
+    const { posted } = await run(ticketFor(OPEN), loader(), {
+      ...DEFAULT_ACCOUNT,
+      start: 250_000_000,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: { kind: "contracts", contracts: 5 },
+      },
+    })
+    expect(posted.at(-1)).not.toHaveProperty("noMoney")
+    const { account } = resultOf(posted)
+    expect(account?.settings.start).toBe(250_000_000)
+    expect(account?.trades).toBeGreaterThan(0)
   })
 
   it("hands the news of each day to the engine", async () => {
@@ -253,7 +299,7 @@ describe("runTicket", () => {
 
   it("gives up on a day that arrives damaged", async () => {
     const posted: FromWorker[] = []
-    await runTicket(ticketFor(OPEN), {
+    await runTicket(ticketFor(OPEN), DEFAULT_ACCOUNT, {
       loadDay: () => Promise.resolve(new Uint8Array(64)),
       post: (message) => posted.push(message),
     })
@@ -261,5 +307,87 @@ describe("runTicket", () => {
       type: "failed",
       problem: "A day of the data arrived damaged. Start the run again.",
     })
+  })
+})
+
+describe("the checks of a run", () => {
+  /** What the worker replays for a ticket on the open days, with the default money. */
+  const inputFor = (ticket: RunTicket): BacktestInput => ({
+    rule: ticket.run.rule,
+    reaction: ticket.run.reaction,
+    dataset: {
+      id: ticket.dataset.id,
+      version: ticket.dataset.version,
+      lockedFrom: ticket.dataset.lockedFrom,
+    },
+    markets: OPEN.flatMap((at) => SAMPLE[at] ?? []),
+    calendar: [],
+    locked: ticket.run.locked,
+    tried: ticket.tried,
+    account: DEFAULT_ACCOUNT,
+  })
+
+  it("follow the result, worked out on the same days", async () => {
+    const ticket = ticketFor(OPEN)
+    const { posted } = await run(ticket, loader(), DEFAULT_ACCOUNT, true)
+    expect(posted.map(({ type }) => type).slice(-3)).toEqual([
+      "running",
+      "done",
+      "checks",
+    ])
+    const expected = structuredClone(runChecks(inputFor(ticket)))
+    expect(expected.real.trades).toBe(42)
+    expect(posted.at(-1)).toEqual({
+      type: "checks",
+      runId: "run-1",
+      checks: expected,
+    })
+    // The checks count the trades that the result counts.
+    expect(resultOf(posted.slice(0, -1)).all).toEqual(expected.real)
+  })
+
+  it("are left out unless they are asked for", async () => {
+    const { posted } = await run(ticketFor(OPEN))
+    expect(posted.at(-1)?.type).toBe("done")
+    expect(posted.some(({ type }) => type === "checks")).toBe(false)
+  })
+
+  it("never follow a run that gave no result", async () => {
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    const { posted } = await run(
+      ticketFor(OPEN, { rule: needsOdds }),
+      loader(),
+      DEFAULT_ACCOUNT,
+      true
+    )
+    expect(posted.at(-1)?.type).toBe("failed")
+    expect(posted.some(({ type }) => type === "checks")).toBe(false)
+  })
+
+  it("are said to be missing when they cannot be worked out", async () => {
+    const posted: FromWorker[] = []
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    await postChecks(
+      "run-1",
+      { ...inputFor(ticketFor(OPEN)), rule: needsOdds },
+      (message) => posted.push(message)
+    )
+    expect(posted).toEqual([{ type: "checks", runId: "run-1", checks: null }])
+  })
+
+  it("leave the page a turn to show the result first", async () => {
+    const posted: FromWorker[] = []
+    const ended = postChecks("run-1", inputFor(ticketFor(OPEN)), (message) =>
+      posted.push(message)
+    )
+    // Everything that was already waiting goes first.
+    await Promise.resolve()
+    expect(posted).toEqual([])
+    await ended
+    expect(posted.map(({ type }) => type)).toEqual(["checks"])
   })
 })

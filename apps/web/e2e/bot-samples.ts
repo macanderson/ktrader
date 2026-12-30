@@ -17,17 +17,20 @@ import { randomUUID } from "node:crypto"
 import {
   type ActivityLine,
   type BotStatus,
+  type BotMoney,
   type BotStatusDetails,
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
-  DEFAULT_MONEY,
   defaultPlan,
+  type EdgeStatus,
+  type EdgeTally,
+  edgeSentence,
   type EquityPoint,
   type Fill,
   type Order,
-  PAPER_LIMITS,
   planFor,
-  REAL_LIMITS,
-  REAL_MONEY,
+  readEdge,
+  type RiskLimits,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -43,7 +46,9 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
+import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import type { BotRelease } from "@ktrader/core/release"
+import { newClientId } from "@ktrader/core/risk/order-machine"
 import {
   bodyHash,
   findVersion,
@@ -52,7 +57,9 @@ import {
 import {
   activityOf,
   appendSignals,
+  assignSet,
   chainSignal,
+  changeBotControl,
   changeBotRelease,
   type Db,
   type DocumentStore,
@@ -60,6 +67,7 @@ import {
   getViewer,
   memoryStore,
   NO_SIGNALS,
+  readBotControl,
   recordTrial,
   saveBotHistory,
   saveRule,
@@ -67,6 +75,7 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { outcomes } from "@ktrader/db/schema"
+import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
@@ -115,6 +124,8 @@ export const BOT_SCENES = [
   "update",
   /** For the Strategies page: results of the strategies, a saved rule, backtests and runs of both bots. */
   "strategies",
+  /** The same results, and a paper bot that traded two strategies at once: one on Bitcoin and one on Ethereum. */
+  "several",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -144,8 +155,80 @@ const RUN_START = BOT_SAMPLE_NOW - 77 * MINUTE - 30 * SECOND
 export const SAMPLE_RUN = `r${RUN_START.toString(36)}`
 const CHECKSUM = ruleChecksum(defaultPlan().rule)
 
-const windowClosing = (closeTs: number): string =>
-  formatMarket({ series: "KXBTC15M", closeTs, strike: { kind: "updown" } })
+/**
+ * What the owner of these scenes has set, on paper and with real money. It is
+ * written out here, because the settings of a new account may change at any
+ * time and these scenes are not about them.
+ */
+const PAPER_SETTINGS: { money: BotMoney; limits: RiskLimits } = {
+  money: {
+    bankroll: 1_000 * DOLLAR,
+    openedTs: 0,
+    sizing: { kind: "kelly", fraction: 0.5 },
+    minTrade: 10 * DOLLAR,
+    maxTrade: 250 * DOLLAR,
+  },
+  limits: {
+    maxOrderContracts: 10_000,
+    maxMarketLoss: 250 * DOLLAR,
+    maxOpenLoss: 500 * DOLLAR,
+    maxDailyLoss: 500 * DOLLAR,
+    maxTotalLoss: 1_000 * DOLLAR,
+    maxDrawdown: 1_000 * DOLLAR,
+    maxOrdersPerMinute: 60,
+    maxOpenOrders: 20,
+    maxQuoteAgeMs: 5_000,
+    minSecondsToClose: 5,
+  },
+}
+const REAL_SETTINGS: { money: BotMoney; limits: RiskLimits } = {
+  money: {
+    bankroll: 0,
+    openedTs: 0,
+    sizing: { kind: "contracts", contracts: 10 },
+    minTrade: 0,
+    maxTrade: null,
+  },
+  limits: {
+    maxOrderContracts: 10,
+    maxMarketLoss: null,
+    maxOpenLoss: null,
+    maxDailyLoss: 60 * DOLLAR,
+    maxTotalLoss: null,
+    maxDrawdown: null,
+    maxOrdersPerMinute: null,
+    maxOpenOrders: null,
+    maxQuoteAgeMs: 5_000,
+    minSecondsToClose: 5,
+  },
+}
+
+/**
+ * What the sample bot measured of its strategy. The numbers are made up: 200
+ * settled orders of 5 contracts each made $10.00, where the strategy expected
+ * $40.00 of them. With the strategy's own estimate counted in, that is 88% of
+ * the edge.
+ */
+const SAMPLE_TALLY: EdgeTally = {
+  ts: BOT_SAMPLE_NOW,
+  orders: 200,
+  contracts: 1_000,
+  expected: 8 * DOLLAR,
+  made: 2 * DOLLAR,
+  expectedMoney: 40 * DOLLAR,
+  madeMoney: 10 * DOLLAR,
+}
+const MEASURED = readEdge(SAMPLE_TALLY, BOT_SAMPLE_NOW, DEFAULT_EDGE)
+
+/** What a bot says about it. Only a size by the edge follows the measured edge. */
+const measuredEdge = (follows: boolean): EdgeStatus => ({
+  ...MEASURED,
+  follows,
+  sentence: edgeSentence(MEASURED, follows),
+})
+
+const windowClosing = (closeTs: number, series = "KXBTC15M"): string =>
+  formatMarket({ series, closeTs, strike: { kind: "updown" } })
 
 /** The window from 1:15 to 1:30, the one from 1:45 to 2:00, and the open one from 2:15 to 2:30. */
 const FIRST = Date.UTC(2026, 11, 28, 18, 30)
@@ -494,7 +577,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
   state: "running",
   stopReason: null,
   note: `Trading the rule ${CHECKSUM} on paper money.`,
-  limits: PAPER_LIMITS,
+  limits: PAPER_SETTINGS.limits,
   cash: 992_050_000,
   atRisk: 3_870_000,
   pnlToday: -4_250_000,
@@ -521,21 +604,31 @@ const RUNNING: BotStatus & BotStatusDetails = {
   },
   signals: NO_SIGNALS,
   problem: null,
-  money: DEFAULT_MONEY,
+  money: PAPER_SETTINGS.money,
   paperOpenedTs: 0,
   paperRecord: null,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
   strategy: bodyHash(defaultPlan().rule),
   openEnds: true,
+  shares: true,
+  // The cash, and what is open at what it cost.
+  worth: 995_750_000,
+  edge: measuredEdge(true),
 }
 
-/** An older bot: it says nothing about money settings or open ends, because it does not know them. */
+/**
+ * An older bot: it says nothing about money settings, open ends, shares of the
+ * account or the measured edge, because it does not know them.
+ */
 const {
   money: _money,
   paperOpenedTs: _openedTs,
   paperRecord: _record,
   strategy: _strategy,
   openEnds: _openEnds,
+  shares: _shares,
+  worth: _worth,
+  edge: _edge,
   ...OLDER
 } = RUNNING
 const OFF: BotStatus = {
@@ -559,11 +652,14 @@ const OFF: BotStatus = {
 const REAL_OFF: BotStatus & BotStatusDetails = {
   ...OFF,
   mode: "live",
-  limits: REAL_LIMITS,
-  money: REAL_MONEY,
+  ...REAL_SETTINGS,
   strategy: null,
   openEnds: true,
+  shares: true,
   cash: 412_380_000,
+  worth: 412_380_000,
+  // Nothing is measured while no strategy is on duty.
+  edge: null,
 }
 
 const noAnswer = (): Promise<never> =>
@@ -677,17 +773,32 @@ async function writeScene(
 ): Promise<void> {
   const { store, viewer } = tools
   if (scene === "new" || scene === "failed" || scene === "desk") return
-  if (scene === "strategies") {
+  if (scene === "strategies" || scene === "several") {
     await writeResults(store, viewer)
+    if (scene === "several")
+      await assignSet(store, viewer, BOT_SAMPLE_NOW - HOUR, SAMPLE_SET)
     return writeBotStatus(store, viewer, OFF)
   }
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
-  if (scene === "ready") return writeBotStatus(store, viewer, REAL_OFF)
+  // The owner's settings are there from before. Writing them is not one of the commands on the page.
+  const settings =
+    sideOfScene(scene) === "real" ? REAL_SETTINGS : PAPER_SETTINGS
+  if (scene !== "proof")
+    await changeBotControl(
+      store,
+      viewer,
+      RUN_START - 30 * SECOND,
+      () => settings
+    )
+  const { revision } = (await readBotControl(store, viewer)).control
+  if (scene === "ready")
+    return writeBotStatus(store, viewer, { ...REAL_OFF, revision })
   if (scene === "nokey") {
     const problem =
       "The bot has no Kalshi key that may trade. Store one for the bot's server and restart it."
     return writeBotStatus(store, viewer, {
       ...REAL_OFF,
+      revision,
       cash: 0,
       note: problem,
       problem,
@@ -720,6 +831,9 @@ async function writeScene(
       feesTotal: 610_000,
       drawdown: 6_460_000,
       positions: RUNNING.positions,
+      worth: 416_080_000,
+      // Each trade is for 10 contracts there, so no stake follows the measured edge.
+      edge: measuredEdge(false),
     })
   }
   if (scene === "proof") {
@@ -742,9 +856,12 @@ async function writeScene(
       rule: { checksum, counted: true },
       limits: PAPER_RUN_LIMITS,
       money: null,
+      // The size in the rule trades, so there is no stake to follow anything.
+      edge: null,
       paperOpenedTs: begun,
       paperRecord: summaryOf(sampleRecord(begun)),
       cash: PAPER_RUN.bankroll + 600 * DOLLAR,
+      worth: PAPER_RUN.bankroll + 600 * DOLLAR,
       atRisk: 0,
       pnlToday: 45 * DOLLAR,
       pnlTotal: 600 * DOLLAR,
@@ -805,7 +922,12 @@ async function writeScene(
   }
 }
 
-/** What every strategy version would have made. One of them is new, and nothing is known about it yet. */
+/**
+ * What every strategy version would have made on each coin. Bitcoin's contracts were
+ * followed for 45 days and the other coins' for 14, each coin with numbers of its own:
+ * the later a coin stands in the list, the fewer trades it has and the fewer of them won.
+ * One version is new, and nothing is known about it yet.
+ */
 async function writeResults(
   store: DocumentStore,
   viewer: Viewer
@@ -814,20 +936,23 @@ async function writeResults(
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
   )
-  await saveStrategies(store, viewer, "KXBTC15M", {
-    through,
-    versions: known.map(({ hash }, n) => ({
-      hash,
-      from: through - 45 * 24 * HOUR,
-      days: sampleDays(
-        BOT_SAMPLE_NOW,
-        45,
-        20 + 10 * n,
-        6_000,
-        (day) => 12 + 6 * n + (day % 4)
-      ),
-    })),
-  })
+  for (const [place, { series }] of TESTED_SERIES.entries()) {
+    const days = place === 0 ? 45 : 14
+    await saveStrategies(store, viewer, series, {
+      through,
+      versions: known.map(({ hash }, n) => ({
+        hash,
+        from: through - days * 24 * HOUR,
+        days: sampleDays(
+          BOT_SAMPLE_NOW,
+          days,
+          20 + 10 * n - 4 * place,
+          6_000,
+          (day) => 12 + 6 * n + (day % 4) - 3 * place
+        ),
+      })),
+    })
+  }
 }
 
 /** A saved rule with two backtests, and a run of each bot: one on a strategy version, one on a rule without a name. */
@@ -888,6 +1013,58 @@ async function writeStrategyRecords(viewer: Viewer): Promise<Db> {
   return db
 }
 
+const legOf = (id: string, version: string, series: string): PlanLeg => ({
+  id,
+  rule: findVersion(version)?.rule ?? defaultPlan().rule,
+  markets: [{ series, share: 0.5 }],
+})
+const SAMPLE_SET: PlanLeg[] = [
+  legOf("btc", "learned-odds@5", "KXBTC15M"),
+  legOf("eth", "learned-odds@2", "KXETH15M"),
+]
+
+/** A run of two strategies at once. Each bought once, in the first window of its own coin. */
+async function writeSetRecords(viewer: Viewer): Promise<Db> {
+  const { db } = await openPostgres()
+  await saveBotHistory(db, viewer, {
+    run: {
+      id: SAMPLE_RUN,
+      mode: "paper",
+      plan: { kind: "set", legs: SAMPLE_SET },
+      limits: DEFAULT_LIMITS,
+      limitChanges: [],
+      startedTs: RUN_START,
+      updatedTs: BOT_SAMPLE_NOW,
+      endedTs: null,
+      stopReason: null,
+      pnl: 4_420_000,
+      fees: 180_000,
+    },
+    orders: [],
+    fills: SAMPLE_SET.flatMap(({ id, markets }) =>
+      markets.map(({ series }): Fill => {
+        const ticker = windowClosing(FIRST, series)
+        return {
+          id: `paper-fill-${id}`,
+          orderId: `paper-${id}`,
+          clientId: newClientId(orderPrefix(SAMPLE_RUN, id), ticker, 1),
+          ticker,
+          book: "bid",
+          price: 5_400,
+          qty: 500,
+          maker: false,
+          fee: 90_000,
+          ts: FIRST - 11 * MINUTE,
+        }
+      })
+    ),
+    equity: [],
+  })
+  await writeFirstResult(db)
+  await writeFirstResult(db, "KXETH15M")
+  return db
+}
+
 /** One Postgres for every scene with a history: the page only ever reads it. */
 async function writeHistory(viewer: Viewer): Promise<Db> {
   const { db } = await openPostgres()
@@ -919,13 +1096,13 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
 }
 
 /** The journal has the result of the first window. The other one is still open. */
-async function writeFirstResult(db: Db): Promise<void> {
+async function writeFirstResult(db: Db, series = "KXBTC15M"): Promise<void> {
   await db
     .insert(outcomes)
     .values({
-      ticker: windowClosing(FIRST),
+      ticker: windowClosing(FIRST, series),
       eventTicker: "SAMPLE",
-      seriesTicker: "KXBTC15M",
+      seriesTicker: series,
       kind: "updown",
       openTs: FIRST - 15 * MINUTE,
       closeTs: FIRST,
@@ -943,7 +1120,7 @@ async function writeFirstResult(db: Db): Promise<void> {
 interface Kept {
   /** One Postgres for every scene with a history. */
   history?: Promise<Db>
-  /** One for each name of the Strategies page's scene, for both bots: its test deletes a rule. */
+  /** One for each name of the Strategies page's scenes, for both bots: a test deletes a rule. */
   records?: Map<string, Promise<Db>>
   tools: Map<string, Promise<BotTools>>
 }
@@ -961,7 +1138,10 @@ const MOST_KEPT = 200
 
 function recordsOf(name: string, viewer: Viewer): Promise<Db> {
   const known = (keptSamples().records ??= new Map())
-  const found = known.get(name) ?? writeStrategyRecords(viewer)
+  const write = name.startsWith("bot-several")
+    ? writeSetRecords
+    : writeStrategyRecords
+  const found = known.get(name) ?? write(viewer)
   known.set(name, found)
   return found
 }
@@ -979,7 +1159,7 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
-  const db = name.startsWith("bot-strategies")
+  const db = /^bot-(?:strategies|several)/.test(name)
     ? await recordsOf(name, viewer)
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))

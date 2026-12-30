@@ -113,7 +113,7 @@ describe("recording the official index", () => {
   it("keeps a reading whose name it does not know, under that name", async () => {
     const test = await run()
     await accepted(test)
-    test.exchange.index(0.31, test.clock.now(), "DOGEUSD_RTI")
+    test.exchange.index(0.31, test.clock.now(), "DOGEUSD_RTI", 2, "BRTI")
     await until(() => only(test.lines, "index").length === 1, "the reading")
     expect(only(test.lines, "index")[0]?.coin).toBe("DOGEUSD_RTI")
   })

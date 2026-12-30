@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest"
+
+import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
+
+const TICKER = "TEST-1"
+const TURNS = ruleWith({
+  every: 60,
+  maxEntries: 13,
+  filters: { secondsLeft: { min: 120, max: 840 } },
+})
+const BY_EDGE = ruleWith({
+  every: 60,
+  maxEntries: 13,
+  entry: { kind: "edge", odds: "blended", minEdge: 1 },
+  filters: { secondsLeft: { min: 120, max: 840 } },
+})
+
+/** A paper bot 30 seconds into a window. */
+function counted() {
+  const desk = bench(OPEN + 30_000)
+  const trader = desk.trader("a")
+  desk.list(market())
+  const pass = async (seconds: number, priced = true): Promise<void> => {
+    for (let passed = 0; passed < seconds; passed += 1) {
+      if (priced) desk.quote(TICKER, 48, 50)
+      await desk.run(1_000)
+    }
+  }
+  const run = async () => (await desk.status())?.counts?.run
+  return { desk, trader, pass, run }
+}
+
+describe("the counts of turns in the bot's status", () => {
+  it("counts turns, orders and markets apart", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(100)
+    expect(await run()).toEqual({
+      bought: 2,
+      ordered: 2,
+      filled: 2,
+      markets: 1,
+    })
+    const counts = (await desk.status())?.counts
+    expect(counts?.today).toEqual(await run())
+    expect(counts?.day).toEqual(await run())
+    expect(counts?.windows).toEqual([
+      { openTs: OPEN, closeTs: market().closeTs, tally: await run() },
+    ])
+  })
+
+  it("counts why the rule bought nothing, by the rule's own answer", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(BY_EDGE)
+    desk.setOdds(TICKER, 0.49)
+    await pass(60)
+    expect(await run()).toEqual({ fair: 1 })
+    desk.setOdds(TICKER, 0.525)
+    await pass(60)
+    expect(await run()).toEqual({ fair: 1, small_edge: 1 })
+  })
+
+  it("counts a turn without odds", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(BY_EDGE)
+    await pass(60)
+    expect(await run()).toEqual({ no_odds: 1 })
+  })
+
+  it("counts an order that a limit refused as no buy", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
+    await pass(220)
+    expect(await run()).toMatchObject({ bought: 2, ordered: 2, limit: 2 })
+  })
+
+  it("goes on counting in the next process", async () => {
+    const { desk, trader, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(60)
+    trader.leave()
+    await desk.run(2_000)
+    desk.trader("b")
+    desk.list(market())
+    await pass(60)
+    expect(await run()).toMatchObject({ bought: 2, filled: 2, markets: 1 })
+  })
+
+  it("starts a new count with a new run, and counts the turns in between as off", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(60)
+    await desk.control({ enabled: false })
+    await pass(60)
+    expect(await run()).toMatchObject({ bought: 1, off: 1 })
+    await desk.arm(TURNS)
+    await pass(60)
+    expect(await run()).toMatchObject({ bought: 1 })
+    expect(await run()).not.toHaveProperty("off")
+    expect((await desk.status())?.counts?.day).toMatchObject({
+      bought: 2,
+      off: 1,
+    })
+  })
+})
+
+describe("a turn that something is in the way of", () => {
+  it("is not used up by a price that is too old, and buys at the next fresh one", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(23)
+    // The last price is 7 seconds old when the turn comes. The next one comes 2 seconds into it.
+    await pass(9, false)
+    expect(desk.sends).toHaveLength(0)
+    await pass(3)
+    expect(desk.sends).toHaveLength(1)
+    expect(await run()).toMatchObject({ bought: 1, filled: 1 })
+    expect(await run()).not.toHaveProperty("old_price")
+  })
+
+  it("says that the price was too old when no fresh one came", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(23)
+    await pass(20, false)
+    expect(desk.sends).toHaveLength(0)
+    expect(await run()).toEqual({ old_price: 1 })
+  })
+})
+
+describe("an order that does not go out", () => {
+  it("does not make the rule pause, and is none of its buys", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(
+      { ...TURNS, cooldown: 180, maxEntries: 1 },
+      { limits: { ...LIMITS, maxMarketLoss: 100_000 } }
+    )
+    await pass(100)
+    expect(await run()).toEqual({ limit: 2 })
+    await desk.control({ limits: LIMITS })
+    await pass(60)
+    expect(await run()).toMatchObject({ limit: 2, bought: 1, filled: 1 })
+  })
+
+  it("is counted as not sent when the signal log cannot be written", async () => {
+    const { desk, pass, run } = counted()
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    desk.store.compareAndSwap = (name, body, expected) =>
+      name.includes("/signals/")
+        ? Promise.reject(new Error("The store did not answer."))
+        : swap(name, body, expected)
+    await desk.arm(TURNS)
+    await pass(60)
+    expect(desk.sends).toEqual([])
+    expect(await run()).toMatchObject({ ordered: 1, not_sent: 1 })
+    expect(await run()).not.toHaveProperty("unfilled")
+  })
+})
+
+it("counts an order that reaches the exchange after its time as too late", async () => {
+  const { desk, pass, run } = counted()
+  await desk.arm(TURNS)
+  await pass(20)
+  const swap = desk.store.compareAndSwap.bind(desk.store)
+  desk.store.compareAndSwap = async (name, body, expected) => {
+    const etag = await swap(name, body, expected)
+    // Writing the log takes longer than the order lives.
+    if (name.includes("/signals/")) desk.gateways[0]?.advance(desk.now + 6_000)
+    return etag
+  }
+  await pass(30)
+  expect(await run()).toMatchObject({ ordered: 1, too_late: 1 })
+  expect(await run()).not.toHaveProperty("filled")
+})
+
+describe("a slow store", () => {
+  it("does not keep the bot from its turn while the commands are read", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(TURNS)
+    await pass(20)
+    const read = desk.store.read.bind(desk.store)
+    desk.store.read = (name) =>
+      name.endsWith("/control.json") ? new Promise(() => {}) : read(name)
+    await pass(20)
+    expect(await run()).toMatchObject({ bought: 1, filled: 1 })
+  })
+
+  it("does not keep the bot from its turn while the status is written", async () => {
+    const { desk, trader, pass } = counted()
+    await desk.arm(TURNS)
+    await pass(20)
+    const put = desk.store.write.bind(desk.store)
+    desk.store.write = (name, body) =>
+      name.endsWith("/status.json") ? new Promise(() => {}) : put(name, body)
+    await pass(80)
+    expect(trader.state?.counts?.run?.tally).toMatchObject({
+      bought: 2,
+      filled: 2,
+    })
+    expect(desk.sends).toHaveLength(2)
+  })
+})

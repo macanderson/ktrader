@@ -81,13 +81,17 @@ export const PATIENCE = {
   doubtMs: 120_000,
 }
 
-/** The moment after which nobody can be expected to say any more what became of an order. */
+/** The moment after which an order without an answer is one that the running place to trade will not explain any more. */
 export const hopelessFrom = (
   { expiresTs, createdTs }: Pick<Order, "expiresTs" | "createdTs">,
   { answerMs, doubtMs }: typeof PATIENCE = PATIENCE
 ): number => (expiresTs ?? createdTs + answerMs) + doubtMs
 
-/** Whether an order is unknown for good. It ends the run, and only the owner can clear it. */
+/**
+ * Whether an order has been unknown for too long to trade on. It ends the run. The
+ * bot then asks the exchange again until it says what became of the order, and the
+ * owner can clear it in the meantime.
+ */
 export const isHopeless = (
   order: Pick<Order, "status" | "expiresTs" | "createdTs">,
   now: number,

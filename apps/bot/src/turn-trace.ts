@@ -1,5 +1,7 @@
 /** Tells of every turn of a rule once, in words and in numbers: what was decided and why, or that the turn was missed. */
 import type { MarketView, Rule } from "@ktrader/core"
+import { outcomeOf } from "@ktrader/core/records/turn-counts"
+import type { TurnOutcome, Undecided } from "@ktrader/core/records/turn-counts"
 import { turnPause } from "@ktrader/core/rule"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
@@ -11,19 +13,22 @@ import {
   pausedWords,
   turnWords,
   undecidedWords,
+  whyUndecided,
 } from "@ktrader/core/sim/turn-words"
 
 interface Seen {
   turn: number
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
-  why: string
+  why: Undecided
 }
 
 /** One turn, for the live log and for the status. */
 export interface ToldTurn {
   words: string
   reading: TurnReading
+  /** What it is counted as. */
+  outcome: TurnOutcome
 }
 
 /** Markets that are remembered. Old ones are long closed. */
@@ -38,19 +43,26 @@ export class TurnTracer {
     this.seen.clear()
   }
 
-  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. */
+  /** Whether this turn of a market was told, or is known to have been decided before. */
+  knows(ticker: string, turn: number): boolean {
+    const last = this.seen.get(ticker)
+    return last?.turn === turn && last.isTold
+  }
+
+  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. `waitsFor` is what the bot itself waits for before it lets the rule decide. */
   look(
     rule: Rule,
     before: RuleState,
     after: RuleState,
     view: MarketView,
-    sizeOf?: EntrySizer
+    sizeOf?: EntrySizer,
+    waitsFor: Undecided | null = null
   ): ToldTurn | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
     const turn = ts - late
-    const note = (isTold: boolean, why = ""): void => {
+    const note = (isTold: boolean, why: Undecided = "not_seen"): void => {
       this.seen.delete(spec.ticker)
       this.seen.set(spec.ticker, { turn, isTold, why })
       const [oldest] = this.seen.keys()
@@ -60,9 +72,11 @@ export class TurnTracer {
     if (after.pausedUntil !== before.pausedUntil) {
       note(true)
       const judged = judgeTurn(rule, view, turn, sizeOf)
+      const reading = turnReading(rule, view, turn, judged)
       return {
         words: turnWords(rule, view, turn, judged),
-        reading: turnReading(rule, view, turn, judged),
+        reading,
+        outcome: outcomeOf(reading),
       }
     }
     const last = this.seen.get(spec.ticker)
@@ -74,6 +88,7 @@ export class TurnTracer {
       return {
         words: pausedWords(spec, turn),
         reading: emptyTurn(spec, turn, ts, "paused"),
+        outcome: "paused",
       }
     }
     // Decided by an earlier process, or under way when this one came.
@@ -82,14 +97,19 @@ export class TurnTracer {
       return null
     }
     if (late <= TURN_MS) {
-      note(false, undecidedWords(rule, after, view))
+      note(false, waitsFor ?? whyUndecided(rule, after, view))
       return null
     }
     note(true)
-    const why = last?.turn === turn ? last.why : NOT_SEEN
+    const why = last?.turn === turn ? last.why : null
     return {
-      words: missedWords(spec, turn, why),
+      words: missedWords(
+        spec,
+        turn,
+        why === null ? NOT_SEEN : undecidedWords(why)
+      ),
       reading: emptyTurn(spec, turn, ts, "missed"),
+      outcome: why ?? "not_seen",
     }
   }
 }

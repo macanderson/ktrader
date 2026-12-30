@@ -1,11 +1,18 @@
 "use client"
 
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { describeRule } from "@ktrader/core/rules/describe"
 import * as React from "react"
 
+import { TestedStrategy } from "@/components/strategy-results/tested"
 import type { BacktestData, TriedRuns } from "@/components/views/backtest"
 import { BacktestView } from "@/components/views/backtest"
-import type { BacktestSetup, DatasetView } from "@/lib/backtest/api"
+import { checkAccount, sameAccount } from "@/lib/backtest/account"
+import type {
+  BacktestSetup,
+  DatasetView,
+  SavedRuleView,
+} from "@/lib/backtest/api"
 import { createApi } from "@/lib/backtest/client"
 import { checkDraft, daysWords } from "@/lib/backtest/draft"
 import type { Settings } from "@/lib/backtest/settings"
@@ -15,12 +22,15 @@ import {
   REACTIONS,
   ruleChoices,
   settingsFor,
+  settingsWith,
   sourceOf,
 } from "@/lib/backtest/settings"
-import type { Outcome } from "@/lib/backtest/store"
+import type { BenchOptions, Outcome } from "@/lib/backtest/store"
 import { createBench } from "@/lib/backtest/store"
+import { strategyOf } from "@/lib/backtest/results"
 import { ownerFetch } from "@/lib/owner/leave"
 
+import { TrustChecks } from "./checks"
 import { Controls } from "./controls"
 import { LockedWeeks } from "./locked-weeks"
 
@@ -51,14 +61,17 @@ const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
     missing,
     outcome:
       end?.kind === "result"
-        ? { stats: end.stats, verdict: end.verdict }
+        ? { stats: end.stats, verdict: end.verdict, account: end.account }
         : null,
   })),
   count: tries,
 })
 
 /** The last result, as the view shows it. */
-function dataOf({ ticket, result, bar }: Outcome): BacktestData {
+function dataOf(
+  { ticket, result, bar, noMoney }: Outcome,
+  rules: readonly SavedRuleView[]
+): BacktestData {
   const { dataset, days, run } = ticket
   const traded = days.filter(({ locked }) => locked === run.locked)
   const [first, last] = [traded[0]?.day, traded.at(-1)?.day]
@@ -73,9 +86,12 @@ function dataOf({ ticket, result, bar }: Outcome): BacktestData {
           : undefined,
     },
     result,
+    strategy: strategyOf(run.rule, rules),
     missing: run.missing,
     trials: [],
     bar,
+    noMoney,
+    hasLocked: dataset.lockedFrom < dataset.to,
   }
 }
 
@@ -83,10 +99,16 @@ function dataOf({ ticket, result, bar }: Outcome): BacktestData {
 export function Bench({
   setup,
   notice,
+  rule: named = null,
+  tools,
 }: {
   setup: BacktestSetup
   /** What this deployment is missing, for the page without data. */
   notice: React.ReactNode
+  /** The rule that the address asks for: `version:<id>` or `saved:<id>`. */
+  rule?: string | null
+  /** The server and the worker of a page without either: the practice mode. */
+  tools?: Pick<BenchOptions, "api" | "createWorker">
 }) {
   const [bench] = React.useState(() =>
     createBench({
@@ -98,6 +120,7 @@ export function Bench({
           { type: "module" }
         ),
       origin: () => window.location.origin,
+      ...tools,
     })
   )
   const state = React.useSyncExternalStore(
@@ -107,6 +130,8 @@ export function Bench({
   )
   const { datasets, rules, missing, problems } = state.setup
   const [settings, setSettings] = React.useState<Settings | null>(() => {
+    const asked = named && settingsWith(named, setup.datasets, setup.rules)
+    if (asked) return asked
     for (const dataset of setup.datasets) {
       const first = settingsFor(dataset, setup.rules)
       if (first) return first
@@ -133,9 +158,19 @@ export function Bench({
     ({ value }) => value === sourceOf(settings, choices)
   )
   const { outcome, progress } = state
+  const used = outcome?.result.account?.settings
+  const canRecount =
+    made.ok &&
+    outcome !== null &&
+    !outcome.ticket.run.locked &&
+    (used
+      ? !sameAccount(used, made.account)
+      : // The size asked for more than the data has, and another one may not.
+        outcome.noMoney !== undefined &&
+        made.account.money.sizing.kind !== "kelly")
   return (
     <BacktestView
-      data={outcome ? dataOf(outcome) : null}
+      data={outcome ? dataOf(outcome, rules) : null}
       empty={
         dataset.damaged
           ? {
@@ -146,6 +181,23 @@ export function Bench({
       }
       draft={rule}
       runs={tried(dataset)}
+      trading={
+        outcome &&
+        !tools && (
+          <TestedStrategy
+            rule={outcome.result.rule}
+            saved={outcome.saved === "saved"}
+          />
+        )
+      }
+      checks={
+        outcome && (
+          <TrustChecks
+            checks={outcome.checks}
+            verdict={outcome.result.verdict}
+          />
+        )
+      }
       controls={
         <div className="grid min-w-0 gap-4">
           {problems.map((problem) => (
@@ -169,8 +221,9 @@ export function Bench({
             saved={outcome?.saved ?? null}
             runRow={runRow}
             onRun={() => {
-              if (made.ok) void bench.start(made.request)
+              if (made.ok) void bench.start(made.request, made.account)
             }}
+            onRecount={canRecount ? () => bench.recount(made.account) : null}
             onStop={bench.stop}
             onSaveAgain={() => void bench.saveAgain()}
           />
@@ -190,12 +243,17 @@ export function Bench({
               : Promise.resolve("The rule in the settings cannot run yet.")
           }
           onLook={(ruleId) => {
-            void bench.start({
-              datasetId: dataset.info.id,
-              locked: true,
-              ruleId,
-              reaction: REACTIONS[settings.reaction],
-            })
+            const money = checkAccount(settings.account)
+            void bench.start(
+              {
+                datasetId: dataset.info.id,
+                locked: true,
+                ruleId,
+                reaction: REACTIONS[settings.reaction],
+              },
+              // The look is there once, so a number that is half typed does not cost its money result.
+              money.ok ? money.account : DEFAULT_ACCOUNT
+            )
             // The look is asked for further down the page. Its progress, its Stop button and a refusal are up here.
             runRow.current?.scrollIntoView({ block: "start" })
           }}
