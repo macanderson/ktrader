@@ -14,6 +14,8 @@ import type {
   Qty,
   RiskLimits,
 } from "@ktrader/core"
+import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
+import { readEndedPaperRuns } from "@ktrader/core/go-live/ended-paper-runs"
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
 import { NEW_RUN_SIZES } from "@ktrader/core/money"
 import type { SizeChoices } from "@ktrader/core/money"
@@ -108,6 +110,7 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   paperOpenedTs: number
   /** What the paper run has shown so far. Null while the paper account is not one of a run. */
   paperRecord: PaperRecord | null
+  endedPaperRuns: readonly EndedPaperRun[]
   /** What each run has traded on the markets that have no result yet. */
   shares: Shares
   /**
@@ -151,6 +154,7 @@ type Unread = Record<
   | "signalBreak"
   | "paperOpenedTs"
   | "paperRecord"
+  | "endedPaperRuns"
   | "shares"
   | "byHand"
   | "lossBase"
@@ -344,6 +348,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       paperOpenedTs:
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
       paperRecord: isPaperRecord(more.paperRecord) ? more.paperRecord : null,
+      endedPaperRuns: readEndedPaperRuns(more.endedPaperRuns) ?? [],
       shares,
       byHand,
       lossBase: readLossBase(more.lossBase, saved.account),

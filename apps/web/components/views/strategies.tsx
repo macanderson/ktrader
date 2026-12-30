@@ -41,7 +41,7 @@ export const StrategiesSkeleton = () => (
 export function StrategiesView({
   strategies,
   own,
-  isPaperRun,
+  paperRunEnds,
   strategiesOn,
   canAdd,
   testedTs,
@@ -68,7 +68,7 @@ export function StrategiesView({
                 row={row}
                 title={`${index + 1}. ${row.name ?? ""}`}
                 label={`${name} ${index + 1}`}
-                isPaperRun={isPaperRun}
+                paperRunEnds={paperRunEnds}
                 strategiesOn={strategiesOn}
                 canAdd={canAdd}
               />
@@ -96,7 +96,7 @@ export function StrategiesView({
                   row={row}
                   title={title}
                   label={title}
-                  isPaperRun={isPaperRun}
+                  paperRunEnds={paperRunEnds}
                   strategiesOn={strategiesOn}
                   canAdd={canAdd}
                 />
@@ -113,14 +113,14 @@ function Version({
   row,
   title,
   label,
-  isPaperRun,
+  paperRunEnds,
   strategiesOn,
   canAdd,
 }: {
   row: StrategyRow
   title: string
   label: string
-} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn" | "canAdd">) {
+} & Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">) {
   const { note, ref, rule, assigned } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
@@ -161,7 +161,7 @@ function Version({
         strategy={ref}
         label={label}
         assigned={assigned satisfies readonly BotSide[]}
-        isPaperRun={isPaperRun}
+        paperRunEnds={paperRunEnds}
         strategiesOn={strategiesOn}
         canAdd={canAdd}
       />

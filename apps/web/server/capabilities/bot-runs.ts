@@ -25,10 +25,13 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
-import { planEditLines, setName } from "../../app/bot/plan-words"
+import {
+  endsPaperRunWords,
+  planEditLines,
+  setName,
+} from "../../app/bot/plan-words"
 import { keepsPaperRun, paperRunOf } from "../../app/bot/reading"
 import {
-  ENDS_PAPER_RUN,
   lostWords,
   noBotForReal,
   OLD_BOT,
@@ -95,8 +98,10 @@ const moneyDetails = ({
   ),
 ]
 
-const paperRunEnds = ({ control }: BotReading): Detail[] =>
-  paperRunStart(control) === null ? [] : [detail("Paper run", ENDS_PAPER_RUN)]
+const paperRunEnds = (reading: BotReading): Detail[] => {
+  const words = endsPaperRunWords(reading)
+  return words === null ? [] : [detail("Paper run", words)]
+}
 
 const planName = (of: BotPlan): string =>
   of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
@@ -226,7 +231,7 @@ export const botRuns: Pick<
     async prepare(input, context) {
       const read = await readingOf("paper", context)
       if (!read.ok) return read
-      const { control, status } = read.value
+      const { status } = read.value
       if (!knowsMoney(status)) return no(409, "old_bot", OLD_BOT)
       if (!knowsOpenEnds(status)) return no(409, "old_bot", OLD_FOR_OPEN_ENDS)
       const wanted = await startOverOn(input, read.value, context)
@@ -236,9 +241,8 @@ export const botRuns: Pick<
         money("paper"),
         detail(
           "Paper account",
-          paperRunStart(control) === null
-            ? `A new one with ${dollars(DEFAULT_MONEY.bankroll, 0)} takes the place of the one there is. The trade record stays.`
-            : ENDS_PAPER_RUN
+          endsPaperRunWords(read.value) ??
+            `A new one with ${dollars(DEFAULT_MONEY.bankroll, 0)} takes the place of the one there is. The trade record stays.`
         ),
         ...planDetails(wanted.value.on),
         ...moneyDetails(FIRST_START)
