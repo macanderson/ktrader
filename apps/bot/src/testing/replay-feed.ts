@@ -35,6 +35,10 @@ export interface FeedOptions {
   resultAfterMs?: number | ((market: MarketBars) => number)
 }
 
+/** The levels of an hour share an event: their name without the strike. Every other contract here is an event of its own. */
+const eventOf = ({ ticker }: Pick<MarketBars, "ticker">): string =>
+  ticker.replace(/-T[\d.]+$/, "")
+
 /** Settled contracts stay on the list this long. */
 const LINGER = 2 * MINUTE
 /** Events come every second this long before and after a full minute, and every five seconds in between. That keeps a day short. */
@@ -47,7 +51,7 @@ export const specOf = (
   status: MarketSpec["status"]
 ): MarketSpec => ({
   ticker: market.ticker,
-  eventTicker: market.ticker,
+  eventTicker: eventOf(market),
   seriesTicker: seriesOf(market),
   kind: market.kind,
   title: market.ticker,
@@ -180,7 +184,9 @@ export function feedOf(
     })
     if (quotes.length === 0) continue
     say(ts, { type: "quotes", quotes })
-    for (const { ticker, bid, ask } of quotes)
+    for (const { ticker, bid, ask } of quotes) {
+      // The hub tells the prices of an hour's levels and not their order books.
+      if (eventOf({ ticker }) !== ticker) continue
       say(ts, {
         type: "book",
         book: {
@@ -190,6 +196,7 @@ export function feedOf(
           asks: ask === null ? [] : [{ price: ask, qty }],
         },
       })
+    }
   }
 
   // Somebody traded at the lowest and at the highest price of every bar, halfway through it.
