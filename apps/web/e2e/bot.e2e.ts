@@ -821,7 +821,7 @@ test.describe("Bot", () => {
     await expect(setups).toHaveCount(2)
     await looksRight(page, "bot-best-setups-on")
     await best.getByRole("button", { name: "on Bitcoin, both rules" }).click()
-    await expect(best).toContainText("The bot is started on 2 strategies.")
+    await expect(main).toContainText("The bot is started on 2 strategies.")
     await expect(setups).toHaveCount(2)
     await show(main, "History")
     await expect(newest).toContainText(
