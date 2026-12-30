@@ -149,7 +149,7 @@ const START = "It trades again once you start it on the Bot page."
 /** @param {string} reason */
 const nextAfter = (reason) =>
   KNOWLEDGE_STOPS.includes(reason)
-    ? "The bot may put this right and go on by itself. Another message says so when it does. If none comes within ten minutes, look at the Bot page."
+    ? "The bot tries to put this right and goes on by itself. Another message says so when it does, or when it has not managed it after ten minutes."
     : START
 
 const REPEATS =

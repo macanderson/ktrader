@@ -1,0 +1,164 @@
+/**
+ * What the owner is told when a bot itself writes the status. Everything else about the
+ * messages is tested with statuses made by hand, in `messages.test.mjs`. This keeps the
+ * two together: a status that changes its words or its states fails here.
+ */
+import { DOLLAR } from "@ktrader/core"
+import { getViewer, stopBot } from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import {
+  bench,
+  LIMITS,
+  market,
+  NO_TRADE_KEY,
+  OWNER,
+  ruleWith,
+} from "../../src/testing/bench"
+import { venueOpener } from "../../src/venues"
+import { news } from "./heartbeat.mjs"
+
+const TICKER = "TEST-1"
+const MINUTE = 60_000
+
+/** A paper bot of the bot's own code, and a server that looks at it as the real one does. */
+async function owner(options = {}) {
+  // Both have to read the same bot.
+  expect((await getViewer()).userId).toBe(OWNER.userId)
+  const desk = bench()
+  desk.trader("a", options)
+  desk.list(market())
+  desk.quote(TICKER, 48, 50)
+  let memory = ""
+  /** The subjects and texts of what is new. */
+  const look = async () => {
+    const answer = await news(
+      desk.store,
+      { real: null, paper: await desk.status() },
+      JSON.stringify({ memory, server: null }),
+      desk.now
+    )
+    memory = JSON.stringify(answer.memory)
+    return answer.messages
+  }
+  /** Looks once a minute. Answers with every subject. */
+  const watch = async (minutes) => {
+    const subjects = []
+    for (let minute = 0; minute < minutes; minute++) {
+      await desk.run(MINUTE)
+      subjects.push(...(await look()).map(({ subject }) => subject))
+    }
+    return subjects
+  }
+  await desk.arm(ruleWith(), { armedUntil: null })
+  await desk.run(40_000)
+  expect(await desk.status()).toMatchObject({ state: "running" })
+  expect(await look()).toEqual([])
+  return { desk, look, watch }
+}
+
+/** Opens a place to trade as the bot's own program does, for a test that breaks one. */
+const opener = () =>
+  venueOpener({
+    switches: { allowDemo: false },
+    holder: "a",
+    demoKey: null,
+    tradeKey: NO_TRADE_KEY,
+  })
+
+describe("the messages about a status that the bot wrote", () => {
+  it("tell the way back after an end that the bot could not foresee", async () => {
+    const line = { isDown: false }
+    const venues = []
+    const open = opener()
+    const { desk, watch } = await owner({
+      open(...args) {
+        if (line.isDown) throw new Error("The exchange does not answer.")
+        const venue = open(...args)
+        venues.push(venue)
+        return venue
+      },
+    })
+    // The exchange shows nothing of what the bot holds, and then nothing at all.
+    venues[0].gateway.positions = () => Promise.resolve([])
+    line.isDown = true
+    expect(await watch(3)).toEqual(["ktrader: the paper bot has ended its run"])
+    expect(await desk.status()).toMatchObject({
+      state: "starting",
+      stopReason: "position_mismatch",
+    })
+    expect(await watch(12)).toEqual([
+      "ktrader: the paper bot has not come back yet",
+    ])
+    line.isDown = false
+    expect(await watch(6)).toEqual(["ktrader: the paper bot trades again"])
+    expect(await watch(3)).toEqual([])
+  })
+
+  it("tell once that ends repeat, however often the bot tries", async () => {
+    const venues = []
+    const open = opener()
+    const fault = { isOn: false }
+    const { watch } = await owner({
+      open(...args) {
+        const venue = open(...args)
+        const resume = venue.gateway.resume.bind(venue.gateway)
+        venue.gateway.resume = async () => {
+          await resume()
+          if (fault.isOn) throw new Error("Kalshi stopped the order group.")
+        }
+        venues.push(venue)
+        return venue
+      },
+    })
+    venues[0].gateway.positions = () => Promise.resolve([])
+    fault.isOn = true
+    const subjects = await watch(60)
+    expect(
+      subjects.filter((one) => one.endsWith("keeps ending its runs"))
+    ).toHaveLength(1)
+    expect(subjects.length).toBeLessThan(4)
+    // Once the fault is gone, a run that lasts an hour is worth a word.
+    fault.isOn = false
+    expect(await watch(75)).toEqual(["ktrader: the paper bot trades again"])
+  })
+
+  it("tell an end over a loss", async () => {
+    const { desk, look } = await owner()
+    // The contract is lost, and the owner's limit is less than what it cost.
+    await desk.control({ limits: { ...LIMITS, maxDrawdown: DOLLAR / 10 } })
+    desk.list({ ...market(), status: "determined", result: "no" })
+    await desk.run(10_000)
+    const [message, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe("ktrader: the paper bot has ended its run")
+    expect(message?.text).toContain((await desk.status())?.note)
+    expect(await look()).toEqual([])
+  })
+
+  it("tell the pause of a day", async () => {
+    const { desk, look } = await owner()
+    await desk.control({ limits: { ...LIMITS, maxDailyLoss: DOLLAR / 10 } })
+    desk.list({ ...market(), status: "determined", result: "no" })
+    await desk.run(10_000)
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the paper bot has paused for the day",
+    ])
+  })
+
+  it("tell the end of the permission", async () => {
+    const { desk, watch } = await owner()
+    await desk.control({ armedUntil: desk.now + 90_000 })
+    expect(await watch(4)).toEqual([
+      "ktrader: the paper bot may trade for less than a day",
+      "ktrader: the paper bot may no longer trade",
+    ])
+  })
+
+  it("say nothing about the owner's own stop", async () => {
+    const { desk, watch } = await owner()
+    await stopBot(desk.store, OWNER, desk.now)
+    expect(await watch(3)).toEqual([])
+    expect(await desk.status()).toMatchObject({ state: "off" })
+  })
+})
