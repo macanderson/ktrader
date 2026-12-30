@@ -1,5 +1,6 @@
 import { FAVORITES, FAVORITES_PAY_MORE } from "@ktrader/core/rules/favorites"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import {
   candidateListProblem,
   type CandidateWish,
@@ -199,6 +200,29 @@ describe("writeCandidateDown", () => {
       expect(other.error).toBe("listed")
       expect(other.problem).toMatch(/place 2\b/)
     }
+  })
+
+  it("reads every version of the catalog back as a sound list", async () => {
+    // A rule whose body changed on its way through JSON would be written down and
+    // then freeze the list: it would read as changed for good.
+    const store = blobLike()
+    const places: number[] = []
+    for (const [i, { rule }] of STRATEGY_VERSIONS.entries()) {
+      const [series] = seriesOfMarket(rule.market)
+      if (series === undefined) continue
+      const written = await writeCandidateDown(
+        store,
+        wish(rule, { series: [series] }),
+        NOW + i * MINUTE
+      )
+      if (written.ok) places.push(written.entry.place)
+      else expect(written.error).toBe("listed")
+    }
+
+    const { entries, problem } = await readCandidateList(store)
+    expect(problem).toBeNull()
+    expect(entries.map(({ place }) => place)).toEqual(places)
+    expect(places.length).toBeGreaterThan(3)
   })
 
   it("passes every refusal of the list on, and writes nothing", async () => {
