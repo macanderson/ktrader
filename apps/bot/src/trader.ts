@@ -134,6 +134,7 @@ import {
   stepRule,
   TURN_MS,
 } from "@ktrader/core/sim/rule-engine"
+import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { turnsOf } from "@ktrader/core/sim/turn-reading"
 import {
   fillWords,
@@ -2134,6 +2135,7 @@ export class Trader {
             : planned
         if (command === null) {
           if (outcome !== null) outcome = isOld ? "old_price" : "limit"
+          this.freeTurn(look, spec, before)
           continue
         }
         const { request } = command
@@ -2153,6 +2155,7 @@ export class Trader {
           else this.refuse(look, view, request, refusal)
           if (outcome !== null)
             outcome = isOld ? "old_price" : check.ok ? "exchange" : "limit"
+          if (!request.reduceOnly) this.freeTurn(look, spec, before)
           continue
         }
         // An id that was used before is never sent again, whatever asks for it.
@@ -2170,6 +2173,25 @@ export class Trader {
         look.sends.push(request)
       }
       if (outcome !== null) this.count(look, spec, outcome)
+    }
+  }
+
+  /**
+   * An order that was not sent bought nothing, so it is none of the buys that the rule
+   * may make in the window, and the rule does not pause after it. Its turn is over.
+   */
+  private freeTurn(
+    { draft, now }: Look,
+    { ticker, closeTs }: MarketSpec,
+    { entries }: RuleState
+  ): void {
+    const every = draft.run?.rule.every
+    const state = draft.rules[ticker]
+    if (every === undefined || state === undefined) return
+    const turn = now - sinceTurn(every * 1_000, closeTs, now)
+    draft.rules = {
+      ...draft.rules,
+      [ticker]: { ...state, entries, pausedUntil: turn + every * 1_000 },
     }
   }
 

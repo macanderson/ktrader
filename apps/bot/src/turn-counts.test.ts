@@ -128,6 +128,35 @@ describe("a turn that something is in the way of", () => {
   })
 })
 
+describe("an order that does not go out", () => {
+  it("does not make the rule pause, and is none of its buys", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm(
+      { ...TURNS, cooldown: 180, maxEntries: 1 },
+      { limits: { ...LIMITS, maxMarketLoss: 100_000 } }
+    )
+    await pass(100)
+    expect(await run()).toEqual({ limit: 2 })
+    await desk.control({ limits: LIMITS })
+    await pass(60)
+    expect(await run()).toMatchObject({ limit: 2, bought: 1, filled: 1 })
+  })
+
+  it("is counted as not sent when the signal log cannot be written", async () => {
+    const { desk, pass, run } = counted()
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    desk.store.compareAndSwap = (name, body, expected) =>
+      name.includes("/signals/")
+        ? Promise.reject(new Error("The store did not answer."))
+        : swap(name, body, expected)
+    await desk.arm(TURNS)
+    await pass(60)
+    expect(desk.sends).toEqual([])
+    expect(await run()).toMatchObject({ ordered: 1, not_sent: 1 })
+    expect(await run()).not.toHaveProperty("unfilled")
+  })
+})
+
 describe("a slow store", () => {
   it("does not keep the bot from its turn while the commands are read", async () => {
     const { desk, pass, run } = counted()
