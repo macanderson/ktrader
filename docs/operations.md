@@ -1,0 +1,151 @@
+# Running ktrader
+
+What keeps an eye on what, what each part does when something fails, and what the
+owner does when an alarm goes off. The details of each part are in its own document:
+`docs/bot.md`, `docs/bot-on-aws.md`, `docs/recorder-on-aws.md`, and `docs/jobs.md`.
+
+## What runs where
+
+| Part               | Where                                  | What needs it                              |
+| ------------------ | -------------------------------------- | ------------------------------------------ |
+| The bot            | A small server on AWS, in a container  | Every trade                                |
+| The recorder       | The same server or one of its own      | Recordings for studies. No trade needs it  |
+| The web app        | Vercel                                 | The pages, the commands to the bot         |
+| The scheduled jobs | Vercel, seven of them                  | What was learned, the journal, the history |
+| The Blob store     | Vercel                                 | The bot's books, commands, status and log  |
+| The database       | Neon                                   | The journal and the bot's history          |
+| Prices and orders  | Kalshi. Kraken and Bitstamp for prices | Everything                                 |
+
+The bot needs the server, the Blob store and Kalshi to trade. It goes on without the
+web app, without the database and without the jobs. Without the jobs it trades on what
+was learned last.
+
+## What watches what
+
+| Watcher                               | What it looks at                                 | What it does                                                       |
+| ------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
+| systemd on the server                 | The processes of the bot and the recorder        | Starts them again 10 seconds after any end but exit code 78        |
+| The bot's sign of life, once a minute | The age of the bot's status in the store         | Tells AWS only while the status is fresh                           |
+| The AWS alarm `NoHeartbeat`           | The sign of life                                 | Sends an e-mail after five minutes without one, and one when back  |
+| The bot itself                        | Its lease, its orders, its positions, the prices | See "When something fails"                                         |
+| `GET /api/jobs/health`                | The scheduled jobs, the journal, the results     | Answers `200` when all is well and `503` when somebody should look |
+| `GET /api/recorder/health`            | The recorder                                     | Answers with what is wrong, one sentence each                      |
+| The recorder's nightly check          | The files of the day before                      | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set    |
+
+The two addresses answer to the owner's session, or to `Authorization: Bearer
+<CRON_SECRET>`. A monitor outside Vercel can ask them every few minutes. They only
+answer: whoever asks has to send the message.
+
+The e-mail of the alarm goes to `AlarmEmail`, a setting of the stack. AWS sends a link
+to a new address first, and nothing arrives until somebody has opened it. "The alarm"
+in `docs/bot-on-aws.md` says how to try it without stopping the bot. Try it after every
+change of the stack or of the address.
+
+## When something fails
+
+### The bot
+
+| What happens                            | What the bot does                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| The process dies or the server restarts | It starts again by itself and takes over its books once the lease has run out, 90 seconds at most               |
+| Two copies run                          | The lease in the store lets one trade. The other one waits                                                      |
+| An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                 |
+| An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it  |
+| The store does not answer               | Nothing is sent that could not be saved first. It tries again at every look                                     |
+| The database does not answer            | It trades on and saves the history later. It keeps up to 2,000 rows of each kind for that                       |
+| The settings are wrong (exit code 78)   | It is not started again. `sudo ktrader-bot status` names the setting                                            |
+| A run ends by itself                    | The Bot page says why. "Limits and stops" and "Orders" in `docs/bot.md` list every reason and what happens next |
+
+### Kalshi
+
+| What happens                               | What ktrader does                                                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| The live connection drops                  | It connects again, after half a second at first and after 30 seconds at most                               |
+| It stays open and says nothing             | After 25 seconds of silence it is cut and opened again. Kalshi sends a sign of life every 10 seconds       |
+| A message is missing in between            | The order book is not trusted any more and is asked for again                                              |
+| The live connection is gone for 10 seconds | Prices are read from the public addresses every few seconds. The limit on a price's age still holds        |
+| "Too many requests"                        | It waits as long as Kalshi says, up to a minute, and has a budget of its own that stays below the limit    |
+| Kalshi does not accept the key             | It asks once a minute. Prices are read from the public addresses, and no real order goes out               |
+| A fee rule that ktrader does not know      | The market is not read, because a guess could make a losing trade look like a winning one                  |
+| A market status that ktrader does not know | The market counts as paused                                                                                |
+| The weekly maintenance                     | Thursdays from 3:00 to 5:00 AM in New York nothing trades. The minute job is late then, and that is normal |
+
+### Prices
+
+| What happens             | What ktrader does                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| Kraken or Bitstamp stops | The index is estimated from what is left, and the page names the source                    |
+| The official index stops | The estimate takes its place, and the health line says how old the last one is             |
+| The clock is set back    | Prices from before are thrown away, and the difference to Kalshi's clock is measured again |
+
+Kalshi refuses every signed request whose time is more than 30 seconds off. So a key
+that is suddenly refused can be a wrong clock.
+
+### The recorder
+
+| What happens                               | What it does                                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| It dies or is updated                      | It goes on in the same files. The seconds in between are written down as a gap                     |
+| The disk is nearly full                    | It stops recording before a file is damaged, says so, and goes on by itself once there is room     |
+| A store is down                            | Finished hours wait on the disk and are copied later. A file goes only when every copy was checked |
+| The clock was far ahead and is right again | It stops and is started again with the right time                                                  |
+
+### The jobs, the store and the database
+
+| What happens                        | What the jobs do                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| A run fails or is cut off           | The next one goes on where it stopped. Every step can be repeated                       |
+| Two runs of one job overlap         | One of them does the work                                                               |
+| The database is down                | The minutes wait in the store and are copied later                                      |
+| The database holds 70% of its limit | `/api/jobs/health` answers `503` and says how full it is                                |
+| The database is full                | Nothing more is copied. The minutes stay in the store and are copied once there is room |
+| A result comes late                 | It is asked for again for three hours, and once more a day later                        |
+
+## What to do when an alarm goes off
+
+**"The bot has shown no sign of life for five minutes"**
+
+1. Open the Bot page. It shows the last status and what the bot holds.
+2. Open a shell on the server: EC2, Instances, Connect, Session Manager. Run
+   `sudo ktrader-bot status`.
+3. When it names a setting or a key, put that right in Parameter Store and run
+   `sudo ktrader-bot restart`.
+4. When the server does not answer, restart it in the EC2 console. The bot starts with
+   it and goes on with the same books.
+5. When the server is lost, make a new one ("How to set it up" in `docs/bot-on-aws.md`).
+   The books are in the store and not on the server.
+6. What the bot holds pays out at its result whether the bot runs or not. To sell
+   before that, use Kalshi's own page.
+
+**`/api/jobs/health` answers `503`**
+
+1. Read `problems` in the answer. Each sentence names one job or one thing.
+2. `The minute job is late` on a Thursday morning in New York: wait until after 5:00 AM.
+3. Several jobs are late: look at the last deployment and at `request_error` and
+   `job_run` in Vercel's log.
+4. One job is late: run it by hand, see "Settings" in `docs/jobs.md`. Its answer says
+   what is wrong.
+5. The database fills up: see "What is stored where" in `docs/jobs.md`.
+
+**`/api/recorder/health` names a problem**
+
+1. On the server, run `sudo ktrader-recorder health`, then
+   `journalctl -u ktrader-recorder -n 50`.
+2. The disk is full: `sudo docker system df` shows what Docker holds, and `df -h` the rest.
+3. After a change of a key, `sudo systemctl restart ktrader-recorder`.
+
+**No answer at all from an address**
+
+The web app is down. The bot does not need it. Look at Vercel's status page and at the
+last deployment, and go back to the one before when that one broke it.
+
+## What needs a person from time to time
+
+| What                                             | How often          | How                                                                     |
+| ------------------------------------------------ | ------------------ | ----------------------------------------------------------------------- |
+| Updates of the server's system                   | Every month        | "Security updates" in `docs/bot-on-aws.md`                              |
+| Updates of the packages and of Node              | Every month        | A pull request, CI, then an update of the bot and the recorder          |
+| A try of the alarm                               | Every three months | "The alarm" in `docs/bot-on-aws.md`                                     |
+| The payment cards at AWS, Vercel and Neon        | Before they expire | On each provider's billing page                                         |
+| A new key for Kalshi or the store                | When it changes    | Parameter Store and Vercel's settings, then a restart of both processes |
+| Reading the paper bot's results against its test | Every month        | The Strategies page                                                     |
