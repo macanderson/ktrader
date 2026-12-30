@@ -4811,6 +4811,7 @@ export class Trader {
             nights
           )
         : null)
+    const made = run ? madeInRun(saved, run) : { pnl: 0, fees: 0 }
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -4833,7 +4834,8 @@ export class Trader {
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),
       pnlToday: pnlOnDay(account, now),
       pnlTotal: totalPnl(account),
-      pnlRun: run ? pnlOf(saved, run) : 0,
+      pnlRun: made.pnl,
+      feesRun: made.fees,
       feesTotal: account.fees,
       drawdown: drawdown(account),
       openOrders: orders.map(plain),
@@ -5049,10 +5051,13 @@ const nth = (count: number): string => {
   return `${count}${end}`
 }
 
-/** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
-const pnlOf = (saved: Books, run: TradedRun): Micros =>
-  saved.pastRuns.find(({ row }) => row.id === run.id)?.row.pnl ??
-  gainOfRun(saved, run).pnl
+/** What the last run made, and its fees. Once its row is put aside, other books may have taken the place of its own. */
+const madeInRun = (
+  saved: Books,
+  run: TradedRun
+): Pick<RunRow, "pnl" | "fees"> =>
+  saved.pastRuns.find(({ row }) => row.id === run.id)?.row ??
+  gainOfRun(saved, run)
 
 /** Whether the row of this run is put aside already. */
 const isPast = ({ pastRuns }: Books, { id }: TradedRun): boolean =>

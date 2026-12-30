@@ -8,6 +8,7 @@
  */
 import type {
   BotState,
+  BotStatus,
   BotStatusDetails,
   EdgeStatus,
   OrderStatus,
@@ -312,6 +313,20 @@ export function edgeWords({
     lines: [edge.sentence, setting],
   }
 }
+
+/**
+ * The fees below the profit of "This run". A bot from before `feesRun` only says those of its
+ * books, and the books of the paper run go on over every stop and start.
+ */
+export const runFeesWords = ({
+  feesRun,
+  feesTotal,
+  rule,
+}: Pick<BotStatus, "feesTotal" | "rule"> &
+  Pick<BotStatusDetails, "feesRun">): string =>
+  feesRun === undefined && rule?.counted
+    ? `Fees ${paidDollars(feesTotal)} since the paper run began`
+    : `Fees ${paidDollars(feesRun ?? feesTotal)}`
 
 /** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
 function stakeFigure({ follows, share }: EdgeStatus): Figure {

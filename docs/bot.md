@@ -715,7 +715,7 @@ without them. For such a market the order counts from the next fill on.
 The loss of a day counts across runs. A run that starts after a loss on the
 same day starts that far below its best point, so a new start does not begin the
 day's limit anew. `pnlTotal` in the status counts that way too. `pnlRun` is the
-profit of the run alone, and the page shows that one as "This run".
+profit of the run alone and `feesRun` its fees, and the page shows those as "This run".
 
 **What counts to which run.** What an ended run still holds stays in the account when
 the next run starts before the result is in. The live log says so when the new run

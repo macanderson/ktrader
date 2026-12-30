@@ -874,6 +874,8 @@ export interface BotStatusDetails {
   quietSinceTs?: number | null
   /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
   pnlRun?: Micros
+  /** The fees of the run alone. `feesTotal` also has those from before it, where the books of a paper run went on after a stop. */
+  feesRun?: Micros
   /** The settings that size its trades, null when the size in the rule does. A bot that leaves this out does not know these settings and cannot read commands that have them. */
   money?: BotMoney | null
   /** `openedTs` of the money settings that its paper account was opened with, 0 for an account that nobody asked for. */

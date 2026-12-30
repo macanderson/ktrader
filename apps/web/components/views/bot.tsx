@@ -97,6 +97,7 @@ import {
   paperRunWords,
   priceWords,
   type Reported,
+  runFeesWords,
   strategyNow,
   updateCommand,
   VERDICT_WORDS,
@@ -453,7 +454,7 @@ function Status({
           label="This run"
           value={signedPaidDollars(runPnl(status))}
           direction={directionOf(runPnl(status))}
-          note={`Fees ${paidDollars(status.feesTotal)}`}
+          note={runFeesWords(status)}
         />
         <StatTile
           label="At risk"

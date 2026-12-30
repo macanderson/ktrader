@@ -359,6 +359,7 @@ export function plainReading(
       worthDollars: inDollars(status.worth ?? null),
       limitsInForce: plainLimits(status.limits),
       profitOfTheRunDollars: inDollars(status.pnlRun ?? null),
+      feesOfTheRunDollars: inDollars(status.feesRun ?? null),
       cannotSell: status.unsold ?? null,
       noPricesSince: at(status.quietSinceTs),
       officialIndex: status.indexes ?? null,

@@ -1219,6 +1219,11 @@ describe("the paper run", () => {
     const lost = (await desk.status())!
     expect(lost.pnlTotal).toBeLessThan(-62 * DOLLAR)
     expect(lost.drawdown).toBe(-lost.pnlTotal)
+    expect(lost.feesTotal).toBeGreaterThan(0)
+    expect(lost).toMatchObject({
+      pnlRun: lost.pnlTotal,
+      feesRun: lost.feesTotal,
+    })
 
     await arm(desk, HOUR)
     await desk.run(8_000)
@@ -1231,6 +1236,7 @@ describe("the paper run", () => {
       cash: lost.cash,
       // Nothing of it is this run's own.
       pnlRun: 0,
+      feesRun: 0,
     })
     expect(again.runId).not.toBe(lost.runId)
     expect(gainOfRun(trader.state!, trader.state!.run!)).toEqual({
