@@ -113,6 +113,8 @@ export interface JournalOptions {
   /** A folder on the machine's own disk. Processes that follow each other share it. */
   folder: string
   now: () => number
+  /** A clock that only runs forward, in ms. `performance.now` when left out. */
+  monotonic?: () => number
   /**
    * Completes the books of a holder whose disk is not here: takes the text of
    * `state.json` and gives it back with what was sent after it. When it throws,
@@ -133,6 +135,8 @@ export interface JournalOptions {
 export interface JournalStore extends DocumentStore {
   /** Whether the store has confirmed a lease that holds for long enough to send an order that opens a position. */
   mayOpen(owner: BotOwner): boolean
+  /** Whether that lease still holds at all. An order that only closes a position needs no more. */
+  mayClose(owner: BotOwner): boolean
 }
 
 /** Who wrote a version of the books, and which one it is. */
@@ -256,6 +260,8 @@ interface Held {
   /** A save that waits for the Blob store. */
   pending: Pending | null
   confirmedUntil: number
+  /** The same end on the steady clock. Setting the computer's clock back does not move it. */
+  confirmedBy: number
   readonly tail: LogTail
   /** The Blob store's log holds another line where one of ours should go. */
   conflict: SignalConflict | null
@@ -308,8 +314,29 @@ class BotJournal {
     return this.held !== null && this.hasRoom(this.held)
   }
 
-  private hasRoom({ confirmedUntil, isLost }: Held): boolean {
-    return !isLost && confirmedUntil - this.options.now() >= this.roomMs
+  get mayClose(): boolean {
+    const { held } = this
+    return held !== null && !held.isLost && this.leftOf(held) > 0
+  }
+
+  private hasRoom(held: Held): boolean {
+    return !held.isLost && this.leftOf(held) >= this.roomMs
+  }
+
+  /**
+   * How long the confirmed lease still holds, by the clock that says less. The
+   * computer's clock can be set back, and the steady one stands still while the
+   * computer sleeps.
+   */
+  private leftOf({ confirmedUntil, confirmedBy }: Held): number {
+    const { now, monotonic = () => performance.now() } = this.options
+    return Math.min(confirmedUntil - now(), confirmedBy - monotonic())
+  }
+
+  /** Both ends of a lease that was asked for at this moment. */
+  private endsOf(until: number): Pick<Held, "confirmedUntil" | "confirmedBy"> {
+    const { now, monotonic = () => performance.now() } = this.options
+    return { confirmedUntil: until, confirmedBy: monotonic() + until - now() }
   }
 
   /* The state */
@@ -437,6 +464,8 @@ class BotJournal {
     const next = this.version(state, seq, outbox)
     // Without the file the Blob store has these books all the same.
     await this.keep(holder, next)
+    // Measured from before the asking, so that a slow answer adds nothing.
+    const ends = this.endsOf(leaseUntil)
     const etag = await remote.compareAndSwap(this.stateName, next, expected)
     if (etag === null) return null
     const isBroken = Boolean(state.signalBreak)
@@ -456,7 +485,7 @@ class BotJournal {
       copiedSeq: seq,
       copiedReach: reachOf(state),
       pending: null,
-      confirmedUntil: leaseUntil,
+      ...ends,
       tail: { last: null },
       conflict: null,
       isCopying: false,
@@ -640,6 +669,7 @@ class BotJournal {
     /** The lines that count so far. Those of a save that waits are not among them. */
     const lines = [...held.lines]
     if (seq > held.copiedSeq) {
+      const ends = this.endsOf(until)
       const etag = await remote.compareAndSwap(this.stateName, next, held.etag)
       if (etag === null) return this.lookAgain(held)
       pending?.apply()
@@ -648,7 +678,7 @@ class BotJournal {
         etag,
         copiedSeq: seq,
         copiedReach: reach,
-        confirmedUntil: until,
+        ...ends,
       })
       this.answer(held)
     }
@@ -812,12 +842,12 @@ export function journalStore(options: JournalOptions): JournalStore {
     journals.set(folder, journal)
     return { journal, first: first === undefined ? null : Number(first) }
   }
+  const of = ({ userId, side }: BotOwner): BotJournal | undefined =>
+    journals.get(`bot/${userId}/${side === "real" ? "real/" : ""}`)
   return {
     kind: remote.kind,
-    mayOpen({ userId, side }) {
-      const folder = `bot/${userId}/${side === "real" ? "real/" : ""}`
-      return journals.get(folder)?.mayOpen ?? false
-    },
+    mayOpen: (owner) => of(owner)?.mayOpen ?? false,
+    mayClose: (owner) => of(owner)?.mayClose ?? false,
     read(name) {
       const found = find(name)
       if (!found) return remote.read(name)
