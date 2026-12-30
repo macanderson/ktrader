@@ -660,13 +660,16 @@ const plain = (order: Order & { mayHaveClosed?: number }): Order => {
   return rest
 }
 
-/** The newest turn of a market, with why its order was not sent. The first reason stays. */
+/** The newest turn of a strategy on a market, with why its order was not sent. The first reason stays. */
 const refusedTurn = (
   turns: readonly BotTurn[],
   ticker: string,
+  { id }: TradedLeg,
   reason: string
 ): BotTurn[] => {
-  const newest = turns.findLastIndex((one) => one.ticker === ticker)
+  const newest = turns.findLastIndex(
+    (one) => one.ticker === ticker && (one.leg ?? null) === id
+  )
   return turns.map((one, i) =>
     i === newest && one.why === null && one.refused === null
       ? { ...one, refused: reason }
@@ -3346,7 +3349,7 @@ export class Trader {
                   "no_odds"
                 )
               : null
-          const outcome = this.tell(look, view, missed)
+          const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, spec, leg.id, outcome)
           continue
         }
@@ -3396,7 +3399,7 @@ export class Trader {
             isWaiting ? waitsFor : null
           )
         : null
-      let outcome = this.tell(look, view, told)
+      let outcome = this.tell(look, view, leg, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [memory]: step.state }
       const { trade } = step.state
@@ -3509,17 +3512,20 @@ export class Trader {
   private tell(
     look: Look,
     view: MarketView,
+    { id, markets }: TradedLeg,
     told: ToldTurn | null
   ): TurnOutcome | null {
     if (told === null) return null
     const { draft, now } = look
     this.trace(look, "minute", view.spec.ticker, told.words)
     look.after.push(() => {
-      this.decided = withTurn(this.decided, {
+      const turn: BotTurn = {
         ...told.reading,
+        ...(id !== null && { leg: id }),
         refused: null,
         ...lateness(view),
-      })
+      }
+      this.decided = withTurn(this.decided, turn, markets.length)
     })
     if (told.reading.sides.length > 0)
       draft.speed = countSpeed(draft.speed, now, latenessOf(view))
@@ -4056,7 +4062,7 @@ export class Trader {
     const whose = leg.id === null ? "" : `${leg.id} `
     const key = `${whose}${turn}${side}: ${withoutNumbers(reason)}`
     look.after.push(() => {
-      this.decided = refusedTurn(this.decided, ticker, sentence(reason))
+      this.decided = refusedTurn(this.decided, ticker, leg, sentence(reason))
     })
     const known = look.draft.signals.refused[ticker] ?? []
     if (known.includes(key)) return

@@ -813,6 +813,37 @@ describe("the newest turns", () => {
     const turns = withTurn([turnAt(1), turnAt(2)], turnAt(2, "Too large."))
     expect(turns.map(({ refused }) => refused)).toEqual([null, "Too large."])
   })
+
+  it("give each strategy room of its own, for each of its markets", () => {
+    const of = (minute: number, leg: string, ticker: string): BotTurn => ({
+      ...turnAt(minute),
+      leg,
+      ticker,
+    })
+    let turns: BotTurn[] = []
+    for (let minute = 0; minute < TURNS_TOLD + 5; minute++) {
+      turns = withTurn(turns, of(minute, "btc", "B"))
+      turns = withTurn(turns, of(minute, "btc2", "B"))
+      for (const ticker of ["E", "S"])
+        turns = withTurn(turns, of(minute, "coins", ticker), 2)
+    }
+    const count = (leg: string, ticker: string): number =>
+      turns.filter((one) => one.leg === leg && one.ticker === ticker).length
+    expect(count("btc", "B")).toBe(TURNS_TOLD)
+    expect(count("btc2", "B")).toBe(TURNS_TOLD)
+    expect(count("coins", "E")).toBe(TURNS_TOLD)
+    expect(count("coins", "S")).toBe(TURNS_TOLD)
+  })
+
+  it("lose those of a strategy that trades no more after an hour", () => {
+    const gone = { ...turnAt(0), leg: "eth" }
+    const within = withTurn([gone], turnAt(59))
+    expect(within).toHaveLength(2)
+    expect(withTurn(within, turnAt(60)).map(({ leg }) => leg)).toEqual([
+      undefined,
+      undefined,
+    ])
+  })
 })
 
 describe("the profit of the run alone", () => {
