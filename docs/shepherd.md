@@ -328,11 +328,13 @@ What was decided about it, and why:
   `bot_status`, `bot_history` and `bots_list` say who gave a bot each command and who changed the list of bots
   (`givenBy` in `given-commands.ts`). Of a command from before this was written down nobody knows, and it counts
   as the owner's.
+- **It reads new research** (`arxiv_search`) on Mondays and when an edge has faded, three searches at most. An
+  idea from a paper takes the way of every other idea: a backtest, then a candidate that names the paper.
 - **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to weigh how far chance
   moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
   fail to do any of it. The two guards of every agent do not rest on them.
 
-What it cannot do: write code, and search for papers. A new kind of contract, a new source of prices, a fault or
+What it cannot do: write code. A new kind of contract, a new source of prices, a fault or
 a candidate that earned its place stands in its report under "To build", described so that a coding agent can
 start from it. The owner asks about anything it did in the panel of the app, whose agent has the same tools.
 
