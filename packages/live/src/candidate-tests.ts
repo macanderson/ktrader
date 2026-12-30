@@ -138,6 +138,10 @@ export interface CandidateTestsRecord {
 const isPlace: Check<number> = (value): value is number =>
   isCount(value) && value >= 1
 
+/** A UTC day in days since 1970 that a date can hold, so that whoever tells of it can name it. */
+const isDay: Check<number> = (value): value is number =>
+  isCount(value) && isMoment(value * DAY)
+
 const isParts: Check<number[]> = (value): value is number[] =>
   listOf(isAmount)(value) && value.length === BET_PARTS
 
@@ -185,8 +189,8 @@ const isGap = exactly<CandidateGap>({
     no_nightly_odds: true,
     no_trust: true,
   }),
-  first: isCount,
-  last: isCount,
+  first: isDay,
+  last: isDay,
 })
 
 /**

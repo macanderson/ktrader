@@ -146,6 +146,15 @@ describe("readCandidateTests", () => {
       },
       "cannot be read",
     ],
+    [
+      "a gap on a day that no date can hold",
+      {
+        ...sound(),
+        // The first day of the year 10000.
+        gaps: [{ ...part("ONE"), first: PLACE, last: 2_932_897 }],
+      },
+      "cannot be read",
+    ],
     ["another form", sound({ form: "j0" }), "in the form j0"],
     [
       "another accepted share",
@@ -180,6 +189,15 @@ describe("readCandidateTests", () => {
       expect(problem).toContain("is not written over")
     }
   )
+
+  it("takes a gap up to the last day that a date can hold", async () => {
+    const gaps = [{ ...part("ONE"), first: 0, last: 2_932_896 }]
+    const store = await storeWith(sound({ gaps }))
+    expect((await readCandidateTests(store)).record?.gaps).toEqual(gaps)
+    expect(new Date(2_932_896 * DAY).toISOString()).toBe(
+      "9999-12-31T00:00:00.000Z"
+    )
+  })
 
   it("refuses to save tests that it could not read back", async () => {
     const store = blobLike()
