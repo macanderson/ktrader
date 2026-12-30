@@ -43,7 +43,14 @@ import { inputNews, learnedNews, seriesLearned } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import { isOrderOf, legsOfRun } from "./legs"
-import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
+import {
+  calmly,
+  clockNews,
+  jsonLog,
+  priceNews,
+  reasonOf,
+  sentence,
+} from "./log"
 import type { Log } from "./log"
 import { FollowedMarkets, lookLoop } from "./look-loop"
 import { OrderTimes, timesWords } from "./order-times"
@@ -59,8 +66,6 @@ const SLOW_LOOK_MS = 5_000
 const LAST_LINES_MS = 5_000
 /** With a journal a look waits for nothing in the Blob store. What the store says later still counts. */
 const STORE_WAIT_MS = 1
-/** The same failure in a row is said this often. */
-const SAME_FAILURE_MS = 60_000
 
 /** How the process ends. 78 is "configuration error" to systemd, which then does not start it again and again. */
 export const EXIT = { done: 0, failed: 1, wrongSettings: 78 } as const
@@ -150,19 +155,6 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     }
   /** What concerns the whole process is on the page of every bot. */
   const log = logTo(activities)
-
-  /** A look comes many times a second. What fails in each of them is said once a minute. */
-  const calmly = (log: Log): Log => {
-    let last = { message: "", ts: -Infinity }
-    return (level, message, about) => {
-      if (about.event === "look_failed") {
-        const now = clock.now()
-        if (message === last.message && now - last.ts < SAME_FAILURE_MS) return
-        last = { message, ts: now }
-      }
-      log(level, message, about)
-    }
-  }
 
   const traceTo =
     (page: ActivityLog, prefix: string) =>
@@ -386,7 +378,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
-        log: calmly(logTo([page], prefix)),
+        log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
       }),
     }))

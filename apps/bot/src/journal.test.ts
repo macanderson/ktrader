@@ -237,6 +237,64 @@ describe("the last look at the lease", () => {
   })
 })
 
+describe("renewing an order", () => {
+  it("is refused without a confirmed lease", async () => {
+    const renewed: number[] = []
+    const gateway = {
+      place: () => Promise.reject(new Error("Not part of this test.")),
+      renew: (_order: unknown, expiresTs: number) => {
+        renewed.push(expiresTs)
+        return Promise.resolve()
+      },
+    } as unknown as Venue["gateway"]
+    let mayOpen = false
+    const venue = guarded({ gateway }, { mayOpen: () => mayOpen, now: () => 5 })
+    const order = {} as Order
+    await expect(venue.gateway.renew(order, 7)).rejects.toThrow(
+      "has not confirmed"
+    )
+    mayOpen = true
+    await venue.gateway.renew(order, 8)
+    expect(renewed).toEqual([8])
+  })
+})
+
+describe("what the journal says", () => {
+  it("tells once that the books are not copied, and once that they are again", async () => {
+    const { store, clock, owner } = await setUp()
+    const said: string[] = []
+    let isDown = false
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = (name, body, expected) =>
+      isDown
+        ? Promise.reject(new Error("No answer."))
+        : swap(name, body, expected)
+    const journal = await openJournal(
+      { BOT_JOURNAL_DIR: folder },
+      {
+        remote: store,
+        now: clock.now,
+        retryMs: 5,
+        log: (_level, _message, { event }) => void said.push(event),
+      }
+    )
+    const name = `bot/${owner.userId}/state.json`
+    const books = JSON.stringify({
+      lease: { holder: "a", leaseUntil: clock.now() + LEASE_MS },
+      mode: "paper",
+      run: null,
+      signals: { head: { seq: 0, hash: "none" }, outbox: [] },
+    })
+    const etag = await journal?.compareAndSwap(name, books, null)
+    isDown = true
+    await journal?.compareAndSwap(name, books, etag ?? null)
+    await new Promise((done) => setTimeout(done, 40))
+    isDown = false
+    await new Promise((done) => setTimeout(done, 40))
+    expect(said).toEqual(["books_not_copied", "books_copied"])
+  })
+})
+
 describe("BOT_JOURNAL_DIR", () => {
   const options = async () => {
     const { store, clock } = await setUp()

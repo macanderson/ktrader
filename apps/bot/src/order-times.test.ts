@@ -1,5 +1,5 @@
 /** The five times of an order, by a clock that a test moves. */
-import type { Order, OrderRequest } from "@ktrader/core"
+import type { MarketSpec, Order, OrderRequest } from "@ktrader/core"
 import { memoryStore } from "@ktrader/db"
 import { expect, it } from "vitest"
 
@@ -76,4 +76,23 @@ it("says what it does not know", async () => {
     },
   ])
   expect(timesWords("r-A-1", told[0]!)).toContain("not answered")
+})
+
+it("forgets the price of a market that has closed", async () => {
+  const { clock, told, times, price } = timing()
+  const store = times.watch(memoryStore())
+  price("A")
+  clock.now = 100_000
+  times.hear(
+    {
+      type: "markets",
+      markets: [{ ticker: "A", closeTs: 1_000 } as MarketSpec],
+    },
+    clock.now
+  )
+  await store.compareAndSwap("bot/o/state.json", '{"a":"r-A-1"}', null)
+  await times.time(request, () =>
+    Promise.resolve({ status: "filled" } as Order)
+  )
+  expect(told[0]?.priceTs).toBeNull()
 })

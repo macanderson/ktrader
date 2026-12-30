@@ -104,6 +104,22 @@ export const jsonLog =
     write(`${JSON.stringify(line)}\n`)
   }
 
+/** The same failure in a row is said this often. */
+const SAME_FAILURE_MS = 60_000
+
+/** A look comes many times a second. What fails in each of them is said once a minute. */
+export function calmly(log: Log, now: () => number): Log {
+  let last = { message: "", ts: -Infinity }
+  return (level, message, about) => {
+    if (about.event === "look_failed") {
+      const ts = now()
+      if (message === last.message && ts - last.ts < SAME_FAILURE_MS) return
+      last = { message, ts }
+    }
+    log(level, message, about)
+  }
+}
+
 /** What went wrong, as one sentence without a key in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
   redact(error instanceof Error ? error.message || error.name : String(error))

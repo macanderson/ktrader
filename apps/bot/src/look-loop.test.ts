@@ -140,4 +140,13 @@ describe("the followed markets", () => {
     expect(followed.nextTurn(every("TWO", 60), at)).toBeNull()
     expect(followed.nextTurn(every("ONE", 60), spec.closeTs)).toBeNull()
   })
+  it("are forgotten a minute after they closed", () => {
+    const own = new FollowedMarkets()
+    own.hear({ type: "markets", markets: [spec] })
+    const one = new Set(["ONE"])
+    own.forget(spec.closeTs + 60_000)
+    expect(own.isAbout(quotes(spec.ticker), one)).toBe(true)
+    own.forget(spec.closeTs + 60_001)
+    expect(own.isAbout(quotes(spec.ticker), one)).toBe(false)
+  })
 })
