@@ -78,8 +78,12 @@ export function choiceOf(params: ChoiceParams): ContractChoice {
 /** Every ticker of a series at Kalshi begins like this. */
 const SERIES_TICKER = /^KX[A-Z0-9]{1,38}$/
 
+/** Whether this is the ticker of a series without a row, which is its own asset. That of a series with one is no id. */
+const isUnlisted = (id: string): boolean =>
+  SERIES_TICKER.test(id) && factsOf(id).asset.id === id
+
 /**
- * What is wrong with these parameters, in one sentence that names the ids there are. Null
+ * What is wrong with these parameters, in words that name the ids there are. Null
  * when each names something. For whoever answers a program: an id that nothing has would
  * read as "no trades there", and one that `choiceOf` drops as every contract.
  */
@@ -89,12 +93,14 @@ export function choiceProblem(params: ChoiceParams): string | null {
     if (facet !== "asset") known.add(UNKNOWN.id)
     const wrong = asked(params, facet).find(
       (id) =>
-        id !== "" &&
-        !known.has(id) &&
-        !(facet === "asset" && SERIES_TICKER.test(id))
+        id !== "" && !known.has(id) && !(facet === "asset" && isUnlisted(id))
     )
-    if (wrong !== undefined)
-      return `There is no ${facet} "${wrong.slice(0, 40)}". These are: ${[...known].join(", ")}.${facet === "asset" ? " A series that is not in the list is chosen by its ticker." : ""}`
+    if (wrong === undefined) continue
+    // Every row of an answer names its series, and an address can be older than the row of its series.
+    const listed = SERIES_FACTS.find(({ series }) => series === wrong)
+    if (listed)
+      return `"${wrong}" is a series and no ${facet}. Its contracts are those of asset "${listed.asset.id}" with kind "${listed.kind.id}".`
+    return `There is no ${facet} "${wrong.slice(0, 40)}". These are: ${[...known].join(", ")}.${facet === "asset" ? " A series that is not in the list is chosen by its ticker." : ""}`
   }
   return null
 }
@@ -123,10 +129,11 @@ export function searchWith(
 export const choiceKey = (choice: ContractChoice): string =>
   searchWith(new URLSearchParams(), choice).toString()
 
-/** An id with its name. One that no series of the list has names itself. */
+/** An id with its name. One that no contract has names itself. */
 const namedOf = (facet: Facet, id: string): Named =>
-  SERIES_FACTS.find((one) => one[facet].id === id)?.[facet] ??
-  (facet === "asset" ? factsOf(id)[facet] : { id, name: id })
+  [...SERIES_FACTS.map((one) => one[facet]), UNKNOWN].find(
+    (named) => named.id === id
+  ) ?? { id, name: id }
 
 /** What can be chosen. */
 export type ChoiceOptions = Readonly<Record<Facet, readonly Named[]>>

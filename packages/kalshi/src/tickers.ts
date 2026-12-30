@@ -9,6 +9,9 @@
  *   KXBTC-26DEC2715-B50150        "$50,100 to 50,199.99", named after its middle
  *   KXBTC-26DEC2715-T39200        the bucket below all others; T57799.99 is the one above
  *
+ * Kalshi's hourly S&P 500 has an H before the hour: KXINXU-26DEC31H1600-T6899.9999. Only
+ * `closeOf` reads that.
+ *
  * In the night the clocks go back, 1 AM happens twice: the second pass has "EST"
  * after the time. The timetable is what Kalshi was seen to do, not a promise, so
  * confirm a predicted ticker with the API before relying on it.
@@ -63,7 +66,7 @@ const HOUR = 60 * MINUTE
 
 const MONTHS = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ")
 const EVENT =
-  /^([A-Z0-9]+)-(\d\d)([A-Z]{3})(\d\d)([01]\d|2[0-3])([0-5]\d)?(EST)?$/
+  /^([A-Z0-9]+)-(\d\d)([A-Z]{3})(\d\d)(H)?([01]\d|2[0-3])([0-5]\d)?(EST)?$/
 const FOLLOWED: ReadonlySet<string> = new Set(SERIES)
 
 /** How far apart the closes of a series are: the length of a window, or an hour. */
@@ -73,10 +76,10 @@ const stepOf = (series: string): number =>
 /** What an event ticker says by itself, whatever its series. Null when it names a time that never happens. */
 function readEvent(
   eventTicker: string
-): (EventName & { saysMinute: boolean }) | null {
+): (EventName & { saysMinute: boolean; hasH: boolean }) | null {
   const match = EVENT.exec(eventTicker)
   if (!match) return null
-  const [, series = "", year, month = "", day, hour, minute, second] = match
+  const [, series = "", year, month = "", day, h, hour, minute, second] = match
   const closeTs = fromNewYork(
     2000 + Number(year),
     MONTHS.indexOf(month) + 1,
@@ -89,13 +92,16 @@ function readEvent(
   // February 31 would quietly become March 3, and an unknown month last December.
   const date = newYork(closeTs)
   if (date.day !== Number(day) || MONTHS[date.month - 1] !== month) return null
-  return { series, eventTicker, closeTs, saysMinute: minute !== undefined }
+  return {
+    ...{ series, eventTicker, closeTs },
+    ...{ saysMinute: minute !== undefined, hasH: h !== undefined },
+  }
 }
 
 /** Reads an event ticker. Null when it is not of a series in `SERIES`, or names a time that nothing closes at. */
 export function parseEvent(eventTicker: string): EventName | null {
   const event = readEvent(eventTicker)
-  if (!event || !FOLLOWED.has(event.series)) return null
+  if (!event || event.hasH || !FOLLOWED.has(event.series)) return null
   const { series, closeTs, saysMinute } = event
   // Only the up-or-down contracts say the minute. The hourly ones close on the hour.
   if ((upDownOf(series) !== null) !== saysMinute) return null

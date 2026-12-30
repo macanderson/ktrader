@@ -671,9 +671,9 @@ is sent to an exchange.
 The Bot page shows wins, losses, streaks, money traded and what became of the
 orders, for every run in the bot's mode or for the newest one. One trade is one
 contract market, however many orders and runs went into it. The database adds up
-the fills of each market (`listTradeTallies`) and joins the result from the
-journal. `packages/core/src/records/bot-trades.ts` works out every figure from
-that, after fees. A trade without a result counts as waiting and is in no other
+the fills of each strategy of a run on each market (`listLegTallies`) and joins the
+result from the journal. `packages/core/src/records/bot-trades.ts` works out every
+figure from that, after fees. A trade without a result counts as waiting and is in no other
 figure. What a market paid that was settled between yes and no is not in the journal,
 which scores odds against the side that was right. The minute job notes it in
 `journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
@@ -691,8 +691,8 @@ same. Orders, record, runs, curve, signals and noted prices are then about those
 and `record.every` has the sums of all beside them. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
-together, so the curve of a choice is made of its results (`records/profit-curve.ts`), and an open
-position is in it only once its market has ended. The signals of a choice are those among the newest lines
+together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+`records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the newest lines
 of the log, which is not searched for older ones.
 
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a

@@ -64,6 +64,7 @@ const BITCOIN = "KXBTC15M-26DEC281330-30"
 const BITCOIN_TOO = "KXBTC15M-26DEC281345-45"
 const EURO = "KXEURUSD15M-26DEC281345-45"
 const EURO_OPEN = "KXEURUSD15M-26DEC281430-30"
+const BITCOIN_OPEN = "KXBTC15M-26DEC281430-30"
 const UNLISTED = "KXHIGHNY-26DEC27-B53.5"
 /** Every purchase: its run and strategy, its market, contracts in hundredths, price, fee and result. Nothing of it is a round sum. */
 const BOUGHT = [
@@ -99,6 +100,9 @@ beforeAll(async () => {
     positions: [EURO_OPEN, UNLISTED].map((ticker) => ({
       ...{ ticker, qty: 100, cost: 400_000, realized: 0, fees: 20_000 },
     })),
+    openOrders: [BITCOIN_OPEN, EURO_OPEN].map((ticker) =>
+      order({ ticker, clientId: ticker, status: "resting" })
+    ),
   })
   for (const id of ["before", "now"]) {
     const own = BOUGHT.flatMap(([of, leg, ticker, ...rest], n) =>
@@ -193,13 +197,20 @@ interface Contracts {
 }
 interface Status {
   tradesByContract: Contracts & { rows: Row[] }
-  bot: { positions: { ticker: string }[] }
+  bot: { positions: { ticker: string }[]; openOrders: { ticker: string }[] }
 }
 interface History {
   orders: { orders: { ticker: string }[]; profitNowDollars: number }
   record: Contracts & {
     newestRun: Sums
-    runs: { id: string; markets: number; profitDollars: number }[]
+    runs: {
+      id: string
+      markets: number
+      ordersSent: number
+      ordersFilled: number
+      contracts: number
+      profitDollars: number
+    }[]
   }
   signals: { title: string }[]
   pricesYouNoted: { ticker: string }[]
@@ -299,6 +310,7 @@ describe("a bot's trades for a choice of contracts", () => {
     expect(record).toMatchObject({ ...sums, allRuns: sums.allRuns })
     expect(rows.map(({ series }) => series)).toEqual(["KXEURUSD15M"])
     expect(told.positions.map(({ ticker }) => ticker)).toEqual([EURO_OPEN])
+    expect(told.openOrders.map(({ ticker }) => ticker)).toEqual([EURO_OPEN])
     expect(orders.orders.map(({ ticker }) => ticker)).toEqual([EURO_OPEN, EURO])
     expect(orders.profitNowDollars).toBe(profit)
     expect(pricesYouNoted.map(({ ticker }) => ticker)).toEqual([EURO])
@@ -322,30 +334,76 @@ describe("a bot's trades for a choice of contracts", () => {
     ])
   })
 
-  it.each(["bot_status", "bot_history"])(
-    "refuses what no contract has in %s, and names what there is",
-    async (name) => {
-      const answer = await invoke(
-        name,
-        { side: "paper", asset: "Bitcoin" },
-        asker
-      )
+  it("shows each run with its own profit, and draws only the run that is asked for", async () => {
+    // Both runs bought Bitcoin's contracts.
+    const first = 300 * 3_900 - 70_013
+    const now = first - 700 * 5_500 - 120_007
+    const before = 200 * 7_100 - 30_001
+    const { record, orders } = await historyOf({ asset: "BTC" })
+    expect(record.allRuns.trades.profitDollars).toBe((now + before) / 1e6)
+    expect(record.newestRun.trades.profitDollars).toBe(now / 1e6)
+    expect(
+      Object.fromEntries(record.runs.map((one) => [one.id, one]))
+    ).toMatchObject({
+      now: {
+        ...{ markets: 2, ordersSent: 2, ordersFilled: 2, contracts: 10 },
+        profitDollars: now / 1e6,
+      },
+      before: {
+        ...{ markets: 1, ordersSent: 1, ordersFilled: 1, contracts: 2 },
+        profitDollars: before / 1e6,
+      },
+    })
+    expect(orders.profitNowDollars).toBe(now / 1e6)
+    const earlier = await historyOf({ asset: "BTC", run: "before" })
+    expect(earlier.orders.profitNowDollars).toBe(before / 1e6)
+
+    const curveOf = async (run: string | null) => {
+      const page = await pageOf({ asset: "BTC" }, run)
+      return page.orders.state === "ready" ? page.orders.equity : null
+    }
+    const half = Date.UTC(2026, 11, 28, 18, 30)
+    expect(await curveOf(null)).toEqual([
+      { ts: NOW - HOUR, pnl: 0 },
+      { ts: half, pnl: first },
+      { ts: half + 15 * MINUTE, pnl: now },
+    ])
+    expect(await curveOf("before")).toEqual([
+      { ts: NOW - 30 * HOUR, pnl: 0 },
+      { ts: half, pnl: before },
+    ])
+  })
+
+  it.each([
+    [
+      "bot_status",
+      "Bitcoin",
+      /There is no asset "Bitcoin"\. These are: BTC, ETH/,
+    ],
+    [
+      "bot_history",
+      "Bitcoin",
+      /There is no asset "Bitcoin"\. These are: BTC, ETH/,
+    ],
+    // A row of the answer has this ticker beside its asset.
+    ["bot_status", "KXBTC15M", /asset "BTC" with kind "updown-15"/],
+    ["bot_history", "KXBTC15M", /asset "BTC" with kind "updown-15"/],
+  ])(
+    "refuses in %s the asset %s, which no contract has, and says what there is",
+    async (name, asset, says) => {
+      const answer = await invoke(name, { side: "paper", asset }, asker)
       expect(answer).toMatchObject({
         ok: false,
         status: 400,
-        refusal: {
-          error: expect.stringMatching(
-            /There is no asset "Bitcoin"\. These are: BTC, ETH/
-          ) as string,
-        },
+        refusal: { error: expect.stringMatching(says) as string },
       })
     }
   )
 })
 
-async function pageOf(params: ChoiceParams) {
+async function pageOf(params: ChoiceParams, run: string | null = null) {
   const answer = await readHistory(bot, {
-    ...{ check: false, run: null, before: null },
+    ...{ check: false, run, before: null },
     choice: choiceOf(params),
   })
   if (!answer.ok) throw new Error(answer.refusal.error)
