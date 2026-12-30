@@ -5,7 +5,7 @@
  * part out and says so in `problems`.
  */
 import type { BacktestStats, Rule } from "@ktrader/core"
-import { defaultPlan, isBotSilent } from "@ktrader/core"
+import { isBotSilent, ruleOf } from "@ktrader/core"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
@@ -260,7 +260,7 @@ function assignedHash(reading: BotReading | null): string | null {
     reading.controlProblem === "unreachable"
   )
     return null
-  return hashOf((reading.control.plan ?? defaultPlan()).rule)
+  return hashOf(ruleOf(reading.control))
 }
 
 /** The strategy that the run under way trades. Null while none is. */

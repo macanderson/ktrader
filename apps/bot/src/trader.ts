@@ -101,6 +101,8 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
+import { legsOf, marketOf } from "@ktrader/core/plan-legs"
+import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
 import {
   count,
   countRun,
@@ -327,6 +329,11 @@ export interface TraderOptions {
   shiftEndsTs: number | null
   /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
   engine: Pick<Engine, "view">
+  /**
+   * The series that a plan trades when it names none, for each kind of market.
+   * Left out, a plan with one rule trades every market of its kind that it is shown.
+   */
+  series?: DefaultSeries
   /** Opens the place to trade for a mode. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
   open(
     mode: RunMode,
@@ -1669,11 +1676,12 @@ export class Trader {
   /** Counts the turns that went by while the bot was not trading: off, starting, or only closing what it holds. */
   private countIdle(look: Look): void {
     const { draft, now } = look
-    const rule = draft.run?.rule
-    if (rule?.every === undefined) return
+    const [leg] = draft.run ? this.legsOf(draft.run) : []
+    const rule = leg?.rule
+    if (leg === undefined || rule?.every === undefined) return
     const isTrading = this.mayTrade(look) && this.closingOnly === null
     for (const spec of this.specs.values()) {
-      if (spec.kind !== rule.market) continue
+      if (marketOf(leg, spec) === null) continue
       const { ticker, closeTs } = spec
       const waiting = this.idle.get(ticker)
       if (waiting !== undefined && this.turns.knows(ticker, waiting))
@@ -2468,6 +2476,12 @@ export class Trader {
     return { ...reading, follows, sentence: edgeSentence(reading, follows) }
   }
 
+  /** What a run trades: its rule, on the series that the plan names or that are named for it. */
+  private legsOf({ rule, counted }: TradedRun): TradedLeg[] {
+    const plan = { kind: "rule", rule, counted, checksum: null } as const
+    return legsOf(plan, this.options.series ?? {})
+  }
+
   private viewOf({ draft, now }: Look, spec: MarketSpec): MarketView | null {
     const seen = this.options.engine.view(spec.ticker, now)
     if (!seen) return null
@@ -2486,8 +2500,10 @@ export class Trader {
     const money = moneyOf(this.control)
     const tally = tallyKey(run.mode, run.rule)
     const edgeShare = this.edgeOf(draft, tally, now).share
+    const [leg] = this.legsOf(run)
+    if (leg === undefined) return
     for (const spec of this.specs.values()) {
-      if (spec.kind !== run.rule.market || spec.status !== "open") continue
+      if (marketOf(leg, spec) === null || spec.status !== "open") continue
       if (now >= spec.closeTs) continue
       const view = this.viewOf(look, spec)
       if (!view) continue

@@ -9,6 +9,7 @@
  * The server looks the rule up by this name, so a page never sends a rule.
  */
 import type { Rule } from "@ktrader/core"
+import { rulesOf } from "@ktrader/core/plan-legs"
 import { parseRule } from "@ktrader/core/rules/schema"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import type { Db, Viewer } from "@ktrader/db"
@@ -55,5 +56,7 @@ async function findRule(
         (one) => one.id === id
       )?.rule ?? null
     )
-  return (await getRun(db, viewer, id))?.plan.rule ?? null
+  const run = await getRun(db, viewer, id)
+  // A run of several strategies is named by its first one.
+  return run ? (rulesOf(run.plan)[0] ?? null) : null
 }

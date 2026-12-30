@@ -23,6 +23,7 @@ import type {
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { Clock } from "@ktrader/live/clock"
 import type { MinuteHistory } from "@ktrader/live/history"
@@ -277,6 +278,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         shiftEndsTs:
           config.shiftMs === null ? null : startedTs + config.shiftMs,
         engine,
+        // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
+        series: DEFAULT_SERIES,
         open: venueOpener({
           switches,
           holder,

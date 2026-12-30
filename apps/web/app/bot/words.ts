@@ -16,7 +16,6 @@ import type {
 } from "@ktrader/core"
 import {
   DAY_PAUSE,
-  defaultPlan,
   isBotSilent,
   knowsMoney,
   knowsOpenEnds,
@@ -467,8 +466,7 @@ export const startStrategyName = ({
   strategyName(
     bodyHash(
       // The plan of the 90-day run ends with it. What was assigned before is not kept.
-      (paperRunStart(control) === null ? control.plan : null)?.rule ??
-        defaultPlan().rule
+      ruleOf({ plan: paperRunStart(control) === null ? control.plan : null })
     )
   )
 

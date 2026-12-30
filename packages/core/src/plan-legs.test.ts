@@ -217,7 +217,7 @@ describe("names of legs", () => {
 
   it("gives the same name to the same set, and another one to any change", () => {
     const legs = [leg(), leg({ id: "s2", rule: LEARNED_ODDS })]
-    const again = structuredClone(legs)
+    const again = JSON.parse(JSON.stringify(legs)) as PlanLeg[]
     expect(legsKey(again)).toBe(legsKey(legs))
     const changes: PlanLeg[][] = [
       [legs[1]!, legs[0]!],

@@ -38,6 +38,7 @@ import {
   planFor,
   type Position,
   REAL_LIMITS,
+  type RulePlan,
   REAL_MONEY,
   type RiskLimits,
   type Rule,
@@ -53,6 +54,8 @@ import {
   paperRunMoney,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import { isLegId } from "@ktrader/core/plan-legs"
+import type { PlanLeg, PlanMarket, SetPlan } from "@ktrader/core/plan-legs"
 import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
@@ -169,12 +172,42 @@ export const isPosition = shape<Position>({
 export const isChecksum: Check<string> = (value): value is string =>
   typeof value === "string" && /^r\d{1,3}-[0-9a-f]{28}$/.test(value)
 
-export const isPlan = exactly<BotPlan>({
+const isRulePlan = exactly<RulePlan>({
   kind: oneOf({ rule: true }),
   rule: isRule,
   counted: isBoolean,
   checksum: orNull(isChecksum),
 })
+
+/** The shape of a set. What makes no sense in it, such as a share of zero, is `planProblem`'s to say in words. */
+const isSetPlan = exactly<SetPlan>({
+  kind: oneOf({ set: true }),
+  legs: listOf(
+    exactly<PlanLeg>({
+      id: isLegId,
+      rule: isRule,
+      markets: listOf(exactly<PlanMarket>({ series: isId, share: isNumber })),
+    })
+  ),
+})
+
+export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
+  isRulePlan(value) || isSetPlan(value)
+
+/** A stored plan with every rule in the shape of today. Use it before the check of the document. */
+export const planOfToday = (plan: unknown): unknown =>
+  typeof plan === "object" &&
+  plan !== null &&
+  "legs" in plan &&
+  Array.isArray(plan.legs)
+    ? { ...plan, legs: plan.legs.map(withRuleOfToday) }
+    : withRuleOfToday(plan)
+
+/** The way back: every rule is written as it was in storage. */
+export const planToStore = (plan: BotPlan): unknown =>
+  plan.kind === "set"
+    ? { ...plan, legs: plan.legs.map((leg) => withStoredRule(leg)) }
+    : withStoredRule(plan)
 
 /** An amount of money: whole, and not below zero. `isCount` ends at some two thousand dollars. */
 const isCash: Check<number> = (value): value is number =>
@@ -277,7 +310,7 @@ const parseControl = (saved: unknown): BotControl | null => {
           money: null,
           ...saved,
           ...("plan" in saved && {
-            plan: isOldPicker(saved.plan) ? null : withRuleOfToday(saved.plan),
+            plan: isOldPicker(saved.plan) ? null : planOfToday(saved.plan),
           }),
         }
       : saved
@@ -289,7 +322,7 @@ const parseControl = (saved: unknown): BotControl | null => {
  * even as null, and then stops. So they are only there when there are some.
  */
 const writeControl = ({ money, ...rest }: BotControl): unknown => {
-  const plan = rest.plan && withStoredRule(rest.plan)
+  const plan = rest.plan && planToStore(rest.plan)
   return { ...rest, plan, ...(money !== null && { money }) }
 }
 

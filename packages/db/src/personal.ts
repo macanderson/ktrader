@@ -24,11 +24,7 @@ import type {
 } from "@ktrader/core"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
-import {
-  newRuleToStore,
-  readRule,
-  ruleToStore,
-} from "@ktrader/core/strategy/upgrade"
+import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
 import {
   and,
   asc,
@@ -41,6 +37,7 @@ import {
   sql,
 } from "drizzle-orm"
 
+import { planToStore } from "./bot"
 import type { Db } from "./client"
 import { isRule } from "./documents"
 import {
@@ -145,11 +142,14 @@ function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
 /** What goes into the column. Its type is the rule of today, and storage keeps every shape there was. */
 const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
 
-/** The same for the plan of a run, with its rule as the bot's documents have it. */
-const planColumn = (plan: BotPlan): BotPlan => ({
-  ...plan,
-  rule: ruleToStore(plan.rule) as Rule,
-})
+/** The same for the plan of a run, with every rule as the bot's documents have it. */
+const planColumn = (plan: BotPlan): BotPlan => planToStore(plan) as BotPlan
+
+/** The plan of a run with every rule in the shape of today. One that cannot be read stays as it is. */
+const planOfRun = (plan: BotPlan): BotPlan =>
+  plan.kind === "set"
+    ? { ...plan, legs: plan.legs.map(inShapeOfToday) }
+    : inShapeOfToday(plan)
 
 /** Last changed first. */
 export async function listRules(
@@ -436,7 +436,7 @@ export async function listRuns(
     )
     .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
     .limit(size + 1)
-  const runs = rows.map((run) => ({ ...run, plan: inShapeOfToday(run.plan) }))
+  const runs = rows.map((run) => ({ ...run, plan: planOfRun(run.plan) }))
   return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
@@ -450,7 +450,7 @@ export async function getRun(
     .select(omit(getTableColumns(botRuns), "userId", "accountId", "botId"))
     .from(botRuns)
     .where(and(eq(botRuns.userId, userId), eq(botRuns.id, id)))
-  return run ? { ...run, plan: inShapeOfToday(run.plan) } : null
+  return run ? { ...run, plan: planOfRun(run.plan) } : null
 }
 
 export async function listOrders(
