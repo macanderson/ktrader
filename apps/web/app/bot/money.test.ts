@@ -602,7 +602,7 @@ describe("what the account behind the page is worth", () => {
     ],
     armedUntil: 0,
     rule: null,
-    shift: null,
+    shift: { holder: "one", startedTs: 1, endsTs: null, leaseUntil: 90_001 },
     signals: { seq: 0, hash: "0".repeat(64) },
     problem: null,
   }
