@@ -214,9 +214,15 @@ setting the bot saves in the Blob store first, as on any other computer.
   takes them in before it takes the lease. When Kalshi does not answer, it waits and asks
   again. Lines of the signal log that were never copied are lost with the disk, and so are
   paper orders, because no exchange knows them.
+- When the disk cannot be written to, the bot says so and saves in the Blob store before
+  each order, as it does without a journal.
 - Going back to a version that does not know the journal is safe after a clean stop:
   then the Blob store has everything. After a crash, first start a version that knows it
   once. An older one would not see what was not copied yet.
+- The server does not know this when it puts the version from before back by itself, after
+  a new one did not trade. That matters once, on the first move to a version with a
+  journal: if it is put back after a crash, look at Kalshi for orders that the Bot page
+  does not show.
 
 The bot looks at once when a price of a market it follows changes, at the exact end of
 each turn, and every quarter of a second in any case. For each order its log has one line

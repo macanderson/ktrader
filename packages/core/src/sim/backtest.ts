@@ -11,6 +11,7 @@ import type {
   BacktestTrade,
   CalendarDay,
   DatasetInfo,
+  FirstBids,
   MarketBars,
 } from "../backtest"
 import { learnFrom, trustOn } from "../learning/trust"
@@ -79,6 +80,8 @@ export interface BacktestRun {
   unfilled: number
   /** Orders to get in that were to trade at once, and found their price gone or nobody there. */
   missed: number
+  /** Only for a rule that bids first. */
+  bids?: FirstBids
   /** Parts of the rule that had no effect, because their data is missing. */
   ignored: BacktestResult["ignored"]
 }
@@ -90,8 +93,8 @@ export interface BacktestRun {
  * rule cannot be tested on this data.
  */
 export function replayRun(input: BacktestInput): BacktestRun {
-  const { markets, trades, unfilled, missed, ignored } = replayAll(input)
-  return { markets, trades, unfilled, missed, ignored }
+  const { wanted: _, accountSettingsOf: __, ...run } = replayAll(input)
+  return run
 }
 
 /**
@@ -173,11 +176,17 @@ function replayAll(input: BacktestInput): Replayed {
         : settingsOf(market)
     )
   )
+  const bids = replays.flatMap((replay) => replay.bids ?? [])
+  const sum = (of: keyof FirstBids): number =>
+    bids.reduce((so, one) => so + one[of], 0)
   return {
     markets,
     trades: replays.flatMap((replay) => replay.trades).sort(inOrder),
     unfilled: replays.reduce((sum, replay) => sum + replay.unfilled, 0),
     missed: replays.reduce((sum, replay) => sum + replay.missed, 0),
+    ...(bids.length > 0 && {
+      bids: { sent: sum("sent"), filled: sum("filled"), unseen: sum("unseen") },
+    }),
     ignored: news.includes(null) ? ["skipNews"] : [],
     wanted: [...wanted],
     accountSettingsOf: settingsOn(accountNights),
@@ -220,6 +229,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     trades: trades.slice(-MAX_TRADES),
     unfilled: run.unfilled,
     missed: run.missed,
+    ...(run.bids && { bids: run.bids }),
     verdict: judge(all, firstHalf, secondHalf, needed),
     tried,
     neededT: needed,

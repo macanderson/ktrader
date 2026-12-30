@@ -21,6 +21,11 @@
  *   the kind end. `gone` asks for the other one, the hard case: every move away by
  *   the next bar came before the order. Live the truth lies between the two.
  * - A waiting order fills at its price, and only when a trade went strictly through it.
+ * - A rule that bids first is asked again the moment its bid is over, inside a bar
+ *   too, and what the bid did not buy goes out then. The bid fills only in bars that
+ *   ended while it waited, because what comes later may not decide whether the rest
+ *   is bought. So on bars of a minute a bid of a few seconds never fills, and the
+ *   result shows nothing of what such a bid saves.
  * - When both of two quotes could have filled in one bar, only the worse one did.
  * - Orders fill whole, because bars do not say how much was on offer. A quote that
  *   ends a trade fills for what is held.
@@ -28,7 +33,12 @@
  * A replay can also go one step at a time (`startReplay`). That lets many markets
  * take turns in the order of time, as they do when they share one account.
  */
-import type { BacktestTrade, ExitReason, MarketBars } from "../backtest"
+import type {
+  BacktestTrade,
+  ExitReason,
+  FirstBids,
+  MarketBars,
+} from "../backtest"
 import type { Lookback, MarketView } from "../engine"
 import { combine } from "../learning/trust"
 import type { Trust } from "../learning/trust"
@@ -104,11 +114,13 @@ export interface Replay {
   unfilled: number
   /** Orders to get in that were to trade at once, and found their price gone or nobody there. */
   missed: number
+  /** Only for a rule that bids first. */
+  bids?: FirstBids
 }
 
 /** A replay that goes on one step at a time. */
 export interface ReplaySteps {
-  /** When the next thing happens: an order arrives, a bar ends or the result comes. Null once the market is over. */
+  /** When the next thing happens: an order arrives, the bid of a turn is over, a bar ends or the result comes. Null once the market is over. */
   nextTs(): number | null
   /** Lets that one thing happen. */
   step(): void
@@ -138,7 +150,10 @@ interface Arriving {
 
 /** An order that waits at the exchange, or is on its way there. */
 interface Waiting {
+  /** Whether a bar has shown by now if it would have filled. */
+  isSeen: boolean
   order: Order
+  /** False for one that was sent to end a trade. A rule that buys in turns sends none: it only buys. */
   isEntry: boolean
   from: number
   until: number
@@ -164,13 +179,18 @@ interface Run {
   waiting: Waiting[]
   unfilled: number
   missed: number
+  bids: FirstBids
 }
 
 /** The price has at least this long to move before an order trades, however quick the bot is. */
 const LEAST_DELAY_MS = 1_000
-/** How much of a bar an order has to be there for. A moment is enough to be hit on the way in. A profit needs most of it. */
+/**
+ * How much of a bar an order has to be there for. A moment is enough to be hit on
+ * the way in. What is good for the rule needs most of the bar: a profit, or a bid
+ * that saves the price of buying at once.
+ */
 const SHARE_TO_ENTER = 0.1
-const SHARE_TO_LEAVE = 0.75
+const SHARE_TO_GAIN = 0.75
 
 export function replayMarket(
   bars: MarketBars,
@@ -196,6 +216,10 @@ export function startReplay(
   }: ReplaySettings
 ): ReplaySteps {
   const { ticker, openTs, closeTs, stepMs, result } = bars
+  /** Such a rule only buys, whatever it holds. An order of it that waits is the bid that a turn began with. */
+  const inTurns = rule.every !== undefined
+  const { order: way } = rule
+  const bidsFirst = inTurns && way.kind === "take" && way.bidFirst !== undefined
   const trades: BacktestTrade[] = []
   const traded: string[] = []
   const run: Run = {
@@ -206,6 +230,7 @@ export function startReplay(
     waiting: [],
     unfilled: 0,
     missed: 0,
+    bids: { sent: 0, filled: 0, unseen: 0 },
   }
   let sent = 0
   /** `bar` is the last one that is finished. */
@@ -315,8 +340,9 @@ export function startReplay(
     }
     // It lives as long as the rule wanted, only everything happens later.
     const until = Math.min((request.expiresTs ?? closeTs) + delayMs, closeTs)
-    const isEntry = run.position.qty === 0
-    run.waiting.push({ order, isEntry, from: at, until })
+    const isEntry = inTurns || run.position.qty === 0
+    run.waiting.push({ order, isEntry, from: at, until, isSeen: false })
+    if (inTurns) run.bids.sent++
   }
 
   /**
@@ -382,12 +408,15 @@ export function startReplay(
         from >= end ||
         (book === "bid" ? price < (ask ?? PRICE_ONE) : price > (bid ?? 0))
     )
-    let filled = accepted.filter(({ order, isEntry, from, until }) => {
+    let filled = accepted.filter((one) => {
+      const { order, isEntry, from, until } = one
       const isExit = leaves(order.book)
       // The trade that it was meant to end is over, and it goes before that happens.
       if (!isEntry && !isExit) return false
       const share = (Math.min(until, end) - Math.max(from, start)) / stepMs
-      if (share < (isExit ? SHARE_TO_LEAVE : SHARE_TO_ENTER)) return false
+      const least = isExit || inTurns ? SHARE_TO_GAIN : SHARE_TO_ENTER
+      if (share < least) return false
+      one.isSeen = true
       return order.book === "bid"
         ? low !== null && low < order.price
         : high !== null && high > order.price
@@ -403,13 +432,22 @@ export function startReplay(
     const left = accepted.filter(
       (one) => one.until > end && !filled.includes(one)
     )
-    run.unfilled += run.waiting.filter(
+    const over = run.waiting.filter(
       (one) => one.isEntry && !left.includes(one) && !filled.includes(one)
-    ).length
+    )
+    // What the bid of a turn leaves is bought by the next order of that turn, so it is no order that was lost.
+    if (!inTurns) run.unfilled += over.length
+    else {
+      run.bids.filled += filled.length
+      run.bids.unseen += over.filter(
+        (one) => accepted.includes(one) && !one.isSeen
+      ).length
+    }
     run.waiting = left
     for (const { order } of filled) {
       const held = Math.abs(run.position.qty)
-      const qty = leaves(order.book) ? Math.min(order.qty, held) : order.qty
+      const isExit = !inTurns && leaves(order.book)
+      const qty = isExit ? Math.min(order.qty, held) : order.qty
       fill(order, order.price, qty, end)
     }
   }
@@ -458,10 +496,13 @@ export function startReplay(
       run.trade.paid += money
     }
     if (run.position.qty !== 0) return
-    const { trade } = run.state
     // A rule that buys in turns only gets flat by buying the other side.
-    const reason = rule.every === undefined ? "target" : "reversal"
-    finish(run.trade, ts, postOnly ? "target" : (trade?.leaving ?? reason))
+    if (inTurns) finish(run.trade, ts, "reversal")
+    else {
+      const { trade } = run.state
+      const leaving = postOnly ? null : trade?.leaving
+      finish(run.trade, ts, leaving ?? "target")
+    }
   }
 
   function finish(trade: OpenTrade, exitTs: number, exit: ExitReason): void {
@@ -490,6 +531,9 @@ export function startReplay(
   /** The order on its way, if it gets there before the bar ends. */
   const dueBy = (end: number): Arriving | null =>
     run.arriving && run.arriving.at < end ? run.arriving : null
+  /** The bid of a turn, if its time is over before the bar ends. Then nothing else is on its way. */
+  const bidOverBy = (end: number): Waiting | null =>
+    (inTurns && run.waiting.find(({ until }) => until < end)) || null
 
   function settle(): void {
     isOver = true
@@ -506,7 +550,7 @@ export function startReplay(
     nextTs() {
       if (isOver) return null
       const end = endOf(bar)
-      return dueBy(end)?.at ?? end
+      return dueBy(end)?.at ?? bidOverBy(end)?.until ?? end
     },
     step() {
       if (isOver) return
@@ -515,6 +559,14 @@ export function startReplay(
       if (due) {
         run.arriving = null
         arrive(due)
+        return
+      }
+      const over = bidOverBy(end)
+      if (over) {
+        // No bar that ended by now shows that it filled. The rule goes on with its turn.
+        run.waiting = run.waiting.filter((one) => one !== over)
+        if (!over.isSeen) run.bids.unseen++
+        decide(over.until, false)
         return
       }
       if (run.waiting.length > 0) workWaiting(bar)
@@ -529,7 +581,12 @@ export function startReplay(
     position: () => run.position,
     entries,
     traded: () => traded,
-    result: () => ({ trades, unfilled: run.unfilled, missed: run.missed }),
+    result: () => ({
+      trades,
+      unfilled: run.unfilled,
+      missed: run.missed,
+      ...(bidsFirst && { bids: { ...run.bids } }),
+    }),
   }
 }
 

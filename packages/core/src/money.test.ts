@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { DEFAULT_EDGE } from "./edge-track"
 import type { MarketView } from "./engine"
+import { tradeFee } from "./fees"
 import type { Side } from "./market"
 import {
   accountValue,
@@ -22,11 +23,16 @@ import {
   REAL_LIMITS,
   REAL_MONEY,
   SAMPLE_TRADE,
-  stakeContracts,
   stakeOf,
+  stakeQty,
   tradeBounds,
 } from "./money"
-import { openAccount } from "./risk/account"
+import {
+  type Account,
+  openAccount,
+  recordFill,
+  recordResult,
+} from "./risk/account"
 import type { Rule } from "./rule"
 import { EVERY_MINUTE } from "./rules/learned-odds"
 import { entryCost, kellyShare } from "./rules/signal"
@@ -80,24 +86,25 @@ const holding = (qty: number, view = EDGE) => ({
 describe("the size of a trade", () => {
   it("is a number of contracts, an amount, or a share of the account", () => {
     expect(buys({ sizing: { kind: "contracts", contracts: 7 } })).toBe(7)
+    // A hundredth of a contract costs 0.5175 cents: $100 pays for 19,323 of them, and $200 for 38,647.
     expect(buys({ sizing: { kind: "dollars", dollars: 100 * DOLLAR } })).toBe(
-      193
+      193.23
     )
     const percent = { sizing: { kind: "percent", percent: 10 } } as const
-    expect(buys(percent)).toBe(193)
-    expect(buys(percent, { worth: 2 * WORTH })).toBe(386)
+    expect(buys(percent)).toBe(193.23)
+    expect(buys(percent, { worth: 2 * WORTH })).toBe(386.47)
   })
 
   it("grows with the edge and with the account when it goes by the edge", () => {
     const view = (odds: number) => viewWith({ blended: odds, model: odds })
     const half = { sizing: { kind: "kelly", fraction: 0.5 } } as const
     // (0.60 - 0.5175) / (1 - 0.5175) is 17.1% of the account, and half of that is $85.49.
-    expect(buys(half, { view: view(0.6) })).toBe(165)
-    expect(buys(half, { view: view(0.6), worth: 2 * WORTH })).toBe(330)
-    expect(buys(half, { view: view(0.7) })).toBeGreaterThan(330)
+    expect(buys(half, { view: view(0.6) })).toBe(165.2)
+    expect(buys(half, { view: view(0.6), worth: 2 * WORTH })).toBe(330.4)
+    expect(buys(half, { view: view(0.7) })).toBeGreaterThan(330.4)
     expect(
       buys({ sizing: { kind: "kelly", fraction: 1 } }, { view: view(0.6) })
-    ).toBe(330)
+    ).toBe(330.4)
     // No edge and no odds are no stake.
     expect(buys(half, { view: view(0.5) })).toBe(0)
     expect(buys(half)).toBe(0)
@@ -118,63 +125,65 @@ describe("the size of a trade", () => {
       })
     const half = { sizing: { kind: "kelly", fraction: 0.5 } } as const
     // $35.49 are left of the $85.49.
-    expect(buys(half, { view: holding(100) })).toBe(68)
-    expect(buys(half, { view: holding(-100) })).toBe(165)
+    expect(buys(half, { view: holding(100) })).toBe(68.58)
+    expect(buys(half, { view: holding(-100) })).toBe(165.2)
   })
 
   it("is raised to the smallest trade and cut to the largest", () => {
     const one = { sizing: { kind: "contracts", contracts: 1 } } as const
-    // 20 contracts cost $10.35, and 19 only $9.83.
-    expect(buys({ ...one, minTrade: 10 * DOLLAR })).toBe(20)
+    // 19.33 contracts cost $10.0033, and 19.32 only $9.9981.
+    expect(buys({ ...one, minTrade: 10 * DOLLAR })).toBe(19.33)
     const many = { sizing: { kind: "contracts", contracts: 900 } } as const
-    expect(buys({ ...many, maxTrade: 10 * DOLLAR })).toBe(19)
-    // Where both leave no whole number, the upper one holds.
+    expect(buys({ ...many, maxTrade: 10 * DOLLAR })).toBe(19.32)
+    // Where both leave no hundredth between them, the upper one holds.
     expect(buys({ ...one, minTrade: 10 * DOLLAR, maxTrade: 10 * DOLLAR })).toBe(
-      19
+      19.32
     )
-    expect(buys({ ...one, maxTrade: 0.4 * DOLLAR })).toBe(0)
+    expect(buys({ ...one, maxTrade: 0.4 * DOLLAR })).toBe(0.77)
   })
 
-  it("is one contract at least while nothing is held on that side", () => {
-    // Half of the Kelly stake on $5 is 43 cents, and a contract costs 51.75.
-    expect(buys(HALF, { view: EDGE, worth: 5 * DOLLAR })).toBe(1)
+  it("is a hundredth of a contract at least while nothing is held on that side", () => {
+    // Half of the Kelly stake on 5 cents is 0.43 cents, and a hundredth costs 0.5175.
+    expect(buys(HALF, { view: EDGE, worth: 0.05 * DOLLAR })).toBe(0.01)
     const percent = { sizing: { kind: "percent", percent: 1 } } as const
-    expect(buys(percent, { worth: 10 * DOLLAR })).toBe(1)
+    expect(buys(percent, { worth: 0.1 * DOLLAR })).toBe(0.01)
     // With something held there, a stake that buys nothing more buys nothing.
-    expect(buys(HALF, { view: holding(1), worth: 5 * DOLLAR })).toBe(0)
-    expect(buys(percent, { view: holding(1), worth: 10 * DOLLAR })).toBe(0)
-    // A largest trade below one contract is the owner's, and it holds.
+    expect(buys(HALF, { view: holding(1), worth: 0.05 * DOLLAR })).toBe(0)
+    expect(buys(percent, { view: holding(1), worth: 0.1 * DOLLAR })).toBe(0)
+    // A largest trade below a hundredth is the owner's, and it holds.
     expect(
       buys(
-        { ...HALF, maxTrade: 0.4 * DOLLAR },
+        { ...HALF, maxTrade: 0.005 * DOLLAR },
         { view: EDGE, worth: 5 * DOLLAR }
       )
     ).toBe(0)
   })
 
-  it("is nothing when the sum of money that the owner set does not pay for one contract", () => {
-    // 30 cents in each trade, and a contract costs 51.75.
-    const cents = {
-      sizing: { kind: "dollars", dollars: 0.3 * DOLLAR },
-    } as const
-    expect(buys(cents)).toBe(0)
-    // The same sum pays for one at 25 cents, which costs about 26.3 with its fee.
+  it("is what the sum of money that the owner set pays for, and nothing when that is no hundredth", () => {
+    // 30 cents in each trade buy 0.57 of a contract that costs 51.75.
+    const sum = (dollars: number) =>
+      ({ sizing: { kind: "dollars", dollars: dollars * DOLLAR } }) as const
+    expect(buys(sum(0.3))).toBe(0.57)
+    // Half a cent does not pay for a hundredth, which costs 0.5175. At 25 cents one costs 0.263.
+    expect(buys(sum(0.005))).toBe(0)
     const cheap = viewWith({ bid: 2_300, ask: 2_500 })
     expect(
-      moneySizer(money(cents), WORTH)(ALWAYS, "yes", 2_500, cheap) / CONTRACT
+      moneySizer(money(sum(0.005)), WORTH)(ALWAYS, "yes", 2_500, cheap)
     ).toBe(1)
   })
 
-  it("grows tenfold when the account does, with the settings a new account starts with", () => {
+  it("grows tenfold when the account does, from $1 on, with the settings a new account starts with", () => {
     const at = (worth: number): number =>
       moneySizer(DEFAULT_MONEY, worth)(ALWAYS, "yes", PRICE, EDGE) / CONTRACT
-    // 8.549% of the account, at 51.75 cents a contract: $8.55, $85.49, $854.92 and $8,549.22.
-    expect(at(100 * DOLLAR)).toBe(16)
-    expect(at(1_000 * DOLLAR)).toBe(165)
-    expect(at(10_000 * DOLLAR)).toBe(1_652)
-    expect(at(100_000 * DOLLAR)).toBe(16_520)
+    // 8.549% of the account, at 51.75 cents a contract: 8.5 cents, 85 cents, $8.55, $85.49, $854.92 and $8,549.22.
+    expect(at(1 * DOLLAR)).toBe(0.16)
+    expect(at(10 * DOLLAR)).toBe(1.65)
+    expect(at(100 * DOLLAR)).toBe(16.52)
+    expect(at(1_000 * DOLLAR)).toBe(165.2)
+    expect(at(10_000 * DOLLAR)).toBe(1_652.02)
+    expect(at(100_000 * DOLLAR)).toBe(16_520.23)
     const real = moneySizer(REAL_MONEY, 100_000 * DOLLAR)
-    expect(real(ALWAYS, "yes", PRICE, EDGE)).toBe(16_520 * CONTRACT)
+    expect(real(ALWAYS, "yes", PRICE, EDGE)).toBe(1_652_023)
   })
 
   it("takes the place of the size in the rule on duty", () => {
@@ -183,6 +192,96 @@ describe("the size of a trade", () => {
     const usual = moneySizer(DEFAULT_MONEY, WORTH)
     const qty = usual(EVERY_MINUTE, "yes", PRICE, view)
     expect(qty).toBeGreaterThan(100 * CONTRACT)
+  })
+})
+
+describe("an account of any size, down to a cent", () => {
+  /** The example of the Bot page: YES at 80 cents costs 81.12 with its fee, and the strategy puts it at 85%. */
+  const FAVORITE = viewWith({
+    bid: 7_900,
+    ask: 8_000,
+    blended: 0.85,
+    model: 0.85,
+  })
+  const TAKE = ruleWith()
+  /** The hundredths that the settings of a new account buy of it. */
+  const bought = (worth: number): number =>
+    moneySizer(DEFAULT_MONEY, worth)(TAKE, "yes", 8_000, FAVORITE)
+  /** The books after an order of that size was filled at 80 cents and lost. */
+  const afterLoss = (account: Account, qty: number, turn: number): Account =>
+    recordResult(
+      recordFill(account, {
+        id: `fill-${turn}`,
+        orderId: `order-${turn}`,
+        clientId: `client-${turn}`,
+        ticker: `TEST-${turn}`,
+        book: "bid",
+        price: 8_000,
+        qty,
+        maker: false,
+        fee: tradeFee(8_000, qty, FAVORITE.spec.fees, "taker"),
+        ts: turn,
+      }),
+      `TEST-${turn}`,
+      "no",
+      turn
+    )
+
+  it("buys a part of a contract with $1 that costs about its Kelly share, and still holds most of the dollar after that trade loses", () => {
+    // Half of the Kelly stake is 10.275% of the account, and a hundredth costs 0.8112 cents: 0.12 contracts for 9.7 cents.
+    const qty = bought(DOLLAR)
+    expect(qty).toBe(12)
+    const one = afterLoss(openAccount(DOLLAR), qty, 1)
+    expect(one.cash).toBe(DOLLAR - 97_344)
+    // The next stake goes by what is left: 10.275% of 90.27 cents buy 0.11.
+    expect(bought(one.cash)).toBe(11)
+    // Twenty losses in a row do not end it. It has 12 cents then, and still buys.
+    let account = one
+    for (let turn = 2; turn <= 20; turn++)
+      account = afterLoss(account, bought(account.cash), turn)
+    expect(account.cash).toBeGreaterThan(0.1 * DOLLAR)
+    expect(bought(account.cash)).toBe(1)
+  })
+
+  it("buys what its Kelly share pays for with $100, to the hundredth, and never more than its cash", () => {
+    const stake = (100 * DOLLAR * 0.5 * (0.85 - 0.8112)) / (1 - 0.8112)
+    const qty = bought(100 * DOLLAR)
+    expect(qty).toBe(1_266)
+    expect(qty * 8_112).toBeLessThanOrEqual(stake)
+    expect((qty + 1) * 8_112).toBeGreaterThan(stake)
+    // Whatever the settings ask for, no order costs more than there is.
+    const settings: Partial<BotMoney>[] = [
+      HALF,
+      { sizing: { kind: "kelly", fraction: 9 } },
+      { sizing: { kind: "percent", percent: 100 } },
+      { sizing: { kind: "contracts", contracts: 500 } },
+      { sizing: { kind: "dollars", dollars: 500 * DOLLAR } },
+    ]
+    for (const cents of [1, 2, 5, 50, 80, 100, 173, 1_000, 10_000])
+      for (const one of settings) {
+        const worth = cents * (DOLLAR / 100)
+        const { contracts, cost } = exampleTrade(
+          money(one),
+          PAPER_LIMITS,
+          worth
+        )
+        expect(contracts).toBeGreaterThan(0)
+        expect(cost).toBeLessThanOrEqual(worth)
+      }
+  })
+
+  it("buys nothing when it is too small for a hundredth of a contract, and says why in dollars and cents", () => {
+    // A hundredth costs 0.8112 cents. One cent pays for it, and 0.8 cents do not.
+    expect(exampleTrade(money(HALF), PAPER_LIMITS, 0.01 * DOLLAR)).toEqual({
+      contracts: 0.01,
+      cost: 8_112,
+      cut: null,
+    })
+    expect(exampleTrade(money(HALF), PAPER_LIMITS, 0.008 * DOLLAR)).toEqual({
+      contracts: 0,
+      cost: 0,
+      cut: "$0.00 in cash does not cover this order and the others that are open.",
+    })
   })
 })
 
@@ -234,11 +333,11 @@ describe("an amount that is a share of the account", () => {
     })
     const one = { sizing: { kind: "contracts", contracts: 1 } } as const
     const many = { sizing: { kind: "contracts", contracts: 9_000 } } as const
-    // $20 is 38.6 contracts at 51.75 cents, and $50 is 96.6.
-    expect(buys({ ...one, ...shares })).toBe(39)
-    expect(buys({ ...many, ...shares })).toBe(96)
-    expect(buys({ ...one, ...shares }, { worth: 10 * WORTH })).toBe(387)
-    expect(buys({ ...many, ...shares }, { worth: 10 * WORTH })).toBe(966)
+    // $20 is 38.647 contracts at 51.75 cents, and $50 is 96.618.
+    expect(buys({ ...one, ...shares })).toBe(38.65)
+    expect(buys({ ...many, ...shares })).toBe(96.61)
+    expect(buys({ ...one, ...shares }, { worth: 10 * WORTH })).toBe(386.48)
+    expect(buys({ ...many, ...shares }, { worth: 10 * WORTH })).toBe(966.18)
   })
 
   it("takes the place of the sum of the same name, and leaves the other sums alone", () => {
@@ -318,30 +417,30 @@ describe("an amount that is a share of the account", () => {
 
 describe("a stake that follows the measured edge", () => {
   it("is the Kelly stake times the share of the edge that arrived", () => {
-    // The whole stake is $85.49, which buys 165.
-    expect(buys(HALF, { view: EDGE, edgeShare: 1 })).toBe(165)
-    expect(buys(HALF, { view: EDGE, edgeShare: 0.82 })).toBe(135)
-    expect(buys(HALF, { view: EDGE, edgeShare: 0.5 })).toBe(82)
+    // The whole stake is $85.49, which buys 165.2.
+    expect(buys(HALF, { view: EDGE, edgeShare: 1 })).toBe(165.2)
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.82 })).toBe(135.46)
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.5 })).toBe(82.6)
     // It never raises a stake above what the rule asks for.
-    expect(buys(HALF, { view: EDGE, edgeShare: 1.7 })).toBe(165)
-    expect(buys(HALF, { view: EDGE, edgeShare: Number.NaN })).toBe(165)
+    expect(buys(HALF, { view: EDGE, edgeShare: 1.7 })).toBe(165.2)
+    expect(buys(HALF, { view: EDGE, edgeShare: Number.NaN })).toBe(165.2)
   })
 
-  it("still buys one contract on a signal when none of the edge arrived", () => {
-    expect(buys(HALF, { view: EDGE, edgeShare: 0 })).toBe(1)
-    expect(buys(HALF, { view: EDGE, edgeShare: -3 })).toBe(1)
+  it("still buys a hundredth of a contract on a signal when none of the edge arrived", () => {
+    expect(buys(HALF, { view: EDGE, edgeShare: 0 })).toBe(0.01)
+    expect(buys(HALF, { view: EDGE, edgeShare: -3 })).toBe(0.01)
     // One for a result, not one every time the rule comes round again.
     expect(buys(HALF, { view: holding(1), edgeShare: 0 })).toBe(0)
-    // A smallest trade that the owner set holds here too: 20 contracts cost $10.35.
+    // A smallest trade that the owner set holds here too: 19.33 contracts cost $10.0033.
     expect(
       buys({ ...HALF, minTrade: 10 * DOLLAR }, { view: EDGE, edgeShare: 0 })
-    ).toBe(20)
+    ).toBe(19.33)
   })
 
   it("is a setting that the owner can turn off, and that only a stake by the edge has", () => {
     const off = { ...HALF, edge: { ...DEFAULT_EDGE, follows: false } }
     expect(followsEdge(money(off))).toBe(false)
-    expect(buys(off, { view: EDGE, edgeShare: 0.5 })).toBe(165)
+    expect(buys(off, { view: EDGE, edgeShare: 0.5 })).toBe(165.2)
     expect(followsEdge(money({ ...HALF, edge: DEFAULT_EDGE }))).toBe(true)
     // Settings from before there was such a setting follow the edge as a new account does.
     expect(followsEdge(money(HALF))).toBe(true)
@@ -354,55 +453,75 @@ describe("a stake that follows the measured edge", () => {
     expect(followsEdge(money(fixed))).toBe(false)
     expect(buys(fixed, { view: EDGE, edgeShare: 0.5 })).toBe(7)
     const percent = { sizing: { kind: "percent", percent: 10 } } as const
-    expect(buys(percent, { view: EDGE, edgeShare: 0.5 })).toBe(193)
+    expect(buys(percent, { view: EDGE, edgeShare: 0.5 })).toBe(193.23)
   })
 })
 
 describe("the part of the stake that one strategy and market get", () => {
   it("multiplies the stake of every kind of size", () => {
-    // The whole Kelly stake of $85.49 buys 165. A quarter of it, $21.37, buys 41.
-    expect(buys(HALF, { view: EDGE, share: 0.25 })).toBe(41)
-    // $100 buys 193, and $25 buys 48.
+    // The whole Kelly stake of $85.49 buys 165.2. A quarter of it, $21.37, buys 41.3.
+    expect(buys(HALF, { view: EDGE, share: 0.25 })).toBe(41.3)
+    // $100 buys 193.23, and $25 buys 48.3.
     const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
-    expect(buys(dollars as Partial<BotMoney>, { share: 0.25 })).toBe(48)
+    expect(buys(dollars as Partial<BotMoney>, { share: 0.25 })).toBe(48.3)
     // 10% of $1,000 is $100 again.
     const percent = { sizing: { kind: "percent", percent: 10 } }
-    expect(buys(percent as Partial<BotMoney>, { share: 0.25 })).toBe(48)
+    expect(buys(percent as Partial<BotMoney>, { share: 0.25 })).toBe(48.3)
+    // The whole number of contracts is what the owner named, and a quarter of ten is 2.5.
     const fixed = { sizing: { kind: "contracts", contracts: 10 } }
-    expect(buys(fixed as Partial<BotMoney>, { share: 0.25 })).toBe(2)
+    expect(buys(fixed as Partial<BotMoney>, { share: 0.25 })).toBe(2.5)
   })
 
   it("comes on top of the share of the edge that arrived", () => {
     // $85.49 times 0.5 times 0.5 is $21.37.
-    expect(buys(HALF, { view: EDGE, edgeShare: 0.5, share: 0.5 })).toBe(41)
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.5, share: 0.5 })).toBe(41.3)
   })
 
-  it("still buys one contract when its part of the stake is smaller than one", () => {
-    // A hundredth of $8.55 is 9 cents, on an account of $100.
-    expect(buys(HALF, { view: EDGE, worth: 100 * DOLLAR, share: 0.01 })).toBe(1)
-    expect(buys(HALF, { view: EDGE, share: 0 })).toBe(1)
-    // A hundredth of the owner's $100 in each trade is $1, which pays for one. A thousandth does not, and still buys one.
+  it("still buys a hundredth of a contract when its part of the stake is smaller than that", () => {
+    // A hundredth of $8.55 is 8.5 cents, on an account of $100, and buys 0.16.
+    expect(buys(HALF, { view: EDGE, worth: 100 * DOLLAR, share: 0.01 })).toBe(
+      0.16
+    )
+    expect(buys(HALF, { view: EDGE, share: 0 })).toBe(0.01)
+    // A hundred-thousandth of the owner's $100 in each trade is 0.1 cents. That does not pay for a hundredth, and still buys one.
     const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
-    expect(buys(dollars as Partial<BotMoney>, { share: 0.001 })).toBe(1)
+    expect(buys(dollars as Partial<BotMoney>, { share: 0.00001 })).toBe(0.01)
     // And not one more while that one is held.
     expect(buys(HALF, { view: holding(1), share: 0.0001 })).toBe(0)
   })
 
   it("leaves the owner's smallest and largest trade as they are, for one order", () => {
-    // The smallest trade of $10 buys 20, whatever the part.
+    // The smallest trade of $10 buys 19.33, whatever the part.
     expect(
       buys({ ...HALF, minTrade: 10 * DOLLAR }, { view: EDGE, share: 0.01 })
-    ).toBe(20)
-    // The largest trade of $20 buys 38, and half of the stake would buy 82.
+    ).toBe(19.33)
+    // The largest trade of $20 buys 38.64, and half of the stake would buy 82.6.
     expect(
       buys({ ...HALF, maxTrade: 20 * DOLLAR }, { view: EDGE, share: 0.5 })
-    ).toBe(38)
+    ).toBe(38.64)
   })
 
-  it("is the whole stake when it is left out, above one, or no number", () => {
-    expect(buys(HALF, { view: EDGE })).toBe(165)
-    expect(buys(HALF, { view: EDGE, share: 3 })).toBe(165)
-    expect(buys(HALF, { view: EDGE, share: Number.NaN })).toBe(165)
+  it("is the whole stake when it is left out or no number", () => {
+    expect(buys(HALF, { view: EDGE })).toBe(165.2)
+    expect(buys(HALF, { view: EDGE, share: Number.NaN })).toBe(165.2)
+  })
+
+  it("can be more than the whole stake, for every kind of size", () => {
+    // Three times $85.49 is $256.48, which buys 495.6.
+    expect(buys(HALF, { view: EDGE, share: 3 })).toBe(495.6)
+    // Twice $100 buys 386.47.
+    const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
+    expect(buys(dollars as Partial<BotMoney>, { share: 2 })).toBe(386.47)
+    const percent = { sizing: { kind: "percent", percent: 10 } }
+    expect(buys(percent as Partial<BotMoney>, { share: 2 })).toBe(386.47)
+    const fixed = { sizing: { kind: "contracts", contracts: 10 } }
+    expect(buys(fixed as Partial<BotMoney>, { share: 2 })).toBe(20)
+    // Only the share is above one: the edge that arrived stays at 1 at most.
+    expect(buys(HALF, { view: EDGE, edgeShare: 1.7, share: 3 })).toBe(495.6)
+    // The owner's largest trade of $20 still holds, and buys 38.64.
+    expect(
+      buys({ ...HALF, maxTrade: 20 * DOLLAR }, { view: EDGE, share: 3 })
+    ).toBe(38.64)
   })
 })
 
@@ -466,19 +585,21 @@ describe("the most that an order may pay", () => {
     const many = { sizing: { kind: "contracts", contracts: 900 } } as const
     const capped = { ...many, maxTrade: 10 * DOLLAR }
     // At 50 cents a contract costs 51.75 with its fee, and at 60 cents 61.68.
-    expect(buys(capped, { rule: take(0) })).toBe(19)
-    expect(buys(capped, { rule: take(10) })).toBe(16)
+    expect(buys(capped, { rule: take(0) })).toBe(19.32)
+    expect(buys(capped, { rule: take(10) })).toBe(16.21)
     // The stake itself is sized at the price the rule saw: the smallest trade, a sum, and the Kelly stake.
     const one = { sizing: { kind: "contracts", contracts: 1 } } as const
-    expect(buys({ ...one, minTrade: 10 * DOLLAR }, { rule: take(10) })).toBe(20)
+    expect(buys({ ...one, minTrade: 10 * DOLLAR }, { rule: take(10) })).toBe(
+      19.33
+    )
     const sum = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } } as const
-    expect(buys(sum, { rule: take(10) })).toBe(193)
-    expect(buys(HALF, { rule: take(10), view: EDGE })).toBe(165)
+    expect(buys(sum, { rule: take(10) })).toBe(193.23)
+    expect(buys(HALF, { rule: take(10), view: EDGE })).toBe(165.2)
   })
 })
 
-describe("the contracts of a stake, without a rule and a market", () => {
-  it("are what the sizer gives for the same numbers", () => {
+describe("the size of a stake, without a rule and a market", () => {
+  it("is what the sizer gives for the same numbers", () => {
     const rule = ruleWith({ order: { kind: "take", maxSlippage: 10 } })
     const each = entryCost(rule, PRICE, EDGE) * CONTRACT
     const kelly = kellyShare(rule, "yes", PRICE, EDGE)
@@ -502,9 +623,8 @@ describe("the contracts of a stake, without a rule and a market", () => {
         held,
       }
       for (const shares of [{}, { edge: 0.5 }, { share: 0.25 }])
-        expect(stakeContracts(money(settings), WORTH, stake, shares)).toBe(
-          moneySizer(money(settings), WORTH, shares)(rule, "yes", PRICE, view) /
-            CONTRACT
+        expect(stakeQty(money(settings), WORTH, stake, shares)).toBe(
+          moneySizer(money(settings), WORTH, shares)(rule, "yes", PRICE, view)
         )
     }
   })
@@ -521,18 +641,18 @@ describe("the example of the next trade", () => {
   it("is the size by the settings, at the price and the odds of the example", () => {
     // YES at 80 cents costs 81.12 with its fee. At 85% the Kelly stake is 3.88 / 18.88 of the account, and half of it 10.275%.
     expect(next(HALF, 100 * DOLLAR)).toEqual({
-      contracts: 12,
-      // $9.60 and a fee of 13.44 cents.
-      cost: 9_734_400,
+      contracts: 12.66,
+      // $10.128 and a fee of 14.18 cents.
+      cost: 10_269_792,
       cut: null,
     })
     expect(next(HALF, 1_000 * DOLLAR)).toMatchObject({
-      contracts: 126,
-      cost: 102_211_200,
+      contracts: 126.66,
+      cost: 102_746_592,
     })
     expect(next(HALF, 10_000 * DOLLAR)).toMatchObject({
-      contracts: 1_266,
-      cost: 1_026_979_200,
+      contracts: 1_266.69,
+      cost: 1_027_538_928,
     })
     // The example is the one that is shown when none is named.
     expect(exampleTrade(money(HALF), PAPER_LIMITS, 100 * DOLLAR)).toEqual(
@@ -542,33 +662,33 @@ describe("the example of the next trade", () => {
 
   it("grows with the account as far as the largest trade lets it", () => {
     const sum = { ...HALF, maxTrade: 50 * DOLLAR }
-    // $50 buy 61 contracts at 81.12 cents.
+    // $50 buy 61.63 contracts at 81.12 cents.
     expect(
       [100, 1_000, 10_000].map((worth) => next(sum, worth * DOLLAR).contracts)
-    ).toEqual([12, 61, 61])
+    ).toEqual([12.66, 61.63, 61.63])
     const share = { ...HALF, shares: { maxTrade: 0.05 } }
     expect(
       [100, 1_000, 10_000].map((worth) => next(share, worth * DOLLAR).contracts)
-    ).toEqual([6, 61, 616])
+    ).toEqual([6.16, 61.63, 616.37])
   })
 
   it("is cut by the owner's limits the way an order is, and says by which", () => {
     const tight = { ...PAPER_LIMITS, maxMarketLoss: 25 * DOLLAR }
-    // $25 cover 30 contracts at 81.12 cents, and not 31.
+    // $25 cover 30.8 contracts at 81.12 cents and a cent for rounding, and not 30.81.
     const cut = next(HALF, 1_000 * DOLLAR, tight)
-    expect(cut).toMatchObject({ contracts: 30, cost: 24_336_000 })
-    // What the settings asked for: 126 contracts for $102.21, and a cent of room for rounding.
+    expect(cut).toMatchObject({ contracts: 30.8, cost: 24_984_960 })
+    // What the settings asked for: 126.66 contracts for $102.75, and a cent of room for rounding.
     expect(cut.cut).toBe(
-      "This could bring the loss on this market to $102.22. The limit is $25.00."
+      "This could bring the loss on this market to $102.76. The limit is $25.00."
     )
-    // 1,266 contracts for $1,026.98 and the cent. A sum above a thousand dollars has its comma, as on the page.
+    // 1,266.69 contracts for $1,027.54 and the cent. A sum above a thousand dollars has its comma, as on the page.
     expect(next(HALF, 10_000 * DOLLAR, tight).cut).toBe(
-      "This could bring the loss on this market to $1,026.99. The limit is $25.00."
+      "This could bring the loss on this market to $1,027.55. The limit is $25.00."
     )
     // The same limit as a share of the account grows with it: 2.5% of $10,000 are $250.
     const shared = { ...HALF, shares: { maxMarketLoss: 0.025 } }
-    expect(next(shared, 1_000 * DOLLAR).contracts).toBe(30)
-    expect(next(shared, 10_000 * DOLLAR).contracts).toBe(308)
+    expect(next(shared, 1_000 * DOLLAR).contracts).toBe(30.8)
+    expect(next(shared, 10_000 * DOLLAR).contracts).toBe(308.17)
     // A cap on the contracts in one order.
     const capped = { ...PAPER_LIMITS, maxOrderContracts: 10 }
     expect(next(HALF, 1_000 * DOLLAR, capped)).toMatchObject({ contracts: 10 })
@@ -583,15 +703,15 @@ describe("the example of the next trade", () => {
 
   it("never costs more than the account holds", () => {
     const all = { sizing: { kind: "percent", percent: 100 } } as const
-    // $100 buy 123 contracts at 81.12 cents: $99.78.
+    // $100 pay for 123.27 contracts at 81.12 cents. The cent that is kept for rounding takes a hundredth of a contract off, and that is no limit to name.
     expect(next(all, 100 * DOLLAR)).toEqual({
-      contracts: 123,
-      cost: 99_777_600,
+      contracts: 123.26,
+      cost: 99_988_512,
       cut: null,
     })
     const more = { sizing: { kind: "contracts", contracts: 500 } } as const
     const cut = next(more, 100 * DOLLAR)
-    expect(cut.contracts).toBe(123)
+    expect(cut.contracts).toBe(123.26)
     expect(cut.cut).not.toBeNull()
   })
 
@@ -599,17 +719,17 @@ describe("the example of the next trade", () => {
     // The order may pay 90 cents, which is 90.63 with the fee there.
     const pays = { ...SAMPLE_TRADE, atMost: 9_000 }
     const all = money({ sizing: { kind: "percent", percent: 100 } })
-    // $100 cover 110 contracts at 90.63 cents and not 111. At the 80 cents on offer they cost 110 x 81.12 cents.
+    // $100 cover 110.32 contracts at 90.63 cents and not 110.33. At the 80 cents on offer they cost 110.32 x 81.12 cents.
     expect(exampleTrade(all, PAPER_LIMITS, 100 * DOLLAR, pays)).toEqual({
-      contracts: 110,
-      cost: 89_232_000,
+      contracts: 110.32,
+      cost: 89_491_584,
       cut: "$100.00 in cash does not cover this order and the others that are open.",
     })
-    // A largest trade of $50 buys 55 contracts at 90.63 cents, where it bought 61 at 81.12.
+    // A largest trade of $50 buys 55.16 contracts at 90.63 cents, where it bought 61.63 at 81.12.
     const capped = money({ ...HALF, maxTrade: 50 * DOLLAR })
     expect(exampleTrade(capped, PAPER_LIMITS, 1_000 * DOLLAR, pays)).toEqual({
-      contracts: 55,
-      cost: 44_616_000,
+      contracts: 55.16,
+      cost: 44_745_792,
       cut: null,
     })
     // A stake far below the account is the same at either price.
@@ -657,13 +777,13 @@ describe("the example of the next trade", () => {
   })
 
   it("follows the share of the edge that arrived, and is no trade when the odds do not beat the price", () => {
-    // Half of the stake: 5.1377% of $100 buy 6.
+    // Half of the stake: 5.1377% of $100 buy 6.33.
     expect(
       next(HALF, 100 * DOLLAR, PAPER_LIMITS, { edge: 0.5 }).contracts
-    ).toBe(6)
-    // Nothing arrived: one contract, so that the bot keeps measuring.
+    ).toBe(6.33)
+    // Nothing arrived: a hundredth of a contract, so that the bot keeps measuring.
     expect(next(HALF, 100 * DOLLAR, PAPER_LIMITS, { edge: 0 }).contracts).toBe(
-      1
+      0.01
     )
     expect(
       exampleTrade(money(HALF), PAPER_LIMITS, 100 * DOLLAR, {

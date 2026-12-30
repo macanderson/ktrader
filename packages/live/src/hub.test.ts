@@ -766,6 +766,77 @@ describe("a hub for another coin", SLOW, () => {
     )
   })
 
+  it("says which series it is about, and names its coin on every reading of the index", async () => {
+    const say = (watch: WatchOptions | null, middle: number): void => {
+      const now = Date.now()
+      for (const venue of ["kraken", "bitstamp"])
+        watch?.onQuote({
+          venue,
+          ts: now,
+          seenTs: now,
+          bid: middle - 0.5,
+          ask: middle + 0.5,
+          last: null,
+        })
+    }
+    /** A hub with a live feed and both exchanges, and what it said about the index. */
+    const open = (options: Partial<HubOptions>, price: number) => {
+      const watched: { options: WatchOptions | null } = { options: null }
+      const feed = fakeFeed()
+      feed.status = { ...feed.status, clockGapMs: 0 }
+      const { hub, events } = start(
+        NOON + 5 * MINUTE,
+        {
+          ...options,
+          openFeed: feed.open,
+          watchExchanges: (asked) => {
+            watched.options = asked
+            return { health: () => [], stop: () => undefined }
+          },
+        },
+        fakeKalshi({ price, below: 1 })
+      )
+      return { hub, events, feed, watched }
+    }
+
+    const ether = open({ of: ETHER }, 3_000)
+    expect(ether.hub.of).toBe(ETHER)
+    // The exchanges' estimate first, then the official index.
+    say(ether.watched.options, 3_000)
+    await pass(2 * SECOND)
+    const now = Date.now()
+    ether.feed.sink?.index({
+      ts: now,
+      provenTs: now,
+      value: 3_001,
+      source: "official",
+    })
+    const readings = only(ether.events, "index")
+    expect(readings.map(({ tick }) => tick.source)).toContain("estimate")
+    expect(readings.map(({ tick }) => tick.source)).toContain("official")
+    expect(new Set(readings.map(({ coin }) => coin))).toEqual(new Set(["ETH"]))
+    // A late listener hears the same.
+    const late = only(ether.hub.snapshot(), "index")
+    expect(late.length).toBeGreaterThan(0)
+    expect(new Set(late.map(({ coin }) => coin))).toEqual(new Set(["ETH"]))
+
+    // Bitcoin's readings name no coin, as they always did.
+    const bitcoin = open({}, 50_000)
+    expect(bitcoin.hub.of).toBe(BITCOIN_15M)
+    say(bitcoin.watched.options, 50_000)
+    await pass(2 * SECOND)
+    const then = Date.now()
+    bitcoin.feed.sink?.index({
+      ts: then,
+      provenTs: then,
+      value: 50_001,
+      source: "official",
+    })
+    const plain = only(bitcoin.events, "index")
+    expect(plain.length).toBeGreaterThan(1)
+    for (const reading of plain) expect("coin" in reading).toBe(false)
+  })
+
   it("names the coin whose index is missing", async () => {
     const { events } = start(NOON + 5 * MINUTE, { of: ETHER }, quietKalshi())
     await pass(SECOND)

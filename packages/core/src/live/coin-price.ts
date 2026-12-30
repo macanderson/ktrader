@@ -7,6 +7,8 @@
  */
 import { THRESHOLDS } from "../decide"
 import type { IndexTick } from "../market"
+import { modelOn, nightAt } from "../pricing/nightly"
+import type { ModelNight } from "../pricing/nightly"
 import { addReading, createWindow } from "../pricing/settlement"
 import type { SettlementWindow } from "../pricing/settlement"
 import {
@@ -57,10 +59,15 @@ export interface CoinPrice {
   closeBefore(ts: number): number | null
   /** What was known at `ts` about the average that settles everything closing at `closeTs`. */
   settlement(closeTs: number, ts: number): SettlementWindow
-  /** How lively the coin was expected to be at `ts`. Null without enough history, when that was out of date, and for a coin without numbers. */
-  volatility(ts: number): Volatility | null
-  /** How far the coin moved in the 15 minutes before `openTs`, in standard deviations expected at that moment. Null while unknown. */
-  windowBefore(openTs: number): number | null
+  /**
+   * How lively the coin was expected to be at `ts`. Null without enough history, when
+   * that was out of date, and for a coin without numbers. With `nights`, oldest first,
+   * it is the forecast from the numbers of the night that held then, and null before
+   * the first of them.
+   */
+  volatility(ts: number, nights?: readonly ModelNight[]): Volatility | null
+  /** How far the coin moved in the 15 minutes before `openTs`, in standard deviations expected at that moment. Null while unknown. `nights` as above. */
+  windowBefore(openTs: number, nights?: readonly ModelNight[]): number | null
 }
 
 /**
@@ -83,10 +90,20 @@ export function createCoinPrice(
   let minutes: readonly MinuteClose[] = []
   /** The minute still running, with its price so far. */
   let running: MinuteClose | null = null
+  /** The forecast from the coin's own numbers. It goes along with the minutes. */
   let volatility: Volatility | null = null
-  /** The answers to the last question about an earlier moment and about the window before. */
-  let earlier: { minute: number; volatility: Volatility | null } | null = null
-  let before: { openTs: number; move: number } | null = null
+  /** The answers to the last question about an earlier moment and about the window before, by the numbers that they rest on. */
+  const earlier = new WeakMap<
+    CoinModel,
+    {
+      minute: number
+      minutes: readonly MinuteClose[]
+      volatility: Volatility | null
+    }
+  >()
+  const before = new WeakMap<CoinModel, { openTs: number; move: number }>()
+  /** The coin's numbers with those of a night in place of its own. */
+  const onNights = new WeakMap<ModelNight, CoinModel>()
 
   function latest(ts: number): IndexTick | null {
     const official = readings.official[lastBefore(readings.official, ts)]
@@ -112,14 +129,30 @@ export function createCoinPrice(
       : (recent.official.at(ts) ?? recent.estimate.at(ts))
   }
 
+  /** The numbers that hold at `ts`: the coin's own, or those of a night. Null for none. */
+  function numbersAt(
+    ts: number,
+    nights: readonly ModelNight[] | undefined
+  ): CoinModel | null {
+    if (!nights || !model) return model
+    const night = nightAt(nights, ts)
+    if (!night) return null
+    const known = onNights.get(night) ?? modelOn(model, night)
+    onNights.set(night, known)
+    return known
+  }
+
   /** The forecast as it was at an earlier moment, from the minutes that had ended by then. */
-  function volatilityThen(ts: number): Volatility | null {
+  function volatilityThen(numbers: CoinModel, ts: number): Volatility | null {
     const minute = Math.floor(ts / MINUTE) * MINUTE
-    if (earlier?.minute !== minute) {
-      const known = minutes.filter((one) => one.ts <= minute)
-      earlier = { minute, volatility: forecastFrom(known) }
-    }
-    return earlier.volatility
+    const last = earlier.get(numbers)
+    // An answer from before the newest minute ended would leave it out.
+    if (last?.minute === minute && last.minutes === minutes)
+      return last.volatility
+    const known = minutes.filter((one) => one.ts <= minute)
+    const made = createVolatility(known, numbers)
+    earlier.set(numbers, { minute, minutes, volatility: made })
+    return made
   }
 
   /** About the average of the minute before `ts`, which is what windows open and settle on. */
@@ -134,8 +167,6 @@ export function createCoinPrice(
   function finish(minute: MinuteClose): void {
     if (minute.ts <= (minutes.at(-1)?.ts ?? 0)) return
     minutes = [...minutes.slice(1 - MINUTES_KEPT), minute]
-    // An answer from before this minute ended would leave it out.
-    earlier = null
     // After a long gap the forecast starts again from the minutes that are known.
     volatility =
       (volatility && addMinute(volatility, minute)) ?? forecastFrom(minutes)
@@ -143,7 +174,7 @@ export function createCoinPrice(
 
   /** The minute that ended at `ts` as the official index saw it. Null when part of that is missing or still to come. */
   function measure(ts: number): MinuteClose | null {
-    if ((readings.official.at(-1)?.ts ?? 0) <= ts) return null
+    if ((readings.official.at(-1)?.ts ?? 0) < ts) return null
     const prices = [60, 45, 30, 15, 0].flatMap((ago) => {
       const then = ts - ago * SECOND
       const reading = readings.official[lastBefore(readings.official, then)]
@@ -155,9 +186,9 @@ export function createCoinPrice(
       : { ts, close, moved: squaredMoves(prices) }
   }
 
-  /** An official reading completes the minute before its own. That one can be known already, from a history that came first. */
+  /** An official reading completes the minute that ended last, at the reading itself or before it. That one can be known already, from a history that came first. */
   function improve(readingTs: number): void {
-    const ts = (Math.ceil(readingTs / MINUTE) - 1) * MINUTE
+    const ts = Math.floor(readingTs / MINUTE) * MINUTE
     const place = lastBefore(minutes, ts)
     const known = minutes[place]
     if (known?.ts !== ts || known.moved !== undefined) return
@@ -165,7 +196,6 @@ export function createCoinPrice(
     if (!measured) return
     minutes = minutes.with(place, measured)
     volatility = forecastFrom(minutes) ?? volatility
-    earlier = null
   }
 
   return {
@@ -179,6 +209,9 @@ export function createCoinPrice(
       const end = Math.ceil(ts / MINUTE) * MINUTE
       if (running && end > running.ts) finish(running)
       if (!running || end >= running.ts) running = { ts: end, close: value }
+      // With that reading the minute is over at once: a rule that decides on the minute needs it in the odds.
+      // One that comes late can stand on an earlier minute, and the running one goes on.
+      if (ts === running.ts) finish(running)
       if (tick.source === "official") improve(tick.ts)
       return true
     },
@@ -198,7 +231,6 @@ export function createCoinPrice(
         ...minutes.filter(({ ts }) => ts > last.ts),
       ]
       volatility = forecastFrom(minutes) ?? volatility
-      earlier = null
       // A minute that nobody watched is still known by its last price on one exchange.
       for (const { ts, close: value } of closes.slice(-MINUTES_OF_READINGS))
         if (at(ts) === null)
@@ -233,22 +265,30 @@ export function createCoinPrice(
         .sort((a, b) => a.ts - b.ts)
         .reduce(addReading, createWindow(closeTs))
     },
-    volatility(ts) {
+    volatility(ts, nights) {
+      const numbers = numbersAt(ts, nights)
+      if (!numbers) return null
       const known =
-        volatility && volatility.last.ts <= ts ? volatility : volatilityThen(ts)
+        numbers === model && volatility && volatility.last.ts <= ts
+          ? volatility
+          : volatilityThen(numbers, ts)
       const oldest = ts - (LONGEST_GAP + 1) * MINUTE
       return known && known.last.ts >= oldest ? known : null
     },
-    windowBefore(openTs) {
-      if (before?.openTs === openTs) return before.move
+    windowBefore(openTs, nights) {
+      const numbers = numbersAt(openTs, nights)
+      if (!numbers) return null
+      const last = before.get(numbers)
+      if (last?.openTs === openTs) return last.move
       const from = averageBefore(openTs - WINDOW)
       const to = averageBefore(openTs)
       if (from === null || to === null) return null
-      const expected = volatilityThen(openTs)
+      const expected = volatilityThen(numbers, openTs)
       if (!expected) return null
       const variance = returnVariance(expected, openTs, openTs + WINDOW)
-      before = { openTs, move: Math.log(to / from) / Math.sqrt(variance) }
-      return before.move
+      const move = Math.log(to / from) / Math.sqrt(variance)
+      before.set(numbers, { openTs, move })
+      return move
     },
   }
 }

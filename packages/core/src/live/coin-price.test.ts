@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { THRESHOLDS } from "../decide"
 import type { IndexTick } from "../market"
+import { modelOn } from "../pricing/nightly"
+import type { ModelNight } from "../pricing/nightly"
 import { settling } from "../pricing/settlement"
 import {
   createVolatility,
   HISTORY_MINUTES,
   returnVariance,
 } from "../pricing/volatility"
-import { modelOf } from "../pricing/volatility-coins"
+import { BITCOIN_MODEL, modelOf } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import { squaredMoves } from "../readings"
 import { createRandom } from "../testing/random"
@@ -217,19 +219,61 @@ describe("the settlement average", () => {
 describe("minutes and volatility", () => {
   const closes = history(T)
 
-  it("closes a minute with its last reading, the one on the minute included", () => {
+  it("closes a minute at the reading that stands on it, and the next reading changes nothing", () => {
     const bitcoin = createCoinPrice()
     bitcoin.addHistory(closes)
     bitcoin.add(official(30, 50_100))
+    expect(bitcoin.volatility(T + 59_999)?.last.ts).toBe(T)
     bitcoin.add(official(60, 50_200))
-    expect(bitcoin.volatility(T + MINUTE)?.last.ts).toBe(T)
+    const closed = createVolatility([
+      ...closes,
+      { ts: T + MINUTE, close: 50_200 },
+    ])
+    // A rule that decides on the minute has the whole minute in its odds.
+    expect(bitcoin.volatility(T + MINUTE)).toEqual(closed)
     bitcoin.add(official(61, 50_999))
-    expect(bitcoin.volatility(T + 61_000)).toEqual(
-      createVolatility([...closes, { ts: T + MINUTE, close: 50_200 }])
-    )
+    expect(bitcoin.volatility(T + 61_000)).toEqual(closed)
     expect(bitcoin.closeBefore(T + 70_000)).toBe(50_200)
     expect(bitcoin.closeBefore(T + 30_000)).toBe(closes.at(-1)?.close)
     expect(bitcoin.closeBefore(T + 3 * MINUTE)).toBeNull()
+  })
+
+  it("closes a minute at the next reading when the one on it never comes", () => {
+    const bitcoin = createCoinPrice()
+    bitcoin.addHistory(closes)
+    for (let s = 0; s <= 59; s++) bitcoin.add(official(s, 50_000 + s))
+    expect(bitcoin.volatility(T + MINUTE)?.last.ts).toBe(T)
+    bitcoin.add(official(61, 50_999))
+    expect(bitcoin.volatility(T + 61_000)?.last).toEqual({
+      ts: T + MINUTE,
+      close: 50_059,
+      moved: squaredMoves([50_000, 50_015, 50_030, 50_045, 50_059]),
+    })
+  })
+
+  it("does not end the running minute at a late reading that stands on the one before", () => {
+    const bitcoin = createCoinPrice()
+    bitcoin.addHistory(closes)
+    for (let s = 0; s <= 57; s++) bitcoin.add(official(s, 50_000 + s))
+    // The official index is late, and the exchanges stand in across the minute.
+    bitcoin.add(estimate(60.5, 50_500))
+    expect(bitcoin.volatility(T + 60_500)?.last).toEqual({
+      ts: T + MINUTE,
+      close: 50_057,
+    })
+    bitcoin.add(official(60, 50_060))
+    const now = bitcoin.volatility(T + 60_500)
+    expect(now?.last).toEqual({
+      ts: T + MINUTE,
+      close: 50_060,
+      moved: squaredMoves([50_000, 50_015, 50_030, 50_045, 50_060]),
+    })
+    // The minute that has just begun goes on.
+    for (let s = 61; s <= 120; s++) bitcoin.add(official(s, 50_000 + s))
+    expect(bitcoin.volatility(T + 2 * MINUTE)?.last).toMatchObject({
+      ts: T + 2 * MINUTE,
+      close: 50_120,
+    })
   })
 
   it("measures how lively a minute was by its official readings 15 seconds apart", () => {
@@ -238,12 +282,15 @@ describe("minutes and volatility", () => {
     // Up 100 and back again: the closes alone would call this a quiet minute.
     const prices = [50_000, 50_100, 50_000, 50_100, 50_000]
     prices.forEach((price, i) => bitcoin.add(official(i * 15, price)))
-    bitcoin.add(official(61, 50_000))
     const moved = squaredMoves(prices)
     expect(moved).toBeCloseTo(4 * Math.log(50_100 / 50_000) ** 2, 15)
-    expect(bitcoin.volatility(T + 61_000)).toEqual(
-      createVolatility([...closes, { ts: T + MINUTE, close: 50_000, moved }])
-    )
+    const measured = createVolatility([
+      ...closes,
+      { ts: T + MINUTE, close: 50_000, moved },
+    ])
+    expect(bitcoin.volatility(T + MINUTE)).toEqual(measured)
+    bitcoin.add(official(61, 50_000))
+    expect(bitcoin.volatility(T + 61_000)).toEqual(measured)
   })
 
   it("prefers what it measured to a history of the same minutes, whichever comes first", () => {
@@ -285,12 +332,18 @@ describe("minutes and volatility", () => {
     )
     const bitcoin = filled(readings.slice(0, 58))
     bitcoin.addHistory([...closes, { ts: T + MINUTE, close: 50_010 }])
-    readings.slice(58).forEach((tick) => bitcoin.add(tick))
-    expect(bitcoin.volatility(T + 61_000)?.last).toEqual({
+    readings.slice(58, 60).forEach((tick) => bitcoin.add(tick))
+    const newest = () => bitcoin.volatility(T + 61_000)?.last
+    expect(newest()).toEqual({ ts: T + MINUTE, close: 50_010 })
+    const measured = {
       ts: T + MINUTE,
       close: 50_060,
       moved: squaredMoves([50_000, 50_015, 50_030, 50_045, 50_060]),
-    })
+    }
+    for (const tick of readings.slice(60)) {
+      bitcoin.add(tick)
+      expect(newest()).toEqual(measured)
+    }
   })
 
   it("keeps what it measured for longer than the readings themselves", () => {
@@ -437,10 +490,11 @@ describe("the window before", () => {
     // One minute short of a full history: the one that ends at the open is still running.
     bitcoin.addHistory(history(T - MINUTE, HISTORY_MINUTES - 1))
     const close = bitcoin.at(T - MINUTE) ?? 0
-    for (let s = -59; s <= 0; s++) bitcoin.add(official(s, close + 50))
+    for (let s = -59; s < 0; s++) bitcoin.add(official(s, close + 50))
     expect(bitcoin.volatility(T + 500)).toBeNull()
-    bitcoin.add(official(1, close + 50))
-    expect(bitcoin.volatility(T + 1_000)).not.toBeNull()
+    expect(bitcoin.windowBefore(T)).toBeNull()
+    bitcoin.add(official(0, close + 50))
+    expect(bitcoin.volatility(T + 500)).not.toBeNull()
     expect(bitcoin.windowBefore(T)).not.toBeNull()
   })
 
@@ -571,5 +625,86 @@ describe("a coin's own numbers", () => {
     expect(price.volatility(T + 62_000)).toBeNull()
     expect(price.volatility(T + 30_000)).toBeNull()
     expect(price.windowBefore(T)).toBeNull()
+  })
+})
+
+describe("the numbers of each night", () => {
+  const midnight = Date.UTC(2026, 11, 28)
+  const DAY = 1_440 * MINUTE
+  /** A night after which every move is expected to be larger. */
+  const nightOf = (ts: number, more: number): ModelNight => ({
+    ts,
+    hours: BITCOIN_MODEL.hours,
+    minutes: BITCOIN_MODEL.minutes.map((minute) => minute * 1.1),
+    horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+      ...horizon,
+      weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+    })),
+  })
+  const first = nightOf(midnight - DAY, 0.3)
+  const second = nightOf(midnight, 0.6)
+  const nights = [first, second]
+  const closes = history(T, 3_000)
+  const withHistory = (): CoinPrice => {
+    const bitcoin = createCoinPrice()
+    bitcoin.addHistory(closes)
+    return bitcoin
+  }
+  const expected = (ts: number, night: ModelNight) =>
+    createVolatility(
+      closes.filter((minute) => minute.ts <= ts),
+      modelOn(BITCOIN_MODEL, night)
+    )
+
+  it("make the forecast of every moment that they hold for", () => {
+    const bitcoin = withHistory()
+    expect(bitcoin.volatility(T, nights)).toEqual(expected(T, second))
+    // Midnight itself belongs to the day that ends.
+    expect(bitcoin.volatility(midnight, nights)).toEqual(
+      expected(midnight, first)
+    )
+    expect(bitcoin.volatility(midnight + MINUTE, nights)).toEqual(
+      expected(midnight + MINUTE, second)
+    )
+    expect(bitcoin.volatility(midnight, [second])).toBeNull()
+    expect(bitcoin.volatility(T, [])).toBeNull()
+  })
+
+  it("leave the forecast from the coin's own numbers as it was", () => {
+    const bitcoin = withHistory()
+    const own = bitcoin.volatility(T)
+    expect(bitcoin.volatility(T, nights)?.levels).not.toEqual(own?.levels)
+    expect(bitcoin.volatility(T)).toBe(own)
+    expect(own).toEqual(createVolatility(closes))
+  })
+
+  it("count every minute that ends, like the coin's own", () => {
+    const bitcoin = withHistory()
+    const start = closes.at(-1)?.close ?? 0
+    for (const s of range(0, 60)) bitcoin.add(official(s, start + s))
+    const now = T + MINUTE
+    expect(bitcoin.volatility(now, nights)?.last).toEqual(
+      bitcoin.volatility(now)?.last
+    )
+    expect(bitcoin.volatility(now, nights)?.last.ts).toBe(now)
+    // A night that comes in the middle of the day holds from its own midnight on.
+    const late = nightOf(midnight, 0.9)
+    expect(bitcoin.volatility(now, [first, late])?.levels).not.toEqual(
+      bitcoin.volatility(now, nights)?.levels
+    )
+  })
+
+  it("measure the window before by what they expected at the open", () => {
+    const bitcoin = withHistory()
+    const own = bitcoin.windowBefore(T) ?? NaN
+    const move = bitcoin.windowBefore(T, nights) ?? NaN
+    const [fixed, nightly] = [createVolatility(closes), expected(T, second)]
+    if (!fixed || !nightly) throw new Error("There is history enough.")
+    const usual = (of: typeof fixed) =>
+      Math.sqrt(returnVariance(of, T, T + 15 * MINUTE))
+    expect(move / own).toBeCloseTo(usual(fixed) / usual(nightly), 10)
+    expect(bitcoin.windowBefore(T)).toBe(own)
+    expect(bitcoin.windowBefore(T, nights)).toBe(move)
+    expect(bitcoin.windowBefore(T, [])).toBeNull()
   })
 })

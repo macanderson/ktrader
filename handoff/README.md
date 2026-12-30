@@ -62,7 +62,6 @@ only what someone who works in this repository should know first.
   and checks that it refuses to start without its keys. The handover during an
   update is tested with made-up time, not with two containers. Its memory limit
   of 768 MB is a guess.
-- The bot never traded against live Kalshi prices.
 - The demo exchange is proven against the stand-in only. Nobody knows yet whether
   Kalshi's own behaves the same (answers, timing, order groups, rate limits), or
   whether it lists the Bitcoin markets this bot trades, with the same tickers and
@@ -73,8 +72,6 @@ only what someone who works in this repository should know first.
   not against the real Kalshi.
 - The kept reading of the Flow history (`use cache: remote`) has only run
   without a database: [#98](https://github.com/macanderson/ktrader/issues/98).
-- The series names of the other coins were not checked against Kalshi. The
-  archive names a series without markets in its report under `empty`: [#98](https://github.com/macanderson/ktrader/issues/98).
 - Saving settings to an account never ran against the real Neon database. On the
   deployed app, change the bankroll, then open ktrader in a second browser: it
   should show the same amount: [#57](https://github.com/macanderson/ktrader/issues/57).

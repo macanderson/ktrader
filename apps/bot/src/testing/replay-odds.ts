@@ -45,7 +45,10 @@ export function engineWithOdds(
   const byTicker = new Map(markets.map((market) => [market.ticker, market]))
   const minute = Math.floor(now / MINUTE) * MINUTE
   const price = markets[0]?.floorStrike ?? 50_000
+  // One replay is about one coin. An engine of another coin has no odds for these markets.
+  const coin = markets[0]?.coin
   const engine = createEngine({
+    ...(coin !== undefined && { coin }),
     closes: Array.from({ length: MINUTES_BEFORE }, (_, i) => ({
       ts: minute - (MINUTES_BEFORE - 1 - i) * MINUTE,
       close: price * (i % 2 === 0 ? 1 : 1.0005),

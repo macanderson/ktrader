@@ -67,6 +67,40 @@ describe("exchangesFor", () => {
     expect(ether.join(" ")).not.toMatch(/BTC|btc/)
   })
 
+  /**
+   * What the exchanges' own public lists answered on 30 December 2026.
+   * Kraken, `GET /0/public/AssetPairs`: the `wsname` of the pair. For Bitcoin and
+   * Dogecoin that field still gives the names of the first version of its socket,
+   * XBT/USD and XDG/USD. With `assetVersion=1` the same list calls them BTC/USD and
+   * DOGE/USD, and that is how the second version, the one used here, names Bitcoin.
+   * Bitstamp, `GET /api/v2/markets/`: the `market_symbol`.
+   */
+  const LISTED = [
+    ["BTC", "BTC/USD", "btcusd"],
+    ["ETH", "ETH/USD", "ethusd"],
+    ["SOL", "SOL/USD", "solusd"],
+    ["XRP", "XRP/USD", "xrpusd"],
+    ["DOGE", "DOGE/USD", "dogeusd"],
+    ["HYPE", "HYPE/USD", "hypeusd"],
+    ["BNB", "BNB/USD", "bnbusd"],
+    ["ZEC", "ZEC/USD", "zecusd"],
+    ["NEAR", "NEAR/USD", "nearusd"],
+  ] as const
+
+  it.each(LISTED)(
+    "asks for %s by the names in the exchanges' lists: %s and %s",
+    (coin, krakens, bitstamps) => {
+      const [first, second] = exchangesFor(coin).map(({ subscribe }) =>
+        subscribe.map((message) => JSON.parse(message) as unknown)
+      )
+      expect(first).toMatchObject([{ params: { symbol: [krakens] } }])
+      expect(second).toMatchObject([
+        { data: { channel: `order_book_${bitstamps}` } },
+        { data: { channel: `live_trades_${bitstamps}` } },
+      ])
+    }
+  )
+
   it("is the list everyone had before for Bitcoin", () => {
     expect(exchangesFor("BTC")).toBe(EXCHANGES)
   })

@@ -24,9 +24,11 @@ import type {
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
+import type { IndexListOptions } from "@ktrader/kalshi/index-list"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { Clock } from "@ktrader/live/clock"
+import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
@@ -66,6 +68,8 @@ const SLOW_LOOK_MS = 5_000
 const LAST_LINES_MS = 5_000
 /** With a journal a look waits for nothing in the Blob store. What the store says later still counts. */
 const STORE_WAIT_MS = 1
+/** How long after the start Kalshi is asked which official indexes it sends. The prices get their lines first. */
+const ASK_INDEXES_MS = 10_000
 
 /** How the process ends. 78 is "configuration error" to systemd, which then does not start it again and again. */
 export const EXIT = { done: 0, failed: 1, wrongSettings: 78 } as const
@@ -82,6 +86,10 @@ export interface BotClients {
   /** Asked only when the environment names a database. */
   getDb(): Promise<Db | null>
   openHub(options: OpenHubOptions): Hub
+  /** Of which indexes Kalshi sends the readings to a key. Null when it does not say. Never rejects. */
+  askIndexList(
+    options: Pick<IndexListOptions, "credentials" | "url">
+  ): Promise<readonly string[] | null>
   /** Public reads of the real exchange, for results that the stream no longer shows. */
   rest: Pick<KalshiRest, "event" | "markets">
   /** The last hours of a coin. Bitcoin's unless another coin is named. */
@@ -331,6 +339,24 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
     }
 
+    /** What Kalshi says about the official indexes, for the page. Null until it has said something. */
+    let indexes: string | null = null
+    /** News and nothing more: whatever Kalshi says, or does not, the bot trades by the readings that arrive. */
+    const askForIndexes = async (): Promise<void> => {
+      if (!key.credentials) return
+      const ids = await clients.askIndexList({
+        credentials: key.credentials,
+        ...(switches.allowDemo && { url: DEMO_HOSTS.socket }),
+      })
+      indexes = indexesSent(ids)
+      log(
+        "info",
+        indexes ??
+          "Kalshi did not say which official indexes it sends to this key. The bot sees for itself which ones arrive.",
+        { event: "prices" }
+      )
+    }
+
     const findResult = resultFinder(clients.rest, (problem) =>
       log("warn", problem, { event: "result_without_value" })
     )
@@ -378,6 +404,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
+        indexes: () => indexes,
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
       }),
@@ -452,12 +479,15 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     desk.start()
     await refresh()
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
+    // Once for a process, and after the prices have their lines.
+    const stopAsking = clock.after(ASK_INDEXES_MS, () => void askForIndexes())
     // The one place that tells the desk what to follow: the coins of the runs that are on.
     const follow = seriesFollower(desk, log, () => void refresh())
 
     // One look after the other. Neither bot waits for the other.
     await Promise.all(loops.map(({ loop }) => loop.run()))
     stopRefreshing()
+    stopAsking()
     leave()
     desk.stop()
     return EXIT.done

@@ -2,7 +2,7 @@
 import { newYork } from "@ktrader/core"
 import type { FeedHealth } from "@ktrader/core"
 import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
-import { BITCOIN, BITCOIN_15M } from "@ktrader/kalshi/coins"
+import { BITCOIN, BITCOIN_15M, COINS } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
@@ -90,6 +90,24 @@ function standIn(coin: Coin): string {
   return names.length === 0
     ? `Without the official index there is no price of ${coin.name}.`
     : `Without the official index, ${coin.name}'s price is an estimate from ${listed(names)}.`
+}
+
+/**
+ * What Kalshi answered to `askIndexList`, as one line for the log and the page:
+ * of which of our coins this key gets the official index. Null when Kalshi did not say.
+ */
+export function indexesSent(ids: readonly string[] | null): string | null {
+  if (ids === null) return null
+  const names = (isListed: boolean): string[] =>
+    COINS.flatMap(({ index, name }) =>
+      ids.includes(index) === isListed ? [name] : []
+    )
+  const [sent, missing] = [names(true), names(false)]
+  if (sent.length === 0)
+    return "Kalshi lists no official index of a coin that is followed here."
+  const rest =
+    missing.length === 0 ? "" : ` It does not list that of ${listed(missing)}.`
+  return `Kalshi sends the official index of: ${listed(sent)}.${rest}`
 }
 
 /**

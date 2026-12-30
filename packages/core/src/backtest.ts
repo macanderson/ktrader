@@ -130,6 +130,17 @@ export interface BacktestStats {
 export type BacktestVerdict =
   "loses" | "too_few" | "could_be_luck" | "promising"
 
+/** What became of the bids that the turns of a rule began with, when the rule bids first. */
+export interface FirstBids {
+  sent: number
+  filled: number
+  /**
+   * Over before the data could show whether they would have filled, because its
+   * bars are too long. They count as not filled, so what they save is in no result.
+   */
+  unseen: number
+}
+
 export interface BacktestResult {
   datasetId: string
   datasetVersion: string
@@ -154,6 +165,8 @@ export interface BacktestResult {
    * results from before it was counted.
    */
   missed?: number
+  /** Missing for a rule that does not bid first, and in results from before it was counted. */
+  bids?: FirstBids
   verdict: BacktestVerdict
   /** Rules tried on this dataset so far, this one included, and the t-value that many tries demand. */
   tried: number

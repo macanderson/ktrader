@@ -22,7 +22,12 @@ import { confirmedTs } from "@ktrader/core"
 import type { FeedHealth, LiveEvent, MarketSpec } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
-import { BITCOIN_15M, seriesWith, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import {
+  BITCOIN,
+  BITCOIN_15M,
+  seriesWith,
+  UPDOWN_SERIES,
+} from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
 import { INDEX_SILENCE } from "./health"
@@ -146,7 +151,12 @@ export function createDesk(options: DeskOptions): Desk {
       one.markets = event.markets
       one.tickers = new Set(event.markets.map(({ ticker }) => ticker))
     } else if (event.type === "health") one.feeds = event.feeds
-    else if (event.type === "index" && event.tick.source === "official")
+    else if (
+      event.type === "index" &&
+      event.tick.source === "official" &&
+      // The engine drops a reading of another coin, so it does not count here either.
+      (event.coin ?? BITCOIN.id) === one.of.coin.id
+    )
       one.officialTs = confirmedTs(event.tick)
   }
 

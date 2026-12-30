@@ -121,6 +121,7 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
       seen.minutes++
       return Promise.resolve({ closes: [] })
     },
+    askIndexList: () => Promise.reject(new Error("Nobody should ask.")),
     clock: { now: step.now, ...step.timers },
     signals,
     write(line) {
@@ -396,6 +397,81 @@ describe("the start", () => {
       { hosts: DEMO_HOSTS, credentials: { keyId: "the-demo-one" } },
     ])
     expect(JSON.stringify(bot.lines)).not.toContain("PRIVATE KEY-----")
+  })
+
+  describe("the question which official indexes Kalshi sends", () => {
+    const KEY = { KALSHI_API_KEY_ID: "one", KALSHI_PRIVATE_KEY: privateKey }
+    const told = (bot: Started): string[] =>
+      bot.lines.flatMap(({ message }) =>
+        message.includes("official index") ? [message] : []
+      )
+
+    it("is asked once, after the start, and its answer is in the log and in the status of both bots", async () => {
+      const asked: unknown[] = []
+      const bot = processWith(KEY, {
+        askIndexList(options) {
+          asked.push(options)
+          return Promise.resolve(["ETHUSD_RTI", "BRTI"])
+        },
+      })
+      await bot.run(9_000)
+      expect(asked).toEqual([])
+      expect(await readBotStatus(bot.store, OWNER)).toMatchObject({
+        indexes: null,
+      })
+      await bot.run(60_000)
+      // The key that reads the prices, at the real exchange, and once for the process.
+      expect(asked).toMatchObject([{ credentials: { keyId: "one" } }])
+      expect(asked).not.toMatchObject([{ url: expect.anything() as unknown }])
+      const words = told(bot)
+      expect(words).toEqual([
+        expect.stringMatching(
+          /^Kalshi sends the official index of: Bitcoin and Ethereum\. /
+        ),
+      ])
+      for (const owner of [OWNER, { ...OWNER, side: "real" } as const])
+        expect(await readBotStatus(bot.store, owner)).toMatchObject({
+          indexes: words[0],
+        })
+    })
+
+    it("changes nothing when Kalshi does not say", async () => {
+      const bot = processWith(KEY, {
+        askIndexList: () => Promise.resolve(null),
+      })
+      await bot.arm()
+      await bot.run(15_000)
+      expect(told(bot)).toEqual([
+        "Kalshi did not say which official indexes it sends to this key. The bot sees for itself which ones arrive.",
+      ])
+      expect(await readBotStatus(bot.store, OWNER)).toMatchObject({
+        indexes: null,
+        state: "running",
+        problem: null,
+      })
+      expect(bot.events()).not.toContain("unhandled")
+    })
+
+    it("goes to the demo exchange with the demo's key, and to nobody without a key", async () => {
+      const asked: unknown[] = []
+      const askIndexList: BotClients["askIndexList"] = (options) => {
+        asked.push(options)
+        return Promise.resolve(null)
+      }
+      const demo = {
+        BOT_ALLOW_DEMO: "true",
+        KALSHI_DEMO_API_KEY_ID: "the-demo-one",
+        KALSHI_DEMO_PRIVATE_KEY: privateKey,
+      }
+      await processWith(demo, { askIndexList }).run(15_000)
+      expect(asked).toMatchObject([
+        { credentials: { keyId: "the-demo-one" }, url: DEMO_HOSTS.socket },
+      ])
+      const bot = processWith({}, { askIndexList })
+      await bot.run(15_000)
+      expect(asked).toHaveLength(1)
+      expect(told(bot)).toEqual([])
+    })
   })
 
   it("asks for the database when the environment names one", async () => {

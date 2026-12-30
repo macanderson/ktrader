@@ -581,6 +581,20 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps what Kalshi says about the official indexes, and does without it when it is no text", async () => {
+    const store = memoryStore()
+    for (const indexes of [
+      "Kalshi sends the official index of: Bitcoin.",
+      null,
+    ]) {
+      await writeBotStatus(store, owner, { ...status, indexes })
+      expect(await readBotStatus(store, owner)).toEqual({ ...status, indexes })
+    }
+    const broken = { ...status, indexes: ["BRTI"] } as never
+    await writeBotStatus(store, owner, broken)
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
   it("keeps what the account is worth and the reading of the edge, and does without one that is damaged", async () => {
     const edge = {
       share: 0.82,

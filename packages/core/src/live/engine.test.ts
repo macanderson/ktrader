@@ -4,10 +4,13 @@ import { feePerContract } from "../fees"
 import { market, OPEN, print } from "../flow/testing"
 import { FEATURES } from "../learning/features"
 import { learnedWith } from "../learning/testing"
+import { combine, trustAt } from "../learning/trust"
 import { impliedOdds } from "../market"
 import type { MarketSpec, Print, Quote } from "../market"
 import type { CalendarEvent } from "../news"
 import { fairValue } from "../pricing/fair-value"
+import { modelOn } from "../pricing/nightly"
+import type { ModelNight, NightlyNumbers } from "../pricing/nightly"
 import {
   addReading,
   createWindow,
@@ -15,7 +18,7 @@ import {
 } from "../pricing/settlement"
 import { createVolatility, returnVariance } from "../pricing/volatility"
 import type { MinuteClose } from "../pricing/volatility"
-import { modelOf } from "../pricing/volatility-coins"
+import { BITCOIN_MODEL, modelOf } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import type { CompleteFrom, LiveEvent, TradesReadAt } from "../stream"
 import { createScenario } from "../testing/scenario"
@@ -298,6 +301,12 @@ describe("another coin", () => {
   })
   const etherQuote = (seconds: number): LiveEvent =>
     quote(seconds, 60, 61, { ticker: ether.ticker })
+  /** A reading of another coin's index than Bitcoin's names its coin. */
+  const tickOf = (coin: string, seconds: number, value: number): LiveEvent => ({
+    type: "index",
+    tick: { ts: at(seconds), value, source: "official" },
+    coin,
+  })
 
   function numbersOf(coin: string): CoinModel {
     const model = modelOf(coin)
@@ -327,7 +336,7 @@ describe("another coin", () => {
 
   it("prices a window of Ether with Ether's numbers", () => {
     const engine = start({ coin: "ETH", closes: etherHistory })
-    play(engine, hello(200), markets(ether), tick(200, 3_004))
+    play(engine, hello(200), markets(ether), tickOf("ETH", 200, 3_004))
     const { desk } = engine.read(at(200.5))
 
     const own = oddsOf(ether, etherHistory, 3_004, numbersOf("ETH"))
@@ -348,7 +357,13 @@ describe("another coin", () => {
   it("trades Ether on Ether's odds once results have backed them", () => {
     const learned = { KXETH15M: learnedWith(0.5, 0.02, OPEN) }
     const engine = start({ coin: "ETH", closes: etherHistory, learned })
-    play(engine, hello(200), markets(ether), tick(200, 3_020), etherQuote(200))
+    play(
+      engine,
+      hello(200),
+      markets(ether),
+      tickOf("ETH", 200, 3_020),
+      etherQuote(200)
+    )
     const { score, fair } = current(engine.read(at(200)).desk)
     expect(fair).toEqual(
       oddsOf(ether, etherHistory, 3_020, numbersOf("ETH")).fair
@@ -379,7 +394,7 @@ describe("another coin", () => {
     play(engine, hello(0), markets(unknown))
     play(
       engine,
-      ...range(0, 200).map((s) => tick(s, 50_300)),
+      ...range(0, 200).map((s) => tickOf("NOPE", s, 50_300)),
       quote(200, 60, 61, { ticker: unknown.ticker })
     )
     const { desk } = engine.read(at(200))
@@ -407,6 +422,24 @@ describe("another coin", () => {
     expect(engine.features(unknown.ticker, at(200))).toBeNull()
   })
 
+  it("drops a reading of another coin's index, and takes its own", () => {
+    // Bitcoin's engine hears a reading that says it is Ether's.
+    const bitcoins = start()
+    play(bitcoins, hello(200), markets(window), tickOf("ETH", 200, 50_300))
+    expect(bitcoins.read(at(200)).desk.index).toBeNull()
+    // Ether's engine hears one that names no coin: that is Bitcoin's.
+    const ethers = start({ coin: "ETH", closes: etherHistory })
+    play(ethers, hello(200), markets(ether), tick(200, 3_004))
+    expect(ethers.read(at(200)).desk.index).toBeNull()
+    expect(ethers.view(ether.ticker, at(200))?.model ?? null).toBeNull()
+
+    play(bitcoins, tick(201, 50_300))
+    play(ethers, tickOf("ETH", 201, 3_004))
+    expect(bitcoins.read(at(201)).desk.index?.value).toBe(50_300)
+    expect(ethers.read(at(201)).desk.index?.value).toBe(3_004)
+    expect(ethers.view(ether.ticker, at(201))?.model).toBeGreaterThan(0.5)
+  })
+
   it("has no odds for a market about another coin than its own", () => {
     // An engine follows one index. Bitcoin's says nothing about Ether, even where the strike would fit.
     const other = market({ ticker: ether.ticker, coin: "ETH" })
@@ -424,7 +457,7 @@ describe("another coin", () => {
     expect(engine.features(other.ticker, at(200))).toBeNull()
     // The other way round: Ether's engine has nothing to say about a Bitcoin market.
     const ethers = start({ coin: "ETH", learned })
-    play(ethers, hello(200), markets(other, window), tick(200, 50_300))
+    play(ethers, hello(200), markets(other, window), tickOf("ETH", 200, 50_300))
     play(ethers, quote(200, 60, 61), etherQuote(200))
     expect(ethers.view(other.ticker, at(200))?.model).toBeGreaterThan(0.8)
     expect(ethers.view(window.ticker, at(200))?.model).toBeNull()
@@ -1488,6 +1521,131 @@ describe("one contract for a trading rule", () => {
       bidQty: 0,
       quoteAgeMs: Infinity,
       blended: null,
+    })
+  })
+
+  it("says which minute the odds rest on, so that a decision on the minute can wait for its last reading", () => {
+    const engine = start()
+    const minuteTs = (seconds: number) =>
+      engine.view(window.ticker, at(seconds))?.minuteTs
+    play(engine, hello(120), markets(window))
+    play(engine, ...range(121, 239).map((s) => tick(s, 50_000 + s)))
+    // Four minutes into the window. The reading that ends the fourth is still on its way.
+    expect(minuteTs(240.1)).toBe(at(180))
+    const before = engine.view(window.ticker, at(240.1))?.model
+    play(engine, tick(240, 50_239))
+    expect(minuteTs(240.1)).toBe(at(240))
+    // The price is the same. The odds have one minute more to go by.
+    expect(engine.view(window.ticker, at(240.1))?.model).not.toBe(before)
+    expect(minuteTs(299.9)).toBe(at(240))
+
+    const young = start({ closes: [] })
+    play(young, hello(200), markets(window), tick(200, 50_000))
+    expect(young.view(window.ticker, at(200))).toMatchObject({
+      model: null,
+      minuteTs: null,
+    })
+  })
+
+  describe("with the numbers that are learned each night", () => {
+    const { ticker, closeTs, seriesTicker } = window
+    const midnight = Math.floor(OPEN / (24 * HOUR)) * 24 * HOUR
+    const nightOf = (ts: number, more: number): ModelNight => ({
+      ts,
+      hours: BITCOIN_MODEL.hours,
+      minutes: BITCOIN_MODEL.minutes,
+      horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+        ...horizon,
+        weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+      })),
+    })
+    const night = nightOf(midnight, 0.8)
+    const lessons = learnedWith(0.8, 0.02, OPEN)
+    const nightly: NightlyNumbers = {
+      nights: { BTC: [night] },
+      learned: { [seriesTicker]: lessons },
+    }
+    const following = (over: Partial<EngineInputs> = {}): Engine => {
+      const engine = start({ ...proven, ...over })
+      play(engine, hello(200), markets(window))
+      play(engine, tick(200, 50_060), quote(200, 58, 59))
+      return engine
+    }
+    const oddsOf = (engine: Engine, numbers?: "nightly") => {
+      const view = engine.view(ticker, at(200), numbers)
+      return {
+        model: view?.model,
+        blended: view?.blended,
+        nightTs: view?.nightTs,
+      }
+    }
+
+    it("gives a rule that asks for them the odds of the night, with the trust that belongs to these odds", () => {
+      const engine = following({ nightly })
+      const volatility = createVolatility(
+        history(),
+        modelOn(BITCOIN_MODEL, night)
+      )
+      const reading = {
+        ts: at(200),
+        value: 50_060,
+        source: "official",
+      } as const
+      const forecast =
+        volatility &&
+        forecastAverage(addReading(createWindow(closeTs), reading), volatility)
+      const model = (forecast && fairValue(window, forecast)?.yes) ?? NaN
+      expect(oddsOf(engine, "nightly")).toEqual({
+        model,
+        blended: combine(
+          trustAt(lessons, at(200)),
+          window,
+          at(200),
+          model,
+          0.585
+        ).odds,
+        nightTs: midnight,
+      })
+    })
+
+    it("leaves everything else on the fixed numbers", () => {
+      const engine = following({ nightly })
+      const without = following()
+      const fixed = oddsOf(without)
+      expect(fixed.nightTs).toBeNull()
+      expect(oddsOf(engine)).toEqual(fixed)
+      expect(oddsOf(engine, "nightly").model).not.toBe(fixed.model)
+      // In whatever order they are asked for.
+      expect(oddsOf(engine)).toEqual(fixed)
+      expect(engine.read(at(200))).toEqual(without.read(at(200)))
+      expect(engine.features(ticker, at(200))).toEqual(
+        without.features(ticker, at(200))
+      )
+    })
+
+    it.each<[string, NightlyNumbers | undefined]>([
+      ["nothing was learned at night", undefined],
+      ["the coin has no night yet", { ...nightly, nights: {} }],
+      ["only another coin has one", { ...nightly, nights: { ETH: [night] } }],
+      [
+        "the first night is still to come",
+        { ...nightly, nights: { BTC: [nightOf(at(300), 0.8)] } },
+      ],
+      ["nobody knows how far to trust its odds", { ...nightly, learned: {} }],
+    ])("lets the fixed ones stand in while %s", (_why, known) => {
+      expect(oddsOf(following({ nightly: known }), "nightly")).toEqual(
+        oddsOf(following())
+      )
+    })
+
+    it("takes up a new night while it runs", () => {
+      const engine = following()
+      engine.update({ nightly })
+      expect(oddsOf(engine, "nightly").nightTs).toBe(midnight)
+      const before = oddsOf(engine, "nightly").model
+      const again = nightOf(midnight, 1.4)
+      engine.update({ nightly: { ...nightly, nights: { BTC: [again] } } })
+      expect(oddsOf(engine, "nightly").model).not.toBe(before)
     })
   })
 
