@@ -1044,7 +1044,7 @@ describe("the cash check of an account", () => {
           qty = fit(...asked)
           isOver = true
         },
-        position: () => flatPosition("TEST"),
+        positions: () => [],
         entries: () => [],
         fills: () =>
           has === 0
@@ -1052,6 +1052,7 @@ describe("the cash check of an account", () => {
             : [
                 {
                   clientId: "held",
+                  ticker: held.ticker,
                   book: held.qty > 0 ? "bid" : "ask",
                   price: held.qty > 0 ? each : PRICE_ONE - each,
                   qty: has,
