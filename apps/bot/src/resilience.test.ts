@@ -1,7 +1,12 @@
 /** What the bot does when something goes wrong for a moment: it must not end its run over it, and it must come back by itself. */
 import type { OrderRequest, Position } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
-import { openAccount, recordFill } from "@ktrader/core/risk/account"
+import {
+  openAccount,
+  openPositions,
+  recordFill,
+} from "@ktrader/core/risk/account"
+import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
 import { readBotControl, stopBot } from "@ktrader/db"
 import { afterEach, describe, expect, it } from "vitest"
@@ -19,6 +24,7 @@ import {
 import type { Bench } from "./testing/bench"
 import {
   A,
+  first,
   positionOf,
   setUp,
   stopAll,
@@ -489,6 +495,112 @@ describe("what the exchange holds", () => {
     expect(stops).toMatchObject([{ runId: first, reason: "too_many_errors" }])
     const { control } = await readBotControl(desk.store, desk.owner)
     expect(control.enabled).toBe(true)
+  })
+})
+
+describe("a restart while the bid of a turn waits", () => {
+  type Desk = Awaited<ReturnType<typeof setUp>>
+  /** Bids for two YES contracts for five seconds, then buys at once what the bid left. One turn only, so that no later turn is in the count. */
+  const BID_FIRST = ruleWith({
+    every: 60,
+    size: { kind: "contracts", contracts: 2 },
+    order: { kind: "take", maxSlippage: 0, bidFirst: 5 },
+  })
+  const TURN = first.closeTs - 13 * 60_000
+
+  /**
+   * A bot whose bid waits at 60 cents, right after the turn with 13 minutes left.
+   *
+   * An answer that is on its way during a long jump of the clock looks as old as the jump, and the
+   * gateway trusts nothing older than five seconds. So the long jump ends three seconds before the
+   * turn, and the short one waits until the gateway has read the exchange's records again.
+   */
+  const withBid = async (): Promise<{ desk: Desk; old: Trader }> => {
+    const desk = await setUp()
+    const old = desk.trader("a")
+    await desk.arm(BID_FIRST)
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+    })
+    const { clock, exchange } = desk
+    const readings = () =>
+      exchange.requests.filter(
+        ({ call }) => call === "GET /exchange/user_data_timestamp"
+      ).length
+    clock.jump(TURN - 3_000 - clock.now())
+    const before = readings()
+    await desk.until(() => {
+      expect(readings()).toBeGreaterThanOrEqual(before + 2)
+    })
+    clock.jump(TURN + 200 - clock.now())
+    desk.show(A, 60, 62)
+    await desk.until(() => {
+      expect(exchange.floor.resting(A)).toMatchObject([
+        { price: 6_000, qty: 2 * CONTRACT, postOnly: true },
+      ])
+      expect(openOrders(old.state?.ledger ?? {})).toMatchObject([
+        { status: "resting" },
+      ])
+    })
+    return { desk, old }
+  }
+  /** The process ends, and someone sells into the bid while nobody is there: five contracts go to the others who bid 60 cents, the sixth to the bot. */
+  const dieAndFillOne = (desk: Desk, old: Trader): void => {
+    desk.kill(old)
+    desk.exchange.floor.trade(A, "no", 6_000, 6 * CONTRACT)
+    expect(desk.held(A)).toBe(CONTRACT)
+  }
+
+  it("books what the bid bought while nobody looked, and buys only the rest", async () => {
+    const { desk, old } = await withBid()
+    dieAndFillOne(desk, old)
+
+    const next = desk.trader("b")
+    await desk.until(() => {
+      expect(positionOf(next, A)).toBe(2 * CONTRACT)
+      expect(openOrders(next.state?.ledger ?? {})).toEqual([])
+    })
+    // One contract at the bid of 60 cents, and the one that the bid left at the 62 cents on offer.
+    expect(openPositions(next.state!.account)).toMatchObject([
+      { ticker: A, qty: 2 * CONTRACT, cost: (60 + 62) * 10_000 },
+    ])
+    expect(next.state?.account.cash).toBe(desk.exchange.floor.account(0).cash)
+    await desk.pass(600)
+    // The bid, and one order for the one contract. Nothing waits, and nothing was bought twice.
+    expect(desk.created()).toHaveLength(2)
+    expect(desk.exchange.floor.resting(A)).toEqual([])
+    expect(desk.held(A)).toBe(2 * CONTRACT)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      stopReason: null,
+      runId: old.state?.run?.id,
+      openOrders: [],
+    })
+  })
+
+  it("leaves no bid behind and buys nothing more when the turn is over by then", async () => {
+    const { desk, old } = await withBid()
+    dieAndFillOne(desk, old)
+    // Four seconds before the next turn: too late for one more order of this one.
+    desk.clock.jump(TURN + 56_000 - desk.clock.now())
+
+    const next = desk.trader("b")
+    await desk.until(() => {
+      expect(next.isHolding).toBe(true)
+      expect(positionOf(next, A)).toBe(CONTRACT)
+      expect(openOrders(next.state?.ledger ?? {})).toEqual([])
+      expect(next.state?.rules[A]?.attempt ?? null).toBeNull()
+    })
+    await desk.pass(600)
+    expect(desk.created()).toHaveLength(1)
+    expect(desk.exchange.floor.resting(A)).toEqual([])
+    expect(desk.held(A)).toBe(CONTRACT)
+    expect(next.state?.account.cash).toBe(desk.exchange.floor.account(0).cash)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      stopReason: null,
+      runId: old.state?.run?.id,
+    })
   })
 })
 
