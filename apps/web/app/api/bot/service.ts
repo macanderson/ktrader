@@ -375,7 +375,7 @@ async function readRecord({
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
     const [runs, tallies, orders] = await Promise.all([
-      listRuns(db, viewer, { limit: 1, modes: [mode] }),
+      listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
       listTradeTallies(db, viewer, mode, MOST_TRADES),
       listOrderTallies(db, viewer, mode),
     ])
@@ -395,6 +395,23 @@ async function readRecord({
       mode,
       all: viewOf(() => true),
       run: newest ? viewOf((runId) => runId === newest.id) : null,
+      runs: runs.rows.map(({ id, startedTs, endedTs, stopReason, pnl }) => {
+        const { sent, filled, partly, filledQty } = orderStats(
+          orders.filter(({ runId }) => runId === id)
+        )
+        const own = tallies.filter(({ runId }) => runId === id)
+        return {
+          id,
+          startedTs,
+          endedTs,
+          stopReason,
+          markets: mergeTallies(own).length,
+          sent,
+          filled: filled + partly,
+          qty: filledQty,
+          pnl,
+        }
+      }),
       isCut: tallies.length === MOST_TRADES,
     }
   } catch (error) {

@@ -3,6 +3,7 @@
  * was sent: the buttons open their dialogs, and every command is answered
  * with a no.
  */
+import type { TurnReport } from "@ktrader/core/records/turn-counts"
 import type {
   BotControl,
   BotStatus,
@@ -61,6 +62,59 @@ const [position] = sampleBot.positions
 const [waiting] = sampleBot.openOrders
 const TICKER = position?.ticker ?? ""
 const CLOSE = SAMPLE_NOW + 6 * MINUTE + 42 * SECOND
+
+/** A day of looks, most of them at a fair price. */
+const COUNTS: TurnReport = {
+  sinceTs: SAMPLE_NOW - 26 * 60 * MINUTE,
+  today: {
+    bought: 9,
+    fair: 412,
+    no_odds: 14,
+    spread: 22,
+    ordered: 9,
+    filled: 7,
+    unfilled: 2,
+    markets: 3,
+  },
+  day: {
+    bought: 37,
+    fair: 1_102,
+    no_odds: 61,
+    spread: 48,
+    off: 12,
+    ordered: 37,
+    filled: 27,
+    partly: 1,
+    unfilled: 9,
+    markets: 12,
+  },
+  run: {
+    bought: 13,
+    fair: 260,
+    no_odds: 9,
+    ordered: 13,
+    filled: 11,
+    unfilled: 2,
+    markets: 3,
+  },
+  windows: [
+    {
+      openTs: CLOSE - 15 * MINUTE,
+      closeTs: CLOSE,
+      tally: { bought: 2, fair: 6, ordered: 2, filled: 2, markets: 1 },
+    },
+    {
+      openTs: CLOSE - 30 * MINUTE,
+      closeTs: CLOSE - 15 * MINUTE,
+      tally: { fair: 11, no_odds: 2, spread: 1 },
+    },
+    {
+      openTs: CLOSE - 45 * MINUTE,
+      closeTs: CLOSE - 30 * MINUTE,
+      tally: { off: 13 },
+    },
+  ],
+}
 
 /** The log from its first line on. The chain values are placeholders: the gallery shows no hash. */
 const chained = (lines: SignalLine[]): SignalEntry[] =>
@@ -402,6 +456,7 @@ function botSample({
       ...status,
       rule: { checksum: CHECKSUM, counted: false },
       turns,
+      ...(turns.length > 0 && { counts: COUNTS }),
       signals: head,
       money: DEFAULT_MONEY,
       paperOpenedTs: 0,
@@ -452,6 +507,19 @@ function botSample({
       mode: status.mode,
       all: RECORD,
       run: null,
+      runs: [
+        {
+          id: status.runId ?? "r1",
+          startedTs: status.heartbeatTs - 5 * 3_600_000,
+          endedTs: null,
+          stopReason: null,
+          markets: 3,
+          sent: 13,
+          filled: 11,
+          qty: 13_000,
+          pnl: status.pnlTotal,
+        },
+      ],
       isCut: false,
     },
     commands: { state: "ready", entries: COMMANDS },

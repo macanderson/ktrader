@@ -1,6 +1,6 @@
 "use client"
 
-import type { Desk } from "@ktrader/core"
+import type { BotStatusDetails, Desk } from "@ktrader/core"
 import { ruleOf } from "@ktrader/core/bot"
 import type { Decision } from "@ktrader/core/records/decisions"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
@@ -62,6 +62,7 @@ import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
+import { TurnsPanel } from "@/components/views/bot-turns"
 import { BotStrategy } from "@/components/strategy-results/bot-strategy"
 import {
   useCall,
@@ -218,6 +219,7 @@ const CARD = "rounded-xl border bg-card"
 export function LiveTab({
   now,
   hasReport,
+  counts,
   commit,
   record,
   failed,
@@ -228,6 +230,8 @@ export function LiveTab({
   now: number
   /** Whether a bot has said what it holds. */
   hasReport: boolean
+  /** How often it looked and what came of it. An older bot does not say. */
+  counts: BotStatusDetails["counts"]
   /** The version that runs on the web, for the command that updates an older bot. */
   commit: string | null
   /** Null until it has been read. */
@@ -252,6 +256,7 @@ export function LiveTab({
         )}
       </div>
       <Minutes commit={commit} />
+      {hasReport && <TurnsPanel counts={counts} />}
       <LastResults record={record} failed={failed} onHistory={onHistory} />
     </div>
   )

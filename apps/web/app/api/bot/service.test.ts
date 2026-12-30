@@ -1604,6 +1604,17 @@ describe("the history", () => {
         mode: "paper",
         all: { orders: { sent: 131 }, trades: { settled: 0, winRate: null } },
         run: { orders: { sent: 130 } },
+        // Every run is there, so an older one is never hidden behind a short new one.
+        runs: [
+          {
+            id: "run-1",
+            endedTs: null,
+            markets: 0,
+            sent: 130,
+            pnl: -4_250_000,
+          },
+          { id: "run-0", stopReason: "expired", markets: 0, sent: 1 },
+        ],
         isCut: false,
       })
       if (first.state !== "ready") throw new Error("No orders were read.")

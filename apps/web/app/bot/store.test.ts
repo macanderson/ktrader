@@ -425,6 +425,7 @@ describe("the page's side of the bot", () => {
           mode: "paper",
           all: view,
           run: null,
+          runs: [],
           isCut: false,
         },
       }

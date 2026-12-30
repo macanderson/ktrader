@@ -27,6 +27,12 @@ this order:
 9. Only then sends the orders, cancels and renewals.
 10. Writes its status (`status.json`) and, with a database, the run's history.
 
+A look waits a quarter of a second at most for the commands and for the status
+(`storeWaitMs`). When the store is slower the look goes on, and the answer counts at the
+look after it came. Only the first read of the commands is always waited for, and so is
+the last status of a shift. Steps 7 and 8 are always waited for, because no order may
+leave before them.
+
 If step 7 or 8 fails, nothing is sent. The order stays in the books as one that
 never left, and the rule tries again with a new id.
 
@@ -218,7 +224,9 @@ is on, the page starts the bot only after it has read the last command.
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
-over, also when the order did not fill or the limits refused it. A `cooldown` counts
+over, also when the order did not fill or the limits refused it. While the price is older
+than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
+and tries again at every look, so a price that comes a second late still buys. A `cooldown` counts
 from the turn that sent an order: the turns before its end are left out, and the live
 log says so. One no longer than `every` changes nothing. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window
@@ -243,6 +251,7 @@ The fields the page needs most:
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
 | `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
+| `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -255,6 +264,27 @@ The fields the page needs most:
 | `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                          |
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                   |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                  |
+
+**The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
+number for each thing that can come of a turn: bought, or the reason why not. The
+reasons are the answers of the rule engine and of the limits, not a second judgement. It
+also counts orders by how they ended, and markets in which something was bought. There
+is a count for today in New York, for the last 24 hours, for the run, and for each of
+the 12 newest windows. The last 24 hours are the hour under way and the 23 before
+it. A turn that comes while the bot is off, starting or only closing counts as `off`, as
+long as its process runs. The counts are part of the books, so a restart goes on with
+them. A new run starts its own count.
+
+| Name                               | Counts                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `bought`                           | Turns whose order went out                                                       |
+| `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
+| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
+| `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
+| `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
+| `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
+| `markets`                          | Markets with at least one order that filled. This is what the page calls a trade |
 
 `halted` means the bot stopped itself and wants the owner to look: a limit for the run,
 books that do not match the exchange, an order whose fate nobody can find out,
@@ -331,8 +361,8 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 
 | Tab     | Holds                                                                                                        |
 | ------- | ------------------------------------------------------------------------------------------------------------ |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far                      |
-| History | What is over: the trade record, profit, orders, the signal log, the live log, commands                       |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys      |
+| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands            |
 | Setup   | What the owner decides: the 90-day run, the trading settings, the strategy, the limits, how far each stop is |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
@@ -352,6 +382,11 @@ minute, on its own prices and inside its limits.
 turns as numbers, with the reason where nothing was bought. The signal log has
 the buys and what was filled. A bot from before `status.turns` tells only what it
 buys, and the page then shows the command that updates it.
+
+**Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
+looks it took, how many bought, what became of the orders, and every reason with its
+number. Orders and trades have their own numbers there, because 13 orders in one market are
+one trade.
 
 **Prices of another contract are never mixed in.** Practice prices carry another
 ticker, so on `?practice` the Live tab says that it has no live prices.
@@ -374,7 +409,9 @@ the fills of each market (`listTradeTallies`) and joins the result from the
 journal. `packages/core/src/records/bot-trades.ts` works out every figure from
 that, after fees. A trade without a result counts as waiting and is in no other
 figure. The break-even win rate is the share of trades that has to win for wins and
-losses of the average size to cancel out. The newest 5,000 lines are read, one for
+losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
+markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
+run that is chosen there. The newest 5,000 lines are read, one for
 each market of a run.
 
 ## Limits and stops
@@ -706,6 +743,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
+| `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |

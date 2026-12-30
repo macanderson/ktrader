@@ -8,6 +8,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import {
   DIRECTION_TEXT,
@@ -29,10 +30,12 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
+import { STOP_WORDS } from "@ktrader/ui/lib/words"
 import * as React from "react"
 
 import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
 import { comparedWords } from "@/app/bot/live-words"
+import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { sideOn, tickerName } from "@/lib/records"
 
@@ -292,7 +295,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           size="large"
           label="Trades"
           value={count(trades.settled)}
-          note={`${count(trades.waiting)} waiting for a result`}
+          note={`Markets with a result. ${count(trades.waiting)} more wait for theirs`}
         />
         <StatTile
           size="large"
@@ -362,12 +365,18 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
       </Group>
       <Group title="Orders">
         <StatRow>
-          <StatTile label="Sent" value={count(orders.sent)} />
-          <StatTile label="Filled" value={count(orders.filled)} />
-          <StatTile label="Partly filled" value={count(orders.partly)} />
-          <StatTile label="Not filled" value={count(orders.unfilled)} />
+          <StatTile label="Orders sent" value={count(orders.sent)} />
           <StatTile
-            label="Fill rate"
+            label="Orders filled in full"
+            value={count(orders.filled)}
+          />
+          <StatTile
+            label="Orders filled in part"
+            value={count(orders.partly)}
+          />
+          <StatTile label="Orders not filled" value={count(orders.unfilled)} />
+          <StatTile
+            label="Contracts filled"
             value={known(orders.fillRate, (rate) => percent(rate, 1))}
             note={`${contracts(orders.filledQty)} of ${contracts(orders.qty)} contracts`}
           />
@@ -401,6 +410,96 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
         <Recent trades={recent} own={own} />
       </Group>
     </div>
+  )
+}
+
+/** Every run in a line. The newest one can be short, and what the day brought is then in those before it. */
+export function Runs({
+  record,
+  shown,
+  isBusy,
+  onRun,
+}: {
+  record: TradeRecord | null
+  /** The run whose profit and orders are on the page. */
+  shown: string | null
+  isBusy: boolean
+  onRun: (runId: string) => void
+}) {
+  if (record?.state !== "ready" || record.runs.length === 0) return null
+  return (
+    <Panel
+      title="Runs"
+      description="A run lasts from a start of the bot to its end. Choose one to see its profit and its orders below"
+    >
+      <div className="max-h-96 overflow-y-auto">
+        <DataTable
+          caption="Runs, newest first"
+          rows={record.runs}
+          keyOf={({ id }) => id}
+          columns={[
+            {
+              head: "Started",
+              cell: ({ startedTs, endedTs, stopReason }) => (
+                <span className="whitespace-nowrap">
+                  <span className="block font-medium tabular-nums">
+                    {momentWords(startedTs)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {endedTs === null
+                      ? "Still open"
+                      : `${stopReason ? STOP_WORDS[stopReason].title : "Ended"}, ${momentWords(endedTs)}`}
+                  </span>
+                </span>
+              ),
+            },
+            {
+              head: "Markets",
+              numeric: true,
+              cell: ({ markets }) => count(markets),
+            },
+            {
+              head: "Orders",
+              numeric: true,
+              cell: ({ sent, filled }) => (
+                <span className="whitespace-nowrap">
+                  {count(sent)} sent, {count(filled)} filled
+                </span>
+              ),
+            },
+            {
+              head: "Contracts",
+              numeric: true,
+              wideOnly: true,
+              cell: ({ qty }) => contracts(qty),
+            },
+            {
+              head: "Profit",
+              numeric: true,
+              cell: ({ pnl }) => <Money amount={pnl} />,
+            },
+            {
+              head: "Below",
+              numeric: true,
+              cell: ({ id, startedTs }) =>
+                id === shown ? (
+                  <span className="text-muted-foreground">Shown</span>
+                ) : (
+                  <Button
+                    variant="outline"
+                    disabled={isBusy}
+                    aria-label={`Show the run of ${momentWords(startedTs)}`}
+                    onClick={() => onRun(id)}
+                    className="touch-target"
+                  >
+                    Show
+                  </Button>
+                ),
+            },
+          ]}
+        />
+      </div>
+    </Panel>
   )
 }
 

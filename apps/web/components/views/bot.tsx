@@ -89,7 +89,7 @@ import {
   LiveViewProvider,
   type SaveOwnPrice,
 } from "@/components/views/bot-live"
-import { BotRecord } from "@/components/views/bot-record"
+import { BotRecord, Runs } from "@/components/views/bot-record"
 import { RowsSkeleton } from "@/components/views/now"
 import { sideOn, tickerName, tradeWords } from "@/lib/records"
 
@@ -202,6 +202,7 @@ export function BotView({
           <LiveTab
             now={now}
             hasReport={reading.status !== null}
+            counts={reading.status?.counts}
             commit={reading.commit}
             record={history?.record ?? null}
             failed={failed}
@@ -265,6 +266,12 @@ function HistoryTab({
         record={history?.record ?? null}
         own={history?.own ?? null}
         failed={failed}
+      />
+      <Runs
+        record={history?.record ?? null}
+        shown={orders?.state === "ready" ? orders.runId : null}
+        isBusy={busy.run}
+        onRun={handlers.onRun}
       />
       <Profit orders={orders} failed={failed} />
       <div className={COLUMNS}>
@@ -509,8 +516,19 @@ function Profit({
   orders: OrderHistory | null
   failed: string | null
 }) {
+  const run =
+    orders?.state === "ready"
+      ? orders.runs.find(({ id }) => id === orders.runId)
+      : undefined
   return (
-    <Panel title="Profit" description="After fees, since the run began">
+    <Panel
+      title="Profit of one run"
+      description={
+        run
+          ? `Dollars after fees. The run that started ${runWords(run)}`
+          : "Dollars after fees, since the run began"
+      }
+    >
       <div className={CHART_ROOM}>
         {orders === null ? (
           <NotRead failed={failed} what="the profit">
