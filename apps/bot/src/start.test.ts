@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import type { BotOwner } from "@ktrader/db"
+import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
   activityOf,
   memoryStore,
@@ -18,7 +18,7 @@ import {
 } from "@ktrader/db"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { Env } from "./config"
 import type { FiveTimes } from "./order-times"
@@ -32,6 +32,7 @@ import {
   LOOK_MS,
   onEther,
   processWith,
+  sharedStore,
   START,
   TICKER,
   tickerOf,
@@ -746,6 +747,84 @@ describe("the shutdown", () => {
       expect.objectContaining({ level: "error", event: "unhandled" })
     )
     expect(bot.code).toBeNull()
+  })
+})
+
+describe("a process that a service starts in the place of the last one", () => {
+  let folder: string
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "bot-place-"))
+  })
+  afterEach(() => rm(folder, { recursive: true, force: true }))
+
+  /** The first process, which waits for a good price. From then on the shared store takes none of its saves, so nobody tells it anything. */
+  async function cutOff() {
+    const store = sharedStore()
+    let isCutOff = false
+    const env = { BOT_JOURNAL_DIR: folder, BOT_PLACE: "x-a" }
+    const mine: DocumentStore = {
+      ...store,
+      compareAndSwap: (...about) =>
+        isCutOff
+          ? new Promise(() => undefined)
+          : store.compareAndSwap(...about),
+    }
+    const one = processWith(env, { openDocuments: () => mine }, { store })
+    one.shown.ask = 8_000
+    await one.arm()
+    await until(
+      () => one.events().includes("run_started"),
+      () => one.run(LOOK_MS)
+    )
+    await one.run(2_000)
+    isCutOff = true
+    return { env, store, one }
+  }
+  /** The times of an order are only taken when it leaves. */
+  const hasSent = (bot: Started): boolean =>
+    bot.events().includes("order_times")
+
+  it("does not wait for its lease, and the last one sends nothing from then on", async () => {
+    const { env, store, one } = await cutOff()
+    const two = processWith(env, {}, { store })
+    two.shown.ask = 8_000
+    await until(
+      () =>
+        two.events().filter((event) => event === "lease_taken").length === 2,
+      () => two.run(LOOK_MS)
+    )
+    expect(two.now() - START).toBeLessThan(5_000)
+    // Both see a price to buy at.
+    for (const bot of [one, two]) bot.shown.ask = 5_000
+    await until(
+      () => hasSent(two),
+      () => two.run(LOOK_MS)
+    )
+    const refused =
+      "Order over: rejected, 0 of 1 filled. Another process of the bot has started in the place of this one"
+    await until(
+      () => one.lines.some(({ message }) => message.includes(refused)),
+      () => one.run(LOOK_MS)
+    )
+    expect(hasSent(one)).toBe(false)
+  })
+
+  it("waits for the lease of a process in another place", async () => {
+    const { env, store, one } = await cutOff()
+    const two = processWith({ ...env, BOT_PLACE: "x-b" }, {}, { store })
+    await until(
+      () =>
+        two.events().filter((event) => event === "lease_waiting").length === 2,
+      () => two.run(LOOK_MS)
+    )
+    await two.run(30_000)
+    expect(two.events()).not.toContain("lease_taken")
+    // The first one trades on, although the shared store does not answer it.
+    one.shown.ask = 5_000
+    await until(
+      () => hasSent(one),
+      () => one.run(LOOK_MS)
+    )
   })
 })
 

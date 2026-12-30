@@ -799,6 +799,12 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
   orders, and trades only after the gateway has said what became of each.
 - A process that dies gives nothing up. The next one takes over when the lease
   has run out, 90 seconds at most after the last save.
+- A process that a service starts in the place of a dead one does not wait for that
+  lease (`apps/bot/src/restart-place.ts`). The service ends the last process of a place
+  before it starts the next one there, and names the place in `BOT_PLACE`. Should the last
+  one still run, it sends nothing any more from the moment on that the next one starts:
+  right before each order it looks at a file on the disk that the two share. In another
+  place, on another computer, or without a journal the process waits as above.
 - Every save is a compare-and-swap. A process whose save fails because somebody
   else wrote in between has lost the lease. It drops its gateway and sends
   nothing more.
@@ -1254,6 +1260,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |

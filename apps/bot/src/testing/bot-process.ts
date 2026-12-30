@@ -68,17 +68,24 @@ interface Computer {
   isCompared: boolean
 }
 
-/** A process on made-up time. Nothing it does leaves this computer. */
+/** The shared store. The bot refuses one that forgets, so this one stands in for the real one. */
+export const sharedStore = (): DocumentStore => ({
+  ...memoryStore(),
+  kind: "blob",
+})
+
+/** A process on made-up time. Nothing it does leaves this computer. Two processes with one `store` follow each other or run side by side. */
 export function processWith(
   env: Env,
   changes: Partial<BotClients> = {},
-  made: Partial<Computer> = {}
+  {
+    store = sharedStore(),
+    ...made
+  }: Partial<Computer> & { store?: DocumentStore } = {}
 ) {
   const step = new StepClock(START)
   const computer: Computer = { aheadMs: 0, isCompared: true, ...made }
   const signals = new EventEmitter()
-  // The bot refuses a store that forgets. This one stands in for the real one.
-  const store: DocumentStore = { ...memoryStore(), kind: "blob" }
   const lines: Line[] = []
   const hubs: OpenHubOptions[] = []
   /** One for each series that was ever followed. */

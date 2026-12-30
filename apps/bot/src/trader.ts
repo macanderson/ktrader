@@ -419,6 +419,8 @@ export interface TraderOptions {
   viewer: BotOwner
   /** Names this process. A new one for every start. */
   holder: string
+  /** Whether that process ran in this one's place before and was ended there: `RestartPlace.ranBefore`. Its lease is not waited for. Left out, every lease is. */
+  ranBefore?: (holder: string) => boolean
   /** Which exchange this process is connected to. */
   switches: BotSwitches
   /** Paper money to start with, when there are no paper books yet. */
@@ -1185,6 +1187,7 @@ export class Trader {
     if (now < this.leaseAt) return
     this.leaseAt = now + this.timing.leaseRetryMs
     const { store, viewer, holder, shiftEndsTs, paperCash } = this.options
+    const { ranBefore = () => false } = this.options
     const before = await readBotState(store, viewer)
     let head = NO_SIGNALS
     if (before.saved === null && before.problem === null) {
@@ -1200,10 +1203,12 @@ export class Trader {
     }
     this.startedTs ??= now
     const me = { holder, startedTs: this.startedTs, endsTs: shiftEndsTs }
+    const last = before.saved?.lease ?? null
+    const wasEnded = last !== null && ranBefore(last.holder)
     // A process that trades renews its lease several times in one lease time. One that was not renewed for that long has no holder any more, also when its end is hours away because a clock ran ahead.
     const seen = this.leaseSeen
-    const abandoned =
-      seen !== null && now - seen.since >= this.timing.leaseMs ? seen : null
+    const isSilent = seen !== null && now - seen.since >= this.timing.leaseMs
+    const abandoned = wasEnded ? last : isSilent ? seen : null
     const answer = await takeBotLease(
       store,
       viewer,
@@ -1231,7 +1236,9 @@ export class Trader {
       this.say(
         "warn",
         "lease_abandoned",
-        `The process ${abandoned.holder} has not renewed its lease for ${Math.round(this.timing.leaseMs / 1_000)} seconds, although the lease names a later end. This process takes over.`
+        wasEnded
+          ? `The process ${abandoned.holder} ran in this place before and ended without giving its lease back. This process takes over at once.`
+          : `The process ${abandoned.holder} has not renewed its lease for ${Math.round(this.timing.leaseMs / 1_000)} seconds, although the lease names a later end. This process takes over.`
       )
     this.leaseSeen = null
     const decided = await this.decisionsBefore()

@@ -20,7 +20,8 @@ nothing more: see "On the recorder's server".
 
 - Each of the two bots is off until it is started on the Bot page.
 - The lease in the Blob store decides who trades. A second copy, wherever it
-  runs, waits.
+  runs, waits. Only a process that the service starts in the place of a dead one goes on
+  at once: see "When the bot is gone".
 - Nothing can connect to the server. It has no open port and no SSH. A shell
   goes through AWS Session Manager.
 - The keys are fetched at every start and live in memory (`/run`). They are not
@@ -216,6 +217,8 @@ setting the bot saves in the Blob store first, as on any other computer.
 - When the store shows another holder, the bot stops opening and writes nothing there.
 - After a crash the next process reads the last holder's file, if that is newer than the
   copy. Both places, a and b, share the folder.
+- `place.<name>` in the folder has one line for each process that started in a place, since
+  the server started: see "When the bot is gone".
 - Without the old disk the bot asks Kalshi for the orders it sent since the last copy and
   takes them in before it takes the lease. When Kalshi does not answer, it waits and asks
   again. Lines of the signal log that were never copied are lost with the disk, and so are
@@ -404,9 +407,13 @@ the server without updating it, the second replaces it.
 until the server starts again.
 
 **When the bot is gone** the Bot page says that it is not running. The server
-starts it again after any end, except wrong settings (exit code 78). Then
-`sudo ktrader-bot status` says what is wrong. After a hard death the lease runs
-out first, which takes up to 90 seconds.
+starts it again two seconds after any end, except wrong settings (exit code 78). Then
+`sudo ktrader-bot status` says what is wrong. The new process goes on with the books as
+soon as it is up, also after a hard death: the service has ended the last process of the
+place, a or b, so nobody waits for its lease (`BOT_PLACE`, `apps/bot/src/restart-place.ts`).
+After a hard death of the whole server the lease runs out first, which takes up to 90
+seconds, and so it does for a bot that starts anywhere else. Never set `BOT_PLACE` for a
+process that you start by hand: it would push the service's one aside.
 
 **Security updates** of the system: `sudo dnf upgrade --releasever=latest`, then
 a restart in a quiet minute, best during Kalshi's maintenance on Thursdays from

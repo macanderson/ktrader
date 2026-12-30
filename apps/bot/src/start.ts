@@ -60,6 +60,7 @@ import type { Log } from "./log"
 import { FollowedMarkets, lookLoop } from "./look-loop"
 import { nightNews } from "./nights"
 import { OrderTimes, timesWords } from "./order-times"
+import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
 import { Trader } from "./trader"
@@ -242,6 +243,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const store = orderTimes.watch(journal ?? shared)
     const startedTs = clock.now()
     const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+    // Before the first look, which reads the books.
+    const restartPlace = await openRestartPlace(env, holder, toOutput)
     // Two bots trade next to each other, on one stream of prices. The demo exchange has other prices, so nothing real is traded there.
     const owners: BotOwner[] = switches.allowDemo
       ? [viewer]
@@ -416,6 +419,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           : guarded(venue, {
               mayOpen: () => journal.mayOpen(owner),
               mayClose: () => journal.mayClose(owner),
+              isLatest: restartPlace?.isLatest,
               now: () => clock.now(),
             })
       }
@@ -427,6 +431,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
         viewer: owner,
         holder,
+        ranBefore: restartPlace?.ranBefore,
         switches,
         paperCash: config.paperCash,
         shiftEndsTs:

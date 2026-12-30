@@ -14,6 +14,10 @@ StartLimitIntervalSec=0
 Type=simple
 # Fetches the keys from Parameter Store into memory (/run).
 ExecStartPre=/usr/local/bin/ktrader-bot secrets %i
+# Ends the last process of this place, also one that hangs. The bot counts on it:
+# BOT_PLACE below tells it not to wait for the lease of a process that ran here before
+# (apps/bot/src/restart-place.ts). So nothing else may set BOT_PLACE. %b is this start of
+# the server: a copy of its disk that starts elsewhere is another place, and waits.
 ExecStartPre=-/usr/bin/docker rm -f ktrader-bot-%i
 # The journal: the books and the signal log, saved here before an order leaves. Both
 # places share it, so the one that takes over finds what the other wrote last.
@@ -28,6 +32,7 @@ ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
   --volume /run/ktrader/bot-%i.env:/run/ktrader/bot.env:ro \
   --volume /var/lib/ktrader-bot-journal:/journal \
   --env BOT_JOURNAL_DIR=/journal \
+  --env BOT_PLACE=%b-%i \
   ktrader-bot:%i \
   node --env-file=/run/ktrader/bot.env --import tsx src/main.ts
 # SIGTERM ends it cleanly. It takes up to 30 seconds to cancel what waits, then it saves and gives the lease back.
@@ -37,7 +42,7 @@ TimeoutStopSec=90
 
 # Start again after any end, except wrong settings (exit code 78): those need a person.
 Restart=always
-RestartSec=10
+RestartSec=2
 RestartPreventExitStatus=78
 
 [Install]
