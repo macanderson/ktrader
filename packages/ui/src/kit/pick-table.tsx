@@ -27,16 +27,24 @@ const NOTE =
 const BLOCKED_NOTE = "A word in place of a price says why to wait."
 const UNPROVEN_NOTE = "*\u00a0ktrader's own odds, which results do not back."
 
-/** As wide as its longest text, "Buy YES 58¢". Columns that move with every price are hard to read. */
-const buyIn = cva("inline-block min-w-24 rounded-md px-1.5 py-0.5", {
-  variants: {
-    call: {
-      yes: "bg-up-solid font-semibold text-up-ink",
-      no: "bg-down-solid font-semibold text-down-ink",
-      none: "",
+/*
+ * The two columns that change with the market keep the width of their longest text, so that
+ * nothing beside them moves: "DOWN >99.9%*" or "YES >99.9%*", and "Buy YES 99.9¢".
+ * A small phone has no room for that and the dot beside the word, so the dot goes there: the word has its colour.
+ * `e2e/live.e2e.ts` puts those texts in and measures.
+ */
+const buyIn = cva(
+  "inline-block min-w-28 rounded-md px-1 py-0.5 @min-[26rem]/picks:min-w-29 @min-[26rem]/picks:px-1.5",
+  {
+    variants: {
+      call: {
+        yes: "bg-up-solid font-semibold text-up-ink",
+        no: "bg-down-solid font-semibold text-down-ink",
+        none: "",
+      },
     },
-  },
-})
+  }
+)
 
 /**
  * Every contract with ktrader's pick: how it is likely to end, which side to buy,
@@ -160,7 +168,7 @@ function Pick({
   return (
     <tr
       className={cn(
-        "group/pick h-9 hover:bg-muted/60 pointer-coarse:h-11 [&>*]:border-b [&>td]:pl-1.5 [&>td]:text-right [&>td]:whitespace-nowrap @min-[26rem]/picks:[&>td]:pl-2.5",
+        "group/pick h-9 hover:bg-muted/60 pointer-coarse:h-11 [&>*]:border-b [&>td]:pl-1 [&>td]:text-right [&>td]:whitespace-nowrap @min-[26rem]/picks:[&>td]:pl-2.5",
         settled && "text-muted-foreground",
         here && "bg-muted"
       )}
@@ -180,10 +188,21 @@ function Pick({
       </th>
       <td className="text-left!">
         {plan ? (
-          <span className="inline-flex min-w-22 items-center gap-1.5">
+          <span
+            data-reserved={kind === "updown" ? "DOWN" : "YES"}
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              kind === "updown"
+                ? "min-w-23 @min-[26rem]/picks:min-w-27"
+                : "min-w-21 @min-[26rem]/picks:min-w-25"
+            )}
+          >
             <DirectionMark
               direction={finish}
-              className={cn("size-2", isBacked && DIRECTION_TEXT[finish])}
+              className={cn(
+                "size-2 @max-[26rem]/picks:hidden",
+                isBacked && DIRECTION_TEXT[finish]
+              )}
             />
             <span
               className={cn("font-medium", isBacked && DIRECTION_TEXT[finish])}
@@ -201,7 +220,10 @@ function Pick({
         {price === null ? <Missing /> : cents(price)}
       </td>
       <td>
-        <span className={buyIn({ call: call ?? "none" })}>
+        <span
+          data-reserved="Buy YES 99.9¢"
+          className={buyIn({ call: call ?? "none" })}
+        >
           {plan === null || plan.buyUpTo === null ? (
             <Missing />
           ) : block !== null ? (
