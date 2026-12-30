@@ -56,12 +56,14 @@ import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
 import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
-import type { BotReading } from "../bot/api"
+import type { BotReading, SetupTests } from "../bot/api"
+import { readSetupTests } from "../bot/setup-tests"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { marketName } from "./markets"
 import { hashOf, NEWEST_TRIALS, type StrategyRef } from "./names"
 import { type Proposal, proposalsFor } from "./proposals"
+import { type NamedTrack, readTracks } from "./tracks"
 
 /** What one contract at a time would have made on Kalshi's prices, followed day by day. */
 export interface Followed {
@@ -595,9 +597,25 @@ export interface Everything extends StrategiesRead {
   now: number
 }
 
+/** Everything on the Strategies page. */
+export interface StrategiesPage extends StrategiesRead {
+  /** The stored record of what the bots made beside what the tests had promised. */
+  tracks: NamedTrack[]
+  /** What the nights made of our setups. Null when that could not be read. */
+  setupTests: SetupTests | null
+  /** What each bot says, for the setups that it can take. */
+  readings: Record<BotSide, BotReading | null>
+  now: number
+}
+
 export async function readStrategiesPage(
   bots: Record<BotSide, BotTools>
-): Promise<StrategiesRead> {
+): Promise<StrategiesPage> {
+  const [everything, { tracks, problem }, setupTests] = await Promise.all([
+    readEverything(bots),
+    readTracks(bots.paper),
+    readSetupTests(bots.paper),
+  ])
   const {
     strategies,
     own,
@@ -607,7 +625,9 @@ export async function readStrategiesPage(
     testedTs,
     proposals,
     problems,
-  } = await readEverything(bots)
+    readings,
+    now,
+  } = everything
   return {
     strategies,
     own,
@@ -616,7 +636,8 @@ export async function readStrategiesPage(
     canAdd,
     testedTs,
     proposals,
-    problems,
+    problems: problem === null ? problems : [...problems, problem],
+    ...{ tracks, setupTests, readings, now },
   }
 }
 

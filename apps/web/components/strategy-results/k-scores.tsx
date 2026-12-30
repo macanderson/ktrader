@@ -31,6 +31,23 @@ export function KScore({
   )
 }
 
+/** A score with its short name above it, for a row that is folded up. */
+export const KScoreCell = ({
+  of,
+  value,
+}: {
+  of: "profit" | "safety"
+  value: number
+}) => (
+  <span className="grid justify-items-start">
+    <span className="text-xs text-muted-foreground">
+      <span aria-hidden="true">{of === "profit" ? "Profit" : "Safety"}</span>
+      <span className="sr-only">{of === "profit" ? K_PROFIT : K_SAFETY}: </span>
+    </span>
+    <KScore value={value} className="text-xl font-semibold" />
+  </span>
+)
+
 /** Both scores with what they are read from, and one sentence when something speaks against them. */
 export function KScoresView({ scores }: { scores: KScores }) {
   const words = kScoreWords(scores)

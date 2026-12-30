@@ -301,7 +301,7 @@ const startLines = ({ control, status }: BotReading): string[] => [
   ...(knowsShares(status) ? [followsSentence(DEFAULT_MONEY)] : []),
   `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
   paperRunStart(control) === null
-    ? "It takes the place of the paper account on this page. The trade record stays."
+    ? "It takes the place of the paper account on the Bot page. The trade record stays."
     : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`,
   NEW_ACCOUNT_OPENS,
 ]
@@ -315,7 +315,7 @@ const assignLines = (reading: BotReading): string[] => [
   ...(moneyOf(reading.control) === null
     ? []
     : [
-        "The bot trades the setup with the trading settings of this page, which stay as they are.",
+        "The bot trades the setup with the trading settings of the Bot page, which stay as they are.",
       ]),
   // The scores say what these strategies make with the settings of the tests. With others it is another amount.
   ...(isFirstStart(reading.control)
@@ -389,7 +389,7 @@ export function setupWords(
       : `A newer version of the bot ${gains.join(", and ")}.`
     : "The bot on your server is too old for this setup."
   const first = canMove
-    ? `Press "Move both bots" first, and ${SETUP_BUTTONS[side].then} after that.`
+    ? `Press "Move both bots" on the Bot page first, and ${SETUP_BUTTONS[side].then} after that.`
     : canTrade
       ? "It is not ready on your server yet."
       : "Update the bot on its server first."

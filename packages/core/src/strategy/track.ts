@@ -152,6 +152,33 @@ export function tracksOf(lines: readonly TrackLine[]): Track[] {
     .sort((a, b) => (a.through > b.through ? -1 : 1))
 }
 
+/**
+ * Several tracks as one: what they made and what their tests had promised, added up from the
+ * first day of any of them on. A track without a trade on a day stays where it was.
+ */
+export function curveOf(
+  tracks: readonly Pick<Track, "curve">[]
+): Track["curve"] {
+  const days = new Map<string, Against>()
+  for (const { curve } of tracks)
+    curve.forEach(({ day, made, promised }, at) => {
+      const before = curve[at - 1]
+      const sum = days.get(day) ?? { made: 0, promised: 0 }
+      days.set(day, {
+        made: sum.made + made - (before?.made ?? 0),
+        promised: sum.promised + promised - (before?.promised ?? 0),
+      })
+    })
+  let [made, promised] = [0, 0]
+  return [...days]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([day, sum]) => {
+      made += sum.made
+      promised += sum.promised
+      return { day, made, promised }
+    })
+}
+
 function trackOf(lines: readonly TrackLine[]): Track | null {
   const [first, last] = [lines[0], lines.at(-1)]
   if (!first || !last) return null

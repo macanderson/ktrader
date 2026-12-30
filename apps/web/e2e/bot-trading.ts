@@ -19,6 +19,7 @@ import {
   type PlanLeg,
 } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
+import { summarizeDays } from "@ktrader/core/sim/stats"
 import { bodyHash, findVersion } from "@ktrader/core/strategy/catalog"
 import { CONTRACT } from "@ktrader/core/units"
 import {
@@ -39,6 +40,7 @@ import {
 import { windowAt } from "@ktrader/live/testing/fake-past"
 import { writeSampleScores } from "@ktrader/live/testing/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
+import { saveTrack } from "@ktrader/live/testing/track"
 
 import { strategyOf } from "../app/bot/plan-set"
 import type { BotSide } from "../app/bot/side"
@@ -258,7 +260,33 @@ export async function writeTradingTests(
     if (versions.length > 0)
       await saveStrategies(store, viewer, series, { through, versions })
   }
+  await saveTrack(store, viewer, trackLines())
 }
+
+/** What the hourly job wrote down of these trades: every day beside the test that was known then. */
+const trackLines = () =>
+  (["paper", "real"] as const).flatMap((side) =>
+    PARTS[side].flatMap(({ version, series, days, trades, wins, tested }) => {
+      const test =
+        tested === null
+          ? null
+          : summarizeDays(sampleDays(BOT_SAMPLE_NOW, 30, 20, PRICE, tested))
+      const contracts = SIZE[side] / CONTRACT
+      return sampleDays(BOT_SAMPLE_NOW, days, trades, PRICE, wins).map(
+        ({ qty, paid, fees, pnl, ...day }) => ({
+          ...{ side, strategy: bodyHash(ruleOf(version)), series },
+          ...{ runs: [runIdOf(side)], test, profit: null },
+          live: {
+            ...day,
+            qty: qty * contracts,
+            squares: trades * SIZE[side] ** 2,
+            ...{ paid: paid * contracts, fees: fees * contracts },
+            pnl: pnl * contracts,
+          },
+        })
+      )
+    })
+  )
 
 /** What each strategy of the paper bot says of its own trades. */
 export const TRADING_LEGS: LegStatus[] = PARTS.paper.map((part) =>

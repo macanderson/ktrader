@@ -7,6 +7,7 @@ import { CENT, CONTRACT } from "../units"
 import { bodyHash } from "./catalog"
 import { COMPARE_DAYS, COMPARE_TRADES } from "./compare"
 import {
+  curveOf,
   testBefore,
   trackKey,
   type TrackLine,
@@ -193,5 +194,27 @@ describe("the track of a strategy", () => {
 
   it("is nothing without a line", () => {
     expect(tracksOf([])).toEqual([])
+  })
+
+  it("adds up to one curve with others, where a day without a trade changes nothing", () => {
+    const one = {
+      curve: [
+        { day: "2026-10-01", made: 5, promised: 1 },
+        { day: "2026-10-03", made: 2, promised: 4 },
+      ],
+    }
+    const other = {
+      curve: [
+        { day: "2026-10-02", made: 10, promised: 10 },
+        { day: "2026-10-03", made: 11, promised: 30 },
+      ],
+    }
+    expect(curveOf([one, other])).toEqual([
+      { day: "2026-10-01", made: 5, promised: 1 },
+      { day: "2026-10-02", made: 15, promised: 11 },
+      { day: "2026-10-03", made: 13, promised: 34 },
+    ])
+    expect(curveOf([one])).toEqual(one.curve)
+    expect(curveOf([])).toEqual([])
   })
 })

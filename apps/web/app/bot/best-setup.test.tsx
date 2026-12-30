@@ -303,7 +303,7 @@ describe("our best setup", () => {
   it("says what it is and what the button does", () => {
     const text = card(reading({ enabled: false }))
     for (const part of [
-      "Our best setup",
+      "The strategies that did best in our tests",
       ...OFFERED.flatMap(({ name, note }) => [name, note]),
       "Bitcoin, 100% of the stake: Learned odds 12: favorites with nightly numbers, bid just below the offer",
       "Bitcoin, 50% of the stake to start with: Favorites above 98¢ 2: once a window, bid just below the offer",
@@ -427,7 +427,7 @@ describe("our best setup", () => {
       },
     ])
     expect(words?.newer).toBe(
-      'A newer version of the bot trades "Four coins, seven strategies", "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 12: favorites with nightly numbers, bid just below the offer". Press "Move both bots" first, and start over after that.'
+      'A newer version of the bot trades "Four coins, seven strategies", "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 12: favorites with nightly numbers, bid just below the offer". Press "Move both bots" on the Bot page first, and start over after that.'
     )
     // An engine that is new enough for each rule, in a bot that trades one at a time.
     const single = setupWords(reading(off, { sets: undefined }), NOW, {})
@@ -451,7 +451,7 @@ describe("our best setup", () => {
     )
     expect(words?.choices[0]?.strategies.join()).toContain("Learned odds 10: ")
     expect(words?.newer).toBe(
-      'A newer version of the bot trades "Four coins, seven strategies", "Learned odds 12: favorites with nightly numbers, bid just below the offer", and "Favorites above 98¢ 2: once a window, bid just below the offer". Press "Move both bots" first, and start over after that.'
+      'A newer version of the bot trades "Four coins, seven strategies", "Learned odds 12: favorites with nightly numbers, bid just below the offer", and "Favorites above 98¢ 2: once a window, bid just below the offer". Press "Move both bots" on the Bot page first, and start over after that.'
     )
   })
 
@@ -476,7 +476,7 @@ describe("our best setup", () => {
     )
     expect(words?.lines.join(" ")).not.toContain("The stake follows")
     expect(words?.newer).toBe(
-      'A newer version of the bot buys parts of a contract and follows what its own trades make. Press "Move both bots" first, and start over after that.'
+      'A newer version of the bot buys parts of a contract and follows what its own trades make. Press "Move both bots" on the Bot page first, and start over after that.'
     )
     // The server has no newer version to move to yet.
     expect(
@@ -495,7 +495,9 @@ describe("our best setup", () => {
     expect(text).not.toContain("Start over with $100")
     expect(
       card(reading({ enabled: false }, old, { release: READY }))
-    ).toContain('Press "Move both bots" first, and start over after that.')
+    ).toContain(
+      'Press "Move both bots" on the Bot page first, and start over after that.'
+    )
   })
 
   it("trades the best version of the favorites alone, on the engine of today", () => {
@@ -573,7 +575,7 @@ describe("our best setup with real money", () => {
     for (const part of [
       "What the button does",
       "The setup takes the place of every strategy that the bot has now.",
-      "The bot trades the setup with the trading settings of this page, which stay as they are.",
+      "The bot trades the setup with the trading settings of the Bot page, which stay as they are.",
       ...planEditLines(real(OFF)).slice(0, -1),
       "It begins when you start the bot.",
     ])
@@ -614,7 +616,7 @@ describe("our best setup with real money", () => {
 
   it("does not speak of settings while the commands have none", () => {
     const text = card(real({ money: null }))
-    expect(text).not.toContain("with the trading settings of this page")
+    expect(text).not.toContain("with the trading settings of the Bot page")
     expect(text).toContain("the size that is written in the rule")
   })
 
@@ -656,8 +658,9 @@ describe("our best setup with real money", () => {
   })
 
   it("is not there on another exchange, and while nobody can read the commands", () => {
-    expect(card(real({ mode: "demo" }))).toBe("")
-    expect(card(real({}, {}, { controlProblem: "unreachable" }))).toBe("")
+    const none = /^No setup for this bot now/
+    expect(card(real({ mode: "demo" }))).toMatch(none)
+    expect(card(real({}, {}, { controlProblem: "unreachable" }))).toMatch(none)
   })
 
   it("asks to move an older bot first, in the words of the card on paper", () => {
@@ -676,7 +679,9 @@ describe("our best setup with real money", () => {
         "and trade it after that."
       )
     )
-    expect(newer(real(OFF, ...old))).toContain('Press "Move both bots" first')
+    expect(newer(real(OFF, ...old))).toContain(
+      'Press "Move both bots" on the Bot page first'
+    )
     // A bot that cannot read its settings has no button, as on paper.
     const text = card(real(OFF, { money: undefined }))
     expect(text).toContain(
@@ -786,11 +791,12 @@ describe("the K scores of our setups", () => {
         onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
       />
     )
-    const buttons = [...markup.matchAll(/<button[^>]*>/g)].map(([tag]) => [
-      /aria-label="Start over with \$100 on ([^"]*)"/.exec(tag)?.[1],
-      // The colour of the main button.
-      / bg-primary /.test(tag),
-    ])
+    const buttons = [...markup.matchAll(/<button[^>]*>/g)].flatMap(([tag]) => {
+      const [, name] =
+        /aria-label="Start over with \$100 on ([^"]*)"/.exec(tag) ?? []
+      // The colour of the main button. The other buttons open a row.
+      return name === undefined ? [] : [[name, / bg-primary /.test(tag)]]
+    })
     expect(buttons).toEqual([
       [FIVE.name, true],
       [BOTH.name, false],

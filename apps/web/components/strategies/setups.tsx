@@ -1,0 +1,60 @@
+"use client"
+
+import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Panel } from "@ktrader/ui/kit/panel"
+import { Segmented } from "@ktrader/ui/kit/segmented"
+import { useRouter } from "next/navigation"
+import * as React from "react"
+
+import type { BotReading, SetupTests } from "@/app/bot/api"
+import { BestSetup } from "@/app/bot/best-setup"
+import { type BotSide, SIDES } from "@/app/bot/side"
+import { sendTo } from "@/app/strategies/actions"
+
+/** Strategies that were tested together in one account, and that a bot takes over with one press. */
+export function Setups({
+  readings,
+  tests,
+  now,
+}: {
+  readings: Record<BotSide, BotReading | null>
+  tests: SetupTests | null
+  now: number
+}) {
+  const router = useRouter()
+  const [side, setSide] = React.useState<BotSide>("paper")
+  const reading = readings[side]
+  return (
+    <Panel
+      title="Setups"
+      action={
+        <Segmented
+          label="For which bot"
+          segments={[...SIDES]}
+          value={side}
+          onChange={setSide}
+        />
+      }
+    >
+      {reading === null ? (
+        <EmptyState
+          size="small"
+          title="This bot could not be read"
+          description="Load the page again in a minute."
+        />
+      ) : (
+        <BestSetup
+          key={side}
+          reading={reading}
+          tests={tests}
+          now={now}
+          onCommand={async (command) => {
+            const sent = await sendTo(side, command)
+            if (sent.ok) router.refresh()
+            return sent
+          }}
+        />
+      )}
+    </Panel>
+  )
+}

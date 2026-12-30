@@ -1,5 +1,4 @@
 import type { BacktestStats } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
@@ -13,12 +12,9 @@ import {
   comparisonOf,
   comparisons,
   isFollowed,
-  bestFirst,
   kScoreWords,
-  type RankedLine,
   moneyWords,
   noScoresWords,
-  rankedLines,
   scoresOf,
   resultLines,
   testAddress,
@@ -534,79 +530,6 @@ describe("the words of the K scores", () => {
   })
 })
 
-describe("every strategy, best first", () => {
-  const line = (
-    name: string,
-    profit: number | null,
-    safety = 50
-  ): RankedLine => ({
-    key: name,
-    ref: `saved:${name}`,
-    name,
-    coin: null,
-    scored:
-      profit === null
-        ? null
-        : { scores: { profit, safety } as KScores, became: "" },
-    days: profit === null ? null : 30,
-    unscored: "Not tested yet",
-    isBacktest: false,
-  })
-  const lines = [
-    line("none", null),
-    line("low", 3, 90),
-    line("high", 80, 10),
-    line("even", 80, 40),
-  ]
-  const names = (by: "profit" | "safety") =>
-    bestFirst(lines, by).map(({ name }) => name)
-
-  it("sorts by the score that was pressed, and puts the unscored last", () => {
-    expect(names("profit")).toEqual(["even", "high", "low", "none"])
-    expect(names("safety")).toEqual(["low", "even", "high", "none"])
-  })
-
-  it("puts the one that made more first where both have the highest score there is", () => {
-    const start = 100 * DOLLAR
-    const made = (name: string, safety: number, middle: number) => ({
-      ...line(name, 100),
-      scored: {
-        scores: { profit: 100, safety, start, middle } as KScores,
-        became: "",
-      },
-    })
-    const both = [
-      made("much", 60, 20_000 * DOLLAR),
-      made("more", 30, 90_000 * DOLLAR),
-    ]
-    const names = (by: "profit" | "safety") =>
-      bestFirst(both, by).map(({ name }) => name)
-    expect(names("profit")).toEqual(["more", "much"])
-    expect(names("safety")).toEqual(["much", "more"])
-  })
-
-  it("keeps the coins of one strategy together, its best one first", () => {
-    const on = (ref: string, coin: string, profit: number | null) => ({
-      ...line(ref, profit),
-      name: `${ref} ${coin}`,
-    })
-    const grouped = [
-      on("a", "Bitcoin", 10),
-      on("a", "Ethereum", null),
-      on("a", "Solana", 70),
-      on("b", "Bitcoin", 40),
-      on("b", "Ethereum", 50),
-    ]
-    expect(bestFirst(grouped, "profit").map(({ name }) => name)).toEqual([
-      "a Solana",
-      "a Bitcoin",
-      "a Ethereum",
-      "b Ethereum",
-      "b Bitcoin",
-    ])
-  })
-})
-
 describe("the nightly tests", () => {
   const account = (middle: number, days = 61) => ({
     start: 100 * DOLLAR,
@@ -682,7 +605,7 @@ describe("the nightly tests", () => {
     ])
   })
 
-  it("put brackets around the hours of a coin in every sentence, and none in the list of all strategies", () => {
+  it("put brackets around the hours of a coin in every sentence", () => {
     const tests = {
       nightly: [night("KXBTCD", HOURLY)],
       coins: [hourly({ traded: { paper: traded(stats()), real: null } })],
@@ -717,11 +640,6 @@ describe("the nightly tests", () => {
     expect(resultLines(own).map(({ name }) => name)).toEqual([
       "Bitcoin (hourly levels, last 15 minutes) backtest",
     ])
-    const lines = rankedLines({
-      strategies: [{ id: "a", name: "Hourly", note: "", rows: [nightly] }],
-      own: [],
-    })
-    expect(lines.map(({ coin }) => coin)).toEqual([HOURLY])
   })
 
   it("say why there are no scores", () => {
@@ -731,50 +649,5 @@ describe("the nightly tests", () => {
     expect(noScoresWords(row({ nightly: [untested] }))).toBe(
       "K scores: not tested yet."
     )
-  })
-
-  it("give the table a line for every coin with saved days", () => {
-    const tested = row({
-      nightly: [BTC, ETH, problem, untested],
-      backtested: { ...mine, series: "KXXRP15M", market: "XRP" },
-    })
-    const lines = rankedLines({
-      strategies: [{ id: "a", name: "Learned odds", note: "", rows: [tested] }],
-      own: [],
-    })
-    expect(
-      lines.map(({ coin, scored, days, unscored, isBacktest }) => ({
-        coin,
-        became: scored?.became ?? unscored,
-        days,
-        isBacktest,
-      }))
-    ).toEqual([
-      {
-        coin: "Bitcoin",
-        became: "$100 became $200",
-        days: 61,
-        isBacktest: false,
-      },
-      {
-        coin: "Ethereum",
-        became: "$100 became $300",
-        days: 61,
-        isBacktest: false,
-      },
-      {
-        coin: "Solana",
-        became: "No day of this data has the odds.",
-        days: null,
-        isBacktest: false,
-      },
-      // No night has tested it, so your backtest stands there.
-      {
-        coin: "XRP",
-        became: "$100 became $500",
-        days: 30,
-        isBacktest: true,
-      },
-    ])
   })
 })

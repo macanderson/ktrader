@@ -594,14 +594,15 @@ describe("the Strategies page", () => {
       list: away,
       remove: away,
     }
-    const { strategies, problems } = await readStrategiesPage(
-      toolsFor("away", store, away)
-    )
+    const { strategies, problems, tracks, setupTests } =
+      await readStrategiesPage(toolsFor("away", store, away))
     expect(strategies.flatMap((one) => one.rows)).toHaveLength(
       OFFERED_VERSIONS.length
     )
     expect(strategies.flatMap((one) => one.rows)[0]?.assigned).toEqual([])
-    expect(problems).toHaveLength(3)
+    // Of the results, the bots, the nightly tests and the stored record.
+    expect(problems).toHaveLength(4)
+    expect({ tracks, setupTests }).toEqual({ tracks: [], setupTests: null })
   })
 })
 

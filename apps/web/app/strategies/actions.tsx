@@ -42,9 +42,13 @@ interface Ended {
 }
 
 const assign = (side: BotSide, strategy: StrategyRef): Promise<Ended> =>
-  send(side, { kind: "assign", strategy })
+  sendTo(side, { kind: "assign", strategy })
 
-async function send(side: BotSide, command: BotCommand): Promise<Ended> {
+/** Gives a bot a command from this page, and says how it went. Never rejects. */
+export async function sendTo(
+  side: BotSide,
+  command: BotCommand
+): Promise<Ended> {
   const reply = await createApi((...asked) => fetch(...asked), side).command(
     command
   )
@@ -290,7 +294,7 @@ export function Proposals({
   const [asked, setAsked] = React.useState<Proposal | null>(null)
   const [isAsking, setAsking] = React.useState(false)
   const move = ({ key, side, command }: Proposal): Promise<Ended> =>
-    run(key, () => send(side, command))
+    run(key, () => sendTo(side, command))
   return (
     <div className="grid gap-5">
       {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
@@ -304,57 +308,50 @@ export function Proposals({
       >
         {ended?.text}
       </p>
-      {proposals.length === 0 ? (
-        <p className="text-ui text-muted-foreground">
-          Nothing to propose now. For every strategy that your bots trade, no
-          other version of it was surely better in the last days.
-        </p>
-      ) : (
-        <ul className="grid gap-5">
-          {proposals.map((proposal) => {
-            const { key, side } = proposal
-            const runEnds = side === "paper" ? paperRunEnds : null
-            const title = proposalTitle(proposal)
-            return (
-              <li
-                key={key}
-                className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
-              >
-                <div className="grid gap-1">
-                  <p className="text-ui text-muted-foreground">
-                    For the {BOT_NAMES[side]}
-                  </p>
-                  <h3 className="text-lg headline">{title}</h3>
-                </div>
-                {proposalWords(proposal).map((words) => (
-                  <p key={words} className="max-w-[75ch] text-ui">
-                    {words}
-                  </p>
-                ))}
-                <p className="max-w-[75ch] text-ui text-muted-foreground">
-                  {runEnds ??
-                    "Everything else stays: the other strategies, the coins, the shares, and the money settings. A bot that is on changes over by itself."}
+      <ul className="grid gap-5">
+        {proposals.map((proposal) => {
+          const { key, side } = proposal
+          const runEnds = side === "paper" ? paperRunEnds : null
+          const title = proposalTitle(proposal)
+          return (
+            <li
+              key={key}
+              className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
+            >
+              <div className="grid gap-1">
+                <p className="text-ui text-muted-foreground">
+                  For the {BOT_NAMES[side]}
                 </p>
-                <div>
-                  <Button
-                    disabled={busy !== null || isReading}
-                    aria-label={`${moveWords(side)}: ${title}`}
-                    onClick={() => {
-                      if (runEnds === null) return void move(proposal)
-                      forget()
-                      setAsked(proposal)
-                      setAsking(true)
-                    }}
-                    className="touch-target"
-                  >
-                    {busy === key ? "Moving" : moveWords(side)}
-                  </Button>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                <h3 className="text-lg headline">{title}</h3>
+              </div>
+              {proposalWords(proposal).map((words) => (
+                <p key={words} className="max-w-[75ch] text-ui">
+                  {words}
+                </p>
+              ))}
+              <p className="max-w-[75ch] text-ui text-muted-foreground">
+                {runEnds ??
+                  "Everything else stays: the other strategies, the coins, the shares, and the money settings. A bot that is on changes over by itself."}
+              </p>
+              <div>
+                <Button
+                  disabled={busy !== null || isReading}
+                  aria-label={`${moveWords(side)}: ${title}`}
+                  onClick={() => {
+                    if (runEnds === null) return void move(proposal)
+                    forget()
+                    setAsked(proposal)
+                    setAsking(true)
+                  }}
+                  className="touch-target"
+                >
+                  {busy === key ? "Moving" : moveWords(side)}
+                </Button>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
       <AskDialog
         asks={
           asked &&
