@@ -86,7 +86,7 @@ const noCandles = (): Promise<Candle[]> => {
 
 const load = (
   rest: Rest,
-  loadCandles: typeof noCandles = noCandles,
+  loadCandles: Parameters<typeof createIndexDays>[2] = noCandles,
   { now = NOW, coin = ETHER, isPatient = true } = {}
 ): Promise<IndexDay | null> =>
   createIndexDays(rest, coin, loadCandles)(END, now, isPatient)

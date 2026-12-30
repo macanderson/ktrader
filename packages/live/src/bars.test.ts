@@ -1,5 +1,8 @@
 import type { MarketSpec } from "@ktrader/core"
-import { UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import { BITCOIN_MODEL } from "@ktrader/core/pricing/volatility-coins"
+import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+import { BITCOIN, UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
@@ -18,6 +21,9 @@ import {
   startFor,
 } from "./bars"
 import type { BarsLoader, BarsRest } from "./bars"
+import { createIndexDays, saveIndexDay } from "./index-days"
+import { addNightlyOdds, savedDays } from "./jobs/nightly-days"
+import { addNights, createNightsOf } from "./nights"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
 import { hourSpecs, windowSpec } from "./testing/specs"
@@ -336,6 +342,146 @@ describe("createBarsLoader", () => {
   it("fails when the index does not load, so that no hole is kept for good", async () => {
     const { rest } = kalshi({ missingCharts: true })
     await expect(createBarsLoader(rest)(lastWindow)).rejects.toThrow("index")
+  })
+})
+
+describe("the odds of the nightly numbers", () => {
+  const DAY = 24 * HOUR
+  const MIDNIGHT = Date.UTC(2026, 11, 28)
+  /** Bitcoin's fixed numbers as a night. With `lively` they expect larger moves. */
+  const nightOf = (ts: number, lively = 1): ModelNight => ({
+    ts,
+    hours: BITCOIN_MODEL.hours,
+    minutes: BITCOIN_MODEL.minutes,
+    horizons: BITCOIN_MODEL.horizons.map(({ minutes, weights }) => ({
+      minutes,
+      weights: weights.map((w, i) => (i === 0 ? w + 2 * Math.log(lively) : w)),
+    })),
+  })
+  const windows = { series: "KXBTC15M", from: MIDNIGHT - HOUR, to: CLOSE }
+
+  it("stand beside the usual ones, which stay as they are", async () => {
+    const { rest } = kalshi()
+    const usual = await createBarsLoader(rest)(windows)
+    const nights = [-2, -1, 0].map((days) =>
+      nightOf(MIDNIGHT + days * DAY, 1.3)
+    )
+    const both = await createBarsLoader(rest, () => Promise.resolve(nights))(
+      windows
+    )
+    expect(both).toHaveLength(usual.length)
+    for (const [i, { nightly, ...bars }] of both.entries()) {
+      expect(bars).toEqual(usual[i])
+      expect(nightly?.odds).toHaveLength(15)
+      // Livelier numbers are less sure of the side that is ahead.
+      const [ours, theirs] = [bars.odds[5] ?? 0, nightly?.odds[5] ?? 0]
+      expect(Math.abs(theirs - 5_000)).toBeLessThan(Math.abs(ours - 5_000))
+      expect(nightly?.expectedMove).toBeGreaterThan(bars.expectedMove ?? 1)
+    }
+  })
+
+  it("come from the night that was known at each minute, and never from a later one", async () => {
+    const { rest } = kalshi()
+    const load = (nights: ModelNight[]) =>
+      createBarsLoader(rest, () => Promise.resolve(nights))(windows)
+    const before = [nightOf(MIDNIGHT - DAY), nightOf(MIDNIGHT)]
+    const plain = await load(before)
+    const changed = await load([
+      nightOf(MIDNIGHT - DAY),
+      nightOf(MIDNIGHT, 1.3),
+    ])
+    for (const [i, { nightly, closeTs, odds }] of changed.entries()) {
+      // With the fixed numbers for a night, the odds are the usual ones.
+      expect(plain[i]?.nightly?.odds).toEqual(odds)
+      if (closeTs <= MIDNIGHT) expect(nightly?.odds).toEqual(odds)
+      else expect(nightly?.odds).not.toEqual(odds)
+    }
+  })
+
+  it("are left out for a market whose night is not there", async () => {
+    const { rest } = kalshi()
+    const load = createBarsLoader(rest, () =>
+      Promise.resolve([nightOf(MIDNIGHT - DAY)])
+    )
+    const closes = (await load(windows))
+      .filter(({ nightly }) => nightly)
+      .map(({ closeTs }) => closeTs)
+    // The window that closes at midnight sharp is one of the day that ends.
+    expect(closes).toEqual(
+      [4, 3, 2, 1, 0].map((ago) => MIDNIGHT - ago * WINDOW)
+    )
+  })
+
+  it("read a coin's nights again only for one that was missing", async () => {
+    const store = memoryStore()
+    await addNights(store, "BTC", [nightOf(MIDNIGHT - DAY)])
+    let opened = 0
+    const nightsOf = createNightsOf(() => {
+      opened += 1
+      return store
+    })
+    const newest = async (closeTs: number) =>
+      (await nightsOf("BTC", closeTs))?.at(-1)?.ts
+    expect(await newest(MIDNIGHT)).toBe(MIDNIGHT - DAY)
+    expect(await newest(MIDNIGHT)).toBe(MIDNIGHT - DAY)
+    expect(opened).toBe(1)
+    expect(await newest(MIDNIGHT + WINDOW)).toBe(MIDNIGHT - DAY)
+    await addNights(store, "BTC", [nightOf(MIDNIGHT)])
+    expect(await newest(MIDNIGHT + WINDOW)).toBe(MIDNIGHT)
+    expect(await newest(MIDNIGHT + DAY)).toBe(MIDNIGHT)
+    expect(opened).toBe(3)
+    expect(await nightsOf("NEAR", MIDNIGHT)).toBeNull()
+  })
+
+  it("are the same for a day that was saved before there were nights", async () => {
+    const store = memoryStore()
+    const { rest } = kalshi()
+    const day = {
+      series: "KXBTC15M",
+      from: MIDNIGHT - DAY + MINUTE,
+      to: MIDNIGHT,
+    }
+    const nights = [-2, -1].map((days) => nightOf(MIDNIGHT + days * DAY, 1.3))
+    await addNights(store, "BTC", nights)
+    const id = "btc-15m"
+    const manifest = await publishDataset(
+      store,
+      {
+        id,
+        title: "Bitcoin, 15 minutes",
+        kind: "updown",
+        stepMs: MINUTE,
+        lockedFrom: MIDNIGHT,
+        source: "made up",
+      },
+      [await saveShard(store, id, await createBarsLoader(rest)(day))]
+    )
+    const readDay = createIndexDays(rest, BITCOIN)
+    const add = () =>
+      addNightlyOdds(store, "BTC", manifest, 0, MIDNIGHT, () => false)
+    // Without the index of these days nothing can be worked out, and the day stays as it is.
+    expect(await add()).toEqual({
+      shards: manifest.shards,
+      added: 0,
+      through: MIDNIGHT,
+    })
+    for (const to of [-2, -1, 0].map((days) => MIDNIGHT + days * DAY)) {
+      const index = await readDay(to, CLOSE, true)
+      if (index) await saveIndexDay(store, "BTC", index)
+    }
+    const { shards, added } = await add()
+    expect(added).toBe(1)
+    const [saved] = await Array.fromAsync(
+      savedDays(store, { ...manifest, shards })
+    )
+    expect(saved?.through).toBe(MIDNIGHT)
+    expect(saved?.bars).toEqual(
+      await createBarsLoader(
+        rest,
+        createNightsOf(() => store)
+      )(day)
+    )
+    expect(saved?.bars.every(({ nightly }) => nightly)).toBe(true)
   })
 })
 

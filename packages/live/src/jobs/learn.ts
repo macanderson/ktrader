@@ -4,11 +4,12 @@
  * markets from Kalshi, a day at a time at most, and save after every step.
  */
 import type { MarketBars } from "@ktrader/core"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
-import type { BarsLoader, BarsRequest, PastSeries } from "../bars"
+import type { BarsLoader, BarsRequest } from "../bars"
 import { countBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { nightsHoldUntil, readNightsState } from "../nights"
@@ -139,30 +140,35 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
   let nights: NightsState | null = null
-  /** The trust in the odds of the nightly numbers learns from the same markets, as far as their nights are there. */
-  const advanceNightly = async (series: PastSeries): Promise<boolean> => {
-    nights ??= await readNightsState(store)
-    const until = nightsHoldUntil(nights, coinOfTicker(series)?.id ?? "")
-    if (until === 0) return false
-    const ts = Math.min(now(), until)
-    return advanceTrust(store, series, load, ts, signal, "nightly")
-  }
-  // The strategies come right after the trust in their series, while that has its markets at hand.
+  // The strategies come right after the trust that they go by, while the markets are at
+  // hand. The odds of the nightly numbers teach from the same markets once more, until
+  // the end of the newest night: later ones do not have such odds yet.
   const advances = PAST_SERIES.map((series) => ({
     series,
     advance: async (): Promise<boolean> => {
-      const isTrustBehind = await advanceTrust(
-        store,
-        series,
-        load,
-        now(),
-        signal
-      )
-      const isBehind = (await advanceNightly(series)) || isTrustBehind
-      return (
-        (await advanceStrategies(store, viewer, series, load, now(), signal)) ||
-        isBehind
-      )
+      let isBehind = false
+      for (const numbers of [undefined, "nightly"] as const) {
+        nights ??= await readNightsState(store)
+        const until = numbers
+          ? nightsHoldUntil(nights, coinOfTicker(series)?.id ?? "")
+          : Infinity
+        const ts = (): number => Math.min(now(), until)
+        if (until === 0) continue
+        if (await advanceTrust(store, series, load, ts(), signal, numbers))
+          isBehind = true
+        const strategies = advanceStrategies(
+          store,
+          viewer,
+          series,
+          load,
+          ts(),
+          signal,
+          STRATEGY_VERSIONS,
+          numbers
+        )
+        if (await strategies) isBehind = true
+      }
+      return isBehind
     },
   }))
   /** The series that failed in this run, each with what went wrong. They are left alone until the next run. */
