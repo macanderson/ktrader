@@ -38,7 +38,7 @@ import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
-import { abortAt, reportOf } from "./report"
+import { abortAt, problemOf, reportOf } from "./report"
 import { sealedFrom } from "./seal"
 
 const SECOND = 1_000
@@ -176,6 +176,10 @@ export interface HistoryDid {
   between: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
+  /**
+   * What went wrong. A dataset that could not be read waits for the next run, and
+   * the others go on without it: the sentence then names the dataset.
+   */
   problem: string | null
 }
 
@@ -211,6 +215,26 @@ export async function runHistory(
   const lockedFrom = lockedFromAt(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
   let lease: Lease | null = null
+  /** Datasets whose series could not be read from Kalshi in this run, each with what went wrong. */
+  const failed = new Map<string, string>()
+  let hasWorked = false
+  /**
+   * Reads from Kalshi for one dataset. What goes wrong there is that dataset's
+   * alone: null, and the dataset waits for the next run. Out of time is nobody's
+   * fault, and a store that fails is everybody's: both end the run.
+   */
+  const reading = async <T>(
+    plan: DatasetPlan,
+    read: () => Promise<T>
+  ): Promise<{ value: T } | null> => {
+    try {
+      return { value: await read() }
+    } catch (error) {
+      if (signal.aborted) throw error
+      failed.set(plan.id, sentenceOf(error))
+      return null
+    }
+  }
   try {
     let state = await readHistoryState(store)
     // A dataset that has not begun is behind, wherever it begins.
@@ -237,14 +261,12 @@ export async function runHistory(
     }
     // Whoever had the lease until now may have been another run of this job.
     state = await readHistoryState(store)
-    for (const plan of DATASETS)
-      state.through[plan.id] = await nextStart(
-        plan,
-        state.through[plan.id],
-        load,
-        startedTs,
-        signal
+    for (const plan of DATASETS) {
+      const start = await reading(plan, () =>
+        nextStart(plan, state.through[plan.id], load, startedTs, signal)
       )
+      if (start) state.through[plan.id] = start.value
+    }
 
     const remember = async (plan: DatasetPlan, dayEnd: number) => {
       await updateDocument(store, document, (saved) => {
@@ -279,7 +301,7 @@ export async function runHistory(
 
     let hasRead = false
     for (const plan of DATASETS) {
-      while (isBehind(plan)) {
+      while (!failed.has(plan.id) && isBehind(plan)) {
         // A day that is cut off has to be read all over again.
         const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
         if (signal.aborted || isShort) {
@@ -291,9 +313,12 @@ export async function runHistory(
         const dayEnd = from + DAY
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
-        const bars = await load(day, signal, (closeTs) =>
-          unsettled.add(closeTs)
+        const read = await reading(plan, () =>
+          load(day, signal, (closeTs) => unsettled.add(closeTs))
         )
+        if (!read) break
+        hasWorked = true
+        const bars = read.value
         if (bars.length === 0 && clock.now() < dayEnd + EMPTY_WAIT_MS) {
           if (did.state === "up_to_date") did.state = "waiting"
           break
@@ -337,6 +362,11 @@ export async function runHistory(
   } finally {
     cancel()
     await lease?.release().catch(() => undefined)
+  }
+  if (failed.size > 0) {
+    did.state = "behind"
+    // What ended the whole run says more than what one dataset lacked.
+    did.problem ??= problemOf(failed, hasWorked)
   }
   return done(
     did.state === "behind"

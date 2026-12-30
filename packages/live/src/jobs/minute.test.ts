@@ -4,6 +4,7 @@ import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
 import { readLearned } from "../trust"
@@ -210,13 +211,10 @@ describe("runMinute", { timeout: 60_000 }, () => {
       problem: null,
     })
     expect(report.did.learning.steps).toBeGreaterThan(45)
-    expect(Object.keys(await readLearned(store)).sort()).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    // Every series that has a past, each by itself.
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
     // The past says that our own odds were right, so they count for something now.
     const { predictions } = await readMinutes(store, START, START)
     const window = predictions.find(({ ticker }) => ticker === WINDOW)

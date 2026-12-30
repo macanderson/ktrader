@@ -52,13 +52,9 @@ describe("learn", () => {
     // A day at a time: 45 of them for the first series alone.
     expect(first.steps).toBeGreaterThan(45)
     // Every series by itself: a coin learns from its own contracts only.
-    expect(Object.keys(await readLearned(store)).sort()).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
     for (const series of PAST_SERIES)
       expect(await readStrategies(store, viewer, series)).not.toBeNull()
 
@@ -293,6 +289,83 @@ describe("learn", () => {
       problem: "Kalshi answered 503.",
     })
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+  })
+
+  it("goes on with the other series when one cannot be read, and catches that one up later", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const { load } = fakePast({ ours: 0.7 })
+    const withoutEther: BarsLoader = (request, signal, onWaiting) =>
+      request.series === "KXETH15M"
+        ? Promise.reject(new Error("Kalshi answered 404."))
+        : load(request, signal, onWaiting)
+
+    const report = await learn({
+      store,
+      load: withoutEther,
+      viewer,
+      clock,
+      until: NOW + 10 * MINUTE,
+    })
+    // The report names the series, and the job is not up to date while one is missing.
+    expect(report).toMatchObject({
+      state: "behind",
+      problem: "KXETH15M: Kalshi answered 404.",
+    })
+    // Every other series is learned to the end, as if nothing had happened.
+    const learned = await readLearned(store)
+    expect(Object.keys(learned).sort()).toEqual(
+      PAST_SERIES.filter((series) => series !== "KXETH15M").sort()
+    )
+    for (const series of PAST_SERIES) {
+      const through = (await readTrust(store, series))?.through
+      if (series === "KXETH15M") expect(through).toBeUndefined()
+      else expect(through).toBeGreaterThan(NOW - HOUR)
+    }
+    // The series that failed was asked once, not once a round.
+    expect(report.steps).toBeGreaterThan(45 * 3)
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+
+    // The next run reads it, and what it learns is the series' own.
+    clock.pass(MINUTE)
+    const next = await learn({
+      store,
+      load,
+      viewer,
+      clock,
+      until: clock.now() + 10 * MINUTE,
+    })
+    expect(next).toMatchObject({ state: "up_to_date", problem: null })
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
+  })
+
+  it("teaches each series from its own results, and saves each under its own name", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    // Our odds were right about Bitcoin's windows (up wins seven times of ten) and wrong about Ether's.
+    const right = fakePast({ ours: 0.7 }).load
+    const wrong = fakePast({ ours: 0.3 }).load
+    const load: BarsLoader = (request, signal, onWaiting) =>
+      (request.series === "KXETH15M" ? wrong : right)(
+        request,
+        signal,
+        onWaiting
+      )
+    await learn({ store, load, viewer, clock, until: NOW + 10 * MINUTE })
+
+    const pull = (known: { before: { pull: number }[] } | undefined): number =>
+      (known?.before ?? []).reduce((sum, part) => sum + part.pull, 0)
+    const learned = await readLearned(store)
+    // The results took the side of our odds on Bitcoin, and Kalshi's side on Ether.
+    expect(pull(learned.KXBTC15M)).toBeGreaterThan(0)
+    expect(pull(learned.KXETH15M)).toBeLessThan(0)
+    // Solana had the same past as Bitcoin here, and its document is still its own.
+    expect(learned.KXSOL15M).toEqual(learned.KXBTC15M)
+    expect((await readTrust(store, "KXETH15M"))?.learned).not.toEqual(
+      (await readTrust(store, "KXBTC15M"))?.learned
+    )
   })
 
   it("stops reading when its time is up", async () => {

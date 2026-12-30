@@ -31,6 +31,12 @@ import {
   shape,
 } from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
+import {
+  BITCOIN_15M,
+  BITCOIN_HOURLY,
+  COINS,
+  UPDOWN_SERIES,
+} from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
@@ -39,7 +45,7 @@ import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
-import { abortAt, reportOf } from "./report"
+import { abortAt, problemOf, reportOf } from "./report"
 import { isSealedDay } from "./seal"
 
 const SECOND = 1_000
@@ -62,18 +68,20 @@ const DAMAGED_KEPT_MS = 30 * DAY
 const DAMAGED = "journal-damaged/"
 
 /**
- * The series to keep. Bitcoin's three, and the 15-minute contracts on the other
- * coins that the recorder follows too.
+ * The series to keep, each once: Bitcoin's three, then for every other coin in the
+ * list of coins its up-or-down series and its hourly price levels (the series that
+ * also draws its index), and the 15-minute contract on which coin leads. A new row
+ * in the list of coins adds its series here.
  */
-export const ARCHIVE_SERIES = [
-  "KXBTC15M",
-  "KXBTCD",
-  "KXBTC",
-  "KXETH15M",
-  "KXSOL15M",
-  "KXXRP15M",
-  "KXCRYPTOLEAD15M",
-] as const
+export const ARCHIVE_SERIES: readonly string[] = [
+  ...new Set([
+    BITCOIN_15M.series,
+    ...BITCOIN_HOURLY,
+    ...UPDOWN_SERIES.map(({ series }) => series),
+    ...COINS.map(({ chart }) => chart),
+    "KXCRYPTOLEAD15M",
+  ]),
+]
 
 /**
  * One minute of one market: the moment it ended, the best bid and ask for YES at
@@ -229,6 +237,10 @@ export interface ArchiveDid {
   empty: string[]
   /** Unreadable journal minutes that were removed after 30 days. */
   removed: number
+  /**
+   * What went wrong. A series that could not be read waits for the next run, and
+   * the others go on without it: the sentence then names the series.
+   */
   problem: string | null
 }
 
@@ -263,6 +275,9 @@ export async function runArchive(
   const newest = newestFullDay(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
   let lease: Lease | null = null
+  /** Series that could not be read in this run, each with what went wrong. */
+  const failed = new Map<string, string>()
+  let hasWorked = false
   try {
     let state = await readArchiveState(store)
     const isBehind = (name: string): boolean =>
@@ -311,6 +326,8 @@ export async function runArchive(
     for (;;) {
       const behind: { name: string; through: number }[] = []
       for (const name of series) {
+        // A series that failed stays the oldest. Left in, it would be asked again and again and nothing else would be saved.
+        if (failed.has(name)) continue
         const through = await throughOf(name)
         if (through < newest) behind.push({ name, through })
       }
@@ -323,21 +340,30 @@ export async function runArchive(
       }
       hasRead = true
       const dayEnd = next.through + DAY
-      const markets = await readDay(rest, next.name, dayEnd, signal)
-      if (markets.length > 0) {
-        const day: ArchiveDay = {
+      let markets: ArchivedMarket[]
+      let day: ArchiveDay
+      try {
+        markets = await readDay(rest, next.name, dayEnd, signal)
+        day = {
           series: next.name,
           day: dayName(dayEnd),
           savedTs: clock.now(),
           markets,
         }
-        if (!isDay(day))
+        if (markets.length > 0 && !isDay(day))
           throw new Error("Kalshi sent a day that cannot be kept.")
+      } catch (error) {
+        // Out of time is no fault of the series.
+        if (signal.aborted) throw error
+        failed.set(next.name, sentenceOf(error))
+        continue
+      }
+      hasWorked = true
+      if (markets.length > 0)
         await store.write(
           nameOf(next.name, day.day),
           gzipSync(JSON.stringify(day))
         )
-      }
       await change((before) => ({
         ...before,
         through: {
@@ -368,6 +394,11 @@ export async function runArchive(
   } finally {
     cancel()
     await lease?.release().catch(() => undefined)
+  }
+  if (failed.size > 0) {
+    did.state = "behind"
+    // What ended the whole run says more than what one series lacked.
+    did.problem ??= problemOf(failed, hasWorked)
   }
   return done(
     did.state === "behind"

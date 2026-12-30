@@ -15,6 +15,7 @@ import type { Clock } from "../clock"
 import { systemClock } from "../clock"
 import { windowAt } from "../testing/fake-past"
 import {
+  DATASETS,
   lockedFromAt,
   readDatasets,
   readHistoryState,
@@ -32,8 +33,8 @@ const utc = (month: number, day: number, hour = 0, year = 2026): number =>
   Date.UTC(year, month - 1, day, hour)
 /** A Friday at noon, weeks before anything is sealed. */
 const NOW = utc(11, 20, 12)
-/** Every dataset: Bitcoin's two, then the 15-minute contracts of each other coin. */
-const IDS = ["btc-15m", "btc-hourly", "eth-15m", "sol-15m", "xrp-15m"]
+/** Every dataset: Bitcoin's two, then the up-or-down contracts of each other coin in the list of coins. */
+const IDS = DATASETS.map(({ id }) => id)
 const forEach = <T>(value: T): Record<string, T> =>
   Object.fromEntries(IDS.map((id) => [id, value]))
 
@@ -101,32 +102,38 @@ describe("runHistory", () => {
       from: utc(10, 7) + MINUTE,
       to: utc(10, 8),
     })
-    // One dataset after the other, each from its own series.
-    expect([...new Set(asked.map(({ series }) => series))]).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    // One dataset after the other, each from its own series. Bitcoin's two come first.
+    const series = [...new Set(asked.map((request) => request.series))]
+    expect(series).toEqual(DATASETS.map((plan) => plan.series))
+    expect(series.slice(0, 2)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(series).toEqual(
+      expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
+    )
     expect(asked.at(-1)).toEqual({
-      series: "KXXRP15M",
+      series: series.at(-1),
       from: utc(11, 19) + MINUTE,
       to: utc(11, 20),
     })
 
     const manifests = await listDatasets(store)
-    expect(
-      manifests.map(({ info }) => [info.id, info.kind, info.title])
-    ).toEqual([
+    const named = manifests.map(({ info }) => [info.id, info.kind, info.title])
+    expect(named.slice(0, 2)).toEqual([
       ["btc-15m", "updown", "Bitcoin, 15 minutes"],
       ["btc-hourly", "above", "Bitcoin, hourly levels"],
-      ["eth-15m", "updown", "Ethereum, 15 minutes"],
-      ["sol-15m", "updown", "Solana, 15 minutes"],
-      ["xrp-15m", "updown", "XRP, 15 minutes"],
     ])
-    expect(manifests[0]?.info.source).toContain("Bitcoin is Kalshi's chart")
-    expect(manifests[3]?.info.source).toContain("Solana is Kalshi's chart")
+    // A coin's dataset is named after the coin and the length of its contracts.
+    expect(named).toEqual(
+      expect.arrayContaining([
+        ["eth-15m", "updown", "Ethereum, 15 minutes"],
+        ["sol-15m", "updown", "Solana, 15 minutes"],
+        ["xrp-15m", "updown", "XRP, 15 minutes"],
+      ])
+    )
+    expect(named).toHaveLength(DATASETS.length)
+    const sourceOf = (id: string) =>
+      manifests.find(({ info }) => info.id === id)?.info.source
+    expect(sourceOf("btc-15m")).toContain("Bitcoin is Kalshi's chart")
+    expect(sourceOf("sol-15m")).toContain("Solana is Kalshi's chart")
     for (const manifest of manifests) {
       const { info, shards } = manifest
       expect(info).toMatchObject({
@@ -459,6 +466,46 @@ describe("runHistory", () => {
     const shards = (await loadDataset(store, "btc-15m"))?.shards ?? []
     expect(shards).toHaveLength(44)
     expect(new Set(shards.map(({ to }) => to)).size).toBe(44)
+  })
+
+  it("goes on with the other datasets when one cannot be read, and names it", async () => {
+    const store = blobLike()
+    const { load } = past()
+    let refused = 0
+    const withoutEther: BarsLoader = (request, signal, onWaiting) => {
+      if (request.series !== "KXETH15M") return load(request, signal, onWaiting)
+      refused += 1
+      return Promise.reject(new Error("Kalshi answered 404."))
+    }
+    const clock = clockAt(NOW)
+    const report = await run(store, withoutEther, clock)
+    const others = IDS.filter((id) => id !== "eth-15m")
+    expect(report.did).toMatchObject({
+      state: "behind",
+      days: Object.fromEntries(others.map((id) => [id, 44])),
+      problem: "eth-15m: Kalshi answered 404.",
+    })
+    expect(report.did.days["eth-15m"]).toBeUndefined()
+    // The datasets after the one that failed are complete, and the run as a whole did not fail.
+    expect(report.failed).toBeUndefined()
+    expect((await listDatasets(store)).map(({ info }) => info.id)).toEqual(
+      others
+    )
+    // Asked once, and left alone for the rest of the run.
+    expect(refused).toBe(1)
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+
+    // The next run adds it, and touches none of the others.
+    clock.pass(MINUTE)
+    const next = await run(store, load, clock)
+    expect(next.did).toMatchObject({
+      state: "up_to_date",
+      days: { "eth-15m": 44 },
+      problem: null,
+    })
+    expect(
+      (await listDatasets(store)).map(({ info }) => info.id).sort()
+    ).toEqual([...IDS].sort())
   })
 
   it("reads nothing when there is nowhere to keep it", async () => {

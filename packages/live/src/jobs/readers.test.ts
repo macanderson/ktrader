@@ -14,6 +14,7 @@ import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { pollNews } from "@ktrader/feeds/news/poll"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
 import { runHistory } from "./history"
@@ -255,13 +256,7 @@ describe("the readers, after the jobs have run", () => {
   it("loadWeights leaves out every night that rests on sealed markets", async () => {
     const first = Date.UTC(2026, 11, 6)
     const sealed = await loadWeights(store, OPENED - 1)
-    expect(sealed.map(({ series }) => series)).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    expect(sealed.map(({ series }) => series)).toEqual([...PAST_SERIES])
     const [windows, hours] = sealed
     // Learning went on all the time. Shown is what was known before the seal.
     expect(windows?.nights.length).toBeGreaterThan(0)
@@ -362,13 +357,7 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far every job has come", async () => {
     const fresh = await loadFreshness(store)
     expect(fresh.news).toBe(END)
-    expect(Object.keys(fresh.learned)).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    expect(Object.keys(fresh.learned)).toEqual([...PAST_SERIES])
     for (const through of Object.values(fresh.learned)) {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
       expect(through).toBeLessThanOrEqual(END)

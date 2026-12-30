@@ -52,8 +52,9 @@ const FLUSH_NEEDS_MS = 15 * SECOND
 export const MODEL_VERSION = "engine-1"
 
 /**
- * The journal is one for everybody, so its predictions use the settings a new
- * visitor starts with and not one person's own.
+ * The journal is one for everybody, so its predictions use one set of settings
+ * and not one person's own. They never change: the sizes in the journal stay
+ * comparable from year to year, whatever a new visitor starts with.
  */
 export const JOURNAL_SETTINGS: EngineSettings = {
   bankroll: 1_000 * DOLLAR,

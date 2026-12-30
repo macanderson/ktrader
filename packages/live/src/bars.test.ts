@@ -1,5 +1,5 @@
 import type { MarketSpec } from "@ktrader/core"
-import { upDownOfTicker } from "@ktrader/kalshi/coins"
+import { UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
@@ -13,6 +13,7 @@ import {
   goOnFrom,
   nextBars,
   openBefore,
+  PAST_SERIES,
   RESULT_WAIT_MS,
   startFor,
 } from "./bars"
@@ -132,6 +133,21 @@ function kalshi({
 }
 
 const lastWindow = { series: "KXBTC15M", from: CLOSE, to: CLOSE } as const
+
+describe("PAST_SERIES", () => {
+  it("has Bitcoin's two first, then the up-or-down series of every other coin, each once", () => {
+    expect(PAST_SERIES.slice(0, 2)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(PAST_SERIES.slice(2)).toEqual(
+      UPDOWN_SERIES.map(({ series }) => series).filter(
+        (series) => series !== "KXBTC15M"
+      )
+    )
+    expect(PAST_SERIES).toEqual(
+      expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
+    )
+    expect(new Set(PAST_SERIES).size).toBe(PAST_SERIES.length)
+  })
+})
 
 describe("createBarsLoader", () => {
   it("keeps a market that was settled between yes and no, with what it paid", async () => {

@@ -10,6 +10,7 @@ import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
@@ -75,12 +76,12 @@ async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
 
 describe("advanceStrategies", () => {
   it("follows a rule for up-or-down contracts on every coin, each coin by itself", async () => {
-    expect(seriesOfMarket("updown")).toEqual([
-      "KXBTC15M",
-      "KXETH15M",
-      "KXSOL15M",
-      "KXXRP15M",
-    ])
+    const upDown = seriesOfMarket("updown")
+    expect(upDown).toEqual(UPDOWN_SERIES.map(({ series }) => series))
+    expect(upDown[0]).toBe("KXBTC15M")
+    expect(upDown).toEqual(
+      expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
+    )
     expect(seriesOfMarket("above")).toEqual(["KXBTCD"])
     expect(seriesOfMarket("range")).toEqual([])
 
