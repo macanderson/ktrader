@@ -144,10 +144,9 @@ bot stops in every case.
 
 The page **Strategies** lists every strategy version of the catalog
 (`packages/core/src/strategy/catalog.ts`), the owner's saved rules, and any other rule
-that a bot has traded. Next to each it shows what it would have made on Kalshi's prices,
-how its backtests came out and what each bot made with it. A button assigns it to the
-real-money bot or to the paper bot. `docs/strategies.md` says how the results are worked
-out.
+that a bot has traded or was given. Each has the same block of results as on the Bot page
+and the Backtest page. A button assigns it to the real-money bot or to the paper bot.
+`docs/strategies.md` says what the block shows and how the results are worked out.
 
 - A bot that is on ends the run of the old strategy and starts one for the new strategy
   at its next look, within seconds. What it holds stays in its account.
@@ -157,8 +156,9 @@ out.
   `packages/core/src/rules/learned-odds.ts`). `armBot` never replaces a strategy that was
   assigned.
 
-The command names the strategy (`version:learned-odds@2`, `saved:<id>` or `run:<id>`),
-and the server looks its rule up. A page never sends a rule.
+The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id>` of a
+bot or `trial:<id>` of a backtest), and the server looks its rule up. A page never sends a
+rule.
 
 ### Money and trade size
 
@@ -334,6 +334,11 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 | Live    | The contract that trades now: the call, what is held, what waits, every decision so far                      |
 | History | What is over: the trade record, profit, orders, the signal log, the live log, commands                       |
 | Setup   | What the owner decides: the 90-day run, the trading settings, the strategy, the limits, how far each stop is |
+
+**The strategy comes first on the Live tab.** `BotStrategy` in
+`apps/web/components/strategy-results` names the version that this bot trades and shows
+its test beside what the bots made with it, with links to its backtest and to the
+Strategies page. It asks `GET /api/strategies/results` again every five minutes.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second

@@ -128,7 +128,8 @@ export function StrategyResults({
       <div
         className={cn(
           "grid gap-x-12 gap-y-4",
-          hasNumbers && "@4xl/results:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]"
+          hasNumbers &&
+            "@4xl/results:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] @4xl/results:grid-rows-[auto_1fr]"
         )}
       >
         <p className="max-w-[75ch]">{testWords(row)}</p>

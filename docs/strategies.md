@@ -129,6 +129,30 @@ tests.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
 `packages/live` follows every version on Kalshi's prices. `docs/architecture.md` says how.
 
+## The results of a strategy
+
+The Strategies, Bot and Backtest pages show one block for a strategy
+(`apps/web/components/strategy-results`), so its results read the same everywhere:
+
+- **The test.** What one contract made on average after fees, in dollars, where the true
+  average most likely lies, and the days that it covers. The days that `advanceStrategies`
+  followed come first. A rule that is not followed shows its newest backtest.
+- **Each bot.** The same numbers for the paper bot and the real-money bot, from every run
+  that traded this rule at any size.
+- **Live against the test.** `compareWithTest` in `compare.ts` holds the two averages
+  against each other. A bot is behind or ahead only when the difference is larger than both
+  margins together, which add up as squares. With fewer than 30 trades or 5 days on either
+  side the page says that there are too few.
+- **Who trades it.** The bots whose run under way trades it, and the ones that will from
+  their next start on.
+
+`liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
+York day counts as one observation. `readStrategyResult` in
+`apps/web/app/strategies/load.ts` finds the block for a bot or for the `bodyHash` of a rule.
+
+`/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
+commands use: `version:learned-odds@2` or `saved:<id>`.
+
 ## Size and limits
 
 `sizeOrder` works out what the bot's size asks for, in the same way as the engine. When
