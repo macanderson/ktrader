@@ -5,8 +5,9 @@
  * 1. which rounds they take, and from where
  * 2. what holds a round back
  * 3. what is never read: Bitcoin's 15-minute weeks, deleted runs, what was there before
- * 4. the owner's number, and what he hears of
- * 5. what is broken: the log, the database, Kalshi
+ * 4. the rounds that were passed in a wait, once it has an end
+ * 5. the owner's number, and what he hears of
+ * 6. what is broken: the log, the documents, the database, Kalshi
  *
  * What a sign makes of a round is tested in `@ktrader/core/watch/result-sign`.
  */
@@ -55,6 +56,8 @@ let db: Db
 let store: DocumentStore
 /** How the markets ended, by ticker. One that is not here has no result yet. */
 let endings: Map<string, Ending>
+/** Markets that Kalshi lists no more: only its archive has them. */
+let archived: Set<string>
 let asked: string[][]
 
 beforeAll(async () => {
@@ -66,15 +69,17 @@ afterAll(() => test.close())
 beforeEach(async () => {
   store = blobLike()
   endings = new Map()
+  archived = new Set()
   asked = []
   await startOver(test)
 })
 
 const rest = {
-  markets({ tickers = [] }: MarketFilter): Promise<MarketRow[]> {
+  markets({ tickers = [], archive = false }: MarketFilter): Promise<MarketRow[]> {
     asked.push([...tickers])
+    const listed = tickers.filter((ticker) => archived.has(ticker) === archive)
     return Promise.resolve(
-      tickers.map((ticker) => {
+      listed.map((ticker) => {
         const ending = endings.get(ticker)
         const spec = windowSpec(0, {
           ticker,
@@ -395,6 +400,24 @@ describe("what the signs never read", () => {
     ])
   })
 
+  it("names no strategy that has given no signal since the signs were set", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, [
+      ...rounds(-3, -3, holds, {}, "KXBTC15M"),
+      ...rounds(-3, 0, holds),
+    ])
+    const { did } = await look(closeAt(1000))
+    expect(did.results).toBeUndefined()
+    expect(asked).toEqual([])
+    for (const sign of ["results", "odds"] as const)
+      expect(await streams(sign)).toEqual([])
+    expect(await goesBy()).toBeNull()
+    // They are behind it, so the next look has nothing to do.
+    await look(closeAt(1001), {
+      openDb: () => Promise.reject(new Error("It was woken.")),
+    })
+  })
+
   it("leaves out a deleted run, and begins again a stream that had taken it", async () => {
     await startRun(FAVORITES, "run-1")
     await startRun(FAVORITES, "run-2")
@@ -416,6 +439,94 @@ describe("what the signs never read", () => {
       expect(taken.map(({ ts }) => ts)).toEqual([closeAt(3)])
       expect(runs).toEqual(["run-2"])
     }
+  })
+})
+
+describe("the rounds that were passed while the watch waited with their series", () => {
+  const BTC = "KXBTC15M"
+  /** The wait ends after the second window, and that is written down later. */
+  const waitsUntil = (series: string) => (series === BTC ? closeAt(2) : 0)
+  const placesOf = async () => {
+    const { results, odds } = await readResultSigns(store)
+    return [results, odds].map((one) => [one?.read, one?.waits])
+  }
+
+  beforeEach(() => startRun(FAVORITES))
+
+  it("are taken once the wait has an end, as from the first line of the log, and no other round again", async () => {
+    // Bitcoin's first window lies after a round of another series.
+    await addSignals(store, [
+      ...rounds(1, 1, holds),
+      ...rounds(1, 3, holds, {}, BTC),
+    ])
+    await look(closeAt(3) + 4 * MINUTE)
+    await addSignals(store, [
+      ...rounds(4, 5, holds, {}, BTC),
+      ...rounds(4, 4, holds),
+    ])
+    await look(closeAt(5) + 4 * MINUTE)
+    asked = []
+    const { did } = await look(closeAt(900), { waitsUntil })
+    expect(asked).toEqual([[3, 4, 5].map((n) => windowTicker(BTC, closeAt(n)))])
+    expect(did.results).toEqual({ rounds: 6, rang: [] })
+    const late = await readResultSigns(store)
+    const places = await placesOf()
+
+    // Nothing is left of the wait, so the next look has nothing to do.
+    const quiet = await look(closeAt(901), {
+      waitsUntil,
+      openDb: () => Promise.reject(new Error("It was woken.")),
+    })
+    expect(quiet.failed).toBeUndefined()
+
+    store = await storeWith("bot/")
+    await look(closeAt(900), { waitsUntil })
+    expect(await placesOf()).toEqual(places)
+    for (const sign of ["results", "odds"] as const) {
+      const statesOf = (record: typeof late) =>
+        Object.entries(record[sign]?.streams ?? {})
+          .map(([key, { state }]) => [key, state] as const)
+          .sort(([a], [b]) => a.localeCompare(b))
+      expect(statesOf(late)).toEqual(statesOf(await readResultSigns(store)))
+      expect(
+        (await streams(sign)).map(({ series, state }) => [
+          series,
+          state.counted,
+        ])
+      ).toEqual([
+        [ETH, 2],
+        [BTC, 3],
+      ])
+    }
+  })
+
+  it("are taken from a log that begins with one, and wait again when Kalshi does not answer", async () => {
+    await addSignals(store, rounds(3, 4, holds, {}, BTC))
+    await look(closeAt(4) + 4 * MINUTE)
+    const report = await look(closeAt(900), {
+      waitsUntil,
+      rest: { markets: () => Promise.reject(new Error("Kalshi is away.")) },
+    })
+    expect(report.failed).toContain("Kalshi is away.")
+    await look(closeAt(900) + 30 * MINUTE, { waitsUntil })
+    expect((await only("odds")).state.counted).toBe(2)
+  })
+
+  it("are taken from the new log when the bot has put the old one aside", async () => {
+    await addSignals(store, [
+      ...rounds(1, 9, holds),
+      ...rounds(9, 9, holds, {}, BTC),
+    ])
+    await look(closeAt(9) + 4 * MINUTE)
+    store = await storeWith("watch/")
+    await addSignals(store, [
+      ...rounds(10, 10, holds, {}, BTC),
+      ...rounds(10, 10, holds),
+    ])
+    await look(closeAt(10) + 4 * MINUTE)
+    await look(closeAt(900), { waitsUntil })
+    const [, bitcoin] = await streams("odds")
+    expect(bitcoin?.rounds.map(({ ts }) => ts)).toEqual([closeAt(10)])
   })
 })
 
@@ -448,12 +559,28 @@ describe("the owner's number", () => {
     )
   })
 
+  it("counts a strategy in every run of the month, also when none of its orders bought anything", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, rounds(1, 1, holds, { paid: null }))
+    await look(closeAt(1) + 4 * MINUTE)
+    expect((await only("results")).state.lastTs).toBeNull()
+    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
+    await addSignals(store, rounds(2, 2, holds, {}, "KXSOL15M"))
+    await look(closeAt(2) + 4 * MINUTE)
+    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 4 })
+  })
+
   it("no longer counts a stream that has had no round for a month", async () => {
     await startRun(FAVORITES)
     await addSignals(store, rounds(1, 1))
     await look(closeAt(1) + 4 * MINUTE)
     const later = 31 * 96
     await addSignals(store, rounds(later, later, holds, {}, "KXSOL15M"))
+    await look(closeAt(later) + 4 * MINUTE)
+    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
+
+    // The same when the whole log is read again.
+    store = await storeWith("bot/")
     await look(closeAt(later) + 4 * MINUTE)
     expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
   })
@@ -512,6 +639,54 @@ describe("what is broken", () => {
       lastTs: closeAt(4),
       counted: 4,
     })
+  })
+
+  it("makes lost documents again from the log, also of markets that only Kalshi's archive has", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, rounds(1, 40, () => false, { blended: 0.95 }))
+    await look(closeAt(40) + 4 * MINUTE)
+    const before = await readResultSigns(store)
+    expect((await only("odds")).state.alarms).toBeGreaterThan(0)
+
+    store = await storeWith("bot/")
+    for (let n = 1; n <= 30; n++) archived.add(windowTicker(ETH, closeAt(n)))
+    await look(closeAt(40) + 60 * DAY)
+    for (const sign of ["results", "odds"] as const) {
+      const { state, rang } = await only(sign)
+      expect(state).toMatchObject({ counted: 40, refused: 0 })
+      expect(rang).toEqual(
+        Object.values(before[sign]?.streams ?? {})[0]?.rang
+      )
+    }
+  })
+
+  it("keeps what a long log gave when the time is up, and carries on from there", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, rounds(1, 130, holds))
+    const now = closeAt(130) + 4 * MINUTE
+    const stop = new AbortController()
+    const slow = {
+      markets(filter: MarketFilter, signal?: AbortSignal) {
+        if (asked.length === 1) stop.abort()
+        signal?.throwIfAborted()
+        return rest.markets(filter)
+      },
+    }
+    const report = await runWatch({
+      store,
+      clock: clockAt(now),
+      deadline: now + 5 * MINUTE,
+      signal: stop.signal,
+      results: { viewer: OWNER, openDb: () => Promise.resolve(db), rest: slow },
+    })
+    expect(report.did).toMatchObject({ state: "behind", problem: null })
+    expect(report.left).toContain("The next run carries on.")
+    expect((await only("odds")).state.counted).toBe(100)
+
+    asked = []
+    expect((await look(now + 30 * MINUTE)).did.state).toBe("up_to_date")
+    expect(asked.flat()).toHaveLength(30)
+    expect((await only("odds")).state.counted).toBe(130)
   })
 
   it("takes nothing while Kalshi does not answer, says so, and carries on later", async () => {

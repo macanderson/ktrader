@@ -8,7 +8,11 @@ import { gapSignStandings } from "@ktrader/live/gap-sign-standing"
 import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
 import { gapSignsDocument, LINES_KEPT } from "@ktrader/live/gap-signs"
 import type { GapSignsRecord } from "@ktrader/live/gap-signs"
-import { resultSignDocuments, streamKey } from "@ktrader/live/result-signs"
+import {
+  NO_RESULT_SIGNS,
+  resultSignDocuments,
+  streamKey,
+} from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
 import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
 import { beforeEach, expect, it } from "vitest"
@@ -110,6 +114,7 @@ it("tells the signs that read a bot, with as many of their rounds", async () => 
     hash: "a".repeat(64),
     version: null,
     has: true,
+    seenTs: closed,
     state: { ...startResultSign(), lastTs: closed, counted: 9 },
     rounds: Array.from({ length: 9 }, (_, i) => ({
       ts: closed - (8 - i) * 900_000,
@@ -122,7 +127,7 @@ it("tells the signs that read a bot, with as many of their rounds", async () => 
     runs: ["run-1"],
   }
   await resultSignDocuments.odds.save(tools.store, {
-    read: {},
+    ...NO_RESULT_SIGNS,
     streams: { [streamKey(stream)]: stream },
   })
   const { resultSigns } = await read({ days: 3 })

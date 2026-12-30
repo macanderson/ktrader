@@ -1,14 +1,19 @@
-import { startResultSign } from "@ktrader/core/watch/result-sign"
+import {
+  RESULT_SIGN_SAYS,
+  RESULT_SIGNS,
+  startResultSign,
+} from "@ktrader/core/watch/result-sign"
 import { memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { gapSignsDocument, startSavedGapSign } from "./gap-signs"
-import { resultSignDocuments, streamKey } from "./result-signs"
+import { NO_RESULT_SIGNS, resultSignDocuments, streamKey } from "./result-signs"
 import type { SavedResultStream } from "./result-signs"
 import {
   forgetRun,
   NEWS_KEPT,
   readWatchNews,
+  saveWatchChoice,
   saveWatchState,
   seriesWords,
   USUAL_WATCH_STATE,
@@ -60,23 +65,40 @@ describe("watchNews", () => {
   })
 })
 
+const stream: SavedResultStream = {
+  side: "paper",
+  series: "KXETH15M",
+  hash: "a".repeat(64),
+  version: null,
+  has: true,
+  seenTs: PLACE * DAY,
+  state: { ...startResultSign(), lastTs: PLACE * DAY, counted: 4, alarms: 1 },
+  rounds: [],
+  rang: [PLACE * DAY],
+  doubted: [],
+  runs: ["gone"],
+}
+
+it("tells of a sign that read a bot in the words of the sign, and names the bot, the rule and the contracts", () => {
+  const record = { ...NO_RESULT_SIGNS, streams: { [streamKey(stream)]: stream } }
+  const news = watchNews(null, { results: record, odds: record }, false)
+  expect(news).toHaveLength(RESULT_SIGNS.length)
+  for (const sign of RESULT_SIGNS)
+    expect(news.map(({ text }) => text)).toContainEqual(
+      expect.stringContaining(
+        `${RESULT_SIGN_SAYS[sign]} (the paper bot, a rule of your own, Ethereum's 15-minute windows)`
+      )
+    )
+})
+
 it("forgetRun begins a stream of a deleted run again, and takes its alarm back", async () => {
   const store = memoryStore()
-  const stream: SavedResultStream = {
-    side: "paper",
-    series: "KXETH15M",
-    hash: "a".repeat(64),
-    version: null,
-    has: true,
-    state: { ...startResultSign(), lastTs: PLACE * DAY, counted: 4, alarms: 1 },
-    rounds: [],
-    rang: [PLACE * DAY],
-    doubted: [],
-    runs: ["gone"],
-  }
   const other = { ...stream, series: "KXSOL15M", runs: ["other"] }
   const streams = { [streamKey(stream)]: stream, [streamKey(other)]: other }
-  await resultSignDocuments.results.save(store, { read: {}, streams })
+  await resultSignDocuments.results.save(store, {
+    ...NO_RESULT_SIGNS,
+    streams,
+  })
   await saveWatchState(store, null)
   await forgetRun(store, "gone")
   const { value } = await resultSignDocuments.results.load(store)
@@ -105,9 +127,8 @@ describe("saveWatchState", () => {
   it("keeps what the last run went by when this one had nothing to feed, and finds news that a run did not write down", async () => {
     const store = memoryStore()
     await saveWatchState(store, {
-      falseAlarmsAYear: 2,
-      tellsDoubt: false,
-      detectors: 8,
+      goesBy: { falseAlarmsAYear: 2, tellsDoubt: false, detectors: 8 },
+      began: USUAL_WATCH_STATE,
     })
     await gapSignsDocument.save(store, gaps({ alarms: [PLACE] }))
     await saveWatchState(store, null)
@@ -121,5 +142,36 @@ describe("saveWatchState", () => {
 
   it("goes by the usual number before there is a document", () => {
     expect(watchYears(USUAL_WATCH_STATE)).toBe(4)
+  })
+})
+
+describe("saveWatchChoice", () => {
+  const monthly = { falseAlarmsAYear: 12, tellsDoubt: true }
+
+  it("has the watch go by it at once, with the detectors that there are, and tells of the doubts of this week", async () => {
+    const store = memoryStore()
+    await gapSignsDocument.save(store, gaps({ doubts: [PLACE] }))
+    await saveWatchState(store, {
+      goesBy: { falseAlarmsAYear: 1, tellsDoubt: false, detectors: 9 },
+      began: USUAL_WATCH_STATE,
+    })
+    await saveWatchChoice(store, monthly)
+    const { value } = await watchStateDocument.load(store)
+    expect(value).toMatchObject({ ...monthly, detectors: 9 })
+    expect(value?.news).toHaveLength(1)
+  })
+
+  it("is not undone by a run that had read the choice before it", async () => {
+    const store = memoryStore()
+    await saveWatchChoice(store, monthly)
+    const goesBy = { falseAlarmsAYear: 1, tellsDoubt: false, detectors: 6 }
+    await saveWatchState(store, { goesBy, began: USUAL_WATCH_STATE })
+    expect((await watchStateDocument.load(store)).value).toMatchObject({
+      ...monthly,
+      detectors: 6,
+    })
+    // One that began after it read it from the database, or found a newer one there.
+    await saveWatchState(store, { goesBy, began: monthly })
+    expect((await watchStateDocument.load(store)).value).toMatchObject(goesBy)
   })
 })

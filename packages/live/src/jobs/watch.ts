@@ -7,7 +7,8 @@
  * How often a sign may ring by mistake is the owner's one number, divided among all of
  * them (`yearsForEach`). So the bots come first in a run: with them the job reads the
  * number and counts the signs. While the database does not answer, the gap signs go on
- * by what "watch/state.json" says.
+ * by what "watch/state.json" says. A run with nothing to read asks nobody for the number:
+ * a new one is in that document as soon as the owner has saved it (`saveWatchChoice`).
  *
  * The gap signs ask Kalshi for nothing. They read the days that the history job saved, in their
  * order and each one once, from the first saved day of a series. A day is taken once
@@ -58,7 +59,7 @@ import {
   watchStateDocument,
   watchYears,
 } from "../watch-state"
-import type { WatchState } from "../watch-state"
+import type { WatchRun } from "../watch-state"
 import { readHistoryState } from "./history"
 import { takeLease, type Lease } from "./lease"
 import { sentenceOf } from "./learn"
@@ -105,7 +106,7 @@ export interface WatchDid {
 
 const LEFT: Record<WatchDid["state"], string | null> = {
   up_to_date: null,
-  behind: "There are saved days left to read. The next run carries on.",
+  behind: "There are days or rounds left to read. The next run carries on.",
   busy: "Another run is feeding the watch right now.",
   no_file_storage: "The watch needs file storage. Nothing was read.",
 }
@@ -309,48 +310,49 @@ export async function runWatch(
    * Feeds the signs that read the bots. Answers what the whole watch goes by from now on,
    * and what kept these signs from being fed.
    */
-  const feedBots = async (): Promise<{
-    goesBy: Omit<WatchState, "news">
-    problem: string | null
-  }> => {
+  const feedBots = async (): Promise<
+    WatchRun & { problem: string | null }
+  > => {
     const stored =
       (await watchStateDocument.load(store)).value ?? USUAL_WATCH_STATE
-    if (!results) return { goesBy: stored, problem: null }
+    const goesOn = { began: stored, goesBy: stored }
+    if (!results) return { ...goesOn, problem: null }
     try {
       const db = await results.openDb()
       if (!db) {
         missing.push("database")
-        return { goesBy: stored, problem: null }
+        return { ...goesOn, problem: null }
       }
       const { viewer } = results
       const now = clock.now()
       const choice = await readWatchChoice(db, viewer)
-      const { did: fed, detectors } = await feedResults({
+      const { did: fed, detectors, isCut } = await feedResults({
         ...results,
         store,
         db,
         choice,
-        survey: await surveyResults(store, viewer, now),
+        survey: await surveyResults(store, results, now),
         others: GAP_SIGNS.length,
         now,
         isOver,
         signal,
       })
       if (fed.rounds > 0) did.results = fed
-      return { goesBy: { ...choice, detectors }, problem: null }
+      if (isCut) did.state = "behind"
+      return { ...goesOn, goesBy: { ...choice, detectors }, problem: null }
     } catch (error) {
       if (signal.aborted) throw error
-      return { goesBy: stored, problem: sentenceOf(error) }
+      return { ...goesOn, problem: sentenceOf(error) }
     }
   }
 
   try {
-    let goesBy: Omit<WatchState, "news"> | null = null
+    let run: WatchRun | null = null
     // Without the lease first: a run with nothing to read writes nothing at all.
     const hasDays = (await survey(request.signs ?? GAP_SIGNS)).work.length > 0
     const hasRounds =
       results !== undefined &&
-      (await surveyResults(store, results.viewer, startedTs)).hasWork
+      (await surveyResults(store, results, startedTs)).hasWork
     if (hasDays || hasRounds) {
       lease = await takeLease(
         store,
@@ -365,9 +367,9 @@ export async function runWatch(
       // Whoever had the lease until now may have been another run of this job. What it
       // took is no longer left, and would be counted and named a second time.
       const bots = await feedBots()
-      goesBy = bots.goesBy
+      run = bots
       const { work, startOf } = await survey(
-        request.signs ?? gapSignsOf(watchWaitsUntil, watchYears(goesBy))
+        request.signs ?? gapSignsOf(watchWaitsUntil, watchYears(bots.goesBy))
       )
       if (bots.problem !== null) failed.set(BOTS, bots.problem)
       for (const one of work) {
@@ -383,7 +385,7 @@ export async function runWatch(
         }
       }
     }
-    await saveWatchState(store, goesBy)
+    await saveWatchState(store, run)
   } catch (error) {
     did.state = "behind"
     if (!signal.aborted) did.problem = sentenceOf(error)

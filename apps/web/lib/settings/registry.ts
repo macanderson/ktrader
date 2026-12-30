@@ -168,7 +168,7 @@ const LISTED = [
                 type: "choice",
                 key: FALSE_ALARMS_KEY,
                 label: "False alarms",
-                help: "The watch looks for signs that a bot has lost its edge, and mails you when it finds one. Some alarms come by chance. This is how many all signs together may give. They follow your choice from their next look, within half an hour.",
+                help: "The watch looks for signs that a bot has lost its edge, and mails you when it finds one. Some alarms come by chance. This is how many all signs together may give. They follow your choice at once.",
                 default: USUAL_FALSE_ALARMS,
                 options: [
                   {

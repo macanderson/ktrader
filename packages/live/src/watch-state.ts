@@ -2,9 +2,11 @@
  * "watch/state.json": what the watch job last went by, and what the owner has to hear of.
  *
  * The owner's choice is a setting in the database, and the job is the only one of the
- * watch that reads it there. Whoever shows or tells something of the watch reads this
- * document instead: the page and `watch_read` for how often a sign may ring by mistake,
- * and `jobs/health.ts` for the messages, which it is asked for every five minutes.
+ * watch that reads it there, when a bot's round has closed. Whoever saves the setting
+ * writes it here as well (`saveWatchChoice`), so the watch goes by it at once, also while
+ * no bot trades. Whoever shows or tells something of the watch reads this document
+ * instead: `watch_read` for how often a sign may ring by mistake, and `jobs/health.ts` for
+ * the messages, which it is asked for every five minutes.
  *
  * The news follows from the documents of the signs and is worked out anew by every run
  * (`watchNews`), so a run that is cut off loses none. Who has heard of what is kept where
@@ -19,7 +21,10 @@ import {
   watchChoiceOf,
   yearsForEach,
 } from "@ktrader/core/watch/false-alarms"
-import { RESULT_SIGNS } from "@ktrader/core/watch/result-sign"
+import {
+  RESULT_SIGN_SAYS,
+  RESULT_SIGNS,
+} from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
@@ -134,21 +139,17 @@ const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
   },
 }
 const NOTHING_STOPS =
-  "This sign is still in its test, and it stops nothing: the bot trades on. Open the Bot page to see all signs."
+  "This sign is still in its test, and it stops nothing: the bot trades on. To see all signs, ask the agent in ktrader how the watch stands."
 
 const idOf = (...parts: readonly (string | number)[]): string =>
   parts.join("-").replaceAll(/[^A-Za-z0-9]+/g, "-")
 
 /** What a sign has seen when it rings. In doubt it has seen the same, with less certainty. */
-function streamSeen(
+const streamSeen = (
   sign: ResultSignName,
   { side, series, version }: StreamId & { version: string | null }
-): string {
-  const what = `${BOTS[side]}, ${strategyWords(version)}, ${seriesWords(series)}`
-  return sign === "results"
-    ? `The orders lost more than chance explains. (${what})`
-    : `The results no longer bear out the odds that the strategy trades on: the truth lies nearer to Kalshi's price. (${what})`
-}
+): string =>
+  `${RESULT_SIGN_SAYS[sign]} (${BOTS[side]}, ${strategyWords(version)}, ${seriesWords(series)})`
 
 /**
  * What the owner has to hear of, oldest first: each alarm, and each doubt when
@@ -196,16 +197,17 @@ export function watchNews(
     .slice(-NEWS_KEPT)
 }
 
-/**
- * Writes down what the watch goes by from now on and what there is to hear of, when
- * either has changed.
- *
- * @param now What this run went by. Null when it had nothing to feed: then what was
- *   written down holds.
- */
-export async function saveWatchState(
+/** What one run of the job went by. */
+export interface WatchRun {
+  goesBy: Omit<WatchState, "news">
+  /** What the document said when the run began. */
+  began: WatchChoice
+}
+
+/** Writes the state with its news, when either has changed. */
+async function writeState(
   store: DocumentStore,
-  now: Omit<WatchState, "news"> | null
+  change: (before: WatchState) => Omit<WatchState, "news">
 ): Promise<void> {
   const [gaps, streams] = await Promise.all([
     readGapSigns(store),
@@ -213,7 +215,7 @@ export async function saveWatchState(
   ])
   await updateDocument(store, watchStateDocument, (saved) => {
     const before = saved ?? USUAL_WATCH_STATE
-    const { falseAlarmsAYear, tellsDoubt, detectors } = now ?? before
+    const { falseAlarmsAYear, tellsDoubt, detectors } = change(before)
     const next: WatchState = {
       falseAlarmsAYear,
       tellsDoubt,
@@ -223,6 +225,31 @@ export async function saveWatchState(
     return isDeepStrictEqual(next, before) ? null : next
   })
 }
+
+/**
+ * Writes down what the watch goes by from now on and what there is to hear of. A choice
+ * that the owner made while the run went on stays: the run may have read the one before.
+ *
+ * @param run Null when it had nothing to feed: then what was written down holds.
+ */
+export const saveWatchState = (
+  store: DocumentStore,
+  run: WatchRun | null
+): Promise<void> =>
+  writeState(store, (before) => {
+    if (!run) return before
+    const { goesBy, began } = run
+    const isNewer =
+      before.falseAlarmsAYear !== began.falseAlarmsAYear ||
+      before.tellsDoubt !== began.tellsDoubt
+    return isNewer ? { ...before, detectors: goesBy.detectors } : goesBy
+  })
+
+/** Has the watch go by a choice that the owner has just saved in the settings. */
+export const saveWatchChoice = (
+  store: DocumentStore,
+  choice: WatchChoice
+): Promise<void> => writeState(store, (before) => ({ ...before, ...choice }))
 
 /** What is still news at this moment, as the watch job last wrote it down. */
 export async function readWatchNews(

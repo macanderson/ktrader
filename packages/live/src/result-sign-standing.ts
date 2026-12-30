@@ -1,6 +1,6 @@
 /**
- * How each sign that reads a running bot stands, for whoever asks: the Bot page, and
- * the capability `watch_read` with its four doors. So its names are plain words.
+ * How each sign that reads a running bot stands, for whoever asks: the capability
+ * `watch_read` with its four doors, and any page. So its names are plain words.
  *
  * It is read from the stored documents alone, and no result is worked out again. The
  * run lengths are those that the watch job last went by ("watch/state.json").
@@ -14,7 +14,12 @@ import { RESULT_SIGNS, soonest } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 
 import { watchWaitsUntil } from "./gap-signs"
-import { roundMs, streamKey, streamRunLength } from "./result-signs"
+import {
+  isLiveStream,
+  roundMs,
+  streamKey,
+  streamRunLength,
+} from "./result-signs"
 import type { ResultRecords, SavedResultStream } from "./result-signs"
 import { seriesWords, strategyWords } from "./watch-state"
 
@@ -23,7 +28,9 @@ export interface ResultSignStanding {
   stream: string
   /**
    * - `results`: what each order made after its fee, against nothing.
-   * - `odds`: the odds that the strategy trades on, against Kalshi's price.
+   * - `odds`: the odds that the strategy trades on, against the results on the way to
+   *   Kalshi's price.
+   * `RESULT_SIGN_SAYS` says what it means when one rings.
    */
   sign: ResultSignName
   /** The bot: paper money or real money. */
@@ -36,12 +43,14 @@ export interface ResultSignStanding {
   series: string
   contracts: string
   /**
+   * - `idle`: the strategy has given no signal on this series for `STREAM_LIVES_MS`. The
+   *   sign has no part in the number of false alarms, and goes on with the next one.
    * - `waits`: the watch reads nothing of this series yet.
    * - `cannot`: the strategy cannot have this sign. For `results`: it sells before the
    *   result. For `odds`: it buys by no odds of ours.
    * - `watching`: every closed round goes to the sign.
    */
-  stage: "waits" | "cannot" | "watching"
+  stage: "idle" | "waits" | "cannot" | "watching"
   /** How far the level is on its way to the alarm, from 0 to 1, counted in doublings. */
   wayToAlarm: number
   /** The level has reached a tenth of the line: a mark to look at, and no alarm. */
@@ -57,7 +66,7 @@ export interface ResultSignStanding {
    * newest rounds. Null when nobody can say.
    */
   roundsToSee: number | null
-  /** When the last round that it took closed. Null before the first. */
+  /** When the last round that it took closed. Null before the first: for `results` also while no order has bought anything. */
   lastRound: string | null
   /** How often it rang, ever, and when: the newest ones, oldest first. */
   alarms: number
@@ -67,6 +76,15 @@ export interface ResultSignStanding {
 }
 
 const momentOf = (ts: number): string => new Date(ts).toISOString()
+
+function stageOf(
+  stream: SavedResultStream,
+  now: number
+): ResultSignStanding["stage"] {
+  if (!isLiveStream(stream, now)) return "idle"
+  if (!stream.has) return "cannot"
+  return watchWaitsUntil(stream.series) === null ? "waits" : "watching"
+}
 
 /**
  * How one sign of one stream stands.
@@ -78,9 +96,10 @@ export function resultSignStanding(
   sign: ResultSignName,
   stream: SavedResultStream,
   years: number,
-  rounds: number
+  rounds: number,
+  now: number
 ): ResultSignStanding {
-  const { side, series, version, has, state } = stream
+  const { side, series, version, state } = stream
   const runLength = streamRunLength(series, years)
   return {
     stream: streamKey(stream),
@@ -90,11 +109,7 @@ export function resultSignStanding(
     version,
     series,
     contracts: seriesWords(series),
-    stage: !has
-      ? "cannot"
-      : watchWaitsUntil(series) === null
-        ? "waits"
-        : "watching",
+    stage: stageOf(stream, now),
     wayToAlarm: alarmShare(state.detector, runLength),
     inDoubt: isInDoubt(state.detector, runLength),
     roundsCounted: state.counted,
@@ -124,7 +139,8 @@ export function resultSignStanding(
 export function resultSignStandings(
   records: ResultRecords,
   years: number,
-  rounds: number
+  rounds: number,
+  now: number
 ): ResultSignStanding[] {
   const keys = new Set(
     RESULT_SIGNS.flatMap((sign) => Object.keys(records[sign]?.streams ?? {}))
@@ -132,7 +148,7 @@ export function resultSignStandings(
   return [...keys].flatMap((key) =>
     RESULT_SIGNS.flatMap((sign) => {
       const stream = records[sign]?.streams[key]
-      return stream ? [resultSignStanding(sign, stream, years, rounds)] : []
+      return stream ? [resultSignStanding(sign, stream, years, rounds, now)] : []
     })
   )
 }

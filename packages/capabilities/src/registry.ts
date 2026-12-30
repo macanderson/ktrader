@@ -12,6 +12,7 @@ import {
   MOST_CLAIM_LENGTH,
 } from "@ktrader/core/watch/candidate-list"
 import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
+import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
 import {
@@ -323,8 +324,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description:
-      "How each sign of the watch stands. signs: one for each 15-minute series, day by day. It measures how far our own odds lay from Kalshi's prices, against its own recent days of the same kind, and rings when that gap has closed. resultSigns: two for each strategy of a bot on each series, round by round. A round is every market of the series that closed together. The sign results rings when the orders lose money, and the sign odds when Kalshi's price tells the results better than the odds that the strategy trades on. All ring only when chance rarely explains it: falseAlarmsAYear is how many false alarms a year they may give together, and settings_save changes it. An alarm hints at a lost edge and proves nothing, and it stops no bot. Says for each sign whether it watches yet, how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds the signs runs.",
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of a bot on each series, round by round. A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -726,7 +726,7 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by it from its next look, within half an hour.",
+      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z

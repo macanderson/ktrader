@@ -526,7 +526,7 @@ describe("runWatch: what is lost or broken", () => {
           "eth-15m: A saved day of the data is missing or damaged. The next run reads it again.",
       })
       expect(report.left).toBe(
-        "There are saved days left to read. The next run carries on."
+        "There are days or rounds left to read. The next run carries on."
       )
       // Every sign is what the job is there for: the other series was fed, and the
       // run has failed all the same.
@@ -735,7 +735,7 @@ describe("runWatch: its time, and other runs", () => {
       problem: null,
     })
     expect(first.left).toBe(
-      "There are saved days left to read. The next run carries on."
+      "There are days or rounds left to read. The next run carries on."
     )
     expect(first.failed).toBeUndefined()
     expect((await readGapSigns(plain))?.signs["eth-15m"]).toEqual(

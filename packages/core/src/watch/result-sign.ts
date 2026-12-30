@@ -6,6 +6,8 @@
  *  - `odds`: the odds that the rule trades on against the price, with the result. It
  *    rings when our odds say more than the results hold (`oddsEvidence`).
  *
+ * `RESULT_SIGN_SAYS` has both in words, for whoever tells of them.
+ *
  * Both guard against a break: a bad price feed, a changed fee, a mistake. A fade of a few
  * cents takes months to show in results, and `roundsToSee` says how many rounds.
  *
@@ -41,6 +43,17 @@ import {
 
 export type ResultSignName = "results" | "odds"
 export const RESULT_SIGNS: readonly ResultSignName[] = ["results", "odds"]
+
+/**
+ * What it means when a sign rings, in whole sentences: for the capability `watch_read` and
+ * the message to the owner. Agents stop and reassign bots by these words. So they must
+ * not say that the price is the better forecast: the sign `odds` does not measure that
+ * (`oddsEvidence`), and result-sign.test.ts shows it ring while our odds are the better.
+ */
+export const RESULT_SIGN_SAYS: Readonly<Record<ResultSignName, string>> = {
+  results: "The orders lose more than chance explains.",
+  odds: "The truth lies part of the way from the strategy's odds to Kalshi's price. The strategy's odds can still be the better ones of the two, and its orders can still earn.",
+}
 
 /** What the two signs read of a rule. */
 export interface ResultSignPlan {

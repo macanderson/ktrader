@@ -177,8 +177,8 @@ export const gapSignStandings = (
 
 export interface WatchStanding {
   /**
-   * How many false alarms a year all signs together may give, as the watch job last read
-   * it from the owner's settings, and among how many signs it divided that.
+   * How many false alarms a year all signs together may give, and among how many signs the
+   * watch job last divided that: "watch/state.json".
    */
   falseAlarmsAYear: number
   dividedAmong: number
@@ -196,11 +196,12 @@ export interface WatchStanding {
  *
  * @param days How many of its newest days, or rounds, each sign tells.
  * @param signs The gap signs, set as they are here. Left out: those that run, by the
- *   number that the job last went by.
+ *   owner's number.
  */
 export async function readWatchStanding(
   store: DocumentStore,
   days: number,
+  now: number,
   signs?: readonly GapSignPlan[]
 ): Promise<WatchStanding> {
   const [{ value, etag }, results, odds, saved] = await Promise.all([
@@ -236,7 +237,8 @@ export async function readWatchStanding(
     resultSigns: resultSignStandings(
       { results: results.value, odds: odds.value },
       years,
-      days
+      days,
+      now
     ),
     problems,
   }

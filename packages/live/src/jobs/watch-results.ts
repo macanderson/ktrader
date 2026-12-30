@@ -7,8 +7,10 @@
  * reads what the bot wrote. Lines of a run that a person deleted are left out, and a
  * stream that had taken some of them begins again.
  *
- * Nothing is taken in part: when the database or Kalshi does not answer, every round
- * waits for the next run.
+ * When the database or Kalshi does not answer, no round is taken and every one waits for
+ * the next run. When the time is up, the rounds whose results are in are taken, oldest
+ * first, and the next run carries on: a log that is read again from its first line can
+ * need more than one run.
  */
 import type { BotSide, Ending, Rule, SignalEntry } from "@ktrader/core"
 import { endingOf } from "@ktrader/core/market"
@@ -35,27 +37,28 @@ import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 import { watchWaitsUntil } from "../gap-signs"
 import {
+  firstPlace,
   isDueRound,
   isLiveStream,
   isOpenRound,
-  isSettledRound,
   NO_RESULT_SIGNS,
   readResultSigns,
+  readsFrom,
   resultSignDocuments,
   ROUND_PATIENCE_MS,
   roundsOf,
   streamKey,
   takeRounds,
+  wantsRound,
   withoutRunsOf,
 } from "../result-signs"
 import type {
   LogPart,
   LogPlace,
   ResultRecords,
-  ResultSignsRecord,
-  SavedResultStream,
   StreamRound,
   TakeRules,
+  WaitsUntil,
 } from "../result-signs"
 
 const SIDES: readonly BotSide[] = ["paper", "real"]
@@ -68,6 +71,8 @@ export interface ResultTools {
   /** The runs, the settings, and which runs were deleted. Null when there is no database. */
   openDb: () => Promise<Db | null>
   rest: Pick<KalshiRest, "markets">
+  /** With which series these signs wait. Left out: `watchWaitsUntil`, as every sign of the watch does. */
+  waitsUntil?: WaitsUntil
 }
 
 /** What a run did for these signs. */
@@ -79,10 +84,7 @@ export interface ResultsDid {
 }
 
 /** The new part of a bot's log. */
-interface Log {
-  side: BotSide
-  entries: SignalEntry[]
-}
+type Log = Pick<LogPart, "side" | "from"> & { entries: SignalEntry[] }
 
 export interface ResultSurvey {
   records: ResultRecords
@@ -92,37 +94,39 @@ export interface ResultSurvey {
 }
 
 /** The lines after `place`, or all of them when the log there is another one: the bot puts a broken log aside and begins at line 1. */
-async function linesAfter(
+async function readLog(
   store: DocumentStore,
   viewer: Viewer,
   side: BotSide,
   place: LogPlace | null
-): Promise<SignalEntry[]> {
+): Promise<Log> {
   const owner = { ...viewer, side }
   if (place) {
-    const [first, ...rest] = await readSignals(store, owner, place.seq)
-    if (first?.seq === place.seq && first.hash === place.hash) return rest
+    const [first, ...entries] = await readSignals(store, owner, place.seq)
+    if (first?.seq === place.seq && first.hash === place.hash)
+      return { side, from: place, entries }
   }
-  return readSignals(store, owner)
+  return { side, from: null, entries: await readSignals(store, owner) }
 }
 
 /** What there is to do, by the store alone: a run without a closed round wakes no database. */
 export async function surveyResults(
   store: DocumentStore,
-  viewer: Viewer,
+  { viewer, waitsUntil = watchWaitsUntil }: ResultTools,
   now: number
 ): Promise<ResultSurvey> {
   const records = await readResultSigns(store)
   const logs = await Promise.all(
-    SIDES.map(async (side): Promise<Log> => {
-      const places = RESULT_SIGNS.map(
-        (sign) => records[sign]?.read[side] ?? null
+    SIDES.map((side) =>
+      readLog(
+        store,
+        viewer,
+        side,
+        firstPlace(
+          RESULT_SIGNS.map((sign) => readsFrom(records[sign], side, waitsUntil))
+        )
       )
-      const from = places.reduce((a, b) =>
-        a === null || b === null ? null : a.seq <= b.seq ? a : b
-      )
-      return { side, entries: await linesAfter(store, viewer, side, from) }
-    })
+    )
   )
   return {
     records,
@@ -162,49 +166,94 @@ async function rulesOfRuns(
 }
 
 /**
- * How the markets of these rounds ended, the oldest rounds first, for as long as
- * `isOver` allows. Null for a market without a result yet. One that was not asked about
- * is not in the answer, and its round waits.
+ * How these markets ended. Null for one without a result yet. Some weeks after its result
+ * Kalshi lists a market no more and has it only in its archive (`KalshiRest.cutoff`). A
+ * log that is read again from its first line has such markets.
+ */
+async function endingsOf(
+  rest: ResultTools["rest"],
+  tickers: readonly string[],
+  signal: AbortSignal
+): Promise<Map<string, Ending | null>> {
+  const endings = new Map<string, Ending | null>()
+  for (const archive of [false, true]) {
+    const asked = tickers.filter((ticker) => !endings.has(ticker))
+    if (asked.length === 0) break
+    for (const { spec } of await rest.markets(
+      { tickers: asked, archive },
+      signal
+    ))
+      endings.set(spec.ticker, endingOf(spec))
+  }
+  return new Map(
+    tickers.map((ticker) => [ticker, endings.get(ticker) ?? null] as const)
+  )
+}
+
+/** The markets of these rounds, those of the oldest rounds first. */
+const tickersOf = (rounds: readonly StreamRound[]): string[] => [
+  ...new Set(
+    rounds
+      .toSorted((a, b) => a.closeTs - b.closeTs)
+      .flatMap(({ signals }) => signals.map(({ line }) => line.ticker))
+  ),
+]
+
+/**
+ * How these markets ended, in their order, for as long as `isOver` allows. One that was
+ * not asked about is not in the answer, and its round waits.
  */
 async function readEndings(
   rest: ResultTools["rest"],
-  rounds: readonly StreamRound[],
+  tickers: readonly string[],
   isOver: () => boolean,
   signal: AbortSignal
 ): Promise<Map<string, Ending | null>> {
-  const tickers = [
-    ...new Set(
-      rounds
-        .toSorted((a, b) => a.closeTs - b.closeTs)
-        .flatMap(({ signals }) => signals.map(({ line }) => line.ticker))
-    ),
-  ]
-  const endings = new Map<string, Ending | null>()
+  const found = new Map<string, Ending | null>()
   for (let at = 0; at < tickers.length && !isOver(); at += TICKERS_AT_ONCE) {
     const asked = tickers.slice(at, at + TICKERS_AT_ONCE)
-    const rows = await rest.markets({ tickers: asked }, signal)
-    for (const ticker of asked) endings.set(ticker, null)
-    for (const { spec } of rows)
-      if (endings.has(spec.ticker)) endings.set(spec.ticker, endingOf(spec))
+    try {
+      for (const [ticker, ending] of await endingsOf(rest, asked, signal))
+        found.set(ticker, ending)
+    } catch (error) {
+      // What came before the end of the time is kept, or a long log would never be read.
+      if (signal.aborted) break
+      throw error
+    }
   }
-  return endings
+  return found
 }
 
-const streamsOf = (record: ResultSignsRecord | null): SavedResultStream[] =>
-  Object.values(record?.streams ?? {})
+/** Whether one of the signs can still take the round. */
+const isWanted = (records: ResultRecords, round: StreamRound): boolean =>
+  RESULT_SIGNS.some((sign) => {
+    const stream = records[sign]?.streams[streamKey(round)]
+    return stream
+      ? wantsRound(stream, round.closeTs)
+      : hasSign(resultSignPlan(round.rule), sign)
+  })
 
-/** How many detectors of these signs share the owner's number: the streams that are fed today, with those that a round of this run begins. */
+/**
+ * How many detectors of these signs share the owner's number: one for each stream that
+ * has the sign and had a round in the last month, those of this run with them.
+ *
+ * @param rounds The rounds that these signs may read, taken before or not.
+ */
 function detectorsOf(
   records: ResultRecords,
   rounds: readonly StreamRound[],
-  now: number
+  { now, waitsUntil }: TakeRules
 ): number {
   return RESULT_SIGNS.reduce((sum, sign) => {
-    const live = streamsOf(records[sign]).filter((one) =>
-      isLiveStream(one, now)
+    const known = Object.values(records[sign]?.streams ?? {}).filter(
+      ({ has, series, seenTs }) =>
+        has && isOpenRound(series, seenTs, { waitsUntil })
     )
-    const fed = rounds.filter(({ rule }) => hasSign(resultSignPlan(rule), sign))
-    return sum + new Set([...live, ...fed].map(streamKey)).size
+    const read = rounds
+      .filter(({ rule }) => hasSign(resultSignPlan(rule), sign))
+      .map((round) => ({ ...round, seenTs: round.closeTs }))
+    const live = [...known, ...read].filter((one) => isLiveStream(one, now))
+    return sum + new Set(live.map(streamKey)).size
   }, 0)
 }
 
@@ -220,24 +269,32 @@ export interface FeedRequest extends ResultTools {
   signal: AbortSignal
 }
 
-/** Gives both signs every round that is settled. Answers what it did, and how many detectors share the number now. */
+export interface FeedAnswer {
+  did: ResultsDid
+  /** How many detectors share the owner's number now. */
+  detectors: number
+  /** Whether the time was up before Kalshi was asked about every round. */
+  isCut: boolean
+}
+
+/** Gives both signs every round that is settled. */
 export async function feedResults({
   store,
   db,
   viewer,
   rest,
+  waitsUntil = watchWaitsUntil,
   survey: { records, logs },
   choice,
   others,
   now,
   isOver,
   signal,
-}: FeedRequest): Promise<{ did: ResultsDid; detectors: number }> {
+}: FeedRequest): Promise<FeedAnswer> {
   const deleted = (await listDeletedRuns(db, viewer)).map(({ runId }) => runId)
-  const kept = logs.map(({ side, entries }) => ({
-    side,
-    entries,
-    lines: withoutRuns(entries, deleted),
+  const kept = logs.map((log) => ({
+    ...log,
+    lines: withoutRuns(log.entries, deleted),
   }))
   const rules = await rulesOfRuns(db, viewer, [
     ...new Set(
@@ -250,8 +307,9 @@ export async function feedResults({
   ])
   const ruleOf = (runId: string, leg: string | null): Rule | null =>
     rules.get(ruleKey(runId, leg)) ?? null
-  const parts: LogPart[] = kept.map(({ side, entries, lines }) => ({
+  const parts: LogPart[] = kept.map(({ side, from, entries, lines }) => ({
     side,
+    from,
     entries,
     rounds: roundsOf(side, lines, ruleOf),
     again:
@@ -263,21 +321,17 @@ export async function feedResults({
       )?.seq ?? null,
   }))
 
-  const take: TakeRules = { now, waitsUntil: watchWaitsUntil }
+  const take: TakeRules = { now, waitsUntil }
   const open = parts
     .flatMap(({ rounds }) => rounds)
-    .filter(
-      ({ series, closeTs }) =>
-        isDueRound(closeTs, now) && isOpenRound(series, closeTs, take)
+    .filter(({ series, closeTs }) => isOpenRound(series, closeTs, take))
+  const tickers = tickersOf(
+    open.filter(
+      (round) => isDueRound(round.closeTs, now) && isWanted(records, round)
     )
-  const endings = await readEndings(rest, open, isOver, signal)
-  const detectors =
-    others +
-    detectorsOf(
-      records,
-      open.filter((round) => isSettledRound(round, endings, now)),
-      now
-    )
+  )
+  const endings = await readEndings(rest, tickers, isOver, signal)
+  const detectors = others + detectorsOf(records, open, take)
   const years = yearsForEach(choice, detectors)
 
   const did: ResultsDid = { rounds: 0, rang: [] }
@@ -285,9 +339,9 @@ export async function feedResults({
     let before = NO_RESULT_SIGNS
     let after = NO_RESULT_SIGNS
     await updateDocument(store, resultSignDocuments[sign], (saved) => {
-      const { read, streams } = saved ?? NO_RESULT_SIGNS
+      const { streams, ...places } = saved ?? NO_RESULT_SIGNS
       before = {
-        read,
+        ...places,
         streams: Object.fromEntries(
           Object.entries(streams).map(([key, stream]) => [
             key,
@@ -309,5 +363,5 @@ export async function feedResults({
         if (ts > (lastTs ?? 0)) did.rang.push({ sign, stream, ts })
     }
   }
-  return { did, detectors }
+  return { did, detectors, isCut: endings.size < tickers.length }
 }

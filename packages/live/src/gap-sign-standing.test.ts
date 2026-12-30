@@ -20,6 +20,8 @@ import { blobLike } from "./jobs/testing/market"
 import { dayOf, placeAt, planOf, signAfter, steady } from "./testing/gap-days"
 import { watchStateDocument } from "./watch-state"
 
+const NOW = Date.UTC(2027, 0, 4, 12)
+
 /** The made-up days begin on 20 December 2026 (`BEGIN` in testing/gap-days.ts). */
 const dateAt = (day: number): string =>
   new Date(Date.UTC(2026, 11, 20 + day)).toISOString().slice(0, 10)
@@ -262,7 +264,7 @@ describe("readWatchStanding", () => {
   it("reads every sign from the store, with nothing wrong", async () => {
     const store = blobLike()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
-    expect(await readWatchStanding(store, 2, signs)).toEqual({
+    expect(await readWatchStanding(store, 2, NOW, signs)).toEqual({
       falseAlarmsAYear: 1,
       dividedAmong: 4,
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
@@ -279,7 +281,7 @@ describe("readWatchStanding", () => {
       detectors: 10,
       news: [],
     })
-    const told = await readWatchStanding(store, 0)
+    const told = await readWatchStanding(store, 0, NOW)
     expect(told).toMatchObject({ falseAlarmsAYear: 4, dividedAmong: 10 })
     expect(new Set(told.signs.map((one) => one.falseAlarmOnceInDays))).toEqual(
       new Set([daySignRunLength(10 / 4, 1)])
@@ -290,6 +292,7 @@ describe("readWatchStanding", () => {
     const { signs: told, problems } = await readWatchStanding(
       blobLike(),
       2,
+      NOW,
       signs
     )
     expect(problems).toEqual([])
@@ -302,7 +305,7 @@ describe("readWatchStanding", () => {
       "watch/gap-signs.json",
       '{"signs":{"eth-15m":{"state":3}}}'
     )
-    const { signs: told, problems } = await readWatchStanding(store, 2, signs)
+    const { signs: told, problems } = await readWatchStanding(store, 2, NOW, signs)
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/could not be read/)
     expect(told.map(({ stage, lastDay }) => [stage, lastDay])).toEqual([
@@ -314,7 +317,7 @@ describe("readWatchStanding", () => {
   it("says that the watch needs file storage where there is none", async () => {
     const store = memoryStore()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
-    const { signs: told, problems } = await readWatchStanding(store, 2, signs)
+    const { signs: told, problems } = await readWatchStanding(store, 2, NOW, signs)
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/needs file storage/)
     // What the store holds is told all the same.
@@ -322,7 +325,7 @@ describe("readWatchStanding", () => {
   })
 
   it("reads the signs of the watch when none are named", async () => {
-    const { signs: told } = await readWatchStanding(blobLike(), 0)
+    const { signs: told } = await readWatchStanding(blobLike(), 0, NOW)
     expect(told.map(({ series }) => series)).toEqual([
       "btc-15m",
       "eth-15m",

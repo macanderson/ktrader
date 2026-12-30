@@ -22,7 +22,11 @@ import {
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { startResultSign } from "@ktrader/core/watch/result-sign"
-import { resultSignDocuments, streamKey } from "@ktrader/live/result-signs"
+import {
+  NO_RESULT_SIGNS,
+  resultSignDocuments,
+  streamKey,
+} from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
@@ -100,6 +104,7 @@ describe("deleting a run on paper", () => {
       hash: "a".repeat(64),
       version: null,
       has: true,
+      seenTs: NOW,
       state: { ...startResultSign(), lastTs: NOW, counted: 4 },
       rounds: [{ ts: NOW, share: 0.5, counted: true, measure: null }],
       rang: [],
@@ -107,7 +112,7 @@ describe("deleting a run on paper", () => {
       runs: ["gone"],
     }
     await resultSignDocuments.results.save(tools.store, {
-      read: {},
+      ...NO_RESULT_SIGNS,
       streams: { [streamKey(stream)]: stream },
     })
     expect(await deleteRun(tools, { runId: "gone" })).toMatchObject({

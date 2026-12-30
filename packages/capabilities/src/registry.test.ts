@@ -1,3 +1,4 @@
+import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { expect, it } from "vitest"
 
 import { chartSummary } from "./chart"
@@ -53,6 +54,12 @@ it("lists each as a tool that every model and MCP client can read", () => {
     expect(input).toMatchObject({ type: "object", additionalProperties: false })
   }
   expect(listAll()).toHaveLength(NAMES.length)
+})
+
+it("says what an alarm of the watch means in the words of the sign: agents stop bots by them", () => {
+  const { description } = CAPABILITIES.watch_read
+  for (const says of Object.values(RESULT_SIGN_SAYS))
+    expect(description).toContain(says)
 })
 
 it("tells a model which changes only ask, and which happen", () => {

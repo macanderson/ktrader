@@ -14,6 +14,7 @@ import {
   addRound,
   hasSign,
   readRound,
+  RESULT_SIGN_SAYS,
   resultSignPlan,
   soonest,
   startResultSign,
@@ -218,8 +219,8 @@ describe("one round after another", () => {
   })
 })
 
-/** Rounds of a rule that pays 71¢ and 1.5¢ of fee where our odds say 74%, while the truth is `truth`. */
-const lived = (truth: number, rounds: number, seed: number) => {
+/** Rounds of a rule that pays 71¢ and 1.5¢ of fee where our odds say `ours`, while the truth is `truth`. */
+const lived = (truth: number, rounds: number, seed: number, ours = 0.74) => {
   const random = createRandom(seed)
   const runLength = runLengthFor(QUARTER, 6)
   const signs: Record<"results" | "odds", ResultSign> = {
@@ -233,7 +234,7 @@ const lived = (truth: number, rounds: number, seed: number) => {
       const read = readRound(
         name,
         { orders: 1, odds: "blended" },
-        [signal({ side })],
+        [signal({ side, blended: ours })],
         ending
       )
       const taken = addRound(
@@ -262,6 +263,18 @@ describe("a made-up strategy", () => {
       expect(results.alarms).toBeGreaterThan(0)
       expect(odds.alarms).toBeGreaterThan(0)
     }
+  })
+
+  it("rings on its odds also while they are better than the price and its orders earn, and says so", () => {
+    // The truth, 76%, is 4 points from our odds and 6 from the middle price. A contract costs 72.5¢.
+    for (const seed of [1, 2, 3]) {
+      const { results, odds } = lived(0.76, 20_000, seed, 0.8)
+      expect(odds.alarms).toBeGreaterThan(0)
+      expect(results.alarms).toBe(0)
+    }
+    expect(RESULT_SIGN_SAYS.odds).toMatch(
+      /part of the way .*odds can still be the better ones.*orders can still earn/
+    )
   })
 
   it("comes to the same signs from the same rounds", () => {
