@@ -74,6 +74,24 @@ export const sharedStore = (): DocumentStore => ({
   kind: "blob",
 })
 
+/** Whether work on this computer's own disk is under way, by the names that Node gives it. */
+const isDiskBusy = (): boolean =>
+  process
+    .getActiveResourcesInfo()
+    .some((kind) => kind.startsWith("FSReq") || kind === "CloseReq")
+
+/**
+ * Lets everything run that needs no time to pass. A bot with a journal writes to the real
+ * disk, and this waits for that too, however slow it is. Made-up time that went on meanwhile
+ * would run out a lease on a slow computer, and a folder that is deleted meanwhile is not empty.
+ */
+export async function settle(): Promise<void> {
+  for (let quiet = 0; quiet < 5;) {
+    await new Promise((done) => setImmediate(done))
+    quiet = isDiskBusy() ? 0 : quiet + 1
+  }
+}
+
 /** A process on made-up time. Nothing it does leaves this computer. Two processes with one `store` follow each other or run side by side. */
 export function processWith(
   env: Env,
@@ -206,11 +224,6 @@ export function processWith(
 
   let code: number | null = null
   const ended = runBot(env, clients).then((answer) => (code = answer))
-  /** Lets everything run that needs no time to pass. */
-  const settle = async (): Promise<void> => {
-    for (let turn = 0; turn < 5; turn++)
-      await new Promise((done) => setImmediate(done))
-  }
   return {
     store,
     signals,
