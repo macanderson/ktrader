@@ -179,6 +179,7 @@ import {
   settledWords,
 } from "@ktrader/core/sim/turn-words"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import type {
   BotHistory,
   BotOwner,
@@ -3972,6 +3973,7 @@ export class Trader {
       openEnds: true,
       shares: true,
       sets: true,
+      engine: ENGINE_VERSION,
       limits: limitsInForce(
         this.control.limits,
         moneyOf(this.control),

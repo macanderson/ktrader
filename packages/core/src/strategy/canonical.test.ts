@@ -74,4 +74,17 @@ describe("contentHash", () => {
       hashOf(ruleWith())
     )
   })
+
+  it("does not move when the numbers behind the odds are left out, and names another strategy when they are set", () => {
+    const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const fixed = ruleWith({ entry: edge })
+    const unset = ruleWith({ entry: { ...edge, numbers: undefined } })
+    const nightly = ruleWith({ entry: { ...edge, numbers: "nightly" } })
+    expect(hashOf(unset)).toBe(hashOf(fixed))
+    expect(canonicalText(toBody(unset, "btc-15m"))).not.toContain("numbers")
+    expect(hashOf(nightly)).not.toBe(hashOf(fixed))
+    expect(canonicalText(toBody(nightly, "btc-15m"))).toContain(
+      '"entry":{"kind":"edge","minEdge":1,"numbers":"nightly","odds":"model"}'
+    )
+  })
 })

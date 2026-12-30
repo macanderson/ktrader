@@ -19,6 +19,7 @@ import {
 import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { findVersion } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
@@ -42,7 +43,13 @@ import type { BotCommand, BotReading } from "../../bot/api"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { lostOrders } from "../../bot/reading"
 import type { BotOwner } from "../../bot/side"
-import { checkWords, headline, isSilent, type Reported } from "../../bot/words"
+import {
+  checkWords,
+  headline,
+  isSilent,
+  oldForStrategy,
+  type Reported,
+} from "../../bot/words"
 import { commandsName, readCommands } from "./audit"
 import {
   type BotTools,
@@ -901,6 +908,84 @@ describe("a command", () => {
         await sendCommand(tools, { kind: "assign", strategy })
       ).toMatchObject({ ok: false, status: 400 })
     expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("assigns no strategy that the bot's engine cannot trade, and says to update the bot first", async () => {
+    const tools = bench()
+    const bidsFirst = findVersion("learned-odds@6")?.rule ?? LEARNED_ODDS
+    const command = { kind: "assign", strategy: "version:learned-odds@6" }
+    // A bot that does not say which engine it has is from before there was a second one.
+    await writeBotStatus(tools.store, owner, REPORT)
+    const words = oldForStrategy({ needed: 3, has: 1 })
+    expect(words).toBe(
+      'This strategy needs engine 3, and the bot on your server has engine 1. Update the bot first with "Move both bots" on the Bot page, then try again.'
+    )
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot", error: words },
+    })
+    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+    // What every engine can read is still assigned to it.
+    expect(
+      valueOf(await sendCommand(tools, ASSIGN)).reading.control.plan
+    ).toEqual(planFor(FAVORITES))
+    // An engine that is too old gets the same answer as one that says nothing.
+    await writeBotStatus(tools.store, owner, { ...REPORT, engine: 2 })
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      refusal: {
+        reason: "old_bot",
+        error: oldForStrategy({ needed: 3, has: 2 }),
+      },
+    })
+    await writeBotStatus(tools.store, owner, {
+      ...REPORT,
+      engine: ENGINE_VERSION,
+    })
+    expect(
+      valueOf(await sendCommand(tools, command)).reading.control.plan
+    ).toEqual(planFor(bidsFirst))
+  })
+
+  it("assigns any strategy while no bot has reported", async () => {
+    const tools = bench()
+    const bidsFirst = findVersion("learned-odds@6")?.rule ?? LEARNED_ODDS
+    const answer = await sendCommand(tools, {
+      kind: "assign",
+      strategy: "version:learned-odds@6",
+    })
+    expect(valueOf(answer).reading.control.plan).toEqual(planFor(bidsFirst))
+  })
+
+  it("starts no bot on a strategy that its engine cannot trade", async () => {
+    const tools = bench()
+    // Assigned while no bot had reported. Then an older bot reports.
+    await sendCommand(tools, {
+      kind: "assign",
+      strategy: "version:learned-odds@6",
+    })
+    await writeBotStatus(tools.store, owner, { ...REPORT, openEnds: true })
+    const start = { kind: "arm", forMs: 4 * HOUR }
+    expect(await sendCommand(tools, start)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error: oldForStrategy({ needed: 3, has: 1 }),
+      },
+    })
+    expect((await readBotControl(tools.store, owner)).control.enabled).toBe(
+      false
+    )
+    await writeBotStatus(tools.store, owner, {
+      ...REPORT,
+      openEnds: true,
+      engine: ENGINE_VERSION,
+    })
+    expect(
+      valueOf(await sendCommand(tools, start)).reading.control.enabled
+    ).toBe(true)
   })
 
   it("begins another 90-day run when the last one is over", async () => {

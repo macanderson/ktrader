@@ -7,6 +7,7 @@ import { CONTRACT } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import type { MockOrder } from "@ktrader/kalshi/testing/memory-exchange"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -400,5 +401,17 @@ describe("the size of an order, against the book", () => {
     expect(ordersAt(desk)).toMatchObject([
       { price: 7_200, qty: 50 * CONTRACT, filled: 50 * CONTRACT },
     ])
+  })
+})
+
+describe("the engine of a bot", () => {
+  it("is in its status, so that the web app gives it no rule that it cannot trade", async () => {
+    const desk = await setUp()
+    desk.trader("a")
+    await desk.arm(twoWith(PAYS_MORE))
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+    })
+    expect((await desk.status())?.engine).toBe(ENGINE_VERSION)
   })
 })

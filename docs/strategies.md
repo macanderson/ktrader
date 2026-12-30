@@ -97,8 +97,28 @@ to nobody new. A bot that trades it is not moved to another one.
 
 `minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
 when a body can ask for something that an older engine would leave out: engine 2 knows an
-order that pays up to the edge, and engine 3 an order that bids first. `engineNeeded` says
-which engine a rule needs.
+order that pays up to the edge, engine 3 an order that bids first, and engine 4 odds from
+the numbers that are learned again each night. `engineNeeded` says which engine a rule
+needs.
+
+A bot never trades a rule that its engine cannot work out:
+
+- The bot says which engine it has in its status (`engine`). One that does not say has
+  engine 1.
+- The web app assigns a bot no rule that needs a newer engine, and starts it on none
+  (`engineGap`). It says which engine the strategy needs and which one the bot has, and
+  that the bot is updated first, with "Move both bots" on the Bot page.
+- The bot starts no plan that needs a newer engine than its own code has (`planProblem`).
+
+## The numbers behind the odds
+
+A rule that goes by an edge can name where the numbers behind its odds come from:
+`entry.numbers`. Left out, they are the fixed numbers. `"nightly"` are the numbers that are
+learned again each night.
+
+The field is written only when it is set. So a rule that leaves it out keeps its hash, its
+checksum and its place in the catalog, and a test holds that for every strategy version. A
+rule that sets it is another strategy with another name, and it needs engine 4.
 
 ## Upgrades
 
@@ -164,8 +184,9 @@ An order that buys at once ends by itself within four seconds. The bid of a rule
 first ends at most a second after its wait, and what follows it has to be sent five seconds
 before the next turn.
 
-A rule that bids first needs engine 3. A bot with an older engine refuses the rule and ends
-its run, so the bot is updated before such a rule is assigned to it.
+A rule that bids first needs engine 3, and one that pays up to the edge needs engine 2. A
+bot with an older engine would refuse the rule and end its run, so it is never given one:
+"Strategy versions" above says how.
 
 ## The results of a strategy
 

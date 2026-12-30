@@ -55,6 +55,10 @@ describe("parseRule", () => {
     ["entry.kind", { entry: { kind: "hunch" } }],
     ["entry.minEdge", { entry: { kind: "edge", minEdge: -1, odds: "model" } }],
     ["entry.odds", { entry: { kind: "edge", minEdge: 1, odds: "mine" } }],
+    ["entry.numbers", { entry: { ...EDGE, numbers: "weekly" } }],
+    ["entry.numbers", { entry: { ...EDGE, numbers: null } }],
+    // Only odds are worked out with numbers.
+    ["entry", { entry: { kind: "always", side: "yes", numbers: "nightly" } }],
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: NaN } }],
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: "1" } }],
     ["order.cancelAfter", { order: { ...WAIT, cancelAfter: 2 } }],
@@ -398,6 +402,7 @@ describe("parseRule", () => {
       ruleWith({ filters: { hours: { from: 22, to: 2 } } }),
       ruleWith({ entry: { kind: "always", side: "both" }, order: WAIT }),
       ruleWith({ entry: EDGE, order: { ...TAKE, upTo: "edge" } }),
+      ruleWith({ entry: { ...EDGE, numbers: "nightly" } }),
       ruleWith({ every: 60, order: { ...TAKE, bidFirst: 45 } }),
       ruleWith({ every: 30, order: { ...TAKE, bidFirst: 15 } }),
       // Both together: the bid goes first, and what is left may cost up to the edge.

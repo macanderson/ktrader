@@ -44,6 +44,7 @@ import {
   STRATEGY_VERSIONS,
   versionName,
 } from "@ktrader/core/strategy/catalog"
+import type { EngineGap } from "@ktrader/core/strategy/version"
 import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -379,6 +380,10 @@ export const OLD_FOR_SHARES =
 /** The same for the 90-day run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a 90-day run. Update the bot on its server, then start the run here."
+
+/** The same for a strategy that needs a newer engine than the bot has. */
+export const oldForStrategy = ({ needed, has }: EngineGap): string =>
+  `This strategy needs engine ${needed}, and the bot on your server has engine ${has}. Update the bot first with "Move both bots" on the Bot page, then try again.`
 
 export const PAPER_RUN_STATES: Record<PaperRunState, string> = {
   running: "Running",

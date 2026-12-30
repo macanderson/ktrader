@@ -15,8 +15,19 @@ export type Stance = "follow" | "fade"
 
 /** What makes the rule want to buy, and which side. */
 export type Entry =
-  /** ktrader's odds beat the price by at least `minEdge` cents after the fee. */
-  | { kind: "edge"; minEdge: number; odds: "blended" | "model" }
+  /**
+   * ktrader's odds beat the price by at least `minEdge` cents after the fee.
+   *
+   * `numbers` names where the numbers behind the odds come from: `"nightly"` are the
+   * ones that are learned again each night. Left out, they are the fixed ones. A
+   * rule that leaves it out keeps every hash it had: the field is then not written.
+   */
+  | {
+      kind: "edge"
+      minEdge: number
+      odds: "blended" | "model"
+      numbers?: "nightly"
+    }
   /** The contract itself moved at least `move` cents within `seconds`. */
   | { kind: "price_move"; move: number; seconds: number; stance: Stance }
   /** Bitcoin moved at least `bps` hundredths of a percent within `seconds`. */

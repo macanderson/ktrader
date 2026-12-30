@@ -15,18 +15,55 @@ import { contentHash } from "./canonical"
  *
  * 2: an order that buys at once can pay up to the edge (`order.upTo`).
  * 3: an order can wait at the best bid first (`order.bidFirst`).
+ * 4: the odds can come from the numbers that are learned again each night
+ *    (`entry.numbers`). It goes to 4 together with the code that works those odds
+ *    out. Until then no bot is given such a rule, and none starts on one.
  */
 export const ENGINE_VERSION = 3
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
  * refuses a rule with a field it does not know, and would trade a body as if the
- * field were not there. So ask this before a bot gets a rule or a body.
+ * field were not there. So the web app asks `engineGap` before a bot gets a rule
+ * and before it is started on one.
  */
-export function engineNeeded({ order }: Pick<Rule, "order">): number {
+export function engineNeeded({
+  entry,
+  order,
+}: Pick<Rule, "entry" | "order">): number {
+  if (entry.kind === "edge" && entry.numbers !== undefined) return 4
   if (order.kind !== "take") return 1
   if (order.bidFirst !== undefined) return 3
   return order.upTo === undefined ? 1 : 2
+}
+
+/** The engine of a bot that does not say which one it has: it is from before there was a second one. */
+const FIRST_ENGINE = 1
+
+/** The engine that `rule` needs, and the older one that the bot has. */
+export interface EngineGap {
+  needed: number
+  has: number
+}
+
+/**
+ * What stands between a bot and `rule`. Null when the bot's engine is the one that
+ * the rule needs or a newer one, and while no bot has reported: then nobody has to
+ * read the rule yet. A bot says which engine it has in its status (`engine`).
+ */
+export function engineGap(
+  status: { engine?: number } | null,
+  rule: Pick<Rule, "entry" | "order">
+): EngineGap | null {
+  if (status === null) return null
+  const { engine } = status
+  // The status is a document, so the number is checked like anything else that was read.
+  const has =
+    typeof engine === "number" && Number.isInteger(engine)
+      ? engine
+      : FIRST_ENGINE
+  const needed = engineNeeded(rule)
+  return has >= needed ? null : { needed, has }
 }
 
 export interface StrategyVersion {

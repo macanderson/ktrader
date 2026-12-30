@@ -162,6 +162,7 @@ const shape = z.looseObject({
       kind: z.literal("edge"),
       minEdge: number,
       odds: z.enum(["blended", "model"]),
+      numbers: z.literal("nightly").optional(),
     }),
     z.looseObject({
       kind: z.literal("price_move"),

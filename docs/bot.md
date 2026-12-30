@@ -218,9 +218,11 @@ rule's size also trades while `money` is null.
 
 **An older bot.** A bot from before there were money settings, or from before a limit
 could be switched off, takes a document that has them for a damaged one and goes off. A
-bot says in its status what it knows (`money`, `openEnds`). For an older one the page
-writes nothing it cannot read, and shows the command that brings the bot to the commit
-the web app itself runs. An older web app reads newer documents and a newer list of
+bot says in its status what it knows (`money`, `openEnds`, and its `engine`). For an older
+one the page writes nothing it cannot read, and shows the command that brings the bot to
+the commit the web app itself runs. A strategy that needs a newer engine than the bot has
+is not assigned to it, and the bot is not started on one: the page says "Update the bot
+first", and `docs/strategies.md` says which engine a rule needs. An older web app reads newer documents and a newer list of
 commands as damaged too. So going back, put the bot back first and the web app after it.
 
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may

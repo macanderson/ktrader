@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { probeAnswers, ruleChecksum } from "../bot"
+import type { Rule } from "../rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
-import { parseRule } from "../rules/schema"
+import { parseRule, ruleHash } from "../rules/schema"
 import {
   bodyHash,
   findStrategy,
@@ -102,6 +103,38 @@ describe("the list of strategies", () => {
       STRATEGY_VERSIONS.map(({ id }) => id)
     )
   })
+
+  it("still names the four versions from before the others as it always did", () => {
+    // Written down from `main`, where these four were all there was.
+    expect(
+      ["1", "2", "3", "4"].map((n) =>
+        ruleChecksum(findVersion(`learned-odds@${n}`)!.rule)
+      )
+    ).toEqual([
+      "r1-1b6d588ca912fe0f84f8644cd82d",
+      "r1-0847eec978deb71d3b1611a67156",
+      "r1-1283cd2029a5481415563c7d9019",
+      "r1-0777cd13f675da1e3104c1d205a5",
+    ])
+  })
+
+  it.each(STRATEGY_VERSIONS)(
+    "names $id the same with the numbers behind its odds left out or not set",
+    ({ rule, hash }) => {
+      const { entry } = rule
+      expect(JSON.stringify(rule)).not.toContain("numbers")
+      if (entry.kind !== "edge") return
+      const unset: Rule = { ...rule, entry: { ...entry, numbers: undefined } }
+      expect(bodyHash(unset)).toBe(hash)
+      expect(ruleHash(unset)).toBe(ruleHash(rule))
+      expect(ruleChecksum(unset)).toBe(ruleChecksum(rule))
+      // Set, it is another strategy with another name.
+      const nightly: Rule = { ...rule, entry: { ...entry, numbers: "nightly" } }
+      expect(bodyHash(nightly)).not.toBe(hash)
+      expect(ruleChecksum(nightly)).not.toBe(ruleChecksum(rule))
+      expect(versionOf(nightly)).toBeNull()
+    }
+  )
 
   it("says what each one bets on in one line and without promises", () => {
     for (const { note } of [...STRATEGIES, ...STRATEGY_VERSIONS]) {
