@@ -9,8 +9,8 @@
  * A coin without numbers has no odds of its own. Bitcoin's would be wrong for it.
  */
 import type { MarketSpec } from "../market"
-import fitted from "./volatility-coins.json"
-import bitcoin from "./volatility-params.json"
+import fitted from "./volatility-coins.json" with { type: "json" }
+import bitcoin from "./volatility-params.json" with { type: "json" }
 
 export interface CoinModel {
   /** How lively each hour usually is, UTC: 0 to 23 on weekdays, 24 to 47 at weekends. 1 is average. */
