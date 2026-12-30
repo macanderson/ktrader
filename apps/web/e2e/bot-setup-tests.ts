@@ -1,5 +1,5 @@
 /**
- * What the nights made of the setups of the card "Our best setup", for the scene "set".
+ * What the nights made of the setups of the card "Our best setup", for the scenes "set" and "choose".
  * The numbers are made up. The second setup of the list has the highest K Profit Score, so
  * a test sees whether the card goes by the scores or by the list.
  */

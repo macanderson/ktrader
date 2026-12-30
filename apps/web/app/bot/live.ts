@@ -214,6 +214,14 @@ function cellsOf(
   })
 }
 
+/** What the tab shows of a plan without a strategy. Nothing writes one, and the page has to stand all the same. */
+export const NO_PART: LivePart = {
+  key: "",
+  leg: null,
+  rule: defaultPlan().rule,
+  series: BITCOIN_15M.series,
+}
+
 /** Every strategy that the bot trades, on every one of its series. */
 export const livePartsOf = ({
   control: { plan },
@@ -251,33 +259,15 @@ function decisionsOn(
 
 const isBuy = ({ outcome }: Decision): boolean => outcome === "bought"
 
-/** A buy, with the strategy that the bot names for it. */
-export interface Buy {
-  /** `PlanLeg.id`. Null from a run of one rule and from an older bot, which name none. */
-  leg: string | null
-  decision: Decision
-}
-
 /** Every buy on the contracts that trade now, for the alert. */
 export const buysNow = (
   reading: BotReading,
   history: BotHistory | null,
   now: number
-): Buy[] =>
-  livePartsOf(reading).flatMap((part) => {
-    // These stand under every strategy on the contract, and each is still one buy.
-    const nameless = new Set(
-      decisionsOn({ ...part, leg: null }, reading, history, now).map(
-        ({ turn }) => turn
-      )
-    )
-    return decisionsOn(part, reading, history, now)
-      .filter(isBuy)
-      .map((decision) => ({
-        leg: nameless.has(decision.turn) ? null : part.leg,
-        decision,
-      }))
-  })
+): Decision[] =>
+  livePartsOf(reading).flatMap((part) =>
+    decisionsOn(part, reading, history, now).filter(isBuy)
+  )
 
 const partsNow = (
   reading: BotReading,
@@ -392,8 +382,11 @@ export function liveView({
   }
 }
 
-/** The name of one buy, so that nobody is told twice. Two strategies can buy one contract at the same turn. */
-const nameOf = ({ leg, decision: { ticker, turn } }: Buy): string =>
+/**
+ * The name of one buy, so that nobody is told twice. Two strategies can buy one contract
+ * at the same turn. A buy that names no strategy stands under every one on its contract.
+ */
+const nameOf = ({ leg, ticker, turn }: Decision): string =>
   `${leg ?? ""} ${ticker} ${turn}`
 
 /** A buy that is older than this is no news. */
@@ -403,7 +396,10 @@ const NEWS_MS = 60_000
  * Remembers which buys are known. The first look only learns what there already
  * is: nobody is alerted to what stood on the page when it opened.
  */
-export function createBuyWatch(): (told: readonly Buy[], now: number) => Buy[] {
+export function createBuyWatch(): (
+  told: readonly Decision[],
+  now: number
+) => Decision[] {
   const known = new Set<string>()
   let isFirst = true
   return (told, now) => {
@@ -417,6 +413,6 @@ export function createBuyWatch(): (told: readonly Buy[], now: number) => Buy[] {
       isFirst = false
       return []
     }
-    return fresh.filter(({ decision }) => now - decision.turn <= NEWS_MS)
+    return fresh.filter(({ turn }) => now - turn <= NEWS_MS)
   }
 }

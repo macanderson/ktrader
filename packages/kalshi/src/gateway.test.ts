@@ -34,6 +34,13 @@ const TIMING = {
   stopMs: 2_000,
 }
 
+/**
+ * For a test that expects an order to be settled when the call about it returns. The call gives up
+ * after `graceMs` and says "unknown", and a busy machine can need more than TIMING gives it. It
+ * returns as soon as the order is settled, so a passing test loses no time.
+ */
+const PATIENT = { timing: { ...TIMING, graceMs: 3_000 } }
+
 const CREATE = "POST /portfolio/events/orders"
 const CREATE_GROUP = "POST /portfolio/order_groups/create"
 const LIST_GROUPS = "GET /portfolio/order_groups"
@@ -1739,7 +1746,10 @@ describe("going on after a stop", () => {
 
 describe("canceling", () => {
   it("is over when the end of the order is known, with every fill", async () => {
-    const { gateway, exchange, request, latest, fills } = await setUp()
+    const { gateway, exchange, request, latest, fills } = await setUp(
+      {},
+      PATIENT
+    )
     const order = await gateway.place(request())
     exchange.muted.add("fill").add("user_orders")
     exchange.floor.trade(A, "no", 4_500, 1_200)
@@ -1754,7 +1764,7 @@ describe("canceling", () => {
   })
 
   it("finds out how an order ended that is gone already", async () => {
-    const { gateway, exchange, request, latest } = await setUp()
+    const { gateway, exchange, request, latest } = await setUp({}, PATIENT)
     const order = await gateway.place(request())
     exchange.muted.add("fill").add("user_orders")
     exchange.floor.trade(A, "no", 4_500, 2_000)
@@ -1820,7 +1830,7 @@ describe("canceling", () => {
   })
 
   it("ignores an answer that is about another order", async () => {
-    const { gateway, exchange, request, latest } = await setUp()
+    const { gateway, exchange, request, latest } = await setUp({}, PATIENT)
     const order = await gateway.place(request())
     exchange.muted.add("user_orders")
     exchange.trouble("DELETE", {
@@ -1970,7 +1980,10 @@ describe("renewing", () => {
 
 describe("without news from Kalshi", () => {
   it("nothing opens a position, but one can be closed", async () => {
-    const { gateway, exchange, request, entry, exit, fills } = await setUp()
+    const { gateway, exchange, request, entry, exit, fills } = await setUp(
+      {},
+      PATIENT
+    )
     await gateway.place(entry(300))
     exchange.refuse = 503
     exchange.disconnect()

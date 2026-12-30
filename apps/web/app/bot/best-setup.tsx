@@ -1,10 +1,11 @@
 "use client"
 
 /**
- * "Our best setup" on the paper side of the Bot page: the setups of `BEST_SETUPS` that
- * the bot can trade, each with the K scores of its nightly test and one button that starts
- * the bot over on it (`start_over`), with the money and the limits of a first start.
- * `setup-words.ts` says what it says and which one stands first.
+ * "Our best setup" on the Bot page: the setups of `BEST_SETUPS` that the bot can trade,
+ * each with the K scores of its nightly test and one button. On paper the button starts
+ * the bot over on the setup, with the money and the limits of a first start. With real
+ * money it gives the bot the strategies and nothing else. `setup-words.ts` says what it
+ * says and which one stands first.
  */
 import { Button } from "@ktrader/ui/components/button"
 import { Panel } from "@ktrader/ui/kit/panel"
@@ -15,21 +16,28 @@ import { KScoresView } from "@/components/strategy-results/k-scores"
 
 import { Problem, type SendCommand, useSend } from "./actions"
 import type { BotReading, SetupTests } from "./api"
-import { type SetupChoice, setupWords, START } from "./setup-words"
+import {
+  SETUP_BUTTONS,
+  type SetupButton,
+  type SetupChoice,
+  setupWords,
+} from "./setup-words"
 
 /** One setup with its scores and its button. */
 function Setup({
-  choice: { name, note, strategies, scores, scoresLine, waits, isOn },
+  choice: { name, note, strategies, scores, scoresLine, waits, has },
+  button,
   isFirst,
   isSending,
-  onStart,
+  onPress,
 }: {
   choice: SetupChoice
+  button: SetupButton
   isFirst: boolean
   /** "this" while this very setup is on its way, "other" while another command is. */
   isSending: "this" | "other" | null
-  /** Null where the bot cannot read what the button writes. */
-  onStart: (() => void) | null
+  /** Null where the bot is too old for it. */
+  onPress: (() => void) | null
 }) {
   return (
     <li className="grid gap-3 py-5 first:pt-0">
@@ -45,16 +53,16 @@ function Setup({
       {scores !== null && <KScoresView scores={scores} />}
       <p className="max-w-[75ch] text-ui">{scoresLine}</p>
       {waits !== null && <p className="max-w-[75ch] text-ui">{waits}</p>}
-      {isOn && <p className="text-ui font-medium">The bot is on with this.</p>}
-      {!isOn && onStart !== null && (
+      {has !== null && <p className="text-ui font-medium">{has}</p>}
+      {has === null && onPress !== null && (
         <Button
           variant={isFirst ? "default" : "outline"}
           disabled={isSending !== null}
-          aria-label={`Start over with ${START} on ${name}`}
-          onClick={onStart}
+          aria-label={button.label(name)}
+          onClick={onPress}
           className="w-fit touch-target"
         >
-          {isSending === "this" ? "Starting over" : `Start over with ${START}`}
+          {isSending === "this" ? button.sending : button.text}
         </Button>
       )}
     </li>
@@ -62,7 +70,7 @@ function Setup({
 }
 
 /**
- * The card stands on top of the page while the bot runs none of the setups. Once it runs
+ * The card stands on top of the page while the bot has none of the setups. Once it has
  * one, the card stands under "Setup" instead, where the others stay in reach.
  */
 export function BestSetup({
@@ -84,9 +92,9 @@ export function BestSetup({
   const { isSending, problem, send } = useSend(onCommand, (sent) =>
     setDone(sent.text)
   )
-  if (reading.side !== "paper") return null
+  const button = SETUP_BUTTONS[reading.side]
   const words = setupWords(reading, now, tests)
-  const runsOne = words?.choices.some(({ isOn }) => isOn) ?? false
+  const hasOne = words?.choices.some(({ has }) => has !== null) ?? false
   return (
     <>
       <p
@@ -95,7 +103,7 @@ export function BestSetup({
       >
         {done}
       </p>
-      {words !== null && runsOne === (place === "setup") && (
+      {words !== null && hasOne === (place === "setup") && (
         <Panel title="Our best setup" description={words.description}>
           <div className="grid gap-5 rounded-xl border bg-card p-5 md:p-7">
             <ul className="grid divide-y">
@@ -103,6 +111,7 @@ export function BestSetup({
                 <Setup
                   key={choice.name}
                   choice={choice}
+                  button={button}
                   isFirst={at === 0}
                   isSending={
                     !isSending
@@ -111,8 +120,8 @@ export function BestSetup({
                         ? "this"
                         : "other"
                   }
-                  onStart={
-                    words.canStart
+                  onPress={
+                    words.canTrade
                       ? () => {
                           setDone(null)
                           setPressed(choice.name)
@@ -125,7 +134,7 @@ export function BestSetup({
             </ul>
             <Problem problem={problem} />
             <div className="grid max-w-[75ch] gap-1 text-ui">
-              <p className="font-medium">What a start does</p>
+              <p className="font-medium">{button.does}</p>
               <ul className="grid list-disc gap-1 pl-5">
                 {words.lines.map((line) => (
                   <li key={line}>{line}</li>

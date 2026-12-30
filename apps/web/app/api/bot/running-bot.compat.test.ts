@@ -8,8 +8,10 @@
  */
 import {
   behaviourChecksum,
+  defaultPlan,
   knowsOpenEnds,
   knowsShares,
+  planFor,
   ruleChecksum,
 } from "@ktrader/core"
 import {
@@ -29,6 +31,8 @@ import { describe, expect, it } from "vitest"
 
 import type { BotCommand } from "../../bot/api"
 import { moneyTexts, parseMoney, settingsNow } from "../../bot/money"
+import { readSetupTests } from "../../bot/setup-tests"
+import { setupWords } from "../../bot/setup-words"
 import type { BotOwner } from "../../bot/side"
 import {
   type BotTools,
@@ -303,6 +307,35 @@ describe("our best setup beside a paper bot of 29 December 2026", () => {
       mode: "paper",
       plan: { rule: best.version.rule },
       money: { bankroll: 100_000_000, openedTs: tools.now() },
+    })
+  })
+})
+
+describe("our best setup beside the bot with real money of 29 December 2026", () => {
+  it("writes nothing before its button is pressed, and then the strategy alone, in commands that this bot reads", async () => {
+    const { tools, commands, everything } = await beside("real")
+    const before = await commands()
+    const documents = await everything()
+    // What the page does to show the card.
+    const answer = await readBot(tools)
+    const tests = await readSetupTests(tools)
+    if (!answer.ok) throw new Error(JSON.stringify(answer.refusal))
+    const choices = setupWords(answer.value, tools.now(), tests)?.choices ?? []
+    expect(await everything()).toEqual(documents)
+    // This bot trades one strategy at a time, so it is offered no more than that.
+    const [choice, ...others] = choices
+    if (choice?.command.kind !== "assign")
+      throw new Error("There is nothing to assign.")
+    expect(others).toEqual([])
+    expect(await sendCommand(tools, choice.command)).toMatchObject({ ok: true })
+    const after = await commands()
+    expect(isReadByOlderBot(after)).toBe(true)
+    const rule = bestFor(answer.value.status)?.version.rule
+    expect(after).toEqual({
+      ...before,
+      plan: { ...planFor(rule ?? defaultPlan().rule) },
+      revision: tools.now(),
+      updatedTs: tools.now(),
     })
   })
 })

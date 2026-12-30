@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { BULK_PACE, bulkRest, QUICK_PACE, quickRest } from "./kalshi"
+import {
+  BULK_PACE,
+  BULK_PATIENCE,
+  bulkRest,
+  QUICK_PACE,
+  quickRest,
+} from "./kalshi"
 
 /** Kalshi allows 200 tokens a second. The project stays below 40 (docs/jobs.md). */
 const MOST_A_SECOND = 40
@@ -73,5 +79,22 @@ describe("the jobs' two ways to Kalshi", () => {
     expect(inTenSeconds).toBeLessThanOrEqual(BULK_PACE.perSecond * 10)
     await vi.runAllTimersAsync()
     await Promise.all(day)
+  })
+
+  it("keeps asking in bulk while strangers use up what Kalshi gives the address, for three minutes at most, and not when Kalshi is down", async () => {
+    for (const [status, asked] of [
+      [429, BULK_PATIENCE + 4],
+      [503, 4],
+    ] as const) {
+      const fetch = vi.fn(() => Promise.resolve(new Response("{}", { status })))
+      vi.stubGlobal("fetch", fetch)
+      const began = Date.now()
+      const reading = bulkRest().markets({ seriesTicker: "KXBTCD" })
+      const refused = expect(reading).rejects.toMatchObject({ status })
+      await vi.runAllTimersAsync()
+      await refused
+      expect(fetch).toHaveBeenCalledTimes(asked)
+      expect(Date.now() - began).toBeLessThan(180_000)
+    }
   })
 })

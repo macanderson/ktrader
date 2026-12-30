@@ -14,6 +14,8 @@ import type { Price, Qty } from "../units"
 
 export interface Decision {
   ticker: string
+  /** The strategy that the bot names for it (`PlanLeg.id`). Null from a run of one rule and from an older bot, which name none. */
+  leg: string | null
   /** The moment the bot decided for. */
   turn: number
   /** `held_back`: the rule wanted to buy and a limit said no. */
@@ -45,6 +47,7 @@ const decisionOfTurn = (turn: BotTurn): Decision => {
       : (turn.sides.find(({ side }) => side === turn.side) ?? null)
   return {
     ticker: turn.ticker,
+    leg: turn.leg ?? null,
     turn: turn.turn,
     outcome: !buys(turn)
       ? "passed"
@@ -68,6 +71,7 @@ type SignalTold = Extract<SignalLine, { kind: "signal" }>
 const decisionOfSignal = (
   {
     ticker,
+    leg,
     closeTs,
     ts,
     side,
@@ -82,6 +86,7 @@ const decisionOfSignal = (
   const yes = blended ?? model
   return {
     ticker,
+    leg: leg ?? null,
     turn: everyMs === null ? ts : ts - sinceTurn(everyMs, closeTs, ts),
     outcome: order === null ? "held_back" : "bought",
     side,
@@ -122,6 +127,9 @@ function fillsOf(
  * Every decision of one strategy on the market `ticker` that is on record, oldest
  * first and one for each turn. Where the status and the log tell of the same turn,
  * the status says what the bot saw and the log what the order brought.
+ *
+ * A plan of one rule can stand beside a run of several strategies, which goes on or has
+ * just ended. It then shows what all of them did, and of one turn the buy.
  */
 export function decisionsOf(
   ticker: string,
@@ -137,23 +145,26 @@ export function decisionsOf(
   const { turns, log, everyMs, leg } = told
   // What does not name its strategy comes from a run of one rule, or from an older bot.
   const isIts = (one: { leg?: string }): boolean =>
-    one.leg === undefined || one.leg === leg
+    leg === null || one.leg === undefined || one.leg === leg
   const found = new Map<number, Decision>()
+  const put = (decision: Decision): void => {
+    const other = found.get(decision.turn)
+    if (other?.outcome === "bought" && decision.outcome !== "bought") return
+    found.set(decision.turn, decision)
+  }
   for (const { seq, line } of log.toSorted((a, b) => a.seq - b.seq)) {
     if (line.kind !== "signal" || line.ticker !== ticker || !isIts(line))
       continue
-    const decision = decisionOfSignal(line, everyMs)
-    found.set(decision.turn, {
-      ...decision,
+    put({
+      ...decisionOfSignal(line, everyMs),
       ...(line.order && fillsOf(seq, line.side, log)),
     })
   }
   for (const turn of turns) {
     if (turn.ticker !== ticker || !isIts(turn)) continue
-    const decision = decisionOfTurn(turn)
     const logged = found.get(turn.turn)
-    found.set(turn.turn, {
-      ...decision,
+    put({
+      ...decisionOfTurn(turn),
       filled: logged?.filled ?? null,
       paid: logged?.paid ?? null,
     })

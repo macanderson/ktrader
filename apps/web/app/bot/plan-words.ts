@@ -173,12 +173,15 @@ export function madeWords(pnl: Micros, fees: Micros): string {
 export function planEditWords({
   sizedBy,
   trades,
+  whenOff = "The next start trades them.",
   paperRunAccount,
 }: {
   /** What sizes a trade before its share is taken: the owner's stake by the edge, another of the owner's sizes, or the size in each rule. */
   sizedBy: "edge" | "settings" | "rule"
   /** Whether the bot may trade right now. */
   trades: boolean
+  /** What is said of a bot that may not. */
+  whenOff?: string
   /** What a new paper account starts with when this ends the paper run. Null when no such run is on. */
   paperRunAccount: Micros | null
 }): string[] {
@@ -192,7 +195,7 @@ export function planEditWords({
       : []),
     trades
       ? "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result."
-      : "The next start trades them.",
+      : whenOff,
     ...(paperRunAccount === null
       ? []
       : [
@@ -203,7 +206,8 @@ export function planEditWords({
 
 /** The same for the bot as the page reads it. */
 export function planEditLines(
-  reading: Pick<BotReading, "control" | "status" | "permission">
+  reading: Pick<BotReading, "control" | "status" | "permission">,
+  whenOff?: string
 ): string[] {
   const { control, permission } = reading
   const endsRun = paperRunOf(reading) !== null
@@ -217,6 +221,7 @@ export function planEditLines(
           ? "edge"
           : "settings",
     trades: permission.ok,
+    whenOff,
     paperRunAccount: endsRun ? DEFAULT_MONEY.bankroll : null,
   })
 }

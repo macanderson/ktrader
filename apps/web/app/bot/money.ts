@@ -153,9 +153,12 @@ export const PRESET_NAMES: readonly { name: MoneyPreset; label: string }[] = [
   { name: "all_in", label: "All in" },
 ]
 
+/** What the preset "No limits" sets. A new account starts with it, and so does the account of every nightly test. */
+export const NO_LIMITS_WORDS =
+  "half of the Kelly stake, no smallest and no largest trade, and no loss limit"
+
 /** What the presets set, said below their buttons. */
-export const PRESET_WORDS =
-  "No limits is what a new account starts with: half of the Kelly stake, no smallest and no largest trade, and no loss limit. Steady sets a quarter of the Kelly stake, a largest trade of 10% of the account, and a loss limit of 20% a day. Bold sets half of the Kelly stake, a largest trade of 25%, and a loss limit of 50% a day. All in sets the whole Kelly stake, and a trade and a loss up to the whole account. Each of these three also sets a smallest trade and the other loss limits, and the fields show all of it."
+export const PRESET_WORDS = `No limits is what a new account starts with: ${NO_LIMITS_WORDS}. Steady sets a quarter of the Kelly stake, a largest trade of 10% of the account, and a loss limit of 20% a day. Bold sets half of the Kelly stake, a largest trade of 25%, and a loss limit of 50% a day. All in sets the whole Kelly stake, and a trade and a loss up to the whole account. Each of these three also sets a smallest trade and the other loss limits, and the fields show all of it.`
 
 /** The number of a sizing in the unit of its field. */
 function amountOf(sizing: MoneySizing): number {
