@@ -258,7 +258,9 @@ pnpm bot:run stop paper sell     # and sell what it holds. "hold" keeps it
 
 It runs on the server, inside the version that trades, and makes the same change as the
 button on the Bot page. The strategy, the money settings, and the limits stay as they
-are: they are chosen in the web app. On the server itself it is `sudo ktrader-bot run`.
+are: they are chosen in the web app. A paper run goes on with its account and limits.
+One that began under the lines of before is replaced by a new one, as on the Bot page,
+and the command says so. On the server itself it is `sudo ktrader-bot run`.
 The server gets both with the first move to a version that has them.
 
 `pnpm bot:update <commit>` moves both bots to another version the same way.

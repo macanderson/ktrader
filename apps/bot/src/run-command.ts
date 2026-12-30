@@ -8,6 +8,7 @@
 import process from "node:process"
 
 import { planProblem } from "@ktrader/core"
+import { hasOldLines, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
   armBot,
@@ -15,6 +16,7 @@ import {
   openDocuments,
   readBotControl,
   readBotStatus,
+  startPaperRun,
   stopBot,
 } from "@ktrader/db"
 
@@ -22,7 +24,7 @@ import { reasonOf, sentence } from "./log"
 
 export const USAGE = [
   "status                        what both bots are set to, and whether they run",
-  "start paper|real [hours]      start a run with the settings as they are. Without hours it runs until you stop it",
+  "start paper|real [hours]      start a run with the settings as they are. Without hours it runs until you stop it. A paper run goes on",
   "stop paper|real [sell|hold]   stop it. On paper, sell or hold says what happens to what it holds",
 ]
 
@@ -71,8 +73,26 @@ async function start(
     return failed(
       "The paper bot's commands name real money. Nothing was changed. Use: start real"
     )
-  const wrong = control.plan === null ? null : planProblem(control.plan)
+  const isPaperRun =
+    sideName(owner) === "paper" && paperRunStart(control) !== null
+  // A run with the lines of before is replaced by a new one, so its rule does not matter.
+  const isReplaced = isPaperRun && hasOldLines(control)
+  const wrong =
+    control.plan === null || isReplaced ? null : planProblem(control.plan)
   if (wrong !== null) return failed(wrong, "Nothing was changed.")
+  // `armBot` would end a paper run and put a new account in its place.
+  if (isPaperRun) {
+    await startPaperRun(store, owner, now, false, forMs)
+    return {
+      ok: true,
+      lines: [
+        isReplaced
+          ? "The paper run began under the lines of before, so a new paper run was started."
+          : "The paper run goes on, with its account and its limits.",
+        await statusLine(store, owner, now),
+      ],
+    }
+  }
   const lost = await armBot(store, owner, now, forMs)
   if (lost.length > 0)
     return failed(

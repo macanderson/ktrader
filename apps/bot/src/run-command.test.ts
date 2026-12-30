@@ -4,7 +4,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { getViewer, memoryStore, readBotControl } from "@ktrader/db"
+import { DOLLAR } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  paperRunMoney,
+} from "@ktrader/core/go-live/paper-run"
+import {
+  changeBotControl,
+  getViewer,
+  memoryStore,
+  readBotControl,
+  startPaperRun,
+} from "@ktrader/db"
 import { afterAll, describe, expect, it } from "vitest"
 
 import { runCommand, USAGE } from "./run-command"
@@ -42,6 +53,47 @@ describe("a run started and stopped without the web app", () => {
     expect((await readBotControl(store, real)).control.enabled).toBe(true)
     await runCommand(store, ["stop", "real"], OPEN)
     expect((await readBotControl(store, real)).control.enabled).toBe(false)
+  })
+
+  it.each([
+    ["is on", false],
+    ["was stopped", true],
+  ])("goes on with a paper run that %s", async (_name, isStopped) => {
+    const store = memoryStore()
+    await startPaperRun(store, viewer, OPEN, true)
+    if (isStopped) await runCommand(store, ["stop", "paper"], OPEN + 1_000)
+    const before = (await readBotControl(store, viewer)).control
+    const { ok, lines } = await runCommand(
+      store,
+      ["start", "paper"],
+      OPEN + 2_000
+    )
+    expect([ok, lines[0]]).toEqual([
+      true,
+      expect.stringContaining("The paper run goes on"),
+    ])
+    const after = (await readBotControl(store, viewer)).control
+    expect(after).toMatchObject({
+      enabled: true,
+      plan: before.plan,
+      limits: before.limits,
+      money: before.money,
+    })
+  })
+
+  it("begins a new paper run for one with the lines of before, and says so", async () => {
+    const store = memoryStore()
+    await startPaperRun(store, viewer, OPEN, true)
+    await changeBotControl(store, viewer, OPEN + 1, ({ limits }) => ({
+      limits: { ...limits, maxDrawdown: 100 * DOLLAR },
+    }))
+    const { lines } = await runCommand(store, ["start", "paper"], OPEN + 2_000)
+    expect(lines[0]).toContain("a new paper run was started")
+    expect((await readBotControl(store, viewer)).control).toMatchObject({
+      enabled: true,
+      limits: PAPER_RUN_LIMITS,
+      money: paperRunMoney(OPEN + 2_000),
+    })
   })
 
   it("says that no bot runs, and changes nothing when asked for the status", async () => {
