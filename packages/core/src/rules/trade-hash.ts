@@ -66,7 +66,11 @@ function withoutWait({
   return entry
 }
 
-/** The rule with everything taken out that moves no trade. Exported for its test. */
+/**
+ * The rule with everything taken out that moves no trade. `maxEntries` is then the most
+ * entries that one market leaves room for, whatever the rule allows: the judge of the
+ * candidates goes by it (`mostOrdersOf` in watch/candidate-day.ts).
+ */
 export function plainRule(rule: Rule): Rule {
   const filters = plainFilters(rule.filters)
   const exit = plainExit(rule.exit, filters)

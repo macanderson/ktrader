@@ -7,7 +7,7 @@
  *    field is tried with every hash worked out anew (`rehashed` in ./testing.ts), so
  *    only the check of that field can find it
  * 3. a damaged list: it takes no new candidate
- * 4. `candidateAs` and `countsForCandidate`
+ * 4. `candidateAs`
  */
 import { describe, expect, it } from "vitest"
 
@@ -22,7 +22,6 @@ import {
   addCandidate,
   candidateAs,
   candidateListProblem,
-  countsForCandidate,
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
 } from "./candidate-list"
@@ -555,17 +554,5 @@ describe("candidateAs", () => {
     ).toBeNull()
     expect(candidateAs(entries, "no-such-rule", ["KXETH15M"])).toBeNull()
     expect(candidateAs([], bodyHash(FAVORITES), ["KXETH15M"])).toBeNull()
-  })
-})
-
-describe("countsForCandidate", () => {
-  it("counts a market that opened at the entry's time or later, and none that was open before", () => {
-    const [entry] = listOf(wish(FAVORITES))
-    if (!entry) throw new Error("One entry.")
-    expect(countsForCandidate(entry, entry.ts - 1)).toBe(false)
-    expect(countsForCandidate(entry, entry.ts)).toBe(true)
-    expect(countsForCandidate(entry, entry.ts + 1)).toBe(true)
-    // A market of a quarter of an hour that opened ten minutes before the entry.
-    expect(countsForCandidate(entry, entry.ts - 10 * MINUTE)).toBe(false)
   })
 })
