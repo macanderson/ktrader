@@ -27,6 +27,7 @@ import type { Trouble } from "@ktrader/kalshi/testing/mock-exchange"
 import type { Trader, TraderOptions } from "../trader"
 import { venueOpener } from "../venues"
 import { fedWith, NO_TRADE_KEY, OWNER, plainEngine } from "./bench"
+import type { NightOdds } from "./bench"
 
 export const first = windowSpec(NOON)
 /** A second contract that trades at the same time and closes a minute earlier. */
@@ -117,19 +118,25 @@ export async function setUp(side: "demo" | "real" = "demo") {
   const shown = new Map<string, [bid: number, ask: number, qty: number]>()
   /** The odds of YES that a test has set, by market. Every trader's engine shows them. */
   const odds = new Map<string, number>()
+  /** The same for a rule that goes by the nightly numbers. */
+  const nights = new Map<string, NightOdds>()
   const engines: ReturnType<typeof plainEngine>[] = []
   for (const spec of specs) exchange.floor.addMarket(spec)
 
   const eventsOf = (ticker: string): LiveEvent[] => {
     const [bid, ask, qty] = shown.get(ticker) ?? [0, 0, 0]
     const ts = clock.now()
+    const quotes: LiveEvent = {
+      type: "quotes",
+      quotes: [{ ticker, ts, bid, bidQty: qty, ask, askQty: qty, last: null }],
+    }
+    // The stream has no order book of an hourly contract: `withBook` in `packages/live/src/follow.ts`.
+    const isHourly = specs.some(
+      (spec) => spec.ticker === ticker && spec.kind !== "updown"
+    )
+    if (isHourly) return [quotes]
     return [
-      {
-        type: "quotes",
-        quotes: [
-          { ticker, ts, bid, bidQty: qty, ask, askQty: qty, last: null },
-        ],
-      },
+      quotes,
       {
         type: "book",
         book: {
@@ -166,6 +173,11 @@ export async function setUp(side: "demo" | "real" = "demo") {
     setOdds(ticker: string, model: number): void {
       odds.set(ticker, model)
       for (const one of engines) one.setOdds(ticker, model)
+    },
+    /** Sets the odds that a rule sees that asks for the nightly numbers. */
+    setNight(ticker: string, night: NightOdds): void {
+      nights.set(ticker, night)
+      for (const one of engines) one.setNight(ticker, night)
     },
     /** The exchange opens another market, and the stream says so. */
     list(spec: MarketSpec): void {
@@ -207,6 +219,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
       const { engine } = made
       engines.push(made)
       for (const [ticker, model] of odds) made.setOdds(ticker, model)
+      for (const [ticker, night] of nights) made.setNight(ticker, night)
       const trader = fedWith(engine, {
         store,
         viewer: owner,

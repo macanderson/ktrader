@@ -247,6 +247,12 @@ the bot trades for as long as there is about a cent in the account. A sum in eac
 does not pay for a hundredth buys nothing. A size in contracts is the number that the owner
 typed.
 
+**A market can take whole contracts only.** Kalshi's list of order errors speaks of such
+markets, and nothing in a market says that it is one. So the bot learns it from the refusal
+(`invalid_order_size`). It rounds the order down to whole contracts in the same turn, and
+every later one on that market. A stake that does not pay for one contract buys nothing
+there. The bot does not save this, so after a restart one more order is refused.
+
 The numbers of this example are made up. YES is on offer at 80¢, which is 81.12¢ with the
 fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of the account:
 
@@ -1255,6 +1261,8 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `cash.test.ts`                    | When the cash is read at the exchange, and what counts after a refusal for lack of money                          |
 | `another-exchange.test.ts`        | Kalshi lists the next contracts on another of its exchanges: the way there and back, and what stays behind        |
 | `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
+| `whole-contracts.test.ts`         | A market that refuses a part of a contract: the same turn, the turns after it, a bid that goes first              |
+| `bid-first.test.ts`               | What the bid of a turn left after a restart, without the index, and without news about the orders                 |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |

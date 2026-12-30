@@ -305,6 +305,22 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  watch_read: capability({
+    title: "Read the watch",
+    description:
+      "How each sign of the watch stands. A sign reads one series day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed in a way that chance rarely gives. That hints that the market has caught up with us, and it proves nothing. Says for each sign whether it watches yet, how far its level is on its way to the alarm, whether it is in doubt, on which days it rang and what its newest days measured. system_health says whether the job that feeds the signs runs.",
+    needs: "journal",
+    effect: "read",
+    input: z.strictObject({
+      days: z
+        .int()
+        .min(0)
+        // `LINES_KEPT` in packages/live/src/gap-signs.ts: the days that the watch keeps for each sign.
+        .max(120)
+        .default(7)
+        .describe("How many of each sign's newest days to tell."),
+    }),
+  }),
 
   /* Strategies and backtests */
   strategies_list: capability({

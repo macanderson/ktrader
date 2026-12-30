@@ -89,6 +89,25 @@ export const isAlarm = (detector: EDetector, runLength: number): boolean =>
   eDetectorLevel(detector) >= runLength
 
 /**
+ * "In doubt" is the same detector read with a run length this many times shorter. By
+ * chance its line is crossed at most this many times as often as the alarm goes, so
+ * it is a mark to look at and no alarm (`docs/shepherd.md`, section 2).
+ */
+export const DOUBT_TIMES_SHORTER = 10
+
+/**
+ * Whether the level has reached "in doubt". A level that rings is in doubt too.
+ *
+ * With a run length of `DOUBT_TIMES_SHORTER` or less the line would lie at 1 or below,
+ * where a detector stands with no evidence for a change at all. Such a detector has
+ * no line of its own for doubt: it is in doubt when it rings.
+ */
+export function isInDoubt(detector: EDetector, runLength: number): boolean {
+  const line = runLength / DOUBT_TIMES_SHORTER
+  return isAlarm(detector, line > 1 ? line : runLength)
+}
+
+/**
  * How far the level is on its way to the alarm, from 0 to 1. Evidence multiplies, so
  * the way is measured in doublings: halfway means that the evidence has to grow by as
  * many doublings again.

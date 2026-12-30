@@ -256,6 +256,14 @@ export const wholeEntrySize: EntrySizer = sizeInRule(
     Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9) * CONTRACT
 )
 
+/** The same size without the part of a contract, for a market that takes whole ones only. Left out, it is the size in the rule. */
+export const inWholeContracts =
+  (sizeOf: EntrySizer | undefined): EntrySizer =>
+  (rule, side, price, view) => {
+    const qty = (sizeOf ?? entrySize)(rule, side, price, view)
+    return qty - (qty % CONTRACT)
+  }
+
 /** @param buys What a stake in dollars buys at the price of one contract with its fee. */
 function sizeInRule(buys: (dollars: number, each: number) => Qty): EntrySizer {
   return (rule, side, price, view) => {

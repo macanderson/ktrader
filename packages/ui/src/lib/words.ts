@@ -69,7 +69,7 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
   no_room: {
     title: "No room for it",
     detail:
-      "Your size and your bankroll leave less than one contract. Everything that closes at the same time is paid for from one bankroll.",
+      "Your size and your bankroll do not pay for the smallest order, a hundredth of a contract. Everything that closes at the same time is paid for from one bankroll.",
   },
 }
 
