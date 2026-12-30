@@ -1219,6 +1219,11 @@ describe("the paper run", () => {
     const lost = (await desk.status())!
     expect(lost.pnlTotal).toBeLessThan(-62 * DOLLAR)
     expect(lost.drawdown).toBe(-lost.pnlTotal)
+    expect(lost.feesTotal).toBeGreaterThan(0)
+    expect(lost).toMatchObject({
+      pnlRun: lost.pnlTotal,
+      feesRun: lost.feesTotal,
+    })
 
     await arm(desk, HOUR)
     await desk.run(8_000)
@@ -1231,6 +1236,7 @@ describe("the paper run", () => {
       cash: lost.cash,
       // Nothing of it is this run's own.
       pnlRun: 0,
+      feesRun: 0,
     })
     expect(again.runId).not.toBe(lost.runId)
     expect(gainOfRun(trader.state!, trader.state!.run!)).toEqual({
@@ -1274,6 +1280,27 @@ describe("the paper run", () => {
     expect((await desk.status())?.positions).toHaveLength(1)
   })
 
+  it("buys fewer contracts once its account cannot pay for 100", async () => {
+    const { desk, trader, trade } = await begin()
+    await trade(5, 48, 50)
+    const { account } = trader.state!
+    const lost = account.cash - 45 * DOLLAR
+    Object.assign(trader.state!, {
+      account: {
+        ...account,
+        cash: 45 * DOLLAR,
+        days: { "2026-01-02": -lost },
+      },
+    })
+    await trade(35, 48, 50)
+    // One costs 51.75 cents with its fee, and a cent is kept for rounding.
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      problem: null,
+      positions: [{ qty: 86.93 * CONTRACT }],
+    })
+  })
+
   it("is judged when it reaches the number of orders, and keeps the verdict over a stop", async () => {
     const { desk, trader, trade, settle } = await begin()
     await trade(100, 48, 50)
@@ -1314,6 +1341,44 @@ describe("the paper run", () => {
     expect(await desk.status()).toMatchObject({
       state: "running",
       paperRecord: judged.paperRecord,
+    })
+  })
+
+  it("leaves what it has shown behind when a start on a strategy ends it", async () => {
+    const { desk, trader, trade, settle } = await begin()
+    await trade(100, 48, 50)
+    await settle("yes")
+    const last = (await desk.status())!
+    expect(last.endedPaperRuns).toEqual([])
+    const { openedTs, totals, fall, verdicts } = last.paperRecord!
+    expect(totals.orders).toBeGreaterThan(0)
+
+    const endedTs = desk.now
+    await armBot(desk.store, OWNER, endedTs, null)
+    await desk.run(8_000)
+    const next = (await desk.status())!
+    expect(next).toMatchObject({
+      state: "running",
+      paperOpenedTs: endedTs,
+      paperRecord: null,
+      endedPaperRuns: [{ openedTs, totals, fall, verdicts }],
+    })
+    expect(next.endedPaperRuns![0]!.endedTs).toBeGreaterThanOrEqual(endedTs)
+
+    // A later run without a result leaves nothing, and the first one stays, over a new process too.
+    await startPaperRun(desk.store, OWNER, desk.now, true)
+    await desk.run(8_000)
+    expect((await desk.status())?.paperRecord).toMatchObject({ verdicts: [] })
+    await armBot(desk.store, OWNER, desk.now, null)
+    await desk.run(8_000)
+    trader.leave()
+    await desk.run(2_000)
+    desk.trader("b")
+    await desk.run(8_000)
+    expect(await desk.status()).toMatchObject({
+      shift: { holder: "b" },
+      paperRecord: null,
+      endedPaperRuns: next.endedPaperRuns,
     })
   })
 

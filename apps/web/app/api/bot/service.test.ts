@@ -17,6 +17,7 @@ import {
 import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
+  paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
@@ -30,6 +31,7 @@ import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
+  changeBotControl,
   changeBotRelease,
   type Db,
   type DocumentStore,
@@ -39,8 +41,8 @@ import {
   readBotControl,
   saveBotHistory,
   saveRule,
-  setBotLimits,
   setBotPlan,
+  startPaperRun,
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
@@ -833,6 +835,38 @@ describe("a command", () => {
     })
   })
 
+  it("changes nothing about a paper run that starts in the same moment", async () => {
+    for (const [command, reason] of [
+      [{ kind: "limits", limits: DEFAULT_LIMITS }, "paper_run"],
+      [setMoney(), "not_paper"],
+    ] as const) {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
+      let isFirst = true
+      /** Somebody else starts the run right after the commands were read for the first time. */
+      const store: DocumentStore = {
+        ...tools.store,
+        read: async (name) => {
+          const found = await tools.store.read(name)
+          if (isFirst && name.endsWith("/control.json")) {
+            isFirst = false
+            await startPaperRun(tools.store, owner, NOW, true)
+          }
+          return found
+        },
+      }
+      expect(await sendCommand({ ...tools, store }, command)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason },
+      })
+      expect((await readBotControl(tools.store, owner)).control).toMatchObject({
+        limits: PAPER_RUN_LIMITS,
+        money: paperRunMoney(NOW),
+      })
+    }
+  })
+
   it("assigns a strategy version, which a bot that is on trades without a new start", async () => {
     const tools = bench()
     valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
@@ -1336,10 +1370,9 @@ describe("a command", () => {
       paperOpenedTs: openedTs,
     })
     expect(await startOf()).toBe(openedTs)
-    await setBotLimits(tools.store, owner, tools.clock.now, {
-      ...PAPER_RUN_LIMITS,
-      maxDrawdown: 3_609_000_000,
-    })
+    await changeBotControl(tools.store, owner, tools.clock.now, () => ({
+      limits: { ...PAPER_RUN_LIMITS, maxDrawdown: 3_609_000_000 },
+    }))
     expect(await startOf()).toBe(tools.clock.now)
     expect((await readBotControl(tools.store, owner)).control.limits).toEqual(
       PAPER_RUN_LIMITS

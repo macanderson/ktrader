@@ -777,6 +777,30 @@ describe("the history", () => {
     expect(db.curve(runId).at(-1)?.pnl).toBe(-517_500)
   })
 
+  it("says that it is starting while what it holds has to end before it trades in another place", async () => {
+    const desk = bench()
+    const trader = desk.trader("a", { switches: { allowDemo: true } })
+    const first = market()
+    desk.list(first)
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    await desk.control({ mode: "demo" })
+    await desk.run(8_000)
+    // Nobody has to do anything: it goes on by itself, so it did not stop itself.
+    const waits =
+      "The bot still has positions or orders on paper. They have to end before it trades on the demo exchange."
+    expect(await desk.status()).toMatchObject({
+      mode: "paper",
+      state: "starting",
+      note: waits,
+      problem: waits,
+    })
+    desk.list({ ...first, status: "determined", result: "no" })
+    await desk.run(8_000)
+    expect(trader.state?.mode).toBe("demo")
+  })
+
   it("gets the end of a run that ended while a slow save was on its way", async () => {
     const desk = bench()
     const db = database()

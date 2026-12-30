@@ -169,12 +169,33 @@ export function madeWords(pnl: Micros, fees: Micros): string {
   return `${pnl > 0 ? "Made" : "Lost"} ${dollars(Math.abs(pnl))}${after}`
 }
 
+type PaperRunBot = Pick<BotReading, "control" | "status">
+
+/** What is still there once the paper run has ended. A bot from before `endedPaperRuns` forgets what it counted. */
+export function paperRunLeaves(reading: PaperRunBot): string {
+  const record = paperRunOf(reading)?.record ?? null
+  if (record === null || record.totals.orders === 0)
+    return "The trade record stays."
+  return reading.status?.endedPaperRuns === undefined
+    ? "The trade record stays. The count and the verdicts of the run go, because this version of the bot does not keep them."
+    : "The result of the run and the trade record stay under History."
+}
+
+/**
+ * What a start on a strategy, or another strategy, does to the paper run that is on
+ * (`armBot`, `assignPlan` and `startOver` in `@ktrader/db`). Null while none is.
+ */
+export const endsPaperRunWords = (reading: PaperRunBot): string | null =>
+  paperRunOf(reading) === null
+    ? null
+    : `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)} and the standard trading settings. ${paperRunLeaves(reading)}`
+
 /** What a change of the bot's strategies will do, said before it is done. A paragraph each. */
 export function planEditWords({
   sizedBy,
   trades,
   whenOff = "The next start trades them.",
-  paperRunAccount,
+  paperRunEnds,
 }: {
   /** What sizes a trade before its share is taken: the owner's stake by the edge, another of the owner's sizes, or the size in each rule. */
   sizedBy: "edge" | "settings" | "rule"
@@ -182,8 +203,8 @@ export function planEditWords({
   trades: boolean
   /** What is said of a bot that may not. */
   whenOff?: string
-  /** What a new paper account starts with when this ends the paper run. Null when no such run is on. */
-  paperRunAccount: Micros | null
+  /** `endsPaperRunWords`. */
+  paperRunEnds: string | null
 }): string[] {
   return [
     "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
@@ -196,11 +217,7 @@ export function planEditWords({
     trades
       ? "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result."
       : whenOff,
-    ...(paperRunAccount === null
-      ? []
-      : [
-          `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(paperRunAccount, 0)}. The trade record stays.`,
-        ]),
+    ...(paperRunEnds === null ? [] : [paperRunEnds]),
   ]
 }
 
@@ -210,9 +227,9 @@ export function planEditLines(
   whenOff?: string
 ): string[] {
   const { control, permission } = reading
-  const endsRun = paperRunOf(reading) !== null
+  const paperRunEnds = endsPaperRunWords(reading)
   // The account that opens when the paper run ends has the settings that a new account starts with.
-  const money = endsRun ? DEFAULT_MONEY : moneyOf(control)
+  const money = paperRunEnds === null ? moneyOf(control) : DEFAULT_MONEY
   return planEditWords({
     sizedBy:
       money === null
@@ -222,6 +239,6 @@ export function planEditLines(
           : "settings",
     trades: permission.ok,
     whenOff,
-    paperRunAccount: endsRun ? DEFAULT_MONEY.bankroll : null,
+    paperRunEnds,
   })
 }

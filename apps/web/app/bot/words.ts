@@ -8,6 +8,7 @@
  */
 import type {
   BotState,
+  BotStatus,
   BotStatusDetails,
   EdgeStatus,
   OrderStatus,
@@ -28,6 +29,7 @@ import {
 } from "@ktrader/core"
 import { hasDefaultLimits, knowsShares } from "@ktrader/core/bot"
 import { sharePercent } from "@ktrader/core/edge-track"
+import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   lookAfter,
   PAPER_LINES,
@@ -59,6 +61,7 @@ import {
   decimal,
   dollars,
   signedCents,
+  signedDollars,
   timeOfDay,
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
@@ -93,7 +96,13 @@ import {
 } from "./money"
 import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
-import { coinsOf, runsSet, sentName, setName } from "./plan-words"
+import {
+  coinsOf,
+  endsPaperRunWords,
+  runsSet,
+  sentName,
+  setName,
+} from "./plan-words"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -227,9 +236,6 @@ export const START_WAITS =
 export const NEW_ACCOUNT_OPENS =
   "The new account opens within seconds, or once everything the old one holds has its result."
 
-/** What a start on a strategy, or another strategy, does to a paper run. The agent's cards say it too. */
-export const ENDS_PAPER_RUN = `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
-
 /** What a new paper run does to the paper account there is. */
 export const OPENS_PAPER_RUN = `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one there is. The profit and your trading settings go with the old account. The trade record stays.`
 
@@ -309,6 +315,20 @@ export function edgeWords({
     lines: [edge.sentence, setting],
   }
 }
+
+/**
+ * The fees below the profit of "This run". A bot from before `feesRun` only says those of its
+ * books, and the books of the paper run go on over every stop and start.
+ */
+export const runFeesWords = ({
+  feesRun,
+  feesTotal,
+  rule,
+}: Pick<BotStatus, "feesTotal" | "rule"> &
+  Pick<BotStatusDetails, "feesRun">): string =>
+  feesRun === undefined && rule?.counted
+    ? `Fees ${paidDollars(feesTotal)} since the paper run began`
+    : `Fees ${paidDollars(feesRun ?? feesTotal)}`
 
 /** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
 function stakeFigure({ follows, share }: EdgeStatus): Figure {
@@ -429,16 +449,25 @@ export const eachWords = ({
     ? "No contract yet"
     : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
+const countedWords = (
+  counted: PaperTotals & Pick<PaperVerdict, "fall">
+): string =>
+  `${count(counted.orders)} orders on ${count(counted.days)} ${counted.days === 1 ? "day" : "days"}. ${eachWords(counted)}. Largest fall ${dollars(counted.fall, 0)}.`
+
+/** What a paper run that is over had shown. */
+export const endedRunWords = ({ totals, fall }: EndedPaperRun): string =>
+  `${signedDollars(totals.pnl)} after fees. ${countedWords({ ...totals, fall })}`
+
 /**
  * A verdict as it was given: what it saw, and what its newest orders say by themselves.
  * Their number is said against all orders and not against "the verdict before", because
  * that one can be a deep fall, and `since` does not begin there.
  */
 export function verdictWords(verdict: PaperVerdict): string[] {
-  const { orders, days, fall, since } = verdict
+  const { orders, since } = verdict
   const before = orders - since.orders
   return [
-    `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,
+    countedWords(verdict),
     ...(before === 0
       ? []
       : [
@@ -447,11 +476,16 @@ export function verdictWords(verdict: PaperVerdict): string[] {
   ]
 }
 
-/** How far the run is from its next verdict. */
-const nextWords = ({ record }: PaperRunReading): string =>
-  record === null
-    ? "No order has its result yet"
-    : `${count(record.totals.orders)} of ${count(record.nextLook)} orders for the next verdict`
+/** `first`, and how far the run is from its next verdict where that is known. */
+const withNextVerdict = (
+  first: string,
+  { isOpen, record }: PaperRunReading
+): string =>
+  record !== null
+    ? `${first} ${count(record.totals.orders)} of ${count(record.nextLook)} orders for the next verdict.`
+    : isOpen === false
+      ? `${first} No order has its result yet.`
+      : first
 
 /** What the run needs from the owner. A paragraph each. */
 export function paperRunWords(
@@ -465,20 +499,26 @@ export function paperRunWords(
   const left = PAPER_RUN.bankroll + profit
   return [
     PAPER_RUN_TERMS,
+    ...(isOpen === null
+      ? [
+          "How the run stands is not known, because there is no status from the bot.",
+        ]
+      : []),
     ...(permission.ok
-      ? isOpen
-        ? []
-        : [
+      ? isOpen === false
+        ? [
             "Its paper account opens once everything the old one holds has its result.",
           ]
+        : []
       : [
-          isOpen
-            ? "The bot is stopped. The run goes on when you start it again."
-            : "Its paper account opens when you start the bot.",
+          isOpen === false
+            ? "Its paper account opens when you start the bot."
+            : "The bot is stopped. The run goes on when you start it again.",
         ]),
     ...(isOpen && left < PAPER_RUN.contracts * DOLLAR
       ? [
-          `Only ${dollars(left)} is left in its paper account, so most orders no longer fit. For a new account, start the bot on a strategy and then on the paper run again.`,
+          // The bot makes such an order smaller. A run that an older version began leaves it out.
+          `Only ${dollars(left)} is left in its paper account, so an order that costs more can no longer go out in full. For a new account, start the bot on a strategy and then on the paper run again.`,
         ]
       : []),
   ]
@@ -818,12 +858,13 @@ export function runningWords(
   const isOn =
     permission.ok &&
     (isPaused || status?.state === "running" || status?.state === "starting")
-  if (run !== null) {
-    const next = nextWords(run)
-    return isOn
-      ? `On the paper run, with ${money}. ${next}.`
-      : `The paper run is waiting until you start the bot. ${next}.`
-  }
+  if (run !== null)
+    return withNextVerdict(
+      isOn
+        ? `On the paper run, with ${money}.`
+        : "The paper run is waiting until you start the bot.",
+      run
+    )
   const { name, running } = strategyNow(reading)
   return isOn
     ? `Trades ${named(running ?? name)} with ${money}, ${untilWords(control)}.`
@@ -1030,7 +1071,7 @@ export function actionWords(
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
           control.mode === "live" ? stakeWords(reading) : null,
-          paperRunStart(control) === null ? null : ENDS_PAPER_RUN,
+          endsPaperRunWords(reading),
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null
             ? "Whether the key at Kalshi may trade shows only once the bot starts. If it may not, press Stop before you change the key."
@@ -1042,7 +1083,10 @@ export function actionWords(
         return [
           ...(run !== null && !run.isOld
             ? [
-                `The bot goes on with the paper run in the same paper account. ${nextWords(run)}.`,
+                withNextVerdict(
+                  "The bot goes on with the paper run in the same paper account.",
+                  run
+                ),
               ]
             : [
                 OPENS_PAPER_RUN,

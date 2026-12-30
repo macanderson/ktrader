@@ -118,6 +118,7 @@ import {
   UNKNOWN_SHARD,
   withTurn,
 } from "@ktrader/core"
+import { withEnded } from "@ktrader/core/go-live/ended-paper-runs"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
@@ -172,7 +173,11 @@ import {
 } from "@ktrader/core/risk/account"
 import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
-import { checkOrder, lossStop } from "@ktrader/core/risk/limits"
+import {
+  checkOrder,
+  lossStop,
+  oldPriceProblem,
+} from "@ktrader/core/risk/limits"
 import {
   bookedLosses,
   followMoney,
@@ -319,6 +324,7 @@ import {
   usefulRuns,
 } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
+import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
@@ -797,6 +803,8 @@ export class Trader {
   private held: Look["held"] = []
   /** Orders that are saved and not sent yet, because the signal log could not be written. */
   private unsent: { request: OrderRequest; since: number }[] = []
+  /** How long ago an order left is worked out with this, never with its `createdTs`. */
+  private readonly sent = new SentDates()
 
   private reading: ControlReading | null = null
   private controlAt = -Infinity
@@ -1032,6 +1040,7 @@ export class Trader {
       this.lastFillAt.set(ticker, at - ms)
     this.unsent = this.unsent.map((one) => ({ ...one, since: one.since - ms }))
     this.held = this.held.map((one) => ({ ...one, since: one.since - ms }))
+    if (this.saved) this.sent.setBack(this.saved.ledger, ms)
     this.venue?.setBack?.(ms)
     // A correction of a few milliseconds happens all the time and is not worth a line.
     if (ms >= 1_000)
@@ -1273,6 +1282,7 @@ export class Trader {
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
+    this.sent.takeOver(this.saved.ledger, now)
     for (const id of books.groups) this.ownGroups.add(id)
     this.etag = answer.etag
     this.savedText = textOf(books)
@@ -2391,7 +2401,7 @@ export class Trader {
       return false
     })
     for (const order of openOrders(draft.ledger))
-      if (order.status === "pending" && now - order.createdTs >= answerMs)
+      if (order.status === "pending" && now - this.sent.of(order) >= answerMs)
         this.note(look, { ...plain(order), status: "unknown", updatedTs: now })
 
     // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
@@ -2425,7 +2435,8 @@ export class Trader {
     if (draft.run?.endedTs === null) return
     for (const clientId of this.control.clearedOrders) {
       const order = draft.ledger[clientId]?.order
-      if (!order || !isHopeless(order, now, this.timing)) continue
+      if (!order) continue
+      if (!isHopeless(this.sent.dated(order), now, this.timing)) continue
       this.note(look, givenUp(order, now))
       look.after.push(() => {
         this.say(
@@ -2583,7 +2594,7 @@ export class Trader {
       const allowed = permission({ ...control, armedTs }, switches, 0, now)
       const { plan } = control
       const doubt = openOrders(draft.ledger).find((order) =>
-        isHopeless(order, now, this.timing)
+        isHopeless(this.sent.dated(order), now, this.timing)
       )
       const loss = lossStop(draft.account, limits, now, lost)
       if (!allowed.ok)
@@ -3183,12 +3194,17 @@ export class Trader {
 
   /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
-    const { draft } = look
+    const { draft, now } = look
     if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
       this.blocked = ACCOUNT_WAITS
       return
     }
     this.closeRun(look)
+    draft.endedPaperRuns = withEnded(
+      draft.endedPaperRuns,
+      draft.paperRecord,
+      now
+    )
     draft.paperOpenedTs = openedTs
     draft.paperRecord =
       paperRunStart(this.control) === openedTs
@@ -3252,9 +3268,8 @@ export class Trader {
     quoteAgeMs: number
   ): OrderContext {
     const { draft, now, limits, lost } = look
-    // One that is dated in the future left before the clock was set back.
     const sentTimes = Object.values(draft.ledger)
-      .map(({ order }) => order.createdTs)
+      .map(({ order }) => this.sent.of(order))
       .filter((ts) => ts > now - 60_000 && ts <= now)
     const { account } = draft
     const most = this.cash.most(now)
@@ -3456,7 +3471,7 @@ export class Trader {
     if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
     const seen = numbers ? onNight(found) : found
     const { ticker } = spec
-    const orders = openOrders(draft.ledger)
+    const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)
       return {
         ...seen,
@@ -3726,9 +3741,14 @@ export class Trader {
           request,
           this.contextOf(look, spec, view.quoteAgeMs)
         )
+        // The check asks this only of what adds contracts. A buy that sets off what is held adds none.
+        const oldPrice = isSale
+          ? null
+          : oldPriceProblem(view.quoteAgeMs, look.limits)
         const obstacle = request.reduceOnly
           ? null
-          : (this.venue?.gateway.problem ??
+          : (oldPrice ??
+            this.venue?.gateway.problem ??
             (opensNothing ? null : this.positionsProblem) ??
             // It could not leave, and while it waits the rule cannot sell what it holds.
             (this.isLogDown && view.position.qty !== 0 ? NO_LOG : null))
@@ -4840,13 +4860,10 @@ export class Trader {
       ({ status }) => status !== "unknown"
     )
     if (isCanceling) return "stopping"
-    // Armed, and only the place to trade is missing.
+    // Armed, and only the place to trade is missing, or `blocked` names what has to end first. It goes on by itself then.
     const wants =
       this.mayStart(run, now).ok && planProblem(this.control.plan) === null
-    if (wants)
-      return this.blocked === null || this.blocked === ACCOUNT_WAITS
-        ? "starting"
-        : "halted"
+    if (wants) return "starting"
     const byBot =
       run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
     return byBot ? "halted" : "off"
@@ -4964,6 +4981,7 @@ export class Trader {
             nights
           )
         : null)
+    const made = run ? madeInRun(saved, run) : { pnl: 0, fees: 0 }
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -4986,7 +5004,8 @@ export class Trader {
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),
       pnlToday: pnlOnDay(account, now),
       pnlTotal: totalPnl(account),
-      pnlRun: run ? pnlOf(saved, run) : 0,
+      pnlRun: made.pnl,
+      feesRun: made.fees,
       feesTotal: account.fees,
       drawdown: drawdown(account),
       openOrders: orders.map(plain),
@@ -5010,6 +5029,7 @@ export class Trader {
       money: moneyOf(this.control),
       paperOpenedTs: saved.paperOpenedTs,
       paperRecord: saved.paperRecord && summaryOf(saved.paperRecord),
+      endedPaperRuns: saved.endedPaperRuns,
       prices: {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,
@@ -5202,10 +5222,13 @@ const nth = (count: number): string => {
   return `${count}${end}`
 }
 
-/** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
-const pnlOf = (saved: Books, run: TradedRun): Micros =>
-  saved.pastRuns.find(({ row }) => row.id === run.id)?.row.pnl ??
-  gainOfRun(saved, run).pnl
+/** What the last run made, and its fees. Once its row is put aside, other books may have taken the place of its own. */
+const madeInRun = (
+  saved: Books,
+  run: TradedRun
+): Pick<RunRow, "pnl" | "fees"> =>
+  saved.pastRuns.find(({ row }) => row.id === run.id)?.row ??
+  gainOfRun(saved, run)
 
 /** Whether the row of this run is put aside already. */
 const isPast = ({ pastRuns }: Books, { id }: TradedRun): boolean =>
