@@ -32,6 +32,8 @@ import {
   gapDayRuleProblem,
   gapDaysOf,
   gapSignDays,
+  hasGapDayReading,
+  isGapDayPlace,
 } from "./gap-day"
 import type { GapDay, GapDayCuts, GapDayRule } from "./gap-day"
 
@@ -265,6 +267,36 @@ describe("a day as a sign takes it", () => {
     })
   })
 
+  /** Days with a number that no day can measure, as a broken source could give them. */
+  const BROKEN = [
+    measured({ spread: Number.NaN }),
+    measured({ spread: -0.1 }),
+    measured({ spread: Number.POSITIVE_INFINITY }),
+    measured({ move: Number.NaN }),
+    measured({ move: -0.001 }),
+    measured({ move: Number.POSITIVE_INFINITY }),
+  ]
+
+  it("has no reading for a day with a number that no day can measure", () => {
+    for (const day of BROKEN) expect(gapDayReading(day, RULE)).toBeNull()
+  })
+
+  it("says whether a day can be read without asking for cut points", () => {
+    const days = [
+      measured({}),
+      measured({ gaps: 20 }),
+      measured({ gaps: 19 }),
+      measured({ spread: null }),
+      measured({ move: null }),
+      measured({ move: 0 }),
+      ...BROKEN,
+    ]
+    expect(days.map((day) => hasGapDayReading(day, RULE.leastGaps))).toEqual(
+      days.map((day) => gapDayReading(day, RULE) !== null)
+    )
+    expect(hasGapDayReading(measured({}), 1)).toBe(false)
+  })
+
   it("says what is wrong with a rule, and reads no day with it", () => {
     const bad: [GapDayRule, RegExp][] = [
       [{ ...RULE, leastGaps: 1 }, /leastGaps/],
@@ -325,6 +357,26 @@ describe("the cut points", () => {
     )
   })
 
+  it("do not count a day with a number that no day can measure, so the rule can always be used", () => {
+    const broken = [
+      measured({ move: -1 }),
+      measured({ move: Number.NaN }),
+      measured({ move: Number.POSITIVE_INFINITY }),
+      measured({ move: 9, spread: -1 }),
+    ]
+    const cuts = gapDayCuts([...broken, ...days, ...broken], 20)
+    expect(cuts).toEqual(gapDayCuts(days, 20))
+    // Three days of which one is broken are two, and two have no thirds.
+    expect(
+      gapDayCuts(
+        [measured({ move: -1 }), measured({ move: 1 }), measured({ move: 2 })],
+        20
+      )
+    ).toBeNull()
+    if (cuts === null) throw new Error("Fifty-six days gave no cuts.")
+    expect(gapDayRuleProblem({ leastGaps: 20, cuts })).toBeNull()
+  })
+
   it("are the same for the same days in another order", () => {
     expect(gapDayCuts([...days].reverse(), 20)).toEqual(gapDayCuts(days, 20))
   })
@@ -361,6 +413,20 @@ describe("several days", () => {
     expect(gapDaysOf([], FIXED, 0, 999_999)).toHaveLength(1_000_000)
     expect(gapDaysOf([], FIXED, 0, 1_000_000)).toEqual([])
     expect(gapDaysOf([], FIXED, -100_000_001, -100_000_000)).toEqual([])
+  })
+
+  it("tells a day from a time", () => {
+    expect([PLACE, 0, -1, 100_000_000].map(isGapDayPlace)).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ])
+    expect(
+      [FIRST, FIRST / 1000, PLACE + 0.5, Number.NaN, 100_000_001].map(
+        isGapDayPlace
+      )
+    ).toEqual([false, false, false, false, false])
   })
 
   it("takes a market to the UTC day that it opened on", () => {

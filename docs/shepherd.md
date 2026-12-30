@@ -116,12 +116,12 @@ It adds no rule. In this order:
 6. Carry it out against the revision that step 3 read. If somebody changed it since, start again at step 3.
 7. Write the trail: caller, capability, mandate, values before and after, outcome.
 
-| Door         | Form                                                                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                                                                         |
-| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list                                                         |
-| MCP server   | One tool for each capability that the agent's mandates cover, and the `ask` ones. Locked capabilities are not offered as tools. The hints of a tool come from the effect |
-| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent                                                                      |
+| Door         | Form                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                                                                   |
+| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list                                                   |
+| MCP server   | One tool for each capability on the list. A tool for a change writes a request and carries nothing out (`docs/agent.md`). The hints of a tool come from the effect |
+| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent                                                                |
 
 Each capability names the doors it is offered on and has a schema, a test and a line of help for each. A
 check lists what is missing, so the four doors cannot drift apart.
@@ -180,6 +180,13 @@ Rules that every use of the watch keeps:
   `gapSignDays` gives the days that `addSignDay` takes. The bot's signal log is no source for the gap: it has a
   line only when the rule wants to buy, so it can count the signals of a day and says nothing about the gap in
   every other minute.
+- **What a gap sign keeps between two days is `GapSign` in `gap-sign.ts`, and `addGapDay` is its one step.**
+  The cut points come from the days that fill the sign's past, so they are open while those days come in and
+  may never follow a day that scores. That file holds the order: days before the sign's first day are only
+  kept, the newest that can be read. On the first day that scores they fix the cut points and go to
+  `addSignDay` in their order, and no day before them is ever fed. A day is taken once, so a job that runs
+  twice, or a store that gains a market for an old day, changes nothing. A series without a first day takes
+  no day at all. The state is plain data: a job stores it as it is, and the same days give it again.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of

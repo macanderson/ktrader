@@ -110,7 +110,8 @@ export const gapDayKind = (
 export const gapDayPlace = ({ openTs }: Pick<MarketBars, "openTs">): number =>
   Math.floor(openTs / DAY_MS)
 
-const isPlace = (place: number): boolean =>
+/** Whether this is a day that a date can hold, and not a time in milliseconds or seconds passed by mistake. */
+export const isGapDayPlace = (place: number): boolean =>
   Number.isSafeInteger(place) && Math.abs(place) <= LAST_PLACE
 
 const meanOf = (values: readonly number[]): number =>
@@ -152,14 +153,30 @@ export function gapDayOf(
   }
 }
 
-/** The spread and the move of a day that has enough gaps and a move to tell its kind by. Null for any other day. */
+/** Zero or more, and no infinity: what a spread and an expected move are. */
+const isMeasure = (value: number | null): value is number =>
+  value !== null && Number.isFinite(value) && value >= 0
+
+/**
+ * The spread and the move of a day that has enough gaps and a move to tell its kind by.
+ * Null for any other day, also for one with a number that no day can measure. Such a
+ * day would give cut points that no rule accepts, and a sign that reads nothing from
+ * then on without saying so.
+ */
 const readable = (
   { gaps, spread, move }: GapDay,
   leastGaps: number
 ): { spread: number; move: number } | null =>
-  gaps >= leastGaps && spread !== null && move !== null
+  gaps >= leastGaps && isMeasure(spread) && isMeasure(move)
     ? { spread, move }
     : null
+
+/**
+ * Whether `gapDayReading` gives this day a reading, whatever the cut points are: a
+ * `leastGaps` that can be used, enough gaps, and an expected move to tell its kind by.
+ */
+export const hasGapDayReading = (day: GapDay, leastGaps: number): boolean =>
+  isLeastGaps(leastGaps) && readable(day, leastGaps) !== null
 
 /**
  * A day as a day sign takes it. Null when the day cannot be read: a rule that cannot
@@ -215,7 +232,7 @@ export function gapDaysOf(
   fromPlace: number,
   toPlace: number
 ): { place: number; day: GapDay }[] {
-  if (!isPlace(fromPlace) || !isPlace(toPlace)) return []
+  if (!isGapDayPlace(fromPlace) || !isGapDayPlace(toPlace)) return []
   if (toPlace - fromPlace >= MOST_DAYS) return []
   const byPlace = new Map<number, MarketBars[]>()
   for (const market of markets) {
