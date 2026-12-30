@@ -163,7 +163,7 @@ export function limitsWords({
     words.push(
       `${some(cutToBook)} ${were(cutToBook)} made smaller, because the order books offered no more at the price of the signal when the bot looked at them.`
     )
-  // Nobody has looked at the books of these contracts, so the engine cuts nothing (`AccountResult.beyondOffer`).
+  // These were held to no look at an order book, so the engine cut nothing (`AccountResult.beyondOffer`).
   if (beyondOffer > 0 && typeof usualOffer === "number") {
     const share =
       orders === undefined ? "" : ` (${partOf(beyondOffer, orders)})`

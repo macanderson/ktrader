@@ -290,18 +290,23 @@ time and with the bot's own sizing (`moneySizer`):
   it is rounded.
 - **Cash.** An order costs no more than the cash at hand, with its fee and at its own
   limit. What the cash does not cover is cut off. The fee is the one of the day of the trade.
-- **The smallest trade.** An order that a cut left below it is not sent.
-- **What could really be bought.** Saved days have no sizes. So each order meets one of the
-  looks at an order book that a bot had at its own signals, and buys no more than that look
-  offered at the best price (`offers`, measured by `packages/live/src/book-offers.ts`). For a
-  series with too few looks nothing is cut. The result then counts the orders that were
-  larger than `usualOffer`.
+- **The smallest trade.** An order that the largest order or the cash left below it is not
+  sent. One that only the book made that small is.
+- **What could really be bought.** Saved days have no sizes. So each moment at which a rule
+  wants to buy shows one of the looks at an order book that a bot had at its own signals
+  (`offers`, measured by `packages/live/src/book-offers.ts`). The order buys no more than that
+  look offered at the best price, also where a part of it sets off what is held. Strategies
+  that share an account share the look: each finds what the ones before it leave. A larger
+  account finds no more in it. An order that waits for somebody takes nothing from a book and
+  keeps its size. For a series with too few looks nothing is cut either. The result counts
+  those of these orders that were larger than `usualOffer`.
 
-`apps/bot/src/parity-money.test.ts` holds these orders to the bot's, to the hundredth. The
-result counts what came between the rule and its money, and the page says each count that is
-not zero (`limitsWords`): `capped` by the largest order, `trimmed` by the cash, `cutToBook`,
-`beyondOffer`, `skipped` for lack of cash or below the smallest trade, `unstaked` because the
-settings gave no stake, and `missed` because the price had gone.
+`apps/bot/src/parity-money.test.ts` holds these orders to the bot's, to the hundredth, and
+`parity-book.test.ts` does it where a book offers too little. The result counts what came
+between the rule and its money, and the page says each count that is not zero (`limitsWords`):
+`capped` by the largest order, `trimmed` by the cash, `cutToBook`, `beyondOffer`, `skipped` for
+lack of cash or below the smallest trade, `unstaked` because the settings gave no stake, and
+`missed` because the price had gone.
 
 What one contract made stands below the money, because it does not depend on it and so rules
 can be compared by it.
@@ -311,15 +316,16 @@ can be compared by it.
 - **A projection says what it rests on.** The 90-day replays of the K scores
   (`packages/core/src/sim/k-scores.ts`) look ahead, so they carry their source with them
   (`KScores.basis`): the days, the trades, what a contract made with its margin, whether
-  anybody had seen those days when the rule was final, and how many looks at order books stand
-  behind the sizes. They trade as often as in the last four weeks of the test where that
-  is rarer. The same draws are played with half the edge and with none (`KScores.weaker`),
+  those are the locked weeks, and how many looks at order books stand behind the sizes. Locked
+  weeks prove that the rule was final before it was tested on them. They do not prove that
+  nobody knew them: other rules had their look, and the nightly tests replay them. The replays
+  trade as often as in the last four weeks of the test where that is rarer. The same draws are played with half the edge and with none (`KScores.weaker`),
   where a contract makes half of what it made, or loses its fee.
-- **The range comes first.** Every page shows a projection through `projectionWords`
-  (`apps/web/components/strategy-results/projection-words.ts`): from the low end with no edge
-  to the high end with all of it, then the three middles, then the source. A new page that
-  shows such a sum uses it too. What a test itself ended with is one order of days, and stands
-  below.
+- **The range comes first in the words.** `projectionWords`
+  (`apps/web/components/strategy-results/projection-words.ts`) says a projection: from the low
+  end with no edge to the high end with all of it, then the three middles, then the source. The
+  agent gets it as `inWords` of the K scores (`plainMoney`), and a page that shows the range
+  takes its words from there too. What a test itself ended with is one order of days.
 - **Other money is no new try.** It changes no trade of the rule. The page replays the last
   run's days with the new sum in a new worker, and the server hears nothing of it. A look
   at the locked weeks cannot be replayed: its days are handed out once.

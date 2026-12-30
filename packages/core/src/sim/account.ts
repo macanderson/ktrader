@@ -21,10 +21,14 @@
  *   settings say so. The run keeps the tally that the bot keeps, by the same
  *   functions: every market goes into it once it has its result.
  * - The data does not say how many contracts the best price offered. The settings can
- *   bring what looks at the order books of a series showed (`offers`). Then every order
- *   meets one of those looks, picked by chance, and buys no more than it offered: the bot
- *   cuts its orders to the book too. For a series without a look no order is cut, and
- *   the result counts the orders that were larger than the best price usually offers.
+ *   bring what looks at the order books of a series showed (`offers`). Then each side of a
+ *   contract shows one of those looks, picked by chance, at every moment that a rule wants to
+ *   buy there. The size of a trade is held against it before anything else is, as the bot
+ *   does with its book (`withinBook`): that is the whole order, also the part that sets off
+ *   what is held, and for a rule that bids first all that the turn buys. An order that waits
+ *   for somebody takes nothing from a book, so it is not held to one. For a series
+ *   without a look no order is cut, and the result counts the orders that were larger than
+ *   the best price usually offers.
  * - Markets that are open at the same time share the cash. At the same moment the
  *   one that opened first goes first.
  *
@@ -40,7 +44,8 @@
  * - For a ladder rule an hour is one market. It has a position on each strike and one
  *   stake for all of them, so its stake counts what lies on any strike of the hour
  *   (`stakesOfHour`). The 15-minute window that closes with the hour is another market.
- * - At the same moment the parts go in the order of the set, as in a look of the bot.
+ * - At the same moment the parts go in the order of the set, as in a look of the bot. They
+ *   share one look at a book, and each finds what the orders before it leave.
  *
  * `apps/bot/src/parity-set.test.ts` holds the orders of a set to those of the bot.
  *
@@ -51,7 +56,7 @@
  * down with the way its size answers to the size of the account, and a day that is
  * drawn again trades the sizes that the same settings give it there, to the hundredth.
  * It keeps the share of the stake that the measured edge left it when it was traded, and
- * the look at the book that it met.
+ * the look at the book that it met, with the orders ahead of it there.
  */
 import { USUAL_OFFER } from "../account"
 import type {
@@ -103,8 +108,8 @@ import { CONTRACT, MOST_QTY, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import { kScoresOf } from "./k-scores"
 import { contractsOf, hourName } from "./ladder-hour"
-import { NEARLY, scaleFor, sizeAt } from "./order-scaling"
-import type { Growth, Scaling } from "./order-scaling"
+import { leftOf, NEARLY, scaleFor, sizeAt } from "./order-scaling"
+import type { BookLook, Growth, Scaling } from "./order-scaling"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
 /**
@@ -329,11 +334,16 @@ interface Sent {
 
 /** What the sizer said the last time it was asked for one side. */
 interface Answer {
+  /** What the rule was told: no more than the look at the book had left. */
   qty: Qty
+  /** The look, and how many orders were ahead there. Null when the size was held against none. */
+  found: { look: BookLook; ahead: number } | null
+  /** Whether the look made the size smaller. */
+  isCut: boolean
   /**
-   * How that size grows with the account, and the edge that the rule expects of a
-   * contract. Worked out when the first order goes out, by what the market shows
-   * then, and the same for every order after it.
+   * How the size grows with the account before it is held against the book, and the edge
+   * that the rule expects of a contract. Worked out when the first order goes out, by
+   * what the market shows then, and the same for every order after it.
    */
   terms: () => { growth: Growth; edge: Micros | null }
   /** The signal as one contract, for when no order can go out. Null when nobody could say what an order would have made. */
@@ -356,6 +366,8 @@ interface ContractInAccount {
   counted: Position
   /** Cash set aside for the orders that are out, as of the last step. */
   aside: Micros
+  /** The newest look at what a buyer of each side finds in its book. */
+  looks: Partial<Record<Side, BookLook>>
   /** The parts that are not done with it. */
   seats: Seat[]
 }
@@ -476,6 +488,9 @@ function sink(table: Seat[], seat: Seat): void {
   table[at] = seat
 }
 
+/** Whether an entry of the rule takes what a book offers. One that waits does not, and the bot holds it to no book (`reachOf` in `../rules/within-book.ts`). */
+const takesFromBook = ({ order }: Rule): boolean => order.kind === "take"
+
 /** "KXBTC15M-26DEC281215-15" is of the series "KXBTC15M". */
 const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ""
 
@@ -528,19 +543,45 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   /** An order of more than this is more than the best price usually offers. */
   const offered = usualOffer === null ? Infinity : qtyFromContracts(usualOffer)
   const looksAt = createRandom((input.seed ^ OFFER_MARK) >>> 0)
-  /** What the book offers an order on this contract. Null where nobody looked at the books of its series. */
-  const offerOn = (ticker: string): Qty | null => {
+  /**
+   * What a buyer of this side finds in the book of a contract at the moment `ts`: the same for
+   * every part that asks then. Null where nobody looked at the books of its series.
+   */
+  const lookOn = (
+    { bars: { ticker }, looks, seats }: ContractInAccount,
+    side: Side,
+    ts: number
+  ): BookLook | null => {
+    const last = looks[side]
+    if (last?.ts === ts) return last
     const sizes = offers[seriesOf(ticker)] ?? []
-    return sizes[Math.floor(looksAt.uniform() * sizes.length)] ?? null
+    const offer = sizes[Math.floor(looksAt.uniform() * sizes.length)]
+    if (offer === undefined) return null
+    // The book does not show yet what an order takes that is still on its way.
+    const takers = (last?.takers ?? []).filter(({ place, clientId }) =>
+      seats.some(
+        (seat) =>
+          seat.place === place &&
+          seat.steps.entries().some((order) => order.clientId === clientId)
+      )
+    )
+    return (looks[side] = { ts, offer, takers })
   }
-  const traded = new Set(
-    input.parts.flatMap(({ markets }) => {
-      const [first] = markets
-      return first ? [seriesOf(first.ticker)] : []
-    })
+  const trading = input.parts.filter(({ markets }) => markets.length > 0)
+  /** The series whose books the orders take from. */
+  const taken = new Set(
+    trading
+      .filter(({ rule }) => takesFromBook(rule))
+      .flatMap(({ markets: [first] }) =>
+        first ? [seriesOf(first.ticker)] : []
+      )
   )
-  /** How many looks at the books of each series that is traded. */
-  const looks = [...traded].map((series) => offers[series]?.length ?? 0)
+  /** How many looks at the books of each of them. */
+  const looks = [...taken].map((series) => offers[series]?.length ?? 0)
+  /** Whether no order of the run can buy more than a look showed. */
+  const isHeldToBooks =
+    trading.every(({ rule }) => takesFromBook(rule)) &&
+    looks.every((count) => count > 0)
 
   /** The account, with every market counted as of its last step. */
   let cash = start
@@ -646,6 +687,16 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     return Math.min(minTrade / each, least - FOR_ROUNDING / paid, largest)
   }
 
+  /** How what is sold grows with the account: it is all that is held. */
+  const scalingOfSale = (qty: Qty): Scaling => ({
+    raw: isFixed ? 0 : qty,
+    least: isFixed ? qty : 0,
+    most: Infinity,
+    cap: Infinity,
+    cash: Infinity,
+    floor: 0,
+  })
+
   /**
    * Takes in what a part traded on a market since the last time: into what the
    * account holds there, and into the counts. An order that went out and bought
@@ -748,15 +799,21 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
             ? onHour(market, place, positions())
             : { held: atStake(held, ordersOn(books, place)) }
         const shares = { ...stakeShares(part, arrived), ...lying }
-        const qty = moneySizer(money, now, shares)(...asked)
-        if (qty > 0) {
+        const wanted = moneySizer(money, now, shares)(...asked)
+        if (wanted > 0) {
+          const look = takesFromBook(rule) ? lookOn(books, side, view.ts) : null
+          const qty = look === null ? wanted : Math.min(wanted, leftOf(look))
+          // The orders ahead take all of it. The bot asks for nothing then either, and it is no trade that the money left out.
+          if (qty === 0) return 0
           player.lowest = Math.min(player.lowest, arrived)
           let known: ReturnType<Answer["terms"]> | null = null
           notes.answers[side] = {
             qty,
+            found: look && { look, ahead: look.takers.length },
+            isCut: qty < wanted,
             terms: () =>
               (known ??= {
-                growth: growthOf(qty, now, shares, asked),
+                growth: growthOf(wanted, now, shares, asked),
                 edge: follows ? expectedEdge(rule, side, view) : null,
               }),
             unbought: () => unboughtContract(rule, side, view),
@@ -786,13 +843,24 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         const ending = closingOf(order, own, entries)
         const closing = closingOf(order, held, out)
         const freed = Math.min(closing, MOST_QTY)
-        // A rule that does not buy in turns only sells what it holds, and no more than the account has left of it.
-        if (order.qty <= ending && !inTurns) return freed
-        const asked = order.qty - closing
         const name = order.clientId
         const side = sideOf(order)
-        const answer = notes.answers[side] ?? {
+        /** Says at the look of this moment what the order takes there, for the orders after it. */
+        const take = (qty: Qty, scaling: () => Scaling): void => {
+          if (order.postOnly || qty === 0) return
+          const look = lookOn(books, side, ts)
+          look?.takers.push({ place, clientId: name, qty, scaling: scaling() })
+        }
+        // A rule that does not buy in turns only sells what it holds, and no more than the account has left of it.
+        if (order.qty <= ending && !inTurns) {
+          take(freed, () => scalingOfSale(freed))
+          return freed
+        }
+        const asked = order.qty - closing
+        const answer: Answer = notes.answers[side] ?? {
           qty: order.qty,
+          found: null,
+          isCut: false,
           terms: () => ({
             growth: { raw: 0, least: order.qty, most: Infinity },
             edge: null,
@@ -801,8 +869,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         }
         // Asked now, while the market looks as it did when the size was worked out.
         const { growth, edge: expects } = answer.terms()
-        const inBook = offerOn(order.ticker)
-        const bound = Math.min(most, MOST_QTY - freed, inBook ?? Infinity)
+        const bound = Math.min(most, MOST_QTY - freed)
         const wanted = Math.min(asked, bound)
         const mine = contracts.reduce(
           (sum, { position, counted }) =>
@@ -818,24 +885,49 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         const payable = Math.max(0, paidForBy(free, order, fees) - freed)
         const bought = Math.min(wanted, Math.floor(payable + NEARLY))
         const goes = freed + bought
+        const { found } = answer
+        /**
+         * How so much of the order grows with the account. The rest of the size that the sizer gave sets
+         * off what is held, or the bid of the turn has bought it.
+         *
+         * @param beside What of it comes on top of what the largest order and the cash allow, because it sets something off.
+         */
+        const scalingOf = (qty: Qty, beside: Qty): Scaling => {
+          const share = qty / answer.qty
+          const offered = found === null ? Infinity : found.look.offer * share
+          const least = smallestOf(order, growth, fees) * share
+          return {
+            raw: growth.raw * share,
+            least: growth.least * share,
+            most: growth.most * share,
+            cap: Math.min(bound + beside, offered),
+            cash: payable + beside,
+            floor: Math.ceil(Math.min(least, offered) - NEARLY),
+            ...(found && found.ahead > 0 && { behind: { ...found, share } }),
+          }
+        }
         if (order.qty <= ending) {
           notes.sent.set(name, { ts, qty: goes, edge: expects, opens: null })
+          take(goes, () => scalingOf(order.qty, freed))
           return goes
         }
         const cut: Cut =
           paidBy(order) * (wanted - bought) > FOR_ROUNDING
             ? "trimmed"
             : wanted < asked
-              ? bound === inBook
+              ? "capped"
+              : answer.isCut
                 ? "book"
-                : "capped"
-              : null
+                : null
         // The owner wants no trade below the smallest one. What only made room for rounding does not count as cut.
+        // Nor does the book: the bot sends what it offers, however little that is.
         const isBelow =
-          cut !== null && costOf({ ...order, qty: goes }, fees) < minTrade
+          (cut === "trimmed" || cut === "capped") &&
+          costOf({ ...order, qty: goes }, fees) < minTrade
         const opened = goes - ending
         if (opened <= 0 || isBelow) {
           const left = isBelow ? 0 : goes
+          take(left, () => scalingOf(order.qty, freed))
           // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
           if (order.qty < answer.qty) return left
           leaveOut(notes, "no cash")
@@ -849,27 +941,18 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           return left
         }
         notes.isRefused = false
-        // How much of the size this order opens. The rest sets off what is held, or the bid of the turn has bought it.
-        const opens = (order.qty - ending) / answer.qty
-        // What of that comes on top of what the largest order and the cash allow, because it sets off what another part holds.
-        const beside = freed - ending
+        // What the part itself holds is set off and opens nothing. What another part holds is set off too, and this part opens that.
         const sized: Sized = {
           stake: stakeOf(order, opened, fees),
-          scaling: {
-            raw: growth.raw * opens,
-            least: growth.least * opens,
-            most: growth.most * opens,
-            cap: bound + beside,
-            cash: payable + beside,
-            floor: Math.ceil(smallestOf(order, growth, fees) * opens - NEARLY),
-          },
+          scaling: scalingOf(order.qty - ending, freed - ending),
         }
+        take(goes, () => scalingOf(order.qty, freed))
         // Whether the order trades is not known yet. It is counted when it does.
         notes.sent.set(name, {
           ts,
           qty: goes,
           edge: expects,
-          opens: { sized, cut, isBeyond: inBook === null && opened > offered },
+          opens: { sized, cut, isBeyond: found === null && opened > offered },
         })
         return goes
       },
@@ -947,6 +1030,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           position: flat,
           counted: flat,
           aside: 0,
+          looks: {},
           seats: [],
         }
       )
@@ -1072,7 +1156,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         ...(input.basis && {
           basis: {
             ...input.basis,
-            looks: looks.every((count) => count > 0)
+            looks: isHeldToBooks
               ? looks.reduce((sum, count) => sum + count, 0)
               : null,
           },
@@ -1301,7 +1385,9 @@ interface Average {
  * the straight line between the two nearest. That is at most a hundredth of a
  * contract for each order off, a little more right where an order reaches a bound.
  * An account beyond either end of that row is counted order by order, and so is every
- * account that has a smallest trade: there an order jumps from nothing to that size.
+ * account that has a smallest trade: there an order jumps from nothing to that size. And so is
+ * a day that buys less than `COUNTED` where orders share a look at a book: there a larger
+ * account can leave a later order less.
  */
 export function dayBook(days: number): {
   /**
@@ -1394,7 +1480,8 @@ function profitIn(
   const limit = SCALES[large < 0 ? last : large] ?? 1
   // Below it: the account in which each hundredth of the day is first bought, and what that hundredth makes.
   const steps: [scale: number, made: number][] = []
-  for (const [made, scaling] of orders) {
+  const isShared = orders.some(([, { behind }]) => behind !== undefined)
+  for (const [made, scaling] of isShared ? [] : orders) {
     for (let qty = sizeAt(scaling, smallest) + 1; ; qty++) {
       const scale = scaleFor(scaling, qty)
       if (!(scale < limit)) break
@@ -1413,6 +1500,7 @@ function profitIn(
   return (scale) => {
     if (!(scale >= smallest && scale < largest)) return counted(scale)
     if (scale < limit) {
+      if (isShared) return counted(scale)
       // How many of the steps this account has reached.
       let [low, high] = [0, from.length]
       while (low < high) {
