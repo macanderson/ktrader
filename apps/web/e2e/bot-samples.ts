@@ -167,7 +167,8 @@ const WITH_REAL_MONEY: readonly BotScene[] = [
   "accounts",
 ]
 /** The scenes whose documents a bot next to the browser writes. */
-const BESIDE_A_BOT: readonly BotScene[] = ["desk", "accounts"]
+const isBesideABot = (scene: BotScene): scene is "desk" | "accounts" =>
+  scene === "desk" || scene === "accounts"
 const sideOfScene = (scene: BotScene): BotSide =>
   WITH_REAL_MONEY.includes(scene) ? "real" : "paper"
 
@@ -816,8 +817,7 @@ async function writeScene(
   clock: { now: number }
 ): Promise<void> {
   const { store, viewer } = tools
-  if (scene === "new" || scene === "failed" || BESIDE_A_BOT.includes(scene))
-    return
+  if (scene === "new" || scene === "failed" || isBesideABot(scene)) return
   if (scene === "strategies" || scene === "several") {
     await writeResults(store, viewer)
     if (scene === "several")
@@ -1403,7 +1403,7 @@ async function build(
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))
       : null
-  const store: DocumentStore = BESIDE_A_BOT.includes(scene)
+  const store: DocumentStore = isBesideABot(scene)
     ? { ...folderStore(deskFolder(name)), kind: "blob" }
     : sampleStore()
   const tools = toolsOn(name, viewer, store, db, clock)
