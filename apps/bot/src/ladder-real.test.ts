@@ -1,7 +1,8 @@
 /**
  * Bitcoin's hourly levels above 98¢ with real money: the order as the exchange gets it,
- * a person who trades the same hour by hand, a process that dies between an order and
- * its fill, and an hour on another of Kalshi's exchanges.
+ * strikes that take whole contracts only, a person who trades the same hour by hand, a
+ * process that dies between an order and its fill, and an hour on another of Kalshi's
+ * exchanges.
  *
  * Everything runs against the stand-in exchange on this computer. No order of these
  * tests leaves it. The same strategy on paper: `ladder-above-98.test.ts`.
@@ -11,6 +12,7 @@ import { CONTRACT } from "@ktrader/core"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
+import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import { WHOLE_CENTS } from "@ktrader/core/ticks"
 import { checkSignalLog } from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
@@ -33,6 +35,7 @@ import {
   sent,
   settled,
   toTurn,
+  tried,
   turnedDown,
 } from "./testing/shared-account"
 import type { Desk } from "./testing/shared-account"
@@ -109,13 +112,14 @@ const BY_EDGE: BotMoney = {
   edge: { follows: false, priorOrders: 0, halfLifeDays: 30 },
 }
 
-/** A desk with $100, the hour on its list, and a bot that the owner started. */
+/** A desk with so many dollars, the hour on its list, and a bot that the owner started. */
 async function started(
   plan: BotControl["plan"] = hourly(),
-  shard = first.shard
+  shard = first.shard,
+  cash = 100
 ): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp("real")
-  desk.exchange.floor.open(dollars(100))
+  desk.exchange.floor.open(dollars(cash))
   for (const spec of hourOn(shard)) desk.list(spec)
   const trader = desk.trader("a", {
     series: { updown: first.seriesTicker, ladder: HOURLY },
@@ -187,6 +191,66 @@ describe("the order of the hour", () => {
     show(desk, { 60_000: [99, 99.8] })
     await desk.pass(300)
     expect(sent(desk)).toHaveLength(1)
+  })
+})
+
+describe("strikes that take whole contracts only", () => {
+  const onWholeOnly = async (cash: number) => {
+    const all = await started(hourly(), first.shard, cash)
+    for (const strike of STRIKES)
+      all.desk.exchange.floor.wholeOnly.add(strikeAt(strike))
+    await toTurn(all.desk, 13)
+    show(all.desk, { 59_900: [99, 99.8], 60_000: [99, 99.5] })
+    return all
+  }
+
+  it("get the order of the hour again in the same turn and on the same strike, without the part of a contract", async () => {
+    const { desk, trader } = await onWholeOnly(100)
+    await holds(desk, trader, 59_900)
+    await settled(desk, trader)
+    expect(tried(trader)).toEqual([
+      { contracts: 39.62, status: "rejected" },
+      { contracts: 39, status: "filled" },
+    ])
+    expect(names(desk)).toEqual([
+      `hour-${strikeAt(59_900)}-1`,
+      `hour-${strikeAt(59_900)}-2`,
+    ])
+    // It is one turn of one hour that bought, with two orders.
+    await desk.until(async () => {
+      expect((await desk.status())?.counts?.run).toEqual({
+        bought: 1,
+        ordered: 2,
+        rejected: 1,
+        filled: 1,
+        markets: 1,
+      })
+    })
+
+    // The refusal gave the hour its one purchase back, and the second order used it up.
+    await toTurn(desk, 12)
+    show(desk, { 60_000: [99, 99.95] })
+    await desk.pass(300)
+    expect(tried(trader)).toHaveLength(2)
+  })
+
+  it("get nothing while the stake of the hour does not pay for one contract, and the bot says why", async () => {
+    // Half of the Kelly stake is 82 cents.
+    const { desk, trader } = await onWholeOnly(2.1)
+    await desk.until(async () => {
+      const turn = (await desk.status())?.turns?.at(-1)
+      expect(turn).toMatchObject({ ticker: strikeAt(59_900), why: "size" })
+      expect(turn && noTradeWords(turn)).toMatch(
+        /^the order would be too small/
+      )
+    })
+    expect(tried(trader)).toEqual([{ contracts: 0.83, status: "rejected" }])
+
+    // Better odds make the stake 1.04 dollars, and the hour still has its purchase.
+    await toTurn(desk, 12)
+    show(desk, { 59_900: [99, 99.99] })
+    await holds(desk, trader, 59_900)
+    expect(tried(trader).slice(1)).toEqual([{ contracts: 1, status: "filled" }])
   })
 })
 
