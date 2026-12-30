@@ -46,6 +46,7 @@ import {
   mustStartWait,
   noBotForReal,
   OLD_FOR_EDGE,
+  OLD_SIZES,
   PAPER_RUN_TERMS,
   paperRunWords,
   readingProblems,
@@ -187,6 +188,11 @@ describe("the headline", () => {
     const halted = said({ state: "halted", unsold }).lines
     expect(halted).toContain(unsold)
     expect(halted.join(" ")).not.toContain("the last ones it knew")
+  })
+
+  it("says that a run of the older version goes on with its old sizes, and what takes the new ones", () => {
+    expect(said({ oldSizes: true }).lines).toContain(OLD_SIZES)
+    expect(said({}).lines).not.toContain(OLD_SIZES)
   })
 
   it("says plainly that a silent bot is not running, whatever it said last", () => {

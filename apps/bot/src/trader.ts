@@ -91,8 +91,11 @@ import {
   isOlder,
   isShortOfCash,
   limitsInForce,
+  hasOldSizes,
   moneyOf,
   moneySizer,
+  NEW_RUN_SIZES,
+  sizeStep,
   permission,
   planProblem,
   PRICE_ONE,
@@ -259,7 +262,14 @@ import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
 import { recordWith } from "./paper-record"
-import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
+import {
+  booksOf,
+  gainOfRun,
+  nextSizes,
+  runIdOf,
+  sizesOf,
+  usefulRuns,
+} from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
@@ -2473,6 +2483,7 @@ export class Trader {
       behaviour,
       ...(legs && { legs }),
       ...(last?.comeback && { cameBackAfter: last.comeback.tries }),
+      sizes: nextSizes(last, this.control.armedTs),
     }
     draft.run = run
     draft.counts = countRun(draft.counts ?? noCounts(now), run.id)
@@ -2984,7 +2995,10 @@ export class Trader {
 
   private edgeWords(books: Books, tally: string, now: number): EdgeStatus {
     const money = moneyOf(this.control)
-    const follows = money !== null && followsEdge(money)
+    const { run } = books
+    const sizes = run?.endedTs === null ? sizesOf(run) : NEW_RUN_SIZES
+    const follows =
+      money !== null && followsEdge(money) && sizes.followsEdge === true
     const reading = this.edgeOf(books, tally, now)
     return { ...reading, follows, sentence: edgeSentence(reading, follows) }
   }
@@ -3072,6 +3086,7 @@ export class Trader {
     const { run } = draft
     if (!run) return
     const money = moneyOf(this.control)
+    const sizes = sizesOf(run)
     for (const { leg, spec, share } of this.tradedMarkets(run)) {
       if (spec.status !== "open") continue
       if (now >= spec.closeTs) continue
@@ -3120,7 +3135,8 @@ export class Trader {
           : moneySizer(
               money,
               accountValue(draft.account.cash, openPositions(draft.account)),
-              { edge: this.edgeOf(draft, tally, now).share, share }
+              { edge: this.edgeOf(draft, tally, now).share, share },
+              sizes
             )
       // What the account holds there and no strategy bought is bought already, for every strategy that asks.
       const byNone =
@@ -3133,9 +3149,10 @@ export class Trader {
           : sizedWith(stake, together(view.position, byNone))
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
       // without what the orders before it will take. A run that counts keeps the size in its rule.
-      const sizer = run.counted
-        ? wanted
-        : withinBook(wanted, this.bookFor(look, view))
+      const sizer =
+        run.counted || !sizes.withinBook
+          ? wanted
+          : withinBook(wanted, this.bookFor(look, view))
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
         view.quoteAgeMs > look.limits.maxQuoteAgeMs
@@ -3348,14 +3365,18 @@ export class Trader {
     money: BotMoney,
     leg: TradedLeg
   ): NewOrder | null {
-    const { account } = look.draft
+    const { account, run } = look.draft
     const { minTrade } = tradeBounds(
       money,
       accountValue(account.cash, openPositions(account))
     )
     const { spec, quoteAgeMs } = view
     const { request } = command
-    const fitted = fitOrder(request, this.contextOf(look, spec, quoteAgeMs))
+    const fitted = fitOrder(
+      request,
+      this.contextOf(look, spec, quoteAgeMs),
+      sizeStep(sizesOf(run))
+    )
     if (!fitted.ok || fitted.qty === request.qty) return command
     const smaller = { ...request, qty: fitted.qty }
     // Only the room for rounding came off: no limit to name, and no smallest trade that it falls below.
@@ -4411,6 +4432,10 @@ export class Trader {
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
       strategy: run ? bodyHash(run.rule) : null,
       ...(run?.legs && { legs: this.legsStatus(saved, run, now) }),
+      // The size in the rule trades in a run that counts, and that one never changed.
+      ...(isActive &&
+        !run.counted &&
+        hasOldSizes(sizesOf(run)) && { oldSizes: true }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,

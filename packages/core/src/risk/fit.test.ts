@@ -100,6 +100,29 @@ describe("an order that has to fit the limits", () => {
     expect(fitOrder(order(1), poorer)).toMatchObject({ ok: true, qty: 1 })
   })
 
+  it("becomes smaller by whole contracts for a run that sizes in whole contracts", () => {
+    const limited = context({
+      limits: { ...PAPER_LIMITS, maxMarketLoss: 250 * DOLLAR },
+    })
+    const fitted = fitOrder(order(5_000), limited, CONTRACT)
+    expect(fitted).toMatchObject({ ok: true, qty: 483 * CONTRACT })
+    expect(fitted.ok && fitted.cut).toContain("on this market")
+    // 30 cents pay for a part of a contract that costs 51.75, and such a run knows no parts.
+    const poor = context({ account: openAccount(0.3 * DOLLAR) })
+    expect(fitOrder(order(1), poor, CONTRACT)).toMatchObject({ ok: false })
+  })
+
+  it("names the limit that took off a whole contract, also one that costs no more than the room for rounding", () => {
+    // Ten contracts at 1 cent cost 10.7 cents with the fee, so nine of them fit into 10.
+    const cheap = { ...order(10), price: 100 }
+    const limited = context({
+      limits: { ...PAPER_LIMITS, maxMarketLoss: 0.11 * DOLLAR },
+    })
+    const fitted = fitOrder(cheap, limited, CONTRACT)
+    expect(fitted).toMatchObject({ ok: true, qty: 9 * CONTRACT })
+    expect(fitted.ok && fitted.cut).toContain("on this market")
+  })
+
   it("is refused with the reason when not even a hundredth of a contract fits", () => {
     const answer = fitOrder(order(5), context({ quoteAgeMs: 60_000 }))
     expect(answer).toMatchObject({ ok: false })

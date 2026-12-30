@@ -30,10 +30,13 @@ const FOR_ROUNDING: Micros = 2 * ROUNDING
 /**
  * It asks `checkOrder`, so whatever it answers passes the last gate if nothing
  * changes in between.
+ *
+ * @param step What an order is made smaller by: a hundredth of a contract, or a whole one (`sizeStep`).
  */
 export function fitOrder(
   request: OrderRequest,
-  context: OrderContext
+  context: OrderContext,
+  step: Qty = 1
 ): FittedOrder {
   const { book, price, qty } = request
   const problemWith = (size: Qty): string | null => {
@@ -43,16 +46,19 @@ export function fitOrder(
   const cut = problemWith(qty)
   if (cut === null) return { ok: true, qty, cut: null }
   // A size that is no whole number of hundredths has no smaller one to look for.
-  const reason = Number.isSafeInteger(qty) && qty > 0 ? problemWith(1) : cut
+  const reason = Number.isSafeInteger(qty) && qty > 0 ? problemWith(step) : cut
   if (reason !== null) return { ok: false, reason }
-  // A hundredth of a contract fits and all of it does not. The answer is in between.
-  let fits: Qty = 1
-  let tooMany = qty
-  while (tooMany - fits > 1) {
-    const middle = Math.floor((fits + tooMany) / 2)
-    if (problemWith(middle) === null) fits = middle
+  // One step fits and all of it does not. The answer is in between.
+  let steps = 1
+  let tooMany = Math.ceil(qty / step)
+  while (tooMany - steps > 1) {
+    const middle = Math.floor((steps + tooMany) / 2)
+    if (problemWith(middle * step) === null) steps = middle
     else tooMany = middle
   }
+  const fits = steps * step
   const cameOff = cost(book === "bid" ? price : opposite(price), qty - fits)
-  return { ok: true, qty: fits, cut: cameOff > FOR_ROUNDING ? cut : null }
+  // The room for rounding is a matter of hundredths. In whole contracts it was a limit that took one off.
+  const isRounding = step === 1 && cameOff <= FOR_ROUNDING
+  return { ok: true, qty: fits, cut: isRounding ? null : cut }
 }

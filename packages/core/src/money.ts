@@ -412,6 +412,43 @@ export interface StakeShares {
   share?: number
 }
 
+/**
+ * How a stake becomes the size of an order. The start of a run writes these into the
+ * run, and the run keeps them to its end, also when a newer bot goes on with it. A
+ * choice that is absent is made as it was before there was one. So a run that an
+ * older bot started goes on with the same orders for the same prices.
+ *
+ * A new way to size is a new field here. What a field means never changes.
+ */
+export interface SizeChoices {
+  /** To the hundredth of a contract, and one hundredth at least. Absent: whole contracts, and a stake below one contract buys nothing. */
+  hundredths?: true
+  /** A Kelly stake follows the measured edge the way the money settings say. Absent: it never does. */
+  followsEdge?: true
+  /** The largest trade is counted at the most that the order may pay. Absent: at the price that the rule saw. */
+  boundAtLimit?: true
+  /** An order that buys at once asks for no more than the book offers at prices that the rule still buys at. Absent: it asks for the whole stake. */
+  withinBook?: true
+}
+
+/** The choices of a run that starts now. */
+export const NEW_RUN_SIZES: Required<SizeChoices> = {
+  hundredths: true,
+  followsEdge: true,
+  boundAtLimit: true,
+  withinBook: true,
+}
+
+/** Whether a run with these choices sizes in another way than one that starts now. */
+export const hasOldSizes = (sizes: SizeChoices): boolean =>
+  Object.keys(NEW_RUN_SIZES).some(
+    (choice) => sizes[choice as keyof SizeChoices] !== true
+  )
+
+/** The smallest part of an order that these choices know. */
+export const sizeStep = ({ hundredths }: SizeChoices): Qty =>
+  hundredths ? 1 : CONTRACT
+
 /** A share as a number from 0 up. One that is no number counts as the whole. */
 const partOf = (share: number): number =>
   Number.isFinite(share) ? Math.max(0, share) : 1
@@ -454,18 +491,21 @@ export interface StakeCase {
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
+ * @param sizes The choices of the run. All of the above is said for those of a run that starts now.
  */
 export function stakeQty(
   money: BotMoney,
   worth: Micros,
   { each, eachAtMost = each, kelly, held }: StakeCase,
-  { edge = 1, share = 1 }: StakeShares = {}
+  { edge = 1, share = 1 }: StakeShares = {},
+  sizes: SizeChoices = NEW_RUN_SIZES
 ): Qty {
   const { sizing } = money
   const { minTrade, maxTrade } = tradeBounds(money, worth)
+  const step = sizeStep(sizes)
   // A hair above, so that a stake that buys exactly ten does not buy nine.
   const buys = (stake: Micros, one = each): Qty =>
-    Math.floor((stake * CONTRACT) / one + 1e-9)
+    Math.floor((stake * CONTRACT) / one / step + 1e-9) * step
   const part = partOf(share)
   let wanted: Qty
   /** Whether the settings ask for a trade at all. */
@@ -482,7 +522,8 @@ export function stakeQty(
       wanted = buys(((worth * sizing.percent) / 100) * part)
       break
     case "kelly": {
-      const arrived = followsEdge(money) ? Math.min(1, partOf(edge)) : 1
+      const arrived =
+        sizes.followsEdge && followsEdge(money) ? Math.min(1, partOf(edge)) : 1
       asks = kelly > 0
       const stake = kelly * sizing.fraction * worth * arrived * part
       wanted = buys(stake - (held ?? 0))
@@ -490,10 +531,13 @@ export function stakeQty(
     }
   }
   const least = Math.max(
-    asks && held === null ? 1 : 0,
-    Math.ceil((minTrade * CONTRACT) / each - 1e-9)
+    sizes.hundredths && asks && held === null ? 1 : 0,
+    Math.ceil((minTrade * CONTRACT) / each / step - 1e-9) * step
   )
-  const most = maxTrade === null ? Infinity : buys(maxTrade, eachAtMost)
+  const most =
+    maxTrade === null
+      ? Infinity
+      : buys(maxTrade, sizes.boundAtLimit ? eachAtMost : each)
   const qty = Math.min(Math.max(wanted, least), most)
   return qty >= 1 ? qty : 0
 }
@@ -528,9 +572,15 @@ export function mostPaid(
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
+ * @param sizes The choices of the run. Left out, those of a run that starts now.
  */
 export const moneySizer =
-  (money: BotMoney, worth: Micros, shares: StakeShares = {}): EntrySizer =>
+  (
+    money: BotMoney,
+    worth: Micros,
+    shares: StakeShares = {},
+    sizes: SizeChoices = NEW_RUN_SIZES
+  ): EntrySizer =>
   (rule, side, price, view) => {
     const { qty, cost: paid } = view.position
     const isHeld = side === "yes" ? qty > 0 : qty < 0
@@ -544,7 +594,8 @@ export const moneySizer =
         kelly: kellyShare(rule, side, price, view),
         held: isHeld ? paid : null,
       },
-      shares
+      shares,
+      sizes
     )
   }
 

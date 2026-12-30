@@ -836,6 +836,8 @@ export interface BotStatusDetails {
   engine?: number
   /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
   legs?: LegStatus[]
+  /** True while the run on duty sizes its orders the way of the older bot that started it: `SizeChoices`. The owner's next start takes the new way. */
+  oldSizes?: boolean
 }
 
 /** What the bot says about the edge following: `edge-track.ts`. */
