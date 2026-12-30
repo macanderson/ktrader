@@ -208,6 +208,26 @@ A rule that bids first needs engine 3, and one that pays up to the edge needs en
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
 
+## Favorites above 98¢
+
+`above-98@1`, the rule in `packages/core/src/rules/above-98.ts`, for the 15-minute markets.
+
+- At the end of every minute, from 14 minutes left to 1, it looks at the side that costs more
+  than 98¢ and no more than 99.8¢.
+- It buys when ktrader's own odds, from the numbers that are learned again each night, beat
+  the price after the fee by the edge that the rule asks for. It does not use the blended odds.
+- It buys once in a window and holds to the result. The order pays up to the highest price
+  that still has that edge. At 99.8¢ the fee leaves too little, so it buys nothing there.
+- It needs no engine code of its own. An engine that knows the numbers of each night trades it.
+
+Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
+both as legs, the two never decide at the same price. A contract counts for the leg that sent
+the order, also when it filled below that leg's band.
+
+A strategy can name the share of the stake that the editor of a set starts it with
+(`startShare` in the catalog). It is only where the form starts. The share is the owner's
+setting.
+
 ## The results of a strategy
 
 The Strategies, Bot and Backtest pages show one block for a strategy
