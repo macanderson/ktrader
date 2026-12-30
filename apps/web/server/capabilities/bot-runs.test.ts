@@ -335,11 +335,10 @@ describe("several strategies", () => {
       strategy: "version:ladder-above-98@1",
       markets: [{ series: "KXBTCD", sharePercent: 25 }],
     }
-    const { yes } = await card("bot_assign_strategies", {
+    await card("bot_assign_strategies", {
       side: "paper",
       strategies: [...SET, hourly],
     })
-    await yes()
     const { said } = await card("bot_assign_strategies", {
       side: "paper",
       strategies: SET,
