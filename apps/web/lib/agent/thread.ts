@@ -22,7 +22,7 @@ export type Item =
     }
   | { kind: "chart"; chart: Chart }
   | { kind: "approval"; approval: ApprovalCard }
-  | { kind: "cost"; costUsd: number; models: string[] }
+  | { kind: "cost"; costUsd: number | null; models: string[] }
 
 export interface Thread {
   /** Ties the changes of the agent to this conversation. */
