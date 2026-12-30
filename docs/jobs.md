@@ -135,6 +135,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    nothing. After a pause of more than a month it goes on after the archive too, and
    what the archive holds by then is never learned from.
 
+   A ladder rule is followed on `KXBTCD`, and an hour counts as one market. Each step then
+   also reads the 15-minute windows of its hours, for the strikes that the rule goes by
+   (`withStrikes` in `strategies.ts`). An hour whose window has no result yet waits for it,
+   and so do the hours after it.
+
 2. **One desk.** It builds the same engine the browser's worker runs, gives it
    Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.
    Once contracts, prices, trades and eleven seconds of Bitcoin prices are in, it
@@ -235,7 +240,8 @@ results keep the decimals of the coin's row.
   `jobs/history.json` remembers how far that went. An hour whose window is not saved stays
   without one.
 - **The hour that ends at 5 PM in New York** is not in `btc-hourly`: its levels trade for a
-  day or a week. The bot trades it with a ladder rule all the same.
+  day or a week. The bot trades it with a ladder rule all the same, so the tests and the
+  followed results of such a rule have one hour a day less than the bot.
 - **Missing events.** An event that still has no result when its day is saved is not in
   the data. The manifest keeps the number of them with the day (`missingEvents`), the
   report adds them up as `unsettled`, and the Backtest page shows them. A day from before

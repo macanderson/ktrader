@@ -10,7 +10,7 @@ import type { Viewer } from "@ktrader/db/viewer"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, BarsRequest } from "../bars"
-import { countBetween, PAST_SERIES } from "../bars"
+import { isBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { nightsHoldUntil, readNightsState } from "../nights"
 import type { NightsState } from "../nights"
@@ -119,12 +119,15 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     between: 0,
     problem: null,
   }
+  /** By ticker, because a ladder rule has the 15-minute windows of its hours read once more (`strategies.ts`). */
+  const between = new Set<string>()
   const { archiveEnd } = request.load
   const load: BarsLoader = Object.assign(
     rememberLast(async (bars, signal, onWaiting) => {
       await takeTurn()
       const found = await request.load(bars, signal, onWaiting)
-      report.between += countBetween(found)
+      for (const one of found) if (isBetween(one)) between.add(one.ticker)
+      report.between = between.size
       return found
     }),
     archiveEnd && {

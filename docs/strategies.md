@@ -283,6 +283,17 @@ for a market of its own.
 Whoever runs a ladder rule calls `stepLadder`, or `bestStrike` and then `stepRule`, with the
 memory of the hour. The bot's part is `apps/bot/src/ladder-hour.ts`.
 
+A test takes the hours out of the levels of `btc-hourly` (`ladderHours` in
+`packages/core/src/sim/ladder-hour.ts`) and replays each one as a whole (`ladder-replay.ts`
+there). Its trades name the level (`ticker`) and the hour (`market`). Whatever counts markets
+counts hours then: the numbers of a test, its checks, the days that are followed, and the one
+stake in an account, also beside strategies on the 15-minute windows.
+`apps/bot/src/parity-ladder.test.ts` holds the bot to all of that.
+
+The days need the strike of the 15-minute window (`MarketBars.windowStrike`). The history job
+saves it, and the learning job reads the windows for it (`docs/jobs.md`). An hour without one
+is not tested.
+
 ## The results of a strategy
 
 The Strategies, Bot and Backtest pages show one block for a strategy
