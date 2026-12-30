@@ -2433,7 +2433,6 @@ export class Trader {
     return readEdge(edge.tallies[tally], now - (now % HOUR_MS), this.following)
   }
 
-  /** The same for the status, of the strategy on duty or else the one that is assigned. Null while there is neither. */
   /**
    * A signal whose order did not leave for want of money counts in the measure of
    * the edge all the same: as one contract at the price the rule saw, held to the
@@ -2456,10 +2455,12 @@ export class Trader {
       key: tallyKey(run.mode, run.rule),
       id,
       side,
+      closeTs,
       ...contract,
     })
   }
 
+  /** What the settled trades say, for the status: of the strategy on duty or else the one that is assigned. Null while there is neither. */
   private edgeStatus(books: Books, now: number): EdgeStatus | null {
     const { run } = books
     const { plan, mode } = this.control
@@ -3221,10 +3222,12 @@ export class Trader {
       if (!draft.markets[ticker] && !this.specs.has(ticker))
         this.results.delete(ticker)
     this.forgetUnused(look)
-    // A signal without an order waits for the result as long as its market is listed or traded.
+    // A signal without an order waits for its result as long as a traded market does, and while its market is listed.
+    // The list alone will not do: it is empty when the bot's program has just started.
     draft.edge = forgetUnbought(
       draft.edge,
-      (ticker) =>
+      (ticker, closeTs) =>
+        now < closeTs + this.timing.retireMs ||
         this.specs.has(ticker) ||
         this.results.has(ticker) ||
         draft.markets[ticker] !== undefined

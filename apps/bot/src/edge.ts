@@ -50,6 +50,8 @@ export interface UnboughtSignal extends UnboughtContract {
   /** Names the signal among those of its market, so that it counts once: the turn it came in, or its side for a rule that does not buy in turns. */
   id: string
   side: Side
+  /** When its market closes. The signal waits for the result from then on, however often the bot's program starts again. */
+  closeTs: number
 }
 
 export interface EdgeBooks {
@@ -201,20 +203,17 @@ const isSide = (value: unknown): value is Side =>
 /**
  * The books without the signals of markets that no result can come for any more.
  *
- * @param isAwaited Whether a result of that market can still arrive.
+ * @param isAwaited Whether a result of that market can still arrive. `closeTs` is when the market closes.
  */
 export function forgetUnbought(
   books: EdgeBooks,
-  isAwaited: (ticker: string) => boolean
+  isAwaited: (ticker: string, closeTs: number) => boolean
 ): EdgeBooks {
-  const tickers = Object.keys(books.signals)
-  if (tickers.every(isAwaited)) return books
-  return {
-    ...books,
-    signals: Object.fromEntries(
-      Object.entries(books.signals).filter(([ticker]) => isAwaited(ticker))
-    ),
-  }
+  const waits = ([ticker, signals]: [string, UnboughtSignal[]]): boolean =>
+    isAwaited(ticker, Math.max(...signals.map(({ closeTs }) => closeTs)))
+  const all = Object.entries(books.signals)
+  if (all.every(waits)) return books
+  return { ...books, signals: Object.fromEntries(all.filter(waits)) }
 }
 
 /** The books without the orders that are over and without the markets that nobody waits for. Signals without an order have their own time: `forgetUnbought`. */
@@ -266,6 +265,7 @@ const isUnbought = (value: unknown): value is UnboughtSignal =>
   typeof value.key === "string" &&
   typeof value.id === "string" &&
   isSide(value.side) &&
+  isNumber(value.closeTs) &&
   isNumber(value.expected) &&
   isNumber(value.cost)
 

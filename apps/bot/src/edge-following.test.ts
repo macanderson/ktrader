@@ -1,7 +1,7 @@
 /**
  * The paper bot with amounts that are shares of the account, and with stakes
- * that follow the edge its own trades brought in. The numbers are worked by hand:
- * YES is offered at 50 cents, its fee is 1.75 cents, and the rule puts it at 60%.
+ * that follow the edge its own trades brought in. The numbers are made up, and
+ * worked by hand: YES is offered at 50 cents, its fee is 1.75 cents, and the rule puts it at 60%.
  * So the rule expects 8.25 cents of every contract, and half of the Kelly stake is
  * 8.549% of the account.
  */
@@ -195,6 +195,44 @@ describe("stakes that follow the measured edge", () => {
     await desk.run(READS_SETTINGS_MS)
     await show(D)
     expect(await held(desk, D)).toBe(151)
+  })
+
+  it("keep a signal that waits for its result when the bot's program starts again", async () => {
+    // The owner lets a market lose 40 cents at most, so no order leaves and the signal counts as one contract.
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    const { desk, trader, show, settle } = await armed(
+      money({ edge: OWN_TRADES }),
+      tight
+    )
+    await show(A)
+    expect(await held(desk, A)).toBe(0)
+    // The next process tidies its books before it has heard of any market.
+    desk.kill(trader)
+    desk.trader("b")
+    await desk.run(120_000)
+    expect((await desk.status())?.shift.holder).toBe("b")
+    await settle(A, "yes")
+    // One contract: 8.25 cents expected, and a dollar for 51.75 cents made.
+    expect((await desk.status())?.edge).toMatchObject({
+      share: 1,
+      orders: 1,
+      expected: 82_500,
+      made: 482_500,
+    })
+  })
+
+  it("forget a signal whose market is long over and never got a result", async () => {
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    const { desk, show, settle } = await armed(
+      money({ edge: OWN_TRADES }),
+      tight
+    )
+    await show(A)
+    // The market closes, and the exchange lists it no more. An hour after the close nobody waits for it.
+    desk.list()
+    await desk.run(market({ ticker: A }).closeTs - desk.now + 3_660_000)
+    await settle(A, "yes")
+    expect((await desk.status())?.edge).toMatchObject({ share: 1, orders: 0 })
   })
 
   it("do not count a signal that was turned down for another reason than money", async () => {

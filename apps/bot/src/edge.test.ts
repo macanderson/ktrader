@@ -39,10 +39,14 @@ const settle = (
 ) =>
   settleEdge(books, "TEST-1", positions, result, NOW, DEFAULT_EDGE.halfLifeDays)
 /** A signal for YES at 50 cents with a fee of 1.75, of which the rule expected 3 cents. */
+/** When the markets of the signals close. */
+const CLOSES = NOW + 60_000
+
 const unbought = (id: string, changes: Partial<UnboughtSignal> = {}) => ({
   key: KEY,
   id,
   side: "yes" as const,
+  closeTs: CLOSES,
   expected: 3 * CENT,
   cost: 51.75 * CENT,
   ...changes,
@@ -237,6 +241,27 @@ describe("a signal that no order went out for", () => {
     expect(forgetUnbought(kept, () => true)).toBe(kept)
   })
 
+  it("says when its market closes, so that it can wait for the result by the clock alone", () => {
+    const later = unbought("turn-2", { closeTs: CLOSES + 900_000 })
+    let books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
+    books = noteUnbought(books, "TEST-2", later)
+    const asked: [string, number][] = []
+    const hourAfter = (now: number) =>
+      forgetUnbought(books, (ticker, closeTs) => {
+        asked.push([ticker, closeTs])
+        return now < closeTs + 3_600_000
+      })
+    expect(hourAfter(CLOSES + 3_599_999)).toBe(books)
+    expect(asked).toEqual([
+      ["TEST-1", CLOSES],
+      ["TEST-2", CLOSES + 900_000],
+    ])
+    expect(Object.keys(hourAfter(CLOSES + 3_600_000).signals)).toEqual([
+      "TEST-2",
+    ])
+    expect(hourAfter(CLOSES + 4_500_000).signals).toEqual({})
+  })
+
   it("stays when the orders and the markets of the books go", () => {
     const books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
     expect(forgetEdge(books, new Set(), new Set())).toBe(books)
@@ -294,6 +319,8 @@ describe("the saved edge books", () => {
         signals: {
           "TEST-1": [unbought("turn-1")],
           "TEST-2": [{ ...unbought("turn-1"), side: "up" }],
+          // Saved before a signal said when its market closes.
+          "TEST-3": [{ ...unbought("turn-1"), closeTs: undefined }],
         },
       })
     ).toEqual({
