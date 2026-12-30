@@ -411,7 +411,7 @@ describe("clearing an order that nobody can find", () => {
     expect(asked).toHaveLength(2)
   })
 
-  it("is not needed for the next process to start when the exchange cannot say what became of it", async () => {
+  it("lets the bot go on by itself when no start can say what became of it", async () => {
     const desk = bench()
     const { options, asked, line } = lossy()
     const old = desk.trader("a", options)
@@ -425,6 +425,7 @@ describe("clearing an order that nobody can find", () => {
     line.isDown = false
 
     const next = desk.trader("b", {
+      timing: { comebackMaxMs: 20_000 },
       open(...args) {
         const venue = options.open?.(...args)
         if (!venue) throw new Error("There is no place to trade.")
@@ -440,23 +441,38 @@ describe("clearing an order that nobody can find", () => {
     desk.list(market())
     await trade(desk, 200_000)
     expect(next.isHolding).toBe(true)
-    // The run ended over the order. No start could say what became of it, so the bot went by what the exchange holds, and started the next run by itself.
+    // The run ended over the order. A start that fails is no answer, so the order stays as it is, and the bot goes on trying.
+    expect(next.state?.run).toMatchObject({
+      id: first,
+      stopReason: "unknown_order",
+    })
+    expect(await ordersOf(desk)).toMatchObject([
+      { status: "unknown", clientId: asked[0] },
+    ])
+    const waiting = await desk.status()
+    expect(waiting?.state).toBe("starting")
+    expect(waiting?.note).toContain("goes on by itself")
+    expect(waiting?.note).toContain("Nobody knows about an earlier order.")
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
+
+    // The owner knows what became of it and says so. The next try gets through, and the bot starts its next run by itself.
+    await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
+    await trade(desk, 40_000)
     const lines = (await desk.signals()).map((entry) => entry.line)
     expect(lines.filter((one) => one.kind === "stop")).toMatchObject([
       { runId: first, reason: "unknown_order" },
     ])
-    const ends = lines.filter((one) => one.kind === "order")
-    expect(ends[0]).toMatchObject({
+    const [ended] = lines.filter((one) => one.kind === "order")
+    expect(ended).toMatchObject({
       clientId: asked[0],
       status: "rejected",
       filledQty: 0,
     })
-    expect(ends[0]?.error).toContain("Nobody could find out what became of it")
+    expect(ended?.error).toContain("The owner cleared it")
     expect(next.state?.run?.id).not.toBe(first)
     expect((await desk.status())?.state).toBe("running")
     expect(await ordersOf(desk)).toEqual([])
     expect(asked).toHaveLength(2)
-    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
   })
 })
 

@@ -499,6 +499,131 @@ describe("what the exchange holds", () => {
   })
 })
 
+describe("an order whose answer never came", () => {
+  /** The fee of one contract at 50 cents. */
+  const FEE = 17_500
+  /**
+   * A paper bot whose first order gets no answer, so that its run ends over it. Each place to
+   * trade that it opens afterwards starts as `starts` says, by its number: 2 is the first one
+   * after the end. The others start as they are.
+   */
+  async function withLostOrder(
+    starts: Record<number, Venue["gateway"]["start"]>
+  ) {
+    const desk = bench()
+    const open = paperOpener()
+    const asked: OrderRequest[] = []
+    let opened = 0
+    const trader = desk.trader("a", {
+      open(...args) {
+        const venue = open(...args)
+        opened += 1
+        const { gateway } = venue
+        const place = gateway.place.bind(gateway)
+        gateway.place = (request) => {
+          asked.push(request)
+          return opened === 1 ? new Promise(() => undefined) : place(request)
+        }
+        const begin = gateway.start.bind(gateway)
+        const start = starts[opened]
+        if (start)
+          gateway.start = async (unsettled) => {
+            const answers = await start(unsettled)
+            await begin([])
+            return answers
+          }
+        return venue
+      },
+    })
+    const spec = market()
+    desk.list(spec)
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith())
+    await desk.run(8_000)
+    expect(asked).toHaveLength(1)
+    const first = trader.state?.run?.id
+    await untilEnded(desk, trader)
+    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    return { desk, trader, spec, asked, first }
+  }
+  const orderLines = async (desk: Bench) =>
+    (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "order" ? [line] : []
+    )
+
+  it("is not given up before the exchange has been read, so a fill of the meantime still reaches the books", async () => {
+    const { desk, trader, spec, asked, first } = await withLostOrder({
+      // The first try cannot reach the exchange at all.
+      2: () => Promise.reject(new Error("The exchange does not answer.")),
+      // The second one can, and the exchange says that the order filled in the meantime.
+      3: (unsettled = []) =>
+        Promise.resolve(
+          unsettled.map((order) => ({
+            ...order,
+            status: "filled" as const,
+            filledQty: order.qty,
+            avgPrice: order.price,
+            fees: FEE,
+          }))
+        ),
+    })
+    const { cash } = trader.state!.account
+    // The market has paid out by then, so the exchange holds nothing there that could show the trade.
+    desk.list({ ...spec, status: "determined", result: "yes" })
+    await desk.run(30_000)
+
+    expect(await orderLines(desk)).toMatchObject([
+      { clientId: asked[0]?.clientId, status: "filled", filledQty: CONTRACT },
+    ])
+    // A dollar for the contract that cost 50 cents and a fee.
+    expect(trader.state?.account.cash).toBe(cash + 500_000 - FEE)
+    expect(await desk.status()).toMatchObject({
+      openOrders: [],
+      positions: [],
+      pnlTotal: 500_000 - FEE,
+    })
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+
+  it("stays open for as long as no start gets through, and the status says why", async () => {
+    const down = () =>
+      Promise.reject(new Error("The exchange does not answer."))
+    const { desk, trader, asked, first } = await withLostOrder(
+      Object.fromEntries([2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [n, down]))
+    )
+    await desk.run(600_000)
+    expect(await orderLines(desk)).toEqual([])
+    expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+      { clientId: asked[0]?.clientId, status: "unknown" },
+    ])
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "unknown_order",
+    })
+    const status = await desk.status()
+    expect(status?.state).toBe("starting")
+    expect(status?.note).toContain("goes on by itself")
+    expect(status?.note).toContain("The exchange does not answer.")
+    expect(await enabled(desk)).toBe(true)
+  })
+
+  it("counts as over when a start that got through had nothing to say about it", async () => {
+    const { desk, trader, asked, first } = await withLostOrder({
+      // The exchange was read, and it knows no such order.
+      2: () => Promise.resolve([]),
+    })
+    await desk.run(30_000)
+    const lines = await orderLines(desk)
+    expect(lines).toMatchObject([
+      { clientId: asked[0]?.clientId, status: "rejected", filledQty: 0 },
+    ])
+    expect(lines[0]?.error).toContain("Nobody could find out what became of it")
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+})
+
 describe("a permission to trade that has run out", () => {
   // With a run on, the run ends as "expired" with the same words: trader.test.ts has that. On the way back after an end, see above.
   it("is said in the status of a bot that was still waiting for its place to trade", async () => {

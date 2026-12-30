@@ -362,6 +362,17 @@ type Phase =
   /** The lease is given up. This trader does nothing any more. */
   | "gone"
 
+/**
+ * Proof that the exchange has been read since the last run ended: the place to
+ * trade whose start got through after that. Such a start has found out what
+ * became of every open order and has shown what is held and the cash. Only the
+ * news of that start makes one. A start that failed has read nothing, so it
+ * makes none, and nothing is concluded from it.
+ */
+interface FreshRead {
+  readonly venue: Venue
+}
+
 type News =
   /** What the account at the exchange holds, read before the first start. */
   | { kind: "seen"; positions: Position[]; cash: Micros }
@@ -371,6 +382,8 @@ type News =
   | { kind: "halt"; why: string }
   | {
       kind: "started"
+      /** The place to trade whose start got through. */
+      venue: Venue
       answers: Order[]
       positions: Position[] | null
       cash: Micros | null
@@ -606,8 +619,8 @@ export class Trader {
   private venueRetryAt = -Infinity
   private venueProblem: string | null = null
   private isResuming = false
-  /** True for a place to trade that was opened after the last run ended over something the bot could not know. Only such a one has read everything again. */
-  private isVenueFresh = false
+  /** Set by the start that got through, and gone with its place to trade or with the end of a run there. See `freshRead`. */
+  private fresh: FreshRead | null = null
   /** True while the tries after such an end decide when the place to trade is opened again. Every look that gets as far as these tries says so. */
   private isComingBack = false
   /** While the bot puts its books right: what the exchange showed on a market where the books say something else, and the list that showed it. Two lists that say the same count. */
@@ -1041,7 +1054,6 @@ export class Trader {
     }
     this.venue = venue
     this.venueProblem = null
-    this.isVenueFresh = true
     this.isAskingPositions = false
     this.missedChecks = 0
     this.positionsCheckedTs = null
@@ -1095,7 +1107,7 @@ export class Trader {
         const [positions, cash] = isPaper
           ? [null, null]
           : await Promise.all([gateway.positions(), gateway.balance()])
-        tell({ kind: "started", answers, positions, cash })
+        tell({ kind: "started", venue, answers, positions, cash })
       })
       .catch((error: unknown) => {
         tell({ kind: "start failed", why: whyNotStarted(error) })
@@ -1105,6 +1117,7 @@ export class Trader {
   private dropVenue(now: number, why: string | null): void {
     this.venue?.gateway.stop()
     this.venue = null
+    this.fresh = null
     this.venueState = "none"
     this.venueProblem = why
     this.venueRetryAt = why === null ? now : now + this.timing.venueRetryMs
@@ -1244,7 +1257,10 @@ export class Trader {
           this.checkedPositions(now)
           break
         case "started":
+          // A place to trade that is gone by now says nothing about the one in its place.
+          if (news.venue !== this.venue) break
           this.venueState = "ready"
+          this.fresh = { venue: news.venue }
           for (const answer of news.answers) this.adopt(look, answer)
           look.shown = { positions: news.positions, cash: news.cash }
           if (news.positions !== null) {
@@ -1552,11 +1568,14 @@ export class Trader {
 
   /** True while the bot puts its books right after a run that ended over something it could not know, with a place to trade that has read everything again. */
   private isMending({ run }: Books): boolean {
-    return (
-      run?.comeback !== undefined &&
-      this.isVenueFresh &&
-      this.venueState === "ready"
-    )
+    return run?.comeback !== undefined && this.freshRead !== null
+  }
+
+  /** The proof that the place to trade in use has read the exchange since the last run ended. Null while it has not: before its start got through, and after a run ended there. */
+  private get freshRead(): FreshRead | null {
+    const { fresh } = this
+    const isInUse = fresh?.venue === this.venue && this.venueState === "ready"
+    return isInUse ? fresh : null
   }
 
   /** Notes the last word on an order for the history. */
@@ -2119,7 +2138,7 @@ export class Trader {
       if (OWNER_STOPS.includes(reason)) return
       if (comesBack) {
         // Nothing here is about money or the owner's word, so the bot stays switched on. What this place to trade knows is what went wrong: the next one reads everything again.
-        this.isVenueFresh = false
+        this.fresh = null
         this.shownApart.clear()
         return
       }
@@ -2174,9 +2193,10 @@ export class Trader {
     // A new run belongs into a log that can be written. Until then there is nothing to read again for.
     if (draft.signalBreak !== null) return false
     const isStarting = this.venueState === "starting"
-    // A place to trade that has read everything again had its say about every order.
-    if (this.isVenueFresh && !isStarting) this.giveUpLost(look)
-    if (this.isMending(draft) && look.list !== null) {
+    const read = this.freshRead
+    // A start that got through had its say about every order. One that failed read nothing, and no order is given up over it.
+    if (read !== null) this.giveUpLost(look, read)
+    if (read !== null && look.list !== null) {
       if (this.agrees(look, run, look.list)) return true
       // The next list is asked for soon, as after any difference.
       const { positionsMs, recheckMs } = this.timing
@@ -2206,8 +2226,16 @@ export class Trader {
     return false
   }
 
-  /** Ends the orders that nobody can find any more, once a fresh start could not say either. Whether one traded shows in what the exchange holds. */
-  private giveUpLost(look: Look): void {
+  /**
+   * Ends the orders that nobody can find any more, once the exchange has been read
+   * again and that start had nothing to say about them either. It takes the proof
+   * of that read, so that it cannot run after a start that failed: then an order
+   * that did trade would be written off, and its trade would be missing from the
+   * books for good once its market has paid out.
+   */
+  private giveUpLost(look: Look, read: FreshRead): void {
+    // The read of a place to trade that is gone says nothing about now.
+    if (read.venue !== this.venue) return
     const { draft, now } = look
     for (const order of openOrders(draft.ledger)) {
       if (!isHopeless(order, now, this.timing)) continue
