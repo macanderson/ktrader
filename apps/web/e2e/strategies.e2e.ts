@@ -67,7 +67,7 @@ test.describe("Strategies", () => {
     await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
     const fresh = card(main, "3.")
-    await expect(fresh).toContainText("No test yet.")
+    await expect(fresh).toContainText("No test of the last weeks yet.")
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()

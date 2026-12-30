@@ -79,8 +79,8 @@ export function testWords(
       return `No trade in its test since ${dayOfYear(followed.from)}.`
     if (backtested !== null) return "Its newest backtest ended without a trade."
     return ref.startsWith("version:")
-      ? "No test yet. The scheduled jobs work out the last weeks, a day at a time."
-      : "No test yet. Test it on the Backtest page."
+      ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
+      : "No saved test yet. Test it on the Backtest page."
   }
   const { stats, kind } = test
   const where =
