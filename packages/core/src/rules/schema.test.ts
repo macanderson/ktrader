@@ -422,7 +422,7 @@ describe("parseRule", () => {
       return parsed.ok ? [] : parsed.problems.map(({ message }) => message)
     }
     expect(messages({ order: { ...TAKE, bidFirst: 5 } })).toEqual([
-      "Bidding first only works for a rule that buys in turns. Say how often it buys, or leave this out.",
+      "A rule can bid first only when it buys in turns. Say how often it buys, or leave this out.",
     ])
     expect(messages({ every: 60, order: { ...TAKE, bidFirst: 50 } })).toEqual([
       "The wait at the bid has to end 15 seconds before the next turn, so that what is left can still be bought. Here that is 45 seconds at most.",

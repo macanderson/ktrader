@@ -17,6 +17,6 @@ it("the rule that the bot starts with reads in plain words", () => {
     order: { kind: "take", maxSlippage: 10 },
   })
   expect(describeRule(FAVORITES_PAY_MORE)).toBe(
-    "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 70 to 98 cents with 2 to 14 minutes left and a spread of at most 3 cents, but not around scheduled news. Pays up to 10 cents more than the best offer when the price has moved. Holds to the result."
+    "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 70 to 98 cents with 2 to 14 minutes left and a spread of at most 3 cents, but not around scheduled news. Pays up to 10 cents more than the price it saw when the price has moved. Holds to the result."
   )
 })

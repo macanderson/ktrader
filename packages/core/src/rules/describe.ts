@@ -132,13 +132,13 @@ function orderPart(order: OrderStyle): string {
     if (bidFirst === undefined)
       return upTo === "edge"
         ? "At once, up to the highest price that still leaves the edge it needs after the fee"
-        : `At once, up to ${maxSlippage}¢ above the best offer`
+        : `At once, up to ${maxSlippage}¢ above the price it saw`
     // What follows the bid is the order that was decided before it.
     const limit =
       upTo === "edge"
         ? "up to the highest price that left the edge it needs at the start"
-        : `up to ${maxSlippage}¢ above the best offer it saw at the start`
-    return `Waits at the best bid for ${span(bidFirst)} first, then buys the rest at once, ${limit}`
+        : `up to ${maxSlippage}¢ above the price it saw at the start`
+    return `Waits at the best bid for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
   }
   const pulled =
     order.cancelOnMove === null
@@ -230,7 +230,7 @@ function orderWords(order: OrderStyle): string {
     if (upTo === "edge")
       return " Pays more when the price has moved, as long as that edge is left."
     return maxSlippage > 0
-      ? ` Pays up to ${cents(maxSlippage)} more than the best offer when the price has moved.`
+      ? ` Pays up to ${cents(maxSlippage)} more than the price it saw when the price has moved.`
       : ""
   }
   // What follows the bid is the order that was decided before it.
@@ -238,8 +238,8 @@ function orderWords(order: OrderStyle): string {
     upTo === "edge"
       ? "up to the highest price that had that edge at the start"
       : maxSlippage > 0
-        ? `for up to ${cents(maxSlippage)} more than the best offer it saw at the start`
-        : "for no more than the best offer it saw at the start"
+        ? `for up to ${cents(maxSlippage)} more than the price it saw at the start`
+        : "for no more than the price it saw at the start"
   return ` Waits at the best bid for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
 }
 

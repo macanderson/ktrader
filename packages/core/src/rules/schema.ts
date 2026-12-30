@@ -177,7 +177,7 @@ function* contradictions({
     if (entry.kind !== "edge")
       yield [
         "order.upTo",
-        "Paying up to the edge only works when the signal is that the odds beat the price. Choose that signal, or leave this out.",
+        "A rule can pay up to the edge only when its signal is that the odds beat the price. Choose that signal, or leave this out.",
       ]
     if (order.maxSlippage !== 0)
       yield [
@@ -226,7 +226,7 @@ function* contradictions({
     if (every === undefined)
       yield [
         "order.bidFirst",
-        "Bidding first only works for a rule that buys in turns. Say how often it buys, or leave this out.",
+        "A rule can bid first only when it buys in turns. Say how often it buys, or leave this out.",
       ]
     else if (order.bidFirst > longest)
       yield [

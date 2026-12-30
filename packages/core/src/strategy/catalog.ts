@@ -122,12 +122,12 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       },
       {
         name: "Favorites, pays up to 10¢ more",
-        note: "The side that costs 70¢ or more. The order may pay up to 10¢ more than the price it saw, so it still fills when the price has moved on the way. It pays what is offered.",
+        note: "The side that costs 70¢ or more. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
         rule: FAVORITES_PAY_MORE,
       },
       {
         name: "Favorites, bid first",
-        note: "The side that costs 70¢ or more. The order waits at the best bid for 5 seconds first. What is left is then bought at once, for up to 10¢ more than the price it saw.",
+        note: "The side that costs 70¢ or more. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(FAVORITES),
       },
       {
@@ -137,12 +137,12 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       },
       {
         name: "Favorites with edges above 0.5¢, pays up to 10¢ more",
-        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. The order may pay up to 10¢ more than the price it saw, and it pays what is offered.",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
         rule: payingMore(withEdge(FAVORITES, 0.5)),
       },
       {
         name: "Favorites with edges above 0.5¢, bid first",
-        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first. What is left is then bought for up to 10¢ more than the price it saw.",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(withEdge(FAVORITES, 0.5)),
       },
     ]

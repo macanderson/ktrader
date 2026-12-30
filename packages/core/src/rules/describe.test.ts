@@ -113,19 +113,19 @@ describe("describeRule", () => {
     const first =
       " Waits at the best bid for 5 seconds first, then buys what is left at once,"
     expect(sentence({ kind: "take", maxSlippage: 10 })).toBe(
-      `${start} Pays up to 10 cents more than the best offer when the price has moved.${end}`
+      `${start} Pays up to 10 cents more than the price it saw when the price has moved.${end}`
     )
     expect(sentence({ kind: "take", maxSlippage: 1 })).toBe(
-      `${start} Pays up to 1 cent more than the best offer when the price has moved.${end}`
+      `${start} Pays up to 1 cent more than the price it saw when the price has moved.${end}`
     )
     expect(sentence({ kind: "take", maxSlippage: 0, upTo: "edge" })).toBe(
       `${start} Pays more when the price has moved, as long as that edge is left.${end}`
     )
     expect(sentence({ kind: "take", maxSlippage: 10, bidFirst: 5 })).toBe(
-      `${start}${first} for up to 10 cents more than the best offer it saw at the start.${end}`
+      `${start}${first} for up to 10 cents more than the price it saw at the start.${end}`
     )
     expect(sentence({ kind: "take", maxSlippage: 0, bidFirst: 5 })).toBe(
-      `${start}${first} for no more than the best offer it saw at the start.${end}`
+      `${start}${first} for no more than the price it saw at the start.${end}`
     )
     expect(
       sentence({ kind: "take", maxSlippage: 0, upTo: "edge", bidFirst: 5 })
@@ -282,7 +282,7 @@ describe("the parts of a rule", () => {
   it("say how the order works", () => {
     const take = { kind: "take", maxSlippage: 1 } as const
     expect(say("Orders", { order: take })).toBe(
-      "At once, up to 1¢ above the best offer"
+      "At once, up to 1¢ above the price it saw"
     )
     const edge = { kind: "take", maxSlippage: 0, upTo: "edge" } as const
     expect(say("Orders", { order: edge })).toBe(
@@ -290,10 +290,10 @@ describe("the parts of a rule", () => {
     )
     // What follows a bid was decided before it, and the words say so.
     expect(say("Orders", { order: { ...take, bidFirst: 5 } })).toBe(
-      "Waits at the best bid for 5 s first, then buys the rest at once, up to 1¢ above the best offer it saw at the start"
+      "Waits at the best bid for 5 s first, then buys what is left at once, up to 1¢ above the price it saw at the start"
     )
     expect(say("Orders", { order: { ...edge, bidFirst: 120 } })).toBe(
-      "Waits at the best bid for 2 min first, then buys the rest at once, up to the highest price that left the edge it needs at the start"
+      "Waits at the best bid for 2 min first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
     )
     const wait = { kind: "wait", offset: 1, cancelAfter: 60 } as const
     expect(say("Orders", { order: { ...wait, cancelOnMove: 5 } })).toBe(
