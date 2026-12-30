@@ -64,6 +64,7 @@ start without the Blob store or without a Kalshi key.
 | `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
+| `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
 | `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
 | `BOT_PAPER_CASH`                                      | 1000    | Dollars that paper books start with before there are money settings |
@@ -790,7 +791,8 @@ side of the Bot page, and until the owner presses Stop.
 - **The key.** It uses `KALSHI_TRADE_API_KEY_ID` and `KALSHI_TRADE_PRIVATE_KEY` when they are
   set, and otherwise the key that reads the prices. The key needs the right to trade at
   Kalshi. Without one, or when Kalshi refuses it, the Bot page says what to set, and the
-  paper bot goes on.
+  paper bot goes on. With `KALSHI_TRADE_SUBACCOUNT` it trades in a subaccount of its own.
+  See "A subaccount of its own".
 - **The money.** The books start with the cash at Kalshi. The profit, the fees and the
   limits count what the bot itself trades.
 - **The strategy, the size and the limits** are what the owner chose. See "Which strategy
@@ -799,6 +801,128 @@ side of the Bot page, and until the owner presses Stop.
 
 No test, script or check places a real order. The tests run the same trader against a
 stand-in for the exchange on this computer.
+
+### A subaccount of its own
+
+Kalshi can split one account into numbered subaccounts. Number 0 is the main account. It
+is the one that Kalshi's own pages trade in. With `KALSHI_TRADE_SUBACCOUNT` set, the bot
+trades in that subaccount only. Its money, its positions, its orders and its order group
+are then apart from yours, and you can trade by hand in the main account while it runs.
+
+- **What it reads and writes.** Every request names the subaccount, and a message about
+  another one changes nothing in the books. The size of a trade counts the money of the
+  subaccount only.
+- **The check.** Before anything else the bot asks Kalshi which subaccounts the key may
+  use. When the setting does not fit the key, the bot does not start, and the Bot page
+  says what to change. It asks again by itself, so a change at Kalshi is enough. A change
+  of the setting or the key needs a restart.
+- **Without the setting** the bot trades in the main account and asks nothing more.
+- **The demo exchange** always uses the main account of the demo key.
+
+You make the subaccount yourself. Neither the bot nor the web app does any of these steps.
+
+1. **Stop the real-money bot** on the Bot page. Wait until it holds nothing and no order
+   of it waits. What it still holds would stay in the main account, where it no longer
+   looks.
+2. **Have one order placed through the API** among the last 100 orders of the account.
+   Kalshi asks for it before the next step. An order that the bot placed counts. One from
+   Kalshi's page or app does not.
+3. **Get ready to call Kalshi's API.** On
+   [your profile at Kalshi](https://kalshi.com/account/profile), create a key with full
+   access and save it as `setup.key` in a new folder outside this repository. Save this
+   as `kalshi.mjs` in the same folder:
+
+   ```js
+   import { constants, createPrivateKey, sign } from "node:crypto"
+   import { readFileSync } from "node:fs"
+
+   const [method, path, body] = process.argv.slice(2)
+   const ts = String(Date.now())
+   const key = createPrivateKey(readFileSync("setup.key"))
+   const text = Buffer.from(`${ts}${method}/trade-api/v2${path}`)
+   const signature =
+     key.asymmetricKeyType === "ed25519"
+       ? sign(null, text, key)
+       : sign("sha256", text, {
+           key,
+           padding: constants.RSA_PKCS1_PSS_PADDING,
+           saltLength: constants.RSA_PSS_SALTLEN_DIGEST,
+         })
+   const answer = await fetch(
+     `https://external-api.kalshi.com/trade-api/v2${path}`,
+     {
+       method,
+       body,
+       headers: {
+         "Content-Type": "application/json",
+         "KALSHI-ACCESS-KEY": process.env.SETUP_KEY_ID,
+         "KALSHI-ACCESS-TIMESTAMP": ts,
+         "KALSHI-ACCESS-SIGNATURE": signature.toString("base64"),
+       },
+     }
+   )
+   console.log(answer.status, await answer.text())
+   ```
+
+   In that folder, run `export SETUP_KEY_ID=` with the id of the key behind it.
+
+4. **Raise the API level to Advanced.** Kalshi makes subaccounts from that level on. An
+   answer of 403 means that step 2 is still missing.
+
+   ```bash
+   node kalshi.mjs POST /account/api_usage_level/upgrade
+   ```
+
+5. **Move the bot's money to the crypto exchange** inside the main account, on
+   [Kalshi's page for it](https://kalshi.com/account/exchange-indexes). Kalshi runs several
+   exchanges, and the Bitcoin markets are on number 2.
+6. **Make the subaccount** on exchange 2. The answer has its number. The steps below use 1.
+
+   ```bash
+   node kalshi.mjs POST /portfolio/subaccounts '{"exchange_index":2}'
+   ```
+
+7. **Move the money into it.** The amount is in cents, so 10000 is $100.
+
+   ```bash
+   node kalshi.mjs POST /portfolio/subaccounts/transfer "{\"client_transfer_id\":\"$(uuidgen)\",\"from_subaccount\":0,\"to_subaccount\":1,\"amount_cents\":10000,\"exchange_index\":2}"
+   ```
+
+8. **Make the bot's key.** It is locked to the subaccount and may only read and trade. It
+   cannot move money. The private key stays in `bot.key`, and Kalshi gets the public one.
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out bot.key
+   openssl pkey -in bot.key -pubout -out bot.pub
+   node kalshi.mjs POST /api_keys "$(node -p 'JSON.stringify({name: "ktrader bot", public_key: require("fs").readFileSync("bot.pub", "utf8"), scopes: ["read", "write::trade"], subaccount: 1})')"
+   ```
+
+9. **Give the bot all three settings at once**, then restart it: `KALSHI_TRADE_API_KEY_ID`
+   with the id from step 8, `KALSHI_TRADE_PRIVATE_KEY` with the content of `bot.key`, and
+   `KALSHI_TRADE_SUBACCOUNT` with the number.
+10. **Look at the Bot page.** It has to show the money of the subaccount and no problem.
+    Then press Start.
+11. **Delete the key from step 3** on your profile at Kalshi, and delete the folder.
+
+To give the bot more money later, repeat steps 5 and 7 with a new full-access key. The bot
+cannot do it with its own.
+
+Subaccounts do not separate everything:
+
+- **Trading with yourself.** Kalshi never lets two orders of one account trade with each
+  other, in whatever subaccounts they are. The newer order says which of the two ends. The
+  bot's orders say: end mine. So the bot never cancels an order that you placed. Its own
+  order then ends as canceled, with what had filled before, and the run goes on. It can
+  miss a trade that way. The other way round, your new order can meet one that the bot has
+  waiting. Kalshi does not document what orders from its own pages say. Either yours ends,
+  or the bot's does, and the bot counts that as canceled too.
+- **The limits of the API.** Kalshi counts requests for the whole account. Other programs
+  with a key of the same account use up the same allowance as the bot.
+- **The number of open orders.** Kalshi's limit counts all subaccounts together.
+- **Position limits.** Kalshi's pages on subaccounts and balances name no limit on the
+  position of a whole member, and do not say that subaccounts have limits of their own. The
+  rules of a market can set one. Take it as one limit for you and the bot together.
+- **The market.** Your orders change the prices and the sizes that the bot sees, as anybody's do.
 
 ## Tests
 
@@ -810,6 +934,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | File                              | What it proves                                                                                                    |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, restarts, another tool's orders, a refused or missing key       |
+| `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
@@ -854,7 +979,8 @@ only.
   nothing happens, and once per look in which something does. Reading the
   commands every five seconds is about 17,000 reads a day.
 - **Trades made by hand** on the same Kalshi account, in a market where the bot trades too,
-  make its books differ from the exchange's positions. The bot then ends its run.
+  make its books differ from the exchange's positions. The bot then ends its run. Give the
+  bot a subaccount of its own to trade by hand beside it.
 - **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
   stops the bot until AWS or the owner starts it again. Shifts work too, in a
   function that runs for a set time. The bot is never part of the web app.
