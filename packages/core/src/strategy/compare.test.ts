@@ -203,6 +203,8 @@ describe("the average of a bot's trades", () => {
     expect(every?.get("BTC")).toMatchObject({
       markets: 3,
       each: { trades: 2, pnl: 0.17 * DOLLAR },
+      // Day by day, for the edge of the last days (`recent.ts`).
+      days: [{ day: "2026-10-05", trades: 2, pnl: 0.17 * DOLLAR }],
     })
     // One contract lost: 60 cents and one cent of fees.
     expect(every?.get("ETH")).toMatchObject({

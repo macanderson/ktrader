@@ -116,6 +116,7 @@ import {
   isSetLegs,
   legsFor,
   onlyLegs,
+  planKey,
   planOfLegs,
   type SetLeg,
 } from "../../bot/plan-set"
@@ -664,6 +665,11 @@ export async function deleteRun(
 const SHORTEST_ARM_MS = MINUTE
 
 /** What the page sent as a command for this bot, or the answer that says why it is none. */
+/** `planKey`, or nothing. A command with one that cannot be read is refused: it asked for a check. */
+const isPlanKey = (value: unknown): value is string | undefined =>
+  value === undefined ||
+  (typeof value === "string" && /^[\w-]{1,100}$/.test(value))
+
 function parseCommand(
   body: unknown,
   side: BotSide
@@ -711,9 +717,9 @@ function parseCommand(
         ? { kind: "paper_run", starts: true }
         : BAD_REQUEST
     case "assign": {
-      const { strategy } = sent
-      return isStrategyRef(strategy)
-        ? { kind: "assign", strategy }
+      const { strategy, onPlan } = sent
+      return isStrategyRef(strategy) && isPlanKey(onPlan)
+        ? { kind: "assign", strategy, ...(onPlan !== undefined && { onPlan }) }
         : BAD_REQUEST
     }
     case "start_over": {
@@ -725,10 +731,16 @@ function parseCommand(
         ? { kind: "start_over", strategy }
         : BAD_REQUEST
     }
-    case "assign_set":
-      return isSetLegs(sent.legs)
-        ? { kind: "assign_set", legs: onlyLegs(sent.legs) }
+    case "assign_set": {
+      const { legs, onPlan } = sent
+      return isSetLegs(legs) && isPlanKey(onPlan)
+        ? {
+            kind: "assign_set",
+            legs: onlyLegs(legs),
+            ...(onPlan !== undefined && { onPlan }),
+          }
         : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -773,6 +785,17 @@ class Refused extends Error {
     super(problem)
   }
 }
+
+/** Refuses a change that was made for another plan than the one that it would replace. */
+const onlyOn =
+  (onPlan: string | undefined) =>
+  ({ plan }: BotControl): void => {
+    if (onPlan !== undefined && planKey(plan) !== onPlan)
+      throw new Refused(
+        "plan_changed",
+        "The strategies of this bot have changed since this was proposed, so nothing was moved. Load the page again to see what fits now."
+      )
+  }
 
 /** The commands as they stand. Throws when they cannot be read: nobody should act on a guess. */
 async function controlNow(
@@ -986,7 +1009,7 @@ async function carryOut(
       const rule = await ruleNamed(command.strategy, tools)
       mustKnowRules(await readBotStatus(store, viewer), [rule])
       await controlNow(store, viewer)
-      await assignRule(store, viewer, now, rule)
+      await assignRule(store, viewer, now, rule, onlyOn(command.onPlan))
       break
     }
     case "start_over": {
@@ -1012,8 +1035,8 @@ async function carryOut(
       const plan = await planNamed(command.legs, held, tools)
       mustKnowPlan(await readBotStatus(store, viewer), plan)
       await (plan.kind === "rule"
-        ? assignRule(store, viewer, now, plan.rule)
-        : assignSet(store, viewer, now, plan.legs))
+        ? assignRule(store, viewer, now, plan.rule, onlyOn(command.onPlan))
+        : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
       break
     }
     case "clear": {
