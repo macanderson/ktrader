@@ -5,9 +5,11 @@
  */
 import { BOT_REACTION } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { describe, expect, it, vi } from "vitest"
+import { ensureSchema } from "@ktrader/db/client"
+import { openTestDatabase } from "@ktrader/db/testing/database"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { readSetup } from "../../lib/backtest/server/service"
+import { commit, readSetup } from "../../lib/backtest/server/service"
 import {
   publishSample,
   SAMPLE_DATASET,
@@ -129,6 +131,19 @@ it("says that a rule with nightly numbers has no day to be tested on yet", async
   })
 })
 
+/** What `runHere` gets beside the request, as the contract fills it in. */
+const ASKED = {
+  checks: false,
+  account: {
+    startDollars: 100,
+    sizing: { kind: "contracts", contracts: 1 },
+    minTradeDollars: 0,
+    maxTradeDollars: null,
+    mostContracts: null,
+    followsEdge: {},
+  },
+} as const
+
 /** Twelve open days and the eight newest locked, and a way to ask with one line. */
 async function bench() {
   const tools = testTools()
@@ -225,23 +240,12 @@ describe("the days of a run", () => {
       reaction: BOT_REACTION,
       to: TODAY,
     }
-    const asked = {
-      checks: false,
-      account: {
-        startDollars: 100,
-        sizing: { kind: "contracts", contracts: 1 },
-        minTradeDollars: 0,
-        maxTradeDollars: null,
-        mostContracts: null,
-        followsEdge: {},
-      },
-    } as const
     expect(
-      await runHere({ ...start, from: TODAY - 12 * DAY }, asked, asker)
+      await runHere({ ...start, from: TODAY - 12 * DAY }, ASKED, asker)
     ).toMatchObject({ value: { firstDay: day(12), lastDay: day(9), days: 4 } })
     expect(reads.days()).toBe(4)
     expect(
-      await runHere({ ...start, from: TODAY - 8 * DAY }, asked, asker)
+      await runHere({ ...start, from: TODAY - 8 * DAY }, ASKED, asker)
     ).toMatchObject({ refusal: { reason: "no_days" } })
     expect(reads.lockedDays()).toBe(0)
   })
@@ -260,6 +264,47 @@ describe("the days of a run", () => {
       })
     expect(await tries()).toBe(0)
   })
+})
+
+it("names the locked days that a look tested, and says how many it only learned from", async () => {
+  const database = await openTestDatabase()
+  onTestFinished(() => database.close())
+  await ensureSchema(database.db)
+  const { tools, asker, result } = await bench()
+  const backtest = {
+    ...tools.backtest,
+    database: () => Promise.resolve(database.db),
+  }
+  const saved = await commit(backtest, { name: "Final", rule: RULE })
+  if (!saved.ok) throw new Error(saved.refusal.error)
+  // What `backtest_look` does once the owner said yes.
+  const look = await runHere(
+    {
+      datasetId: SAMPLE_DATASET,
+      locked: true,
+      ruleId: saved.value.rule.id,
+      reaction: BOT_REACTION,
+    },
+    ASKED,
+    { ...asker, tools: { ...tools, backtest } }
+  )
+  if (!look.ok) throw new Error(look.refusal.error)
+  expect(look.value).toMatchObject({
+    isLockedLook: true,
+    firstDay: day(8),
+    lastDay: day(1),
+    days: 8,
+    openDaysToLearnFrom: 12,
+  })
+  const [run] = (await readSetup(backtest)).datasets[0]?.runs ?? []
+  expect(await result(run?.id)).toEqual(look.value)
+})
+
+it("refuses a largest trade below the smallest one, before the run counts", async () => {
+  const { run, tries } = await bench()
+  const account = { minTradeDollars: 5, maxTradeDollars: 2 }
+  expect(await run({ account })).toMatchObject({ refused: "bad_sizes" })
+  expect(await tries()).toBe(0)
 })
 
 it("says how the runs so far raise what a result has to make", async () => {

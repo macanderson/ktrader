@@ -376,6 +376,13 @@ export async function runHere(
 ): Promise<Answer<object>> {
   const { viewer, tools } = context
   const { store } = tools.backtest
+  const { minTradeDollars, maxTradeDollars } = asked.account
+  if (maxTradeDollars !== null && maxTradeDollars < minTradeDollars)
+    return no(
+      400,
+      "bad_sizes",
+      "The largest trade is below the smallest one. Raise the one or lower the other."
+    )
   const started = await startRun(tools.backtest, request)
   if (!started.ok) return started
   const { run } = started.value
