@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto"
 
-import { quoteAge } from "@ktrader/core"
-import type { Book, BookSide, Price, Qty } from "@ktrader/core"
+import { isMisdated, quoteAge } from "@ktrader/core"
+import type { Book, BookSide, Price, Qty, Quote } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
@@ -707,7 +707,7 @@ describe("message by message", () => {
       channel: string,
       type: string,
       msg: Record<string, unknown>,
-      extra: { seq?: number; id?: number } = {}
+      extra: { seq?: number; id?: number; sending_ts_ms?: number } = {}
     ): void => {
       const seq = extra.seq ?? (numbers.get(channel) ?? 0) + 1
       numbers.set(channel, Math.max(seq, numbers.get(channel) ?? 0))
@@ -717,7 +717,7 @@ describe("message by message", () => {
     const snapshot = (
       ticker: string,
       bid: [string, string],
-      extra: { seq?: number; id?: number } = {}
+      extra: { seq?: number; id?: number; sending_ts_ms?: number } = {}
     ): void => {
       const book = {
         yes_dollars_fp: [bid],
@@ -767,6 +767,7 @@ describe("message by message", () => {
       setClock: (byMs: number) => void (ours += byMs),
       line,
       socket,
+      events,
       open,
       hear,
       snapshot,
@@ -1080,6 +1081,101 @@ describe("message by message", () => {
       const age = quoteAge(tickOf(test), clock.now() - 1_500)
       expect(age).toBeGreaterThanOrEqual(0)
       expect(age).toBeLessThan(2_000)
+    })
+  })
+
+  describe("a date from the future", () => {
+    const AHEAD = 10 * 60_000
+
+    const quotesIn = (events: readonly SocketEvent[]): Quote[] =>
+      events.flatMap((event) => (event.type === "quotes" ? event.quotes : []))
+    const booksIn = (events: readonly SocketEvent[]): Book[] =>
+      events.flatMap((event) => (event.type === "book" ? [event.book] : []))
+
+    /** Kalshi's first message with a date has a wrong one, and prices go out with it. */
+    function misled() {
+      const test = script({ books: [A] })
+      const { clock, events, snapshot, wait } = test
+      const sending_ts_ms = clock.now() + AHEAD
+      snapshot(A, ["0.4500", "10.00"], { sending_ts_ms })
+      wait(200)
+      const wrong = quotesIn(events).at(-1)
+      expect(wrong?.ts).toBe(sending_ts_ms)
+      expect(booksIn(events).at(-1)?.ts).toBe(sending_ts_ms)
+      const told = events.length
+      /** What it says about A from then on. Every date is right, and the first price shows that the last one's was not. */
+      const later = () => {
+        const [quotes, books] = [quotesIn, booksIn].map((of) =>
+          of(events.slice(told))
+        ) as [Quote[], Book[]]
+        const [first] = quotes
+        expect(wrong && first && isMisdated(wrong, first)).toBe(true)
+        // Before any book: whoever listens starts over with the price, and a book has no second time.
+        const types = events.slice(told).map(({ type }) => type)
+        expect(types.indexOf("quotes")).toBeLessThan(types.indexOf("book"))
+        for (const { ts } of [...quotes, ...books])
+          expect(ts).toBeLessThanOrEqual(clock.now())
+        return { quote: quotes.at(-1), book: books.at(-1) }
+      }
+      return { ...test, later }
+    }
+
+    it("is shown to be wrong by the next price", () => {
+      const { change, wait, later } = misled()
+      change(A, "0.4500", "5.00")
+      wait(200)
+      const { quote, book } = later()
+      expect(quote).toMatchObject({ ticker: A, bid: 4_500, bidQty: 1_500 })
+      expect(book?.bids).toMatchObject([{ price: 4_500, qty: 1_500 }])
+    })
+
+    it("is shown to be wrong on the next line, when this one ends before another message", () => {
+      const { line, snapshot, open, wait, later } = misled()
+      line.drop()
+      wait(5_000)
+      line.open()
+      open()
+      snapshot(A, ["0.4600", "20.00"], { seq: 1 })
+      wait(200)
+      expect(later().quote).toMatchObject({ bid: 4_600 })
+    })
+
+    it("counts for no price once three messages have agreed on the time", () => {
+      const { clock, events, snapshot, change, wait } = script({ books: [A] })
+      snapshot(A, ["0.4500", "10.00"])
+      change(A, "0.4500", "1.00")
+      change(A, "0.4500", "1.00")
+      snapshot(A, ["0.4600", "10.00"], { sending_ts_ms: clock.now() + AHEAD })
+      wait(200)
+      const quote = quotesIn(events).at(-1)
+      expect(quote).toMatchObject({ bid: 4_600 })
+      expect(quote?.ts).toBeLessThanOrEqual(clock.now())
+    })
+
+    it("on a reading of the index gives way to that of its message, so it holds up none after it", () => {
+      const { clock, index, wait, only } = script({})
+      const from = clock.now()
+      index()
+      wait(1_300)
+      index(-AHEAD)
+      wait(700)
+      index()
+      // The index comes by the whole second.
+      expect(only("index").map(({ tick }) => tick.ts - from)).toEqual([
+        0, 1_000, 2_000,
+      ])
+    })
+
+    it("on every reading of the index changes nothing but their times, also when they come right again", () => {
+      const { clock, index, wait, only } = script({})
+      const from = clock.now()
+      for (const ageMs of [-8_000, -8_000, -8_000, 0, 0]) {
+        index(ageMs)
+        wait(1_000)
+      }
+      expect(only("index").map(({ tick }) => tick.ts - from)).toEqual([
+        0, 1_000, 2_000, 3_000, 4_000,
+      ])
     })
   })
 

@@ -442,6 +442,44 @@ describe("minutes and volatility", () => {
     expect(after?.moves).toEqual(createVolatility(closes)?.moves)
   })
 
+  it.each([
+    ["the official index", official],
+    ["our estimates alone", estimate],
+  ])(
+    "goes on with the minutes after estimates from the future were dropped, by %s",
+    (_source, read) => {
+      const bitcoin = createCoinPrice()
+      bitcoin.addHistory(closes)
+      // For a minute and a half our estimates are dated nine minutes ahead.
+      for (const s of range(1, 90)) {
+        if (read === official) bitcoin.add(official(s, 50_000 + s))
+        bitcoin.add(estimate(s + 540, 50_000 + s))
+      }
+      expect(bitcoin.volatility(T + 10 * MINUTE)?.last.ts).toBe(T + 10 * MINUTE)
+      bitcoin.dropEstimates()
+      for (const s of range(91, 240)) bitcoin.add(read(s, 50_000 + s))
+      const ends = T + 4 * MINUTE
+      expect(bitcoin.volatility(ends)?.last).toMatchObject({
+        ts: ends,
+        close: 50_240,
+      })
+      expect(bitcoin.closeBefore(ends - 1)).toBe(50_180)
+      // None is left from the time that was wrong.
+      expect(bitcoin.closeBefore(T + 10 * MINUTE)).toBeNull()
+    }
+  )
+
+  it("keeps the minutes that ended when dropped estimates were hardly ahead", () => {
+    const bitcoin = createCoinPrice()
+    bitcoin.addHistory(closes)
+    for (const s of range(1, 70)) bitcoin.add(estimate(s, 50_000 + s))
+    const before = bitcoin.volatility(T + 70_000)
+    bitcoin.dropEstimates()
+    bitcoin.add(estimate(68, 50_068))
+    expect(bitcoin.volatility(T + 70_000)).toEqual(before)
+    expect(before?.last).toMatchObject({ ts: T + MINUTE, close: 50_060 })
+  })
+
   it("draws minutes nobody watched from their last price", () => {
     const bitcoin = createCoinPrice()
     bitcoin.add(official(-30, 49_000))

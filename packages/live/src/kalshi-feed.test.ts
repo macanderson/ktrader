@@ -309,6 +309,35 @@ it("knows the age of a price and of the index when our clock is 5 seconds ahead 
   await Promise.all([run(5_000), run(-5_000)])
 })
 
+it("goes on with the right prices at once when Kalshi's dates came from the future until the line broke", async () => {
+  const { exchange, hub, now, all } = await setup(NOON + 5 * MINUTE)
+  // What the bot goes by.
+  const engine = createEngine({
+    closes: [],
+    learned: {},
+    events: [],
+    settings: { bankroll: 0, risk: "standard" },
+  })
+  hub.on((event) => engine.push(event))
+  const bid = () => engine.view(first.ticker, now())?.bid
+  const setBid = (price: number): void => {
+    exchange.floor.setBook(first.ticker, {
+      bid: [[price, 1_000_000]],
+      ask: [[5_100, 1_000_000]],
+    })
+  }
+  // As when one server of Kalshi has a wrong clock, and the next line goes to another one.
+  exchange.transitMs = -5 * MINUTE
+  hub.start()
+  await eventually(() => expect(bid()).toBe(4_900))
+  exchange.transitMs = 0
+  exchange.disconnect()
+  setBid(4_800)
+  await eventually(() => expect(bid()).toBe(4_800))
+  const last = all("quotes").at(-1)?.quotes.at(-1)
+  expect(last?.ts).toBeLessThanOrEqual(now())
+})
+
 const FAULTS = {
   "is lost": (exchange: MockExchange) => {
     exchange.refuse = 503

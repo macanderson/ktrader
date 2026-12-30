@@ -639,6 +639,34 @@ describe("with a key", () => {
     expect(picture(events).quotes[FIRST]).toEqual({ ...quote, ts })
   })
 
+  it("starts over when a price shows that the last ones had a date from the future", async () => {
+    const feed = fakeFeed()
+    const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })
+    await pass(SECOND)
+    const quote = { bidQty: 1, ask: null, askQty: 0, last: null }
+    const say = (bid: number, aheadMs = 0): void => {
+      const provenTs = Date.now()
+      const ts = provenTs + aheadMs
+      for (const ticker of [FIRST, SECOND_WINDOW])
+        feed.sink?.quotes([{ ...quote, ticker, ts, provenTs, bid }])
+      feed.sink?.book({ ticker: FIRST, ts, bids: [], asks: [] })
+    }
+    say(4_000, 9 * MINUTE)
+    const greetings = only(events, "hello").length
+    for (const bid of [4_100, 4_200]) {
+      await pass(SECOND)
+      say(bid)
+      const ts = Date.now()
+      const { quotes, books, markets } = picture(events)
+      expect(quotes[FIRST]).toMatchObject({ ts, bid })
+      expect(quotes[SECOND_WINDOW]).toMatchObject({ ts, bid })
+      expect(books[FIRST]).toMatchObject({ ts })
+      expect(markets.length).toBeGreaterThan(0)
+      // Whoever listens forgets the wrong dates too. A browser knows only one time of each price.
+      expect(only(events, "hello")).toHaveLength(greetings + 1)
+    }
+  })
+
   it("ignores prices that are older than what it has", async () => {
     const feed = fakeFeed()
     const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })
@@ -988,6 +1016,47 @@ it("forgets its own estimates when the clock is set back, and waits until the cl
   await pass(2 * SECOND)
   const ts = provenTs + MINUTE
   expect(last()).toMatchObject({ value: 51_000, ts, provenTs })
+})
+
+it("takes its own estimates back when they were put on Kalshi's clock by a wrong date", async () => {
+  const feed = fakeFeed()
+  const setGap = (clockGapMs: number): void => {
+    feed.status = { ...feed.status, clockGapMs }
+  }
+  const watched: { options: WatchOptions | null } = { options: null }
+  const { hub, events } = start(NOON + 5 * MINUTE, {
+    openFeed: feed.open,
+    watchExchanges: (options) => {
+      watched.options = options
+      return { health: () => [], stop: () => undefined }
+    },
+  })
+  const say = (middle: number): void => {
+    const now = Date.now()
+    const [bid, ask] = [middle - 1, middle + 1]
+    const quote = { ts: now, seenTs: now, bid, ask, last: null }
+    for (const venue of ["kraken", "bitstamp"])
+      watched.options?.onQuote({ venue, ...quote })
+  }
+  setGap(9 * MINUTE)
+  say(50_000)
+  await pass(2 * SECOND)
+  const wrong = only(events, "index").at(-1)?.tick
+  expect(wrong?.ts).toBe((wrong?.provenTs ?? 0) + 9 * MINUTE)
+
+  setGap(0)
+  const told = only(events, "index").length
+  say(51_000)
+  await pass(2 * SECOND)
+  const [takenBack, next] = only(events, "index")
+    .slice(told)
+    .map(({ tick }) => tick)
+  // This tells whoever keeps readings to forget the estimates.
+  expect(takenBack).toEqual({ ...wrong, provenTs: 0 })
+  expect(next).toMatchObject({ source: "estimate", value: 51_000 })
+  expect(next?.ts).toBeLessThanOrEqual(Date.now())
+  const kept = only(hub.snapshot(), "index").map(({ tick }) => tick.value)
+  expect(new Set(kept)).toEqual(new Set([51_000]))
 })
 
 it("takes back how old the last reading is, and tells newcomers so", () => {
