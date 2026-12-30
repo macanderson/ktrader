@@ -1,17 +1,16 @@
-/** Our best setup in the bot: five strategies on four coins in one account, one of them four times. */
-import type { BotControl, BotMoney, BotPlan } from "@ktrader/core"
+/**
+ * Our best setup in the bot: seven strategies on four coins in one account. Four trade
+ * Bitcoin: three of them the same 15-minute windows, the fourth the levels of the hour.
+ */
+import type { BotControl, BotMoney, BotPlan, MarketSpec } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR, PAPER_LIMITS } from "@ktrader/core"
 import { tallyKey } from "@ktrader/core/edge-track"
 import { freeLegId, type PlanLeg } from "@ktrader/core/plan-legs"
-import { ABOVE_98 } from "@ktrader/core/rules/above-98"
-import {
-  BEST_SETUPS,
-  bestFor,
-  type StrategySetup,
-} from "@ktrader/core/strategy/catalog"
+import { BEST_SETUPS, type StrategySetup } from "@ktrader/core/strategy/catalog"
+import { WHOLE_CENTS } from "@ktrader/core/ticks"
 import { startOver } from "@ktrader/db"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 import { describe, expect, it } from "vitest"
 
 import { runCommand } from "./run-command"
@@ -21,27 +20,28 @@ type Desk = ReturnType<typeof bench>
 type Result = "yes" | "no"
 
 /** As the web app makes it (`app/bot/setups.ts`). */
-function legsOf({ strategies }: StrategySetup): PlanLeg[] {
+function legsOf(setup: StrategySetup): PlanLeg[] {
+  const parts = partsOfSetup(setup, null)
+  if (!parts) throw new Error("This setup cannot be traded.")
   const legs: PlanLeg[] = []
-  for (const { versions, coin, share, grows } of strategies) {
-    const rule = bestFor(null, versions)?.version.rule
-    const series = UPDOWN_SERIES.find(
-      (one) => one.coin.id === coin && one.minutes === 15
-    )?.series
-    if (!rule || !series) throw new Error("This setup cannot be traded.")
-    const id = freeLegId(legs, coin)
-    const market = { series, share, ...(grows && { grows }) }
-    legs.push({ id, rule, markets: [market] })
-  }
+  for (const { version, coin, market } of parts)
+    legs.push({
+      id: freeLegId(legs, coin),
+      rule: version.rule,
+      markets: [market],
+    })
   return legs
 }
 
 const LEGS = legsOf(BEST_SETUPS[0]!)
 const PLAN: BotPlan = { kind: "set", legs: LEGS }
-const IDS = ["btc", "btc2", "eth", "sol", "xrp"]
+/** `btc2` buys above 98¢, `btc3` the smaller edges of the favorites, `btc4` the levels of the hour. */
+const IDS = ["btc", "btc2", "btc3", "btc4", "eth", "sol", "xrp"]
 /** The strategies for the favorites from 70¢: one rule, four times. */
-const FAVORITES = LEGS.filter(({ rule }) => rule !== ABOVE_98)
+const FAVORITES = LEGS.filter(({ rule }) => rule === LEGS[0]?.rule)
 const SERIES = FAVORITES.map(({ markets }) => markets[0]?.series ?? "")
+const [BITCOIN = ""] = SERIES
+const HOURLY = LEGS[IDS.indexOf("btc4")]?.markets[0]?.series ?? ""
 /** Where the books keep what each strategy measured. */
 const KEYS = LEGS.map(({ id, rule }) => tallyKey("paper", rule, id))
 const ETHER = KEYS[IDS.indexOf("eth")] ?? ""
@@ -49,16 +49,87 @@ const ETHER = KEYS[IDS.indexOf("eth")] ?? ""
 const windowOf = (series: string, n: number) =>
   market({ ticker: `${series}-${n}`, seriesTicker: series })
 
-/** The `n`th window of every coin with UP at 85¢, which the numbers of the night rate at 90%. The rules look at the end of each minute, so each window gets a minute of its own. */
-async function shows(desk: Desk, n: number): Promise<void> {
+const NIGHT_TS = OPEN - 60_000
+
+/**
+ * The end of a minute, when the rules look, and the seconds after it: longer than a first
+ * bid waits, so that what it left is bought too. `tell` gives the prices, again and again
+ * as the stream does, because no rule buys at an old one.
+ */
+async function aTurn(
+  desk: Desk,
+  specs: MarketSpec[],
+  tell: () => void
+): Promise<void> {
   while (desk.now % 60_000 !== 0) await desk.run(500)
-  desk.list(...SERIES.map((series) => windowOf(series, n)))
-  for (const series of SERIES) {
-    const { ticker } = windowOf(series, n)
-    desk.setNight(ticker, { nightTs: OPEN - 60_000, model: 0.9 })
-    desk.quote(ticker, 84, 85, 50_000)
+  desk.list(...specs)
+  for (let second = 0; second < 8; second++) {
+    tell()
+    await desk.run(1_000)
   }
-  await desk.run(4_000)
+}
+
+/** The `n`th window of every coin with UP at 85¢, which the numbers of the night rate at 90%. Each window gets a minute of its own. */
+async function shows(desk: Desk, n: number): Promise<void> {
+  const windows = SERIES.map((series) => windowOf(series, n))
+  for (const { ticker } of windows)
+    desk.setNight(ticker, { nightTs: NIGHT_TS, model: 0.9 })
+  await aTurn(desk, windows, () => {
+    for (const { ticker } of windows) desk.quote(ticker, 84, 85, 50_000)
+  })
+}
+
+/** The `n`th window of Bitcoin alone, with UP at this price and these odds. */
+async function showsBitcoin(
+  desk: Desk,
+  n: number,
+  [bid, ask]: [number, number],
+  model: number
+): Promise<void> {
+  const window = windowOf(BITCOIN, n)
+  desk.setNight(window.ticker, { nightTs: NIGHT_TS, model })
+  await aTurn(desk, [window], () => {
+    desk.quote(window.ticker, bid, ask, 50_000)
+  })
+}
+
+/** The level above $49,900 of the hour that closes with the `n`th window. */
+const levelOf = (n: number, floorStrike = 49_900) =>
+  market({
+    ticker: `${HOURLY}-${n}-T${floorStrike}`,
+    eventTicker: `${HOURLY}-${n}`,
+    seriesTicker: HOURLY,
+    kind: "above",
+    openTs: OPEN - 45 * 60_000,
+    floorStrike,
+    floorInclusive: false,
+    bands: WHOLE_CENTS,
+  })
+
+/** An hour of Bitcoin's levels beside its window, whose strike is $50,000. The one above $49,900 costs 99¢ and is almost certain, nothing else is worth its price. */
+async function showsHour(desk: Desk, n: number): Promise<void> {
+  const levels = [49_900, 50_000, 50_100].map((strike) => levelOf(n, strike))
+  const quotes = levels.map(({ ticker, floorStrike }) => {
+    const ask = floorStrike === 49_900 ? 99 : 50
+    desk.setNight(ticker, {
+      nightTs: NIGHT_TS,
+      model: ask === 99 ? 0.997 : 0.5,
+      tails: "window",
+    })
+    return {
+      ticker,
+      bid: (ask - 1) * 100,
+      bidQty: 5_000 * CONTRACT,
+      ask: ask * 100,
+      askQty: 5_000 * CONTRACT,
+      last: null,
+    }
+  })
+  await aTurn(desk, [windowOf(BITCOIN, n), ...levels], () => {
+    // Hourly contracts have no order book in the stream.
+    const ts = desk.now
+    desk.feed({ type: "quotes", quotes: quotes.map((one) => ({ ...one, ts })) })
+  })
 }
 
 /** The windows get their results, one for each coin. */
@@ -79,14 +150,12 @@ const AT_ONCE: BotMoney = {
   edge: { follows: true, priorOrders: 0, halfLifeDays: 30 },
 }
 
-/** The strategies that sent an order in the `n`th window. */
+/** The strategies that sent an order in the `n`th window, or in the hour that closes with it. */
 const buyers = (desk: Desk, n: number): string[] =>
   [
     ...new Set(
       desk.trail.flatMap((step) => {
-        const found = /^place [^-]+-([a-z0-9]+)-KX[A-Z]+15M-(\d+)-\d+$/.exec(
-          step
-        )
+        const found = /^place [^-]+-([a-z0-9]+)-KX[A-Z0-9]+-(\d+)-/.exec(step)
         return found?.[1] && Number(found[2]) === n ? [found[1]] : []
       })
     ),
@@ -98,9 +167,11 @@ const measuredOf = (trader: ReturnType<Desk["trader"]>): number[][] =>
     const { orders = 0, made = 0 } = trader.state?.edge.tallies[key] ?? {}
     return [orders, Math.sign(made)]
   })
-/** Where Ether lost and the others won. Nobody offered anything above 98¢. */
+/** Where Ether lost and the others won. There was nothing to buy for the other three on Bitcoin. */
 const EACH_BY_ITSELF = [
   [1, 1],
+  [0, 0],
+  [0, 0],
   [0, 0],
   [1, -1],
   [1, 1],
@@ -122,7 +193,25 @@ async function started({
   return { desk, trader }
 }
 
-describe("five strategies that start with one press", () => {
+describe("seven strategies that start with one press", () => {
+  it("each buy what they are for, and nothing that is for another one", async () => {
+    const { desk, trader } = await started()
+    // 85¢ and a fee of 0.9¢ for odds of 86.6%: an edge of 0.7¢, too small for the main rule.
+    await showsBitcoin(desk, 1, [84, 85], 0.866)
+    await showsBitcoin(desk, 2, [84, 85], 0.9)
+    await showsBitcoin(desk, 3, [98.5, 98.6], 0.9999)
+    await showsHour(desk, 4)
+    expect([1, 2, 3, 4].map((n) => buyers(desk, n))).toEqual([
+      ["btc3"],
+      ["btc"],
+      ["btc2"],
+      ["btc4"],
+    ])
+    const held = Object.keys(trader.state?.account.positions ?? {})
+    expect(held).toContain(levelOf(4).ticker)
+    expect(held).not.toContain(windowOf(BITCOIN, 4).ticker)
+  })
+
   it("trade one $100 account, each on its coin with its share of the stake", async () => {
     const { desk } = await started()
     await shows(desk, 1)
@@ -148,7 +237,7 @@ describe("five strategies that start with one press", () => {
     for (const other of others) expect(other / bitcoin).toBeCloseTo(0.25, 1)
   })
 
-  it("tell what each one decided, also the two that look at the same Bitcoin contract", async () => {
+  it("tell what each one decided, also the three that look at the same Bitcoin contract", async () => {
     const { desk } = await started()
     await shows(desk, 1)
     const turns = (await desk.status())?.turns ?? []
@@ -157,10 +246,12 @@ describe("five strategies that start with one press", () => {
       return [id, turn?.ticker, turn?.why === null]
     })
     const [bitcoin = "", ether = "", solana = "", ripple = ""] = SERIES
-    // UP at 85¢: the favorites buy it, and it is far from 98¢.
+    // UP at 85¢: the favorites buy it. It is far from 98¢, and its edge is no small one. No hour is open.
     expect(newest).toEqual([
       ["btc", windowOf(bitcoin, 1).ticker, true],
       ["btc2", windowOf(bitcoin, 1).ticker, false],
+      ["btc3", windowOf(bitcoin, 1).ticker, false],
+      ["btc4", undefined, false],
       ["eth", windowOf(ether, 1).ticker, true],
       ["sol", windowOf(solana, 1).ticker, true],
       ["xrp", windowOf(ripple, 1).ticker, true],
@@ -188,7 +279,7 @@ describe("five strategies that start with one press", () => {
     expect(measuredOf(trader)).toEqual(EACH_BY_ITSELF)
     const edges = (await desk.status())?.legs?.map(({ edge }) => edge?.orders)
     expect(edges?.map((orders) => Math.round(orders ?? 0))).toEqual([
-      1, 0, 1, 1, 1,
+      1, 0, 0, 0, 1, 1, 1,
     ])
   })
 
@@ -224,22 +315,14 @@ describe("five strategies that start with one press", () => {
 
   it("buy that hundredth also where another strategy holds the same side of the market", async () => {
     const { desk, trader } = await started({ money: AT_ONCE })
-    const [series = ""] = SERIES
-    const { ticker } = windowOf(series, 1)
+    const { ticker } = windowOf(BITCOIN, 1)
     const above = KEYS[IDS.indexOf("btc2")] ?? ""
     const boughtBy = (id: string): number => {
       const parts = Object.entries(trader.state?.parts[ticker] ?? {})
       return parts.find(([key]) => key.endsWith(`-${id}`))?.[1].qty ?? 0
     }
-    /** Bitcoin at 98.6¢ and almost certain, at the end of a minute. Only the strategy for above 98¢ buys that. */
-    const climbs = async (n: number): Promise<void> => {
-      while (desk.now % 60_000 !== 0) await desk.run(500)
-      const one = windowOf(series, n)
-      desk.list(one)
-      desk.setNight(one.ticker, { nightTs: OPEN - 60_000, model: 0.9999 })
-      desk.quote(one.ticker, 98.5, 98.6, 50_000)
-      await desk.run(4_000)
-    }
+    /** Bitcoin at 98.6¢ and almost certain. Only the strategy for above 98¢ buys that. */
+    const climbs = (n: number) => showsBitcoin(desk, n, [98.5, 98.6], 0.9999)
     await climbs(0)
     await settles(desk, 0, ["no"])
     expect(trader.state?.edge.tallies[above]?.made).toBeLessThan(0)
@@ -304,6 +387,8 @@ describe("a part that grows", () => {
   it("is in the best setup wherever a strategy starts with less than a whole stake", () => {
     expect(LEGS.map(({ markets }) => markets[0]?.grows ?? false)).toEqual([
       false,
+      true,
+      true,
       true,
       true,
       true,
