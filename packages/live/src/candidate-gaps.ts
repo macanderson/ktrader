@@ -37,10 +37,11 @@ export const CANDIDATE_GRACE_MS = 12 * HOUR
  *  - `watch_waits`: the watch waits with the series, because its markets are set aside
  *    for a test (`watchWaitsUntil`). Nothing of them is read.
  *  - `no_days`: the history job has not come to the day of the series.
- *  - `lost_days`: it has, and what it saved of the day is gone. The list of saved days is
- *    missing or was begun anew, or a day on it cannot be read. Never taken for a day
- *    without markets, which the list names (`DatasetManifest.emptyDays`): a rule would
- *    then stand still for as long as nobody looks.
+ *  - `lost_days`: it has, and what it saved of the day is gone or damaged. The list of
+ *    saved days is missing or was begun anew, or a day on it cannot be read or makes no
+ *    sense (`seriesDayProblem`). Never taken for a day without markets, which the list
+ *    names (`DatasetManifest.emptyDays`): a rule would then stand still for as long as
+ *    nobody looks.
  *  - `no_nightly_odds`: a market of the day has no odds of the nightly numbers.
  *  - `no_trust`: the trust in our odds does not reach the day, or no longer keeps it.
  */
@@ -51,7 +52,7 @@ export type CandidateGapReason =
 export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
   watch_waits: "its markets are set aside for a test",
   no_days: "its saved day did not come",
-  lost_days: "its saved day is gone or cannot be read",
+  lost_days: "its saved day is gone or damaged",
   no_nightly_odds: "its markets have no odds of the nightly numbers",
   no_trust:
     "the trust in our odds does not reach its day or no longer keeps it",

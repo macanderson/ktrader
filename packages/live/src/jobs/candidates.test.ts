@@ -60,6 +60,7 @@ import {
   BY_NIGHTLY,
   BY_NIGHTLY_TRUST,
   BY_TRUST,
+  endsTheFirst,
   HOUR,
   judge,
   judgedByHand,
@@ -420,12 +421,9 @@ describe("runCandidates: what a candidate's test comes to", () => {
 
   it("names a candidate whose test a round ended, and goes on with the others", async () => {
     const store = blobLike()
-    // Two markets of one series close at 00:45: more contracts than one order a round allows.
-    const twin = { ...windowAt(momentOf(0, 3 * WINDOW)), ticker: "TWIN" }
-    const days = [[...windowsOf(0), twin], windowsOf(1)]
-    const others = [windowsOf(0), windowsOf(1)]
+    const days = [windowsOf(0), windowsOf(1)]
     await saveDays(store, ONE.id, days)
-    await saveDays(store, OTHER.id, others)
+    await saveDays(store, OTHER.id, days)
     const entries = [
       await writeDown(store, momentOf(0), wish(ALWAYS)),
       await writeDown(
@@ -435,44 +433,43 @@ describe("runCandidates: what a candidate's test comes to", () => {
       ),
     ]
 
-    const first = await judge(store, momentOf(1, 5 * MINUTE))
+    const first = await judge(store, momentOf(1, 5 * MINUTE), {
+      judged: endsTheFirst,
+    })
 
     expect(first.did).toEqual({ ...tookDays(1), stopped: [1] })
     expect(first).not.toHaveProperty("failed")
     const afterOne = (await readCandidateTests(store)).record?.judged
     expect(afterOne).toMatchObject([
       {
-        stopped: { ts: momentOf(0, 3 * WINDOW), why: "more_contracts" },
-        last: momentOf(0, 3 * WINDOW),
-        test: { seen: 2 },
+        stopped: { ts: momentOf(0, 8 * WINDOW), why: "below_least" },
+        test: { seen: 8 },
       },
       { stopped: null, test: { seen: 8 } },
     ])
 
     const second = await judge(store, momentOf(2, 5 * MINUTE))
 
+    // Told once, and the ended test stays as it was.
     expect(second.did).toEqual(tookDays(1))
     const { record } = await readCandidateTests(store)
-    expect(record?.judged).toEqual(
-      judgedByHand(
-        entries,
-        [0, 1].map((day) => [
-          seriesDay(SERIES, days[day] ?? []),
-          seriesDay(OTHER.series, others[day] ?? []),
-        ])
-      )
+    const goesOn = judgedByHand(
+      entries,
+      days.map((day) => [seriesDay(SERIES, day), seriesDay(OTHER.series, day)])
     )
-    expect(record?.judged.map(({ test }) => test.seen)).toEqual([2, 16])
+    expect(record?.judged).toEqual([afterOne?.[0], goesOn[1]])
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([8, 16])
   })
 
   it("has no day to take once every test has ended, and takes up again with a new entry", async () => {
     const plain = blobLike()
-    const twin = { ...windowAt(momentOf(0, 3 * WINDOW)), ticker: "TWIN" }
-    const days = [[...windowsOf(0), twin], windowsOf(1), windowsOf(2)]
+    const days = [windowsOf(0), windowsOf(1), windowsOf(2)]
     await saveDays(plain, ONE.id, days)
     await writeDown(plain, momentOf(0), wish(ALWAYS))
 
-    const first = await judge(plain, momentOf(2, 5 * MINUTE))
+    const first = await judge(plain, momentOf(2, 5 * MINUTE), {
+      judged: endsTheFirst,
+    })
 
     // Not the second day: nobody is left who could take a round on it.
     expect(first.did).toEqual({ ...tookDays(1), stopped: [1] })
@@ -499,7 +496,7 @@ describe("runCandidates: what a candidate's test comes to", () => {
     expect(record?.judged[1]).toEqual(
       judgedByHand([next], ofOne([days[2] ?? []]))[0]
     )
-    expect(record?.judged.map(({ test }) => test.seen)).toEqual([2, 4])
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([8, 4])
   })
 })
 
@@ -766,11 +763,9 @@ describe("runCandidates: a part that is not at hand", () => {
 
   it("does not wait for the series of a candidate whose test has ended", async () => {
     const store = blobLike()
-    // Two markets of one series close at 00:45: the test of its candidate ends there.
-    const twin = { ...windowAt(momentOf(0, 3 * WINDOW)), ticker: "TWIN" }
     const others = [windowsOf(0), windowsOf(1), windowsOf(2)]
-    // And the history job saves no further day of that series.
-    await saveDays(store, ONE.id, [[...windowsOf(0), twin]])
+    // The test of its candidate ends on this day, and the history job saves no further one.
+    await saveDays(store, ONE.id, [windowsOf(0)])
     await saveDays(store, OTHER.id, others)
     await writeDown(store, momentOf(0), wish(ALWAYS))
     await writeDown(
@@ -779,13 +774,15 @@ describe("runCandidates: a part that is not at hand", () => {
       wish(ALWAYS, { series: [OTHER.series] })
     )
 
-    const report = await judge(store, momentOf(3, 5 * MINUTE))
+    const report = await judge(store, momentOf(3, 5 * MINUTE), {
+      judged: endsTheFirst,
+    })
 
     expect(report.did).toEqual({ ...tookDays(3), stopped: [1] })
     expect(report).not.toHaveProperty("failed")
     const { record } = await readCandidateTests(store)
     expect(record?.gaps).toEqual([])
-    expect(record?.judged.map(({ test }) => test.seen)).toEqual([2, 24])
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([8, 24])
   })
 
   describe("when the saved days of one series do not come", () => {
@@ -904,7 +901,29 @@ describe("runCandidates: a part that is not at hand", () => {
       expect(
         (await judge(store, momentOf(2, SOON + 12 * HOUR))).failed
       ).toMatch(
-        `waits with 2026-12-21 for ${OTHER.series}: its saved day is gone or cannot be read.`
+        `waits with 2026-12-21 for ${OTHER.series}: its saved day is gone or damaged.`
+      )
+    })
+
+    it("waits with a damaged day as well, and no test ends on one", async () => {
+      const store = blobLike()
+      // Two markets close at 00:30: more contracts than one order a round allows.
+      const twin = { ...windowAt(momentOf(1, 2 * WINDOW)), ticker: "TWIN" }
+      await saveDays(store, ONE.id, [days[0] ?? [], [...(days[1] ?? []), twin]])
+      const entry = await writeDown(store, momentOf(0), wish(ALWAYS))
+
+      expect((await judge(store, momentOf(2, SOON))).did).toEqual(
+        waiting(1, waitsWith(1, "lost_days"))
+      )
+      // The history job saved the day anew, and it is whole now.
+      await saveDays(store, ONE.id, days.slice(0, 2))
+      expect((await judge(store, momentOf(2, SOON + HOUR))).did).toEqual(
+        tookDays(1)
+      )
+      const { record } = await readCandidateTests(store)
+      expect(record?.gaps).toEqual([])
+      expect(record?.judged).toEqual(
+        judgedByHand([entry], ofOne(days.slice(0, 2)))
       )
     })
 
@@ -1500,7 +1519,7 @@ describe("runCandidates: its time, and other runs", () => {
       },
     }
 
-    const report = await judge(stopping, NOW, caller.signal)
+    const report = await judge(stopping, NOW, { signal: caller.signal })
 
     expect(report.did).toEqual({ ...tookDays(1), state: "behind" })
     expect(report).not.toHaveProperty("failed")
@@ -1521,7 +1540,7 @@ describe("runCandidates: its time, and other runs", () => {
       },
     }
 
-    const report = await judge(broken, NOW, caller.signal)
+    const report = await judge(broken, NOW, { signal: caller.signal })
 
     expect(report.did).toEqual({ ...tookDays(1), state: "behind" })
     expect(report).not.toHaveProperty("failed")

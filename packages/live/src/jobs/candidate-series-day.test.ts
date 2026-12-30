@@ -288,6 +288,38 @@ describe("readCandidateSeriesDay: the saved day", () => {
     expect(day.leftOut).toEqual(["every"])
   })
 
+  it("uses no market of a damaged day, and waits for it", async () => {
+    const lost = [lacks("every", "lost_days", true)]
+    const lackingOf = async (markets: MarketBars[]): Promise<LackingPart[]> => {
+      const store = blobLike()
+      await saveDays(store, ONE.id, [markets])
+      const { day, lacking } = await read(store, 0)
+      // Never a part of it: a candidate would have a round of some of its markets.
+      if (lacking.length > 0)
+        expect(day).toMatchObject({ markets: [], leftOut: ["every"] })
+      return lacking
+    }
+    const whole = windowsOf(0)
+    expect(await lackingOf(whole)).toEqual([])
+
+    // Two markets that close together (`seriesDayProblem`).
+    const twin = { ...windowAt(momentOf(0, 3 * WINDOW)), ticker: "TWIN" }
+    expect(await lackingOf([...whole, twin])).toEqual(lost)
+    // Half an hour, in a series of a quarter of one.
+    const long = { ...windowAt(momentOf(0, 10 * WINDOW)), ticker: "LONG" }
+    long.openTs -= WINDOW
+    expect(await lackingOf([...whole, long])).toEqual(lost)
+    // A market of the day before, which that day has as well.
+    expect(await lackingOf([...windowsOf(-1, 1), ...whole])).toEqual(lost)
+  })
+
+  it("says how long the markets of the series trade", async () => {
+    const store = blobLike()
+    await saveDays(store, ONE.id, [windowsOf(0)])
+    expect((await read(store, 0)).day.lengthMs).toBe(WINDOW)
+    expect((await read(store, 5)).day.lengthMs).toBe(WINDOW)
+  })
+
   it("has no saved day of a series without a dataset, and never will", async () => {
     const plain = blobLike()
     await saveDays(plain, ONE.id, [windowsOf(0)])

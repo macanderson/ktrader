@@ -205,8 +205,13 @@ export async function readCandidatesDue(
       }
 }
 
+/**
+ * @param judged `judgeDay`, which is what runs. A test gives another where it needs a
+ *   round that ends a test: no saved day that the judge takes can do that.
+ */
 export async function runCandidates(
-  request: CandidatesRequest
+  request: CandidatesRequest,
+  judged: typeof judgeDay = judgeDay
 ): Promise<JobReport<CandidatesDid>> {
   const { store, clock } = request
   const startedTs = clock.now()
@@ -352,7 +357,7 @@ export async function runCandidates(
         form: record.form,
         accepted: record.accepted,
         through: (place + 1) * DAY,
-        judged: judgeDay(record.judged, day.plans, day.days, record.accepted),
+        judged: judged(record.judged, day.plans, day.days, record.accepted),
         gaps: addCandidateGaps(record.gaps, place, day.lacking),
       }
       let etag = await candidateTestsDocument.replace(

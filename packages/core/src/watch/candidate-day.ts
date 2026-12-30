@@ -17,6 +17,7 @@
  */
 import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
+import { isEnding } from "../market"
 import type { Numbers } from "../pricing/nightly"
 import type { Rule, Sizing } from "../rule"
 import { toRule } from "../strategy/body"
@@ -120,11 +121,12 @@ export const isLeftOutFor = (
 
 /**
  * The finished markets of one series on one day of the judge: those that closed after
- * the midnight that begins it and by the midnight that ends it. Give one for a series
- * at most.
+ * the midnight that begins it and by the midnight that ends it.
  */
 export interface SeriesDay {
   series: string
+  /** How long one market of the series trades. All of them trade for the same time. */
+  lengthMs: number
   markets: readonly MarketBars[]
   /** The rules that these markets are left out for on this day. Decided before a replay of the day. */
   leftOut: readonly LeftOutFor[]
@@ -133,6 +135,69 @@ export interface SeriesDay {
    * behind them. Asked only for a rule that reads it (`RuleNeeds.trust`).
    */
   trustIn: (numbers: Numbers, openTs: number) => Trust
+}
+
+/** How long a bar of a judged market lasts. Part of `JUDGE_FORM`: a rule decides at the end of each. */
+const BAR_MS = 60_000
+
+/**
+ * Says in one sentence why these markets are no day of their series, or null when they
+ * are one. The contracts of a series trade one after the other, each for the same time.
+ * A saved day that says anything else is damaged. Judged all the same, it would give
+ * rounds that share minutes, or rounds with more orders than `mostOrdersOf` allows, and
+ * such a round ends a test for good (`CandidateStopReason`).
+ */
+export function seriesDayProblem({
+  lengthMs,
+  markets,
+}: Pick<SeriesDay, "lengthMs" | "markets">): string | null {
+  let closed = -Infinity
+  for (const market of [...markets].sort((a, b) => a.closeTs - b.closeTs)) {
+    const { ticker, openTs, closeTs, stepMs, bid, result } = market
+    if (closeTs - openTs !== lengthMs)
+      return `${ticker} does not trade for ${(lengthMs / BAR_MS).toString()} minutes.`
+    if (stepMs !== BAR_MS || bid.length * BAR_MS !== lengthMs)
+      return `${ticker} does not have one bar for each minute.`
+    if (openTs < closed)
+      return `${ticker} opens before the market before it has closed.`
+    if (!isEnding(result)) return `Nobody can say what ${ticker} paid.`
+    closed = closeTs
+  }
+  return null
+}
+
+/** Throws when a candidate could not be given whole and fair rounds on this day. */
+function checkDays(
+  plans: readonly CandidatePlan[],
+  days: readonly SeriesDay[]
+): void {
+  const lengthOf = new Map<string, number>()
+  for (const day of days) {
+    const { series, lengthMs } = day
+    if (lengthOf.has(series))
+      throw new Error(`The judge was given two days of ${series} at once.`)
+    lengthOf.set(series, lengthMs)
+    const problem = seriesDayProblem(day)
+    if (problem !== null)
+      throw new Error(`The day of ${series} is damaged. ${problem}`)
+  }
+  for (const plan of plans) {
+    const at = `the candidate at place ${plan.place.toString()}`
+    const missing = plan.series.find((series) => !lengthOf.has(series))
+    // Taken for a day without markets, it would make rounds without one of the series.
+    if (missing !== undefined)
+      throw new Error(
+        `The judge was given no day of ${missing}, which ${at} names.`
+      )
+    // Its rounds would share minutes: a short market closes while a long one is open.
+    if (
+      new Set(plan.series.map((series) => lengthOf.get(series))).size > 1 &&
+      !isLeftOutOn(plan, days)
+    )
+      throw new Error(
+        `The markets of the series that ${at} names do not trade for the same time.`
+      )
+  }
 }
 
 /** Whether a candidate takes no round on this day: one of its series is left out for its rule. */
@@ -161,10 +226,10 @@ export const mostOrdersOf = ({
  * The candidates after the markets of one day.
  *
  * `judged` holds the candidates in the order of their places. One without a plan takes
- * no round, and so does one that is left out on this day (`isLeftOutOn`). Give every
- * series its whole day at once: the closes are taken in the order of time, all series
- * together, and a later call for an earlier close would let a candidate see the rounds
- * of the others that came after it.
+ * no round, and so does one that is left out on this day (`isLeftOutOn`). Give the day
+ * of every series that a plan names, and give it whole: the closes are taken in the order
+ * of time, all series together, and a later call for an earlier close would let a
+ * candidate see the rounds of the others that came after it.
  *
  * @param accepted The share of all found candidates that may be false: the owner's number.
  */
@@ -174,6 +239,7 @@ export function judgeDay(
   days: readonly SeriesDay[],
   accepted: number
 ): JudgedCandidate[] {
+  checkDays(plans, days)
   const planOf = new Map(
     plans
       .filter((plan) => !isLeftOutOn(plan, days))

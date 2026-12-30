@@ -5,7 +5,8 @@
  * Everything here is decided before a market of the day is replayed, and from what the
  * store holds alone. What a series can lack on a day (`CandidateGapReason`):
  *  - the watch waits with it (`watchWaitsUntil`): nothing of it is read;
- *  - its saved day: the history job is not past it, or it is and the day is gone;
+ *  - its saved day: the history job is not past it, or it is and the day is gone or
+ *    damaged (`seriesDayProblem`);
  *  - the odds of the nightly numbers, for a rule that goes by them;
  *  - the trust in our odds at the open of every market, for a rule that reads it.
  * Each comes with whether it can still come, which is what the judge waits on
@@ -19,10 +20,11 @@
 import type { MarketBars } from "@ktrader/core"
 import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { seriesDayProblem } from "@ktrader/core/watch/candidate-day"
 import type { LeftOutFor, SeriesDay } from "@ktrader/core/watch/candidate-day"
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, upDownOf } from "@ktrader/kalshi/coins"
 
 import type { CandidateGapReason, LackingPart } from "../candidate-gaps"
 import { watchWaitsUntil } from "../gap-signs"
@@ -33,6 +35,7 @@ import type { HistoryState } from "./history"
 import { NIGHTLY_COINS } from "./nights"
 import { dayOfClose } from "./saved-days"
 
+const MINUTE = 60_000
 const DAY = 86_400_000
 
 /** What the candidates of one day read of one series. */
@@ -75,11 +78,14 @@ export async function readCandidateSeriesDay(
   ): void => {
     lacking.push({ series, who, why, canCome })
   }
+  // 0 for a series that nobody keeps any more: it has no market.
+  const lengthMs = (upDownOf(series)?.minutes ?? 0) * MINUTE
   const trusts = new Map<Numbers, TrustState>()
   const read = (markets: readonly MarketBars[]): CandidateSeriesRead => ({
     lacking,
     day: {
       series,
+      lengthMs,
       markets,
       leftOut: [...new Set(lacking.map(({ who }) => who))],
       trustIn(numbers, openTs) {
@@ -133,6 +139,13 @@ export async function readCandidateSeriesDay(
     markets.push(...unpackBars(packed))
   }
   if (markets.length === 0) return read(markets)
+  if (
+    seriesDayProblem({ lengthMs, markets }) !== null ||
+    markets.some(({ closeTs }) => dayOfClose(closeTs) !== place)
+  ) {
+    lack("every", "lost_days", true)
+    return read([])
+  }
 
   // By the code, and not by "jobs/nights.json": without that document, or with one that
   // cannot be read, every coin would look like one that never gets nightly numbers.

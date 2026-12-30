@@ -24,7 +24,7 @@ import type { CandidateDoor } from "../../candidate-door"
 import { writeCandidateDown } from "../../candidate-store"
 import { CANDIDATES_ACCEPTED } from "../../candidate-tests"
 import type { Clock } from "../../clock"
-import { ONE } from "../../testing/candidate-days"
+import { ONE, WINDOW } from "../../testing/candidate-days"
 import { CANDIDATES_LEASE, runCandidates } from "../candidates"
 import type { CandidatesDid } from "../candidates"
 import type { JobReport } from "../report"
@@ -95,16 +95,27 @@ export async function writeDown(
 export function judge(
   store: DocumentStore,
   now: number | Clock,
-  signal?: AbortSignal
+  { signal, judged }: { signal?: AbortSignal; judged?: typeof judgeDay } = {}
 ): Promise<JobReport<CandidatesDid>> {
   const clock = typeof now === "number" ? clockAt(now) : now
-  return runCandidates({
-    store,
-    clock,
-    deadline: clock.now() + 300 * SECOND,
-    ...(signal && { signal }),
-  })
+  return runCandidates(
+    {
+      store,
+      clock,
+      deadline: clock.now() + 300 * SECOND,
+      ...(signal && { signal }),
+    },
+    judged
+  )
 }
+
+/** Judges a day as `judgeDay`, and then ends the test of the first candidate at its last round. */
+export const endsTheFirst: typeof judgeDay = (...asked) =>
+  judgeDay(...asked).map((one) =>
+    one.place === 1 && one.last !== null && !one.stopped
+      ? { ...one, stopped: { ts: one.last, why: "below_least" } }
+      : one
+  )
 
 /** What a run did when it took `days` days and nothing else happened. */
 export const tookDays = (days: number): CandidatesDid => ({
@@ -124,6 +135,7 @@ export const seriesDay = (
   more: Partial<Pick<SeriesDay, "leftOut" | "trustIn">> = {}
 ): SeriesDay => ({
   series,
+  lengthMs: WINDOW,
   markets,
   leftOut: [],
   trustIn: () => [],
