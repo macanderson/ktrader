@@ -1,6 +1,13 @@
 import type { Db, DocumentStore } from "@ktrader/db"
-import { flushJournal, memoryStore, recordMinute } from "@ktrader/db"
+import {
+  flushJournal,
+  memoryStore,
+  notedPayouts,
+  notePayouts,
+  recordMinute,
+} from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import {
@@ -31,6 +38,7 @@ import {
   loadRecentJournal,
   loadScores,
   loadWeights,
+  withPayouts,
 } from "./readers"
 import { SEALED_UNTIL } from "./seal"
 import { blobLike, fakeMarket, finish } from "./testing/market"
@@ -446,6 +454,72 @@ describe("loadJournal, on rows of its own", () => {
     } finally {
       await other.close()
     }
+  })
+})
+
+describe("a contract that was settled between yes and no", () => {
+  it.each([
+    ["with the table of payouts", MIGRATIONS],
+    [
+      "before that table is there",
+      MIGRATIONS.filter(({ tag }) => tag < "0011"),
+    ],
+  ])(
+    "is listed with what it paid, and is in no score, %s",
+    async (_name, migrations) => {
+      const other = await openTestDatabase()
+      try {
+        await ensureSchema(other.db, migrations)
+        const rows = memoryStore()
+        const closeTs = END - MINUTE
+        const made = (ticker: string) =>
+          prediction({ ticker, ts: closeTs - 330 * SECOND, closeTs })
+        await recordMinute(rows, END, {
+          predictions: ["ODD", "WON", "OPEN"].map(made),
+          outcomes: [outcome({ ticker: "WON", closeTs })],
+        })
+        await notePayouts(rows, [
+          {
+            ticker: "ODD",
+            eventTicker: "EVENT",
+            seriesTicker: "SERIES",
+            closeTs,
+            payout: 4_000,
+            settledTs: END,
+          },
+        ])
+        await flushJournal(rows, END, () => Promise.resolve(other.db))
+
+        const page = await loadJournal(other.db, END)
+        // Before the migration the note is still in file storage.
+        const lines = withPayouts(page.entries, await notedPayouts(rows))
+        const found = Object.fromEntries(
+          lines.map(({ prediction: { ticker }, outcome, payout }) => [
+            ticker,
+            payout ?? outcome?.result ?? null,
+          ])
+        )
+        expect(found).toEqual({ ODD: 4_000, WON: outcome().result, OPEN: null })
+        expect(page.score?.n).toBe(1)
+        expect(page.picks?.all.contracts ?? 1).toBe(1)
+      } finally {
+        await other.close()
+      }
+    }
+  )
+
+  it("keeps what it paid to itself while it is held back", () => {
+    const line = {
+      prediction: prediction({ ticker: "ODD" }),
+      outcome: null,
+    }
+    const paid = new Map([["ODD", 4_000]])
+    expect(withPayouts([{ ...line, held: true }], paid)).toEqual([
+      { ...line, held: true },
+    ])
+    expect(withPayouts([{ ...line, held: false }], paid)).toEqual([
+      { ...line, held: false, payout: 4_000 },
+    ])
   })
 })
 
