@@ -47,12 +47,13 @@ import {
 } from "../bars"
 import { readNightsState } from "../nights"
 import { beginNightlyTrust } from "../trust"
-import { KALSHI_LEASE, waitForLease } from "./lease"
-import type { Lease } from "./lease"
+import { KALSHI_LEASE, takeTurns, TurnLost } from "./lease"
+import type { Turns } from "./lease"
 import { sentenceOf } from "./learn"
 import { addNightlyOdds } from "./nightly-days"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { datasetOf, forgetParts } from "./saved-bars"
 import { type ChangedDays, savedDays } from "./saved-days"
 import { sealedFrom } from "./seal"
 import { addWindowStrikes, withStrikesOfDay } from "./window-strikes"
@@ -62,8 +63,11 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
-/** A day of hourly contracts takes more than three minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
-const LONGEST_STEP_MS = 400 * SECOND
+/**
+ * A second day only starts with this much time left. That is enough for a part of it at
+ * least, and the next run goes on after the last part (`saved-bars.ts`).
+ */
+const LONGEST_STEP_MS = 120 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 /** Publishing a dataset, and beginning the trust from its days, is not started with less time than this. */
 const PUBLISH_MARGIN_MS = 60 * SECOND
@@ -112,7 +116,7 @@ const upDownPlan = ({
 export const DATASETS: readonly DatasetPlan[] = [
   upDownPlan(BITCOIN_15M),
   {
-    id: "btc-hourly",
+    id: datasetOf("KXBTCD"),
     title: "Bitcoin, hourly levels",
     kind: "above",
     series: "KXBTCD",
@@ -250,7 +254,7 @@ export async function runHistory(
 
   const lockedFrom = lockedFromAt(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
-  let lease: Lease | null = null
+  let turns: Turns | null = null
   /** Datasets whose series could not be read from Kalshi in this run, each with what went wrong. */
   const failed = new Map<string, string>()
   let hasWorked = false
@@ -266,7 +270,7 @@ export async function runHistory(
     try {
       return { value: await read() }
     } catch (error) {
-      if (signal.aborted) throw error
+      if (signal.aborted || error instanceof TurnLost) throw error
       failed.set(plan.id, sentenceOf(error))
       return null
     }
@@ -305,14 +309,15 @@ export async function runHistory(
       lacksStrikes(plan)
     if (!DATASETS.some(hasWork)) return done()
 
-    lease = await waitForLease({
+    const held = await takeTurns({
       store,
       job: KALSHI_LEASE,
       clock,
       until: end + LEASE_MARGIN_MS,
       signal,
     })
-    if (!lease) {
+    turns = held
+    if (!held) {
       did.state = "busy"
       return done(
         "Another job is reading Kalshi's past right now. The next run tries again."
@@ -366,7 +371,6 @@ export async function runHistory(
     let hasRead = false
     for (const plan of DATASETS) {
       while (!failed.has(plan.id) && isBehind(plan)) {
-        // A day that is cut off has to be read all over again.
         const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
         if (signal.aborted || isShort) {
           did.state = "behind"
@@ -378,7 +382,12 @@ export async function runHistory(
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
         const read = await reading(plan, () =>
-          load(day, signal, (closeTs) => unsettled.add(closeTs))
+          load(
+            day,
+            signal,
+            (closeTs) => unsettled.add(closeTs),
+            () => held.next()
+          )
         )
         if (!read) break
         hasWorked = true
@@ -414,6 +423,7 @@ export async function runHistory(
             { from, to: dayEnd, missingEvents },
           ])
         await remember(plan, dayEnd)
+        await forgetParts(store, plan.id, dayEnd)
         did.days[plan.id] = (did.days[plan.id] ?? 0) + 1
         did.unsettled += missingEvents
       }
@@ -485,10 +495,11 @@ export async function runHistory(
     }
   } catch (error) {
     did.state = "behind"
-    if (!signal.aborted) did.problem = sentenceOf(error)
+    if (!signal.aborted && !(error instanceof TurnLost))
+      did.problem = sentenceOf(error)
   } finally {
     cancel()
-    await lease?.release().catch(() => undefined)
+    await turns?.release().catch(() => undefined)
   }
   if (failed.size > 0) {
     did.state = "behind"
