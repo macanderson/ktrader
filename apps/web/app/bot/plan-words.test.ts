@@ -1,8 +1,19 @@
 import type { BotPlan } from "@ktrader/core"
 import { DEFAULT_LIMITS, planFor } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+  paperRunMoney,
+} from "@ktrader/core/go-live/paper-run"
+import { DEFAULT_MONEY } from "@ktrader/core/money"
+import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
-import type { PlanLeg } from "@ktrader/core/plan-legs"
-import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  STRATEGY_VERSIONS,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
+import { dollars } from "@ktrader/ui/lib/format"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading } from "./api"
@@ -12,7 +23,10 @@ import {
   legName,
   madeWords,
   OLD_FOR_SETS,
+  planEditLines,
   planEditWords,
+  runningLeg,
+  runsSet,
   sentName,
   seriesName,
   setName,
@@ -83,6 +97,33 @@ const sent = (id: string, series: string, strategy?: string): SetLeg => ({
   markets: [{ series, share: 0.5 }],
 })
 
+/** The page's reading of a bot that has not reported, with this plan in its commands. */
+const reading = (plan: BotPlan, changes: Partial<BotReading>): BotReading => ({
+  ...readingOf({
+    sample: null,
+    now: NOW,
+    storage: "blob",
+    commit: null,
+    control: {
+      revision: 1,
+      updatedTs: NOW,
+      enabled: false,
+      mode: "paper",
+      plan,
+      limits: DEFAULT_LIMITS,
+      money: null,
+      armedTs: 0,
+      armedUntil: 0,
+      flattenOnStop: false,
+      clearedOrders: [],
+    },
+    controlProblem: null,
+    status: null,
+    statusUnreachable: false,
+  }),
+  ...changes,
+})
+
 describe("the words for a command that assigns several strategies", () => {
   it("names what was assigned, with its coins", () => {
     expect(sentName([])).toBe("no strategy")
@@ -119,35 +160,6 @@ describe("the words for a command that assigns several strategies", () => {
     })
   })
 
-  const reading = (
-    plan: BotPlan,
-    changes: Partial<BotReading>
-  ): BotReading => ({
-    ...readingOf({
-      sample: null,
-      now: NOW,
-      storage: "blob",
-      commit: null,
-      control: {
-        revision: 1,
-        updatedTs: NOW,
-        enabled: false,
-        mode: "paper",
-        plan,
-        limits: DEFAULT_LIMITS,
-        money: null,
-        armedTs: 0,
-        armedUntil: 0,
-        flattenOnStop: false,
-        clearedOrders: [],
-      },
-      controlProblem: null,
-      status: null,
-      statusUnreachable: false,
-    }),
-    ...changes,
-  })
-
   it("says what was assigned and when the bot trades it", () => {
     const legs = [sent("btc", "KXBTC15M"), sent("eth", "KXETH15M")]
     const command = { kind: "assign_set", legs } as const
@@ -178,14 +190,56 @@ describe("the words for a command that assigns several strategies", () => {
     expect(words(planFor(VERSION.rule))).toBe(
       `${versionName(VERSION)} is assigned. The next start trades it.`
     )
-    // And one strategy with a share of its own is still one strategy.
+    // And one strategy with a share of its own is still one strategy, named with its coin.
     expect(words({ kind: "set", legs: [leg("btc", "KXBTC15M")] })).toBe(
-      `${versionName(VERSION)} is assigned. The next start trades it.`
+      `${versionName(VERSION)} on Bitcoin is assigned. The next start trades it.`
     )
   })
 
   it("tells an older bot's owner what to do", () => {
     expect(OLD_FOR_SETS).toContain("Update the bot on its server")
+  })
+})
+
+describe("what the bot says of a strategy of the plan", () => {
+  const told = (id: string, rule = VERSION.rule): LegStatus => ({
+    id,
+    strategy: bodyHash(rule),
+    markets: [{ series: "KXBTC15M", share: 1 }],
+    pnl: 1_000_000,
+    fees: 50_000,
+    edge: null,
+  })
+  const other = { ...EVERY_MINUTE, maxEntries: 7 }
+
+  it("is the status of the strategy with that name and that rule", () => {
+    const running = [told("btc"), told("eth")]
+    expect(runningLeg(leg("eth", "KXETH15M"), running)).toBe(running[1])
+    expect(runningLeg(leg("sol", "KXSOL15M"), running)).toBe(null)
+    // Another rule under the same name is another strategy.
+    expect(runningLeg(leg("btc", "KXBTC15M"), [told("btc", other)])).toBe(null)
+    expect(runningLeg(leg("btc", "KXBTC15M"), [])).toBe(null)
+  })
+
+  it("knows when a run trades the plan as it is", () => {
+    const legs = [leg("btc", "KXBTC15M"), leg("eth", "KXETH15M")]
+    const eth = {
+      ...told("eth"),
+      markets: [{ series: "KXETH15M", share: 1 }],
+    }
+    expect(runsSet(legs, [told("btc"), eth])).toBe(true)
+    // Another order, another share, another coin, another rule, or a strategy more or less.
+    expect(runsSet(legs, [eth, told("btc")])).toBe(false)
+    expect(
+      runsSet(legs, [
+        { ...told("btc"), markets: [{ series: "KXBTC15M", share: 0.4 }] },
+        eth,
+      ])
+    ).toBe(false)
+    expect(runsSet(legs, [told("btc"), told("eth")])).toBe(false)
+    expect(runsSet(legs, [told("btc", other), eth])).toBe(false)
+    expect(runsSet(legs, [told("btc")])).toBe(false)
+    expect(runsSet(legs, [told("btc"), eth, told("sol")])).toBe(false)
   })
 })
 
@@ -206,21 +260,65 @@ describe("what a change of the strategies will do", () => {
       trades: true,
       paperRunAccount: null,
     })
-    expect(withSettings).toHaveLength(3)
-    expect(withSettings[1]).toContain("your trading settings")
-    expect(withSettings[2]).toBe(
-      "The bot changes over within seconds. Each strategy goes on with what it holds on its coin."
-    )
+    expect(withSettings).toEqual([
+      "Each strategy trades one coin with its own orders, and the page shows for each what it made and how much of its edge arrived.",
+      "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. Trades are whole contracts, so a share that gives less than one buys nothing.",
+      "Every strategy is sized from the whole account, so the shares can add up to more or less than 100%.",
+      "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result.",
+    ])
     const byRule = planEditWords({
       usesSettings: false,
       trades: false,
       paperRunAccount: null,
     })
     expect(byRule[1]).toContain("the size that is written in the rule")
-    expect(byRule[2]).toBe("The next start trades them.")
+    expect(byRule[3]).toBe("The next start trades them.")
   })
 
-  it("says that the 90-day run ends with it, and what the new account starts with", () => {
+  it("reads off the bot what the share is taken of and whether it trades now", () => {
+    const plan: BotPlan = { kind: "set", legs: [leg("btc", "KXBTC15M")] }
+    // No trading settings, and no permission: the size in the rule counts, and a start comes first.
+    const off = planEditLines(reading(plan, {}), NOW)
+    expect(off[1]).toContain("the size that is written in the rule")
+    expect(off.at(-1)).toBe("The next start trades them.")
+    // With trading settings and a permission that holds.
+    const from = reading(plan, { permission: { ok: true } })
+    const on = planEditLines(
+      { ...from, control: { ...from.control, money: DEFAULT_MONEY } },
+      NOW
+    )
+    expect(on[1]).toContain("your trading settings")
+    expect(on.at(-1)).toContain("The bot changes over within seconds.")
+    // The demo exchange never uses them.
+    expect(
+      planEditLines(
+        {
+          ...from,
+          control: { ...from.control, mode: "demo", money: DEFAULT_MONEY },
+        },
+        NOW
+      )[1]
+    ).toContain("the size that is written in the rule")
+    // The paper run ends with the change, and the account that opens then has trading settings.
+    const run = planEditLines(
+      {
+        ...from,
+        control: {
+          ...from.control,
+          plan: PAPER_RUN_PLAN,
+          limits: PAPER_RUN_LIMITS,
+          money: paperRunMoney(NOW - 86_400_000),
+        },
+      },
+      NOW
+    )
+    expect(run[1]).toContain("your trading settings")
+    expect(run.at(-1)).toBe(
+      `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
+    )
+  })
+
+  it("says that the paper run ends with it, and what the new account starts with", () => {
     expect(
       planEditWords({
         usesSettings: true,
@@ -228,7 +326,7 @@ describe("what a change of the strategies will do", () => {
         paperRunAccount: 100_000_000,
       }).at(-1)
     ).toBe(
-      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
+      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
     )
   })
 })

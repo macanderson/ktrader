@@ -1,6 +1,12 @@
 import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
 
-import { legName, madeWords, seriesName, shareWords } from "./plan-words"
+import {
+  legName,
+  madeWords,
+  runningLeg,
+  seriesName,
+  shareWords,
+} from "./plan-words"
 
 /**
  * The strategies of a plan that names several, each with its coins and their
@@ -18,7 +24,7 @@ export function PlanLegs({
   return (
     <ul className="grid gap-3">
       {legs.map(({ id, rule, markets }) => {
-        const told = running.find((one) => one.id === id)
+        const told = runningLeg({ id, rule }, running)
         return (
           <li key={id} className="grid gap-2 rounded-xl border bg-card p-4">
             <p className="font-medium">{legName(rule)}</p>

@@ -40,6 +40,7 @@ import {
   moneyWarnings,
 } from "@ktrader/core/money"
 import { contractsText } from "@ktrader/core/orders"
+import type { LegStatus } from "@ktrader/core/plan-legs"
 import {
   bodyHash,
   type CatalogVersion,
@@ -91,7 +92,7 @@ import {
 } from "./money"
 import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
-import { sentName } from "./plan-words"
+import { coinsOf, runsSet, sentName, setName } from "./plan-words"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -681,34 +682,65 @@ function refName(strategy: string): string {
 
 /** The name of a strategy in the middle of a sentence. */
 const named = (name: string): string =>
-  name === OWN_RULE ? "a rule of your own" : name
+  name.startsWith(OWN_RULE)
+    ? `a rule of your own${name.slice(OWN_RULE.length)}`
+    : name
+
+/** What a run of several strategies trades, in a few words: "3 strategies", or the one with its coins. */
+function runSetName(legs: readonly LegStatus[]): string {
+  const [only] = legs
+  return only === undefined || legs.length > 1
+    ? `${legs.length} strategies`
+    : `${strategyName(only.strategy)} on ${coinsOf(only.markets)}`
+}
 
 export function strategyNow({
   control: { plan },
   status,
 }: Pick<BotReading, "control" | "status">): AssignedStrategy {
-  const wanted = bodyHash(ruleOf({ plan }))
   // An older bot does not say which strategy its run trades.
-  const running = status?.state === "running" ? status.strategy : null
+  const run = status?.state === "running" ? status : null
+  if (plan?.kind === "set") {
+    const isSame = run?.legs !== undefined && runsSet(plan.legs, run.legs)
+    return {
+      name: setName(plan.legs),
+      note: null,
+      isChosen: true,
+      running:
+        run === null || isSame
+          ? null
+          : run.legs !== undefined
+            ? runSetName(run.legs)
+            : run.strategy == null
+              ? null
+              : strategyName(run.strategy),
+    }
+  }
+  const wanted = bodyHash(ruleOf({ plan }))
   return {
     name: strategyName(wanted),
     note: versionWith(wanted)?.note ?? null,
     isChosen: plan !== null,
     running:
-      running == null || running === wanted ? null : strategyName(running),
+      // A run of several strategies is another one, whatever its first rule is.
+      run?.legs !== undefined
+        ? runSetName(run.legs)
+        : run?.strategy == null || run.strategy === wanted
+          ? null
+          : strategyName(run.strategy),
   }
 }
 
-/** "Learned odds 2: every minute": what a start trades when it is not the paper run. */
-export const startStrategyName = ({
+/** "Learned odds 2: every minute", or "3 strategies": what a start trades when it is not the paper run. */
+export function startStrategyName({
   control,
-}: Pick<BotReading, "control">): string =>
-  strategyName(
-    bodyHash(
-      // The plan of the paper run ends with it. What was assigned before is not kept.
-      ruleOf({ plan: paperRunStart(control) === null ? control.plan : null })
-    )
-  )
+}: Pick<BotReading, "control">): string {
+  // The plan of the paper run ends with it. What was assigned before is not kept.
+  const plan = paperRunStart(control) === null ? control.plan : null
+  return plan?.kind === "set"
+    ? setName(plan.legs)
+    : strategyName(bodyHash(ruleOf({ plan })))
+}
 
 /**
  * The one line that says what the bot is doing: what it trades, with whose money and

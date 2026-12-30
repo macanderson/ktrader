@@ -76,7 +76,7 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
 export type BotCommand =
   /**
    * Starts the bot on the strategy that is assigned to it, for `forMs` from now. Null
-   * lasts until it is stopped. A paper run ends with it.
+   * lasts until it is stopped. The paper run ends with it.
    */
   | { kind: "arm"; forMs: number | null }
   /**
@@ -100,7 +100,7 @@ export type BotCommand =
    * Puts several strategies on duty, side by side. Each names its rule the way `assign`
    * does, or as a rule that the bot's plan holds already (`plan-set.ts`), and trades the
    * coins it lists with its share of the stake. One strategy with the whole stake on
-   * Bitcoin is assigned as `assign` would. A 90-day run ends with it.
+   * Bitcoin is assigned as `assign` would. The paper run ends with it.
    */
   | { kind: "assign_set"; legs: SetLeg[] }
   /**

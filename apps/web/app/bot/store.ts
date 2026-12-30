@@ -127,9 +127,7 @@ export const doneWords = (
         // What the bot's commands hold now: several strategies, or one as `assign` leaves it.
         const { plan } = reading.control
         const several = plan?.kind === "set" && plan.legs.length > 1
-        const assigned = several
-          ? `${plan.legs.length} strategies are assigned.`
-          : `${startStrategyName(reading)} is assigned.`
+        const assigned = `${startStrategyName(reading)} ${several ? "are" : "is"} assigned.`
         const them = several ? "them" : "it"
         return !reading.permission.ok
           ? `${assigned} The next start trades ${them}.`
