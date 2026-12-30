@@ -94,6 +94,14 @@ import type { BotOwner, BotSide } from "../app/bot/side"
 import type { RunView } from "../lib/backtest/api"
 import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
+import {
+  HOURS_LEGS,
+  HOURS_NOW,
+  HOURS_POSITIONS,
+  HOURS_SENT,
+  HOURS_TURNS,
+  writeHourlyResults,
+} from "./bot-hours"
 import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
 import { writeSetupTests } from "./bot-setup-tests"
 import { SAMPLE_COMMIT } from "./sample-commit"
@@ -143,6 +151,8 @@ export const BOT_SCENES = [
   "several",
   /** Trading two strategies on paper, each on its coin with half the stake, and what each made: see `bot-set.ts`. No database. */
   "set",
+  /** Two strategies on paper, the second one on whole hours of price levels, with its results for the Strategies page: see `bot-hours.ts`. It is 26 minutes later than in the others. No database. */
+  "hours",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -915,7 +925,11 @@ async function writeScene(
       positions: [],
     })
   }
-  if (scene === "set") {
+  if (scene === "set" || scene === "hours") {
+    const isHours = scene === "hours"
+    const legs = isHours ? HOURS_LEGS : SET_LEGS
+    const positions = isHours ? HOURS_POSITIONS : []
+    const now = isHours ? HOURS_NOW : BOT_SAMPLE_NOW
     // A bot that can trade several strategies was there first: the page asks before it assigns them.
     const newest = {
       ...RUNNING,
@@ -924,35 +938,37 @@ async function writeScene(
       grows: true,
     }
     await writeBotStatus(store, viewer, { ...newest, revision })
-    await writeSetupTests(store, viewer)
+    await (isHours ? writeHourlyResults : writeSetupTests)(store, viewer)
     clock.now = RUN_START - 40 * SECOND
     const assigned = await sendCommand(tools, {
       kind: "assign_set",
-      legs: SET_SENT,
+      legs: isHours ? HOURS_SENT : SET_SENT,
     })
     if (!assigned.ok) throw new Error(assigned.refusal.error)
     clock.now = RUN_START - 20 * SECOND
     const started = await sendCommand(tools, { kind: "arm", forMs: 24 * HOUR })
     if (!started.ok) throw new Error(started.refusal.error)
-    clock.now = BOT_SAMPLE_NOW
+    clock.now = now
     const { control } = started.value.reading
-    const made = SET_LEGS.reduce((sum, { pnl }) => sum + pnl, 0)
+    const made = legs.reduce((sum, { pnl }) => sum + pnl, 0)
+    const atRisk = positions.reduce((sum, { cost }) => sum + cost, 0)
     return writeBotStatus(store, viewer, {
       ...newest,
+      heartbeatTs: now - 3 * SECOND,
       revision: control.revision,
       armedUntil: control.armedUntil,
-      note: `Trading ${SET_LEGS.length} strategies on paper money.`,
-      legs: SET_LEGS,
-      turns: SET_TURNS,
-      // What the two made is what the run made, and nothing is open.
-      cash: PAPER_SETTINGS.money.bankroll + made,
-      atRisk: 0,
+      note: `Trading ${legs.length} strategies on paper money.`,
+      legs,
+      turns: isHours ? HOURS_TURNS : SET_TURNS,
+      // What the two made is what the run made.
+      cash: PAPER_SETTINGS.money.bankroll + made - atRisk,
+      atRisk,
       pnlToday: made,
       pnlTotal: made,
-      feesTotal: SET_LEGS.reduce((sum, { fees }) => sum + fees, 0),
+      feesTotal: legs.reduce((sum, { fees }) => sum + fees, 0),
       drawdown: 1_100_000,
       openOrders: [],
-      positions: [],
+      positions,
     })
   }
   // The owner started the bot for a day just before the run started, with the page's own command.

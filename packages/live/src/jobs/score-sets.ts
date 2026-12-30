@@ -5,37 +5,52 @@
  * runs it after the single strategies, under the same lease.
  *
  * A set is due by the same rule as a strategy (`isDue`), with all of its datasets in
- * place of one. Only days that every strategy of it has data for are tested, and the line
- * says from when to when. A setup of one strategy with a whole stake is no set: the line
- * of that strategy in the document of its dataset says what it makes.
+ * place of one. `SET_DAYS` and `runSetBacktest` say which days are tested, and the line
+ * says from when to when, and which strategies joined later.
  *
  * A change of a set gives it another key (`setKey`), so it is another line, and the line
  * of the old one is taken out.
  */
-import type { MarketBars, Rule } from "@ktrader/core"
+import type { MarketBars, Rule, TestMarket } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import { backtestProblem, runSetBacktest } from "@ktrader/core/sim/backtest"
 import {
   BEST_SETUPS,
   setKey,
   type StrategySetup,
 } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
-import { isOneStrategy, partsOfSetup } from "@ktrader/kalshi/setup-parts"
+import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
 import { type SetScore, type SetScorePart, setScoresDocument } from "../scores"
 import { sentenceOf } from "./learn"
 import {
   isDue,
   marketsOf,
-  SCORING,
+  type SavedDays,
   type SeenDataset,
   testable,
+  type Testable,
+  testableHours,
 } from "./score-days"
+
+/** Raise this when the same days would give a set other results than before. `SCORING` is that of a strategy by itself. */
+export const SET_SCORING = 2
+
+const DAY = 86_400_000
+/**
+ * Every setup is tested on the same newest days, so that their scores can be compared. So
+ * a setup of one strategy has a test here too, beside the one of that strategy, which takes
+ * all days. A set holds the days of all of its coins at once: a year of five series takes
+ * about 1 GB at its peak (measured with a purchase in every window), in a function of 2 GB.
+ */
+export const SET_DAYS = 365
 
 /** One strategy of a set, with the series that it trades and its share. */
 export interface ScoredSetPart {
@@ -50,26 +65,34 @@ export interface ScoredSet {
   parts: readonly ScoredSetPart[]
 }
 
-/** The sets among these setups, as a bot with the newest engine trades them. */
-export const setsOf = (setups: readonly StrategySetup[]): ScoredSet[] =>
-  setups.flatMap((setup) => {
-    const parts = partsOfSetup(setup, null)
-    if (parts === null || isOneStrategy(parts)) return []
-    return {
-      name: setup.name,
-      parts: parts.map(({ version: { hash, rule }, market }) => ({
-        hash,
-        rule,
-        market,
-      })),
-    }
-  })
-
-export const SCORED_SETS: readonly ScoredSet[] = setsOf(BEST_SETUPS)
-
 const linePartsOf = ({ parts }: Pick<ScoredSet, "parts">): SetScorePart[] =>
   parts.map(({ hash, market }) => ({ hash, ...market }))
 export const keyOfSet = (set: ScoredSet): string => setKey(linePartsOf(set))
+
+/**
+ * The sets that these setups are, for a bot with the newest engine first. One with an older
+ * engine trades older versions of a setup, and its card shows the test of those.
+ */
+export function setsOf(setups: readonly StrategySetup[]): ScoredSet[] {
+  const found = new Map<string, ScoredSet>()
+  for (let engine = ENGINE_VERSION; engine > 0; engine--)
+    for (const setup of setups) {
+      const parts = partsOfSetup(setup, { engine }) ?? []
+      const set = {
+        name: setup.name,
+        parts: parts.map(({ version: { hash, rule }, market }) => ({
+          hash,
+          rule,
+          market,
+        })),
+      }
+      const key = keyOfSet(set)
+      if (parts.length > 0 && !found.has(key)) found.set(key, set)
+    }
+  return [...found.values()]
+}
+
+export const SCORED_SETS: readonly ScoredSet[] = setsOf(BEST_SETUPS)
 
 /** A set whose test has to be made, each strategy with the dataset that it reads. */
 export interface DueSet {
@@ -109,36 +132,46 @@ export async function dueSets(
         ? { key: keyOfSet(set), name: set.name, parts }
         : []
     })
-    .filter(({ key, parts }) => isDue(lines[key] ?? null, parts, now))
+    .filter(({ key, parts }) =>
+      isDue(lines[key] ?? null, parts, now, SET_SCORING)
+    )
     .sort((a, b) => testedTs(a.key) - testedTs(b.key))
 }
 
 /**
- * Tests one set. Its datasets share `maxMarkets`, so each is read equally far back.
- * Throws when a saved day cannot be read: the next run tries again.
+ * Tests one set on the newest days of its first strategy, so many of them. Throws when a
+ * saved day cannot be read: the next run tries again.
  */
 export async function testSet(
   store: DocumentStore,
   { parts }: DueSet,
   now: number,
-  maxMarkets: number,
+  newest: number,
   signal: AbortSignal
 ): Promise<SetScore> {
-  const manifests = new Map(
-    parts.map(({ manifest }) => [manifest.info.id, manifest])
-  )
-  const each = Math.floor(maxMarkets / manifests.size)
-  const markets = new Map<string, MarketBars[]>()
-  for (const [id, manifest] of manifests)
-    markets.set(id, await marketsOf(store, manifest, each, signal))
+  const since = (parts[0]?.manifest.info.to ?? 0) - newest * DAY
+  const contracts = new Map<string, MarketBars[]>()
+  const found: Testable<TestMarket>[] = []
+  for (const { rule, manifest } of parts) {
+    const saved: SavedDays = { store, manifest, signal }
+    const days = manifest.shards.filter(({ to }) => to > since)
+    if (isLadder(rule)) {
+      found.push(await testableHours(rule, saved, days))
+      continue
+    }
+    const { id } = manifest.info
+    const read = contracts.get(id) ?? (await marketsOf(saved, days))
+    contracts.set(id, read)
+    found.push(testable(rule, read))
+  }
   return {
     parts: linePartsOf({ parts }),
     testedTs: now,
     versions: Object.fromEntries(
-      Array.from(manifests, ([id, { info }]) => [id, info.version])
+      parts.map(({ manifest: { info } }) => [info.id, info.version])
     ),
-    scoring: SCORING,
-    ...resultOf(parts, markets),
+    scoring: SET_SCORING,
+    ...resultOf(parts, found),
   }
 }
 
@@ -148,20 +181,19 @@ export async function testSet(
  */
 function resultOf(
   parts: DueSet["parts"],
-  /** By dataset. */
-  read: ReadonlyMap<string, readonly MarketBars[]>
+  /** In the order of the parts. */
+  found: readonly Testable<TestMarket>[]
 ) {
   try {
-    const { from, to, days, account } = runSetBacktest({
-      parts: parts.map(({ rule, market, manifest: { info } }) => {
+    const { from, to, days, joined, account } = runSetBacktest({
+      parts: parts.map(({ rule, market, manifest: { info } }, at) => {
         const { series, share, grows } = market
-        const { markets, problem } = testable(rule, read.get(info.id) ?? [])
+        const { markets = [], problem = null } = found[at] ?? {}
         const cannot =
           problem ?? backtestProblem(rule, markets, DEFAULT_ACCOUNT)
-        if (cannot !== null)
-          throw new Error(
-            `On ${coinOfTicker(series)?.name ?? series}: ${cannot}`
-          )
+        const coin = coinOfTicker(series)?.name ?? series
+        const where = isLadder(rule) ? `${coin} (hourly levels)` : coin
+        if (cannot !== null) throw new Error(`On ${where}: ${cannot}`)
         return {
           rule,
           share,
@@ -174,7 +206,7 @@ function resultOf(
       locked: false,
       account: DEFAULT_ACCOUNT,
     })
-    return { from, through: to, days, account: runMoneyOf(account) }
+    return { from, through: to, days, joined, account: runMoneyOf(account) }
   } catch (error) {
     // The same days would throw again, so it waits for a new one like any other.
     return { problem: sentenceOf(error) }

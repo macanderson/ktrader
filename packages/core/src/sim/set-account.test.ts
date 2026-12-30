@@ -16,6 +16,7 @@ import type { MoneySizing } from "../money"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
+import { findVersion } from "../strategy/catalog"
 import { DOLLAR } from "../units"
 import { MIN_DAYS_TO_DRAW } from "./account"
 import { runBacktest, runSetBacktest } from "./backtest"
@@ -172,6 +173,69 @@ describe("the stake of several strategies on one result", () => {
   it("is the whole share of each while the shares fit into one stake", () => {
     // Half of $8.5492 buys 8.26, and the other half as well.
     expect(madeBy(0.5, 0.5)).toEqual([won(8.26), won(8.26)])
+  })
+})
+
+describe("the small edges behind the main rule", () => {
+  /** A version of the catalog by our own odds alone, so that the edge is known to the cent. */
+  const byModel = (id: string): Rule => {
+    const rule = findVersion(id)?.rule
+    if (rule?.entry.kind !== "edge") throw new Error(`No edge rule ${id}.`)
+    return { ...rule, entry: { ...rule.entry, odds: "model" } }
+  }
+  /** YES at 80 cents costs 81.12 with its fee. Only the first minute shows this edge. */
+  const once = (edge: number): MarketBars[] => {
+    const odds = new Uint16Array(15).fill(8_000)
+    odds[1] = Math.round((81.12 + edge) * 100)
+    const nightly = { odds, expectedMove: null, lastWindowSd: null }
+    return [
+      barsFrom(
+        Array.from({ length: 15 }, (): Row => [78, 80]),
+        { odds, nightly }
+      ),
+    ]
+  }
+  /** What the second one buys alone with a whole stake, and what each buys in the set, with the orders in its tally. */
+  const bought = (edge: number) => {
+    const markets = once(edge)
+    const [main, small] = [
+      part(byModel("learned-odds@12"), markets),
+      part(byModel("learned-odds@13"), markets, { share: 0.25, grows: true }),
+    ]
+    // The test makes 18.88 cents a contract. The balance is rounded once for each order.
+    const contracts = (made = 0) => Math.round(made / 1_888) / 100
+    return {
+      alone: play([part(small.rule, markets)]).parts.map(({ made }) =>
+        contracts(made)
+      ),
+      together: play([main, small]).parts.map(({ made, edge }) => [
+        contracts(made),
+        Math.round(edge?.reading.orders ?? 0),
+      ]),
+    }
+  }
+
+  it("buy a quarter of a stake where only they see an edge", () => {
+    // Half of the Kelly stake is 0.6 / 18.88 / 2 of $100: $1.589, or 1.95 contracts.
+    expect(bought(0.6)).toEqual({
+      alone: [1.95],
+      together: [
+        [0, 0],
+        [0.48, 1],
+      ],
+    })
+  })
+
+  it("buy and count nothing from 1 cent on, though the main rule leaves a rest of the stake", () => {
+    // $5.297 buy 6.52 at 81.12 cents. The bid of the main rule is on order at 79 cents without a
+    // fee, so 14.6 cents of the stake are left. A rule without a highest edge would buy 0.17 with them.
+    expect(bought(2)).toEqual({
+      alone: [0],
+      together: [
+        [6.52, 1],
+        [0, 0],
+      ],
+    })
   })
 })
 
@@ -389,32 +453,55 @@ describe("the days of a set", () => {
     expect(play(parts).kScores).toEqual(result.kScores)
   })
 
-  it("are those for which every strategy has data", () => {
-    const yes = days("A", "yes", "yes", "yes", "yes", "yes")
-    const late = days("B", "no", "no", "no", "no", "no", "no", "no")
-    // The first one has days 0 to 4 without day 3, and the second one days 2 to 6.
-    const parts = [
+  const yes = days("A", "yes", "yes", "yes", "yes", "yes")
+  const other = days("B", "no", "no", "no", "no", "no", "no", "no")
+  /** A set of two: the days of data of the first one, and those of the second. */
+  const withDays = (first: number[], second: number[]) =>
+    test([
       part(
         BY_ODDS,
-        yes.filter((_, day) => day !== 3)
+        first.flatMap((day) => yes[day] ?? [])
       ),
-      part(BY_ODDS, late.slice(2)),
-    ]
-    const result = test(parts)
-    expect(result).toMatchObject({
-      from: OPEN + 2 * DAY,
+      part(
+        BY_ODDS,
+        second.flatMap((day) => other[day] ?? [])
+      ),
+    ])
+
+  it("are those of the first strategy, and one whose data begins later joins then", () => {
+    expect(withDays([0, 1, 2, 4], [2, 3, 4, 5, 6])).toMatchObject({
+      from: OPEN,
       to: OPEN + 4 * DAY + 15 * MINUTE,
-      days: 2,
+      days: 4,
+      joined: [null, OPEN + 2 * DAY],
       account: {
-        days: 3,
-        tradingDays: 2,
-        parts: [{ trades: 2 }, { trades: 2 }],
+        days: 5,
+        tradingDays: 4,
+        parts: [{ trades: 4 }, { trades: 2 }],
       },
     })
-    expect(() =>
-      test([part(BY_ODDS, yes.slice(0, 2)), part(BY_ODDS, late.slice(2))])
-    ).toThrow("There is no day for which every strategy of this set has data.")
-    expect(() => test([])).toThrow("There is no day")
+    // What the first one has no data for is not tested, however old the data of another one is.
+    expect(withDays([1, 2], [0, 1, 2, 3])).toMatchObject({
+      from: OPEN + DAY,
+      days: 2,
+      joined: [null, null],
+    })
+  })
+
+  it("leave out a day without data of a strategy that has joined", () => {
+    expect(withDays([0, 1, 2, 3, 4], [1, 2, 4])).toMatchObject({
+      days: 4,
+      joined: [null, OPEN + DAY],
+      account: { parts: [{ trades: 4 }, { trades: 3 }] },
+    })
+  })
+
+  it("are none when no day has data for all of them", () => {
+    const none =
+      "There is no day for which every strategy of this set has data."
+    expect(() => withDays([0, 1], [2, 3])).toThrow(none)
+    expect(() => withDays([2, 3], [0, 1])).toThrow(none)
+    expect(() => test([])).toThrow(none)
   })
 
   it("before that still teach how far our own odds can be trusted", () => {
@@ -434,7 +521,8 @@ describe("the days of a set", () => {
     const idle = Array.from({ length: 3 }, (_, day) =>
       sixty({ ticker: `B-${day}`, openTs: from + day * DAY, odds: even })
     )
-    const set = play([part(blended, long), part(BY_ODDS, idle)])
+    // The first one says which days are tested.
+    const set = play([part(BY_ODDS, idle), part(blended, long)])
     const alone = runBacktest({
       ...part(blended, long),
       dataset: { ...dataset, lockedFrom: from },
@@ -444,11 +532,11 @@ describe("the days of a set", () => {
       account: account(),
     }).account
     expect(alone?.trades).toBeGreaterThan(0)
-    expect(set.parts[0]?.made).toBe((alone?.end ?? 0) - 100 * DOLLAR)
+    expect(set.parts[1]?.made).toBe((alone?.end ?? 0) - 100 * DOLLAR)
     // Without those days nobody knows whether our odds are any good.
     const recent = long.filter(({ openTs }) => openTs >= from)
-    const fresh = play([part(blended, recent), part(BY_ODDS, idle)])
-    expect(fresh.parts[0]?.made).not.toBe(set.parts[0]?.made)
+    const fresh = play([part(BY_ODDS, idle), part(blended, recent)])
+    expect(fresh.parts[1]?.made).not.toBe(set.parts[1]?.made)
   })
 })
 

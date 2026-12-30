@@ -1,13 +1,18 @@
 import type { MarketBars, Rule } from "@ktrader/core"
+import { BOT_REACTION } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import {
   LEARNED_ODDS,
   PATIENT_FAVORITE,
 } from "@ktrader/core/rules/learned-odds"
+import { replayRun } from "@ktrader/core/sim/backtest"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { summarizeDays, tallyDays } from "@ktrader/core/sim/stats"
 import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
@@ -357,5 +362,95 @@ describe("advanceStrategies", () => {
     const stats = summarizeDays(record?.versions[0]?.days ?? [])
     expect(stats).toMatchObject({ trades: 2 * 45 * 24, avgPaid: 7_900 })
     expect(await store.read(DOCUMENT)).toBeNull()
+  })
+})
+
+describe("advanceStrategies for a ladder rule", () => {
+  const LADDER = versionOf(LADDER_ABOVE_98)
+  /** The first of the days that a job goes back, and one more until now. */
+  const FIRST = CLOSE - (CLOSE % DAY) - 45 * DAY
+  const days = bitcoinDays({ seed: 5, days: 46, firstDay: FIRST })
+  const windows = days.flatMap((day) => day.windows)
+  const levels = days.flatMap((day) => day.hourly)
+
+  /** Kalshi's past, without the windows that closed at `missing`. */
+  const past =
+    (...missing: number[]): BarsLoader =>
+    ({ series, from, to }) =>
+      Promise.resolve(
+        (series === "KXBTCD" ? levels : windows).filter(
+          ({ kind, closeTs }) =>
+            closeTs >= from &&
+            closeTs <= to &&
+            !(kind === "updown" && missing.includes(closeTs))
+        )
+      )
+
+  /** A store in which the nightly odds of the levels have earned some trust until `now`. */
+  async function trustedStore(now: number): Promise<DocumentStore> {
+    const store = memoryStore()
+    await beginNightlyTrust(
+      store,
+      "KXBTCD",
+      (async function* () {
+        for (const { hourly } of days) {
+          const bars = hourly.filter(({ closeTs }) => closeTs <= now)
+          const through = bars.at(-1)?.closeTs
+          if (through !== undefined)
+            yield await Promise.resolve({ bars, through })
+        }
+      })()
+    )
+    return store
+  }
+  const follow = (store: DocumentStore, load: BarsLoader, now: number) =>
+    advanceStrategies(
+      ...([store, ME, "KXBTCD", load, now, undefined] as const),
+      [LADDER],
+      "nightly"
+    )
+  const recordOf = (store: DocumentStore) =>
+    readStrategies(store, ME, "KXBTCD", "nightly")
+
+  it("counts an hour once, with the trades of a backtest of the same days", async () => {
+    const store = await trustedStore(CLOSE)
+    while (await follow(store, past(), NOW));
+    const record = await recordOf(store)
+    expect(record?.through).toBe(CLOSE)
+    const [version] = record?.versions ?? []
+    const from = version?.from ?? Infinity
+    const { trades } = replayRun({
+      rule: LADDER_ABOVE_98,
+      markets: withWindowStrikes(levels, windows).filter(
+        ({ closeTs }) => closeTs > from && closeTs <= CLOSE
+      ),
+      reaction: BOT_REACTION,
+      dataset: { id: "btc-hourly", version: "1", lockedFrom: Infinity },
+      ...{ locked: false, tried: 1 },
+    })
+    expect(trades.length).toBeGreaterThan(100)
+    expect(version?.days).toEqual(tallyDays(trades))
+    const stats = summarizeDays(version?.days ?? [])
+    expect(stats.markets).toBe(stats.trades)
+  })
+
+  it("waits with an hour while the result of its window is still to come", async () => {
+    const store = await trustedStore(CLOSE)
+    while (await follow(store, past(CLOSE), NOW));
+    expect((await recordOf(store))?.through).toBe(CLOSE - HOUR)
+    // Nothing new, until the window is there.
+    expect(await follow(store, past(CLOSE), NOW + MINUTE)).toBe(false)
+    expect((await recordOf(store))?.through).toBe(CLOSE - HOUR)
+    await follow(store, past(), NOW + 2 * MINUTE)
+    const whole = await trustedStore(CLOSE)
+    while (await follow(whole, past(), NOW));
+    expect(await recordOf(store)).toEqual(await recordOf(whole))
+  })
+
+  it("goes on without an hour whose window never comes", async () => {
+    const store = await trustedStore(CLOSE)
+    const lost = CLOSE - 5 * HOUR
+    while (await follow(store, past(lost), NOW));
+    expect((await recordOf(store))?.through).toBe(CLOSE)
   })
 })

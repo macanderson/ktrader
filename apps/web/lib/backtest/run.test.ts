@@ -1,11 +1,19 @@
-import type { BacktestResult, CalendarEvent, MarketBars } from "@ktrader/core"
+import type {
+  BacktestResult,
+  CalendarEvent,
+  MarketBars,
+  Rule,
+} from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { runChecks } from "@ktrader/core/sim/robust"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import { errorsForTries, triesBar } from "@ktrader/core/tries"
 import { packBars } from "@ktrader/db/bars"
 import { describe, expect, it } from "vitest"
@@ -68,6 +76,20 @@ function ticketFor(
     },
     days: days.map(dayView),
   }
+}
+
+/** Runs a ticket for the open days on these markets, one list for each day. */
+async function runOn(
+  days: readonly MarketBars[][],
+  rule: Rule
+): Promise<FromWorker[]> {
+  const posted: FromWorker[] = []
+  await runTicket(ticketFor(OPEN, { rule }), DEFAULT_ACCOUNT, {
+    loadDay: ({ name }) =>
+      Promise.resolve(packBars(days[Number(name.replace(/\D/g, ""))] ?? [])),
+    post: (message) => posted.push(structuredClone(message)),
+  })
+  return posted
 }
 
 const OPEN = [0, 1, 2, 3, 4, 5, 6]
@@ -297,17 +319,7 @@ describe("runTicket", () => {
               },
             }))
       )
-    const on = async (days: MarketBars[][]) => {
-      const posted: FromWorker[] = []
-      await runTicket(ticketFor(OPEN, { rule }), DEFAULT_ACCOUNT, {
-        loadDay: ({ name }) =>
-          Promise.resolve(
-            packBars(days[Number(name.replace(/\D/g, ""))] ?? [])
-          ),
-        post: (message) => posted.push(structuredClone(message)),
-      })
-      return posted
-    }
+    const on = (days: MarketBars[][]) => runOn(days, rule)
 
     it("is tested on the days that have them, and the page says so", async () => {
       const posted = await on(withNights([4, 5, 6]))
@@ -353,6 +365,49 @@ describe("runTicket", () => {
       expect((await on(ladder)).at(-1)).toMatchObject({
         type: "failed",
         problem: "There is no data for this kind of market.",
+      })
+    })
+  })
+
+  describe("a rule on whole hours", () => {
+    const rule = LADDER_ABOVE_98
+    const HOURLY = bitcoinDays({ seed: 11, days: 7, firstDay: FIRST_DAY })
+    /** The levels of the open days, of which these have the start price of each hour's last 15 minutes. */
+    const withStrikes = (ready: readonly number[]): MarketBars[][] =>
+      HOURLY.map(({ hourly, windows }, day) =>
+        ready.includes(day) ? withWindowStrikes(hourly, windows) : hourly
+      )
+
+    it("counts an hour once, with the account beside it", async () => {
+      const posted = await runOn(withStrikes(OPEN), rule)
+      const result = resultOf(posted)
+      expect(result.all.trades).toBeGreaterThan(20)
+      expect(result.all.markets).toBe(result.all.trades)
+      expect(result.account?.trades).toBeGreaterThan(20)
+      expect(result).toEqual(
+        runBacktest({
+          rule,
+          reaction: BOT_REACTION,
+          dataset: ticketFor(OPEN).dataset,
+          markets: withStrikes(OPEN).flat(),
+          locked: false,
+          tried: 1,
+          account: DEFAULT_ACCOUNT,
+        })
+      )
+      expect(posted.at(-1)).not.toHaveProperty("fewerDays")
+    })
+
+    it("is tested on the days that have the start price, and the page says so", async () => {
+      expect((await runOn(withStrikes([0, 1]), rule)).at(-1)).toMatchObject({
+        type: "done",
+        fewerDays:
+          "This strategy buys around the price at which the last 15 minutes of an hour began. 2 of these 7 days have that price so far, so the test covers only those. ktrader adds it to the other days by itself. A later test covers more.",
+      })
+      expect((await runOn(withStrikes([]), rule)).at(-1)).toMatchObject({
+        type: "failed",
+        problem:
+          "This data does not say yet which levels of an hour this rule looks at. The data job adds that by itself.",
       })
     })
   })

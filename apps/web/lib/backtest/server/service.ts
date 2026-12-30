@@ -15,6 +15,7 @@
  * for missing storage.
  */
 import type { Rule, RuleMarket } from "@ktrader/core"
+import { contractKind } from "@ktrader/core/rule"
 import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type {
@@ -151,6 +152,7 @@ const MARKETS: Record<RuleMarket, string> = {
   updown: "the 15-minute markets",
   above: "the hourly levels",
   range: "the hourly ranges",
+  ladder: "the hourly levels",
 }
 
 const dayName = (ts: number): string => new Date(ts).toISOString().slice(0, 10)
@@ -347,12 +349,18 @@ const ALREADY_LOOKED = no(
   "This rule has had its look at the locked weeks. A rule gets one, whatever came of it."
 )
 
-const wrongMarket = (market: RuleMarket): Answer<never> =>
-  no(
-    409,
-    "wrong_market",
-    `This rule is for ${MARKETS[market]}, and this data holds other contracts. Pick the data that goes with the rule.`
-  )
+/** Null when the data holds the contracts that this rule buys. */
+const wrongMarket = (
+  { market }: Rule,
+  { info }: DatasetManifest
+): Answer<never> | null =>
+  contractKind(market) === info.kind
+    ? null
+    : no(
+        409,
+        "wrong_market",
+        `This rule is for ${MARKETS[market]}, and this data holds other contracts. Pick the data that goes with the rule.`
+      )
 
 const BAD_START = no(
   400,
@@ -408,7 +416,8 @@ export async function startRun(
         "not_committed",
         "This rule is not committed. Commit it first: after that it cannot be changed, and it gets one look at the locked weeks."
       )
-    if (saved.rule.market !== info.kind) return wrongMarket(saved.rule.market)
+    const wrong = wrongMarket(saved.rule, manifest)
+    if (wrong) return wrong
     const locked = days.filter((day) => day.locked)
     if (locked.length === 0)
       return no(
@@ -445,7 +454,8 @@ export async function startRun(
         `This rule cannot run. ${parsed.problems[0]?.message ?? "It is not a valid rule."}`
       )
     const { rule } = parsed
-    if (rule.market !== info.kind) return wrongMarket(rule.market)
+    const wrong = wrongMarket(rule, manifest)
+    if (wrong) return wrong
     const { from, to } = request
     const isAsked = (day: { to: number }): boolean =>
       day.to > from && day.to <= to

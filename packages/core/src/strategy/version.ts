@@ -21,8 +21,11 @@ import { contentHash } from "./canonical"
  *    `MOST_BUYS_OF_ENGINE_3`.
  * 5: the odds can come from the numbers that are learned again each night
  *    (`entry.numbers`).
+ * 6: a rule can trade all strikes of an hour as one market (`"ladder"` in `RuleMarket`).
+ * 7: the first bid of an order can stand one price step below the offer (`order.bidAt`),
+ *    and a rule can leave the larger edges to another one (`entry.maxEdge`).
  */
-export const ENGINE_VERSION = 5
+export const ENGINE_VERSION = 7
 
 /** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
 const MOST_BUYS_OF_ENGINE_3 = 100
@@ -47,7 +50,7 @@ function isSizeOfEngine3(size: Sizing): boolean {
 
 /** What decides which engine a rule needs. The body of a strategy version has no size. */
 type Asks = Pick<Rule, "entry" | "order"> &
-  Partial<Pick<Rule, "maxEntries" | "size">>
+  Partial<Pick<Rule, "market" | "maxEntries" | "size">>
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
@@ -57,11 +60,15 @@ type Asks = Pick<Rule, "entry" | "order"> &
  * it is started on one.
  */
 export function engineNeeded({
+  market,
   entry,
   order,
   maxEntries = 1,
   size,
 }: Asks): number {
+  if (order.kind === "take" && order.bidAt !== undefined) return 7
+  if (entry.kind === "edge" && entry.maxEdge !== undefined) return 7
+  if (market === "ladder") return 6
   if (entry.kind === "edge" && entry.numbers !== undefined) return 5
   if (maxEntries > MOST_BUYS_OF_ENGINE_3) return 4
   if (size !== undefined && !isSizeOfEngine3(size)) return 4

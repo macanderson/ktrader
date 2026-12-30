@@ -6,6 +6,7 @@ import {
 } from "@ktrader/core"
 import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { PRICE_ONE } from "@ktrader/core/units"
 import {
@@ -464,6 +465,43 @@ describe("the Strategies page", () => {
     })
   })
 
+  it("names the part of the hour that a rule on whole hours is tested on", async () => {
+    const who = { userId: "hourly", role: "owner" } as const
+    const store = blobStore()
+    const { db } = test
+    const tools = toolsFor("hourly", store, () => Promise.resolve(db))
+    const market = "Bitcoin, hourly levels, last 15 minutes"
+    await saveStrategies(store, who, "KXBTCD", {
+      through: NOW,
+      versions: [
+        {
+          hash: bodyHash(LADDER_ABOVE_98),
+          from: NOW - 2 * DAY,
+          days: sampleDays(NOW, 2, 24, 9_900, () => 24),
+        },
+      ],
+    })
+    await recordTrial(
+      db,
+      who,
+      trial({
+        id: "hour",
+        datasetId: "btc-hourly",
+        ts: NOW,
+        rule: LADDER_ABOVE_98,
+      })
+    )
+    const { strategies, problems } = await readStrategiesPage(tools)
+    expect(problems).toEqual([])
+    const [row] = strategies.flatMap(({ id, rows }) =>
+      id === "ladder-above-98" ? rows : []
+    )
+    expect(row).toMatchObject({
+      coins: [{ series: "KXBTCD", name: market }],
+      backtested: { series: "KXBTCD", market },
+    })
+  })
+
   it("says that the paper bot is on the paper run", async () => {
     const store = blobStore()
     const tools = toolsFor("proof", store, () => Promise.resolve(null))
@@ -759,6 +797,12 @@ describe("a bot that trades several strategies at once", () => {
           markets: [{ series, share: 0.25, grows: true }],
           ...{ pnl: 0, fees: 0, edge },
         },
+        {
+          id: "hourly",
+          strategy: bodyHash(LADDER_ABOVE_98),
+          markets: [{ series: "KXBTCD", share: 0.25, grows: true }],
+          ...{ pnl: 0, fees: 0, edge },
+        },
       ],
     })
     const { strategies, problems } = await readStrategiesPage(tools)
@@ -771,6 +815,10 @@ describe("a bot that trades several strategies at once", () => {
       [
         "version:learned-odds@2",
         "Stake now 44%, began at 25% (paper bot, Ethereum)",
+      ],
+      [
+        "version:ladder-above-98@1",
+        "Stake now 44%, began at 25% (paper bot, Bitcoin, hourly levels, last 15 minutes)",
       ],
     ])
   })

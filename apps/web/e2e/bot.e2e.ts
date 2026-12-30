@@ -632,7 +632,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Nothing trades now.")
   })
 
-  test("gives the bot with real money five strategies with one click, and leaves its settings and its start to the owner", async ({
+  test("gives the bot with real money seven strategies with one click, and leaves its settings and its start to the owner", async ({
     page,
     context,
   }) => {
@@ -642,13 +642,13 @@ test.describe("Bot", () => {
     const setups = best.getByRole("button", {
       name: /^Trade this setup with real money: .+$/,
     })
-    await expect(setups).toHaveCount(3)
+    await expect(setups).toHaveCount(4)
     await expect(setups.first()).toHaveText("Trade this setup")
     // The same scores and the same order as on paper.
-    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
+    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(4)
     await expect(setups.first()).toHaveAttribute(
       "aria-label",
-      "Trade this setup with real money: Bitcoin, both rules"
+      "Trade this setup with real money: Four coins, five strategies"
     )
     await expect(best).toContainText(
       "The bot trades the setup with the trading settings of this page, which stay as they are."
@@ -664,13 +664,13 @@ test.describe("Bot", () => {
     ).toHaveAttribute("href", "https://kalshi.com/account/exchange-indexes")
     await looksRight(page, "bot-real-setups")
     await best
-      .getByRole("button", { name: /: Four coins, five strategies$/ })
+      .getByRole("button", { name: /: Four coins, seven strategies$/ })
       .click()
 
     // The bot has it, so the card makes room. Nothing is started.
     await expect(best).toHaveCount(0)
     await expect(main).toContainText(
-      "5 strategies are assigned. The next start trades them."
+      "7 strategies are assigned. The next start trades them."
     )
     await expect(status).toContainText("Nothing trades now.")
     await expect(
@@ -680,11 +680,11 @@ test.describe("Bot", () => {
     const commands = panel(main, "Commands").getByRole("listitem")
     await expect(commands).toHaveCount(1)
     await expect(commands).toContainText(
-      "Assign 5 strategies on Bitcoin, Ethereum, Solana, and XRP"
+      "Assign 7 strategies on Bitcoin, Bitcoin (hourly levels, last 15 minutes), Ethereum, Solana, and XRP"
     )
     await show(main, "Setup")
     await expect(best).toContainText("The next start trades this.")
-    await expect(setups).toHaveCount(2)
+    await expect(setups).toHaveCount(3)
     await expect(panel(main, "Trading settings")).toContainText(
       "Trade size10Contracts each time"
     )
@@ -836,7 +836,7 @@ test.describe("Bot", () => {
     const setups = best.getByRole("button", { name: "Start over with $100 on" })
     await expect(setups).toHaveCount(1)
     await expect(best).toContainText(
-      'A newer version of the bot trades "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 10'
+      'A newer version of the bot trades "Four coins, seven strategies", "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 12'
     )
     await setups.click()
     // It runs from now on, so the card makes room.
@@ -853,7 +853,7 @@ test.describe("Bot", () => {
     ).toContainText("Start over with $100 on Learned odds")
   })
 
-  test("starts over on five strategies with one click, and on another setup from there", async ({
+  test("starts over on seven strategies with one click, and on another setup from there", async ({
     page,
     context,
   }) => {
@@ -861,38 +861,41 @@ test.describe("Bot", () => {
     const main = await open(page)
     const best = panel(main, "Our best setup")
     const setups = best.getByRole("button", { name: "Start over with $100 on" })
-    await expect(setups).toHaveCount(3)
+    await expect(setups).toHaveCount(4)
     await expect(best).toContainText(
-      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10"
+      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 12"
+    )
+    await expect(best).toContainText(
+      "Bitcoin (hourly levels, last 15 minutes), 25% of the stake to start with: Hourly levels above 98¢ 1"
     )
     // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
-    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
+    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(4)
     await expect(best).toContainText(
-      "These scores come from 30 days of prices, Nov 27 to Dec 27."
+      "These scores come from 60 days of prices, Oct 28 to Dec 27. Ethereum, Solana, and XRP are in the test only from Nov 27 on. Their data begins there."
     )
     await expect(setups.first()).toHaveAttribute(
       "aria-label",
-      "Start over with $100 on Bitcoin, both rules"
+      "Start over with $100 on Four coins, five strategies"
     )
     await looksRight(page, "bot-best-setups")
     await best
-      .getByRole("button", { name: "on Four coins, five strategies" })
+      .getByRole("button", { name: "on Four coins, seven strategies" })
       .click()
     await expect(best).toHaveCount(0)
-    await expect(main).toContainText("The bot is started on 5 strategies.")
+    await expect(main).toContainText("The bot is started on 7 strategies.")
     await show(main, "History")
     const newest = panel(main, "Commands").getByRole("listitem").first()
     await expect(newest).toContainText(
-      "Start over with $100 on 5 strategies on Bitcoin, Ethereum, Solana, and XRP"
+      "Start over with $100 on 7 strategies on Bitcoin, Bitcoin (hourly levels, last 15 minutes), Ethereum, Solana, and XRP"
     )
     // The others stay one click away.
     await show(main, "Setup")
     await expect(best).toContainText("The bot is on with this.")
-    await expect(setups).toHaveCount(2)
+    await expect(setups).toHaveCount(3)
     await looksRight(page, "bot-best-setups-on")
     await best.getByRole("button", { name: "on Bitcoin, both rules" }).click()
     await expect(main).toContainText("The bot is started on 2 strategies.")
-    await expect(setups).toHaveCount(2)
+    await expect(setups).toHaveCount(3)
     await show(main, "History")
     await expect(newest).toContainText(
       "Start over with $100 on 2 strategies on Bitcoin"
@@ -1457,6 +1460,76 @@ test.describe("Bot", () => {
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Stop")
+  })
+
+  test("follows a strategy on whole hours through the last quarter, and names the level that it bought", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "hours", true)
+    const main = await open(page)
+    const HOURS = "Bitcoin (hourly levels, last 15 minutes)"
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("Trades 2 strategies with paper money")
+    // The newest buy of both, by its own name: the 15-minute window closes at the same time.
+    await expect(status).toContainText("3 PM above $88,100, called at 2:47 PM")
+    await expect(status).toContainText("Contract 2:45 – 3:00 PM")
+    const now = panel(main, "Every strategy right now").getByRole("button")
+    await expect(now).toHaveCount(2)
+    await expect(now.nth(0)).toContainText("No buy at 2:48 PM")
+    await expect(now.nth(1)).toContainText(
+      "Bitcoin, hourly levels, last 15 minutes"
+    )
+    await expect(now.nth(1)).toContainText("YESbought at 2:47 PM for 99¢")
+    await now.nth(1).click()
+    await expect(status).toContainText("Hourly levels of 3 PM")
+    const call = panel(main, `Bot's call on ${HOURS}`)
+    await expect(call).toContainText(
+      "Hourly levels of 3 PM, traded 2:45 – 3:00 PM. YES wins at $88,100 or above"
+    )
+    await expect(call).toContainText("YES called at 2:47 PM")
+    await expect(call).toContainText(
+      "At 2:47 PM the bot called YES on 3 PM above $88,100: buy 25 at 99¢ or better."
+    )
+    await expect(call).toContainText("YES cost at 2:47 PM99¢")
+    await expect(
+      call.getByRole("link", { name: "Open the contract on Kalshi" })
+    ).toHaveAttribute("href", /kxbtcd-26dec2815/i)
+    // Each look names the level that was the best one. After its only buy the rule buys no more in this hour.
+    const looks = panel(main, "Every decision on this hour").getByRole(
+      "listitem"
+    )
+    await expect(looks).toHaveCount(13)
+    await expect(looks.nth(0)).toContainText("No buy$88,200YES")
+    await expect(looks.nth(1)).toContainText("Bought$88,100YES")
+    await expect(looks.nth(2)).toContainText("No buy")
+    await expect(looks.nth(3)).toContainText("To come")
+    await looksRight(page, "bot-hours-live")
+
+    await show(main, "Setup")
+    const strategies = panel(main, "Strategies")
+    const cards = strategies.getByRole("listitem")
+    await expect(cards).toHaveCount(2)
+    await expect(cards.nth(1)).toContainText("Hourly levels above 98¢ 1")
+    await expect(cards.nth(1)).toContainText(
+      "Bitcoin, hourly levels, last 15 minutesStake now 25%, began at 25%"
+    )
+    await looksRight(page, "bot-hours")
+    await strategies.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    const coin = form.getByRole("listitem").nth(1).getByLabel("Coin")
+    await expect(coin).toHaveValue("KXBTCD")
+    await expect(coin.getByRole("option")).toHaveText([
+      "Bitcoin, hourly levels, last 15 minutes",
+    ])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-hours-change.png`,
+    })
+    await page.keyboard.press("Escape")
+    await show(main, "History")
+    await expect(panel(main, "Commands")).toContainText(
+      `Assign 2 strategies on Bitcoin and ${HOURS}`
+    )
   })
 
   test("shows what each of several strategies made, adds one on another coin, and goes back to one", async ({

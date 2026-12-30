@@ -298,6 +298,44 @@ describe("runScoreStrategies", () => {
     expect((await linesOf(store))[NIGHTLY.hash]).toMatchObject({ days: 1 })
   })
 
+  it.each([
+    // The price of the side that is bought, in hundredths of a cent, and the odds of the night.
+    ["learned-odds@12", "learned-odds@10", 8_000, 0.95],
+    ["above-98@2", "above-98@1", 9_860, 0.995],
+  ])(
+    "tests %s, which bids below the offer first, and finds what %s finds without the bid",
+    async (id, plain, ask, odds) => {
+      const store = blobLike()
+      const days = Array.from({ length: 30 }, (_, day) =>
+        dayOfMarkets(day, odds).map((market) => ({
+          ...market,
+          // Two steps apart, so that the bid has a place of its own.
+          bid: market.bid.map(() => (ask > 9_000 ? ask - 20 : ask - 200)),
+          ask: market.ask.map(() => ask),
+          result: "yes" as const,
+        }))
+      )
+      await publish(store, BTC, days)
+      const both = [id, plain].map((one) =>
+        versionWhere((version) => version.id === one)
+      )
+      expect((await run(store, { catalog: both })).did).toMatchObject({
+        tested: { "btc-15m": 2 },
+        problem: null,
+      })
+      const lines = await linesOf(store)
+      const [withBid, without] = both.map(({ hash }) => {
+        const line = lines[hash]
+        if (!line || "problem" in line) throw new Error("It was not tested.")
+        return line
+      })
+      expect(withBid?.stats.trades).toBeGreaterThan(20)
+      // Bars of a minute do not show a bid of 5 seconds, so both make the same.
+      expect(withBid?.stats).toEqual(without?.stats)
+      expect(withBid?.account).toEqual(without?.account)
+    }
+  )
+
   it("goes on after a strategy that throws", async () => {
     const store = blobLike()
     await publish(store, BTC, usual(2))

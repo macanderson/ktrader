@@ -1,20 +1,11 @@
 import type { RunMoney } from "@ktrader/core/account"
-import {
-  BEST_SETUPS,
-  BEST_VERSIONS,
-  findVersion,
-} from "@ktrader/core/strategy/catalog"
+import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, updateDocument } from "@ktrader/db"
 import { keyOfSet, SCORED_SETS } from "@ktrader/live/jobs/score-sets"
-import {
-  scoresDocument,
-  type SetScore,
-  setScoresDocument,
-  type StrategyScore,
-} from "@ktrader/live/scores"
+import { type SetScore, setScoresDocument } from "@ktrader/live/scores"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { readSetupTests } from "./setup-tests"
@@ -35,47 +26,18 @@ const money = (end: number): RunMoney => ({
   days: 61,
   kScores: null,
 })
-const BASE = { testedTs: THROUGH, scoring: 1, from: FROM, through: THROUGH }
-
 const ofSet = (end: number): SetScore => ({
-  ...BASE,
+  ...{ testedTs: THROUGH, scoring: 1, from: FROM, through: THROUGH, days: 61 },
   parts: [{ hash: "a", series: "KXBTC15M", share: 0.5 }],
   versions: { "btc-15m": "1" },
-  days: 61,
   account: money(end),
 })
-const ofStrategy = (hash: string, account?: RunMoney): StrategyScore => ({
-  ...BASE,
-  parts: [{ hash, share: 1 }],
-  version: "1",
-  days: 61,
-  stats: {
-    ...{ trades: 40, markets: 38, days: 61, net: 90, margin: 110, t: 1.4 },
-    ...{ winRate: 0.62, avgPaid: 5_900, pnl: 3_600_000, fees: 4 * DOLLAR },
-    ...{ maxDrawdown: 9 * DOLLAR, worstDay: -5 * DOLLAR, bestDay: 6 * DOLLAR },
-  },
-  verdict: "could_be_luck",
-  ...(account && { account }),
-})
-
-const hashOf = (id = ""): string => {
-  const version = findVersion(id)
-  if (!version) throw new Error(`The catalog has no ${id}.`)
-  return version.hash
-}
 
 const writeSets = (
   store: DocumentStore,
   sets: Record<string, SetScore>
 ): Promise<unknown> =>
   updateDocument(store, setScoresDocument(OWNER), () => ({ sets }))
-const writeStrategies = (
-  store: DocumentStore,
-  strategies: Record<string, StrategyScore>
-): Promise<unknown> =>
-  updateDocument(store, scoresDocument(OWNER, "btc-15m"), () => ({
-    strategies,
-  }))
 
 const read = (store: DocumentStore) => readSetupTests({ store, viewer: OWNER })
 
@@ -84,15 +46,13 @@ afterEach(() => void vi.restoreAllMocks())
 describe("the nightly tests of our setups", () => {
   it("are found for every setup of the card under the name that its plan gives it", async () => {
     const store = memoryStore()
-    // As the job writes them: a line for each set, and one for the strategy that trades alone.
+    // As the job writes them: a line for each setup, and more for what older engines trade of it.
     await writeSets(
       store,
       Object.fromEntries(
         SCORED_SETS.map((set, at) => [keyOfSet(set), ofSet(200 + at)])
       )
     )
-    const alone = hashOf(BEST_VERSIONS[0])
-    await writeStrategies(store, { [alone]: ofStrategy(alone, money(300)) })
     const tests = await read(store)
     // The page of the bot with real money reads the same ones.
     const real: BotOwner = { ...OWNER, side: "real" }
@@ -100,34 +60,34 @@ describe("the nightly tests of our setups", () => {
     expect(
       BEST_SETUPS.map((setup) => tests?.[planOfSetup(setup, NEWEST)?.key ?? ""])
     ).toEqual(
-      [200, 201, 300].map((end) => ({
+      BEST_SETUPS.map((_, at) => ({
         days: 61,
         from: FROM,
         through: THROUGH,
-        account: money(end),
+        account: money(200 + at),
       }))
     )
   })
 
-  it("are there for the version that an older bot trades alone", async () => {
-    const store = memoryStore()
-    const [setup] = BEST_SETUPS.slice(-1)
-    const plan = setup && planOfSetup(setup, BEFORE)
-    if (!plan) throw new Error("An older bot trades one of its versions.")
-    expect(plan.better).toHaveLength(1)
-    const older = BEST_VERSIONS.map(hashOf).find((hash) =>
-      plan.key.startsWith(hash)
+  it("have a line for what each older bot can trade of a setup", () => {
+    const keys = SCORED_SETS.map(keyOfSet)
+    const older = Array.from({ length: ENGINE_VERSION }, (_, engine) => ({
+      ...NEWEST,
+      engine,
+    }))
+    const plans = [BEFORE, ...older].map((bot) =>
+      BEST_SETUPS.flatMap((setup) => planOfSetup(setup, bot) ?? [])
     )
-    if (!older) throw new Error("The key names the version.")
-    await writeStrategies(store, { [older]: ofStrategy(older, money(250)) })
-    expect(await read(store)).toEqual({
-      [plan.key]: {
-        days: 61,
-        from: FROM,
-        through: THROUGH,
-        account: money(250),
-      },
-    })
+    // Every bot is offered something, and an old one trades an older version of it.
+    expect(plans[0]?.map(({ better }) => better.length)).toEqual([1])
+    for (const { key } of plans.flat()) expect(keys).toContain(key)
+  })
+
+  it("say from when on a strategy was in the test, when its data begins later", async () => {
+    const store = memoryStore()
+    const joined = [null, FROM + 5 * 86_400_000]
+    await writeSets(store, { a: { ...ofSet(200), joined } })
+    expect(await read(store)).toMatchObject({ a: { days: 61, joined } })
   })
 
   it("say why a setup cannot be tested", async () => {
@@ -140,12 +100,10 @@ describe("the nightly tests of our setups", () => {
     expect(await read(store)).toEqual({ a: { problem } })
   })
 
-  it("are none before the first night, of a damaged document, and of a test that says nothing of money", async () => {
+  it("are none before the first night and of a damaged document", async () => {
     const store = memoryStore()
     expect(await read(store)).toEqual({})
     await store.write("strategies/owner/scores/sets.json", "{")
-    const alone = hashOf(BEST_VERSIONS[0])
-    await writeStrategies(store, { [alone]: ofStrategy(alone) })
     expect(await read(store)).toEqual({})
   })
 

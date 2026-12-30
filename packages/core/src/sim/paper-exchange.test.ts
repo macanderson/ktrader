@@ -16,7 +16,8 @@ import { createRandom } from "../testing/random"
 import { DOLLAR } from "../units"
 import { createPaperExchange } from "./paper-exchange"
 import type { PaperEvent, PaperExchange } from "./paper-exchange"
-import { CLOSE, market, OPEN, requestWith } from "./testing"
+import { judgeTurn } from "./rule-engine"
+import { CLOSE, market, OPEN, requestWith, ruleWith, viewWith } from "./testing"
 
 const DELAY = 100
 const START = OPEN + 60_000
@@ -1138,5 +1139,61 @@ describe("any sequence of events", () => {
     }
     expect(answers.taken).toBeGreaterThan(500)
     expect(answers.refused).toBeGreaterThan(200)
+  })
+})
+
+describe("the first bid of a turn that stands one price step below the offer", () => {
+  const RULE = ruleWith({
+    every: 60,
+    size: { kind: "contracts", contracts: 10 },
+    order: {
+      kind: "take",
+      maxSlippage: 10,
+      bidFirst: 5,
+      bidAt: "below_offer",
+    },
+  })
+  /** The bid that the rule sends for these prices, on an exchange that shows them, with what came of it when it arrived. */
+  function bidOf(bids: Levels, asks: Levels) {
+    const { paper, order } = open({ bids, asks })
+    const [bid, ask] = [levels(bids)[0]?.price, levels(asks)[0]?.price]
+    const { request } = judgeTurn(
+      RULE,
+      viewWith({ ts: START, bid, ask }),
+      START
+    )
+    if (request === null) throw new Error("The rule sent nothing.")
+    return { paper, request, events: order(request) }
+  }
+  const sell = (paper: PaperExchange, cents: number, contracts: number) =>
+    paper.push(printAt(START + 1_000, cents, contracts, "no"), START + 1_000)
+
+  it("is the first in its line where nobody else bids, and pays no fee", () => {
+    const { paper, request, events } = bidOf([[48, 100]], [[52, 100]])
+    expect(request).toMatchObject({ price: 5_100, postOnly: true })
+    expect(ordersIn(events)).toMatchObject([{ status: "resting" }])
+    // The first four contracts that somebody sells at 51 cents are ours.
+    const sold = sell(paper, 51, 4)
+    expect(deals(sold)).toEqual([[51, 4]])
+    expect(fillsIn(sold)).toMatchObject([{ maker: true, fee: 0 }])
+    expect(held(paper)).toBe(4)
+  })
+
+  it("waits behind the others where the best bid stands there already", () => {
+    const { paper, request } = bidOf([[51, 100]], [[52, 100]])
+    expect(request.price).toBe(5_100)
+    expect(deals(sell(paper, 51, 100))).toEqual([])
+    expect(
+      deals(paper.push(printAt(START + 1_500, 51, 6, "no"), START + 1_500))
+    ).toEqual([[51, 6]])
+  })
+
+  it("is refused when the offer came down to it on the way", () => {
+    const { paper, order } = open({ bids: [[48, 100]], asks: [[52, 100]] })
+    paper.push(bookAt(START, [[48, 100]], [[51, 100]]), START)
+    expect(ordersIn(order({ price: 5_100, postOnly: true }))).toMatchObject([
+      { status: "rejected", error: "It would have traded at once." },
+    ])
+    expect(held(paper)).toBe(0)
   })
 })

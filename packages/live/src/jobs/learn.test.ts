@@ -164,6 +164,40 @@ describe("learn", () => {
     expect(report).toMatchObject({ state: "up_to_date", between: 2 })
   })
 
+  it("counts such a window once too when a ladder rule needs its strike", async () => {
+    const store = blobLike()
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    await rememberNights(store, { nights: { BTC: MIDNIGHT + DAY } })
+    for (const series of ["KXBTC15M", "KXBTCD"])
+      await beginNightlyTrust(
+        store,
+        series,
+        (async function* () {
+          yield await Promise.resolve({
+            bars: [windowAt(MIDNIGHT, 0.7, 0.7)],
+            through: MIDNIGHT,
+          })
+        })()
+      )
+    const past = fakePast({ ...SHORT, nightly: 0.7 })
+    const ODD = MIDNIGHT + 3 * HOUR
+    const reads: string[] = []
+    const { between } = await learn({
+      ...{ store, viewer, clock: clockAt(NOW), until: NOW + 10 * MINUTE },
+      load: async (request, signal) => {
+        const bars = await past.load(request, signal)
+        if (request.series !== "KXBTC15M") return bars
+        return bars.map((one) => {
+          if (one.closeTs !== ODD) return one
+          reads.push(one.ticker)
+          return { ...one, result: 4_000 }
+        })
+      },
+    })
+    expect(reads.length).toBeGreaterThan(1)
+    expect(between).toBe(1)
+  })
+
   it("starts another day only when there is time to finish it", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)

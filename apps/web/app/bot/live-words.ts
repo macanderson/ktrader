@@ -7,14 +7,101 @@ import { paidMore } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
-import { bitcoin, cents, countdown, timeOfDay } from "@ktrader/ui/lib/format"
+import {
+  bitcoin,
+  cents,
+  countdown,
+  hourOfDay,
+  timeOfDay,
+  timeRange,
+} from "@ktrader/ui/lib/format"
 import { callWord } from "@ktrader/ui/lib/words"
 import type { BuyNews } from "../../lib/live"
-import { tickerName } from "../../lib/records"
+import { kindOf, levelOf, sideOn, tickerName } from "../../lib/records"
+import { marketName, nameInSentence } from "../strategies/markets"
 
 import type { Cell, Holding, LiveView, PartNow } from "./live"
 
 const UPDOWN: MarketKind = "updown"
+
+/** What a strategy decides on: one contract, or for a ladder rule one hour. */
+const windowName = ({ kind }: Pick<LiveView, "kind">): string =>
+  kind === UPDOWN ? "contract" : "hour"
+
+/** Beside the time that is left: what trades until then. */
+export function windowWords({
+  window,
+  kind,
+}: Pick<LiveView, "window" | "kind">): string {
+  if (window === null) return "Kalshi is closed for maintenance"
+  const { openTs, closeTs } = window
+  return kind === UPDOWN
+    ? `Contract ${timeRange(openTs, closeTs)}`
+    : `Hourly levels of ${hourOfDay(closeTs)}`
+}
+
+/** What the card is about: when it trades, and where its first side wins. */
+export function contractWords({
+  window,
+  kind,
+  contract,
+  target,
+  decimals,
+}: Pick<
+  LiveView,
+  "window" | "kind" | "contract" | "target" | "decimals"
+>): string {
+  if (window === null) return "No contract trades right now"
+  const time = timeRange(window.openTs, window.closeTs)
+  if (kind === UPDOWN)
+    return `${time}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
+  const level = contract === null ? null : levelOf(contract)
+  return `Hourly levels of ${hourOfDay(window.closeTs)}, traded ${time}${level === null ? "" : `. YES wins at ${level} or above`}`
+}
+
+/** Beside the newest buy of all strategies: when it was called, and on what where the side alone does not say it. */
+export function calledWords({
+  calls,
+  parts,
+}: Pick<LiveView, "calls" | "parts">): string | null {
+  const [newest] = calls
+  if (newest === undefined) return null
+  const { ticker, turn } = newest
+  const name =
+    kindOf(ticker) !== UPDOWN
+      ? tickerName(ticker)
+      : parts.length > 1
+        ? (coinOfTicker(ticker)?.name ?? null)
+        : null
+  const more = calls.length > 1 ? `, and ${calls.length - 1} more` : ""
+  return `${name === null ? "Called" : `${name}, called`} at ${timeOfDay(turn)}${more}`
+}
+
+/** The title over the minutes of a window, and what each of their boxes shows. */
+export function minuteWords(view: LiveView): {
+  title: string
+  description: string
+} {
+  const { kind, live, told, part, parts } = view
+  const { needed = null, neededBelow } = live ?? told ?? {}
+  const below =
+    neededBelow === undefined ? "" : ` and stay below ${cents(neededBelow)}`
+  const reach =
+    needed === null ? "" : `, which has to reach ${cents(needed)}${below}`
+  if (kind !== UPDOWN)
+    return {
+      title: "Every decision on this hour",
+      description: `The bot looks at four levels once a minute. Each box shows the best of them, with its better side, its odds, its price and its edge after the fee${reach}`,
+    }
+  const name =
+    parts.length > 1
+      ? `${nameInSentence(marketName(part.series, part.rule))} contract`
+      : "contract"
+  return {
+    title: `Every decision on this ${name}`,
+    description: `The bot decides once a minute. Each box shows the better side, its odds, its price and its edge after the fee${reach}`,
+  }
+}
 
 /** "1¢ more than the bot". Null while the bot's own price is not known. */
 export function comparedWords(
@@ -41,9 +128,11 @@ function filledWords({ filled, paid, qty }: Decision): string | null {
 
 /** One decision of the bot, as a sentence or two. */
 export function decisionWords(decision: Decision): string {
-  const { outcome, side, limit, qty, why, turn } = decision
+  const { ticker, outcome, side, limit, qty, why, turn } = decision
   const at = timeOfDay(turn)
-  const word = side === null ? "one side" : callWord(UPDOWN, side)
+  // An hour has several levels, so what the bot wanted says which one it was.
+  const on = kindOf(ticker) === UPDOWN ? "" : ` on ${tickerName(ticker)}`
+  const word = `${side === null ? "one side" : sideOn(ticker, side)}${on}`
   switch (outcome) {
     case "bought": {
       const order =
@@ -69,8 +158,8 @@ export function botWords(view: LiveView): string {
   const told = bought ?? last
   if (told !== null) return decisionWords(told)
   return isDeciding
-    ? "The bot has not decided on this contract yet."
-    : "The bot is not running, so it makes no call on this contract."
+    ? `The bot has not decided on this ${windowName(view)} yet.`
+    : `The bot is not running, so it makes no call on this ${windowName(view)}.`
 }
 
 /** What one strategy did on its contract, in a few words. Its side stands beside them. */
@@ -98,7 +187,7 @@ export function liveWords({
   readsPrices,
 }: LiveView): string | null {
   if (!readsPrices)
-    return "This page reads live prices of Bitcoin only. The numbers here are the ones that the bot itself saw."
+    return "This page reads live prices of Bitcoin's 15-minute windows only. The numbers here are the ones that the bot itself saw."
   if (live === null)
     return "There are no live prices of this contract here yet."
   if (isOld) return "The newest price is too old to act on."
@@ -112,15 +201,27 @@ export function liveWords({
 
 /** When the bot decides next. */
 export function nextWords(
-  { nextTs, isDeciding }: Pick<LiveView, "nextTs" | "isDeciding">,
+  view: Pick<LiveView, "nextTs" | "isDeciding" | "kind">,
   now: number
 ): string {
+  const { nextTs, isDeciding } = view
   if (nextTs !== null)
     return `The bot decides next at ${timeOfDay(nextTs)}, in ${countdown(nextTs - now)}.`
   return isDeciding
-    ? "The bot makes no more decisions on this contract."
+    ? `The bot makes no more decisions on this ${windowName(view)}.`
     : "The bot is not deciding right now."
 }
+
+/** The big words of the card while there is no call, and the note beside "None". */
+export const noCallWords = (
+  view: Pick<LiveView, "call" | "kind">
+): { title: string; note: string } =>
+  view.call.kind === "none" && view.call.isOver
+    ? {
+        title: `No call on this ${windowName(view)}`,
+        note: `Decides no more on this ${windowName(view)}`,
+      }
+    : { title: "No call yet", note: "Not deciding" }
 
 /** What has to happen for a position to pay. */
 export function goalWords({
@@ -159,7 +260,7 @@ export function buyNews(decision: Decision): BuyNews | null {
     ticker,
     leg,
     side,
-    title: `The bot called ${callWord(UPDOWN, side)}`,
+    title: `The bot called ${sideOn(ticker, side)}`,
     detail:
       qty === null || limit === null
         ? `${tickerName(ticker)}.`

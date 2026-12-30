@@ -12,6 +12,7 @@ import {
   isBotSilent,
   knowsMoney,
   knowsOpenEnds,
+  ladderProbes,
   moneyOf,
   needsTenths,
   permission,
@@ -36,7 +37,9 @@ import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
+import { ABOVE_98 } from "./rules/above-98"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
+import { LADDER_ABOVE_98 } from "./rules/ladder-above-98"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
 import { SAMPLE_RULES } from "./testing/sample-rules"
 import { market, ruleWith } from "./sim/testing"
@@ -328,6 +331,11 @@ describe("the checksum of a rule", () => {
     expect(planProblem(planFor(nightly), 4)).toBe(
       "This strategy needs engine 5, and this version has engine 4. Update the bot first."
     )
+    expect(planProblem(planFor(LADDER_ABOVE_98))).toBe(null)
+    expect(planProblem(planFor(LADDER_ABOVE_98), 6)).toBe(null)
+    expect(planProblem(planFor(LADDER_ABOVE_98), 5)).toBe(
+      "This strategy needs engine 6, and this version has engine 5. Update the bot first."
+    )
     // One strategy of several is enough.
     const legs = [
       { id: "a", rule: EVERY_MINUTE, markets: [{ series: "A", share: 1 }] },
@@ -542,6 +550,34 @@ describe("the checksum of a rule whose prices lie between the whole cents of the
     expect(needsTenths(ruleWith({ filters: { price: { min, max } } }))).toBe(
       needs
     )
+  })
+})
+
+describe("the checksum of a rule for the ladder of an hour", () => {
+  const probes = ladderProbes(LADDER_ABOVE_98) as [string, unknown[]][]
+  const bought = probes.filter(([, intents]) => intents.length > 0)
+
+  it("rests on markets on which each of the four strikes is the best one at times, and on some without any", () => {
+    const times = (strike: number) =>
+      bought.filter(([ticker]) => ticker.endsWith(`-${strike}`)).length
+    for (const strike of [0, 1, 2, 3]) expect(times(strike)).toBeGreaterThan(20)
+    expect(probes.length - bought.length).toBeGreaterThan(40)
+    const text = JSON.stringify(bought)
+    expect(text).toContain('"book":"bid"')
+    expect(text).toContain('"book":"ask"')
+  })
+
+  it("covers the choice in every kind of name, and in no name of another rule", () => {
+    const twice = () => 2 * CONTRACT
+    // Two of these names are made on whole cents, on which this rule never orders. The ladder shows the change to them.
+    for (const kind of ["r1-", "r2-", "r3-"])
+      expect(checksumLike(kind, LADDER_ABOVE_98, twice)).not.toBe(
+        checksumLike(kind, LADDER_ABOVE_98)
+      )
+    for (const kind of ["r1-", "r2-"])
+      expect(checksumLike(kind, ABOVE_98, twice)).toBe(
+        checksumLike(kind, ABOVE_98)
+      )
   })
 })
 

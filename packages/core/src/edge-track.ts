@@ -112,7 +112,8 @@ export interface UnboughtContract {
 /**
  * One contract of a signal whose order did not leave for want of money, so that
  * the measure goes on while a strategy cannot trade. It counts as bought at the
- * price the rule saw and held to the result.
+ * price the rule saw and held to the result. For a rule that bids first that is what
+ * it pays when nobody meets its bid, so its measure is never better than its orders.
  *
  * Null where nobody can say what an order would have made: the rule has no odds
  * or no price, its order waits in the book and may never fill, or the rule sells
@@ -124,7 +125,7 @@ export function unboughtContract(
   view: MarketView
 ): UnboughtContract | null {
   const { order, exit } = rule
-  if (order.kind !== "take" || order.bidFirst !== undefined) return null
+  if (order.kind !== "take") return null
   const holds =
     exit.target === null &&
     exit.stop === null &&

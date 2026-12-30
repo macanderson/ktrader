@@ -1,5 +1,5 @@
 /** Builders for tests of rules, orders and backtests. Nothing in the app imports this, and all numbers are made up. */
-import type { MarketBars } from "../backtest"
+import type { LadderHour, MarketBars } from "../backtest"
 import type { MarketView } from "../engine"
 import type { MarketSpec } from "../market"
 import { normCdf } from "../math/normal"
@@ -9,6 +9,7 @@ import type { ExitPlan, Filters, Rule } from "../rule"
 import { createRandom } from "../testing/random"
 import { FINE_TAILS } from "../ticks"
 import { CENT, CONTRACT } from "../units"
+import { hourName } from "./ladder-hour"
 
 const MINUTE = 60_000
 /** 10 AM in New York on a Monday. */
@@ -164,6 +165,55 @@ export function barsFrom(
     lastWindowSd: null,
     ...changes,
   }
+}
+
+/** What a strike of an hour offers at the end of a minute, in cents: YES at `ask`, and NO at 100 less `bid`. `odds` are those of YES. */
+export interface StrikeOffer {
+  bid?: number
+  ask?: number
+  odds: number
+}
+/** YES at 99¢, and NO at 99¢, with these odds in percent that the side wins. */
+export const yesAt99 = (odds: number): StrikeOffer => ({ ask: 99, odds })
+export const noAt99 = (odds: number): StrikeOffer => ({
+  bid: 1,
+  ask: 2,
+  odds: 100 - odds,
+})
+
+/**
+ * A strike as an hour of a ladder rule has it: 100 dollars above the one before it, with
+ * these offers at the end of minutes 1 to 15 of the last quarter. In a minute that is
+ * left out, YES costs 60¢ and is worth it, so the rule buys nothing.
+ */
+export function ladderStrike(
+  n: number,
+  offers: Readonly<Record<number, StrikeOffer>>,
+  changes: Partial<MarketBars> = {}
+): MarketBars {
+  const all = Array.from(
+    { length: 15 },
+    (_, bar): StrikeOffer => offers[bar + 1] ?? { ask: 60, odds: 60 }
+  )
+  return barsFrom(
+    all.map(({ ask = 0, bid = Math.max(0, ask - 1) }) => [bid, ask]),
+    {
+      ticker: `STRIKE-${n}`,
+      kind: "above",
+      floorStrike: 50_000 + 100 * n,
+      odds: Uint16Array.from(all, ({ odds }) => Math.round(odds * CENT)),
+      ...changes,
+    }
+  )
+}
+
+/** The hour that these strikes belong to, as `ladderHours` makes it. */
+export const ladderHour = (...strikes: MarketBars[]): LadderHour => {
+  const [first] = strikes
+  if (!first) throw new Error("An hour has a strike at least.")
+  const { openTs, closeTs, stepMs } = first
+  const ticker = hourName(first)
+  return { kind: "ladder", ticker, openTs, closeTs, stepMs, strikes }
 }
 
 /**

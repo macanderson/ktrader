@@ -83,8 +83,9 @@ const planOf = (setup: StrategySetup, status = STATUS) => {
   if (found === null) throw new Error(`Nobody can trade "${setup.name}".`)
   return found.plan
 }
-const [FOUR_COINS, BOTH, ALONE] = BEST_SETUPS
-if (!FOUR_COINS || !BOTH || !ALONE) throw new Error("There are three setups.")
+const [SEVEN, FIVE, BOTH, ALONE] = BEST_SETUPS
+if (!SEVEN || !FIVE || !BOTH || !ALONE)
+  throw new Error("There are four setups.")
 
 /** One strategy on Bitcoin, whatever its version. */
 const only = (...versions: string[]): StrategySetup => ({
@@ -99,7 +100,7 @@ const RUNS: BotControl = {
   updatedTs: OPENED,
   enabled: true,
   mode: "paper",
-  plan: planOf(FOUR_COINS),
+  plan: planOf(SEVEN),
   limits: PAPER_LIMITS,
   money: { ...DEFAULT_MONEY, openedTs: OPENED },
   armedTs: OPENED,
@@ -166,7 +167,11 @@ const card = (
 const keyOf = (setup: StrategySetup, status = STATUS): string =>
   planOfSetup(setup, status)?.key ?? ""
 /** A nightly test of 61 days, from one midnight in UTC to another. The amounts are made up. */
-const scored = (profit: number, safety: number): SetupTest => ({
+const scored = (
+  profit: number,
+  safety: number,
+  middle = 200
+): Extract<SetupTest, { days: number }> => ({
   days: 61,
   from: Date.UTC(2026, 9, 29),
   through: Date.UTC(2026, 11, 29),
@@ -181,8 +186,8 @@ const scored = (profit: number, safety: number): SetupTest => ({
       paths: 2_000,
       start: 100 * DOLLAR,
       low: 80 * DOLLAR,
-      middle: 200 * DOLLAR,
-      high: 400 * DOLLAR,
+      middle: middle * DOLLAR,
+      high: 2 * middle * DOLLAR,
       profitable: 0.7,
       dead: 0,
       fall: 0.2,
@@ -200,6 +205,9 @@ const TOO_SHORT: SetupTest = {
     kScores: null,
   },
 }
+/** How many times a text stands on the card. */
+const count = (text: string, part: string): number =>
+  text.split(part).length - 1
 /** A test for each setup, in the order of the list. Null for one that no night has tested. */
 const testsOf = (...each: (SetupTest | null)[]): SetupTests =>
   Object.fromEntries(
@@ -221,7 +229,7 @@ describe("our best setup", () => {
       ).toEqual(BEST_SETUPS.map((one) => [one.name, one.name === name]))
       const text = card(on, "setup")
       expect(text).toContain("The bot is on with this.")
-      expect(text.split("Start over with $100")).toHaveLength(3)
+      expect(count(text, "Start over with $100")).toBe(BEST_SETUPS.length - 1)
       // What the account is worth changes with every trade, and what was put in does not matter.
       const larger = {
         ...DEFAULT_MONEY,
@@ -279,7 +287,7 @@ describe("our best setup", () => {
       reading({ enabled: false }, {}, { controlProblem: "damaged" }),
     ],
   ])("is offered when the paper bot %s", (_name, one) => {
-    expect(card(one).split("Start over with $100")).toHaveLength(4)
+    expect(count(card(one), "Start over with $100")).toBe(BEST_SETUPS.length)
     expect(card(one, "setup")).toBe("")
   })
 
@@ -301,9 +309,11 @@ describe("our best setup", () => {
     for (const part of [
       "Our best setup",
       ...BEST_SETUPS.flatMap(({ name, note }) => [name, note]),
-      "Bitcoin, 100% of the stake: Learned odds 10: favorites with nightly numbers",
-      "Bitcoin, 50% of the stake to start with: Favorites above 98¢ 1: once a window",
-      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10: ",
+      "Bitcoin, 100% of the stake: Learned odds 12: favorites with nightly numbers, bid just below the offer",
+      "Bitcoin, 50% of the stake to start with: Favorites above 98¢ 2: once a window, bid just below the offer",
+      "Bitcoin, 25% of the stake to start with: Learned odds 13: ",
+      "Bitcoin (hourly levels, last 15 minutes), 25% of the stake to start with: Hourly levels above 98¢ 1: once an hour",
+      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 12: ",
       "It opens a new paper account with $100.",
       "The edge picks the size of each trade, at 50% of the Kelly stake.",
       "The stake follows the edge that the bot's own trades bring in.",
@@ -332,7 +342,7 @@ describe("our best setup", () => {
     const sent = setupWords(reading({ enabled: false }), NOW, {})?.choices.map(
       ({ command }) => command
     )
-    const learned = "version:learned-odds@10"
+    const learned = "version:learned-odds@12"
     const bitcoin = [
       {
         id: "btc",
@@ -341,8 +351,20 @@ describe("our best setup", () => {
       },
       {
         id: "btc2",
-        strategy: "version:above-98@1",
+        strategy: "version:above-98@2",
         markets: [{ series: "KXBTC15M", share: 0.5, grows: true }],
+      },
+    ]
+    const more = [
+      {
+        id: "btc3",
+        strategy: "version:learned-odds@13",
+        markets: [{ series: "KXBTC15M", share: 0.25, grows: true }],
+      },
+      {
+        id: "btc4",
+        strategy: "version:ladder-above-98@1",
+        markets: [{ series: "KXBTCD", share: 0.25, grows: true }],
       },
     ]
     const others = ["eth", "sol", "xrp"].map((id) => ({
@@ -353,6 +375,7 @@ describe("our best setup", () => {
       ],
     }))
     expect(sent).toEqual([
+      { kind: "start_over", legs: [...bitcoin, ...more, ...others] },
       { kind: "start_over", legs: [...bitcoin, ...others] },
       { kind: "start_over", legs: bitcoin },
       { kind: "start_over", strategy: learned },
@@ -373,19 +396,25 @@ describe("our best setup", () => {
     const all =
       "It buys nothing until the first nightly numbers are there, and begins by itself then."
     // Before the bot trades by such numbers it does not say which there are.
-    expect(waitsWith()).toEqual([all, all, all])
+    expect(waitsWith()).toEqual([all, all, all, all])
+    const on = (coins: string) =>
+      `On ${coins} it buys nothing until the first nightly numbers are there, and begins by itself then.`
     const bitcoin = { KXBTC15M: NOW - 60 * MINUTE }
+    // The hourly rule needs the night of Bitcoin alone, and a bot on the 15-minute contracts has it.
     expect(waitsWith(bitcoin)).toEqual([
-      "On Ethereum, Solana, and XRP it buys nothing until the first nightly numbers are there, and begins by itself then.",
+      on("Ethereum, Solana, and XRP"),
+      on("Ethereum, Solana, and XRP"),
       null,
       null,
     ])
-    expect(
-      waitsWith({ ...bitcoin, KXETH15M: NOW, KXSOL15M: NOW, KXXRP15M: null })
-    ).toEqual([
-      "On XRP it buys nothing until the first nightly numbers are there, and begins by itself then.",
-      null,
-      null,
+    const coins = { ...bitcoin, KXETH15M: NOW, KXSOL15M: NOW, KXXRP15M: null }
+    expect(waitsWith(coins)).toEqual([on("XRP"), on("XRP"), null, null])
+    // The rules on the 15-minute contracts need the trust in their odds too, of which the hourly levels say nothing.
+    expect(waitsWith({ KXBTC15M: null, KXBTCD: NOW })).toEqual([
+      on("Bitcoin, Ethereum, Solana, and XRP"),
+      all,
+      all,
+      all,
     ])
     // Other strategies do not go by them.
     expect(waitsWith({}, [only("learned-odds@5")])).toEqual([null])
@@ -401,16 +430,32 @@ describe("our best setup", () => {
       },
     ])
     expect(words?.newer).toBe(
-      'A newer version of the bot trades "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 10: favorites with nightly numbers, pays up to 10¢ more". Press "Move both bots" first, and start over after that.'
+      'A newer version of the bot trades "Four coins, seven strategies", "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 12: favorites with nightly numbers, bid just below the offer". Press "Move both bots" first, and start over after that.'
     )
     // An engine that is new enough for each rule, in a bot that trades one at a time.
     const single = setupWords(reading(off, { sets: undefined }), NOW, {})
     expect(single?.choices.map(({ name }) => name)).toEqual([ALONE.name])
     expect(single?.newer).toContain(
-      '"Four coins, five strategies" and "Bitcoin, both'
+      '"Four coins, seven strategies", "Four coins, five strategies", and "Bitcoin, both'
     )
     const none = [only("above-98@1")]
     expect(setupWords(reading(off, BEFORE), NOW, {}, none)).toBeNull()
+  })
+
+  it("offers a bot that is one step behind the older versions, and names each better one once", () => {
+    // The first engine with nightly numbers and sets, before the bid below the offer and the hourly levels.
+    const words = setupWords(
+      reading({ enabled: false }, { engine: 5 }, { release: READY }),
+      NOW,
+      {}
+    )
+    expect(words?.choices.map(({ name }) => name)).toEqual(
+      [FIVE, BOTH, ALONE].map(({ name }) => name)
+    )
+    expect(words?.choices[0]?.strategies.join()).toContain("Learned odds 10: ")
+    expect(words?.newer).toBe(
+      'A newer version of the bot trades "Four coins, seven strategies", "Learned odds 12: favorites with nightly numbers, bid just below the offer", and "Favorites above 98¢ 2: once a window, bid just below the offer". Press "Move both bots" first, and start over after that.'
+    )
   })
 
   it("asks to move an older bot first, and does not promise what that bot cannot do", () => {
@@ -487,11 +532,11 @@ describe("our best setup with real money", () => {
         })
       )
     for (const tests of [
-      testsOf(scored(20, 90), scored(60, 10), scored(40, 50)),
-      testsOf(scored(20, 90), TOO_SHORT, null),
+      testsOf(scored(20, 90), scored(60, 10), scored(40, 50), scored(30, 70)),
+      testsOf(scored(20, 90), TOO_SHORT, null, scored(30, 70)),
     ]) {
       const onPaper = shown(reading(OFF), tests)
-      expect(onPaper).toHaveLength(3)
+      expect(onPaper).toHaveLength(BEST_SETUPS.length)
       expect(shown(real(), tests)).toEqual(onPaper)
       expect(shown(real(OFF), tests)).toEqual(onPaper)
     }
@@ -501,7 +546,9 @@ describe("our best setup with real money", () => {
     const markup = renderToStaticMarkup(
       <BestSetup
         reading={real(OFF)}
-        tests={testsOf(scored(20, 90), scored(60, 10), scored(40, 50))}
+        tests={testsOf(
+          ...[scored(20, 90), scored(60, 10), scored(40, 50), scored(30, 70)]
+        )}
         now={NOW}
         place="top"
         onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
@@ -511,7 +558,7 @@ describe("our best setup with real money", () => {
       ...markup.matchAll(/<button[^>]*aria-label="([^"]*)"[^>]*>([^<]*)</g),
     ].map(([, label, text]) => [label, text])
     expect(buttons).toEqual(
-      [BOTH, ALONE, FOUR_COINS].map(({ name }) => [
+      [FIVE, BOTH, ALONE, SEVEN].map(({ name }) => [
         `Trade this setup with real money: ${name}`,
         "Trade this setup",
       ])
@@ -541,11 +588,12 @@ describe("our best setup with real money", () => {
     const waits = (one: BotReading) =>
       setupWords(one, NOW, {})?.choices.map((choice) => choice.waits)
     const first = "It buys nothing until the first nightly numbers are there"
-    const begins = `${first}, and begins by itself then.`
-    expect(waits(real(OFF))).toEqual([`${first}.`, `${first}.`, `${first}.`])
-    expect(waits(real())).toEqual([begins, begins, begins])
+    const each = (words: string) => BEST_SETUPS.map(() => words)
+    const begins = each(`${first}, and begins by itself then.`)
+    expect(waits(real(OFF))).toEqual(each(`${first}.`))
+    expect(waits(real())).toEqual(begins)
     // On paper the button is the start.
-    expect(waits(reading(OFF))).toEqual([begins, begins, begins])
+    expect(waits(reading(OFF))).toEqual(begins)
   })
 
   it("names the settings of the tests where the owner's are others", () => {
@@ -591,7 +639,7 @@ describe("our best setup with real money", () => {
         )
         const text = card(one, "setup")
         expect(text).toContain(words)
-        expect(text.split("Trade this setup")).toHaveLength(3)
+        expect(count(text, "Trade this setup")).toBe(BEST_SETUPS.length - 1)
       }
     }
   )
@@ -602,7 +650,7 @@ describe("our best setup with real money", () => {
       real(none, null, { controlProblem: "missing" }),
       real(none, {}, { controlProblem: "damaged", lost: ["plan"] }),
     ]) {
-      expect(card(one).split("Trade this setup")).toHaveLength(4)
+      expect(count(card(one), "Trade this setup")).toBe(BEST_SETUPS.length)
       // There is nothing that it could take the place of.
       expect(card(one)).not.toContain("takes the place")
     }
@@ -649,7 +697,7 @@ describe("the K scores of our setups", () => {
     const text = card(
       OFF,
       "top",
-      testsOf(scored(40, 70), scored(30, 80), scored(20, 60))
+      testsOf(scored(40, 70), scored(30, 80), scored(20, 60), scored(10, 90))
     )
     for (const part of [
       "K Profit Score 40 out of 100",
@@ -658,29 +706,65 @@ describe("the K scores of our setups", () => {
       "K Safety Score 80 out of 100",
       "K Profit Score 20 out of 100",
       "K Safety Score 60 out of 100",
+      "K Profit Score 10 out of 100",
+      "K Safety Score 90 out of 100",
       "$100 became $200 in 90 days.",
       // The days of New York, where the first one begins on the evening before.
       "These scores come from 61 days of prices, Oct 28 to Dec 28.",
     ])
       expect(text).toContain(part)
-    expect(text.split("These scores come from")).toHaveLength(4)
+    expect(count(text, "These scores come from")).toBe(BEST_SETUPS.length)
     expect(text).not.toContain("K scores:")
+  })
+
+  it("say which strategies are in the test only from a later day on", () => {
+    const DAY = 24 * 60 * MINUTE
+    const test = scored(40, 70)
+    const lineWith = (setup: StrategySetup, ...joined: (number | null)[]) => {
+      const tests = { [keyOf(setup)]: { ...test, joined } }
+      return setupWords(OFF, NOW, tests, [setup])?.choices[0]?.scoresLine
+    }
+    const days = "These scores come from 61 days of prices, Oct 28 to Dec 28."
+    expect(lineWith(FIVE)).toBe(days)
+    expect(lineWith(FIVE, null, null, null, null, null)).toBe(days)
+    // A test by day of New York, where the data begins on the evening before.
+    const [first, later] = [test.from + 10 * DAY, test.from + 20 * DAY]
+    expect(lineWith(FIVE, null, null, null, null, first)).toBe(
+      `${days} XRP is in the test only from Nov 7 on. Its data begins there.`
+    )
+    expect(lineWith(FIVE, null, null, first, later, first)).toBe(
+      `${days} Ethereum and XRP are in the test only from Nov 7 on and Solana only from Nov 17 on. Their data begins there.`
+    )
+    // The strategies stand in the order of the setup, and the hourly levels are not the 15-minute contracts.
+    expect(lineWith(SEVEN, null, null, null, later)).toBe(
+      `${days} Bitcoin (hourly levels, last 15 minutes) is in the test only from Nov 17 on. Its data begins there.`
+    )
   })
 
   it.each<[string, SetupTests, string[]]>([
     [
       "the highest K Profit Score first",
-      testsOf(scored(20, 90), scored(60, 10), scored(40, 50)),
-      [BOTH.name, ALONE.name, FOUR_COINS.name],
+      testsOf(scored(20, 90), scored(60, 10), scored(40, 50), scored(30, 70)),
+      [FIVE.name, BOTH.name, ALONE.name, SEVEN.name],
+    ],
+    [
+      "the one that made more first where both have the highest score there is",
+      testsOf(
+        scored(100, 40, 20_000),
+        scored(100, 30, 90_000),
+        scored(100, 60, 10_000),
+        scored(99, 90, 9_600)
+      ),
+      [FIVE.name, SEVEN.name, BOTH.name, ALONE.name],
     ],
     [
       "the safer one first where they make the same",
-      testsOf(scored(50, 40), scored(50, 60), scored(50, 50)),
-      [BOTH.name, ALONE.name, FOUR_COINS.name],
+      testsOf(scored(50, 40), scored(50, 60), scored(50, 50), scored(50, 45)),
+      [FIVE.name, BOTH.name, ALONE.name, SEVEN.name],
     ],
     [
       "the list as it is where both scores are the same",
-      testsOf(scored(50, 50), scored(50, 50), scored(50, 50)),
+      testsOf(scored(50, 50), scored(50, 50), scored(50, 50), scored(50, 50)),
       LIST,
     ],
   ])("put %s", (_name, tests, names) => {
@@ -690,9 +774,9 @@ describe("the K scores of our setups", () => {
       "The strategies that did best in our tests, the highest K Profit Score first"
     )
     // They decide nothing else: every setup keeps its button.
-    expect(text.split("Start over with $100")).toHaveLength(4)
+    expect(count(text, "Start over with $100")).toBe(BEST_SETUPS.length)
     // The setup that is on stands by its score among the others too.
-    const on = reading({ plan: planOf(FOUR_COINS) })
+    const on = reading({ plan: planOf(FIVE) })
     expect(setupWords(on, NOW, tests)?.choices.map(({ name }) => name)).toEqual(
       names
     )
@@ -702,7 +786,9 @@ describe("the K scores of our setups", () => {
     const markup = renderToStaticMarkup(
       <BestSetup
         reading={OFF}
-        tests={testsOf(scored(20, 90), scored(60, 10), scored(40, 50))}
+        tests={testsOf(
+          ...[scored(20, 90), scored(60, 10), scored(40, 50), scored(30, 70)]
+        )}
         now={NOW}
         place="top"
         onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
@@ -714,9 +800,10 @@ describe("the K scores of our setups", () => {
       / bg-primary /.test(tag),
     ])
     expect(buttons).toEqual([
-      [BOTH.name, true],
+      [FIVE.name, true],
+      [BOTH.name, false],
       [ALONE.name, false],
-      [FOUR_COINS.name, false],
+      [SEVEN.name, false],
     ])
   })
 
@@ -735,7 +822,9 @@ describe("the K scores of our setups", () => {
   ])(
     "leave the order of the list while one setup has none, because %s",
     (_name, test, words) => {
-      const tests = testsOf(scored(20, 90), scored(60, 10), test)
+      const tests = testsOf(
+        ...[scored(20, 90), scored(60, 10), test, scored(30, 70)]
+      )
       expect(namesOf(tests)).toEqual(LIST)
       const text = card(OFF, "top", tests)
       expect(text).toContain(words)
@@ -744,7 +833,7 @@ describe("the K scores of our setups", () => {
       )
       // The others show theirs.
       expect(text).toContain("K Profit Score 60 out of 100")
-      expect(text.split("Start over with $100")).toHaveLength(4)
+      expect(count(text, "Start over with $100")).toBe(BEST_SETUPS.length)
     }
   )
 
@@ -760,7 +849,7 @@ describe("the K scores of our setups", () => {
   it("are those of the strategies that this very bot would trade", () => {
     const older = reading({ enabled: false }, BEFORE)
     // The newest version was tested. This bot trades an older one, of which that says nothing.
-    const newest = testsOf(scored(50, 50), scored(50, 50), scored(50, 50))
+    const newest = testsOf(...BEST_SETUPS.map(() => scored(50, 50)))
     expect(card(older, "top", newest)).toContain("K scores: not tested yet.")
     const own = {
       ...newest,

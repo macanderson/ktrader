@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Entry, Filters, Rule } from "../rule"
 import { NO_EXIT, ruleWith } from "../sim/testing"
 import { describeRule, ruleInWords } from "./describe"
+import { LADDER_ABOVE_98 } from "./ladder-above-98"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 
 const FILTERS = {
@@ -36,6 +37,10 @@ describe("describeRule", () => {
     [
       { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
       "the side that ktrader's own odds put at least 1 cent above its price after the fee, worked out with the numbers that are learned again each night,",
+    ],
+    [
+      { kind: "edge", minEdge: 0.5, maxEdge: 1, odds: "blended" },
+      "the side that the blended odds put at least 0.5 cents and less than 1 cent above its price after the fee",
     ],
     [
       { kind: "price_move", move: 8, seconds: 60, stance: "follow" },
@@ -135,6 +140,34 @@ describe("describeRule", () => {
       sentence({ kind: "take", maxSlippage: 0, upTo: "edge", bidFirst: 5 })
     ).toBe(
       `${start}${first} up to the highest price that had that edge at the start.${end}`
+    )
+    expect(
+      sentence({
+        kind: "take",
+        maxSlippage: 10,
+        bidFirst: 5,
+        bidAt: "below_offer",
+      })
+    ).toBe(
+      `${start} Waits one price step below the offer for 5 seconds first, then buys what is left at once, for up to 10 cents more than the price it saw at the start.${end}`
+    )
+  })
+
+  it("says of a rule for the ladder of an hour which levels it looks at, and counts by the hour", () => {
+    expect(describeRule(LADDER_ABOVE_98)).toBe(
+      "Every 60 seconds, once an hour at most, buys the side that ktrader's own odds put at least 0.25 cents above its price after the fee, worked out with the numbers that are learned again each night, when it costs 98.1 to 99.8 cents with 2 to 14 minutes left. Looks at four levels of the hour: the two below and the two above the price at which its last 15-minute window began. Buys the one with the most left after the fee. Pays more when the price has moved, as long as that edge is left. Holds to the result."
+    )
+    const { parts } = ruleInWords(LADDER_ABOVE_98)
+    const say = (label: string) =>
+      parts.find((part) => part.label === label)?.text
+    expect(say("How often")).toBe(
+      "Every 1 min while it holds, up to 1 order an hour"
+    )
+    expect(parts.map(({ text }) => text)).toContain(
+      "Hourly levels, all of one hour together"
+    )
+    expect(describeRule({ ...LADDER_ABOVE_98, maxEntries: 3 })).toMatch(
+      /^Every 60 seconds, up to 3 times an hour, buys /
     )
   })
 
@@ -260,6 +293,10 @@ describe("the parts of a rule", () => {
       "The combined odds beat the price by 3¢ or more after the fee, worked out with the numbers that are learned again each night",
     ],
     [
+      { kind: "edge", minEdge: 0.5, maxEdge: 1, odds: "blended" },
+      "The combined odds beat the price by at least 0.5¢ and less than 1¢ after the fee",
+    ],
+    [
       { kind: "edge", minEdge: 1.5, odds: "model" },
       "ktrader's own odds beat the price by 1.5¢ or more after the fee",
     ],
@@ -302,6 +339,10 @@ describe("the parts of a rule", () => {
     )
     expect(say("Orders", { order: { ...edge, bidFirst: 120 } })).toBe(
       "Waits at the best bid for 2 min first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
+    )
+    const below = { ...edge, bidFirst: 5, bidAt: "below_offer" } as const
+    expect(say("Orders", { order: below })).toBe(
+      "Waits one price step below the offer for 5 s first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
     )
     const wait = { kind: "wait", offset: 1, cancelAfter: 60 } as const
     expect(say("Orders", { order: { ...wait, cancelOnMove: 5 } })).toBe(

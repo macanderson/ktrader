@@ -109,6 +109,16 @@ describe("one contract of a signal that no order went out for", () => {
     expect(unboughtMade(no, "no", 4_000)).toBe(62_528)
   })
 
+  it("counts for a rule that bids first as if nobody had met its bid", () => {
+    const bidsFirst = ruleWith({
+      order: { kind: "take", maxSlippage: 0, bidFirst: 20 },
+      every: 60,
+    })
+    const contract = unboughtContract(bidsFirst, "yes", view)
+    expect(contract).toEqual(unboughtContract(ruleWith(), "yes", view))
+    expect(contract).not.toBeNull()
+  })
+
   it("is not counted where nobody can say what an order would have made", () => {
     // Without odds the rule expected nothing that could be measured.
     expect(unboughtContract(ruleWith(), "yes", viewWith())).toBeNull()
@@ -120,11 +130,6 @@ describe("one contract of a signal that no order went out for", () => {
       order: { kind: "wait", offset: 1, cancelAfter: 60, cancelOnMove: null },
     })
     expect(unboughtContract(waits, "yes", view)).toBeNull()
-    const bidsFirst = ruleWith({
-      order: { kind: "take", maxSlippage: 0, bidFirst: 20 },
-      every: 60,
-    })
-    expect(unboughtContract(bidsFirst, "yes", view)).toBeNull()
     // A rule that sells before the result gets a price that nobody knows now.
     for (const exit of [
       { target: 5 },

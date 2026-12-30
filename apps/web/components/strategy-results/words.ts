@@ -4,7 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
-import type { KScores, RunMoney } from "@ktrader/core/account"
+import { byKProfit, type KScores, type RunMoney } from "@ktrader/core/account"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -24,7 +24,13 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { OnCoin, StrategiesRead, StrategyRow } from "@/app/strategies/load"
+import type {
+  NightlyTest,
+  OnCoin,
+  StrategiesRead,
+  StrategyRow,
+} from "@/app/strategies/load"
+import { nameInSentence } from "@/app/strategies/markets"
 
 export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
@@ -79,7 +85,9 @@ const mine = (backtested: StrategyRow["backtested"]): DatedTest | null =>
   backtested && { kind: "backtest", ...backtested }
 
 /** The nightly tests that made numbers, Bitcoin first. */
-const nightTests = (nightly: StrategyRow["nightly"]): DatedTest[] =>
+const nightTests = (
+  nightly: StrategyRow["nightly"]
+): (DatedTest & Pick<NightlyTest, "series" | "market">)[] =>
   nightly.flatMap(({ series, market, line }) =>
     line !== null && !("problem" in line)
       ? [{ kind: "nightly", series, market, ...line }]
@@ -196,14 +204,17 @@ export function resultLines({
     if (own && !nights.some(({ series }) => series === own.series))
       lines.push({
         key: "backtest",
-        name: own.market === null ? "Backtest" : `${own.market} backtest`,
+        name:
+          own.market === null
+            ? "Backtest"
+            : `${nameInSentence(own.market)} backtest`,
         stats: own.stats,
         tradesADay: own.tradesADay,
       })
     for (const { series, market, stats, tradesADay } of nights)
       lines.push({
         key: `${series} nightly`,
-        name: `${market} nightly test`,
+        name: `${nameInSentence(market)} nightly test`,
         stats,
         tradesADay,
       })
@@ -212,7 +223,7 @@ export function resultLines({
     if (hasTrades(followed))
       lines.push({
         key: `${series} test`,
-        name: `${name} test`,
+        name: `${nameInSentence(name)} test`,
         stats: followed.stats,
         tradesADay: followed.tradesADay,
       })
@@ -221,7 +232,7 @@ export function resultLines({
       if (bot !== null && bot.each.trades > 0)
         lines.push({
           key: `${series} ${side}`,
-          name: `${name} ${LINE_NAMES[side]}`,
+          name: `${nameInSentence(name)} ${LINE_NAMES[side]}`,
           stats: bot.each,
           tradesADay: bot.tradesADay,
         })
@@ -245,7 +256,7 @@ const madeWords = (net: number): string =>
 const pricesOf = ({
   market,
 }: Pick<NonNullable<StrategyRow["backtested"]>, "market">): string =>
-  market === null ? "" : ` with the prices of ${market}`
+  market === null ? "" : ` with the prices of ${nameInSentence(market)}`
 
 /**
  * What the tests of a strategy say, in one sentence about the first coin with a trade.
@@ -261,10 +272,13 @@ export function testWords({
     `${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
   for (const { name, followed } of coins)
     if (hasTrades(followed))
-      return `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test on ${name} ${tested(followed.stats)}`
+      return `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test on ${nameInSentence(name)} ${tested(followed.stats)}`
   const newest = newestTest({ backtested, nightly })
-  if (newest?.kind === "nightly" && newest.stats.trades > 0)
-    return `The nightly test of ${dayOfYear(newest.ts)} on ${newest.market} ${tested(newest.stats)}`
+  if (newest?.kind === "nightly" && newest.stats.trades > 0) {
+    const { market, stats, ts } = newest
+    const on = market === null ? "" : ` on ${nameInSentence(market)}`
+    return `The nightly test of ${dayOfYear(ts)}${on} ${tested(stats)}`
+  }
   if (newest?.kind === "backtest" && hasTrades(backtested)) {
     const on = `on ${dayOfYear(backtested.ts)}${pricesOf(backtested)}`
     return backtested.count > 1
@@ -366,15 +380,16 @@ export function comparisons(
   })
 }
 
-/** Whether a bot makes what the test says, in one sentence. With `coin`, it is about that coin's contracts. */
+/** Whether a bot makes what the test says, in one sentence. With `coin`, a name of `marketName`, it is about those contracts. */
 export function compareWords(
   comparison: Comparison,
   side: BotSide,
   coin: string | null = null
 ): string {
   const name = BOT_NAMES[side]
-  const on = coin === null ? "" : ` on ${coin}`
-  const bot = coin === null ? `The ${name}` : `On ${coin} the ${name}`
+  const on = coin === null ? "" : ` on ${nameInSentence(coin)}`
+  const bot =
+    coin === null ? `The ${name}` : `On ${nameInSentence(coin)} the ${name}`
   switch (comparison.kind) {
     case "no_test":
       return `There is no test${on} to hold the bots against yet.`
@@ -553,18 +568,17 @@ export type ScoreName = "profit" | "safety"
 
 /**
  * The lines of one strategy stand together, its best coin first. The strategies
- * stand by their best coin: the higher score first, and among equals the higher of
- * the other one. What has no scores stands at the end, in the order of the page.
+ * stand by their best coin: the higher score first, and among equals the order of
+ * `byKProfit`. What has no scores stands at the end, in the order of the page.
  */
 export function bestFirst(
   lines: readonly RankedLine[],
   by: ScoreName
 ): RankedLine[] {
-  const then: ScoreName = by === "profit" ? "safety" : "profit"
   const compare = (a?: RankedLine, b?: RankedLine): number => {
     const [one, two] = [a?.scored?.scores, b?.scored?.scores]
     if (!one || !two) return Number(!one) - Number(!two)
-    return two[by] - one[by] || two[then] - one[then]
+    return two[by] - one[by] || byKProfit(one, two)
   }
   const groups = new Map<string, RankedLine[]>()
   for (const line of lines)

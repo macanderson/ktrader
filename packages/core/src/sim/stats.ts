@@ -39,18 +39,21 @@ export interface DayTally {
   pnl: Micros
 }
 
+/** What a trade counts under as one market: its contract, or for a ladder rule its hour. */
+const marketOf = ({ market, ticker }: BacktestTrade): string => market ?? ticker
+
 /** Adds the trades up by the New York day they began on, the first day first. */
 export function tallyDays(trades: readonly BacktestTrade[]): DayTally[] {
-  const days = new Map<string, DayTally & { tickers: Set<string> }>()
+  const days = new Map<string, DayTally & { names: Set<string> }>()
   for (const trade of trades) {
     const day = newYorkDay(trade.entryTs)
     const one = days.get(day) ?? {
       ...{ day, trades: 0, markets: 0, wins: 0, losses: 0, qty: 0 },
       ...{ squares: 0, worstLoss: 0, paid: 0, fees: 0, pnl: 0 },
-      tickers: new Set<string>(),
+      names: new Set<string>(),
     }
     one.trades++
-    one.tickers.add(trade.ticker)
+    one.names.add(marketOf(trade))
     if (trade.pnl > 0) one.wins++
     if (trade.pnl < 0) one.losses++
     one.qty += trade.qty
@@ -61,9 +64,9 @@ export function tallyDays(trades: readonly BacktestTrade[]): DayTally[] {
     one.pnl += trade.pnl
     days.set(day, one)
   }
-  return Array.from(days.values(), ({ tickers, ...day }) => ({
+  return Array.from(days.values(), ({ names, ...day }) => ({
     ...day,
-    markets: tickers.size,
+    markets: names.size,
   })).sort((a, b) => (a.day < b.day ? -1 : 1))
 }
 
@@ -114,7 +117,7 @@ function deepestFall(steps: readonly { pnl: Micros }[]): Micros {
 export const summarize = (trades: readonly BacktestTrade[]): BacktestStats => ({
   ...summarizeDays(tallyDays(trades)),
   // A market that is traded on both sides of midnight is one market.
-  markets: new Set(trades.map((trade) => trade.ticker)).size,
+  markets: new Set(trades.map(marketOf)).size,
   maxDrawdown: deepestFall(trades),
 })
 

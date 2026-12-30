@@ -10,9 +10,11 @@
  * one is due. The newest four weeks are locked: a rule may look at them once, after its
  * owner has committed to it.
  *
- * The one thing a day gets later are the odds of the nightly numbers, when its coin had
- * no night for it yet (`nightly-days.ts`). They stand beside everything else, and the
- * trust in them begins with these days.
+ * Two things a day can get later. They stand beside everything else in it.
+ * - The odds of the nightly numbers, when its coin had no night for it yet
+ *   (`nightly-days.ts`). The trust in them begins with these days.
+ * - For the hourly levels the strike of the 15-minute window that closes with each hour,
+ *   when that window was not saved yet (`window-strikes.ts`).
  *
  * "jobs/history.json" remembers how far each dataset has come.
  */
@@ -48,10 +50,12 @@ import { beginNightlyTrust } from "../trust"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
-import { addNightlyOdds, savedDays } from "./nightly-days"
+import { addNightlyOdds } from "./nightly-days"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { type ChangedDays, savedDays } from "./saved-days"
 import { sealedFrom } from "./seal"
+import { addWindowStrikes, withStrikesOfDay } from "./window-strikes"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -82,6 +86,8 @@ export interface DatasetPlan extends Pick<
    * more than half an hour for its hourly contracts.
    */
   readsArchive: boolean
+  /** For hourly levels: the id of the dataset with the 15-minute windows of the same coin. It comes before this one in `DATASETS`. */
+  windows?: string
 }
 
 const sourceOf = (coin: string): string =>
@@ -111,6 +117,7 @@ export const DATASETS: readonly DatasetPlan[] = [
     kind: "above",
     series: "KXBTCD",
     readsArchive: false,
+    windows: BITCOIN_15M.dataset,
     source: sourceOf(BITCOIN.name),
   },
   ...UPDOWN_SERIES.filter((one) => one !== BITCOIN_15M).map(upDownPlan),
@@ -124,12 +131,15 @@ export interface HistoryState {
   lockedFrom: Record<string, number>
   /** By dataset: every saved day that ended by then has the odds of the nightly numbers, or can never get them. */
   nightly?: Record<string, number>
+  /** The same for the strikes of the 15-minute windows, by dataset of hourly levels. */
+  strikes?: Record<string, number>
 }
 
 const isState = shape<HistoryState>({
   through: recordOf(isMoment),
   lockedFrom: recordOf(isMoment),
   nightly: orMissing(recordOf(isMoment)),
+  strikes: orMissing(recordOf(isMoment)),
 })
 const document = jsonDocument<HistoryState>("jobs/history.json", (saved) =>
   isState(saved) ? saved : null
@@ -198,6 +208,8 @@ export interface HistoryDid {
   relocked: string[]
   /** Saved days that got the odds of the nightly numbers, by dataset. */
   nightly: Record<string, number>
+  /** Saved days that got the strikes of the 15-minute windows, by dataset. */
+  strikes: Record<string, number>
   /**
    * What went wrong. A dataset that could not be read waits for the next run, and
    * the others go on without it: the sentence then names the dataset.
@@ -219,6 +231,7 @@ export async function runHistory(
     between: 0,
     relocked: [],
     nightly: {},
+    strikes: {},
     problem: null,
   }
   const done = (left: string | null = null) =>
@@ -278,8 +291,18 @@ export async function runHistory(
         : Math.min(through(plan), nights[coinIdOf(plan)] ?? 0)
     const lacksNightly = (plan: DatasetPlan): boolean =>
       (state.nightly?.[plan.id] ?? 0) < nightlyUntil(plan)
+    /** Until when both days are saved, that of the levels and that of their windows. */
+    const strikesUntil = ({ id, windows }: DatasetPlan): number =>
+      windows === undefined || state.lockedFrom[id] === undefined
+        ? 0
+        : Math.min(state.through[id] ?? 0, state.through[windows] ?? 0)
+    const lacksStrikes = (plan: DatasetPlan): boolean =>
+      (state.strikes?.[plan.id] ?? 0) < strikesUntil(plan)
     const hasWork = (plan: DatasetPlan): boolean =>
-      isBehind(plan) || isStale(plan) || lacksNightly(plan)
+      isBehind(plan) ||
+      isStale(plan) ||
+      lacksNightly(plan) ||
+      lacksStrikes(plan)
     if (!DATASETS.some(hasWork)) return done()
 
     lease = await waitForLease({
@@ -336,6 +359,10 @@ export async function runHistory(
         emptyDays
       )
 
+    /** The saved windows that close with the hours of a dataset of levels. */
+    const windowsFor = async ({ windows }: DatasetPlan) =>
+      windows === undefined ? null : loadDataset(store, windows)
+
     let hasRead = false
     for (const plan of DATASETS) {
       while (!failed.has(plan.id) && isBehind(plan)) {
@@ -367,7 +394,12 @@ export async function runHistory(
         const emptyDays = (saved?.emptyDays ?? []).filter(isOther)
         const missingEvents = bars.length > 0 ? unsettled.size : eventsIn(day)
         if (bars.length > 0) {
-          const shard = await saveShard(store, plan.id, bars)
+          const windows = await windowsFor(plan)
+          const shard = await saveShard(
+            store,
+            plan.id,
+            await withStrikesOfDay(store, bars, windows, dayEnd)
+          )
           await publish(
             plan,
             [...shards, { ...shard, missingEvents }],
@@ -396,39 +428,60 @@ export async function runHistory(
 
     const isOver = (): boolean =>
       signal.aborted || end - clock.now() < PUBLISH_MARGIN_MS
+    /** Gives saved days what they did not have when they were saved, and remembers how far that went. */
+    const addLater = async (
+      plan: DatasetPlan,
+      what: "nightly" | "strikes",
+      until: number,
+      add: (saved: DatasetManifest, from: number) => Promise<ChangedDays>,
+      whenAllHaveIt?: (saved: DatasetManifest) => Promise<void>
+    ): Promise<void> => {
+      let saved = await loadDataset(store, plan.id)
+      let reached = until
+      if (saved) {
+        const days = await add(saved, state[what]?.[plan.id] ?? 0)
+        reached = days.through
+        if (days.added > 0) {
+          saved = await publish(plan, days.shards, saved.emptyDays ?? [])
+          did[what][plan.id] = days.added
+        }
+        if (reached === until) await whenAllHaveIt?.(saved)
+      }
+      await updateDocument(store, document, (before) => ({
+        ...(before ?? { through: {}, lockedFrom: {} }),
+        [what]: { ...before?.[what], [plan.id]: reached },
+      }))
+      if (reached < until) did.state = "behind"
+    }
     for (const plan of DATASETS.filter(lacksNightly)) {
       if (isOver()) {
         did.state = "behind"
         break
       }
       const until = nightlyUntil(plan)
-      const from = state.nightly?.[plan.id] ?? 0
-      let saved = await loadDataset(store, plan.id)
-      let reached = until
-      if (saved) {
-        const coin = coinIdOf(plan)
-        const days = await addNightlyOdds(
-          store,
-          coin,
-          saved,
-          from,
-          until,
-          isOver
-        )
-        reached = days.through
-        if (days.added > 0) {
-          saved = await publish(plan, days.shards, saved.emptyDays ?? [])
-          did.nightly[plan.id] = days.added
+      await addLater(
+        plan,
+        "nightly",
+        until,
+        (saved, from) =>
+          addNightlyOdds(store, coinIdOf(plan), saved, from, until, isOver),
+        async (saved) => {
+          // From a dataset with days to come, learning would have to read those from Kalshi once more.
+          if (!isBehind(plan))
+            await beginNightlyTrust(store, plan.series, savedDays(store, saved))
         }
-        // From a dataset with days to come, learning would have to read those from Kalshi once more.
-        if (reached === until && !isBehind(plan))
-          await beginNightlyTrust(store, plan.series, savedDays(store, saved))
+      )
+    }
+    for (const plan of DATASETS.filter(lacksStrikes)) {
+      if (isOver()) {
+        did.state = "behind"
+        break
       }
-      await updateDocument(store, document, (before) => ({
-        ...(before ?? { through: {}, lockedFrom: {} }),
-        nightly: { ...before?.nightly, [plan.id]: reached },
-      }))
-      if (reached < until) did.state = "behind"
+      const windows = await windowsFor(plan)
+      const until = strikesUntil(plan)
+      await addLater(plan, "strikes", until, (saved, from) =>
+        addWindowStrikes(store, saved, windows, from, until, isOver)
+      )
     }
   } catch (error) {
     did.state = "behind"

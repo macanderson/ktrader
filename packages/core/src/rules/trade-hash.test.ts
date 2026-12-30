@@ -306,6 +306,16 @@ describe("tradeHash", () => {
       { entry: EDGE, order: { kind: "take", maxSlippage: 0, upTo: "edge" } },
     ],
     [
+      "a highest edge",
+      { entry: { ...EDGE, minEdge: 0.5 } },
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1 } },
+    ],
+    [
+      "how large the highest edge is",
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1 } },
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1.01 } },
+    ],
+    [
       "a bid that goes first",
       { ...TURNS, order: { kind: "take", maxSlippage: 10 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
@@ -314,6 +324,19 @@ describe("tradeHash", () => {
       "how long the bid waits",
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 6 } },
+    ],
+    [
+      "where the bid stands",
+      { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
+      {
+        ...TURNS,
+        order: {
+          kind: "take",
+          maxSlippage: 10,
+          bidFirst: 5,
+          bidAt: "below_offer",
+        },
+      },
     ],
     ["the cap", { size: kelly({}) }, { size: kelly({ cap: 6 }) }],
     ["the bankroll", { size: kelly({}) }, { size: kelly({ bankroll: 90 }) }],

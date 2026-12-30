@@ -12,6 +12,7 @@ import {
   type SignalLine,
 } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -24,11 +25,16 @@ import { buysNow, createBuyWatch, livePartsOf, liveView, NO_PART } from "./live"
 import {
   botWords,
   buyNews,
+  calledWords,
   comparedWords,
+  contractWords,
   goalWords,
   liveWords,
+  minuteWords,
   nextWords,
+  noCallWords,
   partWords,
+  windowWords,
 } from "./live-words"
 import { readingOf } from "./reading"
 
@@ -498,7 +504,7 @@ describe("a bot that trades several strategies", () => {
       part: NO_PART,
       parts: [],
       calls: [],
-      window: { ticker: TICKER },
+      window: { market: TICKER },
     })
   })
 
@@ -534,7 +540,7 @@ describe("a bot that trades several strategies", () => {
 
   it("shows what the bot saw where this browser reads no prices", () => {
     const view = shown("eth")
-    expect(view.window?.ticker).toBe(ETHER.ticker)
+    expect(view.window?.market).toBe(ETHER.ticker)
     expect(view.readsPrices).toBe(false)
     expect(view.live).toBeNull()
     expect(view.told?.turn).toBe(OPEN + 7 * MINUTE)
@@ -582,6 +588,196 @@ describe("a bot that trades several strategies", () => {
     expect(alerts([mine])).toEqual(["btc"])
     expect(alerts([mine, neighbor])).toEqual(["btc2"])
     expect(alerts([mine, neighbor])).toEqual([])
+  })
+})
+
+describe("a bot that trades whole hours", () => {
+  /** 3 PM in New York. The rule looks from 2:46 on. */
+  const HOUR = Date.UTC(2026, 11, 28, 20)
+  const QUARTER = HOUR - 15 * MINUTE
+  const EVENT = "KXBTCD-26DEC2815"
+  const levelAt = (floor: number) => `${EVENT}-T${floor}`
+
+  /** The look `n` minutes into the last quarter, when this level was the best one. Its YES costs 99 cents. */
+  const lookAt = (
+    n: number,
+    floor: number,
+    chance: number,
+    more: Partial<BotTurn> = {}
+  ): BotTurn => {
+    const turn = QUARTER + n * MINUTE
+    const strike = market({
+      ticker: levelAt(floor),
+      kind: "above",
+      floorStrike: floor,
+      openTs: HOUR - 60 * MINUTE,
+      closeTs: HOUR,
+    })
+    const reading = readingNow(LADDER_ABOVE_98, {
+      ts: turn + SECOND,
+      spec: strike,
+      ...{ bid: 9_800, ask: 9_900, bidQty: 10_000, askQty: 10_000 },
+      ...{ quoteAgeMs: 0, model: chance, blended: chance },
+      ...{ lastWindowSd: null, newsWindow: false },
+      past: { mid: () => null, index: () => null, bigNet: () => null },
+    })
+    return { ...reading, turn, qty: 2_500, refused: null, ...more }
+  }
+  const plan: BotPlan = {
+    kind: "set",
+    legs: [
+      { id: "btc", rule, markets: [{ series: "KXBTC15M", share: 1 }] },
+      {
+        id: "hour",
+        rule: LADDER_ABOVE_98,
+        markets: [{ series: "KXBTCD", share: 0.25, grows: true }],
+      },
+    ],
+  }
+  /** The page at `now` with the part of the hour open. */
+  const hourAt = (now: number, turns: BotTurn[]) => {
+    const reading = {
+      ...readingWith({ turns, heartbeatTs: now - SECOND }, { plan }),
+      now,
+    }
+    const part = livePartsOf(reading).find(({ leg }) => leg === "hour")
+    if (part === undefined) throw new Error("The plan has this strategy.")
+    const view = viewWith({ reading, part, now, clock: now })
+    return { reading, view }
+  }
+
+  it("waits for the last quarter of the hour that is on", () => {
+    // 2:22 PM. The bot looked at the hour before, which is over.
+    const old = { ...lookAt(5, 50_099.99, 0.999), leg: "hour" }
+    const before = {
+      ...old,
+      ticker: "KXBTCD-26DEC2814-T50099.99",
+      turn: old.turn - 60 * MINUTE,
+    }
+    const { view } = hourAt(NOW, [before])
+    expect(view.window).toEqual({
+      market: EVENT,
+      openTs: QUARTER,
+      closeTs: HOUR,
+    })
+    expect(view.contract).toBeNull()
+    expect(view.cells).toHaveLength(13)
+    expect(view.cells.every(({ state }) => state === "ahead")).toBe(true)
+    expect(windowWords(view)).toBe("Hourly levels of 3 PM")
+    expect(contractWords(view)).toBe(
+      "Hourly levels of 3 PM, traded 2:45 – 3:00 PM"
+    )
+    expect(botWords(view)).toBe("The bot has not decided on this hour yet.")
+    expect(nextWords(view, NOW)).toBe(
+      "The bot decides next at 2:46 PM, in 23:30."
+    )
+  })
+
+  it("trades the hour that ends at 5 PM like any other", () => {
+    const now = Date.UTC(2026, 11, 28, 21, 50)
+    expect(hourAt(now, []).view.window).toEqual({
+      market: "KXBTCD-26DEC2817",
+      openTs: now - 5 * MINUTE,
+      closeTs: now + 10 * MINUTE,
+    })
+  })
+
+  it("puts the looks at every level into one hour, and stays with the level that it bought", () => {
+    const now = QUARTER + 4 * MINUTE + 30 * SECOND
+    const passed = { ...lookAt(1, 50_099.99, 0.99), leg: "hour" }
+    const buy = { ...lookAt(2, 49_999.99, 0.999), leg: "hour" }
+    const later = {
+      ...lookAt(3, 50_199.99, 0.95, { why: "paused" }),
+      leg: "hour",
+    }
+    const looking = hourAt(now, [passed]).view
+    expect(looking.contract).toBe(levelAt(50_099.99))
+    expect(looking.call).toEqual({ kind: "none", isOver: false })
+    expect(botWords(looking)).toBe(
+      "At 2:46 PM the bot passed: neither side is cheap enough."
+    )
+    const { view } = hourAt(now, [passed, buy, later])
+    // Oldest first. Nobody wrote down the look at 2:49.
+    expect(view.cells.slice(0, 5).map(({ state }) => state)).toEqual([
+      "passed",
+      "bought",
+      "passed",
+      "unknown",
+      "ahead",
+    ])
+    expect(view.call).toMatchObject({ kind: "called", side: "yes" })
+    // The numbers of the card are those of the level that was bought, not of the last one looked at.
+    expect(view.contract).toBe(levelAt(49_999.99))
+    expect(view.told?.ticker).toBe(levelAt(49_999.99))
+    expect(contractWords(view)).toBe(
+      "Hourly levels of 3 PM, traded 2:45 – 3:00 PM. YES wins at $50,000 or above"
+    )
+    expect(botWords(view)).toBe(
+      "At 2:47 PM the bot called YES on 3 PM above $50,000: buy 25 at 99¢ or better."
+    )
+    expect(minuteWords(view)).toEqual({
+      title: "Every decision on this hour",
+      description:
+        "The bot looks at four levels once a minute. Each box shows the best of them, with its better side, its odds, its price and its edge after the fee, which has to reach 0.25¢",
+    })
+    const told = view.told && { ...view.told, neededBelow: 100 }
+    expect(minuteWords({ ...view, told }).description).toMatch(
+      /, which has to reach 0\.25¢ and stay below 1¢$/
+    )
+  })
+
+  it("says that this page reads no prices of the levels", () => {
+    const { view } = hourAt(NOW, [])
+    expect(view.readsPrices).toBe(false)
+    expect(view.kind).toBe("above")
+    expect(liveWords(view)).toBe(
+      "This page reads live prices of Bitcoin's 15-minute windows only. The numbers here are the ones that the bot itself saw."
+    )
+  })
+
+  it("is told apart from the 15-minute window that closes with the hour", () => {
+    const now = QUARTER + 3 * MINUTE + 30 * SECOND
+    const contract = currentWindow(now)
+    if (contract === null) throw new Error("A contract trades at this time.")
+    const { reading, view } = hourAt(now, [
+      {
+        ...turnAt(5, 0.63),
+        leg: "btc",
+        turn: QUARTER + MINUTE,
+        ticker: contract.ticker,
+      },
+      { ...lookAt(2, 49_999.99, 0.999), leg: "hour" },
+    ])
+    expect(
+      view.parts.map(({ part, ...did }) => [part.leg, partWords(did)])
+    ).toEqual([
+      ["btc", "bought at 2:46 PM for 55¢"],
+      ["hour", "bought at 2:47 PM for 99¢"],
+    ])
+    expect(calledWords(view)).toBe(
+      "3 PM above $50,000, called at 2:47 PM, and 1 more"
+    )
+    const [, hourly] = buysNow(reading, null, now)
+    expect(hourly && buyNews(hourly)).toEqual({
+      ticker: levelAt(49_999.99),
+      leg: "hour",
+      side: "yes",
+      title: "The bot called YES",
+      detail: "3 PM above $50,000: buy 25 at 99¢ or better.",
+    })
+  })
+
+  it("says that the time for a call is over in the last two minutes of the hour", () => {
+    const now = HOUR - 90 * SECOND
+    const { view } = hourAt(now, [])
+    expect(view.call).toEqual({ kind: "none", isOver: true })
+    expect(noCallWords(view)).toEqual({
+      title: "No call on this hour",
+      note: "Decides no more on this hour",
+    })
+    expect(nextWords(view, now)).toBe(
+      "The bot makes no more decisions on this hour."
+    )
   })
 })
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { MarketView } from "../engine"
 import { EVERY_MINUTE } from "../rules/learned-odds"
+import type { Rule } from "../rule"
 import { edgeAt } from "../rules/signal"
 import { CONTRACT } from "../units"
 import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
@@ -74,6 +75,23 @@ describe("one turn in numbers", () => {
     expect(betterSide(reading)?.side).toBe("yes")
     // Half is what it is worth, so it would have to cost less than now.
     expect(reading.highest).toBeLessThan(5_000)
+  })
+
+  it("names the highest edge of a rule that has one, and says of a larger edge that it does not meet the rule", () => {
+    const small = {
+      ...EDGE,
+      entry: { ...EDGE.entry, minEdge: 0.5, maxEdge: 1 },
+    } as Rule
+    const seen = (model: number) => {
+      const { why, needed, neededBelow, sides } = read(
+        { model, ask: 5_100 },
+        small
+      )
+      return [why, needed, neededBelow, sides[0]?.meets]
+    }
+    expect(seen(0.535)).toEqual([null, 50, 100, true])
+    expect(seen(0.55)).toEqual(["no signal", 50, 100, false])
+    expect(read({ model: 0.55, ask: 5_100 })).not.toHaveProperty("neededBelow")
   })
 
   it("has no edge without odds, and no better side", () => {

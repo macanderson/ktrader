@@ -49,4 +49,14 @@ describe("the words about the nightly numbers behind a bot's odds", () => {
       "Nightly numbers of Dec 30, 2026 for Bitcoin",
     ])
   })
+
+  it("name the series of a coin that is not on the night of the other one", () => {
+    const nights = { KXBTC15M: null, KXBTCD: TONIGHT }
+    expect(nightFacts({ nights }, NOW)).toEqual([
+      "Nightly numbers of Dec 30, 2026 for Bitcoin (hourly levels)",
+    ])
+    expect(withoutNightWords({ nights })).toBe(
+      "There are no nightly numbers for Bitcoin yet, so a strategy that goes by them buys nothing there."
+    )
+  })
 })

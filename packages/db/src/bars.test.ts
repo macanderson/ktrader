@@ -123,3 +123,20 @@ it("refuses what it cannot pack or unpack", () => {
   ])
     expect(() => unpackBars(damaged)).toThrow()
 })
+
+it("keeps the strike of the 15-minute window in the header, so that a reader that does not know it reads all else as before", () => {
+  const levels = [...markets, ...nightly].map((one): MarketBars => ({
+    ...one,
+    windowStrike: 50_123.45,
+  }))
+  const packed = packBars(levels)
+  expect(unpackBars(packed)).toEqual(levels)
+  // The mark says how the columns lie. It is the one of a file without strikes, and so are the columns.
+  const plain = packBars([...markets, ...nightly])
+  expect(packed.slice(0, 4)).toEqual(plain.slice(0, 4))
+  const columnsOf = (file: Uint8Array): Uint8Array => {
+    const header = new DataView(file.buffer).getUint32(4, true)
+    return file.slice(Math.ceil((8 + header) / 8) * 8)
+  }
+  expect(columnsOf(packed)).toEqual(columnsOf(plain))
+})

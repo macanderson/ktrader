@@ -31,10 +31,14 @@ import type {
 } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
-import type { Rule } from "./rule"
+import { feePerContract } from "./fees"
+import { contractKind } from "./rule"
+import type { Entry, Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
+import { isLadder } from "./rules/ladder"
 import { onYesScale } from "./rules/side"
 import type { EntrySizer } from "./rules/signal"
+import { stepLadder } from "./sim/ladder-step"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
@@ -473,7 +477,12 @@ export function checksumLike(
     : frozen.startsWith("r2-")
       ? ["r2-", ruleProbes(rule, sizeOf)]
       : ["r1-", probeAnswers(rule, sizeOf)]
-  const text = JSON.stringify([sorted(rule), answers])
+  const text = JSON.stringify([
+    sorted(rule),
+    answers,
+    // Only here. Any other rule that is under way froze its name without them.
+    ...(isLadder(rule) ? [ladderProbes(rule, sizeOf)] : []),
+  ])
   return `${kind}${cyrb53(text, 1)}${cyrb53(text, 2)}`
 }
 
@@ -525,6 +534,40 @@ export function ruleProbes(
   })
 }
 
+/**
+ * Which strike a ladder rule buys, and at which price, when it looks at four that are
+ * offered at any tenth of a cent. The other probes show it one contract at a time.
+ * Exported for tests.
+ */
+export function ladderProbes(rule: Rule, sizeOf?: EntrySizer): unknown[] {
+  const next = sequence(20_261_230)
+  return Array.from({ length: PROBES }, () => {
+    const { view } = fittingProbe(rule, next, TENTHS)
+    const views = [0, 1, 2, 3].map((n): MarketView => {
+      const ticker = `${PROBE_SPEC.ticker}-${n}`
+      const { spec, position, ...offered } = fittingProbe(
+        rule,
+        next,
+        TENTHS
+      ).view
+      return {
+        ...offered,
+        ts: view.ts,
+        spec: {
+          ...spec,
+          ticker,
+          openTs: view.spec.openTs,
+          closeTs: view.spec.closeTs,
+          floorStrike: PROBE_INDEX + (n - 2) * 100,
+        },
+        position: { ...position, ticker },
+      }
+    })
+    const step = stepLadder(rule, NEW_RULE_STATE, views, sizeOf)
+    return [step.view?.spec.ticker, step.intents]
+  })
+}
+
 /** Midnight in New York. */
 const PROBE_MIDNIGHT = Date.UTC(2026, 11, 28, 5)
 const PROBE_INDEX = 50_000
@@ -544,6 +587,20 @@ const within = (value: number, low: number, high: number): number =>
 /** From twice as much one way to twice as much the other way. */
 const around = (next: () => number, amount: number): number =>
   ((Math.floor(next() * 41) - 20) / 10) * amount
+
+/**
+ * Where the edges lie that a rule with a highest edge buys, in cents: `half` to each side
+ * of `middle`. Null for any other rule. Few of the edges made for those would lie in here,
+ * and a name made on markets without orders notices no change in how the rule trades.
+ * The other rules keep theirs, because runs that are under way froze names made on them.
+ */
+const edgesBetween = (entry: Entry) =>
+  entry.kind === "edge" && entry.maxEdge !== undefined
+    ? {
+        middle: (entry.maxEdge + entry.minEdge) / 2,
+        half: (entry.maxEdge - entry.minEdge) / 2,
+      }
+    : null
 
 function fittingProbe(
   rule: Rule,
@@ -598,8 +655,15 @@ function fittingProbe(
   const mid = (yesBid + yesAsk) / 2
 
   const edge = entry.kind === "edge" ? entry.minEdge + 2 / perCent : 5
+  const between = edgesBetween(entry)
   const oddsOfYes = (): number => {
-    const own = within(offer / PRICE_ONE + around(next, edge) / 100, ...odds)
+    const worth =
+      between === null
+        ? offer / PRICE_ONE + around(next, edge) / 100
+        : (offer + feePerContract(offer, PROBE_SPEC.fees, "taker")) /
+            PRICE_ONE +
+          (between.middle + around(next, between.half)) / 100
+    const own = within(worth, ...odds)
     return side === "yes" ? own : 1 - own
   }
   const model = oddsOfYes()
@@ -627,7 +691,12 @@ function fittingProbe(
     bid,
     view: {
       ts,
-      spec: { ...PROBE_SPEC, kind: rule.market, openTs, closeTs },
+      spec: {
+        ...PROBE_SPEC,
+        kind: contractKind(rule.market),
+        openTs,
+        closeTs,
+      },
       bid: next() < 0.03 ? null : yesBid,
       ask: next() < 0.03 ? null : yesAsk,
       bidQty: (1 + pick(50)) * CONTRACT,

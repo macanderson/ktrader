@@ -10,9 +10,10 @@
  */
 import type { PlanMarket } from "../plan-legs"
 import type { Rule, RuleMarket } from "../rule"
-import { ABOVE_98 } from "../rules/above-98"
+import { ABOVE_98, ABOVE_98_BID_FIRST } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
+import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import {
   EVERY_MINUTE,
   LEARNED_ODDS,
@@ -59,6 +60,8 @@ export const CONTRACT_TYPES: Record<RuleMarket, string> = {
   updown: "btc-15m",
   above: "btc-hourly",
   range: "btc-hourly-range",
+  // The same contracts. The body says by its market that the rule takes those of an hour as one.
+  ladder: "btc-hourly",
 }
 
 /**
@@ -97,10 +100,15 @@ const strategy = (
   })),
 })
 
-/** The same rule with another least edge, in cents. */
-const withEdge = (rule: Rule, minEdge: number): Rule => ({
+/** The same rule with another least edge, in cents, and the edge from which on it leaves a side to another rule. */
+const withEdge = (rule: Rule, minEdge: number, maxEdge?: number): Rule => ({
   ...rule,
-  entry: { kind: "edge", minEdge, odds: "blended" },
+  entry: {
+    kind: "edge",
+    minEdge,
+    ...(maxEdge !== undefined && { maxEdge }),
+    odds: "blended",
+  },
 })
 
 /** The same rule with the order of `FAVORITES_PAY_MORE`: it may pay up to 10¢ more than the price it saw. */
@@ -117,6 +125,26 @@ const payingMore = (rule: Rule): Rule => ({
 const bidFirst = (rule: Rule): Rule => ({
   ...rule,
   order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+})
+
+/** The same as `bidFirst`, but the bid stands one price step below the offer. */
+const bidBelowOffer = (rule: Rule): Rule => ({
+  ...rule,
+  order: {
+    kind: "take",
+    maxSlippage: 10,
+    bidFirst: 5,
+    bidAt: "below_offer",
+  },
+})
+
+/**
+ * The same bid, and what is left pays up to the last price that still has the rule's least
+ * edge. For a small least edge: 10¢ more would pay many times what the trade can make.
+ */
+const bidBelowOfferUpToEdge = (rule: Rule): Rule => ({
+  ...rule,
+  order: ABOVE_98_BID_FIRST.order,
 })
 
 /** The same rule on odds from the numbers that are learned again each night (pricing/nightly.ts). */
@@ -188,6 +216,16 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with nightly numbers, bid first",
         note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
         rule: nightly(bidFirst(FAVORITES)),
+      },
+      {
+        name: "Favorites with nightly numbers, bid just below the offer",
+        note: "The side that costs 70¢ or more, by odds learned again each night. Waits one price step below the offer for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
+        rule: nightly(bidBelowOffer(FAVORITES)),
+      },
+      {
+        name: "Favorites with nightly numbers, edges from half a cent to 1 cent",
+        note: "The side that costs 70¢ or more, when it looks 0.5¢ to 1¢ too cheap after the fee. Bids one price step below the offer for 5 seconds, then buys what is left while that edge is there.",
+        rule: nightly(bidBelowOfferUpToEdge(withEdge(FAVORITES, 0.5, 1))),
       },
     ]
   ),
@@ -373,6 +411,27 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         note: "Looks at the end of every minute, buys the first time the odds are good enough, and holds to the result. Pays more than the price it saw only while the edge is still there.",
         rule: ABOVE_98,
       },
+      {
+        name: "Once a window, bid just below the offer",
+        note: "The same looks and the same odds. Waits one price step below the offer for 5 seconds first, then buys what is left while its price still has the edge. It buys once and holds to the result.",
+        rule: ABOVE_98_BID_FIRST,
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "ladder-above-98",
+      name: "Hourly levels above 98¢",
+      startShare: 0.25,
+      waitsForMinute: false,
+      note: "Buys the side of an hourly Bitcoin level that costs more than 98¢ when ktrader's own odds rate it above its price. It wins almost every time, a cent or less. One loss takes back about a hundred wins.",
+    },
+    [
+      {
+        name: "Once an hour",
+        note: "Looks at four levels every minute in the last quarter of the hour. The first time one is good enough, it buys the best and holds to the result. Pays more only while the edge is still there.",
+        rule: LADDER_ABOVE_98,
+      },
     ]
   ),
 ]
@@ -397,6 +456,7 @@ export function versionOf(rule: Rule): CatalogVersion | null {
  * tests made after fees. A better version goes to the front.
  */
 export const BEST_VERSIONS: readonly string[] = [
+  "learned-odds@12",
   "learned-odds@10",
   "learned-odds@5",
 ]
@@ -424,7 +484,7 @@ export function bestFor(
 export interface SetupStrategy {
   /** Ids of versions, best first. A bot gets the first one that its engine can trade (`bestFor`). */
   versions: readonly string[]
-  /** The symbol of the coin whose 15-minute contracts it trades. The web app finds the series (`app/bot/setups.ts`). */
+  /** The symbol of the coin that it trades. `packages/kalshi/src/setup-parts.ts` finds the series by the market of its rule. */
   coin: string
   /** Its share of the stake. 1 is all of it. */
   share: number
@@ -440,30 +500,55 @@ export interface StrategySetup {
   strategies: readonly SetupStrategy[]
 }
 
+const FAVORITES_BY_NIGHT = ["learned-odds@12", "learned-odds@10"]
+const OF_BITCOIN: readonly SetupStrategy[] = [
+  { versions: FAVORITES_BY_NIGHT, coin: "BTC", share: 1 },
+  {
+    versions: ["above-98@2", "above-98@1"],
+    coin: "BTC",
+    share: 0.5,
+    grows: true,
+  },
+]
+const OF_OTHER_COINS = ["ETH", "SOL", "XRP"].map((coin): SetupStrategy => ({
+  versions: FAVORITES_BY_NIGHT,
+  coin,
+  share: 0.25,
+  grows: true,
+}))
+
 /**
  * What the Bot page offers each bot as "Our best setup", our best first. One press opens a
  * new paper account on any of them, or gives its strategies to the bot with real money. To
- * offer another one, add it here.
+ * offer another one, add it here. All begin with the same strategy: a test is made on the
+ * days of the first one (`runSetBacktest`), so their K scores can be compared.
  */
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {
-    name: "Four coins, five strategies",
-    note: "Bitcoin with both rules, and Ethereum, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    name: "Four coins, seven strategies",
+    note: "Bitcoin with four rules: the favorites, their smaller edges, the favorites above 98¢, and the hourly levels above 98¢. Ethereum, Solana, and XRP with the favorites. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
     strategies: [
-      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
-      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25, grows: true },
-      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25, grows: true },
-      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25, grows: true },
+      ...OF_BITCOIN,
+      // After the main rule, which so takes the stake where both would buy.
+      { versions: ["learned-odds@13"], coin: "BTC", share: 0.25, grows: true },
+      {
+        versions: ["ladder-above-98@1"],
+        coin: "BTC",
+        share: 0.25,
+        grows: true,
+      },
+      ...OF_OTHER_COINS,
     ],
+  },
+  {
+    name: "Four coins, five strategies",
+    note: "Bitcoin with the favorites and the ones above 98¢, and Ethereum, Solana, and XRP with the favorites. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    strategies: [...OF_BITCOIN, ...OF_OTHER_COINS],
   },
   {
     name: "Bitcoin, both rules",
     note: "The favorites with a whole stake, and the ones above 98¢ with half to start. That half grows or shrinks with what it earns.",
-    strategies: [
-      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
-    ],
+    strategies: OF_BITCOIN,
   },
   {
     name: "Bitcoin favorites only",

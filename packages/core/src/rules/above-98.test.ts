@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Intent, MarketView } from "../engine"
 import { BOT_REACTION } from "../rule"
+import type { Rule } from "../rule"
 import { replayRun } from "../sim/backtest"
 import { NEW_RULE_STATE, stepRule } from "../sim/rule-engine"
 import type { RuleState } from "../sim/rule-engine"
@@ -9,7 +10,7 @@ import { barsFrom, CLOSE, OPEN, viewWith } from "../sim/testing"
 import type { Row } from "../sim/testing"
 import { findVersion } from "../strategy/catalog"
 import { CONTRACT } from "../units"
-import { ABOVE_98 } from "./above-98"
+import { ABOVE_98, ABOVE_98_BID_FIRST } from "./above-98"
 import { describeRule, ruleInWords } from "./describe"
 import { parseRule } from "./schema"
 
@@ -37,6 +38,13 @@ const bought = (view: MarketView, state: RuleState = NEW_RULE_STATE) =>
 it("is a valid rule and the first version of its strategy", () => {
   expect(parseRule(ABOVE_98).ok).toBe(true)
   expect(findVersion("above-98@1")?.rule).toBe(ABOVE_98)
+})
+
+// What it does with its bid is in `sim/bid-below-offer.test.ts`.
+it("has a second version that bids first and is the same in all else", () => {
+  expect(parseRule(ABOVE_98_BID_FIRST).ok).toBe(true)
+  expect(findVersion("above-98@2")?.rule).toBe(ABOVE_98_BID_FIRST)
+  expect({ ...ABOVE_98_BID_FIRST, order: ABOVE_98.order }).toEqual(ABOVE_98)
 })
 
 describe("when it buys", () => {
@@ -129,9 +137,9 @@ describe("its backtest", () => {
       }
     )
 
-  it("buys at one minute left, at a price in tenths of a cent", () => {
-    const { trades } = replayRun({
-      rule: ABOVE_98,
+  const run = (rule: Rule) =>
+    replayRun({
+      rule,
       markets: [window(0, "yes"), window(1, "no")],
       reaction: BOT_REACTION,
       dataset: {
@@ -142,6 +150,9 @@ describe("its backtest", () => {
       locked: false,
       tried: 1,
     })
+
+  it("buys at one minute left, at a price in tenths of a cent", () => {
+    const { trades } = run(ABOVE_98)
     // The price and the fee, 98.6967¢, are taken as 98.7¢ from the balance. The
     // order is on its way for a quarter of a second.
     expect(trades).toMatchObject([
@@ -153,5 +164,14 @@ describe("its backtest", () => {
       },
       { ticker: "TEST-1", entryPrice: 9_860, pnl: -987_000 },
     ])
+  })
+
+  it("makes the same money with a bid first, because bars of a minute show no bid that fills", () => {
+    const { trades, bids } = run(ABOVE_98_BID_FIRST)
+    const money = (all: typeof trades) =>
+      all.map(({ ticker, entryPrice, pnl }) => [ticker, entryPrice, pnl])
+    expect(trades).toHaveLength(2)
+    expect(money(trades)).toEqual(money(run(ABOVE_98).trades))
+    expect(bids).toEqual({ sent: 2, filled: 0, unseen: 2 })
   })
 })

@@ -40,7 +40,7 @@ import {
   sizingSentence,
 } from "../../app/bot/money"
 import { percentOf, strategyOf } from "../../app/bot/plan-set"
-import { legName, seriesName, stakeWords } from "../../app/bot/plan-words"
+import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
@@ -51,7 +51,9 @@ import {
   runningWords,
   strategyName,
   strategyNow,
+  versionWith,
 } from "../../app/bot/words"
+import { marketName, nameInSentence } from "../../app/strategies/markets"
 import type { RunMoney } from "@ktrader/core/account"
 
 import { plainMarkets } from "./bot-sets"
@@ -133,11 +135,14 @@ export const plainPlan = (plan: BotPlan) =>
       ]
 
 /** "Bitcoin: 100% of the stake, Ethereum: 25% of the stake to start, then up or down with what it earns". */
-export const legMarkets = ({ markets }: Pick<PlanLeg, "markets">): string =>
+export const legMarkets = ({
+  rule,
+  markets,
+}: Pick<PlanLeg, "rule" | "markets">): string =>
   markets
     .map(
       (market) =>
-        `${seriesName(market.series)}: ${percentOf(market.share)}% of the stake${
+        `${nameInSentence(marketName(market.series, rule))}: ${percentOf(market.share)}% of the stake${
           growsFrom(market) < 1
             ? " to start, then up or down with what it earns"
             : ""
@@ -371,10 +376,11 @@ export function plainReading(
           strategy: strategyName(leg.strategy),
           id: leg.id,
           on: leg.markets
-            .map(
-              (market) =>
-                `${seriesName(market.series)}: ${stakeWords(market, leg)}`
-            )
+            .map((market) => {
+              const rule = versionWith(leg.strategy)?.rule ?? null
+              const name = nameInSentence(marketName(market.series, rule))
+              return `${name}: ${stakeWords(market, leg)}`
+            })
             .join(", "),
           profitDollars: inDollars(leg.pnl),
           feesDollars: inDollars(leg.fees),

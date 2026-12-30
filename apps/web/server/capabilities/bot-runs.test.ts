@@ -1,4 +1,5 @@
 /** What a yes to a start really stores, held against what the card said. */
+import { MOST_STRATEGIES } from "@ktrader/capabilities/registry"
 import { type BotControl, ruleChecksum } from "@ktrader/core"
 import { PAPER_RUN, PAPER_RUN_LIMITS } from "@ktrader/core/go-live/paper-run"
 import {
@@ -194,6 +195,25 @@ describe("several strategies", () => {
     )
   })
 
+  it("can be as many as one request may name, also when the bot has as many already", async () => {
+    // Two coins each, so that the line about what the bot has now is as long as it gets.
+    const markets = ["KXBTC15M", "KXETH15M"].map((series) => ({ series }))
+    const strategies = Array.from({ length: MOST_STRATEGIES }, () => ({
+      strategy: STRATEGY,
+      markets,
+    }))
+    for (const time of ["first", "again"]) {
+      const { said, stored } = await card("bot_assign_strategies", {
+        side: "paper",
+        strategies,
+      })
+      expect(said[`Trades ${MOST_STRATEGIES}`], time).toContain("Ethereum")
+      const { plan } = await stored()
+      if (plan?.kind !== "set") throw new Error("No set was stored.")
+      expect(plan.legs, time).toHaveLength(MOST_STRATEGIES)
+    }
+  })
+
   it("starts over on each setup exactly as bot_status hands it out", async () => {
     const read = await invoke("bot_status", { side: "paper" }, asker)
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
@@ -271,28 +291,23 @@ describe("several strategies", () => {
       }
       return bestSetups.setups.map(({ name, kScores }) => ({ name, kScores }))
     }
-    const [coins, both, alone] = BEST_SETUPS.map(({ name }) => name)
+    const [seven, five, both, alone] = BEST_SETUPS.map(({ name }) => name)
     const none = { none: "K scores: not tested yet." }
     expect(await scoresOf()).toEqual(
-      [coins, both, alone].map((name) => ({ name, kScores: none }))
+      [seven, five, both, alone].map((name) => ({ name, kScores: none }))
     )
     await writeSetupTests(tools.store, OWNER)
-    const testedOn = (days: number, from: string) =>
-      `These scores come from ${days} days of prices, ${from} to Dec 27.`
+    const testedOn =
+      "These scores come from 60 days of prices, Oct 28 to Dec 27."
+    const later = `${testedOn} Ethereum, Solana, and XRP are in the test only from Nov 27 on. Their data begins there.`
+    const scored = (kProfitScore: number, kSafetyScore: number) => ({
+      ...{ kProfitScore, kSafetyScore },
+    })
     expect(await scoresOf()).toMatchObject([
-      {
-        name: both,
-        kScores: {
-          kProfitScore: 40,
-          kSafetyScore: 60,
-          testedOn: testedOn(60, "Oct 28"),
-        },
-      },
-      { name: alone, kScores: { kProfitScore: 30, kSafetyScore: 70 } },
-      {
-        name: coins,
-        kScores: { kProfitScore: 20, testedOn: testedOn(30, "Nov 27") },
-      },
+      { name: five, kScores: { ...scored(40, 60), testedOn: later } },
+      { name: seven, kScores: { ...scored(35, 55), testedOn: later } },
+      { name: both, kScores: { ...scored(30, 70), testedOn } },
+      { name: alone, kScores: { ...scored(20, 80), testedOn } },
     ])
   })
 
@@ -313,6 +328,26 @@ describe("several strategies", () => {
       })),
     })
     expect((await stored()).plan).toEqual(before.plan)
+  })
+
+  it("names each strategy that others take the place of, with its contracts", async () => {
+    const hourly = {
+      strategy: "version:ladder-above-98@1",
+      markets: [{ series: "KXBTCD", sharePercent: 25 }],
+    }
+    await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: [...SET, hourly],
+    })
+    const { said } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: SET,
+    })
+    expect(said["Strategies now"]?.split("; ")).toEqual([
+      expect.stringMatching(/^Learned odds 5.* on Bitcoin: 100% of the stake$/),
+      expect.stringMatching(/^Learned odds 5.* on Ethereum: 25% of the stake /),
+      "Hourly levels above 98¢ 1: once an hour on Bitcoin (hourly levels, last 15 minutes): 25% of the stake",
+    ])
   })
 
   it("refuses a coin that the rule was not made for", async () => {

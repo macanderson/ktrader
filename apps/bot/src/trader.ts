@@ -142,6 +142,7 @@ import type {
   PlanMarket,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
+import type { Tails } from "@ktrader/core/pricing/fair-value"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
@@ -199,6 +200,12 @@ import {
   startOrder,
 } from "@ktrader/core/risk/order-machine"
 import type { NewOrder } from "@ktrader/core/risk/order-machine"
+import {
+  isLadder,
+  marketKey,
+  tailsOf,
+  tradingWindow,
+} from "@ktrader/core/rules/ladder"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
 import { inWholeContracts } from "@ktrader/core/rules/signal"
@@ -208,6 +215,7 @@ import {
   NEW_RULE_STATE,
   TURN_MS,
   bidOverTs,
+  hasBidBought,
   sinceTurn,
   stepRule,
   withoutFuture,
@@ -281,7 +289,11 @@ import {
   noteRounding,
   noteUnbought,
   settleEdge,
+  unnoteUnbought,
 } from "./edge"
+import type { UnboughtSignal } from "./edge"
+import { hoursOf, lookAtHour, lyingOnHour, ordersOnHour } from "./ladder-hour"
+import type { MarketLook } from "./ladder-hour"
 import {
   heldByBot,
   heldByLeg,
@@ -569,6 +581,17 @@ interface Look {
   list: PositionList | null
 }
 
+/** What a run trades with one of its strategies: a contract, or for a ladder rule an hour (`ladder-hour.ts`). */
+interface TradedMarket {
+  leg: TradedLeg
+  /** The contract. Of an hour it is any that is open. */
+  spec: MarketSpec
+  /** What the strategy names for it: its share of the stake, and whether that grows. */
+  market: PlanMarket
+  /** All contracts of the hour. Null where the market is one contract. */
+  hour: readonly MarketSpec[] | null
+}
+
 /** What the exchange holds, as one answer of the place to trade. */
 interface PositionList {
   positions: readonly Position[]
@@ -684,6 +707,22 @@ const turnOf = (
   now: number
 ): number | null =>
   every === undefined ? null : now - sinceTurn(every * 1_000, closeTs, now)
+
+/** What names a signal in the measure of the edge: its turn, or its side for a rule that does not buy in turns. */
+function signalName(
+  { mode }: Pick<TradedRun, "mode">,
+  { id: leg, rule }: TradedLeg,
+  spec: MarketSpec,
+  side: Side,
+  now: number
+): Pick<UnboughtSignal, "key" | "id"> {
+  const id = `${turnOf(rule, spec, now) ?? side}`
+  return {
+    key: tallyKey(mode, rule, leg ?? undefined),
+    // Two strategies can come to the same market in the same turn.
+    id: leg === null ? id : `${leg} ${id}`,
+  }
+}
 
 /** An order as the exchange knows it, without what only the ledger knows. */
 const plain = (order: Order & { mayHaveClosed?: number }): Order => {
@@ -2287,10 +2326,16 @@ export class Trader {
     const { run } = draft
     if (runId === null || !run || runId !== run.id) return
     const leg = legOfOrder(run, order)
+    const { rule } = this.legsOf(run).find(({ id }) => id === leg) ?? run
+    const at = tradingWindow(rule, spec)
     if (filledQty > 0) {
+      const isSameMarket = (other: string): boolean => {
+        const one = draft.markets[other]
+        return one ? marketKey(rule, one) === marketKey(rule, spec) : false
+      }
       const isFirst = !Object.values(draft.ledger).some(
         ({ order: other }) =>
-          other.ticker === ticker &&
+          isSameMarket(other.ticker) &&
           other.clientId !== clientId &&
           other.filledQty > 0 &&
           !other.reduceOnly &&
@@ -2301,7 +2346,7 @@ export class Trader {
       const filled = filledQty < order.qty ? "partly" : "filled"
       this.count(
         look,
-        spec,
+        at,
         leg,
         filled,
         ...(isFirst ? ["markets" as const] : [])
@@ -2310,12 +2355,12 @@ export class Trader {
     }
     if (this.neverSent.has(clientId)) {
       look.after.push(() => this.neverSent.delete(clientId))
-      this.count(look, spec, leg, "not_sent")
+      this.count(look, at, leg, "not_sent")
     } else if (order.status !== "rejected")
-      this.count(look, spec, leg, "unfilled")
+      this.count(look, at, leg, "unfilled")
     else {
       const isLate = expiresTs !== null && order.updatedTs >= expiresTs
-      this.count(look, spec, leg, isLate ? "too_late" : "rejected")
+      this.count(look, at, leg, isLate ? "too_late" : "rejected")
     }
   }
 
@@ -2323,7 +2368,7 @@ export class Trader {
   private countIdle(look: Look): void {
     const { draft, now } = look
     const { run } = draft
-    const inTurns = (run ? this.tradedMarkets(run) : []).filter(
+    const inTurns = (run ? this.tradedMarkets(run, now) : []).filter(
       ({ leg }) => leg.rule.every !== undefined
     )
     if (inTurns.length === 0) return
@@ -2331,27 +2376,28 @@ export class Trader {
     for (const { leg, spec } of inTurns) {
       const { rule } = leg
       if (rule.every === undefined) continue
-      const { ticker, closeTs } = spec
+      const { closeTs } = spec
+      const name = marketKey(rule, spec)
       const turns = this.tracer(leg.id)
-      const key = ruleKey(leg.id, ticker)
+      const key = ruleKey(leg.id, name)
       const waiting = this.idle.get(key)
-      if (waiting !== undefined && turns.knows(ticker, waiting))
+      if (waiting !== undefined && turns.knows(name, waiting))
         this.idle.delete(key)
       else if (waiting !== undefined && now - waiting > TURN_MS) {
-        this.count(look, spec, leg.id, "off")
+        this.count(look, tradingWindow(rule, spec), leg.id, "off")
         look.after.push(() => this.idle.delete(key))
       }
       if (isTrading || now >= closeTs || spec.status !== "open") continue
       const turn = now - sinceTurn(rule.every * 1_000, closeTs, now)
       if (
         now - turn <= TURN_MS &&
-        !turns.knows(ticker, turn) &&
+        !turns.knows(name, turn) &&
         turnsOf(rule, spec).includes(turn)
       )
         look.after.push(() => this.idle.set(key, turn))
     }
     for (const key of this.idle.keys())
-      if (!this.specs.has(tickerOfRuleKey(key))) this.idle.delete(key)
+      if (!this.isListed(tickerOfRuleKey(key))) this.idle.delete(key)
   }
 
   /** An order may only change once all of its fills are in the account. */
@@ -3291,32 +3337,28 @@ export class Trader {
    * A signal whose order did not leave for want of money counts in the measure of
    * the edge all the same: as one contract at the price the rule saw, held to the
    * result. A strategy that cannot trade would otherwise never show that its edge
-   * is back. Once a turn, or once a side for a rule that does not buy in turns.
+   * is back. Not where the turn's bid has bought: its order is in the measure.
    */
   private countUnbought(
     look: Look,
     view: MarketView,
     side: Side,
-    { id: leg, rule }: TradedLeg
+    leg: TradedLeg
   ): void {
     const { draft, now } = look
     const { run } = draft
     if (!run) return
+    const { rule } = leg
+    const { spec } = view
+    const state = draft.rules[ruleKey(leg.id, marketKey(rule, spec))]
+    if (state !== undefined && hasBidBought(state, view)) return
     const contract = unboughtContract(rule, side, view)
     if (contract === null) return
-    const { ticker, closeTs } = view.spec
-    const { every } = rule
-    const id =
-      every === undefined
-        ? side
-        : `${now - sinceTurn(every * 1_000, closeTs, now)}`
-    draft.edge = noteUnbought(draft.edge, ticker, {
-      key: tallyKey(run.mode, rule, leg ?? undefined),
-      // Two strategies can come to the same market in the same turn.
-      id: leg === null ? id : `${leg} ${id}`,
-      inTurns: every !== undefined,
+    draft.edge = noteUnbought(draft.edge, spec.ticker, {
+      ...signalName(run, leg, spec, side, now),
+      inTurns: rule.every !== undefined,
       side,
-      closeTs,
+      closeTs: spec.closeTs,
       ...contract,
     })
   }
@@ -3383,17 +3425,36 @@ export class Trader {
     return legsOfRun(run, this.options.series ?? {})
   }
 
-  /** Every market that a run trades, once for each of its strategies, with what the strategy names for it: its share of the stake, and whether that grows. */
-  private tradedMarkets(
-    run: TradedRun
-  ): { leg: TradedLeg; spec: MarketSpec; market: PlanMarket }[] {
+  /** Every market that a run trades, once for each of its strategies. An hour is one market of a ladder rule, and it is there from its last quarter on. */
+  private tradedMarkets(run: TradedRun, now: number): TradedMarket[] {
     const specs = [...this.specs.values()]
-    return this.legsOf(run).flatMap((leg) =>
-      specs.flatMap((spec) => {
+    return this.legsOf(run).flatMap((leg) => {
+      const traded = specs.flatMap((spec) => {
         const market = marketOf(leg, spec)
-        return market === null ? [] : [{ leg, spec, market }]
+        return market === null ? [] : [{ leg, spec, market, hour: null }]
       })
+      return isLadder(leg.rule) ? hoursOf(leg.rule, traded, now) : traded
+    })
+  }
+
+  /** Whether the stream lists what the memory of a rule is about: a contract, or an hour by its event. */
+  private isListed(market: string): boolean {
+    return (
+      this.specs.has(market) ||
+      [...this.specs.values()].some(({ eventTicker }) => eventTicker === market)
     )
+  }
+
+  /**
+   * Tells whether a contract is of the same event as this one. The books know every
+   * contract with an order or a holding, also one that the stream lists no more because
+   * the price has moved away from it.
+   */
+  private ofSameHour(
+    { markets }: Books,
+    { eventTicker }: MarketSpec
+  ): (ticker: string) => boolean {
+    return (ticker) => markets[ticker]?.eventTicker === eventTicker
   }
 
   /** The tracer of one strategy: each tells its own turns. */
@@ -3410,16 +3471,17 @@ export class Trader {
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
    * own. Without `leg` it is the whole account's. `numbers` are those that the rule
-   * asks for behind the odds.
+   * asks for behind the odds, and `tails` whose tails the odds have.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
     leg: string | null = null,
-    numbers?: Numbers
+    numbers?: Numbers,
+    tails?: Tails
   ): MarketView | null {
-    const found = this.options.engine.view(spec.ticker, now, numbers)
+    const found = this.options.engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null
     if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
     const seen = numbers ? onNight(found) : found
@@ -3439,12 +3501,39 @@ export class Trader {
     }
   }
 
+  /** What a look of a strategy is about: the contract, or of an hour the strike that `lookAtHour` finds. */
+  private lookOf(
+    look: Look,
+    run: TradedRun,
+    { leg: { id, rule }, spec, hour }: TradedMarket
+  ): MarketLook | null {
+    const seen = (one: MarketSpec): MarketView | null =>
+      this.viewOf(look, one, run, id, numbersOf(rule), tailsOf(rule))
+    if (hour === null) {
+      const view = seen(spec)
+      return view && { view, isBlind: false, isPartial: false }
+    }
+    const { draft, limits } = look
+    return lookAtHour(
+      rule,
+      hour,
+      this.specs.values(),
+      seen,
+      ordersOnHour(draft.ledger, run, id, this.ofSameHour(draft, spec)).map(
+        (one) => this.sent.dated(one)
+      ),
+      limits.maxQuoteAgeMs
+    )
+  }
+
   /**
    * What a strategy may buy on a market: the owner's stake, times the share that it
    * gets there. One result pays or takes everything that the account holds on a
    * market. So the stake also counts what other strategies hold and have on order
    * there, and what a person bought by hand. In a set that an older bot started
    * without `oneStake`, it counts of these only what a person bought.
+   *
+   * A ladder rule has one stake for the hour, so all of that counts on every strike.
    *
    * @param tally What names the measured edge of the strategy.
    * @param view What the strategy sees: its own position.
@@ -3472,6 +3561,16 @@ export class Trader {
       market,
       follows ? this.edgeOf(draft, tally, now, from).share : from
     )
+    if (isLadder(leg.rule)) {
+      const lying = lyingOnHour(
+        draft,
+        run,
+        leg.id,
+        leg.id !== null && sizes.oneStake === true,
+        this.ofSameHour(draft, view.spec)
+      )
+      return moneySizer(money, worth, { edge, share, ...lying }, sizes)
+    }
     if (leg.id !== null && sizes.oneStake) {
       const others = openOrders(draft.ledger).filter(
         (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id
@@ -3507,16 +3606,20 @@ export class Trader {
     if (!run) return
     const money = moneyOf(this.control)
     const sizes = sizesOf(run)
-    for (const { leg, spec, market } of this.tradedMarkets(run)) {
-      if (spec.status !== "open") continue
-      if (now >= spec.closeTs) continue
+    for (const traded of this.tradedMarkets(run, now)) {
+      const { leg, market } = traded
+      if (traded.spec.status !== "open") continue
+      if (now >= traded.spec.closeTs) continue
       const { rule } = leg
       // Each strategy is measured by itself, so one that loses its edge lowers its own stakes and no others.
       const tally = tallyKey(run.mode, rule, leg.id ?? undefined)
-      const view = this.viewOf(look, spec, run, leg.id, numbersOf(rule))
-      if (!view) continue
+      const seenNow = this.lookOf(look, run, traded)
+      if (!seenNow) continue
+      const { view, isBlind, isPartial } = seenNow
+      const spec = this.specs.get(view.spec.ticker) ?? view.spec
+      const window = tradingWindow(rule, spec)
       const { ticker } = spec
-      const memory = ruleKey(leg.id, ticker)
+      const memory = ruleKey(leg.id, marketKey(rule, spec))
       // The account holds one position on a market for all strategies together, and for a person who trades there by hand.
       const held = draft.account.positions[ticker] ?? flatPosition(ticker)
       const saved = draft.rules[memory] ?? NEW_RULE_STATE
@@ -3528,7 +3631,9 @@ export class Trader {
         : (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !==
             null
           ? "no_odds"
-          : null
+          : isBlind
+            ? "no_strike"
+            : null
       const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
         this.cancelOpening(look, view, rule, held)
@@ -3546,7 +3651,7 @@ export class Trader {
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
-          if (outcome !== null) this.count(look, spec, leg.id, outcome)
+          if (outcome !== null) this.count(look, window, leg.id, outcome)
           continue
         }
         if (view.position.qty === 0) continue
@@ -3565,13 +3670,15 @@ export class Trader {
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
         view.quoteAgeMs > look.limits.maxQuoteAgeMs
-      const waitsFor = isOld
-        ? "old_price"
-        : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
-            // An order was refused for lack of money, and the balance that says what is there is on its way.
-            this.cash.isShort
-          ? "exchange"
-          : null
+      // The strike of an hour that has no new price could be the one to buy. The look waits for it, and then goes by the others.
+      const waitsFor =
+        isOld || isPartial
+          ? "old_price"
+          : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
+              // An order was refused for lack of money, and the balance that says what is there is on its way.
+              this.cash.isShort
+            ? "exchange"
+            : null
       // What the bid of a turn left waits for the same things. Sent now, the order would be refused and the turn used up.
       const bidOver = bidOverTs(rule, before)
       if (
@@ -3690,7 +3797,16 @@ export class Trader {
           if (turn !== null)
             this.tries.set(request.clientId, { memory, before, turn })
           this.signal(look, view, request, leg.id)
-          this.count(look, spec, leg.id, "ordered")
+          this.count(look, window, leg.id, "ordered")
+          // The bid of the turn was refused, and a look later there is money for the turn after all.
+          if (turn !== null) {
+            const side = request.book === "bid" ? "yes" : "no"
+            draft.edge = unnoteUnbought(
+              draft.edge,
+              ticker,
+              signalName(run, leg, spec, side, now)
+            )
+          }
           // A rule without turns looks all the time, so only its looks that buy are measured.
           if (told === null)
             draft.speed = countSpeed(draft.speed, now, latenessOf(view))
@@ -3709,7 +3825,8 @@ export class Trader {
       }
       // A turn that was given back after a refusal for lack of money is counted already.
       const isAgain = this.againAt.get(memory) === turnOf(rule, spec, now)
-      if (outcome !== null && !isAgain) this.count(look, spec, leg.id, outcome)
+      if (outcome !== null && !isAgain)
+        this.count(look, window, leg.id, outcome)
     }
   }
 
@@ -3717,7 +3834,7 @@ export class Trader {
   private tell(
     look: Look,
     view: MarketView,
-    { id, markets }: TradedLeg,
+    { id, rule, markets }: TradedLeg,
     told: ToldTurn | null
   ): TurnOutcome | null {
     if (told === null) return null
@@ -3730,7 +3847,17 @@ export class Trader {
         refused: null,
         ...lateness(view),
       }
-      this.decided = withTurn(this.decided, turn, markets.length)
+      // A look at an hour that is taken again can be about another strike. It is the same look.
+      const { eventTicker } = view.spec
+      const others = isLadder(rule)
+        ? this.decided.filter(
+            (one) =>
+              (one.leg ?? null) !== id ||
+              one.turn !== turn.turn ||
+              this.specs.get(one.ticker)?.eventTicker !== eventTicker
+          )
+        : this.decided
+      this.decided = withTurn(others, turn, markets.length)
     })
     if (told.reading.sides.length > 0)
       draft.speed = countSpeed(draft.speed, now, latenessOf(view))
@@ -3766,14 +3893,15 @@ export class Trader {
    */
   private freeTurn(
     { draft, now }: Look,
-    { ticker, closeTs }: MarketSpec,
+    spec: MarketSpec,
     { entries }: RuleState,
-    { id, rule: { every } }: TradedLeg
+    { id, rule }: TradedLeg
   ): void {
-    const memory = ruleKey(id, ticker)
+    const { every } = rule
+    const memory = ruleKey(id, marketKey(rule, spec))
     const state = draft.rules[memory]
     if (every === undefined || state === undefined) return
-    const turn = now - sinceTurn(every * 1_000, closeTs, now)
+    const turn = now - sinceTurn(every * 1_000, spec.closeTs, now)
     draft.rules = {
       ...draft.rules,
       [memory]: { ...state, entries, pausedUntil: turn + every * 1_000 },
@@ -3925,6 +4053,7 @@ export class Trader {
   ): void {
     for (const {
       clientId,
+      ticker,
       status,
       book,
       qty,
@@ -3932,7 +4061,9 @@ export class Trader {
       reduceOnly,
     } of orders) {
       const rest = { book, qty: qty - filledQty, reduceOnly }
-      const { isSale, isClosing } = roleOf(rest, rule, position, held)
+      // An order on another strike of the hour closes nothing on this one.
+      const part = ticker === held.ticker ? position : flatPosition(ticker)
+      const { isSale, isClosing } = roleOf(rest, rule, part, held)
       if (
         status === "resting" &&
         !isSale &&
@@ -4554,8 +4685,15 @@ export class Trader {
   /** The markets on which nothing was ever ordered leave no trace in the books, but the rule and this process remember them too. */
   private forgetUnused({ draft, now }: Look): void {
     const watched = new Set(draft.signals.watching.map(({ ticker }) => ticker))
-    const isUnused = (ticker: string): boolean =>
-      !draft.markets[ticker] && !this.specs.has(ticker) && !watched.has(ticker)
+    // The memory of an hour has the name of its event, and an order there leaves only its contract in the books.
+    const events = new Set(
+      Object.values(draft.markets).map(({ eventTicker }) => eventTicker)
+    )
+    const isUnused = (market: string): boolean =>
+      !draft.markets[market] &&
+      !events.has(market) &&
+      !this.isListed(market) &&
+      !watched.has(market)
     const rules = Object.entries(draft.rules).flatMap(
       ([memory, { pausedUntil }]) =>
         isUnused(tickerOfRuleKey(memory)) &&
@@ -4663,7 +4801,7 @@ export class Trader {
     // On paper the books are the bot's own, and nobody else moves their cash.
     if (draft.mode === "paper" || this.isAskingPositions) return false
     const { run } = draft
-    const turns = (run ? this.tradedMarkets(run) : []).flatMap(
+    const turns = (run ? this.tradedMarkets(run, now) : []).flatMap(
       ({ leg: { rule }, spec }) => {
         const turn = now < spec.closeTs ? turnOf(rule, spec, now) : null
         return turn === null ? [] : [turn + (rule.every ?? 0) * 1_000]

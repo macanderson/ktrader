@@ -27,7 +27,7 @@ export interface SideReading {
   price: Price | null
   /** Odds minus price and fee, in price units. Null when either is unknown. */
   edge: number | null
-  /** Whether the edge is as large as the rule needs. For a rule without a needed edge: whether it wants this side. */
+  /** Whether the edge is one that the rule buys: as large as it needs, and not too large for it. For a rule without a needed edge: whether it wants this side. */
   meets: boolean
 }
 
@@ -52,12 +52,21 @@ export interface TurnReading {
   highest: Price | null
   /** The edge that the rule needs, in price units. Null for a rule that does not go by the edge. */
   needed: Price | null
+  /** The edge from which on the rule leaves the side to others, in price units. Left out where the rule has none. */
+  neededBelow?: Price
   /** YES first. Empty when the market was not looked at. */
   sides: SideReading[]
 }
 
 /** Whether the rule buys, and not only likes one side. */
 export const buys = ({ why }: Pick<TurnReading, "why">): boolean => why === null
+
+/** Whether the better side has a larger edge than the rule buys. */
+export const isTooLarge = ({
+  neededBelow = Infinity,
+  sides,
+}: Pick<TurnReading, "neededBelow" | "sides">): boolean =>
+  sides.some(({ edge }) => edge !== null && edge >= neededBelow)
 
 /** The side with the larger edge. Null without odds or prices. */
 export function betterSide({
@@ -120,6 +129,10 @@ export function turnReading(
   const { spec, ts, quoteAgeMs } = view
   const which = entry.kind === "edge" ? entry.odds : "blended"
   const needed = entry.kind === "edge" ? priceFromCents(entry.minEdge) : null
+  const neededBelow =
+    entry.kind === "edge" && entry.maxEdge !== undefined
+      ? priceFromCents(entry.maxEdge)
+      : undefined
   const odds = view[which]
   const sides = (["yes", "no"] as const).map((side): SideReading => {
     const price = entryPrice(rule, side, view)
@@ -132,7 +145,7 @@ export function turnReading(
       meets:
         needed === null
           ? judged.side === side
-          : edge !== null && edge >= needed,
+          : edge !== null && edge >= needed && edge < (neededBelow ?? Infinity),
     }
   })
   const { side, request } = judged
@@ -148,6 +161,7 @@ export function turnReading(
     limit: request === null ? null : onYesScale(side, request.price),
     highest: named && highestPrice(rule, named, view),
     needed,
+    ...(neededBelow !== undefined && { neededBelow }),
     sides,
   }
 }

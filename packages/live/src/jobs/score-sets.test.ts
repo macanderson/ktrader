@@ -3,19 +3,26 @@ import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { runSetBacktest } from "@ktrader/core/sim/backtest"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import {
   BEST_SETUPS,
   setKey,
   STRATEGY_VERSIONS,
 } from "@ktrader/core/strategy/catalog"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { DocumentStore } from "@ktrader/db"
-import { loadDataset } from "@ktrader/db"
+import { loadDataset, updateDocument } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
-import { readSetScores, type SetScore } from "../scores"
-import { SCORING } from "./score-days"
-import { keyOfSet, SCORED_SETS, type ScoredSet, setsOf } from "./score-sets"
+import { readSetScores, type SetScore, setScoresDocument } from "../scores"
+import {
+  keyOfSet,
+  SCORED_SETS,
+  type ScoredSet,
+  SET_SCORING,
+  setsOf,
+} from "./score-sets"
 import {
   runScoreStrategies,
   SCORE_LEASE,
@@ -29,6 +36,7 @@ import {
   clockAt,
   DAY,
   ETH,
+  HOURLY,
   MINUTE,
   NIGHTLY,
   NOW,
@@ -36,8 +44,8 @@ import {
   publish,
   SECOND,
   usual,
+  versionWhere,
   watched,
-  WINDOW,
 } from "./testing/scores"
 
 const setOf = (
@@ -50,6 +58,7 @@ const setOf = (
 const BITCOIN: PlanMarket = { series: BTC.series, share: 1 }
 const ETHER: PlanMarket = { series: ETH.series, share: 0.25, grows: true }
 const PAIR = setOf("Two coins", [ALWAYS, BITCOIN], [ALWAYS, ETHER])
+const ALONE = setOf("Bitcoin alone", [ALWAYS, BITCOIN])
 const TWICE = setOf(
   "Bitcoin twice",
   [ALWAYS, BITCOIN],
@@ -58,6 +67,8 @@ const TWICE = setOf(
     { ...BITCOIN, share: 0.5 },
   ]
 )
+
+const versionOfId = (id: string) => versionWhere((one) => one.id === id)
 
 /** Contracts of another coin at the same times. */
 const etherDays = (from: number, to: number): MarketBars[][] =>
@@ -74,13 +85,13 @@ const run = (
     sets = [PAIR],
     catalog = [],
     seconds = 800,
-    maxMarkets,
+    setDays,
   }: {
     clock?: Clock
     sets?: readonly ScoredSet[]
     catalog?: readonly ScoredStrategy[]
     seconds?: number
-    maxMarkets?: number
+    setDays?: number
   } = {}
 ) =>
   runScoreStrategies({
@@ -88,9 +99,9 @@ const run = (
     clock,
     viewer: OWNER,
     catalog,
-    datasets: [BTC, ETH],
+    datasets: [BTC, ETH, HOURLY],
     sets,
-    maxMarkets,
+    setDays,
     deadline: clock.now() + seconds * SECOND,
   })
 
@@ -103,7 +114,7 @@ const versionOf = async (store: DocumentStore, id: string) =>
   (await loadDataset(store, id))?.info.version
 
 describe("the sets of the scores job", () => {
-  it("get what the core's own test of a set makes, on the days that all of its strategies have, and say from when to when", async () => {
+  it("get what the core's own test of a set makes, and say from when to when, and who joined when", async () => {
     const store = blobLike()
     const [bitcoin, ether] = [usual(45), etherDays(5, 48)]
     await publish(store, BTC, bitcoin)
@@ -146,11 +157,11 @@ describe("the sets of the scores job", () => {
         "btc-15m": await versionOf(store, "btc-15m"),
         "eth-15m": await versionOf(store, "eth-15m"),
       },
-      scoring: SCORING,
-      // Ethereum's first day to Bitcoin's last one.
-      from: BEGIN + 5 * DAY,
+      scoring: SET_SCORING,
+      from: BEGIN,
       through: BEGIN + 45 * DAY,
-      days: 40,
+      days: 45,
+      joined: [null, BEGIN + 5 * DAY],
       account: runMoneyOf(expected.account),
     })
     expect(expected.account.trades).toBeGreaterThan(0)
@@ -228,6 +239,22 @@ describe("the sets of the scores job", () => {
     expect(await keys()).toEqual([keyOfSet(TWICE)])
   })
 
+  it("are tested again when the way of testing sets has changed, and only then on the same days", async () => {
+    const store = blobLike()
+    await publish(store, BTC, usual(2))
+    await run(store, { sets: [ALONE] })
+    const key = keyOfSet(ALONE)
+    const again = async () => (await run(store, { sets: [ALONE] })).did.tested
+    expect(await again()).toEqual({})
+    const line = (await linesOf(store))[key]
+    if (!line) throw new Error("The set was tested.")
+    await updateDocument(store, setScoresDocument(OWNER), () => ({
+      sets: { [key]: { ...line, scoring: SET_SCORING - 1 } },
+    }))
+    expect(await again()).toEqual({ sets: 1 })
+    expect((await linesOf(store))[key]?.scoring).toBe(SET_SCORING)
+  })
+
   it("say why one of them cannot be tested, and ask again with new days", async () => {
     const store = blobLike()
     await publish(store, BTC, usual(2))
@@ -251,7 +278,10 @@ describe("the sets of the scores job", () => {
     expect((await run(store, { sets: [nightly, PAIR] })).did.tested).toEqual({})
     await publish(store, ETH, etherDays(1, 4))
     await run(store, { clock: clockAt(NOW + DAY) })
-    expect((await linesOf(store))[keyOfSet(PAIR)]).toMatchObject({ days: 1 })
+    expect((await linesOf(store))[keyOfSet(PAIR)]).toMatchObject({
+      days: 2,
+      joined: [null, BEGIN + DAY],
+    })
   })
 
   it("wait for a coin without a saved day", async () => {
@@ -265,15 +295,58 @@ describe("the sets of the scores job", () => {
     expect(await linesOf(store)).toEqual({})
   })
 
-  it("read the newest days only, all coins equally far back", async () => {
+  it("read the newest days of the first strategy only, whatever else a set trades", async () => {
     const store = blobLike()
     await publish(store, BTC, usual(6))
-    await publish(store, ETH, etherDays(0, 6))
-    await run(store, { maxMarkets: 2 * (2 * (DAY / WINDOW) + 1) })
-    expect((await linesOf(store))[keyOfSet(PAIR)]).toMatchObject({
-      days: 2,
-      from: BEGIN + 4 * DAY,
-      through: BEGIN + 6 * DAY,
+    await publish(store, ETH, etherDays(0, 7))
+    await run(store, { sets: [PAIR, TWICE, ALONE], setDays: 2 })
+    const lines = await linesOf(store)
+    for (const set of [PAIR, TWICE, ALONE])
+      expect(lines[keyOfSet(set)]).toMatchObject({
+        days: 2,
+        from: BEGIN + 4 * DAY,
+        through: BEGIN + 6 * DAY,
+      })
+  })
+
+  it("test a ladder rule on its hours, which are all that they keep of the levels", async () => {
+    const store = blobLike()
+    const days = bitcoinDays({ seed: 1, days: 3, firstDay: BEGIN })
+    const windows = days.map((day) => day.windows)
+    const levels = days.map((day) => withWindowStrikes(day.hourly, day.windows))
+    await publish(store, BTC, windows)
+    await publish(store, HOURLY, levels.slice(1))
+    // Both trust ktrader's own odds from the first day on, so both trade on made-up days.
+    const main = versionOfId("above-98@1")
+    const ladder = versionOfId("ladder-above-98@1")
+    const share = { share: 0.25, grows: true } as const
+    const set = setOf(
+      "With hours",
+      [main, BITCOIN],
+      [ladder, { series: HOURLY.series, ...share }]
+    )
+    await run(store, { sets: [set] })
+    const about = { version: "any", lockedFrom: Infinity }
+    const { account, joined } = runSetBacktest({
+      parts: [
+        {
+          ...{ rule: main.rule, share: 1, markets: windows.flat() },
+          dataset: { id: "btc-15m", ...about },
+        },
+        {
+          ...{ rule: ladder.rule, ...share, markets: levels.slice(1).flat() },
+          dataset: { id: "btc-hourly", ...about },
+        },
+      ],
+      reaction: BOT_REACTION,
+      locked: false,
+      account: DEFAULT_ACCOUNT,
+    })
+    expect(account.parts.every(({ trades }) => trades > 0)).toBe(true)
+    expect((await linesOf(store))[keyOfSet(set)]).toMatchObject({
+      days: 3,
+      joined,
+      account: runMoneyOf(account),
     })
   })
 
@@ -328,28 +401,38 @@ describe("the sets of the scores job", () => {
     expect((await linesOf(store))[keyOfSet(TWICE)]).toHaveProperty("account")
   })
 
-  it("are the setups of several strategies, and one strategy with half a stake", () => {
-    expect(SCORED_SETS.map(({ name }) => name)).toEqual(
-      BEST_SETUPS.filter(({ strategies }) => strategies.length > 1).map(
-        ({ name }) => name
-      )
+  it("are all setups for the newest engine first, and then what an older engine trades of them", () => {
+    const newest = SCORED_SETS.slice(0, BEST_SETUPS.length)
+    expect(newest.map(({ name }) => name)).toEqual(
+      BEST_SETUPS.map(({ name }) => name)
     )
     const keys = SCORED_SETS.map(keyOfSet)
     expect(new Set(keys).size).toBe(keys.length)
     for (const { hash } of STRATEGY_VERSIONS) expect(keys).not.toContain(hash)
+    // Nobody has to test more a night than the job has time for.
+    expect(SCORED_SETS.length).toBeLessThanOrEqual(12)
 
-    const [version] = STRATEGY_VERSIONS
-    const alone = (share: number) =>
-      setsOf([
-        {
-          name: "Alone",
-          note: "",
-          strategies: [{ versions: [version!.id], coin: "BTC", share }],
-        },
-      ])
-    expect(alone(1)).toEqual([])
-    expect(alone(0.5).map(keyOfSet)).toEqual([
-      setKey([{ hash: version!.hash, series: "KXBTC15M", share: 0.5 }]),
+    const [older, newer] = [
+      versionOfId("learned-odds@5"),
+      versionOfId("learned-odds@10"),
+    ]
+    const setup = {
+      name: "Alone",
+      note: "",
+      strategies: [{ versions: [newer.id, older.id], coin: "BTC", share: 1 }],
+    }
+    expect(setsOf([setup]).map(keyOfSet)).toEqual(
+      [newer, older].map(({ hash }) =>
+        setKey([{ hash, series: "KXBTC15M", share: 1 }])
+      )
+    )
+    // An older engine than it needs leaves it out.
+    const only = {
+      ...setup,
+      strategies: [{ versions: [newer.id], coin: "BTC", share: 1 }],
+    }
+    expect(setsOf([only]).map(keyOfSet)).toEqual([
+      setKey([{ hash: newer.hash, series: "KXBTC15M", share: 1 }]),
     ])
   })
 })

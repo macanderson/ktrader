@@ -190,7 +190,7 @@ export function StrategyResults({
                       scope="row"
                       className={cn(
                         NAME_CELL,
-                        "text-left font-normal whitespace-nowrap"
+                        "min-w-40 text-left font-normal"
                       )}
                     >
                       {line.name}

@@ -17,6 +17,7 @@ import type {
   BacktestTrade,
   CalendarDay,
   MarketBars,
+  TestMarket,
 } from "../backtest"
 import { errorsFor95 } from "../learning/margins"
 import { logit, sigmoid } from "../learning/odds"
@@ -28,7 +29,6 @@ import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
 import type { BookSide } from "../orders"
-import { marketsWith, numbersOf } from "../pricing/nightly"
 import { feeOnFill } from "../risk/account"
 import type { Rule } from "../rule"
 import { newYorkDay } from "../time"
@@ -37,7 +37,8 @@ import type { Micros, Price, Qty } from "../units"
 import { backtestProblem, marketsFor, replayRun, runSettings } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
 import { offeredAt } from "./gone"
-import { replayMarket, startReplay } from "./replay"
+import { contractsOf } from "./ladder-hour"
+import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
 import { joinDays, summarize, summarizeDays, tallyDays } from "./stats"
 import type { DayTally } from "./stats"
@@ -74,7 +75,7 @@ const usesBlendedOdds = ({ entry, size }: Rule): boolean =>
 /** The events whose quiet time touches each market. None where no day of the calendar speaks for it. */
 function eventsAround(
   calendar: readonly CalendarDay[],
-  markets: readonly MarketBars[]
+  markets: readonly TestMarket[]
 ): (readonly CalendarEvent[])[] {
   const all = calendar.flatMap(({ events }) => events)
   const found = new Map<string, readonly CalendarEvent[]>()
@@ -104,12 +105,12 @@ const compare = <T extends string | number>(a: T, b: T): number =>
  * `missed`: see `hardReplay`.
  */
 type Replay = (
-  markets: readonly MarketBars[],
+  markets: readonly TestMarket[],
   missed?: MissedOrders
 ) => BacktestTrade[]
 
 /** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
-function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
+function replayOf(input: BacktestInput): { own: TestMarket[]; on: Replay } {
   const { rule, reaction, dataset, locked } = input
   const known = marketsFor(rule, input.markets)
   const own = known.filter(
@@ -125,10 +126,10 @@ function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
   // How far our own odds were trusted, night by night: learned from the real markets.
   const nights: Night[] = learnFrom(
     null,
-    usesBlendedOdds(rule) ? known : []
+    usesBlendedOdds(rule) ? contractsOf(known) : []
   ).nights
   const on: Replay = (others, missed) => {
-    const markets = marketsWith(numbersOf(rule), others)
+    const markets = marketsFor(rule, others)
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
@@ -167,7 +168,7 @@ function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
  */
 export const replayOn = (
   input: BacktestInput,
-  markets: readonly MarketBars[]
+  markets: readonly TestMarket[]
 ): BacktestTrade[] => replayOf(input).on(markets)
 
 // ---------------------------------------------------------------------------
@@ -462,6 +463,27 @@ export function withOldSignals(
   })
 }
 
+/**
+ * `withOldSignals` for the markets of a test. The strikes of an hour get those of the
+ * strikes at the same places in the hour of the earlier day, the lowest from the lowest.
+ */
+function marketsWithOldSignals(
+  markets: readonly TestMarket[],
+  days: number,
+  known: readonly TestMarket[]
+): TestMarket[] {
+  const old = withOldSignals(contractsOf(markets), days, contractsOf(known))
+  let done = 0
+  return markets.flatMap((market): TestMarket[] => {
+    const from = done
+    done += market.kind === "ladder" ? market.strikes.length : 1
+    const contracts = old.slice(from, done)
+    return market.kind === "ladder"
+      ? [{ ...market, strikes: contracts }]
+      : contracts
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Over time: block by block, and the newest days against the rest
 // ---------------------------------------------------------------------------
@@ -744,6 +766,7 @@ export interface MissedOrders {
 
 /** An order to get in at the very price it saw, as it went out. */
 interface AtPriceSeen {
+  contract: MarketBars
   /** The name the replay knows it by. */
   id: string
   book: BookSide
@@ -770,32 +793,36 @@ interface AtPriceSeen {
  * not counted: with room an order pays the price that the bars show.
  */
 function hardReplay(
-  market: MarketBars,
+  market: TestMarket,
   settings: ReplaySettings,
   missed: MissedOrders
 ): BacktestTrade[] {
-  const { openTs, stepMs, result } = market
+  const { openTs, stepMs } = market
+  const contracts = contractsOf([market])
   const out: AtPriceSeen[] = []
-  const steps = startReplay(market, {
+  const steps = startMarket(market, {
     ...settings,
     gone: "by the next bar",
-    fit: ({ clientId, book, price: limit, qty, postOnly }, ts, held) => {
+    fit: (order, ts, held) => {
+      const { clientId: id, book, price: limit, qty, postOnly } = order
       const getsOut = book === "bid" ? held.qty < 0 : held.qty > 0
       // The last bar that had ended when the rule decided.
       const bar = Math.floor((ts - openTs) / stepMs) - 1
-      if (!postOnly && !getsOut && limit === offeredAt(market, book, bar))
-        out.push({ id: clientId, book, limit, qty })
+      const contract = contracts.find(({ ticker }) => ticker === order.ticker)
+      if (contract && !postOnly && !getsOut)
+        if (limit === offeredAt(contract, book, bar))
+          out.push({ contract, id, book, limit, qty })
       return qty
     },
   })
   while (steps.nextTs() !== null) steps.step()
 
   const traded = new Set(steps.traded())
-  for (const { id, book, limit, qty } of out) {
+  for (const { contract, id, book, limit, qty } of out) {
     if (traded.has(id)) continue
     const buysYes = book === "bid"
     const paid = buysYes ? limit : PRICE_ONE - limit
-    const got = paidFor(buysYes ? "yes" : "no", result)
+    const got = paidFor(buysYes ? "yes" : "no", contract.result)
     missed.orders += 1
     missed.qty += qty
     missed.paper +=
@@ -941,7 +968,7 @@ export function runChecks(
       onOthers &&
       daysBack.map((back) => ({
         days: back,
-        stats: summarize(onOthers(withOldSignals(markets, back, known))),
+        stats: summarize(onOthers(marketsWithOldSignals(markets, back, known))),
       })),
     months: walkForward(days, "month"),
     window,

@@ -154,6 +154,20 @@ describe("what the rule makes of it", () => {
     expect(buy(0.525, 49, 50)).toEqual({ kind: "wait", why: "no signal" })
   })
 
+  it("says that the edge is too large for a rule with a highest edge", () => {
+    const { desk, window } = deskAfter(300)
+    const small = ruleWith({
+      ...EVERY_MINUTE,
+      entry: { kind: "edge", minEdge: 0.5, maxEdge: 1, odds: "blended" },
+    })
+    const now = (odds: number) =>
+      ruleNow(small, desk, priced(window, { odds, bid: 49, ask: 50 }))
+    // 50 cents cost 51.75 with the fee.
+    expect(now(0.6)).toEqual({ kind: "wait", why: "large edge" })
+    expect(now(0.525)).toMatchObject({ kind: "buy", side: "yes" })
+    expect(now(0.52)).toEqual({ kind: "wait", why: "no signal" })
+  })
+
   it("says why it waits", () => {
     const { desk, window } = deskAfter(300)
     const cheap = priced(window, { odds: 0.9, bid: 49, ask: 50 })

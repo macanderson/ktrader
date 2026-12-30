@@ -98,8 +98,10 @@ to nobody new. A bot that trades it is not moved to another one.
 `minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
 when a rule can ask for something that an older engine would leave out or cannot read:
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
-4 a size of any height and any number of buys per contract, and engine 5 odds from the
-numbers that are learned again each night. `engineNeeded` says which engine a rule needs.
+4 a size of any height and any number of buys per contract, engine 5 odds from the
+numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
+levels, and engine 7 a first bid that stands one price step below the offer and a rule with
+a highest edge. `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -182,15 +184,16 @@ from before the scores.
 Every strategy of the catalog is tested on every saved dataset without anybody asking
 (`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
 each strategy and coin from those tests, and a line without one shows the newest backtest
-of that coin. A strategy's own section and the Bot page show the newer of the two and say
-which it is.
+of that coin. Among equal K Profit Scores the one that made more stands first (`byKProfit`).
+A strategy's own section and the Bot page show the newer of the two and say which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
 a set they share one cash balance and one stake on a market, and the stake of each follows
 the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
-them together, on the days for which every one of them has data. The scores job does this
-for the setups of the card "Our best setup", which shows the scores. `docs/bot.md` says how a
-bot trades a set, and `apps/bot/src/parity-set.test.ts` holds the orders of the two together.
+them together on the days of the first one, and another one joins on the first day of its
+data. The scores job does this for the setups of the card "Our best setup", which shows the
+scores. `docs/bot.md` says how a bot trades a set, and `apps/bot/src/parity-set.test.ts` holds
+the orders of the two together.
 
 ## How a rule buys
 
@@ -213,6 +216,12 @@ in the plain way says so in its name, in the words below.
   at the best bid for that long as a bid that cannot trade at once, then buys what is left
   at once with the limit that the turn decided, without a new look at the signal. It is the
   right one when part of the contracts can be had at the bid, where they cost less.
+- **Bids first, just below the offer** (`bidFirst: 5` with `bidAt: "below_offer"`). The same,
+  but the bid stands one price step below the offer: 0.1¢ below it under 10¢ and over 90¢ in
+  the 15-minute markets, and 1¢ below it between. Where the best bid is there already, the
+  bid joins that line. Where the gap is wider, or nobody bids at all, it stands alone and is
+  the first to buy. When the offer comes down before the bid arrives, the exchange refuses
+  the bid, because it would trade at once, and the turn buys at once instead.
 - **Waits** (`{ kind: "wait" }`). The order is a bid at or above the best bid that stays
   until it fills, its time is over or Bitcoin moves against it. It is the right one for a
   rule that should never pay the price on offer, and it buys only when somebody sells to it.
@@ -223,7 +232,8 @@ that wait, or not at all: the limit is from before the bid, and a bot that was a
 longer would buy at odds that nobody has seen. It also has to be sent five seconds before
 the next turn.
 
-A rule that bids first needs engine 3, and one that pays up to the edge needs engine 2. A
+A rule that bids first needs engine 3, one whose bid stands just below the offer needs
+engine 7, and one that pays up to the edge needs engine 2. A
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
 
@@ -239,6 +249,12 @@ bot with an older engine would refuse the rule and end its run, so it is never g
   that still has that edge. At 99.8¢ the fee leaves too little, so it buys nothing there.
 - It needs no engine code of its own. An engine that knows the numbers of each night trades it.
 
+`above-98@2` looks at the same moments and buys by the same odds. Its order bids first, one
+price step below the offer, for 5 seconds, and what is left is bought up to the highest price
+that had the edge when the turn began. One purchase in a window means a purchase here and not
+a try: a turn that bought nothing leaves the next minute free to buy, and one that bought a
+part is the purchase of that window.
+
 Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
 both as legs, the two never decide at the same price. A contract counts for the leg that sent
 the order, also when it filled below that leg's band.
@@ -251,6 +267,65 @@ A share below the whole stake can also grow (`PlanMarket.grows`). Then it is whe
 starts, and the strategy's own trades take it up to a whole stake or down to nothing: see
 "Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
 (`BEST_SETUPS`) every part below a whole stake grows.
+
+## Small edges behind the main rule
+
+`learned-odds@13` is `learned-odds@12` for the edges below that rule's least one: at least 0.5¢
+and less than 1¢ (`entry.maxEdge`). What its bid leaves is bought only up to the highest price
+that had 0.5¢ of edge when the turn began, because 10¢ more would pay many times what such a
+trade can make. On a market with whole cents that is the price on offer.
+
+It is made to stand after `learned-odds@12` in a set, with a small share that grows. The two
+never want the same signal: from 1¢ on only the main rule buys, and below it only this one. So
+the tally of `learned-odds@13` and its K scores are about small edges alone. Without the highest
+edge it would also buy the few percent of the stake that the main rule leaves of each large
+edge, because the bid on order counts at its own price and without a fee.
+
+A highest edge says what a rule buys and not what it believes. A rule that sells when the signal
+turns still sells when the edge of the other side is above it (`hasTurned` in `rules/signal.ts`).
+A rule for the market `ladder` judges each level alone, so where the best level is past the
+highest edge it can buy another one.
+
+## Hourly levels above 98¢
+
+`ladder-above-98@1`, the rule in `packages/core/src/rules/ladder-above-98.ts`, for Bitcoin's
+hourly price levels (`KXBTCD`). It does what `above-98@1` does, for another market:
+`ladder`, one hour with all of its levels. A rule for the market `above` takes each level
+for a market of its own.
+
+- **One hour is one market**, because all of its levels settle on one number. The rule has
+  one memory, one count of orders (`maxEntries`) and one stake for all of them, kept under
+  the ticker of the event (`marketKey` in `rules/ladder.ts`).
+- **It trades the last quarter of the hour**, the time of the 15-minute window that closes
+  with it (`tradingWindow`). The event that ends at 5 PM in New York is open for days, and
+  it is the last quarter there too.
+- **Each look is about four levels**: two at or below the strike of that window and two
+  above it (`nearestStrikes`). While the window's strike is not known, the rule buys
+  nothing.
+- **A look picks one level** (`bestStrike` in `sim/ladder-step.ts`): of those that the rule
+  may buy, the side with the most cents left after the fee. When two leave the same, YES
+  goes before NO, and then the lower level. `stepRule` decides about that one level as about
+  any contract.
+- **Its odds have the tails of the 15-minute window** (`tailsOf`, `Tails` in
+  `pricing/fair-value.ts`). The pages, and rules for the market `above`, get odds of an
+  hourly contract with the tails that were fitted for whole hours.
+- **It needs a night of its coin and nothing else.** It goes by our own odds alone, so it
+  does not wait for a trust that is learned from results of the hourly series.
+- **The levels move in whole cents**, so 99¢ is the one price in the band of the rule.
+
+Whoever runs a ladder rule calls `stepLadder`, or `bestStrike` and then `stepRule`, with the
+memory of the hour. The bot's part is `apps/bot/src/ladder-hour.ts`.
+
+A test takes the hours out of the levels of `btc-hourly` (`ladderHours` in
+`packages/core/src/sim/ladder-hour.ts`) and replays each one as a whole (`ladder-replay.ts`
+there). Its trades name the level (`ticker`) and the hour (`market`). Whatever counts markets
+counts hours then: the numbers of a test, its checks, the days that are followed, and the one
+stake in an account, also beside strategies on the 15-minute windows.
+`apps/bot/src/parity-ladder.test.ts` holds the bot to all of that.
+
+The days need the strike of the 15-minute window (`MarketBars.windowStrike`). The history job
+saves it, and the learning job reads the windows for it (`docs/jobs.md`). An hour without one
+is not tested.
 
 ## The results of a strategy
 
@@ -317,6 +392,7 @@ book (`withinBook` in `packages/core/src/rules/within-book.ts`):
 - The price that the rule saw always counts. The order's limit stays what the rule says.
 - The book counts when its best price is the price that the rule saw. Without such a book
   the size that the quote names at that price counts. Without either, nothing is held back.
+  The stream has no books of the hourly levels, so there it is always the size of the quote.
 - What is offered counts to the hundredth, so the rule also buys less than one contract
   when the book has no more.
 

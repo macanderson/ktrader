@@ -9,6 +9,7 @@
  * The reasons are the ones the rule engine gave. Nothing is judged again here.
  */
 import { newYorkDay } from "../time"
+import { isTooLarge } from "../sim/turn-reading"
 import type { TurnReading } from "../sim/turn-reading"
 
 /** Why a turn went by without the rule being asked. */
@@ -16,6 +17,8 @@ export type Undecided =
   | "old_price"
   | "no_price"
   | "no_odds"
+  /** Nobody knows which strikes of the hour the look is about: `rules/ladder.ts`. */
+  | "no_strike"
   | "open_order"
   | "most_buys"
   | "not_seen"
@@ -31,6 +34,8 @@ export type TurnOutcome =
   | "fair"
   /** One side was worth more than it cost, but not by as much as the rule needs. */
   | "small_edge"
+  /** The better side was worth so much more than it cost that the rule leaves it to another one. */
+  | "large_edge"
   | "no_signal"
   | "early"
   | "late"
@@ -50,6 +55,7 @@ export const TURN_OUTCOMES: readonly TurnOutcome[] = [
   "bought",
   "fair",
   "small_edge",
+  "large_edge",
   "no_signal",
   "price",
   "spread",
@@ -61,6 +67,7 @@ export const TURN_OUTCOMES: readonly TurnOutcome[] = [
   "most_buys",
   "size",
   "no_odds",
+  "no_strike",
   "no_price",
   "old_price",
   "open_order",
@@ -237,7 +244,12 @@ export function turnReport(counts: TurnCounts, now: number): TurnReport {
 
 /** What one turn came to. `undecided` says why nobody decided, for a turn that was missed. */
 export function outcomeOf(
-  { why, needed, sides }: Pick<TurnReading, "why" | "needed" | "sides">,
+  {
+    why,
+    needed,
+    neededBelow,
+    sides,
+  }: Pick<TurnReading, "why" | "needed" | "neededBelow" | "sides">,
   undecided: Undecided = "not_seen"
 ): TurnOutcome {
   if (why === null) return "bought"
@@ -246,6 +258,7 @@ export function outcomeOf(
   if (needed === null) return "no_signal"
   const edges = sides.flatMap(({ edge }) => (edge === null ? [] : [edge]))
   if (edges.length === 0) return "no_price"
+  if (isTooLarge({ neededBelow, sides })) return "large_edge"
   return Math.max(...edges) > 0 ? "small_edge" : "fair"
 }
 

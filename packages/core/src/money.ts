@@ -479,6 +479,12 @@ export interface StakeShares {
    * result pays or takes all of it. Left out, what the rule sees is all there is.
    */
   held?: Readonly<Record<Side, Micros | null>>
+  /**
+   * What the strategy itself holds on each side, at cost, where the stake is for more
+   * than the contract that it is asked about: `stakesOfHour`. Left out, it is what the
+   * rule sees on that contract (`MarketView.position`).
+   */
+  own?: Readonly<Record<Side, Micros | null>>
 }
 
 /**
@@ -505,6 +511,44 @@ export function atStake(
     return (side === "yes" ? qty > 0 : qty < 0) ? cost : null
   }
   return { yes: on("yes"), no: on("no") }
+}
+
+/** What is held on one strike of an hour and what is on its way there. */
+export interface StrikeStakes {
+  /** What the account holds there, whoever bought it. */
+  held: Position
+  /** The `orders` of `atStake`: the open ones there that the asking strategy did not send. */
+  others: Parameters<typeof atStake>[1]
+  /** What the asking strategy bought there itself. */
+  own: Position
+}
+
+/**
+ * `held` and `own` of `StakeShares` for a rule that has one stake for all strikes of an
+ * hour (`rules/ladder.ts`): on each side what lies on all of them together. The bot and
+ * the account of a test (`sim/account.ts`) take it from here.
+ *
+ * YES of one strike and NO of another are not set off: one result can take both.
+ *
+ * @param strikes Every strike of the hour on which anything is held or on its way, not only those that a look is about. The others may be left out.
+ */
+export function stakesOfHour(
+  strikes: readonly StrikeStakes[]
+): Required<Pick<StakeShares, "held" | "own">> {
+  const together = (
+    stakes: readonly Record<Side, Micros | null>[]
+  ): Record<Side, Micros | null> => {
+    const on = (side: Side): Micros | null =>
+      stakes.reduce<Micros | null>(
+        (sum, { [side]: stake }) => (stake === null ? sum : (sum ?? 0) + stake),
+        null
+      )
+    return { yes: on("yes"), no: on("no") }
+  }
+  return {
+    held: together(strikes.map(({ held, others }) => atStake(held, others))),
+    own: together(strikes.map(({ own }) => atStake(own, []))),
+  }
 }
 
 /**
@@ -715,7 +759,7 @@ export const moneySizer =
   (rule, side, price, view) => {
     const { qty, cost: paid } = view.position
     const isHeld = side === "yes" ? qty > 0 : qty < 0
-    const own = isHeld ? paid : null
+    const own = shares.own ? shares.own[side] : isHeld ? paid : null
     const all = shares.held === undefined ? own : shares.held[side]
     const most = mostPaid(rule, side, price, view)
     return stakeQty(
