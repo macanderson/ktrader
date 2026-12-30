@@ -32,8 +32,6 @@ import type {
 } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 
-import { endsWords } from "./projection-words"
-
 export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
   real: "real-money bot",
@@ -310,26 +308,19 @@ export function backtestWords(
   return `${counted(count, "backtest")}, the newest on ${dayOfYear(ts)}${pricesOf(backtested)}: ${result}.`
 }
 
-/**
- * What a sum of money became in the newest test itself, which test that is, and with whose
- * prices. Null when it did not work it out. It is one order of days, so the range of
- * `projectionWords` stands before it, and where there is none this says so.
- */
+/** What a sum of money became in the newest test, which test that is, and with whose prices. Null when it did not work it out. */
 export function moneyWords(
   row: Tests
 ): { became: string; where: string } | null {
   const test = newestTest(row)
   if (!test?.account) return null
-  const { start, end, days, kScores } = test.account
-  const where =
-    test.kind === "nightly"
-      ? `in the nightly test of ${dayOfYear(test.ts)}${pricesOf(test)}, with the trade size that the Backtest page opens with`
-      : `in the newest backtest${pricesOf(test)}, with the trade size picked there`
+  const { start, end, days } = test.account
   return {
     became: `${became(start, end)} in ${counted(Math.round(days), "day")}`,
-    where: kScores
-      ? where
-      : `${where}. ${kScores === null ? "These are too few days for a range." : "It has no range yet."}`,
+    where:
+      test.kind === "nightly"
+        ? `in the nightly test of ${dayOfYear(test.ts)}${pricesOf(test)}, with the trade size that the Backtest page opens with`
+        : `in the newest backtest${pricesOf(test)}, with the trade size picked there`,
   }
 }
 
@@ -460,8 +451,8 @@ export interface RankedLine {
   name: string
   /** The coin of the test. Null when nothing tested it, or its data names none. */
   coin: string | null
-  /** Null when nothing scored it. `ends`: the range of its projection, as `endsWords` says it. */
-  scored: { scores: KScores; ends: string } | null
+  /** Null when nothing scored it. */
+  scored: { scores: KScores; became: string } | null
   /** How many days the test had. Null when nothing tested it. */
   days: number | null
   /** Why it has no scores, where it has none. */
@@ -527,7 +518,10 @@ function lineOf(
     ref,
     name,
     coin,
-    scored: scores && { scores, ends: endsWords(scores) },
+    scored: scores && {
+      scores,
+      became: became(scores.start, scores.middle),
+    },
     days: account && Math.round(account.days),
     unscored: account === null && problem !== null ? problem : lacks(account),
     isBacktest: test?.kind === "backtest",
