@@ -10,6 +10,7 @@ import type { Micros, Price, Qty } from "../units"
 import {
   addToCandidateTest,
   candidateBar,
+  candidateShare,
   candidateWealth,
   startCandidateTest,
 } from "./candidate"
@@ -22,8 +23,8 @@ import {
   judgedListProblem,
   judgeMoment,
   leastOfRound,
-  shareOfItsBar,
   startJudgedCandidate,
+  wayToItsPlace,
 } from "./candidate-judge"
 import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
 import { roundEvidence } from "./e-detector"
@@ -362,6 +363,35 @@ describe("one moment of the judge", () => {
     expect(next[0]).toBe(judged[0])
   })
 
+  it("gives no place to a candidate without evidence, however many others were found", () => {
+    // Thirty found: without a floor the bar of the first place would be below 1,
+    // and a candidate that never took a round would have its place.
+    const others = Array.from({ length: 30 }, (_, at) =>
+      candidate(at + 2, {
+        earned: { ts: ENTRY, found: at, wealth: 1e6, bar: 1e6 },
+      })
+    )
+    expect(1 / (ACCEPTED * candidateShare(1) * 31)).toBeLessThan(1)
+    for (const test of [
+      startCandidateTest(BET_PARTS),
+      testAt(0.4),
+      testAt(1 / ACCEPTED - 0.01),
+    ])
+      expect(
+        judgeMoment([candidate(1, { test }), ...others], [], CLOSE, ACCEPTED)[0]
+          ?.earned
+      ).toBeNull()
+    // What one test alone needs at the accepted share is enough then.
+    expect(
+      judgeMoment(
+        [candidate(1, { test: testAt(1 / ACCEPTED) }), ...others],
+        [],
+        CLOSE,
+        ACCEPTED
+      )[0]?.earned
+    ).toEqual({ ts: CLOSE, found: 30, wealth: 10, bar: 10 })
+  })
+
   it("says that a candidate has earned its place at the moment its wealth reaches its bar", () => {
     const bar = candidateBar(1, 0, ACCEPTED)
     const below = candidate(1, { test: testAt(bar * (1 - 1e-12)) })
@@ -454,24 +484,68 @@ describe("one moment of the judge", () => {
   })
 })
 
-describe("how far a candidate is on its way", () => {
-  it("is its wealth as a share of the bar that it has now", () => {
+describe("how far a candidate is on its way to its place", () => {
+  it("is counted in doublings of its wealth, up to the bar that it has now", () => {
     const one = candidate(2, { test: testWith(5) })
-    expect(shareOfItsBar(one, 0, ACCEPTED)).toBe(
-      5 / candidateBar(2, 0, ACCEPTED)
+    expect(wayToItsPlace(one, 0, ACCEPTED)).toBe(
+      Math.log(5) / Math.log(candidateBar(2, 0, ACCEPTED))
     )
-    expect(shareOfItsBar(one, 3, ACCEPTED)).toBe(
-      5 / candidateBar(2, 3, ACCEPTED)
+    // Another candidate was found: the bar is lower, so it is further on its way.
+    expect(wayToItsPlace(one, 3, ACCEPTED)).toBe(
+      Math.log(5) / Math.log(candidateBar(2, 3, ACCEPTED))
     )
-    expect(shareOfItsBar(candidate(1), 0, ACCEPTED)).toBeLessThan(0.1)
+    expect(wayToItsPlace(one, 3, ACCEPTED)).toBeGreaterThan(
+      wayToItsPlace(one, 0, ACCEPTED)
+    )
+    // Halfway: the wealth has to double as often again.
+    const bar = candidateBar(1, 0, ACCEPTED)
+    expect(
+      wayToItsPlace(
+        candidate(1, { test: testWith(Math.sqrt(bar)) }),
+        0,
+        ACCEPTED
+      )
+    ).toBeCloseTo(0.5, 12)
   })
 
-  it("stays as it was at the moment the place was earned", () => {
+  it("is no way at all without evidence for the rule, and the whole way at its bar", () => {
+    expect(wayToItsPlace(candidate(1), 0, ACCEPTED)).toBe(0)
+    expect(
+      wayToItsPlace(candidate(1, { test: testWith(0.2) }), 0, ACCEPTED)
+    ).toBe(0)
+    expect(
+      wayToItsPlace(candidate(1, { test: testWith(0) }), 0, ACCEPTED)
+    ).toBe(0)
+    const bar = candidateBar(3, 1, ACCEPTED)
+    expect(
+      wayToItsPlace(candidate(3, { test: testAt(bar) }), 1, ACCEPTED)
+    ).toBe(1)
+    expect(
+      wayToItsPlace(candidate(3, { test: testAt(bar * 40) }), 1, ACCEPTED)
+    ).toBe(1)
+    const short = wayToItsPlace(
+      candidate(3, { test: testAt(bar * 0.99) }),
+      1,
+      ACCEPTED
+    )
+    expect(short).toBeLessThan(1)
+    expect(short).toBeGreaterThan(0.99)
+  })
+
+  it("is the whole way for a candidate that has earned its place, whatever it made since", () => {
     const one = candidate(1, {
       test: testWith(0.5),
       earned: { ts: ENTRY, found: 2, wealth: 30, bar: 9 },
     })
-    expect(shareOfItsBar(one, 7, ACCEPTED)).toBe(30 / 9)
+    expect(wayToItsPlace(one, 7, ACCEPTED)).toBe(1)
+  })
+
+  it("is no way for a place or an accepted share that is none, and never something that is no number", () => {
+    const rich = { test: testWith(Number.MAX_VALUE), earned: null }
+    expect(wayToItsPlace({ ...rich, place: 0 }, 0, ACCEPTED)).toBe(0)
+    expect(wayToItsPlace({ ...rich, place: 1 }, 0, 0)).toBe(0)
+    expect(wayToItsPlace({ ...rich, place: 1 }, 0, Number.NaN)).toBe(0)
+    expect(wayToItsPlace({ ...rich, place: 1 }, -1, ACCEPTED)).toBe(0)
   })
 })
 

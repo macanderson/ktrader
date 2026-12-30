@@ -237,15 +237,22 @@ export function judgeMoment(
 }
 
 /**
- * How far a candidate is on its way: its wealth as a share of the bar that it has
- * while `found` candidates have earned their place. For one that has earned its place:
- * as it stood at that moment.
+ * How far a candidate is on its way to its place, from 0 to 1, while `found`
+ * candidates have earned theirs. Evidence multiplies, so the way is measured in
+ * doublings, as `alarmShare` in e-detector.ts measures a sign's: halfway means that
+ * its wealth has to grow by as many doublings again. A wealth of 1 or less is no way
+ * at all. 1 for a candidate that has earned its place, whatever its wealth is since.
+ * A test that has ended keeps its number, and can never earn its place.
  */
-export const shareOfItsBar = (
+export function wayToItsPlace(
   { test, place, earned }: Pick<JudgedCandidate, "test" | "place" | "earned">,
   found: number,
   accepted: number
-): number =>
-  earned
-    ? earned.wealth / earned.bar
-    : candidateWealth(test) / candidateBar(place, found, accepted)
+): number {
+  if (earned) return 1
+  const wealth = candidateWealth(test)
+  // Above 1 / accepted, or out of reach: `candidateBar`.
+  const bar = candidateBar(place, found, accepted)
+  if (wealth >= bar) return 1
+  return wealth > 1 ? Math.log(wealth) / Math.log(bar) : 0
+}
