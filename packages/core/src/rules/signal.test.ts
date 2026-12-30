@@ -13,6 +13,7 @@ import {
   entryPrice,
   entrySignal,
   entrySize,
+  inWholeContracts,
   waitingPrice,
 } from "./signal"
 
@@ -308,6 +309,26 @@ describe("the price and the size of an entry", () => {
     }
     expect(contracts("model")).toBe(16.52)
     expect(contracts("blended")).toBe(0)
+  })
+})
+
+describe("a size without the part of a contract", () => {
+  it.each([
+    [1_652, 1_600],
+    [100, 100],
+    [99, 0],
+    [0, 0],
+  ])("makes %i hundredths %i", (asked, whole) => {
+    const size = inWholeContracts(() => asked)
+    expect(size(ruleWith(), "yes", 5_000, viewWith())).toBe(whole)
+  })
+
+  it("starts from the size in the rule when nothing else sizes the order", () => {
+    // A contract at 50 cents costs 51.75 cents with its fee, so 8.55 dollars buy 16.52.
+    const rule = ruleWith({ size: { kind: "dollars", dollars: 8.55 } })
+    expect(entrySize(rule, "yes", 5_000, viewWith())).toBe(1_652)
+    const size = inWholeContracts(undefined)
+    expect(size(rule, "yes", 5_000, viewWith())).toBe(1_600)
   })
 })
 

@@ -2,6 +2,7 @@
  * Kalshi's REST API. It holds no key itself and loads in a browser, but Kalshi
  * refuses requests that come from a web page, so it is only useful on a server.
  */
+import { WRONG_SIZE } from "@ktrader/core"
 import type { Book, MarketSpec, Print, Qty, Quote } from "@ktrader/core"
 
 import { createBudget, wait } from "./budget"
@@ -581,14 +582,11 @@ function address(base: string, { path, params = {}, query = {} }: Call): URL {
 
 /**
  * What a refusal means for whoever reads it, for documented codes whose own words do not say it.
- * They are at https://docs.kalshi.com/getting_started/order_errors. These are words only: nothing
- * else goes by them.
+ * They are at https://docs.kalshi.com/getting_started/order_errors. The bot knows a refusal for its
+ * size by these words (`isWrongSize`).
  */
 const MEANINGS = new Map<string | null, string>([
-  [
-    "invalid_order_size",
-    "This market does not take an order of this size. Some markets trade whole contracts only.",
-  ],
+  ["invalid_order_size", WRONG_SIZE],
 ])
 
 async function readAnswer(
