@@ -1,0 +1,423 @@
+/**
+ * What `bot_status` and `bot_history` say for one kind of contract, for several and for all,
+ * and that the page's history says the same. The bot of these tests trades one strategy on
+ * Bitcoin and on the euro and another on Bitcoin alone. Before that it traded a series that
+ * the list of series does not have.
+ */
+import type { SignalEntry, SignalLine } from "@ktrader/core"
+import { orderPrefix, type SetPlan } from "@ktrader/core/plan-legs"
+import { newClientId } from "@ktrader/core/risk/order-machine"
+import { findVersion } from "@ktrader/core/strategy/catalog"
+import {
+  appendSignals,
+  assignSet,
+  chainSignal,
+  NO_SIGNALS,
+  saveBotHistory,
+  saveOwnTrade,
+  writeBotStatus,
+} from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
+import {
+  openTestDatabase,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
+import { choiceOf, type ChoiceParams } from "@ktrader/kalshi/contract-choice"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { readHistory } from "../../app/api/bot/service"
+import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
+
+import { type Asker, invoke } from "./invoke"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const PAPER = { ...OWNER, side: "paper" } as const
+
+const ruleOf = (id: string) => {
+  const version = findVersion(id)
+  if (!version) throw new Error(`The catalog has no ${id}.`)
+  return version.rule
+}
+const PLAN: SetPlan = {
+  kind: "set",
+  legs: [
+    {
+      id: "a",
+      rule: ruleOf("learned-odds@5"),
+      markets: [
+        { series: "KXBTC15M", share: 0.5 },
+        { series: "KXEURUSD15M", share: 0.25 },
+      ],
+    },
+    {
+      id: "b",
+      rule: ruleOf("learned-odds@4"),
+      markets: [{ series: "KXBTC15M", share: 0.4 }],
+    },
+  ],
+}
+
+const BITCOIN = "KXBTC15M-26DEC281330-30"
+const BITCOIN_TOO = "KXBTC15M-26DEC281345-45"
+const EURO = "KXEURUSD15M-26DEC281345-45"
+const EURO_OPEN = "KXEURUSD15M-26DEC281430-30"
+const BITCOIN_OPEN = "KXBTC15M-26DEC281430-30"
+const UNLISTED = "KXHIGHNY-26DEC27-B53.5"
+/** Every purchase: its run and strategy, its market, contracts in hundredths, price, fee and result. Nothing of it is a round sum. */
+const BOUGHT = [
+  ["now", "a", BITCOIN, 300, 6_100, 70_013, "yes"],
+  ["now", "b", BITCOIN_TOO, 700, 5_500, 120_007, "no"],
+  ["now", "a", EURO, 500, 4_100, 110_011, "yes"],
+  ["now", "a", EURO_OPEN, 100, 4_000, 20_000, null],
+  ["before", "a", UNLISTED, 900, 3_300, 130_017, "yes"],
+  // A strategy that the plan of its run does not name.
+  ["before", "z", BITCOIN, 200, 2_900, 30_001, "yes"],
+] as const
+
+let database: TestDatabase
+let asker: Asker
+let bot: Awaited<ReturnType<Asker["tools"]["bot"]>>
+
+beforeAll(async () => {
+  database = await openTestDatabase()
+  await ensureSchema(database.db)
+  const tools = testTools()
+  const openDb = () => Promise.resolve(database.db)
+  bot = { ...(await tools.bot("paper")), openDb }
+  asker = {
+    viewer: OWNER,
+    tools: { ...tools, bot: () => Promise.resolve(bot) },
+    via: "mcp",
+    conversation: null,
+  }
+  await assignSet(tools.store, PAPER, NOW - HOUR, PLAN.legs)
+  await writeBotStatus(tools.store, PAPER, {
+    ...botStatus("paper"),
+    runId: "now",
+    positions: [EURO_OPEN, UNLISTED].map((ticker) => ({
+      ...{ ticker, qty: 100, cost: 400_000, realized: 0, fees: 20_000 },
+    })),
+    openOrders: [BITCOIN_OPEN, EURO_OPEN].map((ticker) =>
+      order({ ticker, clientId: ticker, status: "resting" })
+    ),
+  })
+  for (const id of ["before", "now"]) {
+    const own = BOUGHT.flatMap(([of, leg, ticker, ...rest], n) =>
+      of === id
+        ? [
+            {
+              clientId: newClientId(orderPrefix(id, leg), ticker, n),
+              ticker,
+              n,
+              rest,
+            },
+          ]
+        : []
+    )
+    await saveBotHistory(database.db, PAPER, {
+      run: run({
+        ...{ id, mode: "paper", plan: PLAN, updatedTs: NOW },
+        startedTs: id === "now" ? NOW - HOUR : NOW - 30 * HOUR,
+      }),
+      orders: own.map(({ clientId, ticker, n, rest: [qty, price, fees] }) =>
+        order({
+          ...{ clientId, ticker, qty, price, fees, filledQty: qty },
+          ...{ status: "filled", createdTs: NOW - HOUR + n * MINUTE },
+        })
+      ),
+      fills: own.map(({ clientId, ticker, n, rest: [qty, price, fee] }) =>
+        fill({
+          ...{ id: `fill-${n}`, clientId, ticker, qty, price, fee },
+          ...{ book: "bid", ts: NOW - HOUR + n * MINUTE },
+        })
+      ),
+    })
+  }
+  const results = new Map(
+    BOUGHT.flatMap(([, , ticker, , , , result]) =>
+      result === null ? [] : [[ticker, result] as const]
+    )
+  )
+  await database.db.insert(outcomes).values(
+    Array.from(results, ([ticker, result]) => ({
+      ...outcome({ ticker, result }),
+      recordedTs: NOW,
+    }))
+  )
+  const entries: SignalEntry[] = []
+  const signal = (ticker: string): SignalLine => ({
+    ...{ kind: "signal", ts: NOW - HOUR, runId: "now", ticker, side: "yes" },
+    ...{ closeTs: NOW, reason: "Cheap", book: null, model: 0.6, blended: 0.6 },
+    quote: { ts: NOW - HOUR, bid: 5_200, bidQty: 100, ask: 5_400, askQty: 100 },
+    ...{ index: null, order: null, refused: "Held back." },
+  })
+  const ended = (of: number): SignalLine => ({
+    ...{ kind: "order", ts: NOW - HOUR, signal: of, clientId: "x" },
+    ...{ status: "canceled", filledQty: 0, error: null },
+  })
+  for (const line of [signal(BITCOIN), signal(EURO), ended(1), ended(2)])
+    entries.push(chainSignal(entries.at(-1) ?? NO_SIGNALS, line))
+  await appendSignals(tools.store, PAPER, entries)
+  for (const ticker of [BITCOIN, EURO])
+    await saveOwnTrade(tools.store, PAPER, {
+      ...{ ticker, side: "yes", price: 5_000, ts: NOW },
+    })
+})
+afterAll(() => database.close())
+
+interface Sums {
+  trades: {
+    settled: number
+    wins: number
+    waitingForResult: number
+    profitDollars: number
+    feesDollars: number
+  }
+  orders: { sent: number }
+}
+interface Row {
+  strategy: string
+  contracts: string
+  class: string
+  asset: string
+  kind: string
+  series: string
+  sharePercent: number | null
+  trades: number
+  profitDollars: number
+  feesDollars: number
+}
+interface Contracts {
+  contracts: string
+  allRuns: Sums
+  everyContract: { allRuns: Sums; newestRun: Sums | null } | null
+}
+interface Status {
+  tradesByContract: Contracts & { rows: Row[] }
+  bot: { positions: { ticker: string }[]; openOrders: { ticker: string }[] }
+}
+interface History {
+  orders: { orders: { ticker: string }[]; profitNowDollars: number }
+  record: Contracts & {
+    newestRun: Sums
+    runs: {
+      id: string
+      markets: number
+      ordersSent: number
+      ordersFilled: number
+      contracts: number
+      profitDollars: number
+    }[]
+  }
+  signals: { title: string; line: number }[]
+  olderLine: number | null
+  pricesYouNoted: { ticker: string }[]
+}
+
+async function read<T>(name: string, choice: object): Promise<T> {
+  const answer = await invoke(name, { side: "paper", ...choice }, asker)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  if (answer.value.kind !== "done") throw new Error("It asked first.")
+  return answer.value.value as T
+}
+const statusOf = (choice: object = {}) => read<Status>("bot_status", choice)
+const historyOf = (choice: object = {}) => read<History>("bot_history", choice)
+/** Dollars as whole micro-dollars, so that a sum is exact. */
+const micros = (dollars: number): number => Math.round(dollars * 1e6)
+const total = <T>(list: readonly T[], of: (one: T) => number): number =>
+  list.reduce((sum, one) => sum + of(one), 0)
+
+describe("a bot's trades for a choice of contracts", () => {
+  it("has a row for each strategy on each series, and they add up to the whole", async () => {
+    const { rows, allRuns, contracts, everyContract } = (await statusOf())
+      .tradesByContract
+    expect(
+      rows.map((one) => [one.contracts, one.sharePercent, one.trades])
+    ).toEqual([
+      ["Bitcoin, 15-minute up or down", 50, 1],
+      ["Euro, 15-minute up or down", 25, 1],
+      ["Bitcoin, 15-minute up or down", 40, 1],
+      ["KXHIGHNY, Unknown", null, 1],
+      // Bought by a strategy that nobody can name.
+      ["Bitcoin, 15-minute up or down", null, 0],
+    ])
+    expect(contracts).toBe("All contracts")
+    expect(everyContract).toBeNull()
+    for (const key of ["profitDollars", "feesDollars"] as const)
+      expect(total(rows, (row) => micros(row[key]))).toBe(
+        micros(allRuns.trades[key])
+      )
+  })
+
+  it("shows a series that is not in the list as unknown, and never as Bitcoin's", async () => {
+    const { rows } = (await statusOf()).tradesByContract
+    expect(rows.find(({ series }) => series === "KXHIGHNY")).toMatchObject({
+      ...{ class: "unknown", asset: "KXHIGHNY", kind: "unknown" },
+      profitDollars: (900 * 6_700 - 130_017) / 1e6,
+    })
+    const bitcoin = (await historyOf({ asset: "BTC" })).record
+    const unknown = (await historyOf({ class: "unknown" })).record
+    expect(bitcoin.runs.find(({ id }) => id === "before")?.markets).toBe(1)
+    expect(unknown.allRuns.trades).toMatchObject({ settled: 1, wins: 1 })
+    expect(unknown.allRuns.orders.sent).toBe(1)
+    const { orders } = await historyOf({ class: "unknown", run: "before" })
+    expect(orders.orders.map(({ ticker }) => ticker)).toEqual([UNLISTED])
+  })
+
+  it.each([
+    [["crypto", "currencies", "unknown"].map((id) => ({ class: id }))],
+    [["BTC", "EURUSD", "KXHIGHNY"].map((id) => ({ asset: id }))],
+    [["updown-15", "unknown"].map((id) => ({ kind: id }))],
+    [[{ class: "crypto,unknown" }, { class: "currencies" }]],
+  ])("adds up to the whole, part by part: %j", async (choices) => {
+    const whole = (await historyOf()).record
+    const parts = await Promise.all(
+      choices.map(async (one) => (await historyOf(one)).record)
+    )
+    for (const of of ["allRuns", "newestRun"] as const) {
+      for (const key of [
+        ...(["settled", "wins", "waitingForResult"] as const),
+        ...(["profitDollars", "feesDollars"] as const),
+      ])
+        expect(
+          total(parts, (one) => micros(one[of].trades[key])),
+          key
+        ).toBe(micros(whole[of].trades[key]))
+      expect(total(parts, (one) => one[of].orders.sent)).toBe(
+        whole[of].orders.sent
+      )
+      // The sum of all stands beside each part.
+      for (const { everyContract } of parts)
+        expect(everyContract?.[of]).toEqual({
+          trades: whole[of].trades,
+          orders: whole[of].orders,
+        })
+    }
+  })
+
+  it("gives the same numbers in the status, in the history and to the page", async () => {
+    const choice = { class: "currencies" }
+    const { tradesByContract, bot: told } = await statusOf(choice)
+    const { record, orders, signals, pricesYouNoted } = await historyOf(choice)
+    const profit = (500 * 5_900 - 110_011) / 1e6
+    expect(record.contracts).toBe("Currencies")
+    expect(record.allRuns.trades).toMatchObject({
+      ...{ settled: 1, waitingForResult: 1, profitDollars: profit },
+    })
+    const { rows, ...sums } = tradesByContract
+    expect(record).toMatchObject({ ...sums, allRuns: sums.allRuns })
+    expect(rows.map(({ series }) => series)).toEqual(["KXEURUSD15M"])
+    expect(told.positions.map(({ ticker }) => ticker)).toEqual([EURO_OPEN])
+    expect(told.openOrders.map(({ ticker }) => ticker)).toEqual([EURO_OPEN])
+    expect(orders.orders.map(({ ticker }) => ticker)).toEqual([EURO_OPEN, EURO])
+    expect(orders.profitNowDollars).toBe(profit)
+    expect(pricesYouNoted.map(({ ticker }) => ticker)).toEqual([EURO])
+    // The signal of the euro and the end of its order.
+    expect(signals).toHaveLength(2)
+
+    const page = await pageOf(choice)
+    if (page.record?.state !== "ready" || page.orders.state !== "ready")
+      throw new Error("The database was not read.")
+    expect(page.record.all.trades.net).toBe(micros(profit))
+    expect(page.record.all.parts).toMatchObject([
+      { series: "KXEURUSD15M", market: { share: 0.25 }, net: micros(profit) },
+    ])
+    expect(page.record.every.all.trades.net).toBe(
+      micros(record.everyContract?.allRuns.trades.profitDollars ?? NaN)
+    )
+    // From nothing to the profit of the choice, when its market ended.
+    expect(page.orders.equity).toEqual([
+      { ts: NOW - HOUR, pnl: 0 },
+      { ts: Date.UTC(2026, 11, 28, 18, 45), pnl: micros(profit) },
+    ])
+  })
+
+  it("goes on to older lines of the log with the same choice", async () => {
+    // Lines 1 and 2 are the signals of Bitcoin and the euro, 3 and 4 the ends of their orders.
+    const linesOf = async (beforeLine?: number) => {
+      const asked = { asset: "BTC", beforeLine }
+      const { signals, olderLine } = await historyOf(asked)
+      return { lines: signals.map(({ line }) => line), olderLine }
+    }
+    expect(await linesOf()).toEqual({ lines: [3, 1], olderLine: null })
+    expect(await linesOf(3)).toEqual({ lines: [1], olderLine: null })
+  })
+
+  it("shows each run with its own profit, and draws only the run that is asked for", async () => {
+    // Both runs bought Bitcoin's contracts.
+    const first = 300 * 3_900 - 70_013
+    const now = first - 700 * 5_500 - 120_007
+    const before = 200 * 7_100 - 30_001
+    const { record, orders } = await historyOf({ asset: "BTC" })
+    expect(record.allRuns.trades.profitDollars).toBe((now + before) / 1e6)
+    expect(record.newestRun.trades.profitDollars).toBe(now / 1e6)
+    expect(
+      Object.fromEntries(record.runs.map((one) => [one.id, one]))
+    ).toMatchObject({
+      now: {
+        ...{ markets: 2, ordersSent: 2, ordersFilled: 2, contracts: 10 },
+        profitDollars: now / 1e6,
+      },
+      before: {
+        ...{ markets: 1, ordersSent: 1, ordersFilled: 1, contracts: 2 },
+        profitDollars: before / 1e6,
+      },
+    })
+    expect(orders.profitNowDollars).toBe(now / 1e6)
+    const earlier = await historyOf({ asset: "BTC", run: "before" })
+    expect(earlier.orders.profitNowDollars).toBe(before / 1e6)
+
+    const curveOf = async (run: string | null) => {
+      const page = await pageOf({ asset: "BTC" }, run)
+      return page.orders.state === "ready" ? page.orders.equity : null
+    }
+    const half = Date.UTC(2026, 11, 28, 18, 30)
+    expect(await curveOf(null)).toEqual([
+      { ts: NOW - HOUR, pnl: 0 },
+      { ts: half, pnl: first },
+      { ts: half + 15 * MINUTE, pnl: now },
+    ])
+    expect(await curveOf("before")).toEqual([
+      { ts: NOW - 30 * HOUR, pnl: 0 },
+      { ts: half, pnl: before },
+    ])
+  })
+
+  it.each([
+    [
+      "bot_status",
+      "Bitcoin",
+      /There is no asset "Bitcoin"\. These are: BTC, ETH/,
+    ],
+    [
+      "bot_history",
+      "Bitcoin",
+      /There is no asset "Bitcoin"\. These are: BTC, ETH/,
+    ],
+    // A row of the answer has this ticker beside its asset.
+    ["bot_status", "KXBTC15M", /asset "BTC" with kind "updown-15"/],
+    ["bot_history", "KXBTC15M", /asset "BTC" with kind "updown-15"/],
+  ])(
+    "refuses in %s the asset %s, which no contract has, and says what there is",
+    async (name, asset, says) => {
+      const answer = await invoke(name, { side: "paper", asset }, asker)
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 400,
+        refusal: { error: expect.stringMatching(says) as string },
+      })
+    }
+  )
+})
+
+async function pageOf(params: ChoiceParams, run: string | null = null) {
+  const answer = await readHistory(bot, {
+    ...{ check: false, run, before: null },
+    choice: choiceOf(params),
+  })
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value
+}

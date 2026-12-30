@@ -26,11 +26,18 @@ const recordOf = (results: Ending[]): TradeRecord => {
       fees: 0,
     })
   )
+  const all = {
+    trades: tradeStats(trades),
+    parts: [],
+    orders: orderStats([]),
+    recent: trades,
+  }
   return {
     state: "ready",
     mode: "paper",
-    all: { trades: tradeStats(trades), orders: orderStats([]), recent: trades },
+    all,
     run: null,
+    every: { all, run: null },
     runs: [],
     isCut: false,
   }

@@ -28,6 +28,7 @@ import {
   type BotControl,
   type BotPlan,
   type BotStatusDetails,
+  type EquityPoint,
   knowsMoney,
   knowsShares,
   knowsOpenEnds,
@@ -38,17 +39,22 @@ import {
   type Rule,
   type RunMode,
   signalCosts,
+  type SignalEntry,
   type SignalHead,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { rulesOf, setProblem, someGrow } from "@ktrader/core/plan-legs"
 import {
+  type BotTrade,
   mergeTallies,
   orderStats,
   tradeOf,
   tradeStats,
+  type TradeTally,
 } from "@ktrader/core/records/bot-trades"
+import { profitCurve } from "@ktrader/core/records/profit-curve"
 import { moveProblem, withMove } from "@ktrader/core/release"
+import { tradedParts } from "@ktrader/core/strategy/traded-parts"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
@@ -64,6 +70,7 @@ import {
   getRun,
   listDeletedRuns,
   listEquity,
+  listLegTallies,
   listOrders,
   listOrderTallies,
   listRuns,
@@ -87,7 +94,18 @@ import {
 } from "@ktrader/db"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
-import { parseMarket } from "@ktrader/kalshi/tickers"
+import { seriesOf } from "@ktrader/kalshi/coins"
+import {
+  type ChoiceParams,
+  choiceOf,
+  choiceProblem,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  isChosen,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { closeOf, parseMarket } from "@ktrader/kalshi/tickers"
 
 import type {
   Accounts,
@@ -103,9 +121,11 @@ import type {
   MoneySettings,
   OrderHistory,
   OwnTradeList,
+  RecordSums,
   RecordView,
   Refusal,
   RefusalReason,
+  RunView,
   TradeRecord,
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
@@ -197,7 +217,9 @@ export const LOG_LINES = 100
 export const ORDERS_AT_ONCE = 100
 /** Runs to choose from. */
 const NEWEST_RUNS = 20
-/** Markets that the record counts, and how many of them are listed. */
+/** Runs whose plans say which strategy made a trade. */
+const MOST_RUNS = 500
+/** Markets that the record counts, one for each strategy of a run that traded it, and how many of them are listed. */
 export const MOST_TRADES = 5_000
 export const TRADES_LISTED = 50
 /** Commands on the page. */
@@ -271,10 +293,20 @@ export interface HistoryRequest {
   run: string | null
   /** `older` of the answer before, for the next page of orders. */
   before: string | null
+  /** Which contracts it is about: orders, record, curve, signals and noted prices. Left out, every contract. */
+  choice?: ContractChoice
   /** `older` of the signal log in the answer before. Left out for its newest lines. */
   beforeLine?: number | null
   /** How many orders and lines one answer has. Left out for as many as the page shows. */
   most?: number
+}
+
+/** The choice of contracts in an address, or in what a program asks for. */
+export function askedContracts(params: ChoiceParams): Answer<ContractChoice> {
+  const problem = choiceProblem(params)
+  return problem === null
+    ? yes(choiceOf(params))
+    : no(400, "bad_request", problem)
 }
 
 async function readCheck(
@@ -301,9 +333,29 @@ async function readDeleted({
   }
 }
 
+/**
+ * The lines about the chosen contracts, oldest first. A fill and the end of an order name the
+ * line of their signal and no market, so one whose signal is older than these lines is left out.
+ */
+function linesAbout(
+  choice: ContractChoice,
+  entries: readonly SignalEntry[]
+): readonly SignalEntry[] {
+  if (isEveryContract(choice)) return entries
+  const signals = new Set<number>()
+  return entries.filter(({ seq, line }) => {
+    if (line.kind === "fill" || line.kind === "order")
+      return signals.has(line.signal)
+    if (line.kind !== "signal" && line.kind !== "quote") return false
+    if (!isChosen(choice, line.ticker)) return false
+    if (line.kind === "signal") signals.add(seq)
+    return true
+  })
+}
+
 async function readLog(
   tools: BotTools,
-  { check, beforeLine = null, most }: HistoryRequest,
+  { check, beforeLine = null, most, choice = EVERY_CONTRACT }: HistoryRequest,
   now: number
 ): Promise<Pick<BotHistory, "check" | "log">> {
   const { store, viewer } = tools
@@ -330,9 +382,12 @@ async function readLog(
       ),
       readDeleted(tools),
     ])
-    const known = withoutRuns(
-      lines,
-      deleted.map(({ runId }) => runId)
+    const known = linesAbout(
+      choice,
+      withoutRuns(
+        lines,
+        deleted.map(({ runId }) => runId)
+      )
     )
     const isPaged = most !== undefined || beforeLine !== null
     const size = most ?? LOG_LINES
@@ -343,7 +398,7 @@ async function readLog(
           )
         : known
     ).slice(-size)
-    // A page that lost lines to a deleted run is shorter, or empty, and still leads to the next one.
+    // A page that lost lines to a deleted run or to the choice is shorter, or empty, and still leads to the next one.
     const oldest = (entries.length === size && entries[0]?.seq) || from
     return {
       check: proof,
@@ -368,9 +423,57 @@ const unread =
     return null
   }
 
+const readNoted = (
+  store: DocumentStore
+): Promise<ReadonlyMap<string, number> | undefined> =>
+  notedPayouts(store)
+    .catch(unread("reading what markets paid"))
+    .then((noted) => noted ?? undefined)
+
+/** `listEquity` for the chosen contracts of a run. The bot writes its curve down for all of them together, so this one is made of their trades. */
+async function curveOf(
+  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  db: Db,
+  { id, mode, startedTs }: Pick<RunView, "id" | "mode" | "startedTs">,
+  choice: ContractChoice
+): Promise<EquityPoint[]> {
+  const noted = await readNoted(store)
+  const tallies = await listTradeTallies(
+    db,
+    viewer,
+    mode,
+    MOST_TRADES,
+    noted,
+    id
+  )
+  const trades = tallies
+    .filter(({ ticker }) => isChosen(choice, ticker))
+    .map(tradeOf)
+  return profitCurve(trades, startedTs, closeOf)
+}
+
+/** The series of the chosen contracts that a run had orders on. Undefined for every contract. */
+async function seriesIn(
+  db: Db,
+  viewer: BotOwner,
+  { id, mode }: Pick<RunView, "id" | "mode">,
+  choice: ContractChoice
+): Promise<string[] | undefined> {
+  if (isEveryContract(choice)) return undefined
+  const tallies = await listOrderTallies(db, viewer, mode)
+  return tallies.flatMap(({ runId, series }) =>
+    runId === id && isChosen(choice, series) ? [series] : []
+  )
+}
+
 async function readOrders(
   { openDb, viewer, store }: BotTools,
-  { run, before, most = ORDERS_AT_ONCE }: HistoryRequest
+  {
+    run,
+    before,
+    most = ORDERS_AT_ONCE,
+    choice = EVERY_CONTRACT,
+  }: HistoryRequest
 ): Promise<OrderHistory> {
   try {
     const db = await openDb()
@@ -410,23 +513,29 @@ async function readOrders(
             .then((status) => status?.runId ?? null)
             .catch(unread("reading the bot's status"))
         : run
-    const runId =
-      runs.find(({ id }) => id === current)?.id ?? runs[0]?.id ?? null
-    if (runId === null)
+    const shown = runs.find(({ id }) => id === current) ?? runs[0]
+    if (shown === undefined)
       return {
         state: "ready",
         runs,
-        runId,
+        runId: null,
         orders: [],
         older: null,
         equity: [],
       }
+    const runId = shown.id
     const orders = await listOrders(db, viewer, runId, {
       cursor: before,
       limit: most,
+      series: await seriesIn(db, viewer, shown, choice),
     })
     // The curve belongs to the run, not to a page of its orders.
-    const equity = before === null ? await listEquity(db, viewer, runId) : []
+    const equity =
+      before !== null
+        ? []
+        : isEveryContract(choice)
+          ? await listEquity(db, viewer, runId)
+          : await curveOf({ store, viewer }, db, shown, choice)
     return {
       state: "ready",
       runs,
@@ -459,45 +568,69 @@ async function modeOf({
  * Wins, losses and orders of every run in the mode that the bot trades in. The
  * record is counted from the fills and the results in the database, so it
  * covers what the bot did before it had one.
+ *
+ * @param choice Which contracts count. The sums of all stand beside theirs.
  */
-async function readRecord({
-  openDb,
-  viewer,
-  store,
-}: BotTools): Promise<TradeRecord> {
+export async function readRecord(
+  { openDb, viewer, store }: BotTools,
+  choice: ContractChoice = EVERY_CONTRACT
+): Promise<TradeRecord> {
   try {
     const db = await openDb()
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
-    const noted = await notedPayouts(store).catch(
-      unread("reading what markets paid")
-    )
-    const [runs, tallies, orders] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
-      listTradeTallies(db, viewer, mode, MOST_TRADES, noted ?? undefined),
+    const noted = await readNoted(store)
+    const [{ rows: runs }, tallies, orders, { control }] = await Promise.all([
+      listRuns(db, viewer, { limit: MOST_RUNS, modes: [mode] }),
+      listLegTallies(db, viewer, mode, MOST_TRADES, noted),
       listOrderTallies(db, viewer, mode),
+      readBotControl(store, viewer, unread("reading the bot's commands")),
     ])
-    const viewOf = (isIn: (runId: string) => boolean): RecordView => {
-      const trades = mergeTallies(
-        tallies.filter(({ runId }) => isIn(runId))
-      ).map(tradeOf)
+    const isWhole = isEveryContract(choice)
+    const chosen = tallies.filter(({ ticker }) => isChosen(choice, ticker))
+    const chosenOrders = orders.filter(({ series }) => isChosen(choice, series))
+    const of = <T extends { runId: string }>(
+      lines: readonly T[],
+      run: string | null
+    ): readonly T[] =>
+      run === null ? lines : lines.filter(({ runId }) => runId === run)
+    const tradesOf = (lines: readonly TradeTally[]): BotTrade[] =>
+      mergeTallies(lines).map(tradeOf)
+    /** Of one run, or of every run without one. `plan` is what it trades, also before the first trade. */
+    const viewOf = (run: BotRun | null, plan: BotPlan | null): RecordView => {
+      const own = of(chosen, run?.id ?? null)
+      const trades = tradesOf(own)
       return {
         trades: tradeStats(trades),
-        orders: orderStats(orders.filter(({ runId }) => isIn(runId))),
+        orders: orderStats(of(chosenOrders, run?.id ?? null)),
         recent: trades.sort((a, b) => b.ts - a.ts).slice(0, TRADES_LISTED),
+        parts: tradedParts({
+          plan,
+          defaults: DEFAULT_SERIES,
+          runs: run ? [run] : runs,
+          tallies: own,
+          seriesOf,
+        }).filter(({ series }) => isChosen(choice, series)),
       }
     }
-    const [newest] = runs.rows
+    const sumsOf = (run: string | null): RecordSums => ({
+      trades: tradeStats(tradesOf(of(tallies, run))),
+      orders: orderStats(of(orders, run)),
+    })
+    const [newest] = runs
     return {
       state: "ready",
       mode,
-      all: viewOf(() => true),
-      run: newest ? viewOf((runId) => runId === newest.id) : null,
-      runs: runs.rows.map(({ id, startedTs, endedTs, stopReason, pnl }) => {
+      all: viewOf(null, control.plan),
+      run: newest ? viewOf(newest, newest.plan) : null,
+      every: { all: sumsOf(null), run: newest ? sumsOf(newest.id) : null },
+      runs: runs.slice(0, NEWEST_RUNS).map((one) => {
+        const { id, startedTs, endedTs, stopReason } = one
+        const own = of(chosen, id)
         const { sent, filled, partly, filledQty } = orderStats(
-          orders.filter(({ runId }) => runId === id)
+          of(chosenOrders, id)
         )
-        const own = tallies.filter(({ runId }) => runId === id)
+        const pnl = isWhole ? one.pnl : tradeStats(tradesOf(own)).net
         return {
           id,
           startedTs,
@@ -530,10 +663,17 @@ const listCommands = async ({
   }
 }
 
-async function readOwn({ store, viewer }: BotTools): Promise<OwnTradeList> {
+async function readOwn(
+  { store, viewer }: BotTools,
+  choice: ContractChoice
+): Promise<OwnTradeList> {
   try {
     const trades = await readOwnTrades(store, viewer)
-    return trades === null ? { state: "damaged" } : { state: "ready", trades }
+    if (trades === null) return { state: "damaged" }
+    return {
+      state: "ready",
+      trades: trades.filter(({ ticker }) => isChosen(choice, ticker)),
+    }
   } catch (error) {
     logError("reading the owner's own trades", error)
     return { state: "unreachable" }
@@ -548,12 +688,13 @@ export async function readHistory(
   if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
+  const { choice = EVERY_CONTRACT } = request
   const [log, orders, record, commands, own] = await Promise.all([
     readLog(tools, request, now),
     readOrders(tools, request),
-    request.before === null ? readRecord(tools) : null,
+    request.before === null ? readRecord(tools, choice) : null,
     listCommands(tools),
-    request.before === null ? readOwn(tools) : null,
+    request.before === null ? readOwn(tools, choice) : null,
   ])
   return yes({ now, ...log, orders, record, commands, own })
 }

@@ -419,6 +419,7 @@ const RECORD: RecordView = {
     },
   ]),
   recent: TRADES,
+  parts: [],
 }
 
 /** Nothing is sent from the gallery. */
@@ -554,6 +555,7 @@ function botSample({
       mode: status.mode,
       all: RECORD,
       run: null,
+      every: { all: RECORD, run: null },
       runs: [
         {
           id: status.runId ?? "r1",

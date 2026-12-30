@@ -24,6 +24,7 @@ import {
   getTableColumns,
   gt,
   gte,
+  inArray,
   isNotNull,
   lt,
   lte,
@@ -60,6 +61,8 @@ export interface PredictionQuery extends PageRequest {
   from?: number
   to?: number
   kind?: MarketKind
+  /** Only those about contracts of these series. Left out: of every series. */
+  series?: readonly string[]
   ticker?: string
   /** Only those that said "buy". */
   trades?: boolean
@@ -85,7 +88,7 @@ export async function listPredictions(
   db: Db,
   query: PredictionQuery = {}
 ): Promise<Page<JournalEntry>> {
-  const { from, to, kind, ticker, secondsLeft } = query
+  const { from, to, kind, series, ticker, secondsLeft } = query
   const size = pageSize(query.limit, 5_000)
   const columns = getTableColumns(predictions)
   const rows = await db
@@ -107,6 +110,7 @@ export async function listPredictions(
         from === undefined ? undefined : gte(predictions.ts, from),
         to === undefined ? undefined : lt(predictions.ts, to),
         kind && eq(predictions.kind, kind),
+        series && inArray(predictions.seriesTicker, [...series]),
         ticker === undefined ? undefined : eq(predictions.ticker, ticker),
         query.trades ? eq(predictions.verdict, "trade") : undefined,
         query.settled ? isNotNull(outcomes.ticker) : undefined,
@@ -159,9 +163,10 @@ export async function listSettledPicks(
   {
     from,
     kind,
+    series,
     secondsLeft,
     leftOut,
-  }: Pick<PredictionQuery, "kind" | "leftOut"> &
+  }: Pick<PredictionQuery, "kind" | "series" | "leftOut"> &
     Required<Pick<PredictionQuery, "from" | "secondsLeft">>
 ): Promise<SettledPick[]> {
   const { ticker, ts, model, blended, seriesTicker, closeTs } = predictions
@@ -187,6 +192,7 @@ export async function listSettledPicks(
       and(
         gte(ts, from),
         kind && eq(predictions.kind, kind),
+        series && inArray(seriesTicker, [...series]),
         isNotNull(predictions.pickFinish),
         madeWith(secondsLeft),
         without(leftOut, seriesTicker, closeTs)
