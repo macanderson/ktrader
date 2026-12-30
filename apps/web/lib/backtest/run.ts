@@ -27,7 +27,11 @@ const AT_ONCE = 3
 export interface RunTools {
   /** One day's packed markets. Rejects with a sentence for the owner. */
   loadDay(day: DayView): Promise<Uint8Array>
-  post(message: FromWorker): void
+  /**
+   * What it gives back after `done` is waited for before the checks start: they keep this
+   * thread busy, so a result that is not written down by then waits for them.
+   */
+  post(message: FromWorker): unknown
   /** Whether to go on after the result and say how far it can be trusted, as `checks`. */
   checks?: boolean
 }
@@ -43,7 +47,7 @@ function unpack(packed: Uint8Array): MarketBars[] {
   }
 }
 
-/** Never rejects: whatever goes wrong is posted as `failed`. */
+/** Never rejects while `post` does not: whatever goes wrong is posted as `failed`. */
 export async function runTicket(
   ticket: RunTicket,
   account: AccountSettings,
@@ -80,21 +84,23 @@ export async function runTicket(
     }
   }
 
+  const fail = (problem: string): void => {
+    failed = true
+    post({ type: "failed", runId, problem })
+  }
+
   progress()
   try {
     await Promise.all(Array.from({ length: AT_ONCE }, loadNext))
   } catch (error) {
     // The others stop asking for more, and say nothing after this.
     next = days.length
-    failed = true
-    return post({
-      type: "failed",
-      runId,
-      problem: wordsOf(
+    return fail(
+      wordsOf(
         error,
         "A day of the data could not be loaded. Check the connection and start the run again."
-      ),
-    })
+      )
+    )
   }
 
   post({ type: "running", runId })
@@ -103,8 +109,7 @@ export async function runTicket(
     closeTs > dataset.lockedFrom === run.locked
   const nights = nightlyDaysOf(run.rule, loadedMarkets.filter(isTested))
   const fewerNights = nights && nightlyDaysWords(nights)
-  if (nights?.ready === 0 && fewerNights)
-    return post({ type: "failed", runId, problem: fewerNights })
+  if (nights?.ready === 0 && fewerNights) return fail(fewerNights)
   const markets = nights ? loadedMarkets.filter(hasNightlyOdds) : loadedMarkets
   const strikes = strikeDaysOf(run.rule, markets.filter(isTested))
   const fewerDays = [fewerNights, strikes && strikeDaysWords(strikes)]
@@ -132,14 +137,10 @@ export async function runTicket(
     }
     result = runBacktest(input)
   } catch (error) {
-    return post({
-      type: "failed",
-      runId,
-      problem: wordsOf(error, "The rule could not be replayed on this data."),
-    })
+    return fail(wordsOf(error, "The rule could not be replayed on this data."))
   }
   const bar = triesBar(result.all, tried)
-  post({
+  await post({
     type: "done",
     runId,
     result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
