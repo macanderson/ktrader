@@ -84,7 +84,7 @@ export function BotView({
   const told = { reading, now, onCommand }
   return (
     <LiveViewProvider reading={reading} history={history} now={now}>
-      <div className="grid gap-6">
+      <div className="grid gap-4 md:gap-6">
         <Problems problems={problems} />
         <NewVersion {...told} />
         <Status

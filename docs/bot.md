@@ -172,7 +172,7 @@ the setup that the bot has. To offer another
 setup, add it to the list. To offer a better version, put its id first in the `versions` of its
 strategy.
 
-**"Change strategies"** under "Setup" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
+**"Change strategies"** under "Settings" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
 trades: a line for each strategy with its rule, its coin, its share of the stake in percent, and
 whether that share grows. `editOf` in `plan-set.ts` turns the plan into lines, and `parseEdit`
 turns the lines into the legs of the command `assign_set`.
@@ -265,7 +265,7 @@ fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of 
 | $100    | $10.28    | 12.66 contracts    | $10.27    |
 | $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
 
-The Setup tab shows the same example with the owner's own settings, for the account as it
+The Settings tab shows the same example with the owner's own settings, for the account as it
 is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
 limits and the same check of the cash as a real order, and it names the limit that cut it.
 
@@ -584,13 +584,14 @@ end of its own. The plan, the money and the limits are in
 The switch beside the title picks one of the two bots, real money or paper, and
 everything on the page is about that one. The status and its numbers stay at the top.
 Below it one of three tabs is open. The address keeps the bot and the tab
-(`?side=paper&tab=history`), and changing the bot keeps the tab.
+(`?side=paper&tab=history`, and `tab=setup` for Settings), and changing the bot keeps the
+tab.
 
-| Tab     | Holds                                                                                                                                                        |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Live    | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                    |
-| History | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands |
-| Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
+| Tab      | Holds                                                                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Now      | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                    |
+| History  | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands |
+| Settings | What the owner decides: the paper run, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
 
 The page is about what the bot does. How good a strategy is, which others there are and what the
 last days propose is on the Strategies page, and a contract type has a page of its own.

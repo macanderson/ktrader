@@ -176,7 +176,9 @@ test.describe("Bot", () => {
     )
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
-    await expect(rule).toContainText("The size in this rule is not used.")
+    await expect(rule).toContainText(
+      "Size: by your trading settings, not by this rule."
+    )
     await looksRight(page, "bot-running-setup")
 
     await show(main, "History")

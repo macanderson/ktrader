@@ -1,6 +1,6 @@
 # Architecture
 
-ktrader watches Kalshi's Bitcoin contracts, works out its own odds for each one,
+ktrader watches Kalshi's short contracts on coins and stock indexes, works out its own odds for each one,
 compares them with Kalshi's price after fees, and records every prediction with
 its real result. A rule that survives testing can be traded by a separate bot.
 
@@ -137,7 +137,8 @@ Bitcoin.
 **Prices that are no coin.** A row can also be a currency, a stock index, a yield, a
 metal or oil. It says what the price counts (`unit`), whether one reading or an average
 settles (`settlesOn`), what the exchanges call it or that they do not trade it
-(`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. A
+(`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. One
+that pages can only name is a row of `ASSETS` in the same file. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
 
 - **A market that no row knows** is of the kind `other` and about no coin (`coinOf` in
@@ -661,8 +662,9 @@ The brackets keep `(app)` out of the address: `app/(app)/bot/page.tsx` is
 ### Asset classes and contract types
 
 The app is laid out by asset class (crypto, stock indexes), then by contract type (Bitcoin,
-15-minute up or down). `packages/kalshi/src/contract-kinds.ts` has the one list of them.
-A row there gives a contract type its place in every list and a page of its own. No page
+15-minute up or down). `KALSHI_SERIES` in `packages/kalshi/src/series-rows.ts` is the one list of them, and
+`contract-kinds.ts` beside it gives each its class, asset and kind. A row there gives a
+contract type its place in every list and a page of its own. No page
 names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
 
 | Page                  | Answers                                                                                    |

@@ -33,11 +33,11 @@ export function Panel({
     >
       <header
         className={cn(
-          "mb-4 flex items-end justify-between gap-4",
+          "mb-3 flex items-center justify-between gap-4 md:mb-4",
           action && "min-h-9"
         )}
       >
-        <div className="min-w-0 self-start">
+        <div className="min-w-0">
           <div className="flex items-center gap-1">
             <h2 id={id} className="text-xl headline">
               {title}

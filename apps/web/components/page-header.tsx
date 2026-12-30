@@ -14,7 +14,7 @@ export function PageHeader({
   action?: React.ReactNode
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 md:mb-8">
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 md:mb-8">
       <div className="flex min-w-0 items-center gap-1.5">
         <h1 className="text-3xl headline md:text-4xl">{title}</h1>
         {explain && <Explain about={title}>{explain}</Explain>}

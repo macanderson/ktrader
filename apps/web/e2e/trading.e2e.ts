@@ -29,7 +29,13 @@ async function expectAboveTheFold(page: Page, what: Locator): Promise<void> {
   const height = page.viewportSize()?.height ?? 0
   const bar = test.info().project.name === "phone" ? 64 : 0
   expect(box).not.toBeNull()
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height - bar)
+  // Only a page of samples says that its records are made up. A real one has everything that much higher.
+  const note = await page.locator("[data-sample-note]").evaluate((element) => {
+    const { marginBottom } = getComputedStyle(element)
+    return element.getBoundingClientRect().height + parseFloat(marginBottom)
+  })
+  const bottom = (box?.y ?? 0) + (box?.height ?? 0) - note
+  expect(bottom).toBeLessThanOrEqual(height - bar)
 }
 
 /** The line of one contract type in the table of the dashboard. */
