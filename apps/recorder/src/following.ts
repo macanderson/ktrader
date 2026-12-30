@@ -11,11 +11,11 @@ import { optional, readText, readTime } from "@ktrader/kalshi/wire"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { Followed } from "./contracts"
-import { familyOf, hasTooLong, isTooLong } from "./families"
+import { familyOf, hasLonger, recordedFrom } from "./families"
 import { DAY, MINUTE, SECOND } from "./format"
 import type { Raw } from "./format"
 
-/** A market is recorded from this long before it opens until this long after it closed. */
+/** A market is recorded from this long before it opens (`recordedFrom`) until this long after it closed. */
 export const LEAD = 2 * MINUTE
 export const TAIL = 2 * MINUTE
 /** Kalshi's list can be this old, so a market that was just announced may not be in it yet. */
@@ -144,17 +144,14 @@ export class Following {
         (ended && now >= (endedTs ?? now) + TAIL) ||
         (listedTs === null && now - (announcedTs ?? now) >= UNLISTED_FOR)
       // Only the news that a market was created has both times. Any other news can be
-      // about a contract of a day that is left out, and the list, read next, tells.
+      // about a contract of a day before its last hour, and the list, read next, tells.
       const isUnsure =
         listedTs === null &&
         (openTs === null || closeTs === null) &&
-        hasTooLong(family)
+        hasLonger(family)
+      const fromTs = recordedFrom(family, openTs, closeTs)
       if (isOver) this.known.delete(ticker)
-      else if (
-        (openTs === null || now >= openTs - LEAD) &&
-        !isUnsure &&
-        !isTooLong(family, openTs, closeTs)
-      )
+      else if (!isUnsure && (fromTs === null || now >= fromTs - LEAD))
         wanted.push({ ticker, openTs, closeTs })
     }
     return wanted

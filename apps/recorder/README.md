@@ -69,10 +69,12 @@ RECORDER_FAMILIES=KXBTC15M,KXBTCD,KXETH15M,KXSOL15M,KXXRP15M,KXCRYPTOLEAD15M,KXB
 ```
 
 The last row are ladders: a new set of prices for every hour, most of which
-nobody trades. Of the coins and gold only the hourly contracts are recorded, not
-those of a day or a week that Kalshi has under the same name. `MORE_FAMILIES` in
-`src/families.ts` says which hourly ladders are left out and why. `apps/tape`
-stores every market that Kalshi has, as raw frames.
+nobody trades. For the hour that ends at 17:00 in New York, Ether and Solana have no
+hourly contract: that of the day, or on Fridays that of the week, closes then under
+the same name. Such a contract is recorded in its last hour only, from two minutes
+before it (`recordedFrom` in `src/families.ts`), so every hour of the day has its
+books. `MORE_FAMILIES` in the same file says which hourly ladders are left out and
+why. `apps/tape` stores every market that Kalshi has, as raw frames.
 
 Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
 time the line arrived here. Lines from Kalshi also have `sentTs`, the time
@@ -486,13 +488,18 @@ Of most families that is every market. A ladder of "More families" has less, and
 what is not there was not asked for:
 
 - `<family>.candles.ndjson.gz` has no minute prices of a contract that nobody ever
-  traded. In `KXETHD`, `KXSOLD` and `KXGOLDH` it has none of a contract of a day or
-  a week either, traded or not.
+  traded. In `KXETHD`, `KXSOLD` and `KXGOLDH` it has those of a contract of a day or
+  a week only for the time in which it is recorded: its last hour and the two minutes
+  before. So has `<family>.trades.ndjson.gz`.
 - `<family>.markets.json.gz` has the untraded contracts with their results. In
   those three it has only what closed on the day or up to three hours after it, so
   a contract of a day or a week is in it on the day on which it closed.
 
-`isLadder`, `horizonOf` and `isTooLong` in `src/families.ts` decide this.
+The recorded trades of such a contract have to be all of its last hour. How many of
+the two minutes before are there does not count: it traded already when the recorder
+began to follow it.
+
+`isLadder`, `horizonOf` and `recordedFrom` in `src/families.ts` decide this.
 
 ```
 ktrader recorder 2026-12-27: complete. 192 files for 8 streams, two copies each.
@@ -596,7 +603,8 @@ that could not be checked. Look at each one on the first day.
    read every five minutes and a minute before each close. The recorder does
    not parse tickers of the new families, so their format does not matter.
    In `KXETHD`, `KXSOLD` and `KXGOLDH` a contract that the news names without both
-   times waits for the list: it can be one of a day, which is not recorded.
+   times waits for the list: it can be one of a day, which is recorded only in its
+   last hour.
    That the list accepts these filters together without a `status` was not
    checked. Rows are expected to have `ticker`, `open_time`, `close_time`,
    `status` and `result`.

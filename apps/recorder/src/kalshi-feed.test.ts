@@ -412,6 +412,35 @@ describe("following the markets", () => {
     )
   })
 
+  it("records the contract of a day in a ladder from two minutes before its last hour, with a whole book", async () => {
+    const daily = marketOf("KXETHD", NOON - 23 * 60 * MINUTE, {
+      closeTs: NOON + 120 * MINUTE,
+    })
+    const test = await run({
+      families: ["KXETHD"],
+      start: NOON,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(daily)
+      },
+    })
+    await test.whole()
+    test.clock.jump(57 * MINUTE)
+    await until(
+      () => test.exchange.requests.length > 1,
+      "the list to be read again"
+    )
+    expect(only(test.of("KXETHD"), "follow")).toEqual([])
+    test.clock.jump(MINUTE)
+    await until(
+      () => only(test.of("KXETHD"), "snapshot").length > 0,
+      "the book of the last hour"
+    )
+    expect(only(test.of("KXETHD"), "follow")).toMatchObject([
+      { ticker: daily.ticker, closeTs: NOON + 120 * MINUTE },
+    ])
+    await test.whole()
+  })
+
   it("asks for a ladder's contracts three hours ahead, and for any other family's eight days", async () => {
     const start = NOON + MINUTE
     const test = await run({ families: ["KXBTC15M", "KXETHD"], start })

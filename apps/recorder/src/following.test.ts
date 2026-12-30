@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { horizonOf } from "./families"
 import { Following, LEAD, listedFrom, TAIL, UNLISTED_FOR } from "./following"
 import type { Listed } from "./following"
 import { MINUTE, SECOND } from "./format"
@@ -200,22 +201,72 @@ describe("which markets to record", () => {
     expect(following.size).toBe(0)
   })
 
-  it("follows the hourly contracts of a ladder and not those of a day, wherever it heard of them", () => {
+  it("follows the hourly contracts of a ladder and those of a day or a week only in their last hour, wherever it heard of them", () => {
     const following = new Following(["KXETHD"])
     const hourly = market("KXETHD-HOUR", T, T + HOUR)
-    const daily = market("KXETHD-DAY", T - 24 * HOUR, T + HOUR)
+    const daily = market("KXETHD-DAY", T - 23 * HOUR, T + 2 * HOUR)
     following.list("KXETHD", [hourly, daily], T)
     following.announce(
       {
         event_type: "created",
-        market_ticker: "KXETHD-WEEK",
+        market_ticker: "KXETHD-NEWS",
         open_ts: T / SECOND,
-        close_ts: (T + 168 * HOUR) / SECOND,
+        close_ts: (T + 20 * HOUR) / SECOND,
       },
       T
     )
     expect(tickers(following, T)).toEqual(["KXETHD-HOUR"])
+    expect(tickers(following, T + HOUR - LEAD - 1)).toEqual(["KXETHD-HOUR"])
+    expect(tickers(following, T + HOUR - LEAD)).toEqual([
+      "KXETHD-DAY",
+      "KXETHD-HOUR",
+    ])
+    expect(tickers(following, T + 2 * HOUR + TAIL - 1)).toEqual(["KXETHD-DAY"])
+    expect(tickers(following, T + 19 * HOUR - LEAD - 1)).toEqual([])
+    expect(tickers(following, T + 19 * HOUR - LEAD)).toEqual(["KXETHD-NEWS"])
   })
+
+  it.each(["KXETHD", "KXSOLD"])(
+    "has contracts of %s to record at every minute of a week, though Kalshi lists no hourly one for 17:00 in New York",
+    (family) => {
+      // The contract of the day closes then, and on Friday that of the week. New York is five hours behind UTC.
+      const midnight = Date.parse("2027-01-04T05:00:00Z")
+      const listed: Listed[] = []
+      for (let hour = 1; hour <= 9 * 24; hour++) {
+        const closeTs = midnight + hour * HOUR
+        const isDaily = hour % 24 === 17
+        const isWeekly = isDaily && Math.floor(hour / 24) % 7 === 4
+        const length = isWeekly ? 169 : isDaily ? 25 : 1
+        listed.push(
+          market(`${family}-${hour}`, closeTs - length * HOUR, closeTs)
+        )
+      }
+      const following = new Following([family])
+      const most: number[] = []
+      const empty: string[] = []
+      for (let now = midnight; now < midnight + 7 * 24 * HOUR; now += MINUTE) {
+        if ((now - midnight) % (5 * MINUTE) === 0)
+          following.list(
+            family,
+            listed.filter(
+              ({ closeTs }) =>
+                closeTs !== null &&
+                closeTs >= now - TAIL &&
+                closeTs <= now + horizonOf(family)
+            ),
+            now
+          )
+        const open = following
+          .wanted(now)
+          .filter(({ closeTs }) => closeTs !== null && closeTs > now)
+        if (open.length === 0) empty.push(new Date(now).toISOString())
+        most.push(open.length)
+      }
+      expect(empty).toEqual([])
+      // The next hour's from two minutes before, and never a contract of a day for the whole day.
+      expect(Math.max(...most)).toBe(2)
+    }
+  )
 
   it.each([
     { event_type: "activated" },

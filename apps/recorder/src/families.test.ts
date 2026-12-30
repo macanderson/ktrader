@@ -8,15 +8,15 @@ import {
   FAMILIES,
   familyOf,
   FIRST_FAMILIES,
-  hasTooLong,
+  hasLonger,
   horizonOf,
   INDEX_IDS,
   inMaintenance,
   isLadder,
-  isTooLong,
   KRAKEN_SYMBOLS,
   maintenanceBetween,
   MORE_FAMILIES,
+  recordedFrom,
   rests,
 } from "./families"
 
@@ -120,20 +120,21 @@ describe("how far ahead a family is listed", () => {
     expect(ALL.filter((family) => horizonOf(family) !== 192 * HOUR)).toEqual(
       short
     )
-    expect(ALL.filter(hasTooLong)).toEqual(short)
+    expect(ALL.filter(hasLonger)).toEqual(short)
     expect(horizonOf("KXETHD")).toBe(3 * HOUR)
   })
 
-  it("leaves out the contracts of a day or a week in such a ladder, and none anywhere else", () => {
+  it("records a contract of a day or a week in such a ladder in its last hour, and any other from its opening", () => {
     const T = Date.parse("2027-01-05T17:00:00Z")
-    expect(isTooLong("KXETHD", T, T + 2 * HOUR)).toBe(false)
-    expect(isTooLong("KXETHD", T, T + 25 * HOUR)).toBe(true)
-    expect(isTooLong("KXETHD", null, T)).toBe(false)
-    expect(isTooLong("KXETHD", T, null)).toBe(false)
-    expect(isTooLong("KXBTCD", T, T + 169 * HOUR)).toBe(false)
-    expect(isTooLong("KXBTCD", T, T + 720 * HOUR)).toBe(false)
+    expect(recordedFrom("KXETHD", T, T + 2 * HOUR)).toBe(T)
+    expect(recordedFrom("KXETHD", T, T + 25 * HOUR)).toBe(T + 24 * HOUR)
+    expect(recordedFrom("KXSOLD", T, T + 169 * HOUR)).toBe(T + 168 * HOUR)
+    expect(recordedFrom("KXETHD", null, T)).toBeNull()
+    expect(recordedFrom("KXETHD", T, null)).toBe(T)
+    expect(recordedFrom("KXBTCD", T, T + 169 * HOUR)).toBe(T)
+    expect(recordedFrom("KXBTCD", T, T + 720 * HOUR)).toBe(T)
     // Monday's contracts on a stock index open on Friday.
-    expect(isTooLong("KXINXU", T, T + 87 * HOUR)).toBe(false)
+    expect(recordedFrom("KXINXU", T, T + 87 * HOUR)).toBe(T)
   })
 
   it("does not take the Bitcoin ladder, which is recorded whole, for one that hardly trades", () => {

@@ -516,32 +516,125 @@ describe("what the line says is missing", () => {
     ])
   })
 
-  it("does not call a contract unknown that Kalshi lists but that trades too long to be recorded", async () => {
+  describe("a ladder's contract of a day, recorded in its last hour", () => {
     const LADDER = "KXETHD"
-    const { report } = await check({
-      manifest: (manifest, day) => {
-        withFamily(LADDER, {
-          markets: day === DAY_NAME ? [`${LADDER}-DAY`] : [],
-        })(manifest)
-      },
-      options: { families: [FAMILY, LADDER] },
-      rest: ({ markets }) =>
-        markets.set(LADDER, [
-          {
-            ticker: `${LADDER}-DAY`,
-            openTs: T - 2 * HOUR,
-            closeTs: T + 22 * HOUR,
-            trades: [],
-          },
-          {
-            ticker: `${LADDER}-NEXT`,
-            openTs: T + DAY,
-            closeTs: T + DAY + HOUR,
-            trades: [],
-          },
-        ]),
+    const DAILY = `${LADDER}-DAY`
+    const LAST_HOUR = T + 21 * HOUR
+    /** Traded all day, once while the recorder began to follow it, and twice in its last hour. */
+    const daily: FakeMarket = {
+      ticker: DAILY,
+      openTs: T - 3 * HOUR,
+      closeTs: LAST_HOUR + HOUR,
+      result: "yes",
+      trades: [
+        { ts: T + 5 * HOUR, qty: 900 },
+        { ts: LAST_HOUR - 90_000, qty: 40 },
+        { ts: LAST_HOUR + 10 * MINUTE, qty: 300 },
+        { ts: LAST_HOUR + 50 * MINUTE, qty: 200 },
+      ],
+    }
+    const checked = (
+      stats: Partial<HourStats>,
+      market: FakeMarket = daily
+    ): Promise<Checked> =>
+      check({
+        manifest: (manifest, day) => {
+          withFamily(LADDER)(manifest)
+          const last = manifest.files.find(
+            ({ stream, hour }) => stream === LADDER && hour === `${DAY_NAME}T21`
+          )
+          if (day === DAY_NAME && last?.stats) Object.assign(last.stats, stats)
+        },
+        options: { families: [FAMILY, LADDER] },
+        rest: ({ markets }) => markets.set(LADDER, [structuredClone(market)]),
+      })
+
+    it.each<[string, [count: number, qty: number]]>([
+      ["from the last hour on", [2, 500]],
+      ["from two minutes before it on", [3, 540]],
+    ])("is complete with the trades %s", async (_, trades) => {
+      const { report, rest, file } = await checked({
+        markets: [DAILY],
+        trades: { [DAILY]: { [DAY_NAME]: trades } },
+        results: { [DAILY]: "yes" },
+      })
+      expect(report.findings).toEqual([])
+      // The minute prices of what was recorded, and no list of trades.
+      expect(rest.calls.slice(rest.calls.indexOf(`list ${LADDER}`))).toEqual([
+        `list ${LADDER}`,
+        "candles 1 2027-01-05T20:58:00.000Z",
+      ])
+      const { candles } = JSON.parse(
+        file(nightlyName(DAY_NAME, `${LADDER}.candles.ndjson.gz`))
+      ) as { candles: { qty: number }[] }
+      expect(candles.map(({ qty }) => qty)).toEqual([40, 300, 200])
     })
-    expect(report.findings).toEqual([])
+
+    it("is missing when that hour was not recorded", async () => {
+      const { report } = await checked({})
+      expect(report.findings).toMatchObject([
+        {
+          stream: LADDER,
+          text: "1 market never recorded",
+          details: [DAILY],
+        },
+        {
+          stream: LADDER,
+          text: "trades differ in 1 market (2 trades fewer recorded than Kalshi lists)",
+        },
+      ])
+    })
+
+    it.each<[string, [count: number, qty: number], string]>([
+      ["fewer", [1, 200], "1 trade fewer recorded than Kalshi lists"],
+      ["more", [5, 900], "2 trades more recorded than Kalshi lists"],
+    ])("says when %s trades were recorded", async (_, trades, text) => {
+      const { report, rest } = await checked({
+        markets: [DAILY],
+        trades: { [DAILY]: { [DAY_NAME]: trades } },
+      })
+      expect(report.findings).toMatchObject([
+        { stream: LADDER, text: `trades differ in 1 market (${text})` },
+      ])
+      expect(rest.calls).toContain(`trades ${DAILY}`)
+    })
+
+    it("compares its result with the official one", async () => {
+      const { report } = await checked({
+        markets: [DAILY],
+        trades: { [DAILY]: { [DAY_NAME]: [2, 500] } },
+        results: { [DAILY]: "no" },
+      })
+      expect(report.findings).toMatchObject([
+        { stream: LADDER, kind: "results", details: [DAILY] },
+      ])
+    })
+
+    it("is not expected on a day that ends before its last hour begins", async () => {
+      const later = { ...daily, closeTs: T + DAY + 2 * HOUR }
+      const { report } = await checked({}, later)
+      expect(report.findings).toEqual([])
+    })
+
+    it("counts on both days when its last hour goes over midnight", async () => {
+      const over: FakeMarket = {
+        ...daily,
+        closeTs: T + DAY + 30 * MINUTE,
+        trades: [
+          { ts: T + 5 * HOUR, qty: 900 },
+          { ts: T + DAY - 10 * MINUTE, qty: 70 },
+          { ts: T + DAY + 10 * MINUTE, qty: 30 },
+        ],
+      }
+      const stats = {
+        markets: [DAILY],
+        trades: { [DAILY]: { [DAY_NAME]: [1, 70] as [number, number] } },
+      }
+      const { report } = await checked(stats, over)
+      expect(report.findings).toEqual([])
+      const missed = await checked({}, over)
+      expect(missed.report.line).toContain("KXETHD: 1 market never recorded")
+    })
   })
 
   it("says so when Kalshi lists nothing under a family's name", async () => {
@@ -657,7 +750,7 @@ describe("what the line says is missing", () => {
     )
   })
 
-  it("asks in a ladder for the prices of what was traded, and leaves out the contracts of a day", async () => {
+  it("asks in a ladder for the prices of what was traded, once for all contracts of the same hour", async () => {
     const LADDER = "KXETHD"
     const rung = (name: string, change: Partial<FakeMarket>): FakeMarket => ({
       ticker: `${LADDER}-${name}`,
@@ -669,28 +762,31 @@ describe("what the line says is missing", () => {
     const { report, rest } = await check({
       manifest: (manifest, day) => {
         withFamily(LADDER, {
-          markets: day === DAY_NAME ? [`${LADDER}-T1`, `${LADDER}-T2`] : [],
+          markets:
+            day === DAY_NAME
+              ? ["T1", "T2", "T3"].map((name) => `${LADDER}-${name}`)
+              : [],
           trades: {},
         })(manifest)
         const first = manifest.files.find(({ stream }) => stream === LADDER)
         if (day === DAY_NAME && first?.stats)
-          first.stats.trades = { [`${LADDER}-T1`]: { [DAY_NAME]: [1, 300] } }
+          first.stats.trades = {
+            [`${LADDER}-T1`]: { [DAY_NAME]: [1, 300] },
+            [`${LADDER}-T3`]: { [DAY_NAME]: [1, 100] },
+          }
       },
       options: { families: [FAMILY, LADDER] },
       rest: ({ markets }) =>
         markets.set(LADDER, [
           rung("T1", { trades: [{ ts: T + 5 * HOUR + MINUTE, qty: 300 }] }),
           rung("T2", {}),
-          rung("DAY", {
-            openTs: T - 19 * HOUR,
-            trades: [{ ts: T + HOUR, qty: 900 }],
-          }),
+          rung("T3", { trades: [{ ts: T + 5 * HOUR + MINUTE, qty: 100 }] }),
         ]),
     })
     expect(report.findings).toEqual([])
     expect(rest.calls.slice(rest.calls.indexOf(`list ${LADDER}`))).toEqual([
       `list ${LADDER}`,
-      "candles 1 2027-01-05T04:00:00.000Z",
+      "candles 2 2027-01-05T04:00:00.000Z",
     ])
   })
 

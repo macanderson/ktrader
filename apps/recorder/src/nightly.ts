@@ -24,11 +24,12 @@ import {
   horizonOf,
   INDEX_STREAM,
   isLadder,
-  isTooLong,
   maintenanceBetween,
+  recordedFrom,
   rests,
   SPOT_STREAM,
 } from "./families"
+import { LEAD } from "./following"
 import {
   DAY,
   dayAt,
@@ -127,6 +128,28 @@ interface Official {
   /** False when Kalshi says that nobody ever traded it. */
   traded: boolean
 }
+
+/** A market that was recorded on the day, or should have been. */
+interface OfDay extends Official {
+  /** The recording has every trade of the day from here on. */
+  wholeTs: number
+  /**
+   * And none from before this. Earlier than `wholeTs` only for a contract that
+   * traded already when it was followed (`recordedFrom`): how many trades of
+   * `LEAD` were recorded depends on the second at which the recorder began.
+   */
+  sinceTs: number
+}
+
+/** What Kalshi has of a market, from `wholeTs` and from `sinceTs` on. The recording lies in between. */
+interface Bounds {
+  least: number
+  most: number
+}
+
+/** How far a recorded number is from what Kalshi has: above zero when too little was recorded. */
+const missingOf = (recorded: number, { least, most }: Bounds): number =>
+  recorded < least ? least - recorded : Math.min(0, most - recorded)
 
 function officialFrom(row: Row): Official | null {
   const time = (field: string): number | null => {
@@ -407,14 +430,12 @@ async function fetchFamily(
   options: NightlyOptions,
   family: string
 ): Promise<{
-  /** Every market Kalshi lists that could have traded on the day and is recorded. */
+  /** Every market Kalshi lists that could have traded on the day. */
   listed: Official[]
-  /** The tickers of all that Kalshi lists, with those that trade too long to be recorded. */
-  known: ReadonlySet<string>
-  /** Those that were open at some moment of the day. */
-  active: Official[]
+  /** Those that were to be recorded at some moment of the day. */
+  active: OfDay[]
   /** Contracts traded on the day by market, in hundredths, from the minute prices. */
-  volume: Map<string, number>
+  volume: Map<string, Bounds>
 }> {
   const { day, rest, signal } = options
   const [from, to] = [dayStart(day), dayStart(day) + DAY]
@@ -428,49 +449,64 @@ async function fetchFamily(
     signal,
   })
   await store(options, `${family}.markets.json.gz`, JSON.stringify(rows))
-  const all = rows.flatMap((row) => officialFrom(row) ?? [])
-  const known = new Set(all.map(({ ticker }) => ticker))
-  const listed = all.filter(
-    ({ openTs, closeTs }) => !isTooLong(family, openTs, closeTs)
-  )
-  const active = listed.filter(
-    ({ openTs, closeTs }) =>
-      (openTs === null || openTs < to) && (closeTs === null || closeTs > from)
-  )
+  const listed = rows.flatMap((row) => officialFrom(row) ?? [])
+  const active = listed.flatMap((market): OfDay[] => {
+    const { openTs, closeTs } = market
+    const startTs = recordedFrom(family, openTs, closeTs)
+    if (startTs !== null && startTs >= to) return []
+    if (closeTs !== null && closeTs <= from) return []
+    // Before a contract opened nobody traded it, so all of the day counts.
+    if (startTs === null || startTs === openTs)
+      return [{ ...market, wholeTs: from, sinceTs: from }]
+    const sinceTs = Math.max(from, startTs - LEAD)
+    return [{ ...market, wholeTs: Math.max(from, startTs), sinceTs }]
+  })
 
-  // Markets that lived inside the same two hours share one request.
-  const groups = new Map<number, Official[]>()
+  // Markets that lived inside the same two hours share one request, and so do those
+  // of which the same last hour was recorded.
+  const groups = new Map<string, Span & { markets: OfDay[] }>()
   for (const market of active) {
     // Thousands of a day's contracts in a ladder never trade, and asking about them takes most of the night.
     if (!market.traded && isLadder(family)) continue
-    const start = Math.max(from, market.openTs ?? from)
-    const end = Math.min(to, market.closeTs ?? to)
-    const piece = from + Math.floor((start - from) / PIECE) * PIECE
-    const key = end <= piece + PIECE ? piece : from - 1
-    groups.set(key, [...(groups.get(key) ?? []), market])
+    const asked = askedOf(market, from, to)
+    const key = `${asked.start} ${asked.end}`
+    const group = groups.get(key) ?? { ...asked, markets: [] }
+    group.markets.push(market)
+    groups.set(key, group)
   }
-  const volume = new Map<string, number>()
+  const volume = new Map<string, Bounds>()
   const lines: string[] = []
-  for (const [key, markets] of [...groups].sort(([a], [b]) => a - b)) {
-    const period =
-      key < from
-        ? { fromTs: from, toTs: to }
-        : { fromTs: key, toTs: Math.min(to, key + PIECE) }
+  for (const { start, end, markets } of [...groups.values()].sort(
+    (a, b) => a.start - b.start || b.end - a.end
+  )) {
     const candles = await rest.candles(
       markets.map(({ ticker }) => ticker),
-      { ...period, minutes: 1 },
+      { fromTs: start, toTs: end, minutes: 1 },
       signal
     )
-    for (const [ticker, minutes] of candles) {
+    for (const { ticker, wholeTs, sinceTs } of markets) {
+      const minutes = candles.get(ticker) ?? []
       lines.push(JSON.stringify({ ticker, candles: minutes }))
-      const traded = minutes
-        .filter(({ endTs }) => endTs > from && endTs <= to)
-        .reduce((sum, { qty }) => sum + qty, 0)
-      volume.set(ticker, (volume.get(ticker) ?? 0) + traded)
+      const after = (ts: number): number =>
+        minutes
+          .filter(({ endTs }) => endTs > ts && endTs <= to)
+          .reduce((sum, { qty }) => sum + qty, 0)
+      volume.set(ticker, { least: after(wholeTs), most: after(sinceTs) })
     }
   }
   await store(options, `${family}.candles.ndjson.gz`, lines.join("\n"))
-  return { listed, known, active, volume }
+  return { listed, active, volume }
+}
+
+/** The part of the day for which a market's minute prices are asked for. */
+function askedOf(market: OfDay, from: number, to: number): Span {
+  const end = Math.min(to, market.closeTs ?? to)
+  if (market.wholeTs > from) return { start: market.sinceTs, end }
+  const start = Math.max(from, market.openTs ?? from)
+  const piece = from + Math.floor((start - from) / PIECE) * PIECE
+  return end <= piece + PIECE
+    ? { start: piece, end: Math.min(to, piece + PIECE) }
+    : { start: from, end: to }
 }
 
 /** Whether Kalshi listed any market of a family in the days before this one. */
@@ -503,8 +539,8 @@ async function checkFamily(
   rested: boolean
 }> {
   const { day, rest, signal, maxTradeChecks = 100 } = options
-  const [from, to] = [dayStart(day), dayStart(day) + DAY]
-  const { listed, known, active, volume } = await fetchFamily(options, family)
+  const to = dayStart(day) + DAY
+  const { listed, active, volume } = await fetchFamily(options, family)
   const findings: Finding[] = []
   const ofDay = entries.filter(
     (entry) => entry.hour !== undefined && hourStart(entry.hour) < to
@@ -519,6 +555,7 @@ async function checkFamily(
       kind: "markets",
       text: "Kalshi lists no contracts of this family (check its name)",
     })
+  const known = new Set(listed.map(({ ticker }) => ticker))
   const recorded = new Set(ofDay.flatMap((entry) => entry.stats?.markets ?? []))
   const unrecorded = active.filter(({ ticker }) => !recorded.has(ticker))
   const unlisted = [...recorded].filter((ticker) => !known.has(ticker))
@@ -551,26 +588,38 @@ async function checkFamily(
   }
 
   const suspects = active
-    .map(({ ticker }) => ({
-      ticker,
-      off: Math.abs((volume.get(ticker) ?? 0) - (traded.get(ticker)?.[1] ?? 0)),
-    }))
+    .map((market) => {
+      const bounds = volume.get(market.ticker) ?? { least: 0, most: 0 }
+      const qty = traded.get(market.ticker)?.[1] ?? 0
+      return { market, off: Math.abs(missingOf(qty, bounds)) }
+    })
     .filter(({ off }) => off > 0)
     .sort((a, b) => b.off - a.off)
+    .map(({ market }) => market)
   // The minute prices only say that something differs. The list of trades says what.
   const differing: string[] = []
   const fetched: string[] = []
   let fewer = 0
-  for (const { ticker } of suspects.slice(0, maxTradeChecks)) {
+  for (const { ticker, wholeTs, sinceTs } of suspects.slice(
+    0,
+    maxTradeChecks
+  )) {
     const official = (
-      await rest.trades(ticker, { fromTs: from, toTs: to }, signal)
-    ).filter(({ ts }) => ts >= from && ts < to)
+      await rest.trades(ticker, { fromTs: sinceTs, toTs: to }, signal)
+    ).filter(({ ts }) => ts >= sinceTs && ts < to)
     fetched.push(JSON.stringify({ ticker, trades: official }))
     const [count, qty] = traded.get(ticker) ?? [0, 0]
-    const officialQty = official.reduce((sum, print) => sum + print.qty, 0)
-    if (official.length === count && officialQty === qty) continue
+    const whole = official.filter(({ ts }) => ts >= wholeTs)
+    const missing = missingOf(count, {
+      least: whole.length,
+      most: official.length,
+    })
+    const qtyOf = (prints: typeof official): number =>
+      prints.reduce((sum, print) => sum + print.qty, 0)
+    const off = missingOf(qty, { least: qtyOf(whole), most: qtyOf(official) })
+    if (missing === 0 && off === 0) continue
     differing.push(ticker)
-    fewer += official.length - count
+    fewer += missing
   }
   if (fetched.length > 0)
     await store(options, `${family}.trades.ndjson.gz`, fetched.join("\n"))

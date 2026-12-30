@@ -132,9 +132,10 @@ const LONGEST = 8 * 24 * HOUR
  * how long their hourly contracts trade at most. Kalshi lists up to 300 prices
  * for each hour, two days ahead, and a list costs a request for every 1,000 of
  * them: read to the end every five minutes, these lists would take most of what
- * `RECORDER_REST_TOKENS_PER_SECOND` allows. Contracts of a day or a week that
- * Kalshi has under the same name are not recorded. Monday's contracts on a stock
- * index open on Friday, so that ladder is short anyway but its contracts are not.
+ * `RECORDER_REST_TOKENS_PER_SECOND` allows. Kalshi has contracts of a day or a week
+ * under the same name, and `recordedFrom` says when those are recorded. Monday's
+ * contracts on a stock index open on Friday, so that ladder is short anyway but its
+ * contracts are not.
  */
 const LADDERS: Readonly<Record<string, number>> = {
   KXETHD: 3 * HOUR,
@@ -151,26 +152,32 @@ export const isLadder = (family: string): boolean =>
 export const horizonOf = (family: string): number => LADDERS[family] ?? LONGEST
 
 /**
- * Whether a family has contracts under its name that its lists do not reach and
- * that are not recorded. One that is only named in the news may be such a contract.
+ * Whether a family can have contracts that trade longer than its lists reach. One
+ * that is only named in the news may be such a contract.
  */
-export const hasTooLong = (family: string): boolean =>
+export const hasLonger = (family: string): boolean =>
   horizonOf(family) < LONGEST
 
 /**
- * Whether a contract of a ladder trades longer than those that are recorded.
- * False while Kalshi has not said (`hasTooLong`), and in every family that is no
- * ladder.
+ * From when on a contract is recorded: from its opening, and at once (null) while
+ * Kalshi has not said when that is (`hasLonger`).
+ *
+ * A ladder's contract of a day or a week is recorded in its last hour only. On Ether
+ * and Solana Kalshi lists no hourly contract that closes at 17:00 in New York. That
+ * of the day, or on Fridays that of the week, closes then in its place: without it,
+ * that hour of every day would have no order book.
  */
-export const isTooLong = (
+export const recordedFrom = (
   family: string,
   openTs: number | null,
   closeTs: number | null
-): boolean =>
+): number | null =>
   isLadder(family) &&
   openTs !== null &&
   closeTs !== null &&
   closeTs - openTs > horizonOf(family)
+    ? closeTs - HOUR
+    : openTs
 
 /** Kalshi does not keep to the second. */
 const MAINTENANCE_SLACK = 5 * MINUTE
