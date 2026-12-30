@@ -1,11 +1,9 @@
 /** What the panel asks of the server. Every failure comes back as a sentence for the owner. */
 import { readEvents } from "@ktrader/agent/sse"
-import type { ApprovalCard } from "@ktrader/capabilities/approval"
 
 import type { TurnAsked, TurnSent } from "./conversation"
 
 const TURN = "/api/agent/turn"
-const APPROVALS = "/api/agent/approvals"
 const UNREACHABLE =
   "ktrader's server did not answer. Check your connection and try again."
 
@@ -59,16 +57,3 @@ export async function sendMessage(
       "The connection ended in the middle of the answer. Send the message again."
     )
 }
-
-export const answerApproval = async (
-  id: string,
-  approves: boolean
-): Promise<ApprovalCard> =>
-  (await (await ask(APPROVALS, post({ id, approves }))).json()) as ApprovalCard
-
-export const readApprovals = async (): Promise<ApprovalCard[]> =>
-  (
-    (await (await ask(APPROVALS, { cache: "no-store" })).json()) as {
-      approvals: ApprovalCard[]
-    }
-  ).approvals

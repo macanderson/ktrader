@@ -1,9 +1,9 @@
+import { FILED_AT_ONCE } from "@ktrader/capabilities/approval"
 import { chartInput } from "@ktrader/capabilities/chart"
 import {
   type CapabilityName,
   isChange,
   NAMES,
-  needsYes,
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
@@ -18,10 +18,10 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { approve, listCards, refuseIt } from "./approve"
 import { huesOf, unitOf } from "./charts"
+import { CHANGES as CHANGERS } from "./handlers"
 import { type Asker, forModel, invoke } from "./invoke"
-import { changeApprovals, readApprovals } from "./store"
+import { readApprovals } from "./store"
 
 const REAL = { ...OWNER, side: "real" } as const
 const PAPER = { ...OWNER, side: "paper" } as const
@@ -38,16 +38,10 @@ beforeEach(async () => {
   })
 })
 
-async function asked(name: CapabilityName, input: object): Promise<string> {
-  const answer = await invoke(name, input, asker)
-  if (!answer.ok) throw new Error(answer.refusal.error)
-  if (answer.value.kind !== "asked") throw new Error("It was not asked for.")
-  return answer.value.approval.id
-}
 const isOn = async (): Promise<boolean> =>
   (await readBotControl(tools.store, REAL)).control.enabled
 
-/** A price that the owner noted. It is a record, so it needs a yes. */
+/** A price that the owner noted. */
 const NOTE = {
   ticker: "KXBTC15M-26DEC281430-30",
   contract: "yes",
@@ -56,7 +50,7 @@ const NOTE = {
 const noted = async (): Promise<number> =>
   (await readOwnTrades(tools.store, REAL))?.length ?? 0
 
-describe("a change to a bot", () => {
+describe("a change", () => {
   it("happens at once, however it is asked for, and is written down", async () => {
     for (const via of ["app", "mcp", "cli", "http"] as const) {
       const start = { side: "real", minutes: null }
@@ -66,7 +60,7 @@ describe("a change to a bot", () => {
           value: {
             kind: "done",
             value: { done: "Started the bot with real money." },
-            approval: { state: "done", byAgent: true, via },
+            approval: { state: "done", via },
           },
         }
       )
@@ -122,100 +116,144 @@ describe("a change to a bot", () => {
   })
 })
 
-describe("a change that needs a yes", () => {
-  it("is only written down, however it is asked for", async () => {
+describe("a change to what is saved", () => {
+  it("happens at once too, however it is asked for", async () => {
     for (const via of ["app", "mcp", "cli", "http"] as const)
       expect(
         await invoke("own_price_save", NOTE, { ...asker, via })
       ).toMatchObject({
         ok: true,
-        value: {
-          kind: "asked",
-          approval: { state: "waiting", byAgent: false, via },
-        },
+        value: { kind: "done", approval: { state: "done", via } },
       })
-    expect(await noted()).toBe(0)
+    expect(await noted()).toBeGreaterThan(0)
   })
 
-  it("happens once the owner says yes, and only once", async () => {
-    const id = await asked("own_price_save", NOTE)
-    const [first, second] = await Promise.all([
-      approve(id, "button", asker),
-      approve(id, "button", asker),
-    ])
-    expect([first.ok, second.ok].sort()).toEqual([false, true])
-    expect(first.ok ? first : second).toMatchObject({
-      value: { state: "done", byAgent: false },
+  it("does not happen when what it rests on changes on the way", async () => {
+    const change = CHANGERS.own_price_save
+    const prepare = change.prepare.bind(change)
+    let times = 0
+    vi.spyOn(change, "prepare").mockImplementation(async (...sent) => {
+      const plan = await prepare(...sent)
+      return plan.ok && ++times === 2
+        ? { ...plan, value: { ...plan.value, summary: "Something else." } }
+        : plan
     })
-    expect(await noted()).toBe(1)
-    expect((await approve(id, "button", asker)).ok).toBe(false)
-  })
-
-  it("does not happen after a no", async () => {
-    const id = await asked("own_price_save", NOTE)
-    expect(await refuseIt(id, "button", asker)).toMatchObject({
-      value: { state: "declined" },
-    })
-    expect((await approve(id, "button", asker)).ok).toBe(false)
+    const answer = await invoke("own_price_save", NOTE, asker)
+    vi.restoreAllMocks()
+    expect(answer).toMatchObject({ ok: false, status: 409 })
+    expect(!answer.ok && answer.refusal.error).toMatch(/has changed/)
     expect(await noted()).toBe(0)
   })
 
-  it("does not happen when the time to answer is over", async () => {
-    const id = await asked("own_price_save", NOTE)
-    tools.clock.now += 10 * 60_000
-    expect((await approve(id, "button", asker)).ok).toBe(false)
-    expect(await noted()).toBe(0)
+  it("is not open to another account", async () => {
+    const viewer = { userId: "someone", role: "member" as const }
+    expect(
+      (await invoke("own_price_save", NOTE, { ...asker, viewer })).ok
+    ).toBe(false)
   })
 
-  it("does not happen when what the owner saw is not true any more", async () => {
-    const id = await asked("own_price_save", NOTE)
-    // The stored card says something else than the change would do now.
-    await changeApprovals(tools.store, OWNER, (list) =>
-      list.map((one) => ({ ...one, summary: "Something else." }))
-    )
-    const answer = await approve(id, "button", asker)
-    expect(answer).toMatchObject({ value: { state: "failed" } })
-    expect(answer.ok && answer.value.outcome).toMatch(/has changed/)
-    expect(await noted()).toBe(0)
-  })
-
-  it("cannot be approved for another account", async () => {
-    const id = await asked("own_price_save", NOTE)
-    const other = {
-      ...asker,
-      viewer: { userId: "someone", role: "member" as const },
-    }
-    expect((await approve(id, "button", other)).ok).toBe(false)
-    expect((await invoke("own_price_save", NOTE, other)).ok).toBe(false)
-  })
-
-  it("stays under way when nobody knows what came of it, and never runs again", async () => {
-    const id = await asked("job_run", { job: "news" })
+  it("says so when nobody knows what came of it, and does not run it again", async () => {
     const start = vi.fn(() => Promise.reject(new Error("no answer")))
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const broken = { ...asker, tools: { ...tools, startJob: start } }
-    expect(await approve(id, "button", broken)).toMatchObject({
-      value: { state: "failed" },
-    })
-    expect((await approve(id, "button", asker)).ok).toBe(false)
+    const answer = await invoke("job_run", { job: "news" }, broken)
+    expect(!answer.ok && answer.refusal.error).toMatch(/may or may not/)
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { capability: "job_run", state: "failed" },
+    ])
     expect(start).toHaveBeenCalledTimes(1)
     quiet.mockRestore()
-  })
-
-  it("throws away nothing when the list of requests is damaged", async () => {
-    await tools.store.write("agent/owner/approvals.json", "not json")
-    await expect(asked("own_price_save", NOTE)).rejects.toThrow(/Repair/)
   })
 })
 
 it("says on the card what a change is about", async () => {
   await invoke("bot_start", { side: "real", minutes: null }, asker)
-  const [card] = await listCards(asker)
+  const [card] = await readApprovals(tools.store, OWNER)
   expect(card?.summary).toContain("real money")
   expect(card?.details.map(({ label }) => label)).toEqual(
     expect.arrayContaining(["Money", "Strategy", "Rule"])
   )
-  expect(JSON.stringify(card)).not.toMatch(/undefined|NaN|null,/)
+  expect(JSON.stringify([card?.summary, card?.details])).not.toMatch(
+    /undefined|NaN|null/
+  )
+})
+
+describe("the list of changes", () => {
+  interface Page {
+    older: string | null
+    approvals: { id: string; state: string }[]
+  }
+  const readPage = async (before: string | null): Promise<Page> => {
+    const answer = await invoke("approvals_list", { before }, asker)
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    return answer.value.value as Page
+  }
+  const startAndStop = async (times: number): Promise<void> => {
+    for (let n = 0; n < times; n++) {
+      await invoke("bot_start", { side: "real", minutes: null }, asker)
+      await invoke("bot_stop", { side: "real" }, asker)
+    }
+  }
+
+  it("still has the first change after 150 more, and each one once", async () => {
+    let now = NOW
+    vi.spyOn(tools, "now").mockImplementation(() => ++now)
+    await invoke("own_price_save", NOTE, asker)
+    const [first] = await readApprovals(tools.store, OWNER)
+    await startAndStop(75)
+    const pages: Page[] = []
+    do pages.push(await readPage(pages.at(-1)?.older ?? null))
+    while (pages.at(-1)?.older)
+    const all = pages.flatMap(({ approvals }) => approvals)
+    expect(all).toHaveLength(151)
+    expect(new Set(all.map(({ id }) => id)).size).toBe(151)
+    expect(all.at(-1)).toMatchObject({ id: first?.id, state: "done" })
+    // Newest first, so nobody has to walk through the record for the last one.
+    const list = await readApprovals(tools.store, OWNER)
+    expect(all[0]?.id).toBe(list.at(-1)?.id)
+    expect(list.length).toBeLessThan(2 * FILED_AT_ONCE)
+  })
+
+  it("lets two changes at the same moment both happen", async () => {
+    const answers = await Promise.all(
+      [40, 41].map((cents) =>
+        invoke("own_price_save", { ...NOTE, cents }, asker)
+      )
+    )
+    expect(answers.map(({ ok }) => ok)).toEqual([true, true])
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { state: "done" },
+      { state: "done" },
+    ])
+  })
+
+  it("stops a bot although the record cannot be written, and says so in the log", async () => {
+    await startAndStop(FILED_AT_ONCE - 1)
+    await invoke("bot_start", { side: "real", minutes: null }, asker)
+    const loud = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const swap = tools.store.compareAndSwap.bind(tools.store)
+    const broken = vi
+      .spyOn(tools.store, "compareAndSwap")
+      .mockImplementation((...sent) =>
+        sent[0].includes("/changes/")
+          ? Promise.reject(new Error("no answer"))
+          : swap(...sent)
+      )
+    expect(await invoke("bot_stop", { side: "real" }, asker)).toMatchObject({
+      ok: true,
+    })
+    expect(await isOn()).toBe(false)
+    expect(loud.mock.calls.flat().join()).toContain("filing the older changes")
+    expect((await readPage(null)).approvals).toHaveLength(2 * FILED_AT_ONCE)
+    loud.mockRestore()
+    broken.mockRestore()
+  })
+
+  it("says so when there is no such page", async () => {
+    expect(
+      await invoke("approvals_list", { before: "../approvals" }, asker)
+    ).toMatchObject({ ok: false, status: 404 })
+  })
 })
 
 /** One request for each capability that changes something, that this bench can carry out or refuses in words. */
@@ -267,7 +305,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
 
 describe("every capability", () => {
   it.each(NAMES.filter(isChange))(
-    "%s asks or happens in plain words, or says why it cannot",
+    "%s happens in plain words, or says why it cannot",
     async (name) => {
       const [input, refusal] = CHANGES[name] ?? [{}, null]
       const answer = await invoke(name, input, asker)
@@ -279,24 +317,10 @@ describe("every capability", () => {
       // Saved things need a database and the paper run a newer bot. This bench has neither.
       const LACKING = /database|older version/
       const [one] = await readApprovals(tools.store, OWNER)
-      if (!needsYes(name)) {
-        expect(one).toMatchObject({ capability: name, answeredBy: null })
-        expect(one?.outcome).toMatch(/\.$/)
-        if (answer.ok) expect(answer.value.kind).toBe("done")
-        else expect(answer.refusal.error).toMatch(LACKING)
-        return
-      }
-      expect(answer, JSON.stringify(answer)).toMatchObject({
-        ok: true,
-        value: { kind: "asked" },
-      })
-      const done = await approve(one?.id ?? "", "button", asker)
-      const outcome = done.ok ? done.value.outcome : ""
-      expect(done).toMatchObject({
-        ok: true,
-        value: { state: LACKING.test(outcome ?? "") ? "failed" : "done" },
-      })
-      expect(outcome).toMatch(/\.$/)
+      expect(one).toMatchObject({ capability: name, answeredBy: null })
+      expect(one?.outcome).toMatch(/\.$/)
+      if (answer.ok) expect(answer.value.kind).toBe("done")
+      else expect(answer.refusal.error).toMatch(LACKING)
     }
   )
 
@@ -359,7 +383,7 @@ describe("a chart", () => {
   const draw = async (asks: object) => {
     const answer = await invoke("chart_draw", asks, asker)
     if (!answer.ok) return answer.refusal.error
-    return answer.value.kind === "done" ? answer.value.value : null
+    return answer.value.value
   }
 
   it("has an average from its first bar on, from what came before", async () => {

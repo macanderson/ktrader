@@ -32,7 +32,7 @@ flowchart LR
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
 | `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `packages/capabilities` | What the backend can do, as contracts. The rules of an approval                       | core                          |
+| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
 | `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
@@ -464,7 +464,7 @@ for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
 ## The agent
 
-`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and what waits for a yes.
+`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and the two guards of agents.
 
 ## Records and learning
 

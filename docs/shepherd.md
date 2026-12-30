@@ -16,7 +16,7 @@ possible, and this document is the design that each of them is built against:
 | The rule for who may use a capability                     | `packages/core/src/platform/capability.ts`                                            |
 | The alarm math, and the bar for a new rule                | `packages/core/src/watch/`                                                            |
 | The list of capabilities, its runner, and the doors       | `docs/agent.md`                                                                       |
-| Mandates that a person gives, and the trail               | no code yet                                                                           |
+| The trail                                                 | no code yet                                                                           |
 | The list of candidate rules, its judge and what they tell | `packages/live/src/candidate-store.ts`, `jobs/candidates.ts`, `candidate-standing.ts` |
 | The watch on a running bot, the shepherd                  | no code yet                                                                           |
 
@@ -37,29 +37,24 @@ The same message asks for a command line, an MCP server and an API over one arch
 dynamic threshold", that can "survive losing an edge" and research a new one, with "an agent to the system in
 charge of being its shepherd", which users can ask for "financial progress reports on the trades".
 
-Later the same day the owner loosened two of those guards: "remove the restrictions placed on agents related to
-starting and stopping runs upgrading strategies and setting trade run settings". And the owner added one: "we
-shouldn't let anyone manipulate the data collected for a run", only a whole run on paper may be deleted, and "it
-requires the user to delete the whole run data".
+Later the same day the owner took the guards back, but for two:
+
+> I want the system to be fully autonomous I just want to prevent an agent from being able to send my money to
+> someone else and prevent them from trading strategies that are not the best most profitable ones. I dont want
+> all the rules and restrictions it was a mistake to ask you to add them this is the sort of overhead I do not want
 
 How this document reads those words, the later ones first:
 
-| The owner's words                         | What is built against them                                                                                                                                              |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "everything you can configure in the app" | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                                              |
-| "starting and stopping runs"              | An agent starts, stops and restarts a bot and moves it to another version, with real money and on paper                                                                 |
-| "upgrading strategies"                    | An agent chooses what a bot trades, with real money and on paper                                                                                                        |
-| "setting trade run settings"              | An agent sets the money, the size and the limits of a bot                                                                                                               |
-| "give itself permission"                  | Only a signed-in person gives, widens or ends a permission. No agent does, for itself or for another                                                                    |
-| "withdraw"                                | No capability moves money out. A customer's Kalshi key that could is refused: `docs/platform.md`, D2                                                                    |
-| "manipulate the records of the profits"   | Records are only added to, the database refuses a change, and booked money is compared with Kalshi's own account. An agent can only ask for a change of effect `record` |
-| "delete the whole run data"               | A person deletes a whole run on paper. The database refuses to delete a part of one, or a run on an exchange (`packages/db/src/deleted-runs.ts`). An agent can only ask |
+| The owner's words                         | What is built against them                                                                                                                          |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "fully autonomous"                        | An agent does whatever the app can do, at once. No approval, no mandate, no range                                                                   |
+| "send my money to someone else"           | The effect `money` is `PERSON_ONLY` in `capability.ts`. A customer's Kalshi key that could move money out is refused: `docs/platform.md`, D2        |
+| "strategies that are not the best"        | An agent gives the bot with real money only what is on `BEST_SETUPS` (`docs/agent.md`, "The two guards"). On paper it tries anything                |
+| "everything you can configure in the app" | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                          |
+| "manipulate the data collected for a run" | The database refuses it to everybody, and booked money is compared with Kalshi's own account. A whole run on paper can be deleted, no part of a run |
 
-What stays with a person is `PERSON_ONLY` in `capability.ts`. Only a decision of the owner changes it.
-
-The locks bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
-`AGENTS.md`, which removes a lock that protects the owner from the owner's own choices, leaves them standing.
-Only the owner loosens one.
+Both guards bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
+`AGENTS.md` leaves them standing. Only a decision of the owner adds or removes one.
 
 ## 1. Capabilities
 
@@ -73,41 +68,29 @@ refusal as one that follows them.
 | Caller   | Who                                                                                                                                                         | What decides                                             |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | `person` | Somebody signed in to the web app, in a browser                                                                                                             | The sign-in, and `isAllowed` for what the account bought |
-| `agent`  | Every key and every token: an API key, the token of the command line, the token an MCP client got when a person signed in for it, the shepherd's credential | `callProblem`: the locks first, then the mandates        |
+| `agent`  | Every key and every token: an API key, the token of the command line, the token an MCP client got when a person signed in for it, the shepherd's credential | `callProblem`: everything but `money`                    |
 
-So nothing that a program holds can open a lock.
+So nothing that a program holds can send money away.
 
 ### Effects
 
 Each capability has exactly one effect. A command that can do two is two capabilities, or it takes the one
 further down.
 
-| Effect       | What it does                                                             | A person | An agent                                       |
-| ------------ | ------------------------------------------------------------------------ | -------- | ---------------------------------------------- |
-| `ask`        | Asks: what may I do, may I have a mandate, will you decide this proposal | yes      | yes, without a mandate                         |
-| `read`       | Shows something of the account                                           | yes      | inside a mandate                               |
-| `study`      | Research that touches no bot: a backtest, a saved rule, a candidate      | yes      | inside a mandate                               |
-| `setting`    | Changes how a bot trades or how the account is set up                    | yes      | inside a mandate, each number inside its range |
-| `strategy`   | Chooses what a bot trades                                                | yes      | inside a mandate                               |
-| `power`      | Starts, stops, arms, restarts, or moves a bot to another version         | yes      | inside a mandate                               |
-| `permission` | Changes what somebody may do: a mandate, a key, a member, access, a gate | yes      | never                                          |
-| `money`      | Moves money out of an account or between accounts                        | yes      | never                                          |
-| `record`     | Changes or removes what was recorded                                     | yes      | never                                          |
+| Effect       | What it does                                                                           | An agent                           |
+| ------------ | -------------------------------------------------------------------------------------- | ---------------------------------- |
+| `ask`        | Asks: what may I do, will you decide this proposal                                     | yes                                |
+| `read`       | Shows something of the account                                                         | yes                                |
+| `study`      | Research that touches no bot: a backtest, a saved rule, a candidate                    | yes                                |
+| `setting`    | Changes how a bot trades or how the account is set up                                  | yes                                |
+| `strategy`   | Chooses what a bot trades                                                              | yes, with real money only our best |
+| `power`      | Starts, stops, arms, restarts, or moves a bot to another version                       | yes                                |
+| `permission` | Changes what somebody may do: a key, a member, access, a gate                          | yes                                |
+| `money`      | Sends money to anybody but the account's owner, or gives anybody else a way to take it | never                              |
+| `record`     | Writes, changes or removes something saved                                             | yes                                |
 
-### Mandates
-
-Until a person can give one, every program that the owner connected has the same one: it may read, run
-backtests, and change the bots and the settings (`apps/web/server/capabilities/may-call.ts`). For a locked effect
-it may ask, and the owner decides each.
-
-A `Mandate` is what a signed-in person lets one agent do for one account: capabilities and bots by their ids,
-a range for each number, a purpose, and an end or none. There is no pattern and no "all", so a mandate never
-grows by itself when a capability is added. `mandateProblem` refuses one that names a locked capability.
-`callProblem` checks the locks before it reads any mandate, so a mandate that
-reached storage some other way opens nothing. One mandate has to cover a whole call: two do not add up.
-
-A range is in the unit of its measure. A setting that is a share of the account keeps its meaning while the
-account grows. A range in contracts or dollars does not, so a door offers the share where a setting has one.
+A person does all of them. The launch gates for customers are a rule of their own and stay with an operator
+(`docs/platform.md`).
 
 ### What a door does
 
@@ -116,26 +99,26 @@ It adds no rule. In this order:
 
 1. Find the caller from the session or the credential. The account comes from there, never from the request.
 2. Find the capability by its id and check the input against its schema.
-3. Read what is stored: the bot with whether it trades real money, the measures as they are now, the mandates.
+3. Read what is stored: the bot, with whether it trades real money.
 4. `callProblem`. A refusal is written to the trail and returned as it is.
 5. `isAllowed`, and for a customer the launch gates: an agent never gets more than its account has.
 6. Carry it out against the revision that step 3 read. If somebody changed it since, start again at step 3.
-7. Write the trail: caller, capability, mandate, values before and after, outcome.
+7. Write the trail: caller, capability, values before and after, outcome.
 
-| Door         | Form                                                                                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                                                                           |
-| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list                                                           |
-| MCP server   | One tool for each capability on the list. A tool with a locked effect writes a request and carries nothing out (`docs/agent.md`). The hints of a tool come from the effect |
-| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent                                                                        |
+| Door         | Form                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                 |
+| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list |
+| MCP server   | One tool for each capability on the list. The hints of a tool come from the effect                               |
+| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent              |
 
 Each capability names the doors it is offered on and has a schema, a test and a line of help for each. A
 check lists what is missing, so the four doors cannot drift apart.
 
 ### The trail
 
-Every call and every refusal is one entry, added and never changed: who called, as a person or an agent, with
-which mandate, what the values were before and after. Each entry holds the checksum of the one before it, and
+Every call and every refusal is one entry, added and never changed: who called, as a person or an agent, and
+what the values were before and after. Each entry holds the checksum of the one before it, and
 the checksum of the newest is written, at fixed times, to a place that the server cannot rewrite. A missing or
 changed entry then shows. Fills, results and statements follow the same rule, and booked money is compared
 with what Kalshi's own account says: the exchange is the source of truth for money, and a difference is an alarm.
@@ -247,13 +230,13 @@ the alarms still ring.
 
 ## 3. Learning and research
 
-Three loops, from fast to slow. Each is a setting or a click of the owner, and none changes a published rule.
+Three loops, from fast to slow. None changes a published rule.
 
-| Loop     | How often            | What changes                                                      | Who                                           |
-| -------- | -------------------- | ----------------------------------------------------------------- | --------------------------------------------- |
-| Stakes   | Every settled order  | The stake follows the share of the expected edge that arrived     | The bot, by the owner's setting               |
-| Weights  | Every learning step  | How far the odds lean on the model and on the price               | The learner, inside the published rule        |
-| The rule | When the watch rings | A new version at the end of the catalog replaces the assigned one | Research proposes, a signed-in person assigns |
+| Loop     | How often            | What changes                                                      | Who                                    |
+| -------- | -------------------- | ----------------------------------------------------------------- | -------------------------------------- |
+| Stakes   | Every settled order  | The stake follows the share of the expected edge that arrived     | The bot, by the owner's setting        |
+| Weights  | Every learning step  | How far the odds lean on the model and on the price               | The learner, inside the published rule |
+| The rule | When the watch rings | A new version at the end of the catalog replaces the assigned one | An agent, once it is one of our best   |
 
 How a new rule earns its place:
 
@@ -281,9 +264,8 @@ How a new rule earns its place:
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.
-   `candidate_write` writes an entry down, and it asks the owner each time like
-   every capability that reaches something saved: an entry is never taken back, and no later candidate has
-   to show less because of it, and most have to show more.
+   `candidate_write` writes an entry down at once. An entry is never taken back, and no later candidate has
+   to show less because of it, and most have to show more, so write only what is meant.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar for its place:
@@ -324,28 +306,26 @@ How a new rule earns its place:
      it. A place that was earned before stays, and `candidates_list` shows both.
    - **The wait of the watch** holds here too: the judge asks `watchWaitsUntil` first and reads no market of a
      series from before the end of its wait, as the job of the gap signs does.
-4. **Proposed.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
-   alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd proposes it with its numbers, and
-   the notice of CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
+4. **Used.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
+   alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd adds it to the catalog and to
+   `BEST_SETUPS` in a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an
+   agent can put it on the bot with real money.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.
 
 ## 4. The shepherd
 
-The shepherd is an `agent` caller with a credential of its own and the mandates that the account's person
-gave it. Its instructions are a file in this repository and change by pull request. Any model can be the
+The shepherd is an `agent` caller with a credential of its own. Its instructions are a file in this repository and change by pull request. Any model can be the
 shepherd, and a better one replaces it without a change to the server, because the guard is `callProblem`.
 
 What it does when it wakes, by a timer or by an alarm:
 
 1. **Read.** The levels of the watch, the heartbeat of every part, the comparison with Kalshi's account.
 2. **Find the cause.** Which sign rang first: the inputs, the orders, the chances, the odds or the results.
-3. **Act inside its mandate.** A setting inside its range, when the owner allowed that. Otherwise it tells.
+3. **Act.** It changes what has to change: a setting, a start, a stop, another one of our best strategies.
 4. **Research.** New papers and changes of the exchanges, a candidate with its entry, a backtest, a replay.
-5. **Propose.** What only a person may do, with the evidence: a strategy for a bot with real money, a start,
-   a stop, a wider mandate.
-6. **Report.** What it saw, did and proposes, to the trail.
+5. **Report.** What it saw and did, with the evidence, to the trail.
 
 An account's people reach it from the web app, and from their own agents through the MCP server and the
 command line. A report is made of capabilities with the effect `read`. The shepherd never works out a number

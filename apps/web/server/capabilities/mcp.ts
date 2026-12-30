@@ -40,18 +40,17 @@ const problem = (id: Id | null, code: number, message: string): Response =>
   reply({ id, error: { code, message } })
 
 const INSTRUCTIONS =
-  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Most tools that change something do it at once, also for the bot with real money: starting, stopping, strategies, sizes and limits. So use them only for what the owner wants. The tools whose description says that the owner has to approve only ask: the owner answers in ktrader's web app, you cannot approve, and asking again does not help."
+  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Every tool that changes something does it at once, also for the bot with real money. Two things are closed to you: no tool sends money away, and the bot with real money takes only our best strategies, which bot_status lists under bestSetups."
 
 const toolsOf = () =>
-  listAll().map(({ name, title, description, effect, asksFirst, input }) => ({
+  listAll().map(({ name, title, description, effect, input }) => ({
     name,
     title,
     description,
     inputSchema: input,
     annotations: {
       readOnlyHint: effect === "read",
-      // One that asks changes nothing by itself: the owner answers in the web app.
-      destructiveHint: changes(effect) && !asksFirst,
+      destructiveHint: changes(effect),
       openWorldHint: false,
     },
   }))
