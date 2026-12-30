@@ -266,6 +266,27 @@ describe("the news about the nightly numbers", () => {
     expect(day(9, NOW)).toContain("are 9 nights old")
   })
 
+  it("asks for the night alone where a ladder rule trades, and says no word about what is learned there", () => {
+    const LADDER = "KXBTCD"
+    const night = read({ BTC: TONIGHT }, {})
+    expect(nightNews(night, [], NOW, [LADDER])).toBeNull()
+    // Any other strategy waits there until the odds of the nights are learned from.
+    expect(nightNews(night, [LADDER], NOW)).toContain(
+      "There are no nightly numbers for Bitcoin yet"
+    )
+    expect(nightNews(read({}, {}), [], NOW, [LADDER])).toContain(
+      "There are no nightly numbers for Bitcoin yet"
+    )
+    const learnedLongAgo = read({ BTC: TONIGHT }, { [LADDER]: 900 })
+    expect(nightNews(learnedLongAgo, [], NOW, [LADDER])).toBeNull()
+  })
+
+  it("says once that a night is old, also when two series of the coin are traded", () => {
+    const old = read({ BTC: TONIGHT - 9 * DAY }, lessons)
+    const news = nightNews(old, [BITCOIN], NOW, ["KXBTCD"]) ?? ""
+    expect(news.split("are 9 nights old")).toHaveLength(2)
+  })
+
   it("says when nobody learns from their odds any more", () => {
     const old = read({ BTC: TONIGHT }, { [BITCOIN]: 37 })
     expect(nightNews(old, [BITCOIN], NOW)).toContain(

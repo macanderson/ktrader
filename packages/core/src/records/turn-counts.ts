@@ -16,6 +16,8 @@ export type Undecided =
   | "old_price"
   | "no_price"
   | "no_odds"
+  /** Nobody knows which strikes of the hour the look is about: `rules/ladder.ts`. */
+  | "no_strike"
   | "open_order"
   | "most_buys"
   | "not_seen"
@@ -61,6 +63,7 @@ export const TURN_OUTCOMES: readonly TurnOutcome[] = [
   "most_buys",
   "size",
   "no_odds",
+  "no_strike",
   "no_price",
   "old_price",
   "open_order",

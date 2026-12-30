@@ -111,6 +111,8 @@ const UNDECIDED: Record<Undecided, string> = {
   no_price: "There was no price.",
   old_price: "The price was too old.",
   no_odds: "There were no odds.",
+  no_strike:
+    "The hourly levels around the strike of the 15-minute window are not known.",
   not_seen: "The bot was not looking at that moment.",
   exchange: "No order could go to the exchange at that moment.",
 }
