@@ -31,6 +31,21 @@ async function setUp() {
   return { exchange, portfolio: new Portfolio(rest, 2, 0), asked }
 }
 
+describe("cash that an order here cannot use", () => {
+  it("is what our own subaccount has on Kalshi's other exchanges", async () => {
+    const { exchange, portfolio } = await setUp()
+    const { floor } = exchange
+    floor.open(100_000_000, 25_500_000)
+    // Another subaccount has cash too. It is not ours.
+    floor.openSubaccount(3, 7_000_000, 9_000_000)
+    expect(await portfolio.cashElsewhere()).toBe(25_500_000)
+    expect(await portfolio.balance()).toBe(100_000_000)
+    floor.transfer({ clientId: null, from: 0, to: 2, amount: 25_500_000 })
+    expect(await portfolio.cashElsewhere()).toBe(0)
+    expect(await portfolio.balance()).toBe(125_500_000)
+  })
+})
+
 describe("making an order group", () => {
   it("asks again when the answer gets lost", async () => {
     const { exchange, portfolio, asked } = await setUp()

@@ -46,7 +46,12 @@ import { lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
-import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
+import {
+  elsewhereWords,
+  runningWords,
+  strategyName,
+  strategyNow,
+} from "../../app/bot/words"
 import type { RunMoney } from "@ktrader/core/account"
 
 import { plainMarkets } from "./bot-sets"
@@ -350,6 +355,7 @@ export function plainReading(
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
       cashDollars: inDollars(status.cash),
+      cashOutOfReach: elsewhereWords(status),
       worthDollars: inDollars(status.worth ?? null),
       limitsInForce: plainLimits(status.limits),
       profitOfTheRunDollars: inDollars(status.pnlRun ?? null),

@@ -41,6 +41,7 @@ import {
   checkWords,
   commandWords,
   edgeWords,
+  elsewhereWords,
   headline,
   isBehind,
   limitChangeWords,
@@ -933,6 +934,20 @@ describe("what an action will do", () => {
   it("says whose money each of the two bots trades", () => {
     expect(SIDE_WORDS.real).toContain("your money")
     expect(SIDE_WORDS.paper).toContain("No real money")
+  })
+})
+
+describe("cash that the bot cannot use", () => {
+  it("is named with its sum and the reason", () => {
+    expect(elsewhereWords({ cashElsewhere: 25_500_000 })).toBe(
+      "Another $25.50 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+    )
+  })
+
+  it("is not mentioned while there is less than a cent, or a bot does not say", () => {
+    expect(elsewhereWords({ cashElsewhere: 9_900 })).toBeNull()
+    expect(elsewhereWords({ cashElsewhere: 0 })).toBeNull()
+    expect(elsewhereWords({})).toBeNull()
   })
 })
 

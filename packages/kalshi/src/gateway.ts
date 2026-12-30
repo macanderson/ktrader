@@ -790,6 +790,10 @@ export class KalshiGateway implements OrderGateway {
     return this.reading(() => this.portfolio.balance())
   }
 
+  cashElsewhere(): Promise<Micros> {
+    return this.reading(() => this.portfolio.cashElsewhere())
+  }
+
   // What stands in the way of an order
 
   /** Why an order cannot go out, now or later. */

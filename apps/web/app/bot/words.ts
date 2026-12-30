@@ -8,6 +8,7 @@
  */
 import type {
   BotState,
+  BotStatusDetails,
   EdgeStatus,
   OrderStatus,
   OwnChoice,
@@ -568,6 +569,17 @@ export function lostWords(
 
 const capital = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
+
+/** Kalshi's page on which a person moves cash between the parts of the account. */
+export const MOVE_CASH_URL = "https://kalshi.com/account/exchange-indexes"
+
+/** Why the bot trades with less than the account holds: Kalshi keeps the rest where the bot cannot use it. Null when that is less than a cent. */
+export const elsewhereWords = ({
+  cashElsewhere = 0,
+}: Pick<BotStatusDetails, "cashElsewhere">): string | null =>
+  cashElsewhere < DOLLAR / 100
+    ? null
+    : `Another ${dollars(cashElsewhere)} is in your Kalshi account, outside the part for crypto. The bot can't use it there.`
 
 /** What could not be read of the bot's two documents, and what that means. */
 export function readingProblems({
