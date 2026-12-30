@@ -401,10 +401,11 @@ type Phase =
 
 /**
  * Proof that the exchange has been read since the last run ended: the place to
- * trade whose start got through after that. Such a start has found out what
- * became of every open order and has shown what is held and the cash. Only the
- * news of that start makes one. A start that failed has read nothing, so it
- * makes none, and nothing is concluded from it.
+ * trade whose start got through after that. Such a start has said what became
+ * of every open order, and has shown what is held and the cash. Only the news
+ * of that start makes one. A start that failed has read nothing, so it makes
+ * none, and nothing is concluded from it: the books are compared with the
+ * exchange, and the next run starts, only with this in hand.
  */
 interface FreshRead {
   readonly venue: Venue
@@ -2342,16 +2343,21 @@ export class Trader {
    *
    * A try that does not get there is followed by the next one, after a wait that
    * doubles up to `comebackMaxMs`, for as long as it takes.
+   *
+   * The bot never ends an order here by itself. An order stays open until the
+   * exchange has said what became of it, and a start that fails or says nothing
+   * is no answer. Otherwise a trade that did happen would be missing from the
+   * books for good once its market has paid out. Only three things end an order:
+   * an answer of the exchange, the knowledge that it never left this program
+   * (`giveUpUnsent`), and the owner's own clearing (`clearLost`).
    */
   private comeBack(look: Look, run: TradedRun, comeback: Comeback): boolean {
     const { draft, now } = look
     // A new run belongs into a log that can be written. Until then there is nothing to read again for.
     if (draft.signalBreak !== null) return false
     const isStarting = this.venueState === "starting"
-    const read = this.freshRead
-    // A start that got through had its say about every order. One that failed read nothing, and no order is given up over it.
-    if (read !== null) this.giveUpLost(look, read)
-    if (read !== null && look.list !== null) {
+    // Only a start that got through has read the exchange. One that failed says nothing about the books.
+    if (this.freshRead !== null && look.list !== null) {
       if (this.agrees(look, run, look.list)) return true
       // The next list is asked for soon, as after any difference.
       const { positionsMs, recheckMs } = this.timing
@@ -2379,30 +2385,6 @@ export class Trader {
       )
     })
     return false
-  }
-
-  /**
-   * Ends the orders that nobody can find any more, once the exchange has been read
-   * again and that start had nothing to say about them either. It takes the proof
-   * of that read, so that it cannot run after a start that failed: then an order
-   * that did trade would be written off, and its trade would be missing from the
-   * books for good once its market has paid out.
-   */
-  private giveUpLost(look: Look, read: FreshRead): void {
-    // The read of a place to trade that is gone says nothing about now.
-    if (read.venue !== this.venue) return
-    const { draft, now } = look
-    for (const order of openOrders(draft.ledger)) {
-      if (!isHopeless(order, now, this.timing)) continue
-      this.note(look, lostOrder(plain(order), now))
-      look.after.push(() => {
-        this.say(
-          "warn",
-          "order_given_up",
-          `Nobody could find out what became of an order on ${order.ticker}. It counts as over, and what the exchange holds on that market counts.`
-        )
-      })
-    }
   }
 
   /**
@@ -3768,7 +3750,9 @@ export class Trader {
       case "starting":
         return (
           this.blocked ??
-          (run?.comeback ? this.comebackWords(run, run.comeback) : null) ??
+          (run?.comeback
+            ? this.comebackWords(saved, run, run.comeback)
+            : null) ??
           this.venueProblem ??
           "Reading open orders and positions back."
         )
@@ -3800,12 +3784,21 @@ export class Trader {
   }
 
   /** What the bot does after a run that ended over something it could not know, and when it tries next. The moment, not the seconds until then: a text that counts would be written down again every second. */
-  private comebackWords(run: TradedRun, { tries, nextTs }: Comeback): string {
+  private comebackWords(
+    { ledger }: Books,
+    run: TradedRun,
+    { tries, nextTs }: Comeback
+  ): string {
     const at = new Date(nextTs).toISOString().slice(11, 19)
+    const lost = openOrders(ledger).find(({ status }) => status === "unknown")
     const parts = [
       `The last run ended: ${sentence(run.note)}`,
       GOES_ON,
-      this.venueProblem,
+      // Why the last try did not get there: the exchange could not be read, or it has not said yet what became of an order.
+      this.venueProblem ??
+        (lost
+          ? `The exchange has not said yet what became of an order on ${lost.ticker}.`
+          : null),
       `The ${nth(tries + 1)} try comes at ${at} UTC.`,
     ]
     return parts.filter((part) => part !== null).join(" ")
@@ -4055,15 +4048,6 @@ const accountAsked = ({
  */
 const lastEndOf = (run: TradedRun | null): number =>
   run === null || run.isReplaced || run.comeback ? 0 : (run.endedTs ?? 0)
-
-/** An order that nobody could find, as it stands once the bot goes by what the exchange holds: over, with what is known to have traded. News about it still counts. */
-const lostOrder = (order: Order, now: number): Order => ({
-  ...order,
-  status: order.filledQty > 0 ? "canceled" : "rejected",
-  updatedTs: now,
-  error:
-    "Nobody could find out what became of it. What the exchange holds counts.",
-})
 
 /** "1st", "2nd", "3rd", "4th", "11th", "22nd". */
 const nth = (count: number): string => {

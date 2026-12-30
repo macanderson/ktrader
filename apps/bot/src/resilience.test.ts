@@ -636,17 +636,40 @@ describe("an order whose answer never came", () => {
     expect(await enabled(desk)).toBe(true)
   })
 
-  it("counts as over when a start that got through had nothing to say about it", async () => {
+  it("stays open when a start that got through says nothing about it, and ends with the exchange's answer", async () => {
     const { desk, trader, asked, first } = await withLostOrder({
-      // The exchange was read, and it knows no such order.
+      // The exchange can be read, and the start says nothing about the order.
       2: () => Promise.resolve([]),
+      // The next one says that the order ran out with nothing traded.
+      3: (unsettled = []) =>
+        Promise.resolve(
+          unsettled.map((order) => ({
+            ...order,
+            status: "canceled" as const,
+            error: "It ran out.",
+          }))
+        ),
     })
-    await desk.run(30_000)
-    const lines = await orderLines(desk)
-    expect(lines).toMatchObject([
-      { clientId: asked[0]?.clientId, status: "rejected", filledQty: 0 },
+    // The first try comes 5 seconds after the end. Silence is no answer, so the bot ends nothing by itself.
+    await desk.run(8_000)
+    expect(await orderLines(desk)).toEqual([])
+    expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+      { clientId: asked[0]?.clientId, status: "unknown" },
     ])
-    expect(lines[0]?.error).toContain("Nobody could find out what became of it")
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "unknown_order",
+    })
+    const waiting = await desk.status()
+    expect(waiting?.state).toBe("starting")
+    expect(waiting?.note).toContain(
+      "The exchange has not said yet what became of an order on TEST-1."
+    )
+    // The second try gets the answer, and the next run starts.
+    await desk.run(30_000)
+    expect(await orderLines(desk)).toMatchObject([
+      { clientId: asked[0]?.clientId, status: "canceled", filledQty: 0 },
+    ])
     expect(trader.state?.run?.id).not.toBe(first)
     expect(trader.state?.run).toMatchObject({ endedTs: null })
   })
