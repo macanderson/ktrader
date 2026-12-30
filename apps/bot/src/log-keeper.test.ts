@@ -13,9 +13,12 @@ import {
 import { describe, expect, it } from "vitest"
 
 import { LogKeeper } from "./log-keeper"
+import { bench, market, OPEN, OWNER, ruleWith } from "./testing/bench"
 
 const owner = { userId: "owner", role: "owner" } as const
 const DAY = 86_400_000
+const TICKER = "TEST-1"
+const TAKE = ruleWith()
 
 const headAt = (seq: number): SignalHead => ({ seq, hash: "a".repeat(64) })
 
@@ -165,5 +168,84 @@ describe("the keeper of the signal log", () => {
       checkpoint: 10_000,
     })
     expect(await readSignals(store, owner)).toEqual(entries)
+  })
+})
+
+describe("a bot that has lost its books, with a signal log of many lines", () => {
+  /** A desk whose log has 2,100 lines and whose books are gone. */
+  async function desk() {
+    const one = bench()
+    let head: SignalHead = NO_SIGNALS
+    const entries = Array.from({ length: 2_100 }, () => {
+      const line: SignalLine = {
+        kind: "stop",
+        ts: OPEN,
+        runId: "run-1",
+        reason: "drawdown",
+        note: "",
+      }
+      const entry = chainSignal(head, line)
+      head = { seq: entry.seq, hash: entry.hash }
+      return entry
+    })
+    await appendSignals(one.store, OWNER, entries)
+    return { one, entries }
+  }
+
+  it("goes on after its last line, and leaves a checkpoint", async () => {
+    const { one, entries } = await desk()
+    const trader = one.trader("a")
+    one.list(market())
+    one.quote(TICKER, 48, 50)
+    await one.arm(TAKE)
+    await one.run(8_000)
+    const lines = await one.signals()
+    expect(lines.slice(0, 2_100)).toEqual(entries)
+    expect(lines.slice(2_100).map(({ line }) => line.kind)).toEqual([
+      "run",
+      "signal",
+      "fill",
+      "order",
+    ])
+    expect(await one.checkLog(trader)).toMatchObject({
+      ok: true,
+      checkpoint: 2_000,
+      head: { seq: 2_104 },
+      notes: [],
+    })
+  })
+
+  it("does not put a broken log aside while it is being checked", async () => {
+    const { one } = await desk()
+    const trader = one.trader("a")
+    one.list(market())
+    one.quote(TICKER, 48, 50)
+    // The check waits for this file, which ends with the checkpoint.
+    let answer = (): void => undefined
+    const waits = new Promise<void>((done) => {
+      answer = done
+    })
+    const read = one.store.read.bind(one.store)
+    one.store.read = async (name) => {
+      if (trader.isHolding && name.endsWith("/0000001801.jsonl")) await waits
+      return read(name)
+    }
+    await one.arm(TAKE)
+    await one.run(8_000)
+    const last = "bot/owner/signals/0000002001.jsonl"
+    const text = new TextDecoder().decode((await read(last))?.body)
+    await one.store.write(last, text.split("\n").slice(0, 50).join("\n"))
+    const isAside = async (): Promise<boolean> =>
+      (await one.store.list("bot/owner/", null)).documents.some(({ name }) =>
+        name.includes("/signals-")
+      )
+    one.quote(TICKER, 49, 51)
+    while (trader.state?.signalBreak === null) await one.run(500)
+    await one.run(3_000)
+    expect(await isAside()).toBe(false)
+    answer()
+    await one.run(3_000)
+    expect(await isAside()).toBe(true)
+    expect(await one.checkLog(trader)).toMatchObject({ ok: true })
   })
 })

@@ -215,6 +215,7 @@ import {
 } from "./edge"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
+import { LogKeeper } from "./log-keeper"
 import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
@@ -716,6 +717,8 @@ export class Trader {
   private readonly logTail: LogTail = { last: null }
   /** The break after which the files of the old signal log are put aside. */
   private asideSince: number | null = null
+  /** Checks the signal log and joins its old files, next to the trading. */
+  private readonly logKeeper: LogKeeper
   private statusText = ""
   private statusAt = -Infinity
   private lastStatus: (BotStatus & BotStatusDetails) | null = null
@@ -724,6 +727,17 @@ export class Trader {
     this.timing = { ...TIMING, ...options.timing }
     if (this.timing.leaseMs < 2 * this.timing.heartbeatMs)
       throw new Error("The lease has to hold for two heartbeats at least.")
+    this.logKeeper = new LogKeeper({
+      store: options.store,
+      owner: options.viewer,
+      mayWork: () =>
+        this.isHolding &&
+        this.conflict === null &&
+        this.saved?.signalBreak === null,
+      say: (level, message) => {
+        this.say(level, "signal_log_checked", message)
+      },
+    })
   }
 
   /** True once the lease is given up, or was never taken before the shift ended. */
@@ -950,7 +964,10 @@ export class Trader {
         "lease_released",
         "The lease is given up. This shift has ended."
       )
-    } else if (isLogged) this.sendOpening(look)
+    } else if (isLogged) {
+      this.sendOpening(look)
+      this.logKeeper.look(this.saved.signals.head, now)
+    }
     if (isReleased) {
       // The last word of this shift. Nothing comes after it that could be late.
       await this.statusWrite?.catch(() => undefined)
@@ -976,6 +993,8 @@ export class Trader {
     if (before.saved === null && before.problem === null) {
       // New books, but perhaps not a new signal log: the chain goes on where it ends.
       const check = await checkSignalLog(store, viewer)
+      for (const words of check.notes)
+        this.say("warn", "signal_log_checked", words)
       if (!check.ok)
         throw new Error(
           `The signal log does not add up, so nothing is added to it. ${check.problem ?? ""}`
@@ -3213,6 +3232,8 @@ export class Trader {
       if (signalBreak !== null) {
         // The files are moved under the lease only.
         if (saved.lease.leaseUntil === 0) return false
+        // It ends at its next file, because of the break.
+        if (this.logKeeper.isWorking) return false
         if (this.asideSince !== signalBreak.ts)
           await putSignalsAside(store, viewer, signalBreak.ts)
         this.asideSince = signalBreak.ts

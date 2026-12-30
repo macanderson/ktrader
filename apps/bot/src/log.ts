@@ -38,6 +38,7 @@ export type LogEvent =
   | "rule_turn"
   | "look_failed"
   | "look_slow"
+  | "signal_log_checked"
   | "signal_log_failed"
   | "signal_log_restarted"
   | "positions_unchecked"
