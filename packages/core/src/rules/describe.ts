@@ -45,7 +45,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${orderWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${waitsForMinute(entry) ? ` Decides ${MINUTE}.` : ""}${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -62,6 +62,12 @@ const MARKETS: Record<RuleMarket, string> = {
 /** Which contract a ladder rule buys: `nearestStrikes` in `rules/ladder.ts` and `bestStrike` in `sim/ladder-step.ts`. */
 const LADDER =
   " Looks at four levels of the hour: the two below and the two above the price at which its last 15-minute window began. Buys the one with the most left after the fee."
+
+/** What a rule that waits for the minute does at each turn (`waitForMinute` in `live/minute-wait.ts`). */
+const MINUTE =
+  "up to a second late, so that the odds have the minute that just ended"
+const waitsForMinute = (entry: Entry): boolean =>
+  entry.kind === "edge" && entry.waitsForMinute === true
 
 /* Filters */
 
@@ -200,13 +206,14 @@ function sizePart(size: Rule["size"]): string {
   }
 }
 
-function oftenPart({ market, every, maxEntries, cooldown }: Rule): string {
+function oftenPart(rule: Rule): string {
+  const { market, entry, every, maxEntries, cooldown } = rule
   if (every !== undefined) {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
     const per = market === "ladder" ? "an hour" : "per contract"
-    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} ${per}${apart}`
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} ${per}${apart}${waitsForMinute(entry) ? `, decided ${MINUTE}` : ""}`
   }
   return maxEntries === 1
     ? "Once per contract"
