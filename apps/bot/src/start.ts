@@ -37,6 +37,7 @@ import { readLearning } from "@ktrader/live/trust"
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
+import { seriesFollower } from "./follow"
 import { inputNews, learnedNews, seriesLearned } from "./inputs"
 import { legsOfRun } from "./legs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
@@ -220,18 +221,18 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       learned: inputNews(log, "What the app has learned"),
       news: inputNews(log, "The news calendar"),
     }
+    /** The series that the runs that are on name, as their plans say. */
+    const runSeries = (): string[] =>
+      bots.flatMap(({ trader }) => {
+        const run = trader.state?.run
+        return run?.endedTs === null
+          ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
+              markets.map(({ series }) => series)
+            )
+          : []
+      })
     /** The series that a run is on for right now. */
-    const traded = (): string[] =>
-      seriesLearned(
-        bots.flatMap(({ trader }) => {
-          const run = trader.state?.run
-          return run?.endedTs === null
-            ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
-                markets.map(({ series }) => series)
-              )
-            : []
-        })
-      )
+    const traded = (): string[] => seriesLearned(runSeries())
     /** One for each thing that a coin's odds need, so that each says once when it fails and when it is back. */
     const coinNews = new Map<string, ReturnType<typeof inputNews>>()
     const tellOf = (name: string): ReturnType<typeof inputNews> => {
@@ -351,12 +352,15 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     desk.start()
     await refresh()
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
+    // The one place that tells the desk what to follow: the coins of the runs that are on.
+    const follow = seriesFollower(desk, log, () => void refresh())
 
     /** One look after the other. A look never throws: what goes wrong is in the status. Neither bot waits for the other. */
     const trade = async (trader: Trader, page: ActivityLog): Promise<void> => {
       while (!trader.isGone) {
         const started = clock.now()
         await trader.look(started)
+        follow(runSeries())
         // Not waited for: the page's log must never hold up a trade.
         void page.flush(started)
         const took = clock.now() - started

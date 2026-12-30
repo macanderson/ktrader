@@ -291,6 +291,13 @@ describe("the start", () => {
     expect(coins).toEqual(["BTC", "BTC"])
     // Bitcoin is traded with and without its official index, so the bot has nothing to say about that.
     expect(JSON.stringify(bot.lines)).not.toContain("official index")
+
+    // A run of one rule is on Bitcoin's series, so it opens no other hub.
+    await bot.arm()
+    await bot.run(10_000)
+    expect((await bot.state())?.run?.endedTs).toBeNull()
+    expect(bot.hubs.map(({ of }) => of?.series)).toEqual(["KXBTC15M"])
+    expect(JSON.stringify(bot.lines)).not.toContain("cannot follow")
   })
 
   it("reads Bitcoin's last hours at the start and every minute", async () => {
