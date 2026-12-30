@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { ContractRecorder, NEWS } from "./contracts"
 import type { ContractLink } from "./contracts"
-import { MINUTE, SECOND } from "./format"
+import { HOUR, MINUTE, SECOND } from "./format"
 import type { Line, LineOf } from "./format"
 import { restartGapId } from "./journal"
 import { replayBooks } from "./replay"
@@ -402,6 +402,38 @@ describe("gaps", () => {
       test.recorder.tick()
     }
     expect(test.link.restarts).toBe(2)
+  })
+
+  it("connects again once an hour at most for a family whose book never comes while the other books arrive", () => {
+    const test = setup()
+    const stuck = "KXBTCD-STUCK"
+    test.whole(A)
+    test.recorder.follow([
+      { ticker: A, openTs: T, closeTs: T + 5 * HOUR },
+      { ticker: stuck, openTs: T, closeTs: T + 5 * HOUR },
+    ])
+    test.link.books.add(stuck)
+    const pass = (seconds: number): void => {
+      for (let i = 0; i < seconds; i++) {
+        test.tick(SECOND)
+        test.recorder.tick()
+      }
+    }
+    pass(10 * 60)
+    // A new connection did not bring it, so another one would only cost the others a gap.
+    expect(test.link.restarts).toBe(1)
+    // The book itself is asked for all the same.
+    const asked = test.link.refreshed.length
+    expect(test.link.refreshed.at(-1)).toEqual([stuck])
+    pass(60)
+    expect(test.link.refreshed.length).toBeGreaterThan(asked)
+    pass(55 * 60)
+    expect(test.link.restarts).toBe(2)
+
+    // Once no book comes at all, the connection itself is of no use.
+    test.recorder.lose("sequence gap", test.now())
+    pass(2 * 60)
+    expect(test.link.restarts).toBeGreaterThanOrEqual(3)
   })
 
   it("does not wait for the book of a market that Kalshi has not confirmed", () => {
