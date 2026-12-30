@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core"
+import { DEFAULT_MONEY } from "@ktrader/core"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
@@ -288,7 +288,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         learned: {},
         events: [],
         // The engine sizes hand trades with these. The bot's sizes come from its rule and its limits.
-        settings: { bankroll: config.paperCash, risk: "standard" },
+        settings: { bankroll: DEFAULT_MONEY.bankroll, risk: "standard" },
       },
     })
     const learnedProblem = learnedNews()
@@ -435,7 +435,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         holder,
         ranBefore: restartPlace?.ranBefore,
         switches,
-        paperCash: config.paperCash,
+        // What the Bot page shows until the owner sets another account value there.
+        paperCash: DEFAULT_MONEY.bankroll,
         shiftEndsTs:
           config.shiftMs === null ? null : startedTs + config.shiftMs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
@@ -456,7 +457,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
 
     log(
       "info",
-      `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}. Paper money: $${config.paperCash / DOLLAR}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
+      `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
       { event: "bot_started" }
     )
 
