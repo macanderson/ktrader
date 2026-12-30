@@ -1,0 +1,113 @@
+/** `shepherd_read`: what the shepherd (`../shepherd/job.ts`) did in its last wakes. */
+import { type Approval, stateAt } from "@ktrader/capabilities/approval"
+
+import { shepherdSwitch } from "../shepherd/settings"
+import {
+  readShepherdState,
+  readWake,
+  readWakes,
+  type ShepherdWake,
+} from "../shepherd/store"
+import { CUT_OFF, nextDayTs } from "../shepherd/wake"
+
+import { type Context, no, type Reader, yes } from "./handler"
+import { at } from "./plain"
+import { changesBetween } from "./store"
+
+/** A run of its job is over by then. A wake that has no end yet was cut off. */
+const OVER_AFTER_MS = 15 * 60_000
+
+/** What these wakes changed. The log of changes has a wake's id as the conversation. */
+async function changesOf(
+  wakes: readonly ShepherdWake[],
+  { tools, viewer }: Context
+): Promise<Approval[]> {
+  if (wakes.length === 0) return []
+  const starts = wakes.map(({ startedTs }) => startedTs)
+  return changesBetween(
+    tools.store,
+    viewer,
+    Math.min(...starts),
+    Math.max(...starts) + OVER_AFTER_MS
+  )
+}
+
+const plainWake = (
+  name: string,
+  wake: ShepherdWake,
+  changes: readonly Approval[],
+  now: number
+) => ({
+  wake: name,
+  started: at(wake.startedTs),
+  ended: at(wake.endedTs),
+  day: wake.why.day,
+  alarms: wake.why.alarms.map(({ ts, title, text }) => ({
+    time: at(ts),
+    title,
+    text,
+  })),
+  tries: wake.tries,
+  report: wake.report,
+  problem:
+    wake.endedTs === null && now - wake.startedTs > OVER_AFTER_MS
+      ? CUT_OFF
+      : wake.problem,
+  changes: changes
+    .filter(({ conversation }) => conversation === wake.id)
+    .map((one) => ({
+      time: at(one.askedTs),
+      capability: one.capability,
+      summary: one.summary,
+      state: stateAt(one, now),
+      outcome: one.outcome,
+    })),
+  questions: wake.asked.length,
+  costDollars: Math.round(wake.costUsd * 100) / 100,
+  models: wake.models,
+})
+
+export const readShepherd: Reader<"shepherd_read"> = async (
+  { most, before, wake: name },
+  context
+) => {
+  const { tools, viewer } = context
+  const { store } = tools
+  const now = tools.now()
+  if (name !== null) {
+    const wake = await readWake(store, viewer, name)
+    if (wake === null)
+      return no(
+        404,
+        "no_wake",
+        'There is no such wake, or it cannot be read. Take "wake" from the list, as it is.'
+      )
+    return yes({
+      ...plainWake(name, wake, await changesOf([wake], context), now),
+      asked: wake.asked,
+      brief: wake.brief,
+    })
+  }
+  const [state, { wakes, older }] = await Promise.all([
+    readShepherdState(store, viewer),
+    readWakes(store, viewer, { before, most }),
+  ])
+  const changes = await changesOf(
+    wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
+    context
+  )
+  const power = shepherdSwitch(tools.env)
+  return yes({
+    isOn: power.isOn,
+    whyOff: power.isOn ? null : power.why,
+    mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
+    nextDayWakes: at(nextDayTs(now)),
+    problem: state.problem,
+    older,
+    wakes: wakes.map(({ name, wake }) =>
+      wake
+        ? plainWake(name, wake, changes, now)
+        : { wake: name, problem: "This wake cannot be read." }
+    ),
+  })
+}

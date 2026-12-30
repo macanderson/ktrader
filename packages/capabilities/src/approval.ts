@@ -21,7 +21,7 @@ import { CAPABILITIES, isCapabilityName, MOST_STRATEGIES } from "./registry"
 /** An entry that nobody took on by then never happens. Prices and bots move on. */
 export const ANSWER_WITHIN_MS = 10 * 60_000
 /** This long after it was written down nobody can take an entry on any more, nor still be at work on it. */
-const OVER_AFTER_MS = 60 * 60_000
+export const OVER_AFTER_MS = 60 * 60_000
 /** Entries that are over move into the record by this many at once, and at least as many stay on the list. */
 export const FILED_AT_ONCE = 10
 /** A request about several strategies has four lines for each (`planDetails` in the web app), and some about the whole. */

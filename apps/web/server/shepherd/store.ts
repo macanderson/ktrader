@@ -23,7 +23,7 @@ import {
 } from "@ktrader/db/check"
 import { jsonDocument, type JsonDocument } from "@ktrader/db/documents"
 
-import { newestFirst } from "../newest-first"
+import { isNewestFirst, newestFirst } from "../newest-first"
 import { toJson } from "../secrets"
 
 import {
@@ -140,6 +140,14 @@ export const saveWake = (
     // The words of a model or of a library are in it, and they can name what is secret.
     JSON.parse(toJson(wake)) as ShepherdWake
   )
+
+/** The wake with this name in a `WakesPage`. Null when there is none, or it cannot be read. */
+export const readWake = async (
+  store: DocumentStore,
+  viewer: Viewer,
+  name: string
+): Promise<ShepherdWake | null> =>
+  isNewestFirst(name) ? (await wakeNamed(viewer, name).load(store)).value : null
 
 export interface WakesPage {
   /** Newest first. Null in the place of a wake that cannot be read. */

@@ -76,13 +76,7 @@ export async function runShepherd(
   const tools = parts.tools(viewer)
   const power = shepherdSwitch(tools.env)
   if (!power.isOn)
-    return done(
-      power.problem === null
-        ? {
-            left: "The shepherd is switched off. To switch it on, set SHEPHERD_WAKE_LIMIT_USD to the dollars that one wake may cost, and deploy again.",
-          }
-        : { failed: power.problem }
-    )
+    return done(power.isMistake ? { failed: power.why } : { left: power.why })
   // Without storage every run would be the first one of the day.
   if (store.kind === "memory") return done({})
   const lease = await takeLease(store, "shepherd", startedTs, deadline)
@@ -159,8 +153,7 @@ async function wakeUp(
     limitUsd,
     reportFromTs: last - REPORT_MS,
     signal: stop.signal,
-  })
-  stop.cancel()
+  }).finally(stop.cancel)
 
   const over: ShepherdWake = {
     ...wake,

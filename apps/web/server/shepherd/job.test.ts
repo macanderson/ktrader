@@ -100,6 +100,7 @@ describe("a day", () => {
       ["candidates_list", true],
       ["system_health", true],
       ["approvals_list", true],
+      ["shepherd_read", true],
     ])
 
     const second = await run(AFTERNOON + HOUR)

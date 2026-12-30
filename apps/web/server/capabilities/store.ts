@@ -8,13 +8,14 @@
 import {
   type Approval,
   type Approvals,
+  OVER_AFTER_MS,
   parseApprovals,
   toFile,
 } from "@ktrader/capabilities/approval"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db/documents"
 
-import { isNewestFirst, newestFirst } from "../newest-first"
+import { isNewestFirst, momentOf, newestFirst } from "../newest-first"
 
 const folderOf = ({ userId }: Viewer): string => `agent/${userId}/`
 const nameOf = (viewer: Viewer): string => `${folderOf(viewer)}approvals.json`
@@ -101,6 +102,48 @@ export async function readChanges(
       : await readPage(store, viewer, page)
   if (approvals === null) return null
   return { approvals, older: await pageBefore(store, viewer, page) }
+}
+
+/**
+ * The changes that were asked for from one moment to another, oldest first. However long the
+ * record is, it reads only the pages that can hold one: a page is named after its last entry,
+ * so it begins about where the next older one ends.
+ */
+export async function changesBetween(
+  store: DocumentStore,
+  viewer: Viewer,
+  from: number,
+  to: number
+): Promise<Approval[]> {
+  // Before the names, as in `readChanges`.
+  const list = await readApprovals(store, viewer)
+  const folder = recordOf(viewer)
+  const names: string[] = []
+  let next: string | null = null
+  do {
+    const found = await store.list(folder, next)
+    for (const { name } of found.documents)
+      names.push(name.slice(folder.length).replace(/\.json$/, ""))
+    next = found.next
+  } while (next !== null && momentOf(names.at(-1) ?? "") >= from)
+  const pages = names.filter((name, n) => {
+    const older = names[n + 1]
+    return (
+      momentOf(name) >= from &&
+      // One that nobody finished is filed when it is over, so behind later ones.
+      (older === undefined || momentOf(older) <= to + OVER_AFTER_MS)
+    )
+  })
+  const filed = await Promise.all(
+    pages.map(async (page) => (await readPage(store, viewer, page)) ?? [])
+  )
+  // The same one stands on the list and on a page while it is filed.
+  const found = new Map(
+    [...filed.flat(), ...list]
+      .filter(({ askedTs }) => askedTs >= from && askedTs <= to)
+      .map((one) => [one.id, one])
+  )
+  return [...found.values()].sort((a, b) => a.askedTs - b.askedTs)
 }
 
 async function readPage(

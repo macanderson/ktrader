@@ -12,6 +12,7 @@
     "ENGINE_*",
     "OPENROUTER_API_KEY",
     "OTEL_*",
+    "SHEPHERD_*",
     "STELLA_*",
     "STREAM_*",
     "STRIPE_*",

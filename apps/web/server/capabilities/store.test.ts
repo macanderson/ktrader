@@ -12,6 +12,7 @@ import { NOW, OWNER } from "../testing/tools"
 
 import {
   changeApprovals,
+  changesBetween,
   type ChangesPage,
   fileOld,
   readApprovals,
@@ -179,5 +180,67 @@ describe("the record of older changes", () => {
     await expect(readChanges(store, OWNER, nameOf(page))).rejects.toThrow(
       `Repair ${page} in file storage`
     )
+  })
+})
+
+describe("the changes between two moments", () => {
+  const SECOND = 1_000
+  const between = async (from: number, to: number): Promise<string[]> =>
+    (
+      await changesBetween(store, OWNER, NOW + from * SECOND, NOW + to * SECOND)
+    ).map(({ id }) => id)
+
+  it("are found on the list and on every page, oldest first", async () => {
+    await make(0, 5 * FILED_AT_ONCE)
+    for (let n = 0; n < 5; n++) await fileOld(store, OWNER, NOW)
+    expect(await pages()).toHaveLength(4)
+    expect(await between(0, 1_000)).toEqual(numbers(0, 5 * FILED_AT_ONCE))
+    expect(await between(12, 27)).toEqual(numbers(12, 16))
+    expect(await between(19, 20)).toEqual(numbers(19, 2))
+    expect(await between(1_000, 2_000)).toEqual([])
+  })
+
+  it("are found without a look at the pages before and after them, however many there are", async () => {
+    // Ten changes an hour, for three days.
+    const hour = 3_600
+    for (let n = 0; n < 72; n++) {
+      await make(n * hour, FILED_AT_ONCE)
+      await fileOld(store, OWNER, NOW)
+    }
+    expect(await pages()).toHaveLength(71)
+    const read = vi.spyOn(store, "read")
+    expect(await between(30 * hour, 31 * hour - 1)).toEqual(
+      numbers(30 * hour, FILED_AT_ONCE)
+    )
+    // The list, their page, and those of the hour after it, where an unfinished one would be.
+    expect(read.mock.calls.length).toBeLessThan(5)
+  })
+
+  it("hold one that nobody finished, though it is filed behind later ones", async () => {
+    await changeApprovals(store, OWNER, (saved) =>
+      take(
+        ask(saved, {
+          id: "stuck",
+          capability: "bot_stop",
+          input: {},
+          summary: "Stops a bot.",
+          details: [],
+          via: "shepherd",
+          conversation: "wake-1",
+          askedTs: NOW,
+        }),
+        "stuck",
+        { claim: "stuck", now: NOW }
+      )
+    )
+    await make(1, 2 * FILED_AT_ONCE)
+    await fileOld(store, OWNER, NOW + 60 * SECOND)
+    expect(await pages()).toHaveLength(1)
+    await make(100, 2 * FILED_AT_ONCE)
+    await fileOld(store, OWNER, NOW + 2 * 3_600 * SECOND)
+    expect(
+      (await readApprovals(store, OWNER)).map(({ id }) => id)
+    ).not.toContain("stuck")
+    expect(await between(0, 0)).toEqual(["stuck"])
   })
 })

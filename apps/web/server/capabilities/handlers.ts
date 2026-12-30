@@ -6,6 +6,7 @@ import { buildChart } from "./charts"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
 import { recordReaders } from "./records"
+import { readShepherd } from "./shepherd"
 
 export const READERS: Readers = {
   ...marketReaders,
@@ -13,6 +14,7 @@ export const READERS: Readers = {
   ...backtestReaders,
   ...candidateReaders,
   chart_draw: buildChart,
+  shepherd_read: readShepherd,
 }
 
 export const CHANGES: Changes = { ...changes, ...candidateChanges }

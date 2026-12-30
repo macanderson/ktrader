@@ -12,21 +12,28 @@ export type ShepherdSwitch =
     }
   | {
       isOn: false
-      /** What is wrong with the setting. Null when it is not set. */
-      problem: string | null
+      /** How to switch it on, in words for the owner. */
+      why: string
+      /** Something is set that nobody can read: a mistake, and no choice. */
+      isMistake: boolean
     }
 
 export function shepherdSwitch(
   env: Readonly<Record<string, string | undefined>>
 ): ShepherdSwitch {
   const written = env.SHEPHERD_WAKE_LIMIT_USD?.trim()
-  if (!written) return { isOn: false, problem: null }
+  if (!written)
+    return {
+      isOn: false,
+      why: "The shepherd is switched off. To switch it on, set SHEPHERD_WAKE_LIMIT_USD to the dollars that one wake may cost, and deploy again.",
+      isMistake: false,
+    }
   const limitUsd = Number(written)
   return limitUsd > 0 && Number.isFinite(limitUsd)
     ? { isOn: true, limitUsd }
     : {
         isOn: false,
-        problem:
-          "SHEPHERD_WAKE_LIMIT_USD has to be a number of dollars above 0, like 2. Correct it on Vercel and deploy again.",
+        why: "The shepherd is switched off, because SHEPHERD_WAKE_LIMIT_USD is no number of dollars above 0. Write it like 2 or 0.50, and deploy again.",
+        isMistake: true,
       }
 }
