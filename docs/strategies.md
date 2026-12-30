@@ -181,8 +181,10 @@ in the plain way says so in its name, in the words below.
   rule that should never pay the price on offer, and it buys only when somebody sells to it.
 
 An order that buys at once ends by itself within four seconds. The bid of a rule that bids
-first ends at most a second after its wait, and what follows it has to be sent five seconds
-before the next turn.
+first ends at most a second after its wait. What it left is bought in the five seconds after
+that wait, or not at all: the limit is from before the bid, and a bot that was away for
+longer would buy at odds that nobody has seen. It also has to be sent five seconds before
+the next turn.
 
 A rule that bids first needs engine 3, and one that pays up to the edge needs engine 2. A
 bot with an older engine would refuse the rule and end its run, so it is never given one:

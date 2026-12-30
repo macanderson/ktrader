@@ -290,7 +290,7 @@ export function startReplay(
       ...(run.arriving ? [run.arriving.order] : []),
     ]
     const before = run.state
-    const step = stepRule(rule, before, view, sizeOf)
+    const step = stepRule(rule, before, view, sizeOf, delayMs)
     run.state = step.state
     for (const intent of step.intents) {
       if (intent.kind === "place") send(intent.request, before)

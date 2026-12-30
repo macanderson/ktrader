@@ -43,9 +43,11 @@ const offersOf = ({ bids, asks }: Book, side: Side): [Price, Qty][] =>
  * The most that an order which buys `side` at once may ask for: what the book
  * offers from `price` up to the rule's reach, to the hundredth of a contract.
  *
- * The book counts when its best price is the one that the rule saw. Without such
- * a book the size that the quote names at that price counts. Null when there is
- * neither, and for an order that waits: then nothing here holds the order back.
+ * The book counts when its best price is the one that the rule saw, also with
+ * nothing left there: a caller takes off what the orders ahead of this one buy and
+ * keeps the level with a `qty` of 0. Without such a book the size that the quote
+ * names at that price counts. Null when there is neither, and for an order that
+ * waits: then nothing here holds the order back.
  */
 export function mostFromBook(
   rule: Rule,

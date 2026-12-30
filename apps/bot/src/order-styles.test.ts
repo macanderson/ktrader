@@ -71,11 +71,25 @@ async function atTurn(
   return { desk, trader }
 }
 
-/** Lets `ms` of the clock pass in steps that the gateway can follow, with the trader looking. */
-async function goOn(desk: Desk, ms: number): Promise<void> {
-  for (let left = ms; left > 0; left -= 2_000) {
-    desk.clock.jump(Math.min(left, 2_000))
-    await desk.pass(250)
+/** When the rule decided on the turn that is under way. */
+function decidedTs(trader: Trader): number {
+  const ts = trader.state?.rules[A]?.attempt?.ts
+  if (ts === undefined) throw new Error("No turn is under way.")
+  return ts
+}
+
+/**
+ * Moves the clock to `ts` in steps that the gateway can follow, with the trader looking.
+ *
+ * It never goes further than that. An order that is on its way during a jump arrives later
+ * by as much, and the second order of a turn lives for three seconds. So a test that waits
+ * for one stops where the bid is over, and lets the clock run by itself from there.
+ */
+async function goTo(desk: Desk, ts: number): Promise<void> {
+  const { clock } = desk
+  for (let left = ts - clock.now(); left > 0; left = ts - clock.now()) {
+    clock.jump(Math.min(left, 2_000))
+    await desk.pass(100)
   }
 }
 
@@ -96,6 +110,21 @@ const reasons = async (desk: Desk): Promise<string[]> =>
     line.kind === "signal" ? [line.reason] : []
   )
 
+/** What went out, what became of it, and where the turn stands: for the message of a failed test. */
+const told = (desk: Desk, trader: Trader): string =>
+  JSON.stringify({
+    now: desk.clock.now() - TURN,
+    sent: ordersAt(desk).map(({ price, qty, filled, status, expiresTs }) => ({
+      price,
+      qty,
+      filled,
+      status,
+      expires: expiresTs === null ? null : expiresTs - TURN,
+    })),
+    rule: trader.state?.rules[A],
+    ledger: Object.values(trader.state?.ledger ?? {}),
+  })
+
 /** The bot and the exchange agree on what is held, on what it cost and on the money, and no order is open. `contracts` can be a part of one. */
 async function settled(
   desk: Desk,
@@ -105,7 +134,7 @@ async function settled(
 ): Promise<void> {
   const qty = Math.round(contracts * CONTRACT)
   await desk.until(() => {
-    expect(positionOf(trader, A)).toBe(qty)
+    expect(positionOf(trader, A), told(desk, trader)).toBe(qty)
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
   })
   expect(desk.held(A)).toBe(qty)
@@ -200,9 +229,13 @@ describe("an order that bids first", () => {
 
   it("waits at the best bid for its five seconds, and no longer on the exchange than six", async () => {
     const { desk, trader } = await withBid()
+    const decided = decidedTs(trader)
     const [bid] = ordersAt(desk)
-    expect(bid).toMatchObject({ tif: "gtc", expiresTs: TURN + 6_000 })
-    await goOn(desk, 4_000)
+    expect(bid).toMatchObject({ tif: "gtc" })
+    const life = (bid?.expiresTs ?? 0) - decided
+    expect(life).toBeGreaterThanOrEqual(5_000)
+    expect(life).toBeLessThan(6_000)
+    await goTo(desk, decided + 3_000)
     // Nothing else was sent, and nothing was bought: the bid is still the only order.
     expect(desk.created()).toHaveLength(1)
     expect(desk.exchange.floor.resting(A)).toMatchObject([
@@ -219,10 +252,11 @@ describe("an order that bids first", () => {
 
   it("buys what the bid left with the order that the turn decided, at the price on offer by then", async () => {
     const { desk, trader } = await withBid()
+    const decided = decidedTs(trader)
     sellToBid(desk, 1)
     // The price runs away, and the bot hears of it: 68 cents are on offer now.
     desk.show(A, 66, 68)
-    await goOn(desk, 6_000)
+    await goTo(desk, decided + 5_000)
     // One contract at the bid of 60 cents, and the other at the 68 cents on offer.
     await settled(desk, trader, 2, 60 + 68)
     // The second order is for the one contract that is missing, at 10 cents above the 62 that the turn saw.
@@ -250,7 +284,7 @@ describe("an order that bids first", () => {
 
   it("buys everything at once after the wait when nobody sold to the bid", async () => {
     const { desk, trader } = await withBid()
-    await goOn(desk, 6_000)
+    await goTo(desk, decidedTs(trader) + 5_000)
     await settled(desk, trader, 2, 2 * 62)
     expect(ordersAt(desk)).toMatchObject([
       { price: 6_000, filled: 0, status: "canceled" },
@@ -261,6 +295,7 @@ describe("an order that bids first", () => {
 
   it("sends no second order when the bid bought everything", async () => {
     const { desk, trader } = await withBid()
+    const decided = decidedTs(trader)
     sellToBid(desk, 2)
     await settled(desk, trader, 2, 2 * 60)
     await desk.until(() => {
@@ -269,7 +304,7 @@ describe("an order that bids first", () => {
         entries: 1,
       })
     })
-    await goOn(desk, 6_000)
+    await goTo(desk, decided + 6_000)
     expect(desk.created()).toHaveLength(1)
     expect(ordersAt(desk)).toMatchObject([
       { price: 6_000, filled: 2 * CONTRACT, status: "executed" },
@@ -327,10 +362,11 @@ describe("a part of a contract", () => {
         { price: 6_000, qty: 15, postOnly: true },
       ])
     })
+    const decided = decidedTs(trader)
     // Someone sells: the 0.15 of the others who bid there go first, and then 0.04 of ours.
     desk.exchange.floor.trade(A, "no", 6_000, 15 + 4)
     desk.show(A, 66, 68)
-    await goOn(desk, 6_000)
+    await goTo(desk, decided + 5_000)
     await settled(desk, trader, 0.15, 0.04 * 60 + 0.11 * 68)
     expect(ordersAt(desk)).toMatchObject([
       { price: 6_000, qty: 15, postOnly: true, filled: 4 },

@@ -120,6 +120,14 @@ export const heldByLeg = (
     .reduce((sum, [, part]) => together(sum, part), flatPosition(ticker))
 
 /**
+ * What the bot's own orders hold on a market, in this run and in the runs before
+ * it: bought less sold. What a person traded there by hand is not in it, so it
+ * can be more or less than what the account holds.
+ */
+export const heldByBot = (shares: Shares, ticker: string): Position =>
+  Object.values(shares[ticker] ?? {}).reduce(together, flatPosition(ticker))
+
+/**
  * What the account holds on a market that no leg bought: a trade that a person
  * made by hand, or what a run of one rule left there. It is in no leg's record,
  * and it counts as already bought for every leg that sizes an order there.

@@ -67,6 +67,17 @@ describe("the size of an order that buys at once, against the book", () => {
     expect(asked(BY_EDGE, view, THIN_THEN_DEEP)).toBe(5)
   })
 
+  it("counts a price that is used up as nothing, and does not ask the quote instead", () => {
+    // An order that goes out ahead takes the 5 contracts at 62 cents. The quote still names them.
+    const usedUp = bookWith([
+      [62, 0],
+      [63, 100],
+    ])
+    // At 65% the rule buys up to 62 cents, and at 70% up to 67.
+    expect(asked(BY_EDGE, seen(0.65), usedUp)).toBe(0)
+    expect(asked(BY_EDGE, seen(0.7), usedUp)).toBe(50)
+  })
+
   it("asks for all 50 when the edge reaches past the next price", () => {
     // Odds of 70%: the edge is there up to 67 cents, so both prices count.
     const view = seen(0.7)

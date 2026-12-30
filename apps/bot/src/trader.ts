@@ -176,9 +176,10 @@ import { bestBid } from "@ktrader/core/rules/side"
 import { withinBook } from "@ktrader/core/rules/within-book"
 import {
   NEW_RULE_STATE,
+  TURN_MS,
+  bidOverTs,
   sinceTurn,
   stepRule,
-  TURN_MS,
 } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { turnsOf } from "@ktrader/core/sim/turn-reading"
@@ -247,6 +248,7 @@ import {
   settleEdge,
 } from "./edge"
 import {
+  heldByBot,
   heldByLeg,
   legOfOrder,
   legsOfRun,
@@ -605,6 +607,10 @@ const limitSettings = (control: BotControl): string =>
 /** Why a strategy of several cannot sell what it bought: the account, which holds one position for all of them, has nothing there. */
 const NETTED =
   "Another strategy of this bot holds the other side of this market, so the account has nothing there to sell. Each strategy gets the result of what it bought."
+
+/** Why nothing can be sold after a person sold it by hand, or bought the other side, which is the same for the exchange. */
+const SOLD_BY_HAND =
+  "The account no longer holds what the bot bought here: someone traded there by hand. The strategy gets the result of what it bought."
 
 /** A reason without its amounts and ages, so that the same one is known again. */
 const withoutNumbers = (reason: string): string =>
@@ -1692,6 +1698,10 @@ export class Trader {
     const mine = draft.account.positions[ticker]?.qty ?? 0
     draft.account = withPosition(draft.account, theirs)
     draft.markets = { ...draft.markets, [ticker]: spec }
+    draft.byHand = {
+      ...draft.byHand,
+      [ticker]: theirs.qty - heldByBot(draft.shares, ticker).qty,
+    }
     this.lastFillAt.set(ticker, now)
     this.bookedAt = now
     this.cash.want(now)
@@ -2234,6 +2244,7 @@ export class Trader {
       )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       draft.shares = shares
+      draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
@@ -2805,6 +2816,7 @@ export class Trader {
     // What is held there counts to the run that has just ended, as it does for books that kept no shares.
     if (position)
       draft.shares = { ...draft.shares, [ticker]: { [run.id]: position } }
+    draft.byHand = without(draft.byHand, new Set([ticker]))
     // Nobody knows what these contracts were expected to make, so the market is not measured.
     draft.edge = leaveOut(draft.edge, ticker)
     // Nobody can tell which strategy holds what the exchange holds. It counts to the run as a whole.
@@ -2881,6 +2893,7 @@ export class Trader {
     draft.rules = {}
     draft.markets = {}
     draft.shares = {}
+    draft.byHand = {}
     draft.parts = {}
     draft.signalOf = {}
     // The tallies stay: they are about the strategy, not about the account.
@@ -3077,7 +3090,8 @@ export class Trader {
       }
     return {
       ...seen,
-      position: draft.account.positions[ticker] ?? flatPosition(ticker),
+      // A rule sells what it finds here, so what a person bought by hand is not in it.
+      position: heldByBot(draft.shares, ticker),
       orders: orders.filter((one) => one.ticker === ticker),
     }
   }
@@ -3105,11 +3119,8 @@ export class Trader {
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
-      // The account holds one position on a market for all strategies together.
-      const held =
-        leg.id === null
-          ? view.position
-          : (draft.account.positions[ticker] ?? flatPosition(ticker))
+      // The account holds one position on a market for all strategies together, and for a person who trades there by hand.
+      const held = draft.account.positions[ticker] ?? flatPosition(ticker)
       const before = draft.rules[memory] ?? NEW_RULE_STATE
       // Nobody vouches for the price of this coin right now. What is held there can still be sold.
       const isBlind =
@@ -3147,12 +3158,13 @@ export class Trader {
               sizes
             )
       // What the account holds there and no strategy bought is bought already, for every strategy that asks.
-      const byNone =
-        leg.id === null
-          ? null
-          : unowned(draft.account.positions[ticker], draft.parts, ticker)
+      const byNone = unowned(
+        draft.account.positions[ticker],
+        leg.id === null ? draft.shares : draft.parts,
+        ticker
+      )
       const wanted =
-        byNone === null || byNone.qty === 0
+        byNone.qty === 0
           ? stake
           : sizedWith(stake, together(view.position, byNone))
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
@@ -3171,6 +3183,15 @@ export class Trader {
             this.cash.isShort
           ? "exchange"
           : null
+      // What the bid of a turn left waits for the same things. Sent now, the order would be refused and the turn used up.
+      const bidOver = bidOverTs(rule, before)
+      if (
+        waitsFor !== null &&
+        bidOver !== null &&
+        view.orders.length === 0 &&
+        now - bidOver < LAST_TRY_MS
+      )
+        continue
       const isWaiting =
         waitsFor !== null &&
         rule.every !== undefined &&
@@ -3229,8 +3250,7 @@ export class Trader {
           this.freeTurn(look, spec, before, leg)
           continue
         }
-        const command =
-          leg.id !== null && isSale ? this.sale(look, spec, fitted) : fitted
+        const command = isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
         const afforded =
           !opensNothing && isAlone
@@ -3320,8 +3340,8 @@ export class Trader {
   }
 
   /**
-   * A sale of one strategy of several, as large as the account can make it. The
-   * exchange keeps one position for each market. Where another strategy holds the
+   * A sale of a strategy, as large as the account can make it. The exchange keeps
+   * one position for each market. Where another strategy or a person took the
    * other side there is less to sell than this one bought, or nothing, and a sale
    * may never open a position. What does not go is held to the result, and each
    * strategy gets the result of what it bought. Null when nothing can be sold.
@@ -3337,7 +3357,8 @@ export class Trader {
     const qty = sellable(request, held, openOrders(draft.ledger))
     if (qty >= request.qty) return command
     if (qty > 0) return { ...command, request: { ...request, qty } }
-    this.keep(look, spec, NETTED, request)
+    const isByHand = heldByBot(draft.shares, spec.ticker).qty !== held
+    this.keep(look, spec, isByHand ? SOLD_BY_HAND : NETTED, request)
     return null
   }
 
@@ -3546,6 +3567,13 @@ export class Trader {
       return
     for (const position of openPositions(draft.account)) {
       const { ticker } = position
+      // What a person bought there by hand is not the bot's to sell.
+      const own = heldByBot(draft.shares, ticker).qty
+      const qty =
+        position.qty > 0
+          ? Math.max(0, Math.min(position.qty, own))
+          : Math.min(0, Math.max(position.qty, own))
+      if (qty === 0) continue
       // The books know a market that the stream has not listed yet, or no longer lists.
       const spec = this.specs.get(ticker) ?? draft.markets[ticker]
       if (!spec || spec.status !== "open" || now >= spec.closeTs) continue
@@ -3557,7 +3585,7 @@ export class Trader {
         this.keep(look, spec, NO_PRICES)
         continue
       }
-      const request = flattenRequest(run.id, view, position)
+      const request = flattenRequest(run.id, view, { ...position, qty })
       if (!request) {
         this.keep(look, spec, NOBODY_BIDS)
         continue
@@ -4090,6 +4118,7 @@ export class Trader {
       new Set(Object.keys(without(draft.markets, gone)))
     )
     draft.shares = without(draft.shares, gone)
+    draft.byHand = without(draft.byHand, gone)
     draft.parts = without(draft.parts, gone)
     draft.fills = without(draft.fills, gone)
     // A strategy of several keeps its memory of a market under its own name.
