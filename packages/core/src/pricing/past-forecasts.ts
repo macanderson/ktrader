@@ -4,6 +4,7 @@
  * tested on the past, and the learner can see how good they were.
  */
 import type { MarketBars } from "../backtest"
+import type { MarketSpec } from "../market"
 import { PRICE_ONE } from "../units"
 import type { Price } from "../units"
 import { fairValue } from "./fair-value"
@@ -21,10 +22,11 @@ import type { MinuteClose, Volatility } from "./volatility"
 export type PastMarket = Pick<
   MarketBars,
   "kind" | "openTs" | "closeTs" | "floorStrike" | "capStrike" | "stepMs"
-> & {
-  /** The index at the end of each bar, 0 where unknown. */
-  index: ArrayLike<number>
-}
+> &
+  Pick<MarketSpec, "decimals"> & {
+    /** The index at the end of each bar, 0 where unknown. */
+    index: ArrayLike<number>
+  }
 
 export type PastForecasts = Pick<
   MarketBars,

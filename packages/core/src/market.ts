@@ -49,6 +49,12 @@ export interface MarketSpec {
   capStrike: number | null
   /** True when landing exactly on the floor still pays YES. */
   floorInclusive: boolean
+  /**
+   * How many decimals of a dollar the exchange rounds the settlement average to before
+   * it compares it with the strikes. Left out it is 2, as for Bitcoin and Ether. Solana
+   * and XRP have 4: at such prices a whole cent is more than a usual move.
+   */
+  decimals?: number
   bands: PriceBand[]
   fees: FeeSchedule
   /** Kalshi's exchange shard, needed to route an order. */

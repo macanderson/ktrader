@@ -215,6 +215,7 @@ const isSpec = shape<MarketSpec>({
   floorStrike: orNull(isNumber),
   capStrike: orNull(isNumber),
   floorInclusive: isBoolean,
+  decimals: orMissing(isCount),
   bands: listOf(shape({ from: isInteger, to: isInteger, step: isInteger })),
   fees: shape({
     kind: oneOf({

@@ -208,4 +208,26 @@ describe("pastForecasts", () => {
     expect(opened(6)).toBeGreaterThan(0)
     expect(opened(7)).toBeNull()
   })
+
+  it("goes by all decimals of a coin that costs less than a dollar", () => {
+    const closes = minutes(5).map((one) => ({
+      ...one,
+      close: one.close / 65_000,
+    }))
+    const strike = Math.round(priceAt(closes, OPEN) * 10_000) / 10_000
+    // Half a cent below and above it, which is one whole cent apart.
+    const [below, above] = [-0.004, 0.004].map((distance) =>
+      pastForecasts(
+        [
+          {
+            ...marketFrom(closes, { floorStrike: strike, decimals: 4 }),
+            index: [strike + distance],
+          },
+        ],
+        closes
+      )
+    )
+    expect(below?.[0]?.odds[0]).toBeLessThan(2_000)
+    expect(above?.[0]?.odds[0]).toBeGreaterThan(8_000)
+  })
 })
