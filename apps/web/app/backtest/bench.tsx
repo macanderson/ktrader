@@ -190,7 +190,14 @@ export function Bench({
           />
         )
       }
-      checks={outcome && <TrustChecks checks={outcome.checks} />}
+      checks={
+        outcome && (
+          <TrustChecks
+            checks={outcome.checks}
+            verdict={outcome.result.verdict}
+          />
+        )
+      }
       controls={
         <div className="grid min-w-0 gap-4">
           {problems.map((problem) => (

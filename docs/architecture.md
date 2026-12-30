@@ -233,7 +233,14 @@ it is no new try.
   price it paid, a thousand times. Such a run loses its fees on average and nothing else.
   The check says how many of those runs the real one beat. Trades that ended at the same
   moment share one draw. Results are never swapped between markets: a 5¢ contract would
-  then win half the time, and any rule that buys the cheap side would win.
+  then win half the time, and any rule that buys the cheap side would win. How many runs
+  a result has to beat depends on the tries on the same data (`luckBar`): the one chance
+  in twenty of being wrong is shared out over all of them, as it is for the bar of the
+  result itself (`errorsForTries`). A higher bar takes more runs to show, so their number
+  grows with the tries, up to 20,000 (`luckRuns`). The verdict of the result asks for more
+  than this check: it goes by how much the days differ, and each half of the days has to
+  clear a bar of its own. Where the check holds and the verdict is still "could be luck",
+  the page says why.
 - **Old signals.** The rule runs again on markets that keep their prices and their results
   and read what was known a day earlier: the coin's moves, the large orders, the window
   before, and how far our own odds stood from the price. The rule keeps the trust in our
@@ -262,7 +269,8 @@ it is no new try.
 from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals
 has a replay of its own (`replayOn`), because it keeps the trust that the real markets
 earned, and a test holds the two together. With one run on signals a day old the checks
-take about three times as long as the backtest.
+take about three times as long as the backtest. The runs on luck cost little next to that
+until the tries on the data are many.
 
 The Backtest page shows them below the money, under "Can it be trusted?", each as one
 question with its answer: holds, fails or open. The numbers are per contract, or of the

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import type { BacktestTrade, CalendarDay, MarketBars } from "../backtest"
 import { logit, sigmoid } from "../learning/odds"
+import { normCdf } from "../math/normal"
 import { createRandom } from "../math/random"
 import type { CalendarEvent } from "../news"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { WHOLE_CENTS } from "../ticks"
+import { errorsForTries } from "../tries"
 import { CENT, CONTRACT } from "../units"
 import type { Micros } from "../units"
 import { DEFAULT_ACCOUNT } from "../account"
@@ -17,7 +19,9 @@ import {
   everyTrade,
   fadingOf,
   laterFills,
+  luckBar,
   luckOf,
+  luckRuns,
   readsSignals,
   replayOn,
   runChecks,
@@ -360,6 +364,62 @@ describe("standingAmong", () => {
   })
 })
 
+describe("luckBar", () => {
+  it("asks a result to beat 976 of 1,000 runs after one try", () => {
+    // With the real one, 25 of 1,001 are then as good or better: one in forty, which is one in twenty both ways.
+    expect(luckBar(1, 1_000)).toBe(976)
+    expect(luckBar(1, 39)).toBe(39)
+    expect(luckBar(1, 38)).toBeNull()
+    expect(luckBar(1, 0)).toBeNull()
+  })
+
+  it("asks for more after every try on the same data", () => {
+    expect(luckBar(2, 1_000)).toBe(989)
+    expect(luckBar(10, 1_000)).toBe(999)
+    expect(luckBar(25, 1_000)).toBe(1_000)
+    // After 26 tries a result that beats all 1,000 runs is not sure enough.
+    expect(luckBar(26, 1_000)).toBeNull()
+    expect(luckBar(26, 20_000)).toBe(19_982)
+  })
+
+  it("shares out the same chance as the bar of the result itself", () => {
+    for (const tries of [1, 2, 10, 50, 500]) {
+      const runs = 40 * tries * 250 - 1
+      const needed = luckBar(tries, runs)
+      // That many of the runs lie below a result that is `errorsForTries` standard errors above the middle.
+      expect((needed ?? 0) / (runs + 1)).toBeCloseTo(
+        normCdf(errorsForTries(tries)),
+        6
+      )
+    }
+  })
+
+  it("takes a whole number of tries, and one at least", () => {
+    for (const tries of [0, -1, 1.5, Number.NaN])
+      expect(() => luckBar(tries, 1_000)).toThrow(
+        "The number of tries has to be a whole number, and at least one."
+      )
+  })
+})
+
+describe("luckRuns", () => {
+  it("is 1,000 runs for the first tries, and more as the bar rises", () => {
+    expect([1, 5, 6, 10, 50, 100, 5_000].map(luckRuns)).toEqual([
+      1_000, 1_000, 1_200, 2_000, 10_000, 20_000, 20_000,
+    ])
+  })
+
+  it("is enough to tell for 500 tries, with room for runs that do as well up to 100", () => {
+    for (const tries of [1, 2, 5, 6, 25, 26, 99, 100]) {
+      const runs = luckRuns(tries)
+      // Five runs at least may do as well, the real one among them.
+      expect(runs - (luckBar(tries, runs) ?? 0)).toBeGreaterThanOrEqual(4)
+    }
+    expect(luckBar(500, luckRuns(500))).toBe(20_000)
+    expect(luckBar(501, luckRuns(501))).toBeNull()
+  })
+})
+
 describe("luckOf", () => {
   it("is what settledAgain adds up to", () => {
     const trades = everyTrade(inputOf(ruleWith(), daily))
@@ -390,6 +450,9 @@ describe("luckOf", () => {
       runs: 10,
       rank: 11,
       beaten: 0,
+      tries: 1,
+      // Ten runs cannot show one chance in forty.
+      needed: null,
       held: 0,
       qty: 2 * CONTRACT,
       real: -240_000,
@@ -1234,7 +1297,24 @@ describe("runChecks", () => {
 
   it("says that luck did not make it", () => {
     expect(checks.luck).toEqual(luckOf(trades, createRandom(1)))
-    expect(checks.luck).toMatchObject({ runs: 1_000, rank: 1, beaten: 1 })
+    expect(checks.luck).toMatchObject({
+      runs: 1_000,
+      rank: 1,
+      beaten: 1,
+      tries: 1,
+      needed: 976,
+    })
+  })
+
+  it("asks more of the luck test after more tries, with more runs", () => {
+    const tenth = runChecks({ ...input, tried: 10 }, { seed: 1 })
+    expect(tenth.luck).toEqual(luckOf(trades, createRandom(1), 2_000, 10))
+    expect(tenth.luck).toMatchObject({ runs: 2_000, tries: 10, needed: 1_996 })
+    // Told how many runs to make, it makes that many, and says what they can tell.
+    const few = runChecks({ ...input, tried: 10 }, { seed: 1, runs: 100 })
+    expect(few.luck).toMatchObject({ runs: 100, tries: 10, needed: null })
+    // Nothing else of the checks depends on the tries.
+    expect({ ...tenth, luck: null }).toEqual({ ...checks, luck: null })
   })
 
   it("says that the rule loses on signals that are a day old", () => {

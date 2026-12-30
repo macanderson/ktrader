@@ -1,3 +1,4 @@
+import type { BacktestVerdict } from "@ktrader/core"
 import type { Checks } from "@ktrader/core/sim/robust"
 import { CheckList } from "@ktrader/ui/kit/check-list"
 import { Panel } from "@ktrader/ui/kit/panel"
@@ -11,12 +12,15 @@ import { checkLines, checksSummary } from "@/lib/backtest/checks"
  */
 export function TrustChecks({
   checks,
+  verdict,
 }: {
   /** "working" while the worker is still at it. Null when it could not work them out. */
   checks: Checks | "working" | null
+  /** The answer of the result itself, as the page shows it. */
+  verdict: BacktestVerdict
 }) {
   const lines =
-    checks === null || checks === "working" ? [] : checkLines(checks)
+    checks === null || checks === "working" ? [] : checkLines(checks, verdict)
   // A rule that never traded has nothing to ask about.
   if (checks !== null && checks !== "working" && lines.length === 0) return null
   return (

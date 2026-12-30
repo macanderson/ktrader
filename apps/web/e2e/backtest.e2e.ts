@@ -6,7 +6,7 @@ import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { runChecks } from "@ktrader/core/sim/robust"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
-import { triesBar } from "@ktrader/core/tries"
+import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { DOLLAR } from "@ktrader/core/units"
 import {
   perContract,
@@ -15,6 +15,7 @@ import {
   signedEachDollars,
   signedPlainDollars,
 } from "@ktrader/ui/lib/format"
+import type { CheckLine } from "@ktrader/ui/kit/check-list"
 import { expect } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
@@ -62,6 +63,15 @@ const expected = (
   tried: number,
   account: AccountSettings = DEFAULT_ACCOUNT
 ): BacktestResult => runBacktest(inputOf(tried, account))
+
+/** How far that result can be trusted, in the page's words, beside the answer the page gives the result. */
+function trustLines(tried: number): CheckLine[] {
+  const { all, verdict } = expected(tried)
+  return checkLines(
+    runChecks(inputOf(tried)),
+    verdictAfterTries(verdict, triesBar(all, tried))
+  )
+}
 
 /** What the money became. The engine always says when it is given a sum. */
 function moneyOf({ account }: BacktestResult): AccountResult {
@@ -192,7 +202,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(main(page)).not.toContainText("±")
 
   // How far to trust it: the engine's own answers, a moment after the result.
-  const lines = checkLines(runChecks(inputOf(1)))
+  const lines = trustLines(1)
   expect(lines.length).toBeGreaterThanOrEqual(5)
   await expect(trust(page)).toContainText(checksSummary(lines))
   const questions = trust(page).getByRole("listitem")
@@ -280,9 +290,7 @@ test("works the same result out for other money, and counts no new try", async (
       .getByRole("listitem")
   ).toHaveCount(1)
   // Other money changes no trade, so the checks of the result stay as they are.
-  await expect(trust(page)).toContainText(
-    checksSummary(checkLines(runChecks(inputOf(1))))
-  )
+  await expect(trust(page)).toContainText(checksSummary(trustLines(1)))
   await page.screenshot({
     path: testInfo.outputPath("other-money.png"),
     fullPage: true,

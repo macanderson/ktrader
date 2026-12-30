@@ -233,8 +233,49 @@ export function standingAmong(
   return { runs, rank: runs - beaten + 1, beaten: runs > 0 ? beaten / runs : 0 }
 }
 
+/** One result in this many may be wrong, both ways counted: the chance that `errorsForTries` shares out over the tries. */
+const ONE_IN = 20
+const WAYS = 2
+/** The runs on luck alone that one try takes, and the most that many tries get. */
+const RUNS = 1_000
+const MOST_RUNS = 20_000
+/** Runs for every try: with this many, five runs may still do as well and the result is more than luck. */
+const RUNS_A_TRY = 200
+
+/**
+ * How many runs on luck alone it takes after `tries` tries on the same data. The
+ * bar rises with every try, and only more runs can show a result that clears it.
+ */
+export const luckRuns = (tries: number): number =>
+  Math.min(MOST_RUNS, Math.max(RUNS, RUNS_A_TRY * tries))
+
+/**
+ * How many of `runs` runs on luck alone a result has to beat to be more than luck
+ * after `tries` tries on the same data. Whoever tries many rules finds one that
+ * beats most runs by luck, so the one chance in twenty is shared out over all the
+ * tries, as `errorsForTries` does for the bar of the result itself: 976 of 1,000
+ * for one try, 989 for two, all 1,000 for 25.
+ *
+ * The real result counts as one more run, so no result is surer than the runs can
+ * tell. Null when even a result that beats every run is not sure enough: that
+ * takes more runs. Throws when `tries` is not a whole number from one up.
+ */
+export function luckBar(tries: number, runs: number): number | null {
+  if (!Number.isInteger(tries) || tries < 1)
+    throw new RangeError(
+      "The number of tries has to be a whole number, and at least one."
+    )
+  // As many runs may do as well or better, the real one among them.
+  const asGood = Math.floor((runs + 1) / (ONE_IN * WAYS * tries))
+  return asGood >= 1 ? runs - (asGood - 1) : null
+}
+
 /** What luck alone makes of a rule's trades. */
 export interface Luck extends Standing {
+  /** Rules tried on this data so far, this one included. */
+  tries: number
+  /** How many of the runs a result has to beat after that many tries: `luckBar`. Null when the runs cannot tell. */
+  needed: number | null
   /** The trades that were held to the result, and so settled again. With none of them every run is the real one. */
   held: number
   /** The contracts in all the trades, for saying the sums below per contract. */
@@ -254,12 +295,14 @@ const shareOf = (rising: readonly number[], share: number): number =>
 /**
  * Settles the trades again `runs` times, as `settledAgain` does, and says where
  * the real profit stands among those runs. A rule with no edge lands anywhere
- * among them. A rule that beats nearly all of them made more than luck does.
+ * among them. A rule that beats nearly all of them made more than luck does:
+ * `needed` says how many that is after `tries` tries on the same data.
  */
 export function luckOf(
   trades: readonly BacktestTrade[],
   random: Draws,
-  runs = 1_000
+  runs = RUNS,
+  tries = 1
 ): Luck {
   const moments = new Map<number, number>()
   let rest = 0
@@ -295,6 +338,8 @@ export function luckOf(
   const real = trades.reduce((sum, { pnl }) => sum + pnl, 0)
   return {
     ...standingAmong(real, made),
+    tries,
+    needed: luckBar(tries, runs),
     held: bets.length,
     qty,
     real,
@@ -760,7 +805,10 @@ export function withWorseFills(
 export interface CheckSettings {
   /** Where the made-up results start from. The same seed gives the same checks. */
   seed?: number
-  /** How many times the trades are settled again. This costs next to nothing. */
+  /**
+   * How many times the trades are settled again. Left out, as many as the tries
+   * on this data ask for (`luckRuns`): 1,000 for the first five, 20,000 at most.
+   */
   runs?: number
   /**
    * How many days old the made-up signals are. The rule runs once for each entry,
@@ -816,7 +864,7 @@ export function runChecks(
   input: BacktestInput,
   {
     seed = 1,
-    runs = 1_000,
+    runs = luckRuns(input.tried),
     daysBack = [1],
     window = 30,
     laterMs = 1_000,
@@ -831,7 +879,7 @@ export function runChecks(
   const later = laterFills(input, laterMs)
   return {
     real: summarize(trades),
-    luck: luckOf(trades, createRandom(seed), runs),
+    luck: luckOf(trades, createRandom(seed), runs, input.tried),
     oldSignals:
       onOthers &&
       daysBack.map((back) => ({

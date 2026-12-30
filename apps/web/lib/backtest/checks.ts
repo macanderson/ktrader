@@ -3,14 +3,13 @@
  * trusted, one answer for each question. Pure, so that every sentence is tested.
  * The numbers are the engine's (`runChecks`).
  */
-import type { BacktestStats } from "@ktrader/core"
+import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import { FEWEST_DAYS } from "@ktrader/core/sim/robust"
 import type { Checks, OldSignals, WalkForward } from "@ktrader/core/sim/robust"
 import type { CheckAnswer, CheckLine } from "@ktrader/ui/kit/check-list"
 import { betweenEach, cents, delay, perContract } from "@ktrader/ui/lib/format"
+import { BACKTEST_WORDS } from "@ktrader/ui/lib/words"
 
-/** A result that beats this share of the runs on luck alone is more than luck: the usual one in twenty. */
-const SURE = 0.95
 /** A rule that keeps less than this share of what it makes when its fills get harder leans on its fills. */
 const KEPT = 0.5
 
@@ -42,9 +41,12 @@ const monthOf = (day: string): string => {
   return `${MONTHS[Number(month) - 1] ?? month} ${year}`
 }
 
-function luckLine({ luck, real }: Checks): CheckLine {
+function luckLine(
+  { luck, real }: Checks,
+  verdict: BacktestVerdict | undefined
+): CheckLine {
   const line = { id: "luck", name: "Luck in the results" }
-  const { runs, beaten, held, qty, low, high } = luck
+  const { runs, beaten, held, qty, low, high, tries, needed } = luck
   if (held === 0 || runs === 0 || qty === 0)
     return {
       ...line,
@@ -57,13 +59,24 @@ function luckLine({ luck, real }: Checks): CheckLine {
   const all = runs.toLocaleString("en-US")
   // The worst and the best twentieth of the runs, for one contract.
   const [from, to] = [low / qty, high / qty]
-  const detail = `Each run settles the trades again that were held to the result, ${held.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")}, each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. On average such a run loses its fees and nothing else. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. The rule ${madeEach(real.net)}.`
-  if (beaten >= SURE)
+  // Every try on the same data raises what a result has to beat, as it raises the bar of the result itself.
+  const after =
+    tries === 1 ? "" : ` after ${counted(tries, "try", "tries")} on this data`
+  const bar =
+    needed === null
+      ? `${all} runs are too few to tell luck from more${after}.`
+      : `To be more than luck${after}, it has to beat ${needed.toLocaleString("en-US")} of them.`
+  const detail = `Each run settles the trades again that were held to the result, ${held.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")}, each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. On average such a run loses its fees and nothing else. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. The rule ${madeEach(real.net)}. ${bar}`
+  if (needed !== null && beat >= needed)
     return {
       ...line,
       answer: "holds",
       title: `The rule beat ${beat.toLocaleString("en-US")} of ${all} runs on luck alone`,
-      detail,
+      // The result's own answer can be more careful than this check, and the reader sees both.
+      detail:
+        verdict === "could_be_luck"
+          ? `${detail} The result itself is still called "${BACKTEST_WORDS.could_be_luck.title}", because that answer asks for more: it goes by how much the days differ from each other, and each half of the days has to clear a bar of its own.`
+          : detail,
     }
   if (beaten >= 0.5)
     return {
@@ -221,21 +234,22 @@ function laterLine({ later, real }: Checks): CheckLine {
     }
 
   // Bars have one price each, so they cannot show a price that is gone a second later.
-  const they = missed.orders === 1 ? "it" : "they"
+  const [they, them] = missed.orders === 1 ? ["it", "it"] : ["they", "them"]
   const gone =
     missed.orders === 0
       ? []
       : [
           `An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to ${counted(missed.orders, "order", "orders")}, and the rule looked again later. Bought at the price ${they} saw and held to the result, ${they} would have ${madeEach(missed.paper / missed.qty)}.`,
         ]
+  const without = missed.orders === 0 ? "Then" : `Without ${them}`
   const then =
     stats.trades === 0
-      ? "Then the rule made no trade."
-      : `Then the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
+      ? `${without} the rule made no trade.`
+      : `${without} the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
   const asItIs = `As it is, it ${madeEach(real.net)} in ${counted(real.trades, "trade", "trades")}.`
   const detail = [arrived, ...gone, then, asItIs].join(" ")
   const bounds =
-    "The result as it is counts on almost all of these orders, and this run on none. The data shows that a price moved, not when, so the truth lies between the two. An order that may pay more fills at the price that is there."
+    "The data shows that a price moved, not when. The result as it is spreads each move evenly over the time between two prices, and this run takes it as done before such an order arrives, so the truth lies between the two. An order that may pay more fills at the price that is there."
 
   // A rule that loses as it is has nothing to keep.
   if (real.pnl <= 0)
@@ -321,11 +335,17 @@ function worseLine({ worse, real }: Checks): CheckLine {
       }
 }
 
-/** One line for each question. None for a rule that never traded: there is nothing to ask about. */
-export function checkLines(checks: Checks): CheckLine[] {
+/**
+ * One line for each question. None for a rule that never traded: there is nothing
+ * to ask about. `verdict` is the answer of the result itself, as the page shows it.
+ */
+export function checkLines(
+  checks: Checks,
+  verdict?: BacktestVerdict
+): CheckLine[] {
   if (checks.real.trades === 0) return []
   return [
-    luckLine(checks),
+    luckLine(checks, verdict),
     ...(checks.oldSignals ?? []).map((old) => oldSignalsLine(old, checks.real)),
     halvesLine(checks),
     newestLine(checks),
