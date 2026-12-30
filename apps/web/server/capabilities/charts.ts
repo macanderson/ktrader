@@ -24,17 +24,18 @@ import {
   relativeStrength,
   volatility,
 } from "@ktrader/core/charts/series"
+import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 
 import { readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
 
 import { type Context, no, yes } from "./handler"
-import { inCents, inContracts, inDollars } from "./plain"
+import { inCents, inContracts, inDollars, NO_SUCH_COIN } from "./plain"
 
 const MINUTE = 60_000
 /** How far back each source goes, in minutes. */
-const BITCOIN_BACK = 1_560
+const COIN_BACK = 1_560
 const ODDS_BACK = 480
 /** Kalshi gives candles of a minute or of an hour. */
 const MINUTE_CANDLES_BACK = 2_880
@@ -42,12 +43,12 @@ const MINUTE_CANDLES_BACK = 2_880
 const MOST_POINTS = 600
 
 const UNITS: Record<SeriesAsked["data"], Unit> = {
-  bitcoin: "dollars",
-  bitcoin_average: "dollars",
-  bitcoin_exponential_average: "dollars",
-  bitcoin_bands: "dollars",
-  bitcoin_rsi: "index",
-  bitcoin_volatility: "percent",
+  coin_price: "dollars",
+  coin_average: "dollars",
+  coin_exponential_average: "dollars",
+  coin_bands: "dollars",
+  coin_rsi: "index",
+  coin_volatility: "percent",
   contract_price: "cents",
   contract_volume: "contracts",
   ktrader_odds: "cents",
@@ -56,16 +57,18 @@ const UNITS: Record<SeriesAsked["data"], Unit> = {
   bot_profit: "dollars",
   bot_daily_profit: "dollars",
 }
-const isMoney = (data: SeriesAsked["data"]): boolean => data.startsWith("bot_")
+const pricedIn = (one: SeriesAsked): string | null =>
+  "coin" in one ? one.coin : null
 
 /** The unit of a pane, or null when its series do not belong on one scale. */
 export function unitOf(series: readonly SeriesAsked[]): Unit | null {
   const [first] = series
   if (!first) return null
-  // Bitcoin and a bot's profit are both in dollars, and no scale fits them both.
+  // Two coins, or a coin and a bot's profit, are all in dollars, and no scale fits them both.
   return series.every(
-    ({ data }) =>
-      UNITS[data] === UNITS[first.data] && isMoney(data) === isMoney(first.data)
+    (one) =>
+      UNITS[one.data] === UNITS[first.data] &&
+      (UNITS[one.data] !== "dollars" || pricedIn(one) === pricedIn(first))
   )
     ? series.every(({ data }) => data in ODDS)
       ? "percent"
@@ -97,6 +100,11 @@ const ODDS = {
   kalshi_odds: { label: "Kalshi's odds", of: "market" },
   blended_odds: { label: "Blended odds", of: "blended" },
 } as const
+
+const nameOf = (coin: string): string => coinOf(coin)?.name ?? coin
+/** "Ethereum: " in front of a line. Bitcoin is what a line is about when it does not say. */
+const named = (coin: string): string =>
+  coin === BITCOIN.id ? "" : `${nameOf(coin)}: `
 
 /** Asks for the same thing once, however many series need it. */
 function once<K, T>(read: (key: K) => Promise<T>): (key: K) => Promise<T> {
@@ -144,13 +152,15 @@ export async function buildChart(
   const from = now - asked.minutes * MINUTE
   const sources = new Set<string>()
 
-  const bitcoin = once(async (_: "bars") => {
-    const { closes, statuses } = await tools.history(now)
+  const coinBars = once(async (id: string) => {
+    const coin = coinOf(id)
+    if (!coin) throw new Missing(NO_SUCH_COIN)
+    const { closes, statuses } = await tools.history(now, coin)
     sources.add(
-      "Bitcoin: the official index that Kalshi publishes, by the minute."
+      `${coin.name}: the official index that Kalshi publishes, by the minute.`
     )
-    if (asked.minutes > BITCOIN_BACK)
-      sources.add("Bitcoin's price goes back 26 hours here.")
+    if (asked.minutes > COIN_BACK)
+      sources.add("The price of a coin goes back 26 hours here.")
     for (const { error } of statuses) if (error) sources.add(error)
     // A close belongs to the minute that ended with it.
     return barsOf(
@@ -214,9 +224,9 @@ export async function buildChart(
 
   async function draw(one: SeriesAsked): Promise<Drawn[]> {
     switch (one.data) {
-      case "bitcoin": {
-        const bars = await bitcoin("bars")
-        const label = one.label ?? "Bitcoin"
+      case "coin_price": {
+        const bars = await coinBars(one.coin)
+        const label = one.label ?? nameOf(one.coin)
         return one.style === "candles"
           ? [
               {
@@ -236,23 +246,22 @@ export async function buildChart(
               },
             ]
       }
-      case "bitcoin_average":
-      case "bitcoin_exponential_average":
-      case "bitcoin_rsi":
-      case "bitcoin_volatility": {
-        const bars = await bitcoin("bars")
+      case "coin_average":
+      case "coin_exponential_average":
+      case "coin_rsi":
+      case "coin_volatility": {
+        const bars = await coinBars(one.coin)
         const closes = bars.map(({ close }) => close)
         const [name, values] = {
-          bitcoin_average: () =>
+          coin_average: () =>
             ["Average", movingAverage(closes, one.bars)] as const,
-          bitcoin_exponential_average: () =>
+          coin_exponential_average: () =>
             [
               "Exponential average",
               exponentialAverage(closes, one.bars),
             ] as const,
-          bitcoin_rsi: () =>
-            ["RSI", relativeStrength(closes, one.bars)] as const,
-          bitcoin_volatility: () =>
+          coin_rsi: () => ["RSI", relativeStrength(closes, one.bars)] as const,
+          coin_volatility: () =>
             [
               "Volatility a year",
               volatility(closes, one.bars, barMinutes),
@@ -260,20 +269,20 @@ export async function buildChart(
         }[one.data]()
         return [
           {
-            label: one.label ?? `${name}, ${one.bars} bars`,
+            label: one.label ?? `${named(one.coin)}${name}, ${one.bars} bars`,
             style: one.style,
             points: onBars(bars, values),
           },
         ]
       }
-      case "bitcoin_bands": {
-        const bars = await bitcoin("bars")
+      case "coin_bands": {
+        const bars = await coinBars(one.coin)
         const { middle, upper, lower } = bands(
           bars.map(({ close }) => close),
           one.bars,
           one.widths
         )
-        const label = one.label ?? `Band, ${one.bars} bars`
+        const label = one.label ?? `${named(one.coin)}Band, ${one.bars} bars`
         const lines = [
           [`${label}, top`, upper],
           [`${label}, middle`, middle],
@@ -386,7 +395,7 @@ export async function buildChart(
         ),
         // Where a reading counts as high or low by custom.
         levels:
-          levels.length === 0 && series[0]?.data === "bitcoin_rsi"
+          levels.length === 0 && series[0]?.data === "coin_rsi"
             ? [
                 { value: 70, label: "High" },
                 { value: 30, label: "Low" },

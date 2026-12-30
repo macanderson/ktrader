@@ -9,7 +9,7 @@ const LIST = {
       name: "bot_start",
       title: "Start the bot",
       description: "Starts it.",
-      effect: "approve",
+      asksFirst: true,
       input: {
         type: "object",
         properties: {
@@ -23,7 +23,7 @@ const LIST = {
       name: "news_read",
       title: "Read news",
       description: "Reads it.",
-      effect: "read",
+      asksFirst: false,
       input: { type: "object", properties: {} },
     },
   ],

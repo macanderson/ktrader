@@ -31,9 +31,11 @@ flowchart LR
 
 ## Add something the backend can do
 
-1. Add the contract to `packages/capabilities/src/registry.ts`. Whatever touches money or a bot
-   has the effect `approve`. A test holds that list.
+1. Add the contract to `packages/capabilities/src/registry.ts` with one effect of
+   `CapabilityEffect` in `packages/core/src/platform/capability.ts`. `read` and `study` answer at
+   once. Every other effect asks the owner first.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing.
+3. One that answers at once also goes onto `WITHOUT_ASKING` in `may-call.ts`, by hand.
 
 The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
 a command of the bot or a scheduled job has no capability.
@@ -44,6 +46,9 @@ a command of the bot or a scheduled job has no capability.
   code that carries one out. Only the approvals route and the owner's own message reach it, and
   `boundary.test.ts` fails when anything else imports it. No model, tool, MCP client or command
   has a way to answer a request.
+- `callProblem` in core, the rule of `docs/shepherd.md`, is asked on every way in (`may-call.ts`). The
+  agent, MCP, the CLI and HTTP are agents there: they may read, run a backtest and ask. The owner who
+  says yes is a person. So a change that slipped past the requests would still be refused.
 - **An instruction is never an approval.** "Turn on the live money trade bot" makes a card. The
   answer comes after it: the button, or a clear yes in the next message.
 - **A yes in words counts** only when all of this holds: the card was on the owner's screen, it is

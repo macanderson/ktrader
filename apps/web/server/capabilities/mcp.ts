@@ -39,7 +39,7 @@ const problem = (id: Id | null, code: number, message: string): Response =>
   reply({ id, error: { code, message } })
 
 const INSTRUCTIONS =
-  "ktrader watches Kalshi's Bitcoin contracts and trades them with a bot. Tools that change something only ask: the owner has to approve each one in ktrader's web app. You cannot approve, and asking again does not help."
+  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Tools that change something only ask: the owner has to approve each one in ktrader's web app. You cannot approve, and asking again does not help."
 
 const toolsOf = () =>
   listAll().map(({ name, title, description, effect, input }) => ({

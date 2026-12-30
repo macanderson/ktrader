@@ -7,7 +7,8 @@ import type { Approval } from "@ktrader/capabilities/approval"
 import type {
   CapabilityName,
   InputOf,
-  NamesWith,
+  ChangeName,
+  ReaderName,
 } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
@@ -34,10 +35,10 @@ export interface Change<Name extends CapabilityName> {
 }
 
 export type Changes = {
-  [Name in NamesWith<"approve">]: Change<Name>
+  [Name in ChangeName]: Change<Name>
 }
 export type Readers = {
-  [Name in NamesWith<"read" | "run">]: Reader<Name>
+  [Name in ReaderName]: Reader<Name>
 }
 
 export const yes = <T>(value: T): Answer<T> => ({ ok: true, value })

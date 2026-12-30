@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { KalshiRest } from "@ktrader/kalshi/rest"
-import { createMinuteHistory } from "@ktrader/live/history"
+import { createMinuteHistories } from "@ktrader/live/history"
 
 import { deployedJobsHealth } from "../../app/api/jobs/health/health"
 import { deployedCheck } from "../../app/api/kalshi/check/check"
@@ -28,8 +28,8 @@ export interface Tools {
   bot(side: BotSide): Promise<BotTools>
   backtest: BacktestTools
   rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
-  /** Bitcoin by the minute, over the last 26 hours. */
-  history: ReturnType<typeof createMinuteHistory>
+  /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
+  history: ReturnType<typeof createMinuteHistories>
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
   startJob: typeof startJob
@@ -37,7 +37,7 @@ export interface Tools {
 
 // Kept between requests: they remember what no longer changes and how much may be asked.
 const rest = new KalshiRest()
-const history = createMinuteHistory(rest)
+const history = createMinuteHistories(rest)
 
 export function openTools(viewer: Viewer): Tools {
   const now = (): number => Date.now()

@@ -15,7 +15,7 @@ import {
   settle,
   take,
 } from "@ktrader/capabilities/approval"
-import { CAPABILITIES, type NamesWith } from "@ktrader/capabilities/registry"
+import { CAPABILITIES, type ChangeName } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
 import { logError } from "../log"
@@ -23,6 +23,7 @@ import { logError } from "../log"
 import { mayUse } from "./access"
 import { type Change, type Context, no, yes } from "./handler"
 import { CHANGES } from "./handlers"
+import { personProblem } from "./may-call"
 import { approvalWith, changeApprovals, readApprovals } from "./store"
 
 const OVER = no(
@@ -81,7 +82,12 @@ async function carryOut(
     return { ok: false, outcome: CHANGED }
   if (!mayUse(context.viewer, needs))
     return { ok: false, outcome: "This account does not include this." }
-  const name = one.capability as NamesWith<"approve">
+  const name = one.capability as ChangeName
+  const problem = personProblem(name, read.data as Record<string, unknown>, {
+    viewer: context.viewer,
+    now: context.tools.now(),
+  })
+  if (problem !== null) return { ok: false, outcome: problem }
   const change = CHANGES[name] as Change<typeof name>
   const plan = await change.prepare(read.data as never, context)
   if (!plan.ok) return { ok: false, outcome: plan.refusal.error }

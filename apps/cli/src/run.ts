@@ -9,7 +9,7 @@ interface Listed {
   name: string
   title: string
   description: string
-  effect: "read" | "run" | "approve"
+  asksFirst: boolean
   input: Schema
 }
 
@@ -39,7 +39,13 @@ class Problem extends Error {}
 const plural = (types: string[]): string =>
   types.map((type) => (type === "null" ? "none" : type)).join(" or ")
 
-function describe({ name, title, description, effect, input }: Listed): string {
+function describe({
+  name,
+  title,
+  description,
+  asksFirst,
+  input,
+}: Listed): string {
   const required = new Set(input.required ?? [])
   const flags = Object.entries(input.properties ?? {}).map(([key, one]) =>
     [
@@ -58,9 +64,7 @@ function describe({ name, title, description, effect, input }: Listed): string {
   return [
     `${name}: ${title}`,
     description,
-    ...(effect === "approve"
-      ? ["This only asks. You approve it in the app."]
-      : []),
+    ...(asksFirst ? ["This only asks. You approve it in the app."] : []),
     ...flags,
   ].join("\n")
 }
@@ -128,7 +132,7 @@ export async function run(
     if (first === "help") {
       out(
         rest[0] === undefined
-          ? `${HELP}\n\n${capabilities.map(({ name, title, effect }) => `  ${name.padEnd(22)}${title}${effect === "approve" ? " *" : ""}`).join("\n")}\n\n* waits for your approval in the app`
+          ? `${HELP}\n\n${capabilities.map(({ name, title, asksFirst }) => `  ${name.padEnd(22)}${title}${asksFirst ? " *" : ""}`).join("\n")}\n\n* waits for your approval in the app`
           : describe(find(rest[0]))
       )
       return EXIT.done

@@ -4,8 +4,17 @@
  * so every fact that the yes rests on belongs into the details, and nothing that moves by
  * itself. `run` goes through the same services as the pages.
  */
-import type { MoneySizing, RiskLimits, Rule } from "@ktrader/core"
-import { defaultPlan, knowsMoney, ruleChecksum, usesMoney } from "@ktrader/core"
+import type { BotPlan, RiskLimits, Rule } from "@ktrader/core"
+import {
+  defaultPlan,
+  knowsMoney,
+  knowsShares,
+  ruleChecksum,
+  usesMoney,
+} from "@ktrader/core"
+import type { EdgeFollowing } from "@ktrader/core/edge-track"
+import type { MoneyShares } from "@ktrader/core/money"
+import { edgeFollowing, followsEdge } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { moveProblem } from "@ktrader/core/release"
 import {
@@ -21,14 +30,23 @@ import { dollars } from "@ktrader/ui/lib/format"
 import { readBot, saveOwnPrice, sendCommand } from "../../app/api/bot/service"
 import { saveAccount } from "../../app/api/settings/service"
 import type { BotCommand, BotReading } from "../../app/bot/api"
-import { LIMIT_FIELDS, limitProblem, limitWords } from "../../app/bot/limits"
-import { moneyProblem, settingsNow, sizingSentence } from "../../app/bot/money"
+import { isLossShare, LIMIT_FIELDS, limitProblem } from "../../app/bot/limits"
+import {
+  boundsSentence,
+  followsSentence,
+  moneyProblem,
+  needsShares,
+  settingsNow,
+  sizingSentence,
+} from "../../app/bot/money"
+import { setName } from "../../app/bot/plan-words"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import type { BotSide } from "../../app/bot/side"
 import {
   lostWords,
   noBotForReal,
   OLD_BOT,
+  OLD_FOR_SHARES,
   PAPER_RUN_TERMS,
   positionWords,
   spanWords,
@@ -37,9 +55,9 @@ import { ruleOf } from "../../app/strategies/names"
 import { commit, readSetup } from "../../lib/backtest/server/service"
 import type { Answer } from "../http"
 
-import { reactionOf, ruleMeant, runHere } from "./backtests"
+import { reactionOf, ruleMeant, runHere, sizingOf } from "./backtests"
 import { type Changes, type Context, no, type Plan, yes } from "./handler"
-import { plainRule } from "./plain"
+import { legMarkets, limitNow, plainRule } from "./plain"
 
 const MINUTE = 60_000
 
@@ -92,9 +110,9 @@ async function readingOf(
   return answer
 }
 
-const limitDetails = (limits: RiskLimits): Detail[] =>
+const limitDetails = (limits: RiskLimits, shares?: MoneyShares): Detail[] =>
   LIMIT_FIELDS.map((field) =>
-    detail(field.label, limitWords(field, limits[field.key]))
+    detail(field.label, limitNow(field, limits, shares))
   )
 
 async function send(
@@ -115,7 +133,7 @@ async function send(
 type LimitsAsked = Parameters<Changes["bot_set_limits"]["prepare"]>[0]["limits"]
 const SCALE = { dollars: DOLLAR, count: 1, percent: 1, seconds: 1 } as const
 const LIMIT_OF: Record<
-  keyof LimitsAsked,
+  Exclude<keyof LimitsAsked, `${string}Percent`>,
   { key: keyof RiskLimits; scale: number }
 > = {
   maxOrderContracts: { key: "maxOrderContracts", scale: SCALE.count },
@@ -130,14 +148,35 @@ const LIMIT_OF: Record<
   minSecondsToClose: { key: "minSecondsToClose", scale: SCALE.seconds },
 }
 
-/** The limits with some of them changed, or what is wrong with a new one. */
+const SHARE_OF = {
+  maxMarketLossPercent: "maxMarketLoss",
+  maxOpenLossPercent: "maxOpenLoss",
+  maxDailyLossPercent: "maxDailyLoss",
+  maxTotalLossPercent: "maxTotalLoss",
+  maxDrawdownPercent: "maxDrawdown",
+} as const satisfies Partial<Record<keyof LimitsAsked, keyof RiskLimits>>
+
+const TWICE = no(
+  400,
+  "bad_limits",
+  "Give an amount in dollars or as a percent of the account, not both."
+)
+
+/** Percent as the share that the bot reads: 5 is 0.05. */
+const share = (percent: number): number => Math.round(percent * 100) / 10_000
+
+/**
+ * The amounts of money with some of them changed. A sum and a share of the account take
+ * each other's place, as on the Bot page.
+ */
 function withLimits(
-  limits: RiskLimits,
+  now: { limits: RiskLimits; shares?: MoneyShares },
   asked: LimitsAsked = {}
-): Answer<RiskLimits> {
-  const next: Record<string, number | null> = { ...limits }
+): Answer<{ limits: RiskLimits; shares: MoneyShares }> {
+  const limits: Record<string, number | null> = { ...now.limits }
+  const shares: MoneyShares = { ...now.shares }
   for (const [name, { key, scale }] of Object.entries(LIMIT_OF)) {
-    const value = asked[name as keyof LimitsAsked]
+    const value = asked[name as keyof typeof LIMIT_OF]
     if (value === undefined) continue
     const field = LIMIT_FIELDS.find((one) => one.key === key)
     const stored = value === null ? null : Math.round(value * scale)
@@ -145,25 +184,38 @@ function withLimits(
       stored === null || !field ? null : limitProblem(field, stored)
     if (problem !== null)
       return no(400, "bad_limits", `${field?.label}: ${problem}`)
-    next[key] = stored
+    limits[key] = stored
+    if (isLossShare(key)) delete shares[key]
   }
-  return yes(next as unknown as RiskLimits)
+  for (const [name, key] of Object.entries(SHARE_OF)) {
+    const percent = asked[name as keyof typeof SHARE_OF]
+    if (percent === undefined) continue
+    if (asked[`${key}Dollars`] != null) return TWICE
+    limits[key] = null
+    shares[key] = share(percent)
+  }
+  return yes({ limits: limits as unknown as RiskLimits, shares })
 }
 
-const limitChanges = (from: RiskLimits, to: RiskLimits): Detail[] =>
-  LIMIT_FIELDS.filter(({ key }) => from[key] !== to[key]).map((field) =>
-    detail(
-      field.label,
-      `From ${limitWords(field, from[field.key])} to ${limitWords(field, to[field.key])}`
+const limitChanges = (
+  from: { limits: RiskLimits; shares?: MoneyShares },
+  to: { limits: RiskLimits; shares?: MoneyShares }
+): Detail[] =>
+  LIMIT_FIELDS.flatMap((field) => {
+    const [before, after] = [from, to].map((one) =>
+      limitNow(field, one.limits, one.shares)
     )
-  )
+    return before === after
+      ? []
+      : [detail(field.label, `From ${before} to ${after}`)]
+  })
 
 /** The money settings as they will be, from what is there and what was asked. */
 function nextMoney(
   input: Parameters<Changes["bot_set_money"]["prepare"]>[0],
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" }>> {
-  const { side, sizing, minTradeDollars, maxTradeDollars } = input
+  const { side, sizing, followsEdge } = input
   const now = settingsNow(reading)
   const newAccount = input.paperAccountDollars !== undefined
   if (newAccount && side === "real")
@@ -172,12 +224,39 @@ function nextMoney(
       "bad_money",
       "With real money the account is the one at Kalshi, so there is none to open."
     )
-  const limits = withLimits(now.limits, input.limits)
-  if (!limits.ok) return limits
-  const asked: MoneySizing =
-    sizing?.kind === "dollars"
-      ? { kind: "dollars", dollars: Math.round(sizing.dollars * DOLLAR) }
-      : (sizing ?? now.money.sizing)
+  const limited = withLimits(
+    { limits: now.limits, shares: now.money.shares },
+    input.limits
+  )
+  if (!limited.ok) return limited
+  const { limits, shares } = limited.value
+
+  let { minTrade, maxTrade } = now.money
+  if (input.minTradeDollars !== undefined) {
+    if (input.minTradePercent !== undefined) return TWICE
+    minTrade = Math.round(input.minTradeDollars * DOLLAR)
+    delete shares.minTrade
+  }
+  if (input.maxTradeDollars !== undefined) {
+    if (input.maxTradePercent !== undefined && input.maxTradeDollars !== null)
+      return TWICE
+    maxTrade =
+      input.maxTradeDollars === null
+        ? null
+        : Math.round(input.maxTradeDollars * DOLLAR)
+    delete shares.maxTrade
+  }
+  if (input.minTradePercent !== undefined) {
+    minTrade = 0
+    shares.minTrade = share(input.minTradePercent)
+  }
+  if (input.maxTradePercent !== undefined) {
+    maxTrade = null
+    shares.maxTrade = share(input.maxTradePercent)
+  }
+  const edge = followsEdge
+    ? { ...edgeFollowing(now.money), ...followsEdge }
+    : now.money.edge
   const next = {
     bankroll:
       side === "real"
@@ -185,28 +264,66 @@ function nextMoney(
         : newAccount
           ? Math.round((input.paperAccountDollars ?? 0) * DOLLAR)
           : now.money.bankroll,
-    sizing: asked,
-    minTrade:
-      minTradeDollars === undefined
-        ? now.money.minTrade
-        : Math.round(minTradeDollars * DOLLAR),
-    maxTrade:
-      maxTradeDollars === undefined
-        ? now.money.maxTrade
-        : maxTradeDollars === null
-          ? null
-          : Math.round(maxTradeDollars * DOLLAR),
+    sizing: sizing ? sizingOf(sizing) : now.money.sizing,
+    minTrade,
+    maxTrade,
+    ...(Object.keys(shares).length > 0 && { shares }),
+    ...(edge && { edge }),
   }
   const problem = moneyProblem(next, side === "paper")
-  return problem === null
-    ? yes({ kind: "money", money: next, limits: limits.value, newAccount })
-    : no(400, "bad_money", problem)
+  if (problem !== null) return no(400, "bad_money", problem)
+  if (needsShares(next) && !knowsShares(reading.status))
+    return no(409, "old_bot", OLD_FOR_SHARES)
+  return yes({ kind: "money", money: next, limits, newAccount })
 }
 
-/** The rule that a start puts on duty: the one that is assigned, or else the first of the catalog. */
-const startRule = ({ control }: BotReading): Rule =>
-  (paperRunStart(control) === null ? control.plan : null)?.rule ??
-  defaultPlan().rule
+/**
+ * The command for new limits alone. Where the trading settings are used, they hold the
+ * shares of the account too, so the limits go with them.
+ */
+function nextLimits(
+  side: BotSide,
+  asked: LimitsAsked,
+  reading: BotReading
+): Answer<Extract<BotCommand, { kind: "money" | "limits" }>> {
+  if (usesMoney(reading.control) && knowsMoney(reading.status))
+    return nextMoney({ side, limits: asked }, reading)
+  const next = withLimits(settingsNow(reading), asked)
+  if (!next.ok) return next
+  return Object.keys(next.value.shares).length > 0
+    ? no(
+        409,
+        "sums_only",
+        "This bot reads limits as sums in dollars only. Ask for dollars."
+      )
+    : yes({ kind: "limits", limits: next.value.limits })
+}
+
+const sharesOf = (
+  command: Extract<BotCommand, { kind: "money" | "limits" }>
+): MoneyShares | undefined =>
+  command.kind === "money" ? command.money.shares : undefined
+
+const edgeWords = ({ follows, priorOrders, halfLifeDays }: EdgeFollowing) =>
+  `${follows ? "Follows the measured edge" : "Does not follow the measured edge"}, estimate counts as ${priorOrders} orders, results count half after ${halfLifeDays} days`
+
+/** The plan that a start puts on duty: the one that is assigned, or else the first of the catalog. */
+const startPlan = ({ control }: BotReading): BotPlan =>
+  (paperRunStart(control) === null ? control.plan : null) ?? defaultPlan()
+
+const planName = (of: BotPlan): string =>
+  of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
+
+/** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
+const planDetails = (of: BotPlan): Detail[] =>
+  of.kind === "rule"
+    ? ruleDetails(of.rule)
+    : of.legs.flatMap((leg, index) => [
+        detail(`Strategy ${index + 1}`, nameOf(leg.rule)),
+        detail(`Trades ${index + 1}`, legMarkets(leg)),
+        detail(`Rule ${index + 1}`, plainRule(leg.rule)),
+        detail(`Fingerprint ${index + 1}`, ruleChecksum(leg.rule)),
+      ])
 
 export const changes: Changes = {
   bot_start: {
@@ -229,18 +346,18 @@ export const changes: Changes = {
       return plan(
         `Start ${BOT[side]}, ${until}. It then buys and sells by itself.`,
         money(side),
-        ...ruleDetails(startRule(reading)),
+        ...planDetails(startPlan(reading)),
         // Otherwise the rule itself says how much, and so do its words above.
         ...(usesMoney(reading.control)
           ? [
               detail("Size", sizingSentence(size.sizing)),
-              detail(
-                "Largest trade",
-                size.maxTrade === null ? "No limit" : dollars(size.maxTrade)
-              ),
+              detail("Bounds of a trade", boundsSentence(size)),
+              ...(followsEdge(size)
+                ? [detail("Measured edge", followsSentence(size))]
+                : []),
             ]
           : []),
-        ...limitDetails(limits)
+        ...limitDetails(limits, size.shares)
       )
     },
     run: ({ side, minutes }, context) =>
@@ -285,10 +402,13 @@ export const changes: Changes = {
     async prepare({ side, limits }, context) {
       const read = await readingOf(side, context)
       if (!read.ok) return read
-      const now = settingsNow(read.value).limits
-      const next = withLimits(now, limits)
+      const now = settingsNow(read.value)
+      const next = nextLimits(side, limits, read.value)
       if (!next.ok) return next
-      const changed = limitChanges(now, next.value)
+      const changed = limitChanges(
+        { limits: now.limits, shares: now.money.shares },
+        { limits: next.value.limits, shares: sharesOf(next.value) }
+      )
       return changed.length === 0
         ? no(409, "no_change", "These limits are set like this already.")
         : plan(`Change the limits of ${BOT[side]}.`, money(side), ...changed)
@@ -296,14 +416,9 @@ export const changes: Changes = {
     async run({ side, limits }, context) {
       const read = await readingOf(side, context)
       if (!read.ok) return read
-      const next = withLimits(settingsNow(read.value).limits, limits)
+      const next = nextLimits(side, limits, read.value)
       return next.ok
-        ? send(
-            side,
-            { kind: "limits", limits: next.value },
-            context,
-            `Changed the limits of ${BOT[side]}.`
-          )
+        ? send(side, next.value, context, `Changed the limits of ${BOT[side]}.`)
         : next
     },
   },
@@ -324,8 +439,11 @@ export const changes: Changes = {
       if (!next.ok) return next
       const now = settingsNow(read.value)
       const { money: size, limits, newAccount } = next.value
-      const trade = (value: number | null): string =>
-        value === null ? "no limit" : dollars(value)
+      const [before, after] = [boundsSentence(now.money), boundsSentence(size)]
+      const [edge, nextEdge] = [
+        edgeWords(edgeFollowing(now.money)),
+        edgeWords(edgeFollowing(size)),
+      ]
       const changed = [
         ...(JSON.stringify(now.money.sizing) === JSON.stringify(size.sizing)
           ? []
@@ -333,21 +451,17 @@ export const changes: Changes = {
               detail("Size now", sizingSentence(now.money.sizing)),
               detail("Size from then on", sizingSentence(size.sizing)),
             ]),
-        ...(now.money.minTrade === size.minTrade
+        ...(before === after
           ? []
           : [
-              detail(
-                "Smallest trade",
-                `From ${trade(now.money.minTrade)} to ${trade(size.minTrade)}`
-              ),
+              detail("Bounds of a trade now", before),
+              detail("Bounds from then on", after),
             ]),
-        ...(now.money.maxTrade === size.maxTrade
+        ...(edge === nextEdge
           ? []
           : [
-              detail(
-                "Largest trade",
-                `From ${trade(now.money.maxTrade)} to ${trade(size.maxTrade)}`
-              ),
+              detail("Measured edge now", edge),
+              detail("Measured edge from then on", nextEdge),
             ]),
         ...(newAccount
           ? [
@@ -357,7 +471,10 @@ export const changes: Changes = {
               ),
             ]
           : []),
-        ...limitChanges(now.limits, limits),
+        ...limitChanges(
+          { limits: now.limits, shares: now.money.shares },
+          { limits, shares: size.shares }
+        ),
       ]
       return changed.length === 0
         ? no(409, "no_change", "These settings are like this already.")
@@ -416,7 +533,7 @@ export const changes: Changes = {
       return plan(
         `Put another strategy on duty for ${BOT[side]}.`,
         money(side),
-        detail("Strategy now", nameOf(startRule(read.value))),
+        detail("Strategy now", planName(startPlan(read.value))),
         ...ruleDetails(rule),
         detail(
           "When",
@@ -603,6 +720,7 @@ export const changes: Changes = {
           ruleId: input.ruleId,
           reaction: reactionOf(input),
         },
+        input,
         context
       )
       return answer.ok

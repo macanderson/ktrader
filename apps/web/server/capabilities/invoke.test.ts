@@ -1,7 +1,7 @@
 import { chartInput } from "@ktrader/capabilities/chart"
 import {
-  CAPABILITIES,
   type CapabilityName,
+  isChange,
   NAMES,
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
@@ -170,7 +170,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
 }
 
 describe("every capability", () => {
-  it.each(NAMES.filter((name) => CAPABILITIES[name].effect === "approve"))(
+  it.each(NAMES.filter(isChange))(
     "%s asks in plain words, or says why it cannot",
     async (name) => {
       const [input, refusal] = CHANGES[name] ?? [{}, null]
@@ -210,11 +210,11 @@ describe("every capability", () => {
     chart_draw: {
       title: "Bitcoin",
       minutes: 60,
-      panes: [{ series: [{ data: "bitcoin" }] }],
+      panes: [{ series: [{ data: "coin_price" }] }],
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
   }
-  it.each(NAMES.filter((name) => CAPABILITIES[name].effect !== "approve"))(
+  it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
     async (name) => {
       const answer = await invoke(name, INPUTS[name] ?? {}, asker)
@@ -230,6 +230,19 @@ describe("every capability", () => {
       expect(await readApprovals(tools.store, OWNER)).toEqual([])
     }
   )
+
+  it("reads any coin that is followed, and names them when one is not", async () => {
+    const read = vi.spyOn(tools, "history")
+    await invoke("coin_history", { coin: "ETH" }, asker)
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ name: "Ethereum" })
+    for (const name of ["coin_history", "markets_list"])
+      expect(await invoke(name, { coin: "ABC" }, asker)).toMatchObject({
+        refusal: { error: expect.stringMatching(/BTC, ETH/) as string },
+      })
+    const event = vi.spyOn(tools.rest, "event")
+    await invoke("markets_list", { coin: "ETH" }, asker)
+    expect(event.mock.calls[0]?.[0]).toMatch(/^KXETH15M-/)
+  })
 
   it("says what is wrong with an input", async () => {
     const answer = await invoke("bot_start", { side: "both" }, asker)
@@ -257,11 +270,11 @@ describe("a chart", () => {
       panes: [
         {
           series: [
-            { data: "bitcoin", style: "candles" },
-            { data: "bitcoin_average", bars: 20 },
+            { data: "coin_price", style: "candles" },
+            { data: "coin_average", bars: 20 },
           ],
         },
-        { series: [{ data: "bitcoin_rsi", bars: 14 }] },
+        { series: [{ data: "coin_rsi", bars: 14 }] },
       ],
     })) as {
       panes: {
@@ -283,7 +296,10 @@ describe("a chart", () => {
         minutes: 60,
         panes: [
           {
-            series: [{ data: "bitcoin" }, { data: "bot_profit", side: "real" }],
+            series: [
+              { data: "coin_price" },
+              { data: "bot_profit", side: "real" },
+            ],
           },
         ],
       })
@@ -304,7 +320,7 @@ describe("a chart", () => {
     const asks = chartInput.parse({
       title: "Bitcoin",
       minutes: 1_440,
-      panes: [{ series: [{ data: "bitcoin" }] }],
+      panes: [{ series: [{ data: "coin_price" }] }],
     })
     const answer = await invoke("chart_draw", asks, asker)
     if (!answer.ok) throw new Error(answer.refusal.error)
@@ -313,6 +329,17 @@ describe("a chart", () => {
 })
 
 describe("the colours and units of a pane", () => {
+  it("never puts two coins on one scale", () => {
+    const price = { data: "coin_price", style: "line" } as const
+    expect(unitOf([{ ...price, coin: "BTC" }])).toBe("dollars")
+    expect(
+      unitOf([
+        { ...price, coin: "BTC" },
+        { ...price, coin: "ETH" },
+      ])
+    ).toBeNull()
+  })
+
   it("gives every line its own, and Kalshi and ktrader always theirs", () => {
     expect(
       huesOf([
@@ -322,7 +349,7 @@ describe("the colours and units of a pane", () => {
         { data: "kalshi_odds" },
       ])
     ).toEqual(["sign", "line-1", "main", "kalshi"])
-    expect(huesOf([{ data: "bitcoin" }, { data: "bitcoin_bands" }])).toEqual([
+    expect(huesOf([{ data: "coin_price" }, { data: "coin_bands" }])).toEqual([
       "main",
       "line-1",
     ])
@@ -338,7 +365,10 @@ describe("the colours and units of a pane", () => {
     expect(unitOf([odds])).toBe("percent")
     expect(unitOf([price, odds])).toBe("cents")
     expect(
-      unitOf([odds, { data: "bitcoin_volatility", bars: 5, style: "line" }])
+      unitOf([
+        odds,
+        { data: "coin_volatility", coin: "BTC", bars: 5, style: "line" },
+      ])
     ).toBeNull()
   })
 })

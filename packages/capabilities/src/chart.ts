@@ -6,6 +6,12 @@
 import { z } from "zod"
 
 const side = z.enum(["real", "paper"])
+/** The server knows which coins are followed, and names them when it is given another. */
+export const coin = z
+  .string()
+  .regex(/^[A-Z0-9]{2,10}$/)
+  .default("BTC")
+  .describe("The symbol of a coin: BTC, ETH, SOL.")
 const label = z
   .string()
   .max(60)
@@ -13,24 +19,26 @@ const label = z
   .describe("Name in the legend. Left out, ktrader names it.")
 const period = z.int().min(2).max(500)
 
-/** Every way to draw Bitcoin or something worked out from it. */
 const line = z.enum(["line", "area", "steps"]).default("line")
 
 const series = z.discriminatedUnion("data", [
   z.strictObject({
-    data: z.literal("bitcoin"),
+    data: z.literal("coin_price"),
     label,
+    coin,
     style: z.enum(["line", "area", "candles"]).default("line"),
   }),
   z.strictObject({
-    data: z.enum(["bitcoin_average", "bitcoin_exponential_average"]),
+    data: z.enum(["coin_average", "coin_exponential_average"]),
     label,
+    coin,
     style: line,
     bars: period.describe("Bars in the average, for example 20."),
   }),
   z.strictObject({
-    data: z.literal("bitcoin_bands"),
+    data: z.literal("coin_bands"),
     label,
+    coin,
     bars: period.default(20),
     widths: z
       .number()
@@ -40,8 +48,9 @@ const series = z.discriminatedUnion("data", [
       .describe("Standard deviations from the average to each band."),
   }),
   z.strictObject({
-    data: z.enum(["bitcoin_rsi", "bitcoin_volatility"]),
+    data: z.enum(["coin_rsi", "coin_volatility"]),
     label,
+    coin,
     style: line,
     bars: period.default(14),
   }),
@@ -95,7 +104,7 @@ export const chartInput = z.strictObject({
     .max(43_200)
     .default(360)
     .describe(
-      "How far back. Bitcoin goes back 1,560 minutes, odds 480. A bot's profit always shows its whole run."
+      "How far back. A coin goes back 1,560 minutes, odds 480. A bot's profit always shows its whole run."
     ),
   barMinutes: z
     .int()
@@ -126,7 +135,7 @@ export const chartInput = z.strictObject({
     .min(1)
     .max(3)
     .describe(
-      "From top to bottom, on one time axis. Everything in one pane shares a unit."
+      "From top to bottom, on one time axis. Everything in one pane shares a unit, and the prices of two coins never share one."
     ),
 })
 export type ChartAsked = z.infer<typeof chartInput>

@@ -656,7 +656,7 @@ export interface AssignedStrategy {
 const versionWith = (hash: string): CatalogVersion | undefined =>
   STRATEGY_VERSIONS.find((version) => version.hash === hash)
 
-const strategyName = (hash: string): string => {
+export const strategyName = (hash: string): string => {
   const version = versionWith(hash)
   return version ? versionName(version) : OWN_RULE
 }

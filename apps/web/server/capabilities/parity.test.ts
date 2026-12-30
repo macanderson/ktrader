@@ -46,7 +46,8 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "session/csp": "Browsers report blocked content here.",
   "session/sign-out": "It ends a browser's session.",
   settings: ["settings_read", "settings_save"],
-  start: ["markets_list", "signals_now", "bitcoin_history"],
+  start: ["markets_list", "signals_now", "coin_history"],
+  "strategies/results": ["strategies_list", "strategy_read"],
   "strategies/delete": ["rule_delete"],
   stream: ["market_read", "signals_now"],
 }

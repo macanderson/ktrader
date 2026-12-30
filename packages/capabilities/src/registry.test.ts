@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 
 import { chartSummary } from "./chart"
-import { CAPABILITIES, listAll, NAMES } from "./registry"
+import { CAPABILITIES, isChange, listAll, NAMES } from "./registry"
 
 /**
  * What may happen without the owner's yes. A name comes onto this list only when it can
@@ -10,17 +10,17 @@ import { CAPABILITIES, listAll, NAMES } from "./registry"
 const WITHOUT_ASKING = ["backtest_run"]
 
 it("asks the owner for every change", () => {
-  expect(NAMES.filter((name) => CAPABILITIES[name].effect === "run")).toEqual(
-    WITHOUT_ASKING
-  )
+  expect(
+    NAMES.filter(
+      (name) => !isChange(name) && CAPABILITIES[name].effect !== "read"
+    )
+  ).toEqual(WITHOUT_ASKING)
   // A name that sounds like a change has to be one that asks.
   const CHANGES =
     /^(start|stop|set|save|assign|clear|move|commit|delete|run|look)$/
   for (const name of NAMES)
     if (name.split("_").some((word) => CHANGES.test(word)))
-      expect(CAPABILITIES[name].effect, name).toBe(
-        WITHOUT_ASKING.includes(name) ? "run" : "approve"
-      )
+      expect(isChange(name), name).toBe(!WITHOUT_ASKING.includes(name))
 })
 
 it("lists each as a tool that every model and MCP client can read", () => {
@@ -34,7 +34,7 @@ it("lists each as a tool that every model and MCP client can read", () => {
 
 it("tells a model that it cannot approve anything", () => {
   for (const name of NAMES)
-    if (CAPABILITIES[name].effect === "approve")
+    if (isChange(name))
       expect(CAPABILITIES[name].description, name).toMatch(/owner/i)
 })
 

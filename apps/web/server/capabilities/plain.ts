@@ -2,7 +2,14 @@
  * The backend's own records in the units that a person says: dollars, cents, whole
  * contracts and times as text. A model reads 5_250_000 micro-dollars wrong sooner or later.
  */
-import type { BacktestStats, Micros, Order, Rule } from "@ktrader/core"
+import type {
+  BacktestStats,
+  Micros,
+  Order,
+  RiskLimits,
+  Rule,
+} from "@ktrader/core"
+import type { MoneyShares } from "@ktrader/core/money"
 import type {
   BotTrade,
   OrderStats,
@@ -10,14 +17,32 @@ import type {
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
 import { DOLLAR } from "@ktrader/core/units"
-import type { MarketKind } from "@ktrader/core"
+import type { BotPlan, MarketKind } from "@ktrader/core"
+import type { PlanLeg } from "@ktrader/core/plan-legs"
+import { sumsOf } from "@ktrader/core/records/turn-counts"
+import type { Tally } from "@ktrader/core/records/turn-counts"
+import { COINS } from "@ktrader/kalshi/coins"
 import { contractName } from "@ktrader/ui/lib/words"
 
 import type { BotReading, RunView } from "../../app/bot/api"
-import { LIMIT_FIELDS, limitWords } from "../../app/bot/limits"
-import { settingsNow, sizingSentence } from "../../app/bot/money"
+import {
+  isLossShare,
+  LIMIT_FIELDS,
+  limitWords,
+  shareWords as shareOfAccount,
+} from "../../app/bot/limits"
+import type { LimitField } from "../../app/bot/limits"
+import {
+  boundsSentence,
+  followsSentence,
+  settingsNow,
+  sizingSentence,
+} from "../../app/bot/money"
+import { legName, seriesName, shareWords } from "../../app/bot/plan-words"
 import { lostOrders } from "../../app/bot/reading"
-import { runningWords, strategyNow } from "../../app/bot/words"
+import { speedWords } from "../../app/bot/speed-words"
+import { lookWords, orderWords } from "../../app/bot/turn-words"
+import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
 
 /** Cents, contracts and dollars all have two decimals in their stored units, or six. */
 const HUNDREDTHS = 100
@@ -54,17 +79,48 @@ export const contractWords = (market: {
     title: market.ticker,
   })
 
+/** A limit in words. A share of the account takes the place of the sum of the same name. */
+export function limitNow(
+  field: LimitField,
+  limits: RiskLimits,
+  shares: MoneyShares = {}
+): string {
+  const share = isLossShare(field.key) ? shares[field.key] : undefined
+  return share !== undefined && isLossShare(field.key)
+    ? shareOfAccount(field.key, share)
+    : limitWords(field, limits[field.key])
+}
+
 export const plainLimits = (
-  limits: BotReading["control"]["limits"]
+  limits: RiskLimits,
+  shares?: MoneyShares
 ): Record<string, string> =>
   Object.fromEntries(
-    LIMIT_FIELDS.map((field) => [
-      field.label,
-      limitWords(field, limits[field.key]),
-    ])
+    LIMIT_FIELDS.map((field) => [field.label, limitNow(field, limits, shares)])
   )
 
 export const plainRule = (rule: Rule): string => ruleInWords(rule).sentence
+
+/** What a plan trades. A plan of one rule trades the series for its kind of contract. */
+export const plainPlan = (plan: BotPlan) =>
+  plan.kind === "set"
+    ? plan.legs.map((leg) => ({
+        strategy: legName(leg.rule),
+        on: legMarkets(leg),
+        rule: plainRule(leg.rule),
+      }))
+    : [{ strategy: legName(plan.rule), rule: plainRule(plan.rule) }]
+
+/** "Bitcoin with 50% of the stake, Ethereum with 100% of the stake". */
+export const legMarkets = ({ markets }: Pick<PlanLeg, "markets">): string =>
+  markets
+    .map(
+      ({ series, share }) =>
+        `${seriesName(series)} with ${shareWords(share)} of the stake`
+    )
+    .join(", ")
+
+export const NO_SUCH_COIN = `This coin is not followed. These are: ${COINS.map(({ id }) => id).join(", ")}.`
 
 export const plainOrder = (order: Order) => ({
   clientId: order.clientId,
@@ -96,6 +152,17 @@ export const plainStats = (stats: BacktestStats) => ({
   worstDayDollars: inDollars(stats.worstDay),
   bestDayDollars: inDollars(stats.bestDay),
 })
+
+/** What an account made of a run: the money at its start and at its end. */
+export const plainMoney = ({
+  start,
+  end,
+  days,
+}: {
+  start: Micros
+  end: Micros
+  days: number
+}) => ({ startDollars: inDollars(start), endDollars: inDollars(end), days })
 
 export const plainTrade = (trade: BotTrade) => ({
   ticker: trade.ticker,
@@ -139,13 +206,23 @@ export const plainOrderStats = (stats: OrderStats) => ({
 export const plainRun = (run: RunView) => ({
   id: run.id,
   mode: run.mode,
-  rule: plainRule(run.plan.rule),
+  trades: plainPlan(run.plan),
+  limitsAtTheStart: plainLimits(run.limits),
+  limitsChanged: run.limitChanges.map(({ ts, limits }) => ({
+    time: at(ts),
+    limits: plainLimits(limits),
+  })),
   started: at(run.startedTs),
   ended: at(run.endedTs),
   stopReason: run.stopReason,
   profitDollars: inDollars(run.pnl),
   feesDollars: inDollars(run.fees),
 })
+
+const counted = (tally: Tally): string => {
+  const sums = sumsOf(tally)
+  return `${lookWords(sums)} ${orderWords(sums)}`
+}
 
 export function plainReading(reading: BotReading) {
   const { control, permission, status, release } = reading
@@ -164,13 +241,14 @@ export function plainReading(reading: BotReading) {
     planProblem: reading.planProblem,
     storage: reading.storage,
     strategy: strategyNow(reading),
+    trades: control.plan && plainPlan(control.plan),
     until: permission.ok ? (at(control.armedUntil) ?? "stopped by you") : null,
     size: sizingSentence(money.sizing),
-    smallestTradeDollars: inDollars(money.minTrade),
-    largestTradeDollars: inDollars(money.maxTrade),
+    bounds: boundsSentence(money),
+    followsItsEdge: followsSentence(money) || null,
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
-    limits: plainLimits(limits),
+    limits: plainLimits(limits, money.shares),
     sellsWhenStopped: control.flattenOnStop,
     bot: status && {
       state: status.state,
@@ -182,6 +260,33 @@ export function plainReading(reading: BotReading) {
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
       cashDollars: inDollars(status.cash),
+      worthDollars: inDollars(status.worth ?? null),
+      limitsInForce: plainLimits(status.limits),
+      profitOfTheRunDollars: inDollars(status.pnlRun ?? null),
+      cannotSell: status.unsold ?? null,
+      noPricesSince: at(status.quietSinceTs),
+      officialIndex: status.indexes ?? null,
+      measuredEdge: status.edge?.sentence ?? null,
+      strategies:
+        status.legs?.map((leg) => ({
+          strategy: strategyName(leg.strategy),
+          on: legMarkets(leg),
+          profitDollars: inDollars(leg.pnl),
+          feesDollars: inDollars(leg.fees),
+          measuredEdge: leg.edge?.sentence ?? null,
+        })) ?? null,
+      decidedToday: status.counts ? counted(status.counts.today) : null,
+      decidedInTheRun: status.counts ? counted(status.counts.run) : null,
+      speed: status.speed ? speedWords(status.speed) : null,
+      paperRun: status.paperRecord
+        ? {
+            since: at(status.paperRecord.openedTs),
+            totals: status.paperRecord.totals,
+            largestFallDollars: inDollars(status.paperRecord.fall),
+            nextVerdictAtOrders: status.paperRecord.nextLook,
+            verdicts: status.paperRecord.verdicts,
+          }
+        : null,
       atRiskDollars: inDollars(status.atRisk),
       profitTodayDollars: inDollars(status.pnlToday),
       profitTotalDollars: inDollars(status.pnlTotal),

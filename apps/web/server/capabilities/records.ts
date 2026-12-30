@@ -11,7 +11,11 @@ import { readAccount } from "../../app/api/settings/service"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import { type StrategyRow, readStrategiesPage } from "../../app/strategies/load"
+import {
+  type StrategyRow,
+  type Traded,
+  readStrategiesPage,
+} from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import { missingSettings } from "../../lib/setup"
 
@@ -22,8 +26,10 @@ import {
   at,
   contractWords,
   inCents,
+  inContracts,
   inDollars,
   inPercent,
+  plainMoney,
   plainOrder,
   plainOrderStats,
   plainReading,
@@ -46,30 +52,38 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
+const plainTraded = ({ each, tradesADay }: Traded) => ({
+  tradesADay,
+  ...plainStats(each),
+})
+
 const plainStrategy = (row: StrategyRow) => ({
   ref: row.ref,
   name: row.name,
   note: row.note,
   rule: plainRule(row.rule),
   assignedTo: row.assigned,
-  followedOnKalshisPrices: row.followed && {
-    from: at(row.followed.from),
-    through: at(row.followed.through),
-    tradesADay: row.followed.tradesADay,
-    ...plainStats(row.followed.stats),
-  },
+  tradedNowBy: row.trading,
+  coins: row.coins.map(({ series, name, followed, traded }) => ({
+    series,
+    coin: name,
+    followedOnKalshisPrices: followed && {
+      from: at(followed.from),
+      through: at(followed.through),
+      tradesADay: followed.tradesADay,
+      ...plainStats(followed.stats),
+    },
+    tradedOnPaper: traded.paper && plainTraded(traded.paper),
+    tradedWithRealMoney: traded.real && plainTraded(traded.real),
+  })),
   backtested: row.backtested && {
     runs: row.backtested.count,
     newest: at(row.backtested.ts),
+    dataset: row.backtested.datasetId,
+    coin: row.backtested.market,
+    tradesADay: row.backtested.tradesADay,
+    account: row.backtested.account && plainMoney(row.backtested.account),
     ...plainStats(row.backtested.stats),
-  },
-  tradedOnPaper: row.traded.paper && {
-    runs: row.traded.paper.runs,
-    ...plainTradeStats(row.traded.paper.stats),
-  },
-  tradedWithRealMoney: row.traded.real && {
-    runs: row.traded.real.runs,
-    ...plainTradeStats(row.traded.real.stats),
   },
 })
 
@@ -239,6 +253,17 @@ export const recordReaders: Pick<
                 trades: plainTradeStats(record.run.trades),
                 orders: plainOrderStats(record.run.orders),
               },
+              runs: record.runs.map((one) => ({
+                id: one.id,
+                started: at(one.startedTs),
+                ended: at(one.endedTs),
+                stopReason: one.stopReason,
+                markets: one.markets,
+                ordersSent: one.sent,
+                ordersFilled: one.filled,
+                contracts: inContracts(one.qty),
+                profitDollars: inDollars(one.pnl),
+              })),
             }
           : record,
       signals:

@@ -9,8 +9,15 @@
 import { ruleSchema } from "@ktrader/core/rules/schema"
 import { z } from "zod"
 
-import { type Capability, capability, type Listed, listed } from "./capability"
-import { chartInput } from "./chart"
+import {
+  type Asking,
+  asksFirst,
+  capability,
+  type CapabilityContract,
+  type Listed,
+  listed,
+} from "./capability"
+import { chartInput, coin } from "./chart"
 
 const side = z
   .enum(["real", "paper"])
@@ -19,7 +26,7 @@ const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
 const strategy = z
   .string()
-  .regex(/^(?:version|saved|run):[^\s]+$/)
+  .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
 const amount = (what: string) =>
@@ -30,6 +37,13 @@ const amount = (what: string) =>
     .nullable()
     .optional()
     .describe(`${what} Null for no limit.`)
+/** The same amount as a share of the account, which grows and shrinks with it. */
+const percent = z
+  .number()
+  .min(0.01)
+  .max(100)
+  .optional()
+  .describe("Percent of the account, in place of the dollars.")
 const whole = (what: string, most: number) =>
   z
     .int()
@@ -43,10 +57,15 @@ const limits = z
   .strictObject({
     maxOrderContracts: whole("Most contracts in one order.", 1_000_000),
     maxMarketLossDollars: amount("Most that one market may lose."),
+    maxMarketLossPercent: percent,
     maxOpenLossDollars: amount("Most that everything open may lose."),
+    maxOpenLossPercent: percent,
     maxDailyLossDollars: amount("Stops for the day after losing this."),
+    maxDailyLossPercent: percent,
     maxTotalLossDollars: amount("Ends the run after losing this."),
+    maxTotalLossPercent: percent,
     maxDrawdownDollars: amount("Ends the run this far below its best point."),
+    maxDrawdownPercent: percent,
     maxOpenOrders: whole("Orders that may wait at once.", 10_000),
     maxOrdersPerMinute: whole("Orders a minute.", 10_000),
     maxQuoteAgeSeconds: z
@@ -66,6 +85,28 @@ const limits = z
   })
   .describe("Only the limits to change. The others stay as they are.")
 
+const sizing = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("contracts"),
+    contracts: z.int().min(1).max(1_000_000),
+  }),
+  z.strictObject({
+    kind: z.literal("percent"),
+    percent: z.number().min(0.01).max(100).describe("Percent of the account."),
+  }),
+  z.strictObject({
+    kind: z.literal("dollars"),
+    dollars: z.number().min(0.01).max(1_000_000),
+  }),
+  z.strictObject({
+    kind: z.literal("kelly"),
+    fraction: z
+      .number()
+      .min(0.0001)
+      .describe("Share of the Kelly stake, 0.5 for half."),
+  }),
+])
+
 const testDays = {
   dataset: z
     .string()
@@ -83,6 +124,25 @@ const testDays = {
     .describe(
       "Who would trade it. By hand is slower and never waits in the book."
     ),
+  account: z
+    .strictObject({
+      startDollars: z.number().min(0.01).max(1_000_000_000).default(100),
+      sizing: sizing.default({ kind: "kelly", fraction: 0.5 }),
+      mostContracts: z
+        .int()
+        .min(1)
+        .nullable()
+        .default(null)
+        .describe("Most contracts in one order. Null for no bound."),
+    })
+    .prefault({})
+    .describe("What the same trades make of a sum of money."),
+  checks: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Also say how far the result can be trusted: luck, old signals, later and worse fills. Takes three times as long."
+    ),
 }
 
 export const CAPABILITIES = {
@@ -90,15 +150,16 @@ export const CAPABILITIES = {
   markets_list: capability({
     title: "List open contracts",
     description:
-      "Kalshi's open Bitcoin contracts with strike, best prices, volume and close time. Use it to find a ticker.",
+      "Kalshi's open contracts on a coin, with strike, best prices, volume and close time. Use it to find a ticker.",
     needs: "live",
     effect: "read",
     input: z.strictObject({
+      coin,
       kind: z
         .enum(["updown", "above", "range"])
         .default("updown")
         .describe(
-          "updown: 15-minute up or down. above: hourly price levels. range: hourly ranges."
+          "updown: 15-minute up or down. above: hourly price levels, Bitcoin only. range: hourly ranges, Bitcoin only."
         ),
       events: z
         .int()
@@ -119,13 +180,14 @@ export const CAPABILITIES = {
       trades: z.int().min(0).max(200).default(30),
     }),
   }),
-  bitcoin_history: capability({
-    title: "Read Bitcoin's price",
+  coin_history: capability({
+    title: "Read the price of a coin",
     description:
-      "Bitcoin's price now and over the last minutes or hours: the price at the end of each step. To show it, use chart_draw.",
+      "The price of Bitcoin or another coin now and over the last minutes or hours: the price at the end of each step. To show it, use chart_draw.",
     needs: "live",
     effect: "read",
     input: z.strictObject({
+      coin,
       minutes: z.int().min(1).max(1_560).default(60),
       stepMinutes: z.int().min(1).max(240).default(5),
     }),
@@ -159,7 +221,7 @@ export const CAPABILITIES = {
   chart_draw: capability({
     title: "Draw a chart",
     description:
-      "Draws a time chart for the owner in the conversation. Name the data and the server fills in the numbers: Bitcoin with averages, bands, RSI and volatility, a contract's price and volume, the odds of ktrader and Kalshi, or a bot's profit. Answers with a summary of what the chart shows.",
+      "Draws a time chart for the owner in the conversation. Name the data and the server fills in the numbers: the price of a coin with averages, bands, RSI and volatility, a contract's price and volume, the odds of ktrader and Kalshi, or a bot's profit. Answers with a summary of what the chart shows.",
     needs: "live",
     effect: "read",
     input: chartInput,
@@ -201,7 +263,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy and saved rule with its results: followed on Kalshi's prices, backtested, traded on paper and with real money, and which bot it is assigned to.",
+      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its newest backtest, and which bot it is assigned to.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -227,7 +289,7 @@ export const CAPABILITIES = {
     description:
       "Replays a strategy or a new rule on the open days and answers with the result. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. Give either strategy or rule.",
     needs: "backtest",
-    effect: "run",
+    effect: "study",
     input: z.strictObject({
       ...testDays,
       strategy: strategy.optional(),
@@ -245,7 +307,7 @@ export const CAPABILITIES = {
     description:
       "Runs a committed rule on the locked weeks. A rule gets this once, ever. The owner has to approve it.",
     needs: "backtest",
-    effect: "approve",
+    effect: "record",
     saidAs: ["run"],
     input: z.strictObject({
       ...testDays,
@@ -260,7 +322,7 @@ export const CAPABILITIES = {
     description:
       "Saves a rule under a name and makes it final: it can never be changed after that. The owner has to approve it. Give either strategy or rule.",
     needs: "backtest",
-    effect: "approve",
+    effect: "record",
     saidAs: ["commit"],
     input: z.strictObject({
       name: z.string().trim().min(1).max(80),
@@ -273,7 +335,7 @@ export const CAPABILITIES = {
     description:
       "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on. The owner has to approve it.",
     needs: "backtest",
-    effect: "approve",
+    effect: "record",
     saidAs: ["remove"],
     input: z.strictObject({
       ruleId: z.string().min(1).max(200),
@@ -318,9 +380,11 @@ export const CAPABILITIES = {
         .default(null)
         .describe('"older" of the answer before.'),
       check: z
-        .boolean()
+        .union([z.boolean(), z.literal("all")])
         .default(false)
-        .describe("Also prove that the signal log was never changed. Slow."),
+        .describe(
+          "Also prove that the signal log was never changed. true goes on from the last check, and all reads every line, which is slow."
+        ),
     }),
   }),
   bot_activity: capability({
@@ -335,7 +399,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to start a bot on the strategy assigned to it. Nothing starts until the owner approves.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "power",
     saidAs: ["turn", "on", "trade", "trading", "enable", "launch"],
     input: z.strictObject({
       side,
@@ -353,7 +417,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to stop a bot. For an emergency tell the owner that Stop on the Bot page works at once.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "power",
     saidAs: ["turn", "off", "halt", "disable"],
     input: z.strictObject({
       side,
@@ -370,7 +434,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to change one or more limits of a bot. The others stay.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "setting",
     saidAs: ["set", "limit", "update"],
     input: z.strictObject({ side, limits }),
   }),
@@ -379,45 +443,43 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to change how much a bot puts into each trade and, on paper, to open a new account. What is left out stays.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "setting",
     saidAs: ["set", "money", "update"],
     input: z.strictObject({
       side,
-      sizing: z
-        .discriminatedUnion("kind", [
-          z.strictObject({
-            kind: z.literal("contracts"),
-            contracts: z.int().min(1).max(1_000_000),
-          }),
-          z.strictObject({
-            kind: z.literal("percent"),
-            percent: z
-              .number()
-              .min(0.01)
-              .max(100)
-              .describe("Percent of the account."),
-          }),
-          z.strictObject({
-            kind: z.literal("dollars"),
-            dollars: z.number().min(0.01).max(1_000_000),
-          }),
-          z.strictObject({
-            kind: z.literal("kelly"),
-            fraction: z
-              .number()
-              .min(0.01)
-              .max(1)
-              .describe("Share of the Kelly stake, 0.5 for half."),
-          }),
-        ])
-        .optional(),
+      sizing: sizing.optional(),
       minTradeDollars: z.number().min(0).max(1_000_000).optional(),
       maxTradeDollars: z
         .number()
         .positive()
         .max(1_000_000)
         .nullable()
-        .optional(),
+        .optional()
+        .describe("Null for no largest trade."),
+      minTradePercent: percent,
+      maxTradePercent: percent,
+      followsEdge: z
+        .strictObject({
+          follows: z.boolean().optional(),
+          priorOrders: z
+            .int()
+            .min(0)
+            .max(1_000_000)
+            .optional()
+            .describe(
+              "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
+            ),
+          halfLifeDays: z
+            .int()
+            .min(1)
+            .max(36_500)
+            .optional()
+            .describe("Days until a result counts half."),
+        })
+        .optional()
+        .describe(
+          "Whether a Kelly stake follows the edge that the bot's own trades bring in."
+        ),
       paperAccountDollars: z
         .number()
         .positive()
@@ -432,7 +494,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to start the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "power",
     saidAs: ["begin"],
     input: nothing,
   }),
@@ -441,7 +503,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to put a strategy on duty for a bot. A bot that is on changes over at once.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "strategy",
     saidAs: ["use", "switch", "change"],
     input: z.strictObject({ side, strategy }),
   }),
@@ -450,7 +512,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to give up an order that nobody can find, so that its market can trade again.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "record",
     saidAs: ["clear"],
     input: z.strictObject({
       side,
@@ -466,7 +528,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to move both bots to a version that is ready on their server. bot_status lists the ready ones.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "power",
     saidAs: ["update", "upgrade"],
     input: z.strictObject({
       commit: z.string().regex(/^[0-9a-f]{40}$/),
@@ -484,7 +546,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to note, or to remove, what they paid for a contract they bought by hand. No order is placed.",
     needs: "practice_bot",
-    effect: "approve",
+    effect: "record",
     saidAs: ["save"],
     input: z.strictObject({
       ticker,
@@ -512,7 +574,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to change the bankroll that suggestions are sized for, or how careful they are.",
     needs: "signed_in",
-    effect: "approve",
+    effect: "setting",
     saidAs: ["save", "update", "set"],
     input: z
       .strictObject({
@@ -546,7 +608,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to start one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
     needs: "signed_in",
-    effect: "approve",
+    effect: "power",
     saidAs: ["start"],
     input: z.strictObject({
       job: z.enum([
@@ -568,7 +630,7 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
-} as const satisfies Record<string, Capability>
+} as const satisfies Record<string, CapabilityContract>
 
 export type CapabilityName = keyof typeof CAPABILITIES
 /** What a handler gets: the input after the checks, with the defaults filled in. */
@@ -580,6 +642,13 @@ export type NamesWith<E> = {
     ? Name
     : never
 }[CapabilityName]
+
+/** Those that only write down a request, and those that answer at once. */
+export type ChangeName = NamesWith<Asking>
+export type ReaderName = Exclude<CapabilityName, ChangeName>
+
+export const isChange = (name: CapabilityName): name is ChangeName =>
+  asksFirst(CAPABILITIES[name].effect)
 
 export const isCapabilityName = (name: string): name is CapabilityName =>
   Object.hasOwn(CAPABILITIES, name)

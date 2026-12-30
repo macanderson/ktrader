@@ -16,7 +16,6 @@ export interface AgentSettings {
 
 const NEEDED = ["OPENROUTER_API_KEY", "STELLA_URL", "STELLA_TOKEN"] as const
 const DEFAULT_LIMIT_USD = 0.5
-const MOST_LIMIT_USD = 20
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -44,10 +43,11 @@ export function agentSettings(
     }
   const limit = env.AGENT_TURN_LIMIT_USD?.trim()
   const limitUsd = limit ? Number(limit) : DEFAULT_LIMIT_USD
-  if (!(limitUsd > 0 && limitUsd <= MOST_LIMIT_USD))
+  if (!(limitUsd > 0 && Number.isFinite(limitUsd)))
     return {
       ok: false,
-      problem: `AGENT_TURN_LIMIT_USD has to be a number of dollars up to ${MOST_LIMIT_USD}.`,
+      problem:
+        "AGENT_TURN_LIMIT_USD has to be a number of dollars above 0, like 0.50.",
     }
   return {
     ok: true,

@@ -1,6 +1,13 @@
 /** The readers of the market: contracts, Bitcoin, odds, order flow and news. */
 import type { ParentOrder } from "@ktrader/core"
 import type { TierTotal } from "@ktrader/db"
+import {
+  BITCOIN,
+  BITCOIN_15M,
+  BITCOIN_HOURLY,
+  coinOf,
+  UPDOWN_SERIES,
+} from "@ktrader/kalshi/coins"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 import { eventsAround } from "@ktrader/live/listing"
@@ -14,6 +21,7 @@ import { readNews } from "../../app/news/load"
 
 import { no, type Readers, yes } from "./handler"
 import {
+  NO_SUCH_COIN,
   at,
   inCents,
   inContracts,
@@ -25,11 +33,14 @@ import {
 const MINUTE = 60_000
 /** An hourly event has over a hundred contracts. The ones near the price are those that matter. */
 const MOST_CONTRACTS = 24
-const SERIES = {
-  updown: "KXBTC15M",
-  above: "KXBTCD",
-  range: "KXBTC",
-} as const
+/** The series of a coin's up-or-down contracts, or one of Bitcoin's hourly ladders. Null where Kalshi has none that is followed. */
+function seriesOf(kind: "updown" | "above" | "range", coin: string) {
+  const updown = UPDOWN_SERIES.find((one) => one.coin.id === coin)
+  if (kind === "updown") return updown && { of: updown, series: updown.series }
+  return coin === BITCOIN.id
+    ? { of: BITCOIN_15M, series: BITCOIN_HOURLY[kind === "above" ? 0 : 1] }
+    : undefined
+}
 
 const plainMarket = ({ spec, quote, volume, openInterest }: MarketRow) => ({
   ticker: spec.ticker,
@@ -72,17 +83,25 @@ export const marketReaders: Pick<
   Readers,
   | "markets_list"
   | "market_read"
-  | "bitcoin_history"
+  | "coin_history"
   | "signals_now"
   | "flow_history"
   | "news_read"
 > = {
-  async markets_list({ kind, events }, { tools }) {
+  async markets_list({ coin, kind, events }, { tools }) {
     const now = tools.now()
-    const open = eventsAround(now)
+    if (coinOf(coin) === null) return no(404, "no_coin", NO_SUCH_COIN)
+    const asked = seriesOf(kind, coin)
+    if (!asked)
+      return no(
+        404,
+        "no_series",
+        "Hourly contracts are followed for Bitcoin only. Ask for updown."
+      )
+    const open = eventsAround(now, asked.of)
       .filter(
         ({ series, openTs, closeTs }) =>
-          series === SERIES[kind] && openTs <= now && closeTs > now
+          series === asked.series && openTs <= now && closeTs > now
       )
       .sort((a, b) => a.closeTs - b.closeTs)
       .slice(0, events)
@@ -137,9 +156,11 @@ export const marketReaders: Pick<
     })
   },
 
-  async bitcoin_history({ minutes, stepMinutes }, { tools }) {
+  async coin_history({ coin, minutes, stepMinutes }, { tools }) {
     const now = tools.now()
-    const { closes, statuses } = await tools.history(now)
+    const followed = coinOf(coin)
+    if (followed === null) return no(404, "no_coin", NO_SUCH_COIN)
+    const { closes, statuses } = await tools.history(now, followed)
     const inside = closes.filter(({ ts }) => ts >= now - minutes * MINUTE)
     const newest = closes.at(-1)
     const step = stepMinutes * MINUTE
@@ -152,6 +173,7 @@ export const marketReaders: Pick<
     )
     const prices = inside.map(({ close }) => close)
     return yes({
+      coin,
       now: newest && { time: at(newest.ts), dollars: newest.close },
       lowest: prices.length > 0 ? Math.min(...prices) : null,
       highest: prices.length > 0 ? Math.max(...prices) : null,

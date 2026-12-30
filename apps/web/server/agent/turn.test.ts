@@ -169,7 +169,7 @@ it("draws a chart for the owner and gives the model a summary", async () => {
           input: {
             title: "Bitcoin",
             minutes: 1_440,
-            panes: [{ series: [{ data: "bitcoin" }] }],
+            panes: [{ series: [{ data: "coin_price" }] }],
           },
         },
       ],

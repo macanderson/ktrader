@@ -14,9 +14,8 @@ import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
 import { inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,
-  type CapabilityName,
   isCapabilityName,
-  type NamesWith,
+  isChange,
 } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
@@ -24,6 +23,7 @@ import type { Answer } from "../http"
 import { mayUse } from "./access"
 import { type Change, type Context, no, type Reader, yes } from "./handler"
 import { CHANGES, READERS } from "./handlers"
+import { agentProblem } from "./may-call"
 import { changeApprovals } from "./store"
 
 export interface Asker extends Context {
@@ -36,9 +36,6 @@ export type Outcome =
   | { kind: "done"; value: unknown }
   /** Written down for the owner. Nothing has happened. */
   | { kind: "asked"; approval: ApprovalCard }
-
-const isChange = (name: CapabilityName): name is NamesWith<"approve"> =>
-  CAPABILITIES[name].effect === "approve"
 
 export async function invoke(
   name: string,
@@ -56,6 +53,14 @@ export async function invoke(
     )
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
+
+  const refused = agentProblem(name, read.data as Record<string, unknown>, {
+    viewer: asker.viewer,
+    via: asker.via,
+    now: asker.tools.now(),
+    asking: isChange(name),
+  })
+  if (refused) return refused
 
   // The type of each input belongs to its handler, and the lookup by name loses that.
   if (!isChange(name)) {
