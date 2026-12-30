@@ -274,6 +274,12 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   their next start on. For a part that grows, also where the bot says its stake is now
   and where it began (`stakeWords`).
 
+"Assign to a bot" (`AssignButtons` in `apps/web/app/strategies/actions.tsx`) puts a strategy
+alone on duty, in the place of everything that the bot trades. It asks first in two cases
+(`asksFirst`): when that ends the paper run, and when the bot was given another strategy and can
+trade both (`canAdd` in `load.ts`). Then it also leads to "Change strategies" on the Bot page,
+where a strategy is added beside the others.
+
 `liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
 York day counts as one observation. `readStrategyResults` in
 `apps/web/app/strategies/load.ts` finds the block of every strategy that a bot trades, or of

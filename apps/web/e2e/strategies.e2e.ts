@@ -250,6 +250,40 @@ test.describe("Strategies", () => {
     await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
   })
 
+  test("asks before a strategy takes the place of the only one that a bot was given", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const assign = (place: string, name: string) =>
+      card(main, place).getByRole("button", {
+        name: `Assign to the real-money bot: ${name}`,
+      })
+    const dialog = page.getByRole("dialog")
+    // Nobody chose a strategy for this bot yet, so there is nothing to ask.
+    await assign("4.", "Learned odds 4").click()
+    await expect(card(main, "4.")).toContainText(
+      "Assigned to the real-money bot"
+    )
+    await expect(dialog).toBeHidden()
+    await assign("2. Every minute", "Learned odds 2").click()
+    await expect(dialog).toContainText(
+      "The real-money bot has a strategy already. This one takes its place."
+    )
+    await expect(
+      dialog.getByRole("link", { name: "Change the strategies" })
+    ).toHaveAttribute("href", "/bot?tab=setup")
+    await looksRight(page, "strategies-in-place-of-one")
+    await dialog.getByRole("button", { name: "Trade only this one" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card(main, "2. Every minute")).toContainText(
+      "Assigned to the real-money bot"
+    )
+    await expect(card(main, "4.")).not.toContainText(
+      "Assigned to the real-money bot"
+    )
+  })
+
   test("asks before one strategy takes the place of several", async ({
     page,
     context,

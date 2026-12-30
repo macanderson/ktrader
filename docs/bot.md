@@ -157,6 +157,20 @@ bot cannot trade has no button, and the card says that a newer bot trades it. Wh
 one of the setups, the card is under the tab "Setup" and marks that one. To offer another setup,
 add it to the list. To offer a better version, put its id first in the `versions` of its strategy.
 
+**"Change strategies"** under "Setup" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
+trades: a line for each strategy with its rule, its coin, its share of the stake in percent, and
+whether that share grows. `editOf` in `plan-set.ts` turns the plan into lines, and `parseEdit`
+turns the lines into the legs of the command `assign_set`.
+
+- The page names a rule and never sends one: `version:<id>` for the catalog, `plan:<checksum>`
+  for a rule that only this bot's plan holds.
+- A strategy that stays on its coin keeps its name in the plan, so its record and its measured
+  edge go on. On another coin it gets a new name, and both start again there.
+- One strategy with the whole stake on the series that its rule trades by default is a plan with
+  one rule (`planOfLegs`), and not a set of one: the bot's order ids stay as they were.
+- The button is there only for a bot that can read a set (`knowsSets`) and whose commands can be
+  read.
+
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
 
