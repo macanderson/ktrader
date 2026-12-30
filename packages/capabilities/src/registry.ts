@@ -565,7 +565,15 @@ export const CAPABILITIES = {
       "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready.",
     needs: "practice_bot",
     effect: "read",
-    input: z.strictObject({ side }),
+    input: z.strictObject({
+      side,
+      timings: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Also how old the index and the price were at each of the newest decisions, and each step of the last 24 hours, in milliseconds."
+        ),
+    }),
   }),
   bot_history: capability({
     title: "Read a bot's trades",
@@ -586,7 +594,15 @@ export const CAPABILITIES = {
         .max(300)
         .nullable()
         .default(null)
-        .describe('"older" of the answer before.'),
+        .describe('"older" of the orders in the answer before: older orders.'),
+      beforeLine: z
+        .int()
+        .min(1)
+        .nullable()
+        .default(null)
+        .describe(
+          '"olderLine" of the answer before: older lines of the signal log. The log is one for all runs.'
+        ),
       check: z
         .union([z.boolean(), z.literal("all")])
         .default(false)

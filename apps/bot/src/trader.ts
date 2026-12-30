@@ -124,6 +124,8 @@ import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import { waitForMinute } from "@ktrader/core/live/minute-wait"
+import type { Allotment } from "@ktrader/core/bots/capital"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   growsFrom,
   legsKey,
@@ -351,6 +353,8 @@ export interface Venue {
 export interface TraderTiming {
   /** Between two reads of the commands. */
   controlMs: number
+  /** The same while the list of bots says that nothing changed: `hasNewCommands`. */
+  quietControlMs: number
   /** How long a look waits for the store to answer about the commands or the status. After that it goes on, and the answer counts when it comes. */
   storeWaitMs: number
   /** The state and the status are saved at least this often, as a sign of life. */
@@ -393,6 +397,7 @@ export interface TraderTiming {
 
 export const TIMING: TraderTiming = {
   controlMs: 5_000,
+  quietControlMs: 60_000,
   storeWaitMs: 250,
   heartbeatMs: 30_000,
   leaseMs: 90_000,
@@ -488,6 +493,10 @@ export interface TraderOptions {
   saveHistory?: (history: BotHistory) => Promise<void>
   /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
   indexes?: () => string | null
+  /** What this bot has of the account that it shares, for the status alone: `shareCapital` works it out. Null before the first look at the account. Left out for an account of its own. */
+  allotment?: () => Allotment | null
+  /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
+  hasNewCommands?: (revision: number) => boolean
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
   log?: Log
@@ -1474,11 +1483,12 @@ export class Trader {
 
   private async readControl(now: number): Promise<void> {
     // Without a first answer there is nothing to go by. After that a slow store must not cost a turn.
-    if (
-      this.controlRead !== null ||
-      now - this.controlAt < this.timing.controlMs
-    )
-      return
+    const { hasNewCommands } = this.options
+    const isQuiet =
+      this.reading !== null &&
+      hasNewCommands?.(this.reading.control.revision) === false
+    const every = isQuiet ? this.timing.quietControlMs : this.timing.controlMs
+    if (this.controlRead !== null || now - this.controlAt < every) return
     this.controlAt = now
     const read = this.askControl().finally(() => {
       this.controlRead = null
@@ -2749,8 +2759,11 @@ export class Trader {
       last.counted &&
       last.checksum === checksum
     const run: TradedRun = {
-      // The two bots can start in the same moment, and the history keeps the runs of both.
-      id: `${this.options.viewer.side === "real" ? "m" : "r"}${now.toString(36)}`,
+      id: newRunId(
+        this.options.viewer.side === "real",
+        now,
+        this.options.viewer.botId
+      ),
       mode: draft.mode,
       startedTs: now,
       endedTs: null,
@@ -4981,6 +4994,7 @@ export class Trader {
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
+    const allotment = this.options.allotment?.() ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
     const [first] = signals.outbox
@@ -5030,6 +5044,10 @@ export class Trader {
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
       ...(this.cashElsewhere && { cashElsewhere: this.cashElsewhere }),
+      ...(allotment && {
+        capital: { all: allotment.capital, ...allotment.part },
+      }),
+      listed: true,
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),
