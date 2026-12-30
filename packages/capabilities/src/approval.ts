@@ -57,7 +57,7 @@ export type AnsweredBy = NonNullable<Approval["answeredBy"]>
 /** The stored list, or null when it is damaged. */
 export function parseApprovals(saved: unknown): Approvals | null {
   const read = z.array(approval).max(MOST_KEPT).safeParse(saved)
-  return read.success ? (read.data) : null
+  return read.success ? read.data : null
 }
 
 /** Its state for a person: one that nobody answered in time is over. */

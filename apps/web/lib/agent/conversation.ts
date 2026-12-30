@@ -49,6 +49,18 @@ export const LONGEST_MESSAGE = 4_000
 export const LONGEST_SAID = 12_000
 export const MOST_SAID = 40
 
+/** What came of a card, for the history. The model reads it as ktrader's own words. */
+export function eventOf({
+  state,
+  summary,
+  outcome,
+}: Pick<ApprovalCard, "state" | "summary" | "outcome">): string {
+  if (state === "declined") return `The owner declined: "${summary}"`
+  const came =
+    state === "done" ? "It was carried out." : "It was not carried out."
+  return `The owner approved: "${summary}" ${came} ${outcome ?? ""}`.trim()
+}
+
 const isText = (value: unknown, most: number): value is string =>
   typeof value === "string" && value.length <= most
 

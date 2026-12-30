@@ -148,7 +148,15 @@ export interface ChartBar {
   close: number
 }
 
-export type ChartSeries = { label: string } & (
+/**
+ * The colour of a series, by what it is and never by its rank. `main` and then `line-1` to
+ * `line-4` in the order they were asked for. Kalshi always has its own steel, and `sign`
+ * is up and down in the colours of money.
+ */
+export type Hue =
+  "main" | "line-1" | "line-2" | "line-3" | "line-4" | "kalshi" | "sign"
+
+export type ChartSeries = { label: string; hue: Hue } & (
   | { style: "line" | "area" | "steps"; points: ChartPoint[] }
   /** Columns that are up or down from zero. */
   | { style: "columns"; points: ChartPoint[] }

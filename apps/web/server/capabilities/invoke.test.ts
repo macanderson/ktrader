@@ -17,6 +17,7 @@ import {
 } from "../testing/tools"
 
 import { approve, listCards, refuseIt } from "./approve"
+import { huesOf, unitOf } from "./charts"
 import { type Asker, forModel, invoke } from "./invoke"
 import { readApprovals } from "./store"
 
@@ -308,5 +309,36 @@ describe("a chart", () => {
     const answer = await invoke("chart_draw", asks, asker)
     if (!answer.ok) throw new Error(answer.refusal.error)
     expect(forModel("chart_draw", answer.value).length).toBeLessThan(2_000)
+  })
+})
+
+describe("the colours and units of a pane", () => {
+  it("gives every line its own, and Kalshi and ktrader always theirs", () => {
+    expect(
+      huesOf([
+        { data: "contract_price", style: "candles" },
+        { data: "blended_odds" },
+        { data: "ktrader_odds" },
+        { data: "kalshi_odds" },
+      ])
+    ).toEqual(["sign", "line-1", "main", "kalshi"])
+    expect(huesOf([{ data: "bitcoin" }, { data: "bitcoin_bands" }])).toEqual([
+      "main",
+      "line-1",
+    ])
+  })
+
+  it("counts odds in percent, and in cents beside a price", () => {
+    const odds = { data: "ktrader_odds", ticker: "T", style: "line" } as const
+    const price = {
+      data: "contract_price",
+      ticker: "T",
+      style: "candles",
+    } as const
+    expect(unitOf([odds])).toBe("percent")
+    expect(unitOf([price, odds])).toBe("cents")
+    expect(
+      unitOf([odds, { data: "bitcoin_volatility", bars: 5, style: "line" }])
+    ).toBeNull()
   })
 })

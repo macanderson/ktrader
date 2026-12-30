@@ -7,6 +7,7 @@ import type {
   ChartAsked,
   ChartPoint,
   ChartSeries,
+  Hue,
   SeriesAsked,
   Unit,
 } from "@ktrader/capabilities/chart"
@@ -66,8 +67,28 @@ export function unitOf(series: readonly SeriesAsked[]): Unit | null {
     ({ data }) =>
       UNITS[data] === UNITS[first.data] && isMoney(data) === isMoney(first.data)
   )
-    ? UNITS[first.data]
+    ? series.every(({ data }) => data in ODDS)
+      ? "percent"
+      : UNITS[first.data]
     : null
+}
+
+const LINES = ["main", "line-1", "line-2", "line-3", "line-4"] as const
+
+/** The colour of each series of a pane. */
+export function huesOf(
+  series: readonly { data: SeriesAsked["data"]; style?: string }[]
+): Hue[] {
+  // ktrader's odds are the strongest line wherever they are, so nothing else may be.
+  const free = series.some(({ data }) => data === "ktrader_odds")
+    ? LINES.slice(1)
+    : [...LINES]
+  return series.map(({ data, style }) => {
+    if (data === "ktrader_odds") return "main"
+    if (data === "kalshi_odds" || data === "contract_volume") return "kalshi"
+    if (data === "bot_daily_profit" || style === "candles") return "sign"
+    return free.shift() ?? "line-4"
+  })
 }
 
 const RUN_WORDS = { real: "with real money", paper: "on paper" } as const
@@ -95,6 +116,13 @@ function thinned(points: ChartPoint[]): ChartPoint[] {
     (_, index) => index % every === 0 || index === points.length - 1
   )
 }
+
+/** A series before it has its colour. */
+type Drawn = ChartSeries extends infer One
+  ? One extends ChartSeries
+    ? Omit<One, "hue">
+    : never
+  : never
 
 /** Something about the data that the owner should know, said once. */
 class Missing extends Error {}
@@ -184,7 +212,7 @@ export async function buildChart(
       .map(({ ts }, index) => ({ ts, value: values[index] ?? null }))
       .filter(({ ts }) => ts >= from)
 
-  async function draw(one: SeriesAsked): Promise<ChartSeries[]> {
+  async function draw(one: SeriesAsked): Promise<Drawn[]> {
     switch (one.data) {
       case "bitcoin": {
         const bars = await bitcoin("bars")
@@ -349,7 +377,13 @@ export async function buildChart(
     const panes = await Promise.all(
       asked.panes.map(async ({ series, levels }, index) => ({
         unit: units[index] ?? "index",
-        series: (await Promise.all(series.map(draw))).flat(),
+        series: (await Promise.all(series.map(draw))).flatMap((lines, place) =>
+          // The three lines of a band are one thing and share a colour.
+          lines.map((line): ChartSeries => ({
+            ...line,
+            hue: huesOf(series)[place] ?? "main",
+          }))
+        ),
         // Where a reading counts as high or low by custom.
         levels:
           levels.length === 0 && series[0]?.data === "bitcoin_rsi"

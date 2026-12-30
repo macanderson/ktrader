@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { invoke } from "../capabilities/invoke"
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import type { Said, TurnSent } from "./conversation"
+import type { Said, TurnSent } from "../../lib/agent/conversation"
 import { answerMessage } from "./turn"
 
 const REAL = { ...OWNER, side: "real" } as const

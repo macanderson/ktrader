@@ -24,7 +24,12 @@ import { forModel, invoke } from "../capabilities/invoke"
 import { readApprovals } from "../capabilities/store"
 import { logError } from "../log"
 
-import type { Said, TurnAsked, TurnSent } from "./conversation"
+import {
+  eventOf,
+  type Said,
+  type TurnAsked,
+  type TurnSent,
+} from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
 
 export interface Parts {
@@ -103,22 +108,6 @@ async function answerCards(
   const text = eventOf(card)
   send({ type: "event", text })
   return [text]
-}
-
-/** What came of a card, for the history. The panel says the same after a click. */
-export function eventOf({
-  state,
-  summary,
-  outcome,
-}: {
-  state: string
-  summary: string
-  outcome: string | null
-}): string {
-  if (state === "declined") return `The owner declined: "${summary}"`
-  return state === "done"
-    ? `The owner approved: "${summary}" It was carried out. ${outcome ?? ""}`.trim()
-    : `The owner approved: "${summary}" It was not carried out. ${outcome ?? ""}`.trim()
 }
 
 export async function answerMessage(

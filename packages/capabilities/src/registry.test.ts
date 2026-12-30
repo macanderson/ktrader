@@ -51,6 +51,7 @@ it("sums a chart up without its points", () => {
         series: [
           {
             label: "Bitcoin",
+            hue: "main",
             style: "line",
             points: [
               { ts: 1_000, value: 5 },
@@ -59,7 +60,7 @@ it("sums a chart up without its points", () => {
               { ts: 4_000, value: 7 },
             ],
           },
-          { label: "Empty", style: "line", points: [] },
+          { label: "Empty", hue: "line-1", style: "line", points: [] },
         ],
       },
     ],

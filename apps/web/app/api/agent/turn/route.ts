@@ -8,7 +8,7 @@ import { senderOf } from "../../../../lib/owner/sender"
 import {
   isTurnAsked,
   type TurnSent,
-} from "../../../../server/agent/conversation"
+} from "../../../../lib/agent/conversation"
 import { agentSettings } from "../../../../server/agent/settings"
 import { answerMessage } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"

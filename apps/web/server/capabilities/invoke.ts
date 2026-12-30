@@ -111,7 +111,7 @@ export function forModel(name: string, outcome: Outcome): string {
       next:
         via === "app"
           ? "The owner sees a card with these details. Ask in one sentence whether to go ahead, and end your turn."
-          : "Tell the owner to open ktrader in the browser and approve it there within 10 minutes.",
+          : "Tell the owner to open the agent in ktrader, in the browser, and to approve it there within 10 minutes.",
     })
   }
   const { value } = outcome

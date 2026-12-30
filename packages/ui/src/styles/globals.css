@@ -24,6 +24,8 @@
  *   them. `-mark` stands alone in charts and `-wash` is a tint behind text.
  * - Who said it: model is ktrader, the brightest line. Market is Kalshi, in steel.
  * - Order size: four steps of one blue, bigger is stronger.
+ * - `line-1` to `line-4`: the lines after the first of a chart that the agent draws,
+ *   always in this order.
  */
 :root {
   color-scheme: light;
@@ -78,6 +80,11 @@
   --size-mid: oklch(0.614 0.1256 246.43);
   --size-whale: oklch(0.5469 0.1384 249.17);
   --size-mega: oklch(0.3814 0.1008 251.29);
+
+  --line-1: oklch(0.5917 0.171 254.79);
+  --line-2: oklch(0.6474 0.1722 44.83);
+  --line-3: oklch(0.5374 0.2156 285.78);
+  --line-4: oklch(0.6158 0.1886 355.26);
 
   --warn: oklch(0.5078 0.108 73.3);
   --warn-solid: oklch(0.8615 0.1423 82.66);
@@ -154,6 +161,11 @@
   --size-mid: oklch(0.726 0.1347 245.06);
   --size-whale: oklch(0.8188 0.0979 244.29);
   --size-mega: oklch(0.9158 0.0454 240.16);
+
+  --line-1: oklch(0.6362 0.1677 253.62);
+  --line-2: oklch(0.6609 0.1765 43.68);
+  --line-3: oklch(0.6831 0.1501 289.31);
+  --line-4: oklch(0.6408 0.1919 358.41);
 
   --warn: oklch(0.8615 0.1423 82.66);
   --warn-solid: oklch(0.8615 0.1423 82.66);
@@ -237,6 +249,10 @@
   --color-size-mid: var(--size-mid);
   --color-size-whale: var(--size-whale);
   --color-size-mega: var(--size-mega);
+  --color-line-1: var(--line-1);
+  --color-line-2: var(--line-2);
+  --color-line-3: var(--line-3);
+  --color-line-4: var(--line-4);
   --color-warn: var(--warn);
   --color-warn-solid: var(--warn-solid);
   --color-warn-wash: var(--warn-wash);
