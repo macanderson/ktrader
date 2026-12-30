@@ -36,6 +36,7 @@ export {
   type MoneySettings,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,

@@ -452,6 +452,12 @@ export type LeaseAnswer =
  * back is the state as the last holder left it: its open orders and positions
  * are read back before anything is sent. `fresh` makes the state of a bot that
  * has never run.
+ *
+ * @param abandoned A lease that the caller has seen unchanged for a whole lease
+ *   time. Its holder renews it far more often than that, so the holder is gone,
+ *   whatever the end of the lease says: a clock that ran ahead can have written a
+ *   time that is hours away. Such a lease counts as run out, as long as it is
+ *   still the one in the store.
  */
 export async function takeBotLease(
   store: DocumentStore,
@@ -459,12 +465,17 @@ export async function takeBotLease(
   me: Pick<BotShift, "holder" | "startedTs" | "endsTs">,
   now: number,
   leaseMs: number,
-  fresh: () => Omit<BotSaved, "lease">
+  fresh: () => Omit<BotSaved, "lease">,
+  abandoned: Pick<BotShift, "holder" | "leaseUntil"> | null = null
 ): Promise<LeaseAnswer> {
   const { saved, etag, problem } = await readBotState(store, owner)
   if (problem !== null) return { kind: "unreadable", problem }
-  if (saved && saved.lease.holder !== me.holder && saved.lease.leaseUntil > now)
-    return { kind: "held", lease: saved.lease }
+  const isAbandoned =
+    saved?.lease.holder === abandoned?.holder &&
+    saved?.lease.leaseUntil === abandoned?.leaseUntil
+  const isHeld =
+    saved && saved.lease.holder !== me.holder && saved.lease.leaseUntil > now
+  if (isHeld && !isAbandoned) return { kind: "held", lease: saved.lease }
   const lease: BotShift = { ...me, leaseUntil: now + leaseMs }
   const mine: BotSaved = { ...(saved ?? fresh()), lease }
   const version = await replaceBotState(store, owner, mine, etag)

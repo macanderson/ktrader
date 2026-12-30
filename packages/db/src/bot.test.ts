@@ -32,6 +32,7 @@ import {
   clearBotOrder,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,
@@ -210,6 +211,28 @@ describe("the bot's control document", () => {
           problem: "damaged",
         })
       }
+  })
+
+  it("still tells its switch when the rest cannot be read", async () => {
+    // No document at all.
+    expect(await readBotSwitch(store, owner)).toBeNull()
+    // A field that this code does not know, as a newer web app would write.
+    for (const enabled of [true, false]) {
+      const text = JSON.stringify({ ...armed, enabled, somethingNew: 1 })
+      await store.write(FILE, text)
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+      expect(await readBotSwitch(store, owner)).toBe(enabled)
+    }
+    // Not even the switch.
+    for (const text of ["{", "[]", "null", JSON.stringify({ enabled: 1 })]) {
+      await store.write(FILE, text)
+      expect(await readBotSwitch(store, owner), text).toBeNull()
+    }
+    // A store that does not answer is not a switch that is off.
+    store.read = () => Promise.reject(new Error("The store is down."))
+    await expect(readBotSwitch(store, owner)).rejects.toThrow(
+      "The store is down."
+    )
   })
 
   it("means off when it was saved before the limit for the fall from the best point existed", async () => {

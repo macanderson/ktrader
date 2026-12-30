@@ -15,6 +15,8 @@ export type LogEvent =
   | "bot_told_to_stop"
   | "lease_taken"
   | "lease_waiting"
+  | "lease_abandoned"
+  | "clock_set_back"
   | "lease_lost"
   | "lease_released"
   | "shift_ending"

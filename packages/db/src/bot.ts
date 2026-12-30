@@ -340,6 +340,17 @@ const writeControl = ({ money, ...rest }: BotControl): unknown => {
 const controlOf = (owner: BotOwner): JsonDocument<BotControl> =>
   jsonDocument(`${botFolder(owner)}control.json`, parseControl, writeControl)
 
+/** The switch of the command document, read without the rest. */
+const switchOf = (owner: BotOwner): JsonDocument<{ enabled: boolean }> =>
+  jsonDocument(`${botFolder(owner)}control.json`, (saved) =>
+    typeof saved === "object" &&
+    saved !== null &&
+    "enabled" in saved &&
+    typeof saved.enabled === "boolean"
+      ? { enabled: saved.enabled }
+      : null
+  )
+
 export interface ControlReading {
   /** Whenever there is a problem this says "off", without a plan. */
   control: BotControl
@@ -366,6 +377,21 @@ export async function readBotControl(
     onError?.(error)
     return { control: off(owner), problem: "unreachable" }
   }
+}
+
+/**
+ * What the command document says about the switch alone: true for on, false for
+ * off. This is for a document that cannot be read as a whole, as one that a newer
+ * web app wrote for a bot that does not know all of its fields yet. A stop in it
+ * still counts. Null when there is no document, or when not even the switch can
+ * be read. Throws when the store does not answer.
+ */
+export async function readBotSwitch(
+  store: DocumentStore,
+  owner: BotOwner
+): Promise<boolean | null> {
+  const { value } = await switchOf(owner).load(store)
+  return value?.enabled ?? null
 }
 
 /**

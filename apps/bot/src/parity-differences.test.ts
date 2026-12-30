@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest"
 import {
   decisionsOf,
   filled,
+  fillsOf,
   HALF_KELLY,
   linesOf,
   missingIn,
@@ -33,7 +34,7 @@ describe("a day of 96 windows, bought every minute", () => {
   const day = madeUpDays({ seed: 1 })
 
   it(
-    "sends the same 716 orders, and gets 27 that a backtest misses because it is there sooner",
+    "sends the same 716 orders, and pays another price for 15 of them because it is there sooner",
     async () => {
       const { backtest, bot } = await runBoth(
         day,
@@ -43,15 +44,14 @@ describe("a day of 96 windows, bought every minute", () => {
       )
       expect(bot.orders).toHaveLength(716)
       expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-      // After a second, 27 prices have moved past the limit. After a quarter of one, none has.
       expect(filled(bot.orders)).toHaveLength(716)
-      expect(filled(backtest.orders)).toHaveLength(689)
-      const other = bot.orders.filter(({ filledAt }, i) => {
-        const tested = backtest.orders[i]?.filledAt ?? null
-        return tested !== null && tested !== filledAt
-      })
+      expect(filled(backtest.orders)).toHaveLength(716)
+      const other = bot.orders.filter(
+        ({ filledAt }, i) => filledAt !== backtest.orders[i]?.filledAt
+      )
       expect(other).toHaveLength(15)
-      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(88.8633, 4)
+      // The backtest's price is a second further on, and often a better one.
+      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(-0.6829, 4)
     },
     LONG
   )
@@ -75,6 +75,36 @@ describe("a day of 96 windows, bought every minute", () => {
     LONG
   )
 })
+
+it(
+  "misses 6 of 175 orders that arrive a second later, where a backtest pays exactly the limit",
+  async () => {
+    // A bar of a minute does not show the way to its end, so inside one the backtest
+    // never lets an order miss. The bot's order does, once the price is past its limit.
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1, windows: 24 }),
+      EVERY_MINUTE,
+      TEN_CONTRACTS,
+      { between: "line" },
+      SAME_SECOND
+    )
+    expect(bot.orders).toHaveLength(175)
+    expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+    const misses = bot.orders.flatMap(({ filledQty }, i) =>
+      filledQty === 0 ? [i] : []
+    )
+    expect(misses).toHaveLength(6)
+    const expected = backtest.orders.map((order, i) =>
+      misses.includes(i)
+        ? { ...order, filledQty: 0, filledAt: null, fee: 0 }
+        : order
+    )
+    expect(fillsOf(bot.orders)).toEqual(fillsOf(expected))
+    for (const i of misses)
+      expect(backtest.orders[i]?.filledAt).toBe(backtest.orders[i]?.price)
+  },
+  LONG
+)
 
 it(
   "lets Kelly stakes follow the edge that its own trades brought in, which a backtest does not know",

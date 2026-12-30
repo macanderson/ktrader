@@ -1,7 +1,8 @@
 /**
  * Whether the price an order saw is gone by the time the order arrives, as far as
- * bars can say. One answer for every replay that asks: the checks of a result ask
- * it for their later run (`laterFills` in `robust.ts`).
+ * bars can say. One answer for every replay that asks: the replay asks it for its
+ * hard case (`gone` in `ReplaySettings`), and the checks of a result run that case
+ * (`laterFills` in `robust.ts`).
  *
  * Bars have one price each. An order that trades at once arrives a moment after
  * the rule decided, far less than a bar later, so no bar shows the price it finds.
@@ -9,11 +10,11 @@
  * order with room for that step still fills and pays what is there. An order at the
  * very price it saw does not fill once that price is gone.
  *
- * Bars show that a price moved, not when. The replay's line between two bars takes
- * the move as spread evenly over the bar, so an order misses less often there than
- * at the exchange. This is the other end: every move away by the next bar counts
- * as one that came before the order. That is the hard case, and live part of these
- * orders still fill.
+ * Bars show that a price moved, not when. Left to itself the replay lets no order
+ * miss for a price inside a bar, so an order misses less often there than at the
+ * exchange. This is the other end: every move away by the next bar counts as one
+ * that came before the order. That is the hard case, and live part of these orders
+ * still fill.
  */
 import type { MarketBars } from "../backtest"
 import type { BookSide } from "../orders"
