@@ -91,6 +91,7 @@ import {
 } from "./money"
 import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
+import { sentName } from "./plan-words"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -924,8 +925,11 @@ function stakeWords({
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page says itself what an assigned strategy does, `release.ts` what a move does, and `best-setup.tsx` what starting over does. */
-  action: Exclude<BotCommand["kind"], "assign" | "move" | "start_over">,
+  /** The Strategies page and the editor of the plan say themselves what assigning does, `release.ts` what a move does, and `best-setup.tsx` what starting over does. */
+  action: Exclude<
+    BotCommand["kind"],
+    "assign" | "assign_set" | "move" | "start_over"
+  >,
   reading: BotReading,
   now: number
 ): string[] {
@@ -1186,6 +1190,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return `Assign ${named(refName(command.strategy))}`
       case "start_over":
         return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${named(refName(command.strategy))}`
+      case "assign_set":
+        return `Assign ${sentName(command.legs)}`
       case "stop":
         return command.sells === true
           ? "Stop, asked to sell what it holds"

@@ -37,6 +37,7 @@ import type {
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
 
+import type { SetLeg } from "./plan-set"
 import type { BotSide } from "./side"
 
 /** Each takes `side=real` for the bot with real money. Without it the bot on paper is meant. */
@@ -95,6 +96,13 @@ export type BotCommand =
    * until it is stopped. `strategy` names it as in `assign`. Not for real money.
    */
   | { kind: "start_over"; strategy: string }
+  /**
+   * Puts several strategies on duty, side by side. Each names its rule the way `assign`
+   * does, or as a rule that the bot's plan holds already (`plan-set.ts`), and trades the
+   * coins it lists with its share of the stake. One strategy with the whole stake on
+   * Bitcoin is assigned as `assign` would. A 90-day run ends with it.
+   */
+  | { kind: "assign_set"; legs: SetLeg[] }
   /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.

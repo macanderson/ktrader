@@ -1,0 +1,256 @@
+"use client"
+
+import type { BotPlan } from "@ktrader/core"
+import { Button } from "@ktrader/ui/components/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@ktrader/ui/components/dialog"
+import { NumberField, SelectField } from "@ktrader/ui/kit/field"
+import { cn } from "@ktrader/ui/lib/utils"
+import * as React from "react"
+
+import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
+import {
+  addLeg,
+  coinChoices,
+  editOf,
+  type EditLeg,
+  parseEdit,
+  strategyChoices,
+  withPercent,
+  withSeries,
+  withStrategy,
+} from "./plan-set"
+
+/** A strategy of the editor with a key that stays its own while others come and go. */
+interface Row {
+  key: number
+  leg: EditLeg
+}
+
+/** The editor as it was opened: its strategies, and the plan that their names are read against. */
+interface Draft {
+  plan: BotPlan | null
+  rows: Row[]
+  next: number
+  /** Whether "assign" was pressed, so that what is wrong shows. */
+  isChecked: boolean
+}
+
+const draftOf = (plan: BotPlan | null): Draft => {
+  const rows = editOf(plan).map((leg, key) => ({ key, leg }))
+  return { plan, rows, next: rows.length, isChecked: false }
+}
+
+/**
+ * Changes what the bot trades: a list of strategies, each with its rule, its
+ * coin and its share of the stake. One button opens a dialog that says what the
+ * change will do, and only its button there gives the command.
+ */
+export function ChangeStrategies({
+  plan,
+  lines,
+  onCommand,
+}: {
+  /** The plan as the bot's commands hold it. */
+  plan: BotPlan | null
+  /** What the change will do, a paragraph each. */
+  lines: readonly string[]
+  onCommand: SendCommand
+}) {
+  const [draft, setDraft] = React.useState<Draft | null>(null)
+  const [done, setDone] = React.useState<string | null>(null)
+  const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
+    setDraft(null)
+    setDone(sent.text)
+  })
+  const rows = draft?.rows ?? []
+  const parsed = parseEdit(
+    rows.map(({ leg }) => leg),
+    draft?.plan ?? null
+  )
+  // What is wrong shows once "assign" was pressed, and then follows what is typed.
+  const wrong = draft?.isChecked === true && !parsed.ok ? parsed : null
+  const change = (key: number, to: (leg: EditLeg) => EditLeg): void => {
+    forget()
+    setDraft(
+      (was) =>
+        was && {
+          ...was,
+          rows: was.rows.map((row) =>
+            row.key === key ? { ...row, leg: to(row.leg) } : row
+          ),
+        }
+    )
+  }
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <p
+          aria-live="polite"
+          className={cn(
+            "text-ui text-muted-foreground",
+            done === null && "sr-only"
+          )}
+        >
+          {done}
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            forget()
+            setDone(null)
+            setDraft(draftOf(plan))
+          }}
+          className="touch-target"
+        >
+          Change strategies
+        </Button>
+      </div>
+      <Dialog
+        open={draft !== null}
+        onOpenChange={(next) => {
+          if (!next && !isSending) setDraft(null)
+        }}
+      >
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Change strategies</DialogTitle>
+            <Words lines={lines} />
+          </DialogHeader>
+          <form
+            id="bot-plan"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault()
+              setDraft((was) => was && { ...was, isChecked: true })
+              if (parsed.ok)
+                void send({ kind: "assign_set", legs: parsed.legs })
+            }}
+            className="grid gap-4"
+          >
+            <ol className="grid gap-3">
+              {rows.map(({ key, leg }, index) => (
+                <li
+                  key={key}
+                  aria-label={`Strategy ${index + 1}`}
+                  className="grid gap-3 rounded-xl border bg-card p-4"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-medium">Strategy {index + 1}</p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      aria-label={`Remove strategy ${index + 1}`}
+                      onClick={() => {
+                        forget()
+                        setDraft(
+                          (was) =>
+                            was && {
+                              ...was,
+                              rows: was.rows.filter((row) => row.key !== key),
+                            }
+                        )
+                      }}
+                      className="touch-target"
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                  <SelectField
+                    label="Rule"
+                    value={leg.strategy}
+                    choices={strategyChoices(draft?.plan ?? null, leg.strategy)}
+                    onChange={(strategy) =>
+                      change(key, (was) =>
+                        withStrategy(was, strategy, draft?.plan ?? null)
+                      )
+                    }
+                  />
+                  {leg.markets.map((market, line) => (
+                    <div
+                      // A strategy's lines never change places.
+                      key={line}
+                      className="grid gap-x-4 gap-y-3 sm:grid-cols-2"
+                    >
+                      <SelectField
+                        label="Coin"
+                        value={market.series}
+                        choices={coinChoices(
+                          leg.strategy,
+                          draft?.plan ?? null,
+                          market.series
+                        )}
+                        onChange={(series) =>
+                          change(key, (was) => withSeries(was, line, series))
+                        }
+                      />
+                      <NumberField
+                        label="Share of the stake"
+                        unit="%"
+                        value={market.percent}
+                        error={wrong?.shares[index]?.[line] ?? null}
+                        onChange={(percent) =>
+                          change(key, (was) => withPercent(was, line, percent))
+                        }
+                      />
+                    </div>
+                  ))}
+                </li>
+              ))}
+            </ol>
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  forget()
+                  setDraft(
+                    (was) =>
+                      was && {
+                        ...was,
+                        next: was.next + 1,
+                        rows: [
+                          ...was.rows,
+                          ...addLeg(
+                            was.rows.map(({ leg }) => leg),
+                            was.plan
+                          )
+                            .slice(-1)
+                            .map((leg) => ({ key: was.next, leg })),
+                        ],
+                      }
+                  )
+                }}
+                className="touch-target"
+              >
+                Add a strategy
+              </Button>
+            </div>
+          </form>
+          <Problem problem={wrong?.problem ?? null} />
+          <Problem problem={problem} />
+          <DialogFooter>
+            <NotNow />
+            <Button
+              type="submit"
+              form="bot-plan"
+              disabled={isSending}
+              className="touch-target"
+            >
+              {isSending
+                ? "Assigning"
+                : rows.length === 1
+                  ? "Assign this strategy"
+                  : "Assign these strategies"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

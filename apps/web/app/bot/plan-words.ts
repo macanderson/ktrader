@@ -1,11 +1,19 @@
 /**
  * What the Bot page says about a plan of several strategies: the name of each
- * one, the coins it trades and each coin's share of the stake. No markup.
+ * one, the coins it trades, each coin's share of the stake, what each one made,
+ * and what a change of the plan will do. No markup.
  */
-import type { Rule } from "@ktrader/core"
+import type { Micros, Rule } from "@ktrader/core"
 import type { PlanLeg, PlanMarket } from "@ktrader/core/plan-legs"
-import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import {
+  findVersion,
+  versionName,
+  versionOf,
+} from "@ktrader/core/strategy/catalog"
+import { dollars } from "@ktrader/ui/lib/format"
+
+import { marketName } from "../strategies/markets"
+import type { SetLeg } from "./plan-set"
 
 const OWN_RULE = "A rule of your own"
 
@@ -16,8 +24,7 @@ export function legName(rule: Rule): string {
 }
 
 /** "Ethereum" for a series of a coin that is followed, and the series itself for any other. */
-export const seriesName = (series: string): string =>
-  coinOfTicker(series)?.name ?? series
+export const seriesName = (series: string): string => marketName(series)
 
 /** "50%" for half the stake. One decimal at most, and none where it would be a zero. */
 export const shareWords = (share: number): string =>
@@ -39,4 +46,73 @@ export function setName(legs: readonly PlanLeg[]): string {
   if (only === undefined) return "No strategy"
   if (legs.length > 1) return `${legs.length} strategies`
   return `${legName(only.rule)} on ${coinsOf(only.markets)}`
+}
+
+/** What a strategy is called that a command names. A rule that is no version of the catalog has no name of its own. */
+function refName(strategy: string): string {
+  const version = findVersion(strategy.replace(/^version:/, ""))
+  return version ? versionName(version) : "a rule of your own"
+}
+
+/**
+ * What a command assigned, for the list of commands: "Learned odds 2: every
+ * minute on Bitcoin", or "3 strategies on Bitcoin, Ethereum, and Solana".
+ */
+export function sentName(legs: readonly SetLeg[]): string {
+  const [only] = legs
+  if (only === undefined) return "no strategy"
+  const coins = listed([
+    ...new Set(
+      legs.flatMap(({ markets }) =>
+        markets.map(({ series }) => seriesName(series))
+      )
+    ),
+  ])
+  const what =
+    legs.length > 1 ? `${legs.length} strategies` : refName(only.strategy)
+  return coins === "" ? what : `${what} on ${coins}`
+}
+
+/** What to do about a bot from before there were plans of several strategies. */
+export const OLD_FOR_SETS =
+  "The bot on your server is an older version that trades one strategy on Bitcoin with the whole stake. Update the bot on its server, then assign these strategies here."
+
+/**
+ * What a strategy made since its run started, after fees: "Made $1.23 after
+ * $0.10 in fees", "Lost $0.50 after $0.10 in fees", or "No result yet".
+ */
+export function madeWords(pnl: Micros, fees: Micros): string {
+  if (pnl === 0 && fees === 0) return "No result yet"
+  const after = fees === 0 ? "" : ` after ${dollars(fees)} in fees`
+  if (pnl === 0) return `Made nothing${after}`
+  return `${pnl > 0 ? "Made" : "Lost"} ${dollars(Math.abs(pnl))}${after}`
+}
+
+/** What a change of the bot's strategies will do, said before it is done. A paragraph each. */
+export function planEditWords({
+  usesSettings,
+  trades,
+  paperRunAccount,
+}: {
+  /** Whether the owner's trading settings size the trades. Else the size is the one in each rule. */
+  usesSettings: boolean
+  /** Whether the bot may trade right now. */
+  trades: boolean
+  /** What a new paper account starts with when this ends the 90-day run. Null when no such run is on. */
+  paperRunAccount: Micros | null
+}): string[] {
+  return [
+    "Each strategy trades one coin with its own orders, and the page shows for each what it made and how much of its edge arrived.",
+    usesSettings
+      ? "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. Every strategy is sized from the whole account, so the shares can add up to more or less than 100%."
+      : "The share is taken of the size that is written in the rule: at 50% a trade is half as large, and less than one contract buys nothing.",
+    trades
+      ? "The bot changes over within seconds. Each strategy goes on with what it holds on its coin."
+      : "The next start trades them.",
+    ...(paperRunAccount === null
+      ? []
+      : [
+          `This ends the 90-day run, which cannot be taken up again, and opens a new paper account with ${dollars(paperRunAccount, 0)}. The trade record stays.`,
+        ]),
+  ]
 }

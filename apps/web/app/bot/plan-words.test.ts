@@ -1,9 +1,26 @@
+import type { BotPlan } from "@ktrader/core"
+import { DEFAULT_LIMITS, planFor } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
-import { coinsOf, legName, seriesName, setName, shareWords } from "./plan-words"
+import type { BotReading } from "./api"
+import type { SetLeg } from "./plan-set"
+import {
+  coinsOf,
+  legName,
+  madeWords,
+  OLD_FOR_SETS,
+  planEditWords,
+  sentName,
+  seriesName,
+  setName,
+  shareWords,
+} from "./plan-words"
+import { readingOf } from "./reading"
+import { doneWords } from "./store"
+import { commandWords } from "./words"
 
 const [VERSION] = STRATEGY_VERSIONS
 if (VERSION === undefined) throw new Error("The catalog is empty.")
@@ -53,6 +70,165 @@ describe("the words for a plan of several strategies", () => {
     )
     expect(setName([leg("s1", "KXBTC15M"), leg("s2", "KXETH15M")])).toBe(
       "2 strategies"
+    )
+  })
+})
+
+const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+
+/** A strategy as a command names it: a version of the catalog on one coin. */
+const sent = (id: string, series: string, strategy?: string): SetLeg => ({
+  id,
+  strategy: strategy ?? `version:${VERSION.id}`,
+  markets: [{ series, share: 0.5 }],
+})
+
+describe("the words for a command that assigns several strategies", () => {
+  it("names what was assigned, with its coins", () => {
+    expect(sentName([])).toBe("no strategy")
+    expect(sentName([sent("btc", "KXBTC15M")])).toBe(
+      `${versionName(VERSION)} on Bitcoin`
+    )
+    expect(sentName([sent("btc", "KXBTC15M", "plan:r1-abc")])).toBe(
+      "a rule of your own on Bitcoin"
+    )
+    expect(
+      sentName([
+        sent("btc", "KXBTC15M"),
+        sent("eth", "KXETH15M"),
+        sent("sol", "KXSOL15M"),
+        // A second strategy on a coin names the coin once.
+        sent("btc2", "KXBTC15M"),
+      ])
+    ).toBe("4 strategies on Bitcoin, Ethereum, and Solana")
+  })
+
+  it("is a line of the list of commands", () => {
+    const legs = [sent("btc", "KXBTC15M"), sent("eth", "KXETH15M")]
+    expect(
+      commandWords({
+        id: "a",
+        ts: NOW,
+        userId: "owner",
+        command: { kind: "assign_set", legs },
+        outcome: { kind: "done", ts: NOW, revision: 3 },
+      })
+    ).toEqual({
+      title: "Assign 2 strategies on Bitcoin and Ethereum",
+      detail: "Written to the bot's commands.",
+    })
+  })
+
+  const reading = (
+    plan: BotPlan,
+    changes: Partial<BotReading>
+  ): BotReading => ({
+    ...readingOf({
+      sample: null,
+      now: NOW,
+      storage: "blob",
+      commit: null,
+      control: {
+        revision: 1,
+        updatedTs: NOW,
+        enabled: false,
+        mode: "paper",
+        plan,
+        limits: DEFAULT_LIMITS,
+        money: null,
+        armedTs: 0,
+        armedUntil: 0,
+        flattenOnStop: false,
+        clearedOrders: [],
+      },
+      controlProblem: null,
+      status: null,
+      statusUnreachable: false,
+    }),
+    ...changes,
+  })
+
+  it("says what was assigned and when the bot trades it", () => {
+    const legs = [sent("btc", "KXBTC15M"), sent("eth", "KXETH15M")]
+    const command = { kind: "assign_set", legs } as const
+    const words = (plan: BotPlan, changes: Partial<BotReading> = {}) =>
+      doneWords(command, {
+        reading: reading(plan, changes),
+        entry: {
+          id: "1",
+          ts: NOW,
+          userId: "owner",
+          command,
+          outcome: { kind: "done", ts: NOW, revision: 1 },
+        },
+        logged: true,
+        commands: { state: "ready", entries: [] },
+      })
+    const set: BotPlan = {
+      kind: "set",
+      legs: [leg("btc", "KXBTC15M"), leg("eth", "KXETH15M")],
+    }
+    expect(words(set)).toBe(
+      "2 strategies are assigned. The next start trades them."
+    )
+    expect(words(set, { permission: { ok: true } })).toBe(
+      "2 strategies are assigned. The bot changes over within seconds."
+    )
+    // One strategy with the whole stake on Bitcoin was assigned as a plan with one rule.
+    expect(words(planFor(VERSION.rule))).toBe(
+      `${versionName(VERSION)} is assigned. The next start trades it.`
+    )
+    // And one strategy with a share of its own is still one strategy.
+    expect(words({ kind: "set", legs: [leg("btc", "KXBTC15M")] })).toBe(
+      `${versionName(VERSION)} is assigned. The next start trades it.`
+    )
+  })
+
+  it("tells an older bot's owner what to do", () => {
+    expect(OLD_FOR_SETS).toContain("Update the bot on its server")
+  })
+})
+
+describe("what a strategy made", () => {
+  it("says made or lost in words, with the fees", () => {
+    expect(madeWords(0, 0)).toBe("No result yet")
+    expect(madeWords(1_230_000, 100_000)).toBe("Made $1.23 after $0.10 in fees")
+    expect(madeWords(-500_000, 100_000)).toBe("Lost $0.50 after $0.10 in fees")
+    expect(madeWords(2_000_000, 0)).toBe("Made $2.00")
+    expect(madeWords(0, 70_000)).toBe("Made nothing after $0.07 in fees")
+  })
+})
+
+describe("what a change of the strategies will do", () => {
+  it("says where the share is taken from, and when the bot changes over", () => {
+    const withSettings = planEditWords({
+      usesSettings: true,
+      trades: true,
+      paperRunAccount: null,
+    })
+    expect(withSettings).toHaveLength(3)
+    expect(withSettings[1]).toContain("your trading settings")
+    expect(withSettings[2]).toBe(
+      "The bot changes over within seconds. Each strategy goes on with what it holds on its coin."
+    )
+    const byRule = planEditWords({
+      usesSettings: false,
+      trades: false,
+      paperRunAccount: null,
+    })
+    expect(byRule[1]).toContain("the size that is written in the rule")
+    expect(byRule[2]).toBe("The next start trades them.")
+  })
+
+  it("says that the 90-day run ends with it, and what the new account starts with", () => {
+    expect(
+      planEditWords({
+        usesSettings: true,
+        trades: true,
+        paperRunAccount: 100_000_000,
+      }).at(-1)
+    ).toBe(
+      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
     )
   })
 })

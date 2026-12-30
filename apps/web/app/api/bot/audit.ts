@@ -36,6 +36,7 @@ import type {
   CommandOutcome,
   PastCommand,
 } from "../../bot/api"
+import { isSetLegs } from "../../bot/plan-set"
 import type { BotOwner } from "../../bot/side"
 
 interface CommandFile {
@@ -54,6 +55,8 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
     case "assign":
     case "start_over":
       return isText(command.strategy)
+    case "assign_set":
+      return isSetLegs(command.legs)
     case "stop":
       // An older line does not say whether the bot was told to sell.
       return command.sells === undefined || typeof command.sells === "boolean"
