@@ -158,9 +158,7 @@ export function BotActions({
     setDone(null)
     setSells(control.flattenOnStop)
     // A paper run that is under way goes on, unless something else is chosen.
-    setRuns(
-      paperRunOf(reading) === null ? "strategy" : "paper_run"
-    )
+    setRuns(paperRunOf(reading) === null ? "strategy" : "paper_run")
     setOpen(action)
   }
   const close = (isOpen: boolean): void => {

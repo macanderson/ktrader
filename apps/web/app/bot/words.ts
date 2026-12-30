@@ -253,7 +253,10 @@ export const eachWords = ({
     : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
 /** A verdict as it was given: what it saw, and what the orders since the one before say by themselves. */
-export function verdictWords(verdict: PaperVerdict, isFirst: boolean): string[] {
+export function verdictWords(
+  verdict: PaperVerdict,
+  isFirst: boolean
+): string[] {
   const { orders, days, fall, since } = verdict
   return [
     `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,

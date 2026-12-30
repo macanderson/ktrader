@@ -15,10 +15,7 @@ import {
   stopDistances,
 } from "@ktrader/core"
 import type { PaperRunSummary } from "@ktrader/core/go-live/paper-record"
-import {
-  hasOldLines,
-  paperRunStart,
-} from "@ktrader/core/go-live/paper-run"
+import { hasOldLines, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"

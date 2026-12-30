@@ -1220,7 +1220,10 @@ describe("the paper run", () => {
     expect(lost.drawdown).toBeGreaterThan(3_609 * DOLLAR)
     expect(lost.paperRecord).toMatchObject({
       nextLook: 1_000,
-      totals: { pnl: lost.pnlTotal, qty: lost.paperRecord!.totals.orders * 100 * CONTRACT },
+      totals: {
+        pnl: lost.pnlTotal,
+        qty: lost.paperRecord!.totals.orders * 100 * CONTRACT,
+      },
       verdicts: [{ result: "fell" }],
     })
 

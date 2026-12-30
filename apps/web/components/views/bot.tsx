@@ -226,9 +226,7 @@ export function BotView({
         )}
         {tab === "setup" && (
           <div className="grid gap-10">
-            {reading.side === "paper" && (
-              <PaperRun reading={reading} />
-            )}
+            {reading.side === "paper" && <PaperRun reading={reading} />}
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
@@ -323,7 +321,7 @@ function Status({
           <Badge variant="outline" className="h-6 px-2.5">
             {MODE_WORDS[control.mode]}
           </Badge>
-          <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] headline leading-none">
+          <p className="headline mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none">
             <FeedDot state="connecting" className="size-4 border-[3px]" />
             No bot yet
           </p>
@@ -371,7 +369,7 @@ function Status({
       <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <div className="grid min-w-0 content-start gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="flex items-center gap-3 text-3xl headline leading-none">
+            <p className="headline flex items-center gap-3 text-3xl leading-none">
               <FeedDot state={dot} className="size-3.5 border-[3px]" />
               {word}
             </p>
@@ -946,8 +944,7 @@ function PaperRun({ reading }: { reading: BotReading }) {
             label="Orders with a result"
             value={record && decimal(record.totals.orders, 0)}
             note={
-              record &&
-              `Next verdict at ${decimal(record.nextLook, 0)} orders`
+              record && `Next verdict at ${decimal(record.nextLook, 0)} orders`
             }
           />
           <StatTile
@@ -965,7 +962,10 @@ function PaperRun({ reading }: { reading: BotReading }) {
         {record && record.verdicts.length > 0 && (
           <ol aria-label="Verdicts" className="grid gap-4 border-t pt-5">
             {record.verdicts.map((verdict, index) => (
-              <li key={`${verdict.ts} ${verdict.result}`} className="grid gap-1">
+              <li
+                key={`${verdict.ts} ${verdict.result}`}
+                className="grid gap-1"
+              >
                 <p className="font-medium">{VERDICT_WORDS[verdict.result]}</p>
                 {verdictWords(verdict, index === 0).map((line) => (
                   <p

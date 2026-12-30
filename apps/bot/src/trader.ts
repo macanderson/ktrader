@@ -82,10 +82,7 @@ import {
   stakeOf,
   withTurn,
 } from "@ktrader/core"
-import {
-  openPaperRecord,
-  summaryOf,
-} from "@ktrader/core/go-live/paper-record"
+import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
