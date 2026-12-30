@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type { IndexTick } from "../market"
 import { settling } from "../pricing/settlement"
-import { createVolatility, returnVariance } from "../pricing/volatility"
+import {
+  createVolatility,
+  HISTORY_MINUTES,
+  returnVariance,
+} from "../pricing/volatility"
 import { squaredMoves } from "../readings"
 import { createRandom } from "../testing/random"
 import { createBitcoin } from "./bitcoin"
@@ -364,6 +368,18 @@ describe("the window before", () => {
       Math.log(50_150 / 49_900) / normal,
       10
     )
+  })
+
+  it("knows its move although somebody asked just before the history was long enough", () => {
+    const bitcoin = createBitcoin()
+    // One minute short of a full history: the one that ends at the open is still running.
+    bitcoin.addHistory(history(T - MINUTE, HISTORY_MINUTES - 1))
+    const close = bitcoin.at(T - MINUTE) ?? 0
+    for (let s = -59; s <= 0; s++) bitcoin.add(official(s, close + 50))
+    expect(bitcoin.volatility(T + 500)).toBeNull()
+    bitcoin.add(official(1, close + 50))
+    expect(bitcoin.volatility(T + 1_000)).not.toBeNull()
+    expect(bitcoin.windowBefore(T)).not.toBeNull()
   })
 
   it("stays the same during the window, and is unknown before the open", () => {

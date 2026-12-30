@@ -105,6 +105,8 @@ export function createBitcoin(): Bitcoin {
   function finish(minute: MinuteClose): void {
     if (minute.ts <= (minutes.at(-1)?.ts ?? 0)) return
     minutes = [...minutes.slice(1 - MINUTES_KEPT), minute]
+    // An answer from before this minute ended would leave it out.
+    earlier = null
     // After a long gap the forecast starts again from the minutes that are known.
     volatility =
       (volatility && addMinute(volatility, minute)) ?? createVolatility(minutes)
