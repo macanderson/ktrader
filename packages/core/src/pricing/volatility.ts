@@ -53,15 +53,22 @@ const isPrice = (value: number): boolean => value > 0 && value < Infinity
 const minutesBetween = (from: MinuteClose, to: MinuteClose): number =>
   Math.round((to.ts - from.ts) / MINUTE)
 
-/** How lively the minute starting at `ts` usually is, as a multiple of the average variance. */
-function rhythm(model: CoinModel, ts: number): number {
+/** Where the minute starting at `ts` stands in the two tables of a rhythm, `CoinModel.hours` and `CoinModel.minutes`. */
+export function placeInRhythm(ts: number): { hour: number; minute: number } {
   const minute = Math.floor(ts / MINUTE)
   const hour = Math.floor(minute / 60)
   // UTC. Day 0 was a Thursday, so adding 3 makes Monday 0 and the weekend 5 and 6.
   const weekend = (Math.floor(hour / 24) + 3) % 7 >= 5
-  const size =
-    (model.hours[(hour % 24) + (weekend ? 24 : 0)] ?? 1) *
-    (model.minutes[minute % 60] ?? 1)
+  return { hour: (hour % 24) + (weekend ? 24 : 0), minute: minute % 60 }
+}
+
+/** How lively the minute starting at `ts` usually is, as a multiple of the average variance. */
+export function rhythm(
+  model: Pick<CoinModel, "hours" | "minutes">,
+  ts: number
+): number {
+  const { hour, minute } = placeInRhythm(ts)
+  const size = (model.hours[hour] ?? 1) * (model.minutes[minute] ?? 1)
   return size * size
 }
 

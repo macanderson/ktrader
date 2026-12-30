@@ -6,12 +6,9 @@ the same numbers with the code that made the fixed ones (``export_params.py``) a
 
   packages/core/src/pricing/nightly-golden.json
 
-The regression of logs finds its way back to sizes in one of two ways, and the file has both:
-
-  average        the log of the average of what the fit leaves over; a label is at least 1% of the day's average.
-                 This is ``export_params.fit_weights``, the way of the fixed numbers.
-  halfVariance   half the variance of what the fit leaves over; a label has almost no floor.
-                 This is the way of the weekly refit in ``research/study/official.py``.
+The regression of logs finds its way back to sizes by half the variance of what the fit leaves over, and a label has
+almost no floor.  This is the way of the weekly refit in ``research/study/official.py``, which the fixed numbers do not
+use (``export_params.fit_weights``).
 
 The minutes are made up by a small generator that the test repeats, so the file holds only the answers.
 
@@ -80,7 +77,7 @@ def before(variance: np.ndarray, day: int) -> tuple[np.ndarray, pd.Timestamp]:
     return variance[first * c.DAY : day * c.DAY + 1], START + pd.Timedelta(days=first)
 
 
-def half_variance(variance: np.ndarray, start: pd.Timestamp) -> dict[int, np.ndarray]:
+def refit(variance: np.ndarray, start: pd.Timestamp) -> dict[int, np.ndarray]:
     """The weights as the weekly refit of ``official.py`` makes them, on ``official.LEARN_DAYS`` days from ``start``."""
     clock = ep.Clock(start, np.arange(len(variance)))
     pattern = np.ones(len(variance))
@@ -109,20 +106,13 @@ def main() -> None:
         hours, minutes = rhythm(variance, day)
         night = {"day": (START + pd.Timedelta(days=day)).isoformat(), "hours": hours.tolist(), "minutes": minutes.tolist()}
         if day in fridays:
-            window, start = before(variance, day)
-            _, average = ep.fit_on(window, start)
-            study = half_variance(window, start)
-            night["average"] = [{"minutes": h, "weights": average[h].tolist()} for h in c.HORIZONS]
-            night["halfVariance"] = [{"minutes": h, "weights": study[h].tolist()} for h in c.HORIZONS]
+            weights = refit(*before(variance, day))
+            night["horizons"] = [{"minutes": h, "weights": weights[h].tolist()} for h in c.HORIZONS]
         nights.append(night)
     still = float((variance[1:] == 0).mean())
     content = {"start": START.isoformat(), "seed": SEED, "days": DAYS, "nights": nights}
     OUT.write_text(json.dumps(content) + "\n")
     print(f"{OUT.name}: {OUT.stat().st_size:,} bytes, {len(nights)} nights, {still:.1%} of the made-up minutes stand still")
-    for night in nights:
-        if "average" in night:
-            apart = max(abs(a - b) for one, other in zip(night["average"], night["halfVariance"]) for a, b in zip(one["weights"], other["weights"]))
-            print(f"{night['day'][:10]}: the two ways differ by up to {apart:.3f} in a weight")
 
 
 if __name__ == "__main__":

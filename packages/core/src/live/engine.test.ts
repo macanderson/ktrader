@@ -4,10 +4,13 @@ import { feePerContract } from "../fees"
 import { market, OPEN, print } from "../flow/testing"
 import { FEATURES } from "../learning/features"
 import { learnedWith } from "../learning/testing"
+import { combine, trustAt } from "../learning/trust"
 import { impliedOdds } from "../market"
 import type { MarketSpec, Print, Quote } from "../market"
 import type { CalendarEvent } from "../news"
 import { fairValue } from "../pricing/fair-value"
+import { modelOn } from "../pricing/nightly"
+import type { ModelNight, NightlyNumbers } from "../pricing/nightly"
 import {
   addReading,
   createWindow,
@@ -15,7 +18,7 @@ import {
 } from "../pricing/settlement"
 import { createVolatility, returnVariance } from "../pricing/volatility"
 import type { MinuteClose } from "../pricing/volatility"
-import { modelOf } from "../pricing/volatility-coins"
+import { BITCOIN_MODEL, modelOf } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import type { CompleteFrom, LiveEvent, TradesReadAt } from "../stream"
 import { createScenario } from "../testing/scenario"
@@ -1541,6 +1544,108 @@ describe("one contract for a trading rule", () => {
     expect(young.view(window.ticker, at(200))).toMatchObject({
       model: null,
       minuteTs: null,
+    })
+  })
+
+  describe("with the numbers that are learned each night", () => {
+    const { ticker, closeTs, seriesTicker } = window
+    const midnight = Math.floor(OPEN / (24 * HOUR)) * 24 * HOUR
+    const nightOf = (ts: number, more: number): ModelNight => ({
+      ts,
+      hours: BITCOIN_MODEL.hours,
+      minutes: BITCOIN_MODEL.minutes,
+      horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+        ...horizon,
+        weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+      })),
+    })
+    const night = nightOf(midnight, 0.8)
+    const lessons = learnedWith(0.8, 0.02, OPEN)
+    const nightly: NightlyNumbers = {
+      nights: { BTC: [night] },
+      learned: { [seriesTicker]: lessons },
+    }
+    const following = (over: Partial<EngineInputs> = {}): Engine => {
+      const engine = start({ ...proven, ...over })
+      play(engine, hello(200), markets(window))
+      play(engine, tick(200, 50_060), quote(200, 58, 59))
+      return engine
+    }
+    const oddsOf = (engine: Engine, numbers?: "nightly") => {
+      const view = engine.view(ticker, at(200), numbers)
+      return {
+        model: view?.model,
+        blended: view?.blended,
+        nightTs: view?.nightTs,
+      }
+    }
+
+    it("gives a rule that asks for them the odds of the night, with the trust that belongs to these odds", () => {
+      const engine = following({ nightly })
+      const volatility = createVolatility(
+        history(),
+        modelOn(BITCOIN_MODEL, night)
+      )
+      const reading = {
+        ts: at(200),
+        value: 50_060,
+        source: "official",
+      } as const
+      const forecast =
+        volatility &&
+        forecastAverage(addReading(createWindow(closeTs), reading), volatility)
+      const model = (forecast && fairValue(window, forecast)?.yes) ?? NaN
+      expect(oddsOf(engine, "nightly")).toEqual({
+        model,
+        blended: combine(
+          trustAt(lessons, at(200)),
+          window,
+          at(200),
+          model,
+          0.585
+        ).odds,
+        nightTs: midnight,
+      })
+    })
+
+    it("leaves everything else on the fixed numbers", () => {
+      const engine = following({ nightly })
+      const without = following()
+      const fixed = oddsOf(without)
+      expect(fixed.nightTs).toBeNull()
+      expect(oddsOf(engine)).toEqual(fixed)
+      expect(oddsOf(engine, "nightly").model).not.toBe(fixed.model)
+      // In whatever order they are asked for.
+      expect(oddsOf(engine)).toEqual(fixed)
+      expect(engine.read(at(200))).toEqual(without.read(at(200)))
+      expect(engine.features(ticker, at(200))).toEqual(
+        without.features(ticker, at(200))
+      )
+    })
+
+    it.each<[string, NightlyNumbers | undefined]>([
+      ["nothing was learned at night", undefined],
+      ["the coin has no night yet", { ...nightly, nights: {} }],
+      ["only another coin has one", { ...nightly, nights: { ETH: [night] } }],
+      [
+        "the first night is still to come",
+        { ...nightly, nights: { BTC: [nightOf(at(300), 0.8)] } },
+      ],
+      ["nobody knows how far to trust its odds", { ...nightly, learned: {} }],
+    ])("lets the fixed ones stand in while %s", (_why, known) => {
+      expect(oddsOf(following({ nightly: known }), "nightly")).toEqual(
+        oddsOf(following())
+      )
+    })
+
+    it("takes up a new night while it runs", () => {
+      const engine = following()
+      engine.update({ nightly })
+      expect(oddsOf(engine, "nightly").nightTs).toBe(midnight)
+      const before = oddsOf(engine, "nightly").model
+      const again = nightOf(midnight, 1.4)
+      engine.update({ nightly: { ...nightly, nights: { BTC: [again] } } })
+      expect(oddsOf(engine, "nightly").model).not.toBe(before)
     })
   })
 
