@@ -1,0 +1,410 @@
+/**
+ * Compares what ktrader booked with what Kalshi says, once for every day of New York.
+ *
+ * With real money that is the account at Kalshi, in the subaccount that the bot trades
+ * in: the orders with their fees, what every market paid, and the cash. Every request
+ * is a GET. The bot takes its cash from Kalshi all day long, so a fee that it booked
+ * wrong would leave no trace there: only this check finds it. On paper it is the result
+ * of every market that was traded.
+ *
+ * A day is compared some hours after it ended, when its results are in, and again every
+ * hour for three days while something differs or a result is missing. What was found is
+ * in `books-check.json` beside the bot's own documents (`@ktrader/db/books-check`). The
+ * Bot page shows it, and `booksProblems` says it to `/api/jobs/health`, which sends the
+ * messages. The math is in `@ktrader/core/records/books-check`.
+ */
+import { endingOf } from "@ktrader/core"
+import type { BotSide, BotStatus } from "@ktrader/core"
+import { isBotSilent } from "@ktrader/core/bot"
+import {
+  booksAgreement,
+  BOOKS_CENT,
+  compareAccount,
+  compareResults,
+  endedDays,
+} from "@ktrader/core/records/books-check"
+import type {
+  BooksDay,
+  DayRange,
+  OrderBooks,
+  PublishedResult,
+} from "@ktrader/core/records/books-check"
+import type { BooksCheck, BotOwner, CashCheck, Db, Viewer } from "@ktrader/db"
+import { notedPayouts, readBooksCheck, readBotStatus } from "@ktrader/db"
+import { readBotState } from "@ktrader/db/bot-state"
+import {
+  listBookedMarkets,
+  listBookedOrders,
+  listRunStarts,
+  saveBooksCheck,
+} from "@ktrader/db/books-check"
+import { isOrderOf } from "@ktrader/db/deleted-runs"
+import {
+  readCash,
+  readFills,
+  readOrderNames,
+  readSettlements,
+} from "@ktrader/kalshi/account-record"
+import type { ReadOnlyRest } from "@ktrader/kalshi/account-record"
+import type { FillReport } from "@ktrader/kalshi/order-wire"
+import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
+import type { KalshiRest } from "@ktrader/kalshi/rest"
+
+import { sentenceOf } from "./learn"
+import type { JobReport, JobTools } from "./report"
+import { reportOf, sleep } from "./report"
+
+const SECOND = 1_000
+const HOUR = 60 * 60 * SECOND
+const DAY = 24 * HOUR
+/** The minute job looks three hours for a result. */
+const AFTER_MS = 3 * HOUR
+/** The repair job finds a lost result a day later. After this a difference stays as it is. */
+const LOOK_AGAIN_MS = 3 * DAY
+/** How far back the first run begins. */
+const DAYS_BACK = 7
+/** A market that was traded and has no result yet is asked about for this long. */
+const OPEN_MARKETS_MS = 45 * DAY
+/** The most markets that Kalshi takes in one request. */
+const AT_ONCE = 100
+/** The bot reads its cash every 30 seconds and right after a trade. */
+const CASH_AGAIN_MS = 40 * SECOND
+const CASH_TRIES = 3
+/** For how long after its end a day with a difference is a problem of the health check. An alarm that never ends would hide the next one. */
+const TOLD_MS = 4 * DAY
+
+export interface AccountToRead {
+  rest: ReadOnlyRest
+  /** The one that the bot with real money trades in. 0 is the main account. */
+  subaccount: number
+}
+
+export interface BooksRequest extends JobTools {
+  viewer: Viewer
+  /** The permanent journal. Null when there is none. */
+  openDb: () => Promise<Db | null>
+  /** Kalshi without a key, for the results that it published. */
+  rest: Pick<KalshiRest, "markets">
+  /** The account at Kalshi, or why it cannot be read. */
+  account: AccountToRead | { problem: string }
+}
+
+export interface SideDid {
+  state: "compared" | "up_to_date" | "never_traded" | "failed"
+  /** The days that this run compared. */
+  days: string[]
+  /** Those among them on which something differs. */
+  differ: string[]
+}
+
+export interface BooksDid {
+  real: SideDid | null
+  paper: SideDid | null
+}
+
+const SIDES = ["real", "paper"] as const
+const NAMES: Record<BotSide, string> = {
+  real: "the bot with real money",
+  paper: "the paper bot",
+}
+
+const isOpen = ({ differences, waiting }: BooksDay): boolean =>
+  differences.length > 0 || waiting > 0
+
+/** The days that have to be compared now, oldest first. */
+function daysDue(
+  saved: BooksCheck | null,
+  startedTs: number,
+  now: number
+): DayRange[] {
+  const known = new Map((saved?.days ?? []).map((one) => [one.day, one]))
+  const from = Math.max(startedTs, now - DAYS_BACK * DAY)
+  return endedDays(from, now - AFTER_MS).filter(({ day, to }) => {
+    const before = known.get(day)
+    return !before || (isOpen(before) && now - to < LOOK_AGAIN_MS)
+  })
+}
+
+export async function runBooks(
+  request: BooksRequest
+): Promise<JobReport<BooksDid>> {
+  const { store, clock, viewer } = request
+  const startedTs = clock.now()
+  const did: BooksDid = { real: null, paper: null }
+  if (store.kind === "memory")
+    return reportOf("books", request, startedTs, {
+      did,
+      left: "The check of the books needs file storage. Nothing was compared.",
+    })
+  const db = await request.openDb()
+  if (!db)
+    return reportOf("books", request, startedTs, {
+      did,
+      left: "There is no database, so there are no books to compare.",
+      missing: ["database"],
+    })
+
+  const failed: string[] = []
+  for (const side of SIDES) {
+    const owner: BotOwner = { ...viewer, side }
+    try {
+      did[side] = await (side === "real"
+        ? compareReal(request, db, owner)
+        : comparePaper(request, db, owner))
+    } catch (error) {
+      const problem = sentenceOf(error)
+      did[side] = { state: "failed", days: [], differ: [] }
+      failed.push(`The books of ${NAMES[side]} were not compared. ${problem}`)
+      await saveBooksCheck(store, owner, { problem })
+    }
+  }
+  return reportOf("books", request, startedTs, {
+    did,
+    left: null,
+    failed: failed.length === 0 ? null : failed.join(" "),
+  })
+}
+
+const NEVER: SideDid = { state: "never_traded", days: [], differ: [] }
+
+const didWith = (days: readonly BooksDay[]): SideDid => ({
+  state: days.length === 0 ? "up_to_date" : "compared",
+  days: days.map(({ day }) => day),
+  differ: days
+    .filter(({ differences }) => differences.length > 0)
+    .map(({ day }) => day),
+})
+
+async function compareReal(
+  { store, clock, viewer, account, signal }: BooksRequest,
+  db: Db,
+  owner: BotOwner
+): Promise<SideDid> {
+  const now = clock.now()
+  const runs = await listRunStarts(db, viewer, "live")
+  const [first] = runs
+  if (!first) return NEVER
+  const saved = await readBooksCheck(store, owner)
+  const due = daysDue(saved, first.startedTs, now)
+  const [oldest] = due
+  const newestEnd = endedDays(now - 2 * DAY, now - AFTER_MS).at(-1)?.to ?? now
+  const isCashDue = (saved?.cash?.ts ?? 0) < newestEnd
+  if (!oldest && !isCashDue) {
+    if (saved?.problem) await saveBooksCheck(store, owner, {})
+    return didWith([])
+  }
+  if ("problem" in account) throw new Error(account.problem)
+  const { rest, subaccount } = account
+
+  let days: BooksDay[] = []
+  if (oldest) {
+    // A day more, so that no order is cut in two at midnight.
+    const range = { subaccount, fromTs: oldest.from - DAY, signal }
+    const [orders, markets, fills, settlements] = await Promise.all([
+      listBookedOrders(db, viewer, "live", range.fromTs),
+      listBookedMarkets(
+        db,
+        viewer,
+        "live",
+        range.fromTs - OPEN_MARKETS_MS,
+        await notedPayouts(store)
+      ),
+      readFills(rest, range),
+      readSettlements(rest, range),
+    ])
+    const booked = new Set(orders.map(({ orderId }) => orderId))
+    const strange = fills.filter(({ orderId }) => !booked.has(orderId))
+    // An order that ktrader has no fill of was either placed by a person or is missing in the books. Its other name tells.
+    const names =
+      strange.length === 0
+        ? []
+        : await readOrderNames(rest, { ...range, fromTs: range.fromTs - DAY })
+    const lost = new Set(
+      names
+        .filter(
+          ({ clientId }) =>
+            clientId !== null && runs.some(({ id }) => isOrderOf(clientId, id))
+        )
+        .map(({ orderId }) => orderId)
+    )
+    days = compareAccount(
+      due.map(({ day }) => day),
+      {
+        booked: { orders, markets },
+        kalshi: {
+          orders: ordersOf(
+            fills.filter(
+              ({ orderId }) => booked.has(orderId) || lost.has(orderId)
+            )
+          ),
+          settlements,
+        },
+      },
+      clock.now()
+    )
+  }
+  const cash = isCashDue
+    ? await compareCash({ store, clock, signal }, account, owner)
+    : null
+  await saveBooksCheck(store, owner, { days, ...(cash && { cash }) })
+  return didWith(days)
+}
+
+/** Kalshi's fills added up for each order. */
+function ordersOf(fills: readonly FillReport[]): OrderBooks[] {
+  const orders = new Map<string, OrderBooks>()
+  for (const { orderId, ticker, ts, book, qty, price, fee } of fills) {
+    const known = orders.get(orderId)
+    orders.set(orderId, {
+      orderId,
+      ticker,
+      ts: Math.min(ts, known?.ts ?? ts),
+      qty: (known?.qty ?? 0) + (book === "bid" ? qty : -qty),
+      value: (known?.value ?? 0) + price * qty,
+      fees: (known?.fees ?? 0) + fee,
+    })
+  }
+  return [...orders.values()]
+}
+
+/**
+ * The cash by the bot's last status and by Kalshi. A trade can lie between the two, so
+ * what differs is looked at again. Null while no bot trades with real money: its number
+ * is then as old as its last run.
+ */
+async function compareCash(
+  { store, clock, signal }: Pick<BooksRequest, "store" | "clock" | "signal">,
+  { rest, subaccount }: AccountToRead,
+  owner: BotOwner
+): Promise<CashCheck | null> {
+  let status = await tradingStatus(store, owner, clock.now())
+  // Kalshi is left alone while there is nothing to compare its number with.
+  if (!status) return null
+  const shard = shardOf((await readBotState(store, owner)).saved)
+  for (let attempt = 1; ; attempt++) {
+    const kalshi = await readCash(rest, { subaccount, shard }, signal)
+    const ts = clock.now()
+    status = await tradingStatus(store, owner, ts)
+    if (!status) return null
+    const found = { ts, booked: status.cash, kalshi }
+    if (!isCashOff(found) || attempt === CASH_TRIES) return found
+    await sleep(clock, CASH_AGAIN_MS)
+  }
+}
+
+/** The last status of the bot. Null unless it trades with real money right now. */
+async function tradingStatus(
+  store: BooksRequest["store"],
+  owner: BotOwner,
+  now: number
+): Promise<BotStatus | null> {
+  const status = await readBotStatus(store, owner)
+  return status?.mode === "live" &&
+    status.runId !== null &&
+    status.stopReason === null &&
+    !isBotSilent(status.heartbeatTs, now)
+    ? status
+    : null
+}
+
+/** The exchange that the bot trades on. Its books name one only after it moved (`shardOf` in `apps/bot/src/saved.ts`). */
+const shardOf = (saved: object | null): number =>
+  saved && "shard" in saved && typeof saved.shard === "number"
+    ? saved.shard
+    : CRYPTO_SHARD
+
+const isCashOff = ({ booked, kalshi }: CashCheck): boolean =>
+  Math.abs(booked - kalshi) >= BOOKS_CENT
+
+async function comparePaper(
+  { store, clock, viewer, rest, signal }: BooksRequest,
+  db: Db,
+  owner: BotOwner
+): Promise<SideDid> {
+  const now = clock.now()
+  const [first] = await listRunStarts(db, viewer, "paper")
+  if (!first) return NEVER
+  const saved = await readBooksCheck(store, owner)
+  const due = daysDue(saved, first.startedTs, now)
+  const [oldest] = due
+  if (!oldest) {
+    if (saved?.problem) await saveBooksCheck(store, owner, {})
+    return didWith([])
+  }
+  const markets = await listBookedMarkets(
+    db,
+    viewer,
+    "paper",
+    oldest.from - OPEN_MARKETS_MS,
+    await notedPayouts(store)
+  )
+  const asked = markets
+    .filter(
+      ({ closeTs }) =>
+        closeTs === null ||
+        due.some(({ from, to }) => closeTs >= from && closeTs < to)
+    )
+    .map(({ ticker }) => ticker)
+  const published: PublishedResult[] = []
+  for (let at = 0; at < asked.length; at += AT_ONCE) {
+    const tickers = asked.slice(at, at + AT_ONCE)
+    for (const { spec } of await rest.markets({ tickers }, signal))
+      published.push({
+        ticker: spec.ticker,
+        closeTs: spec.closeTs,
+        result: endingOf(spec),
+      })
+  }
+  const days = compareResults(
+    due.map(({ day }) => day),
+    markets,
+    published,
+    clock.now()
+  )
+  await saveBooksCheck(store, owner, { days })
+  return didWith(days)
+}
+
+/**
+ * What the check found and somebody should look at, one sentence for each bot. It
+ * names days and no amounts: the answer of `/api/jobs/health` leaves the app.
+ */
+export function booksProblems(
+  checks: Readonly<Record<BotSide, BooksCheck | null>>,
+  now: number
+): string[] {
+  const recent = new Set(endedDays(now - TOLD_MS, now).map(({ day }) => day))
+  return SIDES.flatMap((side) => {
+    const check = checks[side]
+    if (!check) return []
+    const days = (booksAgreement(check.days)?.except ?? []).filter((day) =>
+      recent.has(day)
+    )
+    const isPaper = side === "paper"
+    return [
+      ...(days.length === 0
+        ? []
+        : [
+            isPaper
+              ? `The results that ${NAMES.paper} went by differ from Kalshi's on ${days.join(", ")}. The Bot page has them, under "Checked against Kalshi".`
+              : `What ktrader booked for ${NAMES.real} differs from the account at Kalshi on ${days.join(", ")}. The Bot page has both sides, under "Checked against Kalshi".`,
+          ]),
+      ...(check.cash && isCashOff(check.cash)
+        ? [
+            `The cash of ${NAMES.real} differs from the account at Kalshi. The Bot page has both numbers, under "Checked against Kalshi".`,
+          ]
+        : []),
+    ]
+  })
+}
+
+/** What the check found for both bots. */
+export async function readBooksChecks(
+  store: BooksRequest["store"],
+  viewer: Viewer
+): Promise<Record<BotSide, BooksCheck | null>> {
+  const [real, paper] = await Promise.all(
+    SIDES.map((side) => readBooksCheck(store, { ...viewer, side }))
+  )
+  return { real: real ?? null, paper: paper ?? null }
+}

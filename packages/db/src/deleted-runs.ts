@@ -69,7 +69,7 @@ export async function listDeletedRuns(
 }
 
 /** The id of an order begins with its run. One that sells what is held has an x behind the run. */
-const isOrderOf = (clientId: string, runId: string): boolean =>
+export const isOrderOf = (clientId: string, runId: string): boolean =>
   clientId.startsWith(`${runId}-`) || clientId.startsWith(`${runId}x-`)
 
 /**

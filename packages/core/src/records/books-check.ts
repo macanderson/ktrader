@@ -113,15 +113,22 @@ export interface BooksDay {
 
 export const MOST_DIFFERENCES = 50
 
-/** The New York days that began at `from` or later and ended by `until`, oldest first. */
-export function endedDays(from: number, until: number): string[] {
-  const days: string[] = []
+/** A day of New York, with its first moment and the first moment of the next one. */
+export interface DayRange {
+  day: string
+  from: number
+  to: number
+}
+
+/** The days from the one that `from` is in on that had ended by `until`, oldest first. */
+export function endedDays(from: number, until: number): DayRange[] {
+  const days: DayRange[] = []
   let start = newYorkDayStart(from)
   for (;;) {
     // A day has 23 to 25 hours, so this is early on the next one.
     const end = newYorkDayStart(start + 26 * HOUR)
     if (end > until) return days
-    days.push(newYorkDay(start))
+    days.push({ day: newYorkDay(start), from: start, to: end })
     start = end
   }
 }

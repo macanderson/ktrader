@@ -67,23 +67,31 @@ const differences = (
 const about = { ticker: "MARKET", orderId: "order-1" }
 
 describe("the days that are over", () => {
+  const names = (from: number, until: number) =>
+    endedDays(from, until).map(({ day }) => day)
+
   it("are New York's, from the first one touched to the last one that ended", () => {
+    const midnight = NOON - 12 * HOUR
     expect(endedDays(NOON - 48 * HOUR, NOON)).toEqual([
-      "2026-12-27",
-      "2026-12-28",
+      {
+        day: "2026-12-27",
+        from: midnight - 48 * HOUR,
+        to: midnight - 24 * HOUR,
+      },
+      { day: "2026-12-28", from: midnight - 24 * HOUR, to: midnight },
     ])
     expect(endedDays(NOON, NOON + HOUR)).toEqual([])
   })
 
   it("are complete over both changes of the clock", () => {
     const spring = Date.UTC(2026, 2, 7, 17)
-    expect(endedDays(spring, spring + 72 * HOUR)).toEqual([
+    expect(names(spring, spring + 72 * HOUR)).toEqual([
       "2026-03-07",
       "2026-03-08",
       "2026-03-09",
     ])
     const autumn = Date.UTC(2026, 9, 31, 16)
-    expect(endedDays(autumn, autumn + 72 * HOUR)).toEqual([
+    expect(names(autumn, autumn + 72 * HOUR)).toEqual([
       "2026-10-31",
       "2026-11-01",
       "2026-11-02",

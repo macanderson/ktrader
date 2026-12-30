@@ -125,6 +125,7 @@ export {
   journalStore,
   type LostJournal,
 } from "./journal-store"
+export { type BooksCheck, type CashCheck, readBooksCheck } from "./books-check"
 export { readOwnTrades, saveOwnTrade } from "./own-trades"
 export type { Page, PageRequest } from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
