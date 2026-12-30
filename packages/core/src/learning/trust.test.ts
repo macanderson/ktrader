@@ -154,6 +154,28 @@ describe("learning how far to trust our odds", () => {
     next.forEach((share, i) => expect(share).toBeGreaterThan(without[i] ?? 9))
   })
 
+  it("dates a result by the close, so a contract over midnight says nothing before it", () => {
+    const known = learnAll(windowsWith(0.5, { seed: 2, days: 20, aDay: 4 }))
+    const midnight = MIDNIGHT + 21 * DAY
+    // Open from 17:00 on one day to 17:00 on the next.
+    const long: MarketBars = {
+      ...still(midnight - 7 * 60 * MINUTE, 50, 80),
+      closeTs: midnight + 17 * 60 * MINUTE,
+    }
+    const { learned, nights } = learnFrom(known, [
+      long,
+      still(midnight + 20 * 60 * MINUTE, 50, 50),
+    ])
+    // Nobody knew its result when that day began.
+    expect(trustOn(nights, midnight)).toEqual(trustAt(known, midnight))
+    expect(trustAt(learned, midnight + DAY - 1)).toEqual(
+      trustAt(known, midnight)
+    )
+    // A window that closes on the stroke of midnight still belongs to the day before.
+    const last = still(midnight - 15 * MINUTE, 50, 80)
+    expect(learnAll([last])?.day).toBe(midnight / DAY - 1)
+  })
+
   it("notes what was trusted on every day, and goes on where it stopped", () => {
     const windows = windowsWith(0.5, { seed: 4, days: 30, aDay: 6 })
     // Nothing happened on the 21st day.
@@ -293,6 +315,12 @@ describe("what counts as one result", () => {
       [97, 98],
     ] as const)
       expect(withRow(row)).not.toEqual(empty)
+  })
+
+  it("learns nothing from a market that was settled between yes and no", () => {
+    const day = still(OPEN, 50, 80)
+    const odd = still(OPEN + 15 * MINUTE, 50, 80, 4_000)
+    expect(learnedFrom(day, odd)).toEqual(learnedFrom(day))
   })
 
   it("takes no gap for larger than it can be", () => {

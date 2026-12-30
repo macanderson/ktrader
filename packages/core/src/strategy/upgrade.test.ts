@@ -33,16 +33,35 @@ describe("readBody", () => {
     }
   )
 
-  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
-    "reads $id as it was saved",
-    ({ rule }) => {
-      const body = toBody(rule, "btc-15m")
-      expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
-        ok: true,
-        body,
-      })
-    }
-  )
+  /** The order styles that came after the first engine. */
+  const newer = [
+    {
+      id: "up-to-the-edge",
+      rule: {
+        ...EVERY_MINUTE,
+        order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+      },
+    },
+    {
+      id: "bid-first",
+      rule: {
+        ...EVERY_MINUTE,
+        order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+      },
+    },
+  ] as const
+
+  it.each([
+    ...SAMPLE_RULES,
+    { id: "every-minute", rule: EVERY_MINUTE },
+    ...newer,
+  ])("reads $id as it was saved", ({ rule }) => {
+    const body = toBody(rule, "btc-15m")
+    expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
+      ok: true,
+      body,
+    })
+  })
 
   it("has a step from every older version", () => {
     for (let version = 1; version < SCHEMA_VERSION; version++)
@@ -55,6 +74,17 @@ describe("readBody", () => {
     const old = { ...body, cooldown: 1_000_000 }
     expect(parseBody(old).ok).toBe(false)
     expect(readBody(old)).toEqual({ ok: true, body: old })
+  })
+
+  it("reads a body that names the numbers behind its odds, and keeps its hash", () => {
+    const nightly = {
+      ...body,
+      entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+    }
+    expect(readBody(nightly)).toEqual({ ok: true, body: nightly })
+    const stored: unknown = JSON.parse(JSON.stringify(nightly))
+    const read = readBody(stored)
+    expect(read.ok && contentHash(read.body)).toBe(contentHash(nightly))
   })
 
   it("keeps a field that it does not know", () => {
@@ -76,6 +106,24 @@ describe("readBody", () => {
     ["a body from the future", { ...body, schemaVersion: 99 }, "schemaVersion"],
     ["a missing field", withoutFilters, "filters"],
     ["a word for a number", { ...body, cooldown: "30" }, "cooldown"],
+    [
+      "a word for the seconds at the bid",
+      { ...body, order: { kind: "take", maxSlippage: 0, bidFirst: "5" } },
+      "order.bidFirst",
+    ],
+    [
+      "a limit that nobody knows",
+      { ...body, order: { kind: "take", maxSlippage: 0, upTo: "price" } },
+      "order.upTo",
+    ],
+    [
+      "numbers that nobody knows",
+      {
+        ...body,
+        entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "weekly" },
+      },
+      "entry.numbers",
+    ],
   ])("refuses %s", (_name, stored, field) => {
     const read = readBody(stored)
     expect(read.ok ? null : read.problems[0]?.field).toBe(field)

@@ -8,6 +8,7 @@
  */
 import type {
   BotState,
+  EdgeStatus,
   OrderStatus,
   OwnChoice,
   RunMode,
@@ -16,15 +17,16 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  COMES_BACK,
   DAY_PAUSE,
-  defaultPlan,
   isBotSilent,
   knowsMoney,
   knowsOpenEnds,
   ruleOf,
   usesMoney,
 } from "@ktrader/core"
-import { hasDefaultLimits } from "@ktrader/core/bot"
+import { hasDefaultLimits, knowsShares } from "@ktrader/core/bot"
+import { sharePercent } from "@ktrader/core/edge-track"
 import {
   lookAfter,
   PAPER_LINES,
@@ -32,7 +34,11 @@ import {
   type PaperVerdict,
 } from "@ktrader/core/go-live/paper-record"
 import { PAPER_RUN, paperRunStart } from "@ktrader/core/go-live/paper-run"
-import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
+import {
+  DEFAULT_MONEY,
+  edgeFollowing,
+  moneyWarnings,
+} from "@ktrader/core/money"
 import {
   bodyHash,
   type CatalogVersion,
@@ -40,6 +46,7 @@ import {
   STRATEGY_VERSIONS,
   versionName,
 } from "@ktrader/core/strategy/catalog"
+import type { EngineGap } from "@ktrader/core/strategy/version"
 import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -50,6 +57,7 @@ import {
   decimal,
   dollars,
   signedCents,
+  signedDollars,
   timeOfDay,
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
@@ -64,8 +72,24 @@ import type {
   LogCheck,
   RunView,
 } from "./api"
-import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
-import { settingsNow, sizingSentence } from "./money"
+import {
+  isLossShare,
+  LIMIT_FIELDS,
+  type LimitField,
+  limitWords,
+  type LossShare,
+  NO_LIMIT,
+  shareWords,
+} from "./limits"
+import {
+  boundsSentence,
+  followsSentence,
+  hasBounds,
+  type MoneySettings,
+  settingsNow,
+  sizingSentence,
+  worthOf,
+} from "./money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -195,6 +219,133 @@ export const canStop = (
 export const START_WAITS =
   "The bot has not read your last command yet. You can start it once it has, in a few seconds."
 
+/** A number of the Setup tab with its name and a line below it. */
+export interface Figure {
+  label: string
+  value: string
+  note: string
+  /** The amount behind the value, where its sign says up or down. */
+  amount?: number
+}
+
+/** What the Setup tab says about the measured edge. */
+export interface EdgeWords {
+  /** What the trades made, how many there are, and what the stakes are at. Empty while the bot has measured nothing. */
+  figures: Figure[]
+  /** What it does right now, and how it is set. */
+  lines: string[]
+}
+
+/** Said in place of the measure by a bot from before there was one. */
+export const OLD_FOR_EDGE =
+  "The bot on your server is an older version. It does not measure the edge, and stakes do not follow it. Update the bot on its server first."
+
+/**
+ * The measured edge in words: what the strategy's own trades made against what
+ * it expected of them, the settled orders behind that, and what it does to the
+ * stakes. The numbers are the bot's, and nothing is worked out here.
+ *
+ * Null where the size in the rule trades: there are no stakes to follow anything.
+ */
+export function edgeWords({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): EdgeWords | null {
+  if (!usesMoney(control)) return null
+  if (!knowsShares(status)) return { figures: [], lines: [OLD_FOR_EDGE] }
+  const { money } = settingsNow({ control })
+  const { follows, priorOrders, halfLifeDays } = edgeFollowing(money)
+  const setting =
+    money.sizing.kind !== "kelly"
+      ? "Only a size by the edge follows the measured edge. Your trades have the size you set."
+      : follows
+        ? `The strategy's own estimate counts for ${priorOrders.toLocaleString("en-US")} settled ${priorOrders === 1 ? "order" : "orders"}, and a result counts half after ${halfLifeDays.toLocaleString("en-US")} ${halfLifeDays === 1 ? "day" : "days"}.`
+        : "Stakes do not follow the measured edge. The bot measures it all the same, so you can see how the strategy does."
+  const edge = status?.edge
+  if (!edge)
+    return {
+      figures: [],
+      lines: [
+        "The bot says what it measured once it trades a strategy.",
+        setting,
+      ],
+    }
+  const orders =
+    edge.orders > 0 && edge.orders < 0.5
+      ? "Less than 1"
+      : Math.round(edge.orders).toLocaleString("en-US")
+  return {
+    figures: [
+      {
+        label: "Trades made",
+        value: signedDollars(edge.made),
+        note: `The strategy expected ${dollars(edge.expected)}`,
+        amount: edge.made,
+      },
+      {
+        label: "Settled orders",
+        value: orders,
+        note: "Older ones count less",
+      },
+      stakeFigure(edge),
+    ],
+    lines: [edge.sentence, setting],
+  }
+}
+
+/** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
+function stakeFigure({ follows, share }: EdgeStatus): Figure {
+  const label = "Stakes are at"
+  if (!follows)
+    return {
+      label,
+      value: "100%",
+      note: "They do not follow the measured edge",
+    }
+  // With none of the edge the bot still buys a hundredth of a contract on a signal: it never stops measuring.
+  if (share <= 0)
+    return { label, value: "0.01 contracts", note: "On each signal" }
+  return {
+    label,
+    value: share >= 1 ? "100%" : sharePercent(share),
+    note: "Of the size by your settings",
+  }
+}
+
+/**
+ * A limit as the Setup tab lists it: what the bot goes by, and a line below it
+ * when that is not simply the sum that was asked for.
+ *
+ * A limit that is a share of the account shows the sum that the share comes to
+ * right now, by the bot's last word, with the share below it. Until the bot has
+ * read the share, its sum is still the one from before, and the share is what
+ * was asked for. While no bot has reported, the share itself is the value.
+ */
+export function limitLine(
+  reading: Pick<BotReading, "control" | "status">,
+  field: LimitField
+): { value: string; note: string | null } {
+  const { control, status } = reading
+  const inForce = (status?.limits ?? control.limits)[field.key]
+  // A share of the account counts only where the trading settings do.
+  const name = usesMoney(control) && isLossShare(field.key) ? field.key : null
+  const share =
+    name === null ? undefined : settingsNow({ control }).money.shares?.[name]
+  if (name !== null && share !== undefined) {
+    const words = shareWords(name, share)
+    if (status === null) return { value: words, note: null }
+    const sum = inForce === null ? NO_LIMIT : limitWords(field, inForce)
+    if (isBehind(reading)) return { value: sum, note: `You asked for ${words}` }
+    return inForce === null
+      ? { value: words, note: null }
+      : { value: sum, note: words }
+  }
+  return {
+    value: inForce === null ? NO_LIMIT : limitWords(field, inForce),
+    note: askedWords(reading, field),
+  }
+}
+
 /**
  * What was asked for when the bot goes by something stricter, and what its own
  * server allows. Null when both are the same.
@@ -226,9 +377,17 @@ export const OLD_LONGEST_ARM_MS = 31 * 24 * 3_600_000
 export const OLD_FOR_OPEN_ENDS =
   "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again."
 
+/** The same for an amount that is a share of the account, and for the setting of the measured edge. */
+export const OLD_FOR_SHARES =
+  "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
+
 /** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."
+
+/** The same for a strategy that needs a newer engine than the bot has. */
+export const oldForStrategy = ({ needed, has }: EngineGap): string =>
+  `This strategy needs engine ${needed}, and the bot on your server has engine ${has}. Update the bot first with "Move both bots" on the Bot page, then try again.`
 
 /** Money for one contract, in a formatter's price units. */
 const centsEach = (amount: number): number => amount / 100
@@ -408,6 +567,10 @@ function silenceWords({ mode, state }: Reported["status"]): string {
   return `Orders that still wait expire within seconds, but whatever it holds stays open until the result. Look at your ${mode === "demo" ? "demo account" : "account on Kalshi"}.`
 }
 
+/** Said while a newer bot goes on with a run of the older one. Without it, nobody knows after "Move both bots" why the orders look as before. */
+export const OLD_SIZES =
+  "This run goes on with the order sizes of the version that started it, and takes the new ones when you stop the bot and start it again."
+
 /** The bot's state in a word and a few sentences, by the clock of whoever looks. */
 export function headline(reading: Reported, now: number): Headline {
   const { status, permission } = reading
@@ -452,14 +615,18 @@ export function headline(reading: Reported, now: number): Headline {
     say(note)
   if (state === "halted" && !isPaused)
     say(
-      problem === null
-        ? "It trades again only after you have looked into this and started it again."
-        : // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
+      problem !== null
+        ? // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
           "It trades again only after you have looked into this and started it again. The numbers below are the last ones it knew."
+        : stop !== null && COMES_BACK.includes(stop)
+          ? // The run ended over something the bot could not know, and it would have gone on by itself. Only the start is missing.
+            "It trades again after you start it. It then reads the exchange again and puts its books right by itself."
+          : "It trades again only after you have looked into this and started it again."
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
   say(status.unsold ?? null)
+  if (status.oldSizes) say(OLD_SIZES)
   if (!permission.ok) say(permission.reason)
   if (behind)
     say(
@@ -529,8 +696,7 @@ export const startStrategyName = ({
   strategyName(
     bodyHash(
       // The plan of the paper run ends with it. What was assigned before is not kept.
-      (paperRunStart(control) === null ? control.plan : null)?.rule ??
-        defaultPlan().rule
+      ruleOf({ plan: paperRunStart(control) === null ? control.plan : null })
     )
   )
 
@@ -630,9 +796,10 @@ const LOOK_FIRST: Record<RunMode, string> = {
 
 /** What a start does to the trading settings, and what is wrong with them. Nothing where the size in the rule trades. */
 function startMoneyWords({
+  side,
   control,
   status,
-}: Pick<BotReading, "control" | "status">): string[] {
+}: Pick<BotReading, "side" | "control" | "status">): string[] {
   if (!knowsMoney(status))
     return control.money === null
       ? []
@@ -641,41 +808,109 @@ function startMoneyWords({
         ]
   if (!usesMoney(control)) return []
   const { money, limits } = settingsNow({ control })
-  const { minTrade, maxTrade } = money
-  const size =
-    maxTrade === null
-      ? `at least ${dollars(minTrade)} a trade`
-      : `${dollars(minTrade)} to ${dollars(maxTrade)} a trade`
-  const first = `There are no trading settings yet, so this start sets them: ${size}.`
+  const first = `There are no trading settings yet, so this start sets them. ${sizeWords(money)}`
   return [
     ...(control.money !== null
       ? []
       : hasDefaultLimits(control.limits)
-        ? [
-            `${first} The limits change with them, to a loss of ${upTo(limits.maxMarketLoss)} on one market, ${upTo(limits.maxOpenLoss)} on everything open and ${upTo(limits.maxDailyLoss)} in a day.`,
-          ]
+        ? [`${first} The limits change with them. ${lossWords(money, limits)}`]
         : [`${first} The limits stay as they are.`]),
-    ...moneyWarnings(money, limits),
+    // Held against what the account is worth, where the bot or the settings say what that is.
+    ...moneyWarnings(
+      money,
+      limits,
+      worthOf({ side, control, status }) ?? undefined
+    ),
   ]
 }
 
-const upTo = (limit: number | null): string =>
-  limit === null ? "any amount" : dollars(limit)
+/**
+ * How the settings size a trade: the way to size, whether the stake follows the
+ * measured edge, and the bounds of a trade. A size that is the same each time
+ * needs no word about bounds that are not there.
+ */
+function sizeWords(money: MoneySettings): string {
+  const { kind } = money.sizing
+  const isSame = kind === "dollars" || kind === "contracts"
+  return [
+    sizingSentence(money.sizing),
+    followsSentence(money),
+    isSame && !hasBounds(money) ? "" : boundsSentence(money),
+  ]
+    .filter((sentence) => sentence !== "")
+    .join(" ")
+}
 
-/** What each trade puts at stake, and what may be lost before the bot stops itself. Said before a start with real money. */
-function stakeWords(control: BotReading["control"]): string {
+/** The loss limits that are amounts of money, with the words that name each within a sentence. */
+const LOSSES: readonly [name: LossShare, where: string][] = [
+  ["maxMarketLoss", "on one market"],
+  ["maxOpenLoss", "on everything open"],
+  ["maxDailyLoss", "in a day"],
+  ["maxTotalLoss", "in the whole run"],
+  ["maxDrawdown", "from the best point"],
+]
+
+type Limits = BotReading["control"]["limits"]
+
+/** A loss limit within a sentence: a sum, or a share of the account. Null when it is not set. */
+function lossLimit(
+  name: LossShare,
+  { shares = {} }: MoneySettings,
+  limits: Limits
+): string | null {
+  const share = shares[name]
+  if (share !== undefined) return shareWords(name, share)
+  const sum = limits[name]
+  return sum === null ? null : dollars(sum)
+}
+
+/** The loss limits as one sentence: every one that is set, or that none is. */
+function lossWords(money: MoneySettings, limits: Limits): string {
+  const set = LOSSES.flatMap(([name, where]) => {
+    const limit = lossLimit(name, money, limits)
+    return limit === null ? [] : [`${limit} ${where}`]
+  })
+  if (set.length === 0) return "There is no limit on a loss."
+  const last = set[set.length - 1]
+  const list =
+    set.length === 1
+      ? last
+      : set.length === 2
+        ? `${set[0]} and ${last}`
+        : `${set.slice(0, -1).join(", ")}, and ${last}`
+  return `The bot may lose ${list}.`
+}
+
+/**
+ * How each trade is sized, and what ends a day. Said before a start with real
+ * money. The sizes are left out where the line about a first start says them, and
+ * where the size in the rule trades.
+ */
+function stakeWords({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): string {
   const { money, limits } = settingsNow({ control })
-  const { maxDailyLoss, maxOrderContracts } = limits
-  const size = usesMoney(control) ? `${sizingSentence(money.sizing)} ` : ""
+  const { maxOrderContracts } = limits
+  const size =
+    usesMoney(control) && knowsMoney(status) && control.money !== null
+      ? `${sizeWords(money)} `
+      : ""
   const order =
     maxOrderContracts === null
-      ? "An order has no largest size."
-      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most.`
+      ? ""
+      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most. `
+  // A share of the account counts only where the trading settings do.
+  const dayLimit = usesMoney(control)
+    ? lossLimit("maxDailyLoss", money, limits)
+    : limits.maxDailyLoss === null
+      ? null
+      : dollars(limits.maxDailyLoss)
   const day =
-    maxDailyLoss === null
+    dayLimit === null
       ? "There is no limit on what it may lose in a day."
-      : `It stops for the day after losing ${dollars(maxDailyLoss)}.`
-  return `${size}${order} ${day}`
+      : `It stops for the day after losing ${dayLimit}.`
+  return `${size}${order}${day}`
 }
 
 /** What each action will do, said before it is done. A paragraph each. */
@@ -694,9 +929,9 @@ export function actionWords(
           return [lostWords(lost), noBotForReal(reading, now)]
         return [
           control.mode === "live"
-            ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}, and you can lose what it pays.`
+            ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
-          control.mode === "live" ? stakeWords(control) : null,
+          control.mode === "live" ? stakeWords(reading) : null,
           paperRunStart(control) === null
             ? null
             : `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
@@ -762,7 +997,7 @@ export function actionWords(
           "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
           // The order was sent where the bot trades, whatever was chosen since.
           LOOK_FIRST[reading.status?.mode ?? control.mode],
-          "If a trade turns up later all the same, the bot still books it. It trades again only after you start it again.",
+          "If a trade turns up later all the same, the bot still books it. Once no order is left without an answer, the bot goes on by itself.",
           nobody,
         ]
     }
@@ -889,6 +1124,7 @@ export function checkWords(
   written: number | null
 ): CheckWords {
   const when = `at ${timeWithSeconds(check.ts)}`
+  const notes = check.notes.map((note) => ` ${note}`).join("")
   if (!check.ok)
     return {
       ok: false,
@@ -896,7 +1132,7 @@ export function checkWords(
         check.at === null
           ? "The signal log is broken: lines are missing at the end"
           : `The signal log is broken at line ${check.at}`,
-      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.`,
+      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.${notes}`,
     }
   const lines = check.count.toLocaleString("en-US")
   const since =
@@ -907,12 +1143,22 @@ export function checkWords(
     return {
       ok: true,
       title: "The signal log is empty",
-      detail: `Checked ${when}. The first line is written when a run starts.${since}`,
+      detail: `Checked ${when}. The first line is written when a run starts.${since}${notes}`,
     }
+  const read =
+    check.checkpoint !== null
+      ? `The newest ${lines} lines were`
+      : check.count === 1
+        ? "The 1 line was"
+        : `All ${lines} lines were`
+  const before =
+    check.checkpoint === null
+      ? ""
+      : ` The lines up to ${check.checkpoint.toLocaleString("en-US")} were read by earlier checks.`
   return {
     ok: true,
     title: "The chain check passed",
-    detail: `${check.count === 1 ? "The 1 line was" : `All ${lines} lines were`} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${since}`,
+    detail: `${read} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${before}${since}${notes}`,
   }
 }
 

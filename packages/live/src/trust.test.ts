@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
 import { fakePast, windowAt } from "./testing/fake-past"
-import { advanceTrust, readLearned, readTrust } from "./trust"
+import { advanceTrust, readLearned, readLearning, readTrust } from "./trust"
 
 const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
@@ -168,6 +168,15 @@ describe("readLearned", () => {
     const learned = (await readTrust(store, SERIES))?.learned
     expect(learned).toBeTruthy()
     expect(await readLearned(store)).toEqual({ [SERIES]: learned })
+    // How far it has come goes with it, for whoever has to notice that learning stopped.
+    expect(await readLearning(store)).toEqual({
+      learned: { [SERIES]: learned },
+      through: { [SERIES]: CLOSE },
+    })
+    expect(await readLearning(store, ["KXBTCD"])).toEqual({
+      learned: {},
+      through: {},
+    })
     // A day without a trade taught nothing.
     await advanceTrust(store, "KXBTCD", () => Promise.resolve([]), NOW)
     expect(await readLearned(store)).toEqual({ [SERIES]: learned })

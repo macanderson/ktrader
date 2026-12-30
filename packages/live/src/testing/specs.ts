@@ -1,6 +1,7 @@
 /** Contracts for tests, with the names and spacings Kalshi really uses. */
 import { WHOLE_CENTS } from "@ktrader/core"
 import type { MarketSpec } from "@ktrader/core"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { windowSpec as openWindow } from "@ktrader/kalshi/testing/markets"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
@@ -17,12 +18,16 @@ const COMMON = {
   settledAt: null,
 } as const
 
-/** The 15-minute contract that opens at `openTs`, as it is listed before then: without a strike. */
+/**
+ * The up-or-down contract that opens at `openTs`, as it is listed before then:
+ * without a strike. Bitcoin's 15-minute one unless another series is named.
+ */
 export const windowSpec = (
   openTs: number,
-  change: Partial<MarketSpec> = {}
+  change: Partial<MarketSpec> = {},
+  of?: UpDownSeries
 ): MarketSpec =>
-  openWindow(openTs, { status: "unopened", floorStrike: null, ...change })
+  openWindow(openTs, { status: "unopened", floorStrike: null, ...change }, of)
 
 export interface LadderOptions {
   closeTs: number

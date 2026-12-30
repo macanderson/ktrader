@@ -18,6 +18,10 @@
       "browser": null,
       "default": "./src/gateway.ts"
     },
+    "./index-list": {
+      "browser": null,
+      "default": "./src/index-list.ts"
+    },
     "./sign": {
       "browser": null,
       "default": "./src/sign.ts"

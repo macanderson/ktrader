@@ -1,11 +1,18 @@
 import type { Order, Position } from "@ktrader/core"
-import { DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
+import { DEFAULT_LIMITS, DOLLAR, NEW_RUN_SIZES } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import { market, orderWith, ruleWith } from "@ktrader/core/sim/testing"
 import type { BotSaved, SavedRun } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
+import {
+  accountOf,
+  booksOf,
+  nextSizes,
+  runIdOf,
+  sizesOf,
+  usefulRuns,
+} from "./saved"
 import type { PastRun } from "./saved"
 import { freshState } from "./trader"
 
@@ -29,6 +36,31 @@ const old = (orders: Order[]): BotSaved => ({
   lease: { holder: "a", startedTs: 0, endsTs: null, leaseUntil: 0 },
   run,
   unsaved: { orders, fills: [] },
+})
+
+describe("how a run sizes its orders", () => {
+  const ended = { ...run, endedTs: 500 }
+  const comeback = { tries: 1, nextTs: 505 }
+
+  it("is the way of the older bot for a run that says nothing about it", () => {
+    expect(sizesOf(run)).toEqual({})
+    expect(sizesOf({ ...run, sizes: { hundredths: true } })).toEqual({
+      hundredths: true,
+    })
+  })
+
+  it("is the new way for the first run, and for every run that the owner starts", () => {
+    expect(nextSizes(null, 1)).toBe(NEW_RUN_SIZES)
+    expect(nextSizes(ended, 600)).toBe(NEW_RUN_SIZES)
+    // The owner did not wait for the bot to start again by itself.
+    expect(nextSizes({ ...ended, comeback }, 600)).toBe(NEW_RUN_SIZES)
+  })
+
+  it("stays what it was for a run that the bot starts again by itself", () => {
+    expect(nextSizes({ ...ended, comeback }, 1)).toEqual({})
+    const sizes = { hundredths: true, withinBook: true } as const
+    expect(nextSizes({ ...ended, comeback, sizes }, 1)).toEqual(sizes)
+  })
 })
 
 describe("the saved state", () => {
@@ -92,6 +124,49 @@ describe("the saved state", () => {
       A: noted.A,
       B: last.B,
     })
+  })
+
+  it("keeps what a person holds by hand apart, as long as the note fits the account", () => {
+    const held = (ticker: string, qty: number): Position => ({
+      ticker,
+      qty,
+      cost: Math.abs(qty) * 5_000,
+      realized: 0,
+      fees: 0,
+    })
+    const document = old([])
+    const tickers = ["BESIDE", "ALONE", "SOLD", "OLD", "BROKEN"]
+    const saved = {
+      ...document,
+      markets: Object.fromEntries(
+        tickers.map((ticker) => [ticker, market({ ticker })])
+      ),
+      account: {
+        ...document.account,
+        positions: {
+          BESIDE: held("BESIDE", 150),
+          ALONE: held("ALONE", 70),
+          SOLD: held("SOLD", 0),
+          OLD: held("OLD", 300),
+          BROKEN: held("BROKEN", 40),
+        },
+      },
+      shares: {
+        BESIDE: { rabcx: held("BESIDE", 100) },
+        SOLD: { rabcx: held("SOLD", 100) },
+        // An older bot traded on and left this and its note behind.
+        OLD: { rabcx: held("OLD", 100) },
+      },
+      byHand: { BESIDE: 50, ALONE: 70, SOLD: -100, OLD: 20, BROKEN: "40" },
+    }
+    const { shares, byHand } = booksOf(saved).books
+    expect(shares).toEqual({
+      BESIDE: saved.shares.BESIDE,
+      SOLD: saved.shares.SOLD,
+      OLD: { rabcx: held("OLD", 300) },
+      BROKEN: { rabcx: held("BROKEN", 40) },
+    })
+    expect(byHand).toEqual({ BESIDE: 50, ALONE: 70, SOLD: -100 })
   })
 
   it("reads back what it wrote, and leaves out what makes no sense", () => {

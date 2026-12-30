@@ -21,7 +21,8 @@ Also open:
 
 - Today's models and strategies are still in this public repository. A later lane
   moves them to `macanderson/ktrader-contracts`: [contracts #5](https://github.com/macanderson/ktrader-contracts/issues/5).
-- Nothing uses `packages/core/src/strategy` (`docs/strategies.md`) yet. The tables
-  for strategies come first: [data #37](https://github.com/macanderson/ktrader-data/issues/37). Then the bot uses it: [data #44](https://github.com/macanderson/ktrader-data/issues/44).
+- The strategies of `packages/core/src/strategy` (`docs/strategies.md`) live in the
+  code. They have no tables yet: [data #37](https://github.com/macanderson/ktrader-data/issues/37). A customer's bot that stays on its version
+  until the customer moves it comes after that: [data #44](https://github.com/macanderson/ktrader-data/issues/44).
 - No source has given `derived` or `display` rights yet. Kalshi: [data #12](https://github.com/macanderson/ktrader-data/issues/12). Kraken,
   Bitstamp and CF Benchmarks: [data #13](https://github.com/macanderson/ktrader-data/issues/13).

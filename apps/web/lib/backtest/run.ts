@@ -3,13 +3,15 @@
  * a few at a time, replays the rule with `runBacktest` and works out what the
  * tries so far ask of the result. Every number is the engine's.
  */
-import type { BacktestResult, MarketBars } from "@ktrader/core"
-import { runBacktest } from "@ktrader/core/sim/backtest"
+import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
+import { backtestProblem, runBacktest } from "@ktrader/core/sim/backtest"
+import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
 
 import type { DayView, RunTicket } from "./api"
 import { calendarOf } from "./calendar"
+import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
 
 /** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
@@ -19,6 +21,8 @@ export interface RunTools {
   /** One day's packed markets. Rejects with a sentence for the owner. */
   loadDay(day: DayView): Promise<Uint8Array>
   post(message: FromWorker): void
+  /** Whether to go on after the result and say how far it can be trusted, as `checks`. */
+  checks?: boolean
 }
 
 const wordsOf = (error: unknown, otherwise: string): string =>
@@ -35,7 +39,8 @@ function unpack(packed: Uint8Array): MarketBars[] {
 /** Never rejects: whatever goes wrong is posted as `failed`. */
 export async function runTicket(
   ticket: RunTicket,
-  { loadDay, post }: RunTools
+  account: AccountSettings,
+  { loadDay, post, checks = false }: RunTools
 ): Promise<void> {
   const { run, days, dataset, tried } = ticket
   const runId = run.id
@@ -86,17 +91,30 @@ export async function runTicket(
   }
 
   post({ type: "running", runId })
+  const markets = byDay.flat()
+  let input: BacktestInput
   let result: BacktestResult
+  let noMoney: string | undefined
   try {
-    result = runBacktest({
+    const tested = markets.filter(
+      ({ closeTs }) => closeTs > dataset.lockedFrom === run.locked
+    )
+    // A size that this data cannot give must not cost the result of a rule that runs without it.
+    // What is wrong with the rule itself is said first, by the engine.
+    const canRun = backtestProblem(run.rule, tested) === null
+    if (canRun)
+      noMoney = backtestProblem(run.rule, tested, account) ?? undefined
+    input = {
       rule: run.rule,
       reaction: run.reaction,
       dataset,
-      markets: byDay.flat(),
+      markets,
       calendar: calendarOf(days),
       locked: run.locked,
       tried,
-    })
+      account: canRun && noMoney === undefined ? account : undefined,
+    }
+    result = runBacktest(input)
   } catch (error) {
     return post({
       type: "failed",
@@ -110,5 +128,7 @@ export async function runTicket(
     runId,
     result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
     bar,
+    ...(noMoney !== undefined && { noMoney }),
   })
+  if (checks) await postChecks(runId, input, post)
 }

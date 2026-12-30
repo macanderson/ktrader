@@ -5,7 +5,7 @@ import { config } from "../../proxy"
 import type { Asked, Decision, RouteClass } from "./gate"
 import {
   decide,
-  HEALTH_PATH,
+  HEALTH_PATHS,
   nextPath,
   routeClassOf,
   SESSION_PATH,
@@ -46,7 +46,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/cron/record",
     "/api/cron/pack",
   ],
-  health: [HEALTH_PATH],
+  health: ["/api/recorder/health", "/api/jobs/health"],
   api: [
     "/api/bot",
     "/api/bot/commands",
@@ -262,7 +262,7 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
           ).toEqual(refused(lock))
   })
 
-  it("does not take the jobs' secret for anything but the recorder's health", () => {
+  it("does not take the jobs' secret for anything but a report on health", () => {
     for (const kind of ["api", "page"] as const)
       for (const pathname of ADDRESSES[kind])
         expect(
@@ -271,13 +271,17 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
         ).not.toEqual(PASS)
   })
 
-  it("shows the recorder's health to the jobs' secret, and to nobody without", () => {
-    for (const hasSession of sessions) {
-      expect(ask(HEALTH_PATH, { lock, hasSession })).toEqual(refused(lock))
-      expect(
-        ask(HEALTH_PATH, { lock, hasSession, hasJobSecret: true })
-      ).toEqual(PASS)
-    }
+  it("shows the health of the recorder and of the jobs to the jobs' secret, and to nobody without", () => {
+    for (const pathname of ADDRESSES.health)
+      for (const hasSession of sessions) {
+        expect(ask(pathname, { lock, hasSession }), pathname).toEqual(
+          refused(lock)
+        )
+        expect(
+          ask(pathname, { lock, hasSession, hasJobSecret: true }),
+          pathname
+        ).toEqual(PASS)
+      }
   })
 
   it("lets nothing through that only looks like an address on the list", () => {
@@ -291,6 +295,8 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
       "/api/cron/minute/more",
       "/api/cron/%2e%2e/bot",
       "/api/recorder/health/more",
+      "/api/jobs/health/more",
+      "/api/jobs",
     ])
       expect(ask(pathname, { lock }), pathname).not.toEqual(PASS)
   })
@@ -323,7 +329,7 @@ describe("decide: locked, with the owner's session", () => {
 
 describe("decide: locked and nobody can sign in", () => {
   it("is not opened by a session, whoever signed it", () => {
-    for (const pathname of [...ADDRESSES.api, HEALTH_PATH])
+    for (const pathname of [...ADDRESSES.api, ...HEALTH_PATHS])
       expect(ask(pathname, { lock: "no_key", hasSession: true })).toEqual(
         refused("no_key")
       )
@@ -351,7 +357,7 @@ describe("decide: locked and nobody can sign in", () => {
         hasJobSecret: false,
       })
     for (const hasSession of [false, true]) {
-      for (const pathname of [...ADDRESSES.api, HEALTH_PATH])
+      for (const pathname of [...ADDRESSES.api, ...HEALTH_PATHS])
         expect(elsewhere(pathname, hasSession), pathname).toEqual({
           do: "refuse",
           status: 401,

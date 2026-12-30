@@ -1,27 +1,52 @@
 /** What is said about what the odds rest on besides the stream. */
-import type { EngineInputs } from "@ktrader/core/live/engine"
+import { PAST_SERIES } from "@ktrader/live/bars"
+import type { Learning } from "@ktrader/live/trust"
 
 import type { Log } from "./log"
 
 const HOUR_MS = 3_600_000
+/** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
+const LEARNING_OLD_MS = 36 * HOUR_MS
+
+/** Those of the series that something is learned about, each once. Nothing is about ranges. */
+export const seriesLearned = (series: readonly string[]): string[] =>
+  PAST_SERIES.filter((one) => series.includes(one))
+
+const minuteOf = (ts: number): string =>
+  `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
 /**
  * What is wrong with what was learned, as one sentence. Null when all is well. A
  * series whose document is gone or damaged is left out of the read, and then its
- * odds fall back to Kalshi's price and the rule hardly buys there.
+ * odds fall back to Kalshi's price and the rule hardly buys there. A series that is
+ * `traded` is also named when its learning has stopped: the weights are what follows
+ * an edge that slips. It is a report, and the bot trades on.
  */
 export function learnedNews(): (
-  read: EngineInputs["learned"]
+  read: Learning,
+  traded: readonly string[],
+  now: number
 ) => string | null {
   const known = new Set<string>()
-  return (read) => {
-    for (const series of Object.keys(read)) known.add(series)
+  return ({ learned, through }, traded, now) => {
+    for (const series of Object.keys(learned)) known.add(series)
     if (known.size === 0)
       return "Nothing that was learned could be found, so the odds stay close to Kalshi's price and the rule hardly buys."
-    const gone = [...known].filter((series) => !(series in read))
-    return gone.length === 0
-      ? null
-      : `What was learned about ${gone.join(" and ")} is gone or damaged. The odds there fall back to Kalshi's price, so the rule hardly buys.`
+    for (const series of traded) known.add(series)
+    const gone = [...known].filter((series) => !(series in learned))
+    const problems = traded.flatMap((series) => {
+      const ts = through[series]
+      return ts !== undefined && now - ts > LEARNING_OLD_MS
+        ? [
+            `Nothing new was learned about ${series} since ${minuteOf(ts)}. The bot trades on with the old weights, which do not follow an edge that has changed since then. Look at the web app's scheduled jobs: the minute job does the learning.`,
+          ]
+        : []
+    })
+    if (gone.length > 0)
+      problems.unshift(
+        `What was learned about ${gone.join(" and ")} is gone or damaged. The odds there fall back to Kalshi's price, so the rule hardly buys.`
+      )
+    return problems.length === 0 ? null : problems.join(" ")
   }
 }
 

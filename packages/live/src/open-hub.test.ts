@@ -1,12 +1,13 @@
 import { generateKeyPairSync } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
+import { upDownOf } from "@ktrader/kalshi/coins"
 import { NOON, testClock } from "@ktrader/kalshi/testing/markets"
 import { MockExchange } from "@ktrader/kalshi/testing/mock-exchange"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { systemClock } from "./clock"
-import { openHub, parseKey } from "./open-hub"
+import { hubBudget, openHub, parseKey } from "./open-hub"
 import type { ReadKey } from "./open-hub"
 import { hourSpecs, windowSpec } from "./testing/specs"
 
@@ -145,6 +146,92 @@ describe("openHub", SLOW, () => {
     await eventually(() => expect(kalshi()?.state).toBe("live"))
     await eventually(() => expect(signed.at(-1)).toBe(true))
     await findStrike()
+  })
+
+  it("opens another coin's feed with that coin's index and its own contracts", async () => {
+    const ether = upDownOf("KXETH15M")
+    if (!ether) throw new Error("Ether's series is not listed")
+    const { now } = testClock(NOON + 5 * MINUTE)
+    const exchange = await MockExchange.start({ now })
+    cleanups.push(() => exchange.stop())
+    const windows = [
+      windowSpec(NOON, { floorStrike: 2_999 }, ether),
+      windowSpec(NOON + 15 * MINUTE, {}, ether),
+    ]
+    for (const spec of [
+      ...windows,
+      // Bitcoin's contracts are there too, and are none of this hub's business.
+      windowSpec(NOON, { floorStrike: 60_000 }),
+      ...hourSpecs({ closeTs: NOON + 60 * MINUTE, count: 10 }),
+    ])
+      exchange.floor.addMarket(spec)
+
+    const events: LiveEvent[] = []
+    const hub = openHub({
+      credentials: exchange.credentials,
+      hosts: exchange.hosts,
+      clock: { ...systemClock, now },
+      of: ether,
+    })
+    cleanups.push(() => hub.stop())
+    hub.on((event) => events.push(event))
+    hub.start()
+
+    const feed = (id: string) =>
+      events
+        .findLast((event) => event.type === "health")
+        ?.feeds.find((one) => one.id === id)
+    await eventually(() => expect(feed("kalshi")?.state).toBe("live"))
+    await eventually(() => {
+      const listed = events.findLast((event) => event.type === "markets")
+      expect(listed?.markets.map(({ ticker }) => ticker)).toEqual(
+        windows.map(({ ticker }) => ticker)
+      )
+    })
+
+    // Bitcoin's index is not what this hub asked for, so Kalshi does not send it here.
+    exchange.index(60_000.5)
+    exchange.index(3_000.25, now(), "ETHUSD_RTI")
+    await eventually(() => {
+      const ticks = events.flatMap((event) =>
+        event.type === "index" ? [event.tick] : []
+      )
+      expect(ticks.map(({ value, source }) => [value, source])).toEqual([
+        [3_000.25, "official"],
+      ])
+    })
+  })
+
+  it("lets several hubs spend from one allowance of requests", async () => {
+    const { now } = testClock(NOON + 5 * MINUTE)
+    const exchange = await MockExchange.start({ now })
+    cleanups.push(() => exchange.stop())
+    const ether = upDownOf("KXETH15M")
+    if (!ether) throw new Error("Ether's series is not listed")
+    for (const spec of [windowSpec(NOON), windowSpec(NOON, {}, ether)])
+      exchange.floor.addMarket(spec)
+    const budget = hubBudget(now)
+    const spent: number[] = []
+    const shared = {
+      ...budget,
+      take: (...call: Parameters<typeof budget.take>) => {
+        spent.push(call[0])
+        return budget.take(...call)
+      },
+    }
+    for (const of of [undefined, ether]) {
+      const hub = openHub({
+        ...parseKey(null),
+        hosts: exchange.hosts,
+        clock: { ...systemClock, now },
+        budget: shared,
+        ...(of && { of }),
+      })
+      cleanups.push(() => hub.stop())
+      hub.start()
+    }
+    // Both hubs read their events through the one allowance that was handed in.
+    await eventually(() => expect(spent.length).toBeGreaterThanOrEqual(4))
   })
 
   it("never signs with a key that Kalshi turns down", async () => {

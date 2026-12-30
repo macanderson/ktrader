@@ -27,6 +27,12 @@ this order:
 9. Only then sends the orders, cancels and renewals.
 10. Writes its status (`status.json`) and, with a database, the run's history.
 
+A look waits a quarter of a second at most for the commands and for the status
+(`storeWaitMs`). When the store is slower the look goes on, and the answer counts at the
+look after it came. Only the first read of the commands is always waited for, and so is
+the last status of a shift. Steps 7 and 8 are always waited for, because no order may
+leave before them.
+
 If step 7 or 8 fails, nothing is sent. The order stays in the books as one that
 never left, and the rule tries again with a new id.
 
@@ -58,9 +64,10 @@ start without the Blob store or without a Kalshi key.
 | `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
+| `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
 | `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
-| `BOT_PAPER_CASH`                                      | 1000    | Dollars that paper books start with before there are money settings |
+| `BOT_PAPER_CASH`                                      | 100     | Dollars that paper books start with before there are money settings |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
@@ -99,6 +106,8 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped        |
 | `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end         |
 | `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                  |
+| `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
+| `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
@@ -137,7 +146,7 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                              |
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                         |
 
-After a stop the bot holds its positions to the result, unless `flattenOnStop` is set.
+After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
 
 Whether a stop also sells is chosen in the stop dialog of the Bot page. The
@@ -151,21 +160,22 @@ bot stops in every case.
 
 The page **Strategies** lists every strategy version of the catalog
 (`packages/core/src/strategy/catalog.ts`), the owner's saved rules, and any other rule
-that a bot has traded. Next to each it shows what it would have made on Kalshi's prices,
-how its backtests came out and what each bot made with it. A button assigns it to the
-real-money bot or to the paper bot. `docs/strategies.md` says how the results are worked
-out.
+that a bot has traded or was given. Each has the same block of results as on the Bot page
+and the Backtest page. A button assigns it to the real-money bot or to the paper bot.
+`docs/strategies.md` says what the block shows and how the results are worked out.
 
 - A bot that is on ends the run of the old strategy and starts one for the new strategy
   at its next look, within seconds. What it holds stays in its account.
 - A bot that is off trades the new strategy from its next start on.
-- A bot that was assigned nothing takes `defaultPlan()` at its first start: learned odds
-  in every minute that qualifies (`EVERY_MINUTE` in
-  `packages/core/src/rules/learned-odds.ts`). `armBot` never replaces a strategy that was
-  assigned.
+- A bot that was assigned nothing takes `defaultPlan()` at its first start: version 5 of
+  "Learned odds" in the catalog. It buys by the learned odds in every minute that
+  qualifies, only the side that costs 70¢ or more, and its order may pay up to 10¢ more
+  than the price it saw (`FAVORITES_PAY_MORE` in `packages/core/src/rules/favorites.ts`).
+  `armBot` never replaces a strategy that was assigned.
 
-The command names the strategy (`version:learned-odds@2`, `saved:<id>` or `run:<id>`),
-and the server looks its rule up. A page never sends a rule.
+The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id>` of a
+bot or `trial:<id>` of a backtest), and the server looks its rule up. `run:<id>/<leg>` is
+one strategy of a run that traded several. A page never sends a rule.
 
 ### Money and trade size
 
@@ -173,15 +183,44 @@ The strategy decides what to buy, at what price and when. Everything about the
 money is the owner's, in "Trading settings" on the Bot page: `BotMoney` in
 `packages/core/src/money.ts`, next to the limits in `control.json`. Each bot has its own.
 
-| Setting    | Meaning                                                                              | On paper at first    | With real money at first |
-| ---------- | ------------------------------------------------------------------------------------ | -------------------- | ------------------------ |
-| `bankroll` | What a new paper account starts with                                                 | $1,000               | The cash at Kalshi       |
-| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts | half the Kelly stake | 10 contracts             |
-| `minTrade` | A smaller trade is raised to this                                                    | $10                  | none                     |
-| `maxTrade` | A larger trade is cut to this. Null for no cap                                       | $250                 | none                     |
+| Setting    | Meaning                                                                                | On paper at first         | With real money at first  |
+| ---------- | -------------------------------------------------------------------------------------- | ------------------------- | ------------------------- |
+| `bankroll` | What a new paper account starts with                                                   | $100                      | The cash at Kalshi        |
+| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts   | half of the Kelly stake   | half of the Kelly stake   |
+| `minTrade` | A smaller trade is raised to this                                                      | none                      | none                      |
+| `maxTrade` | A larger trade is cut to this. Null for no cap                                         | none                      | none                      |
+| `shares`   | The amounts that are shares of the account, in place of the sums of the same name      | none                      | none                      |
+| `edge`     | Whether the stakes follow the measured edge, what the tests weigh, and how orders fade | on, 1,000 orders, 30 days | on, 1,000 orders, 30 days |
 
-The values in the table are what a first start writes (`DEFAULT_MONEY`, `REAL_MONEY`). The
-owner can change every one of them at any time.
+The values in the table are what a first start writes (`DEFAULT_MONEY`, `REAL_MONEY`, and
+`DEFAULT_EDGE`), together with the limits under "Limits and stops". So the stakes grow with
+the account from the first dollar on, and no limit is an amount of money until the owner
+sets one. A real-money bot without stored settings used to start with 10 contracts in each
+trade and a loss limit of $60 a day. It starts with half of the Kelly stake and no loss
+limit now. Settings that are stored stay as they are, and the owner can change every one of
+them at any time.
+
+**An order is sized to the hundredth of a contract.** Kalshi takes orders down to 0.01
+contract. The stake is divided by what a hundredth costs with its fee, and rounded down
+(`stakeQty`). So an account of $1 stakes the same part of itself as one of $10,000, and one
+loss does not end it. A stake that is too small for a hundredth buys one, when nothing is
+held on that side and the cash pays for it. A hundredth costs less than a cent, so the bot
+trades for as long as there is about a cent in the account. A sum in each trade that does
+not pay for a hundredth buys nothing. A size in contracts is the number that the owner
+typed.
+
+The numbers of this example are made up. YES is on offer at 80¢, which is 81.12¢ with the
+fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of the account:
+
+| Account | Stake     | Buys               | Costs     |
+| ------- | --------- | ------------------ | --------- |
+| $1      | $0.10     | 0.12 contracts     | $0.10     |
+| $100    | $10.28    | 12.66 contracts    | $10.27    |
+| $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
+
+The Setup tab shows the same example with the owner's own settings, for the account as it
+is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
+limits and the same check of the cash as a real order, and it names the limit that cut it.
 
 - **By the edge.** The Kelly stake is the share of the account that grows it
   fastest over time when the odds are right. It is larger the more the odds beat
@@ -189,33 +228,87 @@ owner can change every one of them at any time.
   comes off the stake, because a rule that buys every minute would otherwise bet
   it many times over. The smallest trade still applies to each of those buys.
 - **The account value** is the cash and what was paid for open positions. Sizes
-  by the edge and by a share of the account grow and shrink with it.
-- **An order that is too large for a limit is made smaller**, to the largest
-  whole number of contracts that fits (`fitOrder`). The live log says so. When
-  that is worth less than the smallest trade, nothing is sent, and the signal
+  by the edge and by a share of the account grow and shrink with it, so money that is
+  taken out or paid in changes the next stake.
+- **An amount can be a share of the account.** The smallest trade, the largest trade, and
+  each loss limit is a sum ("$25"), a share ("5%"), or off. A share follows the account.
+  The two trades, the loss on one market, and the loss on everything open count from what
+  the account is worth now. The loss of a day counts from what it was worth when the day
+  began, the loss of the run from the start of the run, and the fall from the best point
+  from what it was worth at that point. `limitsInForce` works out the sums at every look,
+  and the status has them in `limits`.
+- **The largest trade and every limit count the most that an order may pay**, and not the
+  price at that moment. A rule with `maxSlippage`, or one that pays up to its edge, names a
+  higher price in its order. No fill then makes a trade larger than the owner set.
+- **An order that is too large for a limit or for the cash is made smaller**, to the
+  largest size that fits, to the hundredth of a contract (`fitOrder`). The live log says
+  so. When that is worth less than the smallest trade, nothing is sent, and the signal
   log has the reason.
+- **A bot that trades several strategies** gives each of them its own part of the stake in
+  each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
+  smallest and the largest trade are for one order, so they are not multiplied.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
-  under way. The page has three presets, Steady, Bold and All in, that fill in
-  the form for the account value typed there.
+  under way. The page has four presets that fill in the form. "No limits" is what a new
+  account starts with. "Steady", "Bold", and "All in" set shares of the account.
 - **A new paper account** opens when the account value changes or when the owner asks
   to start over. The run ends, and a bot that is on goes on in the new account once
   everything the old one holds has its result. The trade record in the database stays.
 - **With real money** there is no account to open. The bot reads the cash from Kalshi at
   its start and again while it runs, so money that is paid in or taken out counts at once.
 
+**The stakes follow the measured edge.** When the bot buys, its rule expects an edge: what
+the contract is worth by the rule's odds, less the price and the fee. When the market has
+its result, the order has made something. The bot keeps both, and multiplies a stake by the
+edge by the share that arrived (`packages/core/src/edge-track.ts`):
+
+    share = (tests + made) / (tests + expected), between 0 and 1
+
+- **Every order counts once**, in cents for each contract, whatever its size. In dollars the
+  newest orders would outweigh all the others as soon as the account has grown.
+- **The tests weigh as much as 1,000 orders** (`priorOrders`) that brought in all of the edge
+  the rule expects. Without them a few results would decide, because one result is many
+  times larger than one edge.
+- **Orders fade.** After 30 days (`halfLifeDays`) an order counts half.
+- **How fast it moves.** One order moves it by a few points at most. In an example with
+  made-up numbers the rule expects 2¢ of a contract that costs 60¢, so the tests weigh
+  $20, and one lost order takes 3 points off. When the orders of a few days make nothing on
+  the whole, the stakes are at half after 1,000 of them and at a quarter after 3,000. When
+  they lose as much as the rule expected them to make, the stakes are at nothing after
+  1,000.
+- **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
+  contract on every signal. Such an order counts as much as a large one, so the share comes
+  back once the edge does. It also comes back with time, as the old orders fade.
+- **A signal without an order counts too**, when it was a loss limit, the smallest trade, or
+  the cash that kept the order from leaving: as one contract at the price the rule saw, held
+  to the result. A signal that failed for another reason, such as an old price, does not
+  count.
+- **What is measured** is each strategy by itself, on paper and with real money apart, and
+  only the bot's own orders. A market whose position the books took from the exchange is
+  left out. Strategies that differ in their size alone share one measure.
+- **The owner can turn it off**, or change the 1,000 orders and the 30 days. The bot then
+  still measures. A share of the account, a sum, and a number of contracts never follow it:
+  those are the sizes that the owner typed.
+
 The size does not count for a plan that counts as proof, nor on the demo exchange. The
 checksum of a counted rule names its size, so there the size in the rule trades. The
 rule's size also trades while `money` is null.
 
-**An older bot.** A bot from before there were money settings, or from before a limit
-could be switched off, takes a document that has them for a damaged one and goes off. A
-bot says in its status what it knows (`money`, `openEnds`). For an older one the page
-writes nothing it cannot read, and shows the command that brings the bot to the commit
-the web app itself runs. An older web app reads newer documents and a newer list of
-commands as damaged too. So going back, put the bot back first and the web app after it.
+**An older bot.** A bot from before there were money settings, from before a limit could
+be switched off, or from before an amount could be a share of the account, takes a
+document that has them for a damaged one and goes off. A bot says in its status what it
+knows (`money`, `openEnds`, `shares`, and its `engine`). For an older one the page writes
+nothing it cannot read, and shows the command that brings the bot to the commit the web
+app itself runs. Its form then takes sums only, and the presets fill in sums for the
+account value typed there. A strategy that needs a newer engine than the bot has is not
+assigned to it, and the bot is not started on one: the page says "Update the bot first",
+and `docs/strategies.md` says which engine a rule needs. An older web app reads newer
+documents and a newer list of commands as damaged too. So going back, put the bot back
+first and the web app after it.
 
-`maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
-pay up to that much more for each contract. The limits count the highest price.
+After the stake comes the book. An order that buys at once never asks for more contracts
+than the book offers at prices that the rule still buys at, so a large stake does not walk
+up the book. "Size and the book" in `docs/strategies.md` says how. A run that counts as
+proof keeps the size in its rule.
 
 A bot that reads a new account and a new start at once ends the run and does not start
 another, because a start has to be newer than the end of the last run. So while a run
@@ -225,12 +318,16 @@ is on, the page starts the bot only after it has read the last command.
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
-over, also when the order did not fill or the limits refused it. A `cooldown` counts
+over, also when the order did not fill or the limits refused it. While the price is older
+than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
+and tries again at every look, so a price that comes a second late still buys. An order that
+was not sent bought nothing: it is none of `maxEntries`, and no pause follows it. A `cooldown` counts
 from the turn that sent an order: the turns before its end are left out, and the live
 log says so. One no longer than `every` changes nothing. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window
-mostly win or lose together, so the limit for the loss on one market is what caps
-them. Such a rule may trade wherever any other rule may: `permission` asks both for
+mostly win or lose together. A stake by the edge counts what is held there already, so all
+the turns together stake it once. With another size the limit for the loss on one market is
+what caps them. Such a rule may trade wherever any other rule may: `permission` asks both for
 the same.
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
@@ -250,10 +347,15 @@ The fields the page needs most:
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
 | `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
+| `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
+| `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
+| `worth`                                                           | What the account is worth: its cash, and what is open at what it cost. Stakes and shares count from it |
+| `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
+| `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
 | `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot |
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
 | `openOrders`, `positions`                                         | As the books have them                                                                                 |
@@ -263,9 +365,34 @@ The fields the page needs most:
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                   |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                  |
 
-`halted` means the bot stopped itself and wants the owner to look: a limit for the run,
-books that do not match the exchange, an order whose fate nobody can find out,
-a signal log that was changed, or saved books it cannot read.
+**The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
+number for each thing that can come of a turn: bought, or the reason why not. The
+reasons are the answers of the rule engine and of the limits, not a second judgement. It
+also counts orders by how they ended, and markets in which something was bought. There
+is a count for today in New York, for the last 24 hours, for the run, and for each of
+the 12 newest windows. The last 24 hours are the hour under way and the 23 before
+it. A turn that comes while the bot is off, starting or only closing counts as `off`, as
+long as its process runs. The counts are part of the books, so a restart goes on with
+them. A new run starts its own count.
+
+| Name                               | Counts                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `bought`                           | Turns whose order went out                                                       |
+| `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
+| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
+| `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
+| `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
+| `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
+| `markets`                          | Markets with at least one order that filled. This is what the page calls a trade |
+
+`halted` means the bot opens nothing new until something changes. After a limit for the
+run, that is a new start by the owner. After the loss limit of the day, it is the next day.
+When other books were asked for, it is the result of what the old ones still hold. With saved
+books that cannot be read, somebody has to look at them. After books that do not match the
+exchange, an order without an answer, a stop by the exchange or a signal log that was
+changed, the state is `starting` and not `halted`: the bot reads the exchange again and goes
+on by itself. See "After an error".
 
 ## Permission, runs and the frozen rule
 
@@ -274,10 +401,11 @@ force: `armedUntil` is null or ahead, `armedTs` is not in the future, and the pe
 newer than the end of the last run. The start on the Bot page gives it, and it lasts until
 the owner stops the bot. An older bot knows no permission without an end and gets 31 days.
 
-A run that ended by itself, at a loss limit for example, is never taken up again by the
+A run that ended at one of the owner's loss limits is never taken up again by the
 permission it ended under. The owner starts the bot again. When the owner's own change
 ended it, such as another strategy or a new paper account, the bot starts the next run by
-itself.
+itself. It does the same after an end over something it could not know, once its books and
+the exchange agree again. See "After an error".
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
@@ -335,11 +463,17 @@ everything on the page is about that one. The status and its numbers stay at the
 Below it one of three tabs is open. The address keeps the bot and the tab
 (`?side=paper&tab=history`), and changing the bot keeps the tab.
 
-| Tab     | Holds                                                                                                       |
-| ------- | ----------------------------------------------------------------------------------------------------------- |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far                     |
-| History | What is over: the trade record, profit, orders, the signal log, the live log, commands                      |
-| Setup   | What the owner decides: the paper run, the trading settings, the strategy, the limits, how far each stop is |
+| Tab     | Holds                                                                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                      |
+| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                                                            |
+| Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
+
+**The strategy comes first on the Live tab.** `BotStrategy` in
+`apps/web/components/strategy-results` has a panel for every strategy that this bot
+trades. A panel names the version and shows its test beside what the bots made with it,
+coin by coin, with links to its backtest and to the Strategies page. The page asks
+`GET /api/strategies/results` again every five minutes.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
@@ -353,6 +487,35 @@ minute, on its own prices and inside its limits.
 turns as numbers, with the reason where nothing was bought. The signal log has
 the buys and what was filled. A bot from before `status.turns` tells only what it
 buys, and the page then shows the command that updates it.
+
+**Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
+looks it took, how many bought, what became of the orders, and every reason with its
+number. Orders and trades have their own numbers there, because 13 orders in one market are
+one trade.
+
+**How fast it is** shows how late the bot's numbers were when it decided, from
+`status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
+slowest tenth of the last 24 hours, and one sentence names the slowest step.
+
+| Name                                   | Measures                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `index`                                | How far the index was behind the price. `indexDelayMs` of a decision, with one that was ahead counted as zero |
+| `minute`                               | How old the newest minute in the forecast was. `minuteAgeMs` of a decision                                    |
+| `decided`, `saved`, `sent`, `answered` | The steps of an order, each from the end of the one before. A step that was not measured has no row           |
+
+`indexDelayMs` is the moment up to which the bot knows the contract's price to be right,
+less the time of the newest index reading in the odds. Both are put on the bot's clock by
+the same comparison with Kalshi, so an error of that clock drops out. It is below zero when
+the index is ahead. `minuteAgeMs` goes from the end of the newest minute in the forecast to
+that reading. A turn comes right after a minute has ended, so near 0 seconds this minute is
+in the forecast, and near 59 seconds it is missing.
+
+Both are taken at the look that decides. They stand in the `signal` line of the log and in
+each of `status.turns`. The counts have every turn in which the rule looked at the market,
+bought or not. A rule without turns looks all the time, so only its looks that send an
+order are counted. A strategy of several is counted for itself. The counts are part of the
+books, so a restart goes on with them. The server's health file has them too
+(docs/bot-on-aws.md).
 
 **Prices of another contract are never mixed in.** Practice prices carry another
 ticker, so on `?practice` the Live tab says that it has no live prices.
@@ -374,8 +537,15 @@ contract market, however many orders and runs went into it. The database adds up
 the fills of each market (`listTradeTallies`) and joins the result from the
 journal. `packages/core/src/records/bot-trades.ts` works out every figure from
 that, after fees. A trade without a result counts as waiting and is in no other
-figure. The break-even win rate is the share of trades that has to win for wins and
-losses of the average size to cancel out. The newest 5,000 lines are read, one for
+figure. What a market paid that was settled between yes and no is not in the journal,
+which scores odds against the side that was right. The minute job notes it in
+`journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
+of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
+before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
+the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
+losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
+markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
+run that is chosen there. The newest 5,000 lines are read, one for
 each market of a run.
 
 ## Limits and stops
@@ -383,18 +553,27 @@ each market of a run.
 Every order passes `checkOrder` of `packages/core/src/risk` before it is saved. The
 limits are `control.limits`, which the owner sets on the Bot page. There are no others: the
 code and the environment hold no ceiling of their own. Each limit can be switched off,
-which is null in the document.
+which is null in the document. A loss limit can also be a share of the account: see "Money
+and trade size".
 
 | Limit                                                    | On paper at first | With real money at first |
 | -------------------------------------------------------- | ----------------- | ------------------------ |
-| Contracts in one order                                   | 10,000            | 10                       |
-| Loss on one market, and on everything that is open       | $250 and $500     | off                      |
-| Loss in one day (New York time)                          | $500              | $60                      |
-| Loss of the run, and fall from the best point            | $1,000 each       | off                      |
+| Contracts in one order                                   | off               | off                      |
+| Loss on one market, and on everything that is open       | off               | off                      |
+| Loss in one day (New York time)                          | off               | off                      |
+| Loss of the run, and fall from the best point            | off               | off                      |
 | Orders in a minute, and orders that are open at one time | 60 and 20         | off                      |
 | Age of the price, and time left before the close         | 5 seconds each    | 5 seconds each           |
 
+The first start writes these (`PAPER_LIMITS`, `REAL_LIMITS`). What is on at first is about
+sound orders and not about money: how old a price may be, how close to the close the bot
+still buys, and how many orders it sends.
+
 `checkOrder` counts orders that wait and orders whose fate is unknown at their full size.
+It counts the most that an order can lose: the price that the order names, the fee, and
+room for rounding. That room is a hundredth of a cent for each hundredth of a contract, and
+one cent at most. An order never leaves when the cash does not cover that, whatever the
+limits say.
 
 A refused order is not sent. The signal is still written to the log, once per
 market, side and reason, with `order: null` and the reason in `refused`. A rule
@@ -458,24 +637,33 @@ than the best bid. Without it positions are held to the result.
   reported twice is booked once.
 - A result is booked only when `canSettle` says that no order of that market
   can still trade.
+- Kalshi can settle a market at a value between yes and no (`result: scalar`). Then
+  each YES contract gets that value and each NO contract gets $1 less it, in the
+  books, the limits, the edge tally and the backtests. Learning leaves such a market
+  out, because neither side was right. The trade record shows the trade as settled at
+  that value. If Kalshi names no value, the log says so and the position stays until it
+  does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
-  (`unknown_order`) and the status says `halted`. The order stays in the books
-  as open. A new start does not help while it is there: the new run ends at
-  once for the same reason. On paper, a restart of the process ends the order.
-  On an exchange the gateway keeps asking, and writes the order off once the
-  exchange's lists prove that it never arrived.
+  (`unknown_order`). The order stays in the books as open, and the bot stays
+  switched on. It opens its place to trade again, which asks what became of
+  every open order, and starts the next run once each has its answer. On paper
+  the order ended with the place that had it. On an exchange the gateway keeps
+  asking, and writes the order off once the exchange's lists prove that it
+  never arrived. The bot never ends an order by itself: a trade that did happen
+  would then be missing from the books.
 - The owner can also clear such an order on the Bot page ("Clear this order",
   below the waiting orders). Look at the exchange first. The page writes the
   order's id into `clearedOrders` in `control.json`. The bot then counts the
-  order as over, with a line in the signal log, and can be started again. It goes
+  order as over, with a line in the signal log, and goes on by itself. It goes
   by its own books: it clears only an order without an answer, two minutes after
   its last chance to trade, and only once the run has ended. It sends nothing to
   the exchange. The id stays used, and a trade that turns up later is still
   booked.
 - On an exchange, the books are compared with the exchange's positions every 30
   seconds. A difference that is still there at the next comparison ends the run
-  (`position_mismatch`).
+  (`position_mismatch`). The bot then reads the exchange again, takes what it
+  holds as the truth, and starts the next run by itself.
 
 **Saved books that cannot be read.** Books saved without `settled` or `peak`,
 or with an order without `booked` or `mayHaveClosed`, are refused. The bot does
@@ -528,15 +716,15 @@ without gaps. `prev` is the hash of the line before, 64 zeros for the first.
 fixed order. So a line cannot be changed, removed or moved without breaking
 every line after it.
 
-| Line     | Written                                             | Holds                                                                     |
-| -------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
-| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits     |
-| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, the order |
-| `limits` | when the limits change during a run                 | run id, the limits from here on                                           |
-| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                     |
-| `order`  | when a signal's order is over                       | how it ended and how much filled                                          |
-| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                           |
-| `stop`   | when a run ends                                     | the reason and a sentence                                                 |
+| Line     | Written                                             | Holds                                                                                             |
+| -------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                             |
+| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how late the index was, the order |
+| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                   |
+| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                             |
+| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                  |
+| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                   |
+| `stop`   | when a run ends                                     | the reason and a sentence                                                                         |
 
 A `fill` line can come after the `order` line of its order, when the exchange tells
 of a trade late. A quote more than five seconds older than its moment is not written
@@ -550,11 +738,61 @@ it is in the store before its order is sent. The checker refuses a signal dated
 at or after its close. The bot has no signal for a market whose result is
 known.
 
-**Checking it.** `checkSignalLog(store, viewer, expected?)` reads every line
-and proves the chain. With `expected` set to `status.signals` it also proves
-that the log ends where the bot says it ends, which is what finds lines cut off
-at the end. It answers `{ok, count, head, at, problem}`: `at` is the number of
-the first wrong line, and `problem` is one sentence.
+**Checking it.** `checkSignalLog(store, viewer, expected?, { all }?)` reads the log
+and proves the chain. It begins at the newest checkpoint, and with `all` at line 1.
+With `expected` set to `status.signals` it also proves that the log ends where the
+bot says it ends, which is what finds lines cut off at the end. It answers
+`{ok, count, head, at, problem, checkpoint, notes}`: `at` is the number of the first
+wrong line, `problem` is one sentence, `checkpoint` is the line it began at, and
+`notes` says what else was not as it should be.
+
+**Checkpoints.** The log grows for as long as the bot trades, and a check of all of it
+takes longer every month. So a check that passed writes down a checkpoint for every
+2,000 lines it has read: the number and the hash of that line. The next check reads
+the 200 lines that end with the newest checkpoint, which have to add up to its hash,
+and every line after it. So each line was read by one check at least. The bot itself
+does this every 2,000 lines and once a day while it trades.
+
+- A checkpoint that does not fit the log proves nothing, and neither does a list of
+  them that cannot be read. The check says so and reads every line from the first one.
+- A line that is changed after a check has read it is behind the checkpoint. Only a
+  check of every line finds it.
+
+**Reading every line.** On the Bot page, press **Check every line** in the panel
+**Signal log**. With the lines of some years that takes minutes. On the server it
+takes no page. `sudo ktrader-bot status` says in which place the bot runs. For place
+`a`:
+
+```bash
+sudo docker run --rm --read-only --tmpfs /tmp --memory 512m \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --volume /run/ktrader/bot-a.env:/run/ktrader/bot.env:ro ktrader-bot:a \
+  node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts
+```
+
+It reads both logs, the paper bot's and the one of the bot with real money, and says
+for each how many lines it read and with which hash the log ends. The bot trades on.
+
+**One file for each past month.** The bot joins the small files of a month once the month
+is over (in UTC) into `signals/months/<month>-<first line>-<last line>.jsonl.gz`. The
+lines in it are the same, byte for byte, so every hash stays the same. `zcat` shows
+them. The newest 40 small files always stay as they are, so a month of a quiet bot is
+joined later. A month with more than 250,000 lines gets more than one file.
+
+No line can get lost on the way, whenever the bot is stopped:
+
+1. The bot writes the month's file.
+2. It reads that file back, proves every line in it again, and compares it with each
+   small file.
+3. Only then it removes the small files. A run that was cut off goes on from step 2.
+
+In between a line is in both files, and a reader takes the small one. A month with a
+damaged or missing line is not joined, and the live log says why. A month's file that
+is cut off or damaged is made again while all its small files are there. After that a
+check names the file and the line from which on it cannot be read.
+
+A version of the web app or the bot from before these files calls the joined lines
+missing. So the web app is updated before the bot here too.
 
 **When the log was changed under the bot.** The bot adds lines only to the
 chain it knows. A log that no longer ends where the bot left it ends the run
@@ -686,7 +924,8 @@ side of the Bot page, and until the owner presses Stop.
 - **The key.** It uses `KALSHI_TRADE_API_KEY_ID` and `KALSHI_TRADE_PRIVATE_KEY` when they are
   set, and otherwise the key that reads the prices. The key needs the right to trade at
   Kalshi. Without one, or when Kalshi refuses it, the Bot page says what to set, and the
-  paper bot goes on.
+  paper bot goes on. With `KALSHI_TRADE_SUBACCOUNT` it trades in a subaccount of its own.
+  See "A subaccount of its own".
 - **The money.** The books start with the cash at Kalshi. The profit, the fees and the
   limits count what the bot itself trades.
 - **The strategy, the size and the limits** are what the owner chose. See "Which strategy
@@ -695,6 +934,129 @@ side of the Bot page, and until the owner presses Stop.
 
 No test, script or check places a real order. The tests run the same trader against a
 stand-in for the exchange on this computer.
+
+### A subaccount of its own
+
+Kalshi can split one account into numbered subaccounts. Number 0 is the main account. It
+is the one that Kalshi's own pages trade in. With `KALSHI_TRADE_SUBACCOUNT` set, the bot
+trades in that subaccount only. Its money, its positions, its orders and its order group
+are then apart from yours, and you can trade by hand in the main account while it runs.
+
+- **What it reads and writes.** Every request names the subaccount, and a message about
+  another one changes nothing in the books. The size of a trade counts the money of the
+  subaccount only.
+- **The check.** Before anything else the bot asks Kalshi which subaccounts the key may
+  use. When the setting does not fit the key, the bot does not start, and the Bot page
+  says what to change. It asks again by itself, so a change at Kalshi is enough. A change
+  of the setting or the key needs a restart.
+- **Without the setting** the bot trades in the main account and asks nothing more.
+- **The demo exchange** always uses the main account of the demo key.
+
+You make the subaccount yourself. Neither the bot nor the web app does any of these steps.
+
+1. **Stop the real-money bot** on the Bot page. Wait until it holds nothing and no order
+   of it waits. What it still holds would stay in the main account, where it no longer
+   looks.
+2. **Have one order placed through the API** among the last 100 orders of the account.
+   Kalshi asks for it before the next step. An order that the bot placed counts. One from
+   Kalshi's page or app does not.
+3. **Get ready to call Kalshi's API.** On
+   [your profile at Kalshi](https://kalshi.com/account/profile), create a key with full
+   access and save it as `setup.key` in a new folder outside this repository. Save this
+   as `kalshi.mjs` in the same folder:
+
+   ```js
+   import { constants, createPrivateKey, sign } from "node:crypto"
+   import { readFileSync } from "node:fs"
+
+   const [method, path, body] = process.argv.slice(2)
+   const ts = String(Date.now())
+   const key = createPrivateKey(readFileSync("setup.key"))
+   const text = Buffer.from(`${ts}${method}/trade-api/v2${path}`)
+   const signature =
+     key.asymmetricKeyType === "ed25519"
+       ? sign(null, text, key)
+       : sign("sha256", text, {
+           key,
+           padding: constants.RSA_PKCS1_PSS_PADDING,
+           saltLength: constants.RSA_PSS_SALTLEN_DIGEST,
+         })
+   const answer = await fetch(
+     `https://external-api.kalshi.com/trade-api/v2${path}`,
+     {
+       method,
+       body,
+       headers: {
+         "Content-Type": "application/json",
+         "KALSHI-ACCESS-KEY": process.env.SETUP_KEY_ID,
+         "KALSHI-ACCESS-TIMESTAMP": ts,
+         "KALSHI-ACCESS-SIGNATURE": signature.toString("base64"),
+       },
+     }
+   )
+   console.log(answer.status, await answer.text())
+   ```
+
+   In that folder, run `export SETUP_KEY_ID=` with the id of the key behind it.
+
+4. **Raise the API level to Advanced.** Kalshi makes subaccounts from that level on. An
+   answer of 403 means that step 2 is still missing.
+
+   ```bash
+   node kalshi.mjs POST /account/api_usage_level/upgrade
+   ```
+
+5. **Move the bot's money to the crypto exchange** inside the main account, on
+   [Kalshi's page for it](https://kalshi.com/account/exchange-indexes). Kalshi runs several
+   exchanges, and the Bitcoin markets are on number 2.
+6. **Make the subaccount** on exchange 2. The answer has its number. The steps below use 1.
+
+   ```bash
+   node kalshi.mjs POST /portfolio/subaccounts '{"exchange_index":2}'
+   ```
+
+7. **Move the money into it.** The amount is in cents, so 10000 is $100.
+
+   ```bash
+   node kalshi.mjs POST /portfolio/subaccounts/transfer "{\"client_transfer_id\":\"$(uuidgen)\",\"from_subaccount\":0,\"to_subaccount\":1,\"amount_cents\":10000,\"exchange_index\":2}"
+   ```
+
+8. **Make the bot's key.** It is locked to the subaccount and may only read and trade. It
+   cannot move money. The private key stays in `bot.key`, and Kalshi gets the public one.
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out bot.key
+   openssl pkey -in bot.key -pubout -out bot.pub
+   node kalshi.mjs POST /api_keys "$(node -p 'JSON.stringify({name: "ktrader bot", public_key: require("fs").readFileSync("bot.pub", "utf8"), scopes: ["read", "write::trade"], subaccount: 1})')"
+   ```
+
+9. **Give the bot all three settings at once**, then restart it: `KALSHI_TRADE_API_KEY_ID`
+   with the id from step 8, `KALSHI_TRADE_PRIVATE_KEY` with the content of `bot.key`, and
+   `KALSHI_TRADE_SUBACCOUNT` with the number. On a server they are three parameters in
+   Parameter Store (`docs/bot-on-aws.md`).
+10. **Look at the Bot page.** It has to show the money of the subaccount and no problem.
+    Then press Start.
+11. **Delete the key from step 3** on your profile at Kalshi, and delete the folder.
+
+To give the bot more money later, repeat steps 5 and 7 with a new full-access key. The bot
+cannot do it with its own.
+
+Subaccounts do not separate everything:
+
+- **Trading with yourself.** Kalshi never lets two orders of one account trade with each
+  other, in whatever subaccounts they are. The newer order says which of the two ends. The
+  bot's orders say: end mine. So the bot never cancels an order that you placed. Its own
+  order then ends as canceled, with what had filled before, and the run goes on. It can
+  miss a trade that way. The other way round, your new order can meet one that the bot has
+  waiting. Kalshi does not document what orders from its own pages say. Either yours ends,
+  or the bot's does, and the bot counts that as canceled too.
+- **The limits of the API.** Kalshi counts requests for the whole account. Other programs
+  with a key of the same account use up the same allowance as the bot.
+- **The number of open orders.** Kalshi's limit counts all subaccounts together.
+- **Position limits.** Kalshi's pages on subaccounts and balances name no limit on the
+  position of a whole member, and do not say that subaccounts have limits of their own. The
+  rules of a market can set one. Take it as one limit for you and the bot together.
+- **The market.** Your orders change the prices and the sizes that the bot sees, as anybody's do.
 
 ## Tests
 
@@ -706,9 +1068,11 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | File                              | What it proves                                                                                                    |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, restarts, another tool's orders, a refused or missing key       |
+| `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
+| `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
@@ -726,7 +1090,7 @@ only.
   to then have arrived, so a steady price stays fresh. When no message comes, the
   feed pings Kalshi about once a second, and the answer moves that time on. When
   Kalshi does not answer, or has been silent about order books for 13 seconds,
-  prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
+  prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) the order is
   refused. The refusal is in the log.
 - **A wrong clock on the bot's computer** does not change the age of a quote or of
   the official Bitcoin index. The bot dates Kalshi's messages by its own clock:
@@ -748,13 +1112,106 @@ only.
 - **Operations on the store.** A running bot saves about twice a minute when
   nothing happens, and once per look in which something does. Reading the
   commands every five seconds is about 17,000 reads a day.
-- **The status after a stop by the gateway.** If the gateway comes up already
-  halted, a run that is under way stays `running` with `problem` set, and no
-  new position is opened until the owner starts the bot again.
 - **Trades made by hand** on the same Kalshi account, in a market where the bot trades too,
-  make its books differ from the exchange's positions. The bot then ends its run.
+  make its books differ from the exchange's positions. The bot then ends its run. Give the
+  bot a subaccount of its own to trade by hand beside it.
 - **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
   stops the bot until AWS or the owner starts it again. Shifts work too, in a
   function that runs for a set time. The bot is never part of the web app.
 - **A cleared order on the demo exchange.** The gateway keeps the market of a
   lost order closed for new orders until it has forgotten that order.
+
+## After an error
+
+The bot is made to be left on. An error ends at most the run that is under way, and the
+bot starts the next one by itself. Two things switch it off: the owner, and one of the
+owner's loss limits for the run.
+
+**Ends that the bot could not foresee.** Three reasons are about what the bot knows, not
+about money:
+
+| Reason              | What happened                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position_mismatch` | The exchange holds something else than the books, in two lists in a row                                                                                  |
+| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                |
+| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it |
+
+After one of these the bot stays switched on: `enabled` stays true in `control.json`. It
+tells its place to trade to stop and waits for that. Then it opens a new one, as a new
+process would. A place to trade that starts asks the exchange what became of every order
+without a final answer, and reads the positions and the cash. After that:
+
+- Where two lists in a row show the same difference from the books, the books take what
+  the exchange holds, at the cost the exchange names. No profit and no loss is booked for
+  the difference, and the market is left out of the measured edge.
+- An order stays open until the exchange has said what became of it. A start that fails,
+  or that says nothing about an order, is no answer. The bot never ends an order by itself.
+- When a list agrees with the books and no order is open, the next run starts in the same
+  look, with a new run id. The strategy, the money settings and the limits are the ones in
+  `control.json`.
+
+**The waits.** The first try comes 5 seconds after the end. Each try that does not get
+there doubles the wait, up to 5 minutes, and the tries go on for as long as it takes. A
+run that the bot started this way and that ends again within 5 minutes goes on counting.
+So a fault that stays costs one try every 5 minutes, not one every 5 seconds.
+
+**What the status says.** On its way back the bot has `state: "starting"`, the reason in
+`stopReason`, and a `note` like this one: `The last run ended: On <market> the
+exchange shows 0 contracts and the bot's books show 5. The bot reads its positions, its
+cash and its orders from the exchange again and goes on by itself. The 2nd try comes at
+14:05:10 UTC.` When the exchange cannot be read, or has not said yet what became of an
+order, the note says that as well. Every end and every new run has a line in the signal log
+(`stop` and `run`) and a row in the history. The live log has a line for each step:
+`run_ended`, `exchange_reread`, `position_taken` and `run_started`.
+
+**The owner's word comes first.** A stop is obeyed at once, also on the way back: nothing
+is tried while the bot is off, and the next start puts the books right before it trades. A
+permission that has run out stays run out, and the status says so. When the owner asks for
+another mode or a new paper account while something is still unknown, the bot reads the
+exchange again first.
+
+**Ends that follow the owner's money settings.** `total_loss` and `drawdown` do what the
+settings say: the bot switches itself off, and the owner starts it again. The loss limit
+of the day is a pause until midnight in New York.
+
+**Commands that cannot be read.** When the store does not answer, the bot goes by the
+last commands it read. It does the same when `control.json` has something in it that this
+version of the bot does not know, as after an update of the web app alone. `status.problem`
+then says: `The commands were saved in a form that this version of the bot cannot read.
+Update the bot's program. Until then it goes by the last commands it could read, and it
+still obeys a stop.` A stop in such a document is obeyed, because the switch is read on its
+own (`readBotSwitch`). A process that starts in that time decides nothing until it can
+read the commands: it ends no run and starts none.
+
+**A clock that is set back.** The bot waits between its reads of the commands, its saves
+and its signs of life. When the clock of its computer is set back, as a correction of a
+clock that ran ahead does, these waits move back with it (`clockSetBack` in the trader).
+The live log gets one line, `clock_set_back`. A process that waits for another one's lease
+does not go by the end that the lease names alone: a lease that nobody has renewed for a
+whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
+(`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
+
+**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
+run ends and the old files go into a folder of their own, `signals-<time>/`. After years
+there are many files, and moving them takes minutes. The bot does it beside its looks: it
+goes on reading its commands, renewing its lease and writing its status, and the status says
+`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
+only once a copy with its bytes is there, a copy is never written over, and the work stops
+at the next file when the process no longer holds the lease. Then the new log begins and the
+next run starts by itself.
+
+**A result from months ago.** A bot that was off for a long time can hold a position
+whose market Kalshi has moved into its archive. The event then still answers, without its
+markets. The bot asks the archive in that case (`resultFinder` in `apps/bot/src/result.ts`)
+and books the result as any other.
+
+**A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
+then. That ends no run and counts as no error, and the bot trades again by itself when
+the pause is over.
+
+**A process that ends.** The mark of a bot on its way back is in `state.json`, so the next
+process goes on with it. A place to trade can also start with a stop at the exchange that
+the books know nothing of, when a process ended right after its run began. Then the run
+that was under way ends, and the next run lifts the stop.
+
+The tests for all of this are in `apps/bot/src/resilience.test.ts`.

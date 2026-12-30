@@ -15,8 +15,19 @@ export type Stance = "follow" | "fade"
 
 /** What makes the rule want to buy, and which side. */
 export type Entry =
-  /** ktrader's odds beat the price by at least `minEdge` cents after the fee. */
-  | { kind: "edge"; minEdge: number; odds: "blended" | "model" }
+  /**
+   * ktrader's odds beat the price by at least `minEdge` cents after the fee.
+   *
+   * `numbers` names where the numbers behind the odds come from: `"nightly"` are the
+   * ones that are learned again each night. Left out, they are the fixed ones. A
+   * rule that leaves it out keeps every hash it had: the field is then not written.
+   */
+  | {
+      kind: "edge"
+      minEdge: number
+      odds: "blended" | "model"
+      numbers?: "nightly"
+    }
   /** The contract itself moved at least `move` cents within `seconds`. */
   | { kind: "price_move"; move: number; seconds: number; stance: Stance }
   /** Bitcoin moved at least `bps` hundredths of a percent within `seconds`. */
@@ -44,8 +55,25 @@ export interface Filters {
 }
 
 export type OrderStyle =
-  /** Buy at once at the best price on offer. Pays the fee and the spread. */
-  | { kind: "take"; maxSlippage: number }
+  /**
+   * Buy at once. Pays the fee and the spread. The order's limit is the best price
+   * on offer plus `maxSlippage` cents.
+   *
+   * With `upTo: "edge"` the limit is the highest price that still leaves the
+   * entry's `minEdge` after the fee at that price. It stays within the price
+   * filter and is never below the best price on offer. The order fills at what is
+   * offered up to there, so it only pays more when the price has moved on the way.
+   * Only an entry of the kind `edge` can have it, and `maxSlippage` is 0 then.
+   *
+   * With `bidFirst` an order waits at the best bid for that side first, for that
+   * many seconds. There it costs less, and it pays no fee where the exchange
+   * charges none for waiting orders. What it has not bought by then is bought at
+   * once, with the limit that was decided before the bid went out: the price may
+   * have run away by then, and the signal is not looked at again. The signal and
+   * the filters are judged at the price on offer, so the bid can be a step below
+   * the lowest price of the filter. Only a rule that buys in turns can have it.
+   */
+  | { kind: "take"; maxSlippage: number; upTo?: "edge"; bidFirst?: number }
   /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
   | {
       kind: "wait"
@@ -110,6 +138,14 @@ export interface Rule {
  */
 export const turnPause = (every: number, cooldown: number): number =>
   Math.max(1, Math.ceil(cooldown / every)) * every
+
+/**
+ * How many seconds before the next turn the wait at the bid has to end. A turn
+ * may start 5 seconds late, the bid needs a moment to go, and the order for what
+ * it left lives for up to 4 seconds and has to be over before the next turn is
+ * decided.
+ */
+export const BID_FIRST_LEAD = 15
 
 /** How quickly orders reach the exchange. Every result states the reaction time it assumed. */
 export interface Reaction {

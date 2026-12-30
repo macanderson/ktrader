@@ -322,10 +322,11 @@ function Scores({ scores }: { scores: readonly ScoreLine[] }) {
               "–"
             ) : (
               <span className="whitespace-nowrap">
-                {signedDecimal(score.versusMarket, 4)}{" "}
+                {signedDecimal(score.versusMarket, 4)}
                 {versusKalshi(score) !== "early" && (
-                  <span className="text-muted-foreground">
-                    ± {decimal(score.margin, 4)}
+                  <span className="block text-xs text-muted-foreground">
+                    {signedDecimal(score.versusMarket - score.margin, 4)} to{" "}
+                    {signedDecimal(score.versusMarket + score.margin, 4)}
                   </span>
                 )}
               </span>

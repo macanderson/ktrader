@@ -369,6 +369,31 @@ describe("CallCard", () => {
     expect(text).not.toMatch(/Buy YES|Buy NO|Likely finish|\+6\.3/)
   })
 
+  it("says which coin has no odds, in the price model's own sentence", () => {
+    const waits = scoreOf({ kind: "wait", reason: "no_model" })
+    const named = words(
+      <CallCard
+        market={{ ...updown, coin: "NEAR" }}
+        quote={{ bid: 5300, ask: 5500, ts: waits.ts }}
+        score={waits}
+        plan={null}
+        now={OPEN + 8 * MINUTE}
+        href={HREF}
+      />
+    )
+    expect(named).toContain("No odds for this coin")
+    expect(named).toContain(
+      "The price model has no numbers for NEAR yet, so NEAR gets no odds of our own. Fit them with research/model/export_coins.py."
+    )
+    // Kalshi's prices are still good, so the buttons keep them.
+    expect(named).toContain("Buy YES on Kalshi 55¢")
+    // A card that was not told the coin says it without a name.
+    const plain = words(card(waits))
+    expect(plain).toContain("No odds for this coin")
+    expect(plain).toContain("The price model has no numbers for this coin yet")
+    expect(plain).not.toContain("NEAR")
+  })
+
   it("puts no price on the buttons when the prices are out of date", () => {
     const text = words(card(scoreOf({ kind: "wait", reason: "stale_data" })))
     const button = "Price out of date (opens in a new tab)"
@@ -629,6 +654,7 @@ describe("PickTable", () => {
       ["wide_spread", "Wide spread"],
       ["no_quote", "No price"],
       ["stale_data", "Old price"],
+      ["no_model", "No odds"],
       ["no_room", "No room"],
     ]
     for (const [reason, word] of blocked) {
@@ -695,6 +721,36 @@ describe("the final minute", () => {
     )
     expect(text).not.toContain("so far")
     expect(early(null)).toContain("Starts in --:--")
+  })
+
+  it("compares and shows a cheap coin in all the decimals it settles on", () => {
+    const text = words(
+      <SettlingStrip
+        settling={{ readings: 40, average: 2.12338, needed: 2.1236 }}
+        target={2.1235}
+        decimals={4}
+        closeTs={closeTs}
+        now={closeTs - 20_000}
+      />
+    )
+    // In whole cents both are $2.12, and the average would count as level with the target.
+    expect(text).toContain(
+      "The average so far is $2.1234, below the target of $2.1235. To change the result, the rest has to average above $2.1236."
+    )
+  })
+
+  it("compares the average in whole cents, as Kalshi does", () => {
+    const end = strip(60, 50_075.2163, null)
+    expect(end).toContain(
+      "The average is $50,075.22, level with the target of $50,075.22."
+    )
+    expect(end).not.toContain("below")
+    expect(strip(60, 50_075.2149, null)).toContain(
+      "The average is $50,075.21, below the target"
+    )
+    expect(strip(30, 50_075.2163, 50_075.2237)).toContain(
+      "level with the target of $50,075.22. To change the result, the rest has to average below $50,075.22."
+    )
   })
 
   it("names no target while there is none", () => {
@@ -851,6 +907,26 @@ describe("LandingChart", () => {
     expect(at(50_000)).toMatch(/^\$50,000 to 50,100 Kalshi 45%, ktrader 50%/)
     expect(at(49_000)).toMatch(/^Below \$50,000/)
     expect(at(51_000)).toMatch(/^\$50,100 or more/)
+  })
+
+  it("names the ranges of a cheap coin with the decimals that it settles on", () => {
+    // Rungs half a cent apart. Kalshi stores "$2.12 or above" as above 2.1199.
+    const buckets = [
+      { from: null, to: 2.1199, model: 0.2, market: 0.25 },
+      { from: 2.1199, to: 2.1249, model: 0.5, market: 0.45 },
+      { from: 2.1249, to: null, model: 0.3, market: 0.3 },
+    ]
+    const at = (price: number, decimals?: number) =>
+      words(
+        <LandingChart buckets={buckets} price={price} decimals={decimals} />
+      )
+    expect(at(2.12, 4)).toMatch(/^\$2\.12 to 2\.1249 Kalshi 45%, ktrader 50%/)
+    expect(at(2.1, 4)).toMatch(/^Below \$2\.12 /)
+    expect(at(2.2, 4)).toMatch(/^\$2\.1249 or more/)
+    // The table for screen readers says the same.
+    expect(at(2.12, 4)).toContain("$2.12 to 2.1249 45% 50%")
+    // With two decimals both ends of a range would get one name.
+    expect(at(2.12)).toMatch(/^\$2\.12 to 2\.12 /)
   })
 
   describe("along the bottom", () => {

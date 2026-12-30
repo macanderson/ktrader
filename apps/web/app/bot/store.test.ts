@@ -5,8 +5,10 @@ import {
   DEFAULT_LIMITS,
   defaultPlan,
   type Order,
+  planFor,
 } from "@ktrader/core"
 import { tradeOf, tradeStats } from "@ktrader/core/records/bot-trades"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { describe, expect, it } from "vitest"
 
 import type {
@@ -132,6 +134,8 @@ const history = (
         expected: null,
         at: null,
         problem: null,
+        checkpoint: null,
+        notes: [],
       }
     : null,
   log: { state: "ready", entries: [], costs: [] },
@@ -425,6 +429,7 @@ describe("the page's side of the bot", () => {
           mode: "paper",
           all: view,
           run: null,
+          runs: [],
           isCut: false,
         },
       }
@@ -647,6 +652,8 @@ describe("the page's side of the bot", () => {
     await settle()
     await desk.checkLog()
     expect(asked.at(-1)).toEqual({ check: true, run: "run-1", before: null })
+    await desk.checkLog("start")
+    expect(asked.at(-1)).toEqual({ check: "all", run: "run-1", before: null })
   })
 
   it("asks for a decision when it is woken, also while nobody looks, and not in between", async () => {
@@ -720,14 +727,16 @@ describe("the page's way to the server", () => {
     await server.reading()
     await server.history({ check: false, run: null, before: null })
     await server.history({ check: true, run: "run 1", before: "abc" })
+    await server.history({ check: "all", run: null, before: null })
     await server.command({ kind: "stop" })
     expect(sent.map(({ url }) => url)).toEqual([
       `${PATHS.reading}?side=real`,
       `${PATHS.history}?side=real`,
       `${PATHS.history}?check=1&run=run+1&before=abc&side=real`,
+      `${PATHS.history}?check=all&side=real`,
       `${PATHS.commands}?side=real`,
     ])
-    expect(sent[3]?.init).toMatchObject({
+    expect(sent[4]?.init).toMatchObject({
       method: "POST",
       body: '{"kind":"stop"}',
     })
@@ -764,11 +773,14 @@ describe("the page's way to the server", () => {
 })
 
 it("says when an assigned strategy is traded", () => {
+  // The commands hold the strategy that the command assigned.
+  const from = reading()
+  const control = { ...from.control, plan: planFor(EVERY_MINUTE) }
   const words = (changes: Partial<BotReading>) =>
     doneWords(
       { kind: "assign", strategy: "version:learned-odds@2" },
       {
-        reading: { ...reading(), ...changes },
+        reading: { ...from, control, ...changes },
         entry: {
           id: "1",
           ts: NOW,

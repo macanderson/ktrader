@@ -7,6 +7,7 @@ import {
   contractName,
   levelName,
   NO_TRADE_WORDS,
+  payoutWords,
   STOP_WORDS,
 } from "@ktrader/ui/lib/words"
 
@@ -29,6 +30,12 @@ describe("reasons in words", () => {
       expect(new Set(titles).size).toBe(titles.length)
     }
   })
+})
+
+it("says what a contract paid in dollars and cents", () => {
+  expect(payoutWords(4_000, "YES")).toBe("$0.40 for each YES contract")
+  // Finer than a cent only where the payout was.
+  expect(payoutWords(4_025, "UP")).toBe("$0.4025 for each UP contract")
 })
 
 describe("the call word", () => {
@@ -73,6 +80,34 @@ describe("the name of a contract", () => {
     expect(
       levelName(market({ ...range, floorStrike: null, capStrike: 49_399.99 }))
     ).toBe("under $49,400")
+  })
+
+  it("keeps the decimals that a cheap coin settles on", () => {
+    const cheap = (over: Partial<MarketName>) =>
+      market({ decimals: 4, ...over })
+    expect(levelName(cheap({ floorStrike: 2.1234 }))).toBe("$2.1234")
+    // Two decimals would name a level that the contract is not about.
+    expect(levelName(market({ floorStrike: 2.1234 }))).toBe("$2.12")
+    // Kalshi stores "$1.99 or above" as above 1.9899.
+    expect(levelName(cheap({ floorStrike: 1.9899 }))).toBe("$1.99")
+    expect(contractName(cheap({ floorStrike: 0.5249 }))).toBe(
+      "3 PM above $0.5249"
+    )
+    // Ranges half a cent wide: with two decimals both ends would read the same.
+    const range = {
+      kind: "range",
+      floorStrike: 2.12,
+      capStrike: 2.1249,
+    } as const
+    expect(levelName(cheap(range))).toBe("$2.12–2.1249")
+    expect(levelName(market(range))).toBe("$2.12–2.12")
+    expect(contractName(cheap(range))).toBe("3 PM $2.12–2.1249")
+    expect(levelName(cheap({ ...range, capStrike: null }))).toBe(
+      "$2.12 or more"
+    )
+    expect(levelName(cheap({ ...range, floorStrike: null }))).toBe(
+      "under $2.1249"
+    )
   })
 
   it("falls back to Kalshi's own words when the strike is not known", () => {

@@ -66,6 +66,7 @@ const good: ScoreInputs = {
   newsWindow: false,
   bankroll: microsFromDollars(10_000),
   atRisk: 0,
+  kellyShare: 0.1,
 }
 type Trade = Extract<Verdict, { kind: "trade" }>
 const trade = (changes: Partial<ScoreInputs>): Trade => {
@@ -151,6 +152,8 @@ describe("score", () => {
 describe("reasons to wait", () => {
   const { openTs, closeTs } = spec
   const quote = quoteOf(4_900, 5_000)
+  /** A market of a coin that the price model has no numbers for. */
+  const unfitted: MarketSpec = { ...spec, coin: "NOCOIN" }
 
   it.each<[string, Partial<ScoreInputs>]>([
     ["no_quote", { quote: null }],
@@ -171,6 +174,15 @@ describe("reasons to wait", () => {
     ["stale_data", { blended: NaN }],
     ["stale_data", { blended: 1.01 }],
     ["stale_data", { blended: -0.01 }],
+    ["no_model", { spec: unfitted, fair: null }],
+    // It is the one reason that does not pass, so it stands before those that do.
+    ["no_model", { spec: unfitted, fair: null, quote: null }],
+    ["no_model", { spec: { ...unfitted, status: "closed" }, fair: null }],
+    ["no_model", { spec: { ...unfitted, closeTs: NOW + 19_999 }, fair: null }],
+    ["no_model", { spec: unfitted, fair: null, newsWindow: true }],
+    // A coin with numbers whose odds are away has an old price, and so has Bitcoin, which a market without a coin is about.
+    ["stale_data", { spec: { ...spec, coin: "ETH" }, fair: null }],
+    ["stale_data", { spec: { ...spec, coin: "BTC" }, fair: null }],
     ["just_opened", { spec: { ...spec, openTs: NOW - 89_999 } }],
     ["closing", { spec: { ...spec, closeTs: NOW + 19_999 } }],
     ["closing", { spec: { ...spec, closeTs: NOW - 1 } }],
@@ -185,6 +197,11 @@ describe("reasons to wait", () => {
     ["unproven", { oddsError: -0.01 }],
   ])("%s", (expected, changes) => {
     expect(reason(changes)).toBe(expected)
+  })
+
+  it("judges a coin without numbers like any other once it has odds from somewhere", () => {
+    expect(reason({ spec: unfitted })).toBe("trade")
+    expect(reason({ spec: unfitted, quote: null })).toBe("no_quote")
   })
 
   it("trades right up to each limit", () => {
@@ -261,6 +278,8 @@ describe("what can never happen", () => {
       newsWindow: maybe(0.05),
       bankroll: microsFromDollars(pick(50, 1_000, 100_000)),
       atRisk: microsFromDollars(pick(0, 0, 5, 300)),
+      kellyShare: pick(0.05, 0.1, 0.5, 1),
+      maxTrade: pick(null, null, microsFromDollars(5), microsFromDollars(250)),
     }
   }
   const samples = Array.from({ length: 20_000 }, randomInputs)
@@ -294,7 +313,11 @@ describe("what can never happen", () => {
     const worthwhile = samples.filter(allowed)
     expect(worthwhile.filter(isTrade).length).toBeGreaterThan(500)
     // More money is all that the others were missing.
-    const rich = { bankroll: microsFromDollars(1e6), atRisk: 0 }
+    const rich = {
+      bankroll: microsFromDollars(1e6),
+      atRisk: 0,
+      maxTrade: null,
+    }
     for (const inputs of samples) {
       const { verdict } = score(inputs)
       const hasNoRoom = verdict.kind === "wait" && verdict.reason === "no_room"
@@ -332,27 +355,24 @@ describe("what can never happen", () => {
     }
   })
 
-  it("suggests exactly what the bankroll, the limits and the offer allow", () => {
+  it("suggests exactly what the bankroll, the person's size and the offer allow", () => {
     let limited = 0
     for (const inputs of samples) {
       const { verdict } = score(inputs)
       if (verdict.kind !== "trade") continue
       const { side, price, contracts } = verdict
-      const { bankroll, atRisk, quote } = inputs
-      let limit = 0.02
-      if (price < 4_000) limit = 0.01
-      if (price < 2_000) limit = 0.005
-      if (price < 1_000) limit = 0.0025
-      if (price < 500) limit = 0.001
-      if (price < 200) limit = 0.0005
-      if (inputs.spec.kind === "range") limit = Math.min(limit, 0.01)
+      const { bankroll, atRisk, quote, kellyShare = 1, maxTrade } = inputs
       // Millionths of a dollar for one contract. Balances move in hundredths of a cent.
       const fee = Math.ceil((0.07 * price * (10_000 - price)) / 10_000 - 1e-9)
       const each = 100 * (price + fee)
       const yes = inputs.blended ?? 0
       const chance = side === "yes" ? yes : 1 - yes
       const kelly = (chance * 1e6 - each) / (1e6 - each)
-      const money = Math.min(0.1 * kelly * bankroll, limit * bankroll - atRisk)
+      const money = Math.min(
+        kellyShare * kelly * bankroll,
+        bankroll - atRisk,
+        maxTrade ?? Infinity
+      )
       const offered = (side === "yes" ? quote?.askQty : quote?.bidQty) ?? 0
       const affordable = Math.floor(money / each)
       expect(contracts).toBeGreaterThan(0)
@@ -383,12 +403,70 @@ describe("the most still worth paying", () => {
 })
 
 describe("how much to buy", () => {
-  it("shares one limit among everything that closes together", () => {
-    // 2% of $10,000 less what is already at risk leaves $20 at 51.75¢ each.
-    const atRisk = microsFromDollars(180)
-    expect(trade({ atRisk }).contracts).toBe(38)
-    expect(reason({ atRisk: microsFromDollars(200) })).toBe("no_room")
-    expect(reason({ atRisk: microsFromDollars(500) })).toBe("no_room")
+  /** Money for a trade at 50¢ and a fee of 1.75¢ that is worth 56¢: the Kelly stake is 8.81% of the bankroll. */
+  const all = { quote: { ...quoteOf(4_900, 5_000), askQty: 5_000_000 } }
+
+  it("is any share of the Kelly stake, also more than the whole of it", () => {
+    const kelly = (0.56 - 0.5175) / (1 - 0.5175)
+    for (const kellyShare of [0.0123, 0.1, 0.5, 0.75, 1, 1.5, 2.5])
+      expect(trade({ ...all, kellyShare }).contracts, `${kellyShare}`).toBe(
+        Math.floor((kellyShare * kelly * 10_000) / 0.5175)
+      )
+    expect(trade({ ...all, kellyShare: undefined }).contracts).toBe(
+      trade({ ...all, kellyShare: 1 }).contracts
+    )
+  })
+
+  it("spends all the money that is left when the share asks for more", () => {
+    // Twenty times the Kelly stake of 8.81% is more than the bankroll of $10,000.
+    const most = Math.floor(10_000 / 0.5175)
+    expect(trade({ ...all, kellyShare: 20 }).contracts).toBe(most)
+    expect(trade({ ...all, kellyShare: 1_000 }).contracts).toBe(most)
+  })
+
+  it("follows the edge at every price, with no ceiling of its own", () => {
+    // Worth twice its price of 5¢, for a contract that wins once in ten times.
+    const cheap = { ...quoteOf(490, 500), askQty: 50_000_000 }
+    const inputs = { quote: cheap, blended: 0.1, kellyShare: 1 }
+    const paid = 0.05 + 0.07 * 0.05 * 0.95
+    const kelly = (0.1 - paid) / (1 - paid)
+    const contracts = Math.floor((kelly * 10_000) / paid)
+    // The fee of a single contract is rounded up, so the last few can be missing.
+    expect(trade(inputs).contracts).toBeGreaterThan(contracts * 0.99)
+    expect(trade(inputs).contracts).toBeLessThanOrEqual(contracts)
+    expect(
+      trade({ ...inputs, spec: { ...spec, kind: "range" } }).contracts
+    ).toBe(trade(inputs).contracts)
+  })
+
+  it("is cut to the largest trade, when there is one", () => {
+    const whole = { ...all, kellyShare: 1 }
+    const contracts = (maxTrade: number | null) =>
+      trade({ ...whole, maxTrade }).contracts
+    expect(contracts(microsFromDollars(20))).toBe(38)
+    expect(contracts(microsFromDollars(5.175))).toBe(10)
+    expect(contracts(null)).toBe(trade(whole).contracts)
+    expect(contracts(microsFromDollars(10_000))).toBe(trade(whole).contracts)
+    expect(reason({ ...whole, maxTrade: microsFromDollars(0.51) })).toBe(
+      "no_room"
+    )
+  })
+
+  it("spends no money twice on contracts that close together", () => {
+    // $20 of the $10,000 are left, at 51.75¢ each.
+    const left = { ...all, kellyShare: 1 }
+    expect(trade({ ...left, atRisk: microsFromDollars(9_980) }).contracts).toBe(
+      38
+    )
+    expect(trade({ atRisk: microsFromDollars(500) }).contracts).toBe(
+      trade({}).contracts
+    )
+    expect(reason({ ...left, atRisk: microsFromDollars(10_000) })).toBe(
+      "no_room"
+    )
+    expect(reason({ ...left, atRisk: microsFromDollars(20_000) })).toBe(
+      "no_room"
+    )
   })
 
   it("never suggests more than is on offer", () => {
@@ -402,36 +480,5 @@ describe("how much to buy", () => {
     expect(reason({ bankroll: microsFromDollars(58) })).toBe("no_room")
     expect(reason({ bankroll: 0 })).toBe("no_room")
     expect(reason({ bankroll: NaN })).toBe("no_room")
-  })
-
-  it("puts less on a single range", () => {
-    const strong = { blended: 0.9, quote: quoteOf(4_900, 5_000) }
-    const range: MarketSpec = { ...spec, kind: "range" }
-    expect(trade(strong).contracts).toBe(Math.floor(200 / 0.5175))
-    expect(trade({ ...strong, spec: range }).contracts).toBe(
-      Math.floor(100 / 0.5175)
-    )
-  })
-
-  it("survives an unlucky season at every price", () => {
-    /** Chance that 600 bets go by without more than `run` losses in a row. */
-    function chanceOfNoLongerRun(run: number, win: number): number {
-      // streaks[k]: chance that the last k bets were lost and no streak has been too long yet.
-      let streaks = [1, ...Array<number>(run).fill(0)]
-      for (let bet = 0; bet < 600; bet++) {
-        const alive = streaks.reduce((sum, chance) => sum + chance, 0)
-        const longer = streaks.slice(0, -1).map((chance) => chance * (1 - win))
-        streaks = [alive * win, ...longer]
-      }
-      return streaks.reduce((sum, chance) => sum + chance, 0)
-    }
-    // The cheapest contract under each limit loses most often. Its price is its chance to win.
-    const cheapest = [0.001, 0.02, 0.05, 0.1, 0.2, 0.4]
-    expect(cheapest).toHaveLength(THRESHOLDS.maxStake.length)
-    for (const [i, { share }] of THRESHOLDS.maxStake.entries()) {
-      const affordable = Math.floor(Math.log(0.7) / Math.log(1 - share))
-      const chance = chanceOfNoLongerRun(affordable, cheapest[i] ?? 0)
-      expect(chance).toBeGreaterThan(0.95)
-    }
   })
 })

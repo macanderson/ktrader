@@ -16,6 +16,7 @@ import {
   sideName,
   turnWords,
   undecidedWords,
+  whyUndecided,
 } from "./turn-words"
 
 /** With 14 minutes left. */
@@ -123,9 +124,11 @@ describe("a turn without a decision", () => {
   it("says what was missing", () => {
     const why = (changes: Partial<MarketView>, entries = 0) =>
       undecidedWords(
-        EDGE,
-        { ...NEW_RULE_STATE, entries },
-        viewWith({ model: 0.5, ...changes })
+        whyUndecided(
+          EDGE,
+          { ...NEW_RULE_STATE, entries },
+          viewWith({ model: 0.5, ...changes })
+        )
       )
     expect(why({ orders: [orderWith()] })).toContain("still open")
     expect(why({}, 13)).toContain("as often as it may")
@@ -163,6 +166,21 @@ describe("what the live log says about an order", () => {
     )
   })
 
+  it("writes a part of a contract with two decimals, and thousands with a comma", () => {
+    const spec = market()
+    expect(sentWords(spec, { ...BUY_YES, qty: 16 })).toContain(
+      "buy 0.16 UP at 54.0¢"
+    )
+    expect(refusedWords(spec, { ...BUY_NO, qty: 1_650 }, "Too old.")).toContain(
+      "buy 16.50 DOWN at 46.0¢"
+    )
+    expect(heldOverWords(spec, 1_114_400)).toContain("starts with 11,144 UP")
+    // Half a contract had cost 27 cents and pays 50.
+    expect(settledWords(spec, "yes", { qty: 50, cost: 270_000 })).toBe(
+      "Settled: UP. Held 0.50 UP, made $0.23 before fees."
+    )
+  })
+
   it("says of a sale that it was not sent", () => {
     expect(
       refusedWords(market(), { ...BUY_NO, reduceOnly: true }, "Too old.")
@@ -186,6 +204,13 @@ describe("what the live log says about an order", () => {
       "Settled: UP. Nothing was held."
     )
     expect(heldOverWords(spec, -100)).toContain("starts with 1 DOWN")
+    // 2 UP had cost $1.08 and pay $0.80. 1 DOWN had cost $0.46 and pays $0.60.
+    expect(settledWords(spec, 4_000, up)).toBe(
+      "Settled between: UP pays 40.0¢, DOWN pays 60.0¢. Held 2 UP, lost $0.28 before fees."
+    )
+    expect(settledWords(spec, 4_000, down)).toBe(
+      "Settled between: UP pays 40.0¢, DOWN pays 60.0¢. Held 1 DOWN, made $0.14 before fees."
+    )
   })
 
   it("speaks of YES and NO where the contract is not about up or down", () => {

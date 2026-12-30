@@ -1,7 +1,7 @@
 "use client"
 
-import { knowsOpenEnds } from "@ktrader/core/bot"
-import { moneyWarnings, opensAccount } from "@ktrader/core/money"
+import { knowsOpenEnds, knowsShares, ruleOf } from "@ktrader/core/bot"
+import { DEFAULT_MONEY, moneyWarnings, opensAccount } from "@ktrader/core/money"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -16,33 +16,46 @@ import * as React from "react"
 
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
 import type { BotReading } from "./api"
-import { type AmountField, LIMIT_FIELDS, NO_LIMIT } from "./limits"
+import { type AmountField, isLossShare, LIMIT_FIELDS, NO_LIMIT } from "./limits"
 import {
   BANKROLL_FIELD,
+  HALF_LIFE_FIELD,
   MAX_TRADE_FIELD,
   MIN_TRADE_FIELD,
   type MoneyProblems,
   type MoneyTexts,
   moneyTexts,
+  nextTrades,
   parseMoney,
   PRESET_NAMES,
+  PRESET_WORDS,
   presetTexts,
+  PRIOR_ORDERS_FIELD,
   settingsNow,
   SIZING_FIELDS,
   SIZING_KINDS,
+  worthOf,
 } from "./money"
+import { NextTrades } from "./next-trade"
 import { actionWords } from "./words"
 
 const UNITS = { $: ", in dollars", "%": ", in percent", s: ", in seconds" }
-const labelOf = ({ label, unit }: AmountField): string =>
-  `${label}${unit === null ? "" : UNITS[unit]}`
+
+/** The name of a field with its unit. An amount that can be a share of the account as well says so. */
+const labelOf = ({ label, unit }: AmountField, orShare = false): string =>
+  `${label}${unit === null ? "" : orShare && unit === "$" ? ", in dollars or percent" : UNITS[unit]}`
 
 const NO_PROBLEMS: MoneyProblems = { limits: {} }
 
+/** Said once above the amounts that can be shares. */
+const SHARE_HELP =
+  "The smallest trade, the largest trade, and each loss limit can be a sum in dollars, or a share of the account with a percent sign: 5%. A share grows and shrinks with the account."
+
 /**
  * The button that opens the trading settings, and the form behind it: the size of
- * the trades and every limit. On paper the account as well. With real money that
- * is the one at Kalshi, and there is nothing to open.
+ * the trades, how the stake follows the measured edge, and every limit. On paper
+ * the account as well. With real money that is the one at Kalshi, and there is
+ * nothing to open.
  */
 export function ChangeSettings({
   reading,
@@ -56,6 +69,8 @@ export function ChangeSettings({
   const current = settingsNow(reading)
   const hasAccount = reading.side === "paper"
   const mayBeOff = knowsOpenEnds(reading.status)
+  const mayBeShare = knowsShares(reading.status)
+  const rules = { hasAccount, mayBeOff, mayBeShare }
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
   const [startsOver, setStartsOver] = React.useState(false)
@@ -68,15 +83,23 @@ export function ChangeSettings({
   const texts = typed ?? moneyTexts(current.money, current.limits)
   const change = (changes: Partial<MoneyTexts>): void =>
     setTyped({ ...texts, ...changes })
-  const parsed = parseMoney(texts, { hasAccount, mayBeOff })
+  const parsed = parseMoney(texts, rules)
   const problems = isChecked && !parsed.ok ? parsed.problems : NO_PROBLEMS
   const isNew =
     hasAccount &&
     parsed.ok &&
     opensAccount(reading.control.money, parsed.money, startsOver)
-  const warnings = parsed.ok
-    ? moneyWarnings({ ...parsed.money, openedTs: 0 }, parsed.limits)
+  // What the sizes are worked out from: the new account, or the one there is. Null while nobody knows it.
+  const known = parsed.ok && isNew ? parsed.money.bankroll : worthOf(reading)
+  const worth = known ?? DEFAULT_MONEY.bankroll
+  const notes = parsed.ok
+    ? moneyWarnings(
+        { ...parsed.money, openedTs: 0 },
+        parsed.limits,
+        known ?? undefined
+      )
     : []
+  const rule = ruleOf(reading.control)
   const sizing = SIZING_FIELDS[texts.sizing]
   return (
     <div className="flex flex-wrap items-center justify-end gap-3">
@@ -143,42 +166,42 @@ export function ChangeSettings({
                   checked={startsOver}
                   onChange={setStartsOver}
                 />
-                <div className="grid gap-2">
-                  <p id="bot-presets" className="text-ui text-soft">
-                    Fill in sizes and loss limits for this account
-                  </p>
-                  <div
-                    role="group"
-                    aria-labelledby="bot-presets"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {PRESET_NAMES.map(({ name, label }) => (
-                      <Button
-                        key={name}
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          const filled = presetTexts(
-                            name,
-                            texts,
-                            current.limits
-                          )
-                          if (filled) setTyped(filled)
-                          else setChecked(true)
-                        }}
-                        className="touch-target"
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Steady risks up to 10% of the account on one trade. Bold
-                    risks up to 25%. All in can lose the whole account on one
-                    trade.
-                  </p>
-                </div>
               </fieldset>
+            )}
+            {/* As sums a preset is worked out from the account value, which only a paper account has. */}
+            {(hasAccount || mayBeShare) && (
+              <div className="grid gap-2">
+                <p id="bot-presets" className="text-ui text-soft">
+                  Fill in sizes and loss limits
+                </p>
+                <div
+                  role="group"
+                  aria-labelledby="bot-presets"
+                  className="flex flex-wrap gap-2"
+                >
+                  {PRESET_NAMES.map(({ name, label }) => (
+                    <Button
+                      key={name}
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        const filled = presetTexts(
+                          name,
+                          texts,
+                          current.limits,
+                          rules
+                        )
+                        if (filled) setTyped(filled)
+                        else setChecked(true)
+                      }}
+                      className="touch-target"
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">{PRESET_WORDS}</p>
+              </div>
             )}
             <fieldset className="grid gap-4 sm:grid-cols-2">
               <legend className="mb-3 font-medium">Trade size</legend>
@@ -204,7 +227,7 @@ export function ChangeSettings({
                 }
               />
               <TextField
-                label={labelOf(MIN_TRADE_FIELD)}
+                label={labelOf(MIN_TRADE_FIELD, mayBeShare)}
                 hint={MIN_TRADE_FIELD.hint}
                 error={problems.minTrade ?? null}
                 value={texts.minTrade}
@@ -212,20 +235,54 @@ export function ChangeSettings({
                 onChange={(minTrade) => change({ minTrade })}
               />
               <TextField
-                label={labelOf(MAX_TRADE_FIELD)}
+                label={labelOf(MAX_TRADE_FIELD, mayBeShare)}
                 hint={MAX_TRADE_FIELD.hint}
                 error={problems.maxTrade ?? null}
                 value={texts.maxTrade}
                 maxLength={16}
                 onChange={(maxTrade) => change({ maxTrade })}
               />
+              {mayBeShare && (
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  {SHARE_HELP}
+                </p>
+              )}
             </fieldset>
+            {/* Only a size by the edge follows the measured edge. The other sizes are the ones that were typed. */}
+            {mayBeShare && texts.sizing === "kelly" && (
+              <fieldset className="grid gap-4 sm:grid-cols-2">
+                <legend className="mb-3 font-medium">Measured edge</legend>
+                <SwitchField
+                  label="Let the stake follow the measured edge"
+                  hint="The bot holds what its settled trades made against what the strategy expected of them. Each stake is multiplied by the share that arrived, from 0% to 100%. At 0% the bot still buys a hundredth of a contract on a signal when the cash covers it, so it keeps measuring and comes back by itself."
+                  checked={texts.follows}
+                  onChange={(follows) => change({ follows })}
+                  className="sm:col-span-2"
+                />
+                <TextField
+                  label={labelOf(PRIOR_ORDERS_FIELD)}
+                  hint={PRIOR_ORDERS_FIELD.hint}
+                  error={problems.priorOrders ?? null}
+                  value={texts.priorOrders}
+                  maxLength={16}
+                  onChange={(priorOrders) => change({ priorOrders })}
+                />
+                <TextField
+                  label={labelOf(HALF_LIFE_FIELD)}
+                  hint={HALF_LIFE_FIELD.hint}
+                  error={problems.halfLifeDays ?? null}
+                  value={texts.halfLifeDays}
+                  maxLength={16}
+                  onChange={(halfLifeDays) => change({ halfLifeDays })}
+                />
+              </fieldset>
+            )}
             <fieldset className="grid gap-x-4 gap-y-4 sm:grid-cols-2">
               <legend className="mb-3 font-medium">Limits</legend>
               {LIMIT_FIELDS.map((field) => (
                 <TextField
                   key={field.key}
-                  label={labelOf(field)}
+                  label={labelOf(field, mayBeShare && isLossShare(field.key))}
                   hint={field.hint}
                   error={problems.limits[field.key] ?? null}
                   value={texts.limits[field.key]}
@@ -238,11 +295,34 @@ export function ChangeSettings({
               ))}
             </fieldset>
           </form>
+          {/* Outside the live region below: it changes with every key, and nobody wants that read out. */}
+          {parsed.ok && (
+            <div className="grid gap-2 text-ui">
+              <h3 className="font-medium">
+                The next trade with these settings
+              </h3>
+              <NextTrades
+                trades={nextTrades(
+                  parsed.money,
+                  parsed.limits,
+                  worth,
+                  rule,
+                  reading.status?.edge?.share
+                )}
+                rule={rule}
+                first={
+                  isNew
+                    ? "The new account"
+                    : known === null
+                      ? "An account of"
+                      : "The account now"
+                }
+              />
+            </div>
+          )}
           <div aria-live="polite" className="grid gap-2 text-ui">
-            {warnings.map((warning) => (
-              <p key={warning} className="font-medium text-warn">
-                {warning}
-              </p>
+            {notes.map((note) => (
+              <p key={note}>{note}</p>
             ))}
             {isNew && (
               <p>

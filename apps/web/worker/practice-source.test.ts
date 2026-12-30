@@ -1,5 +1,5 @@
 import { BOOK_LEVELS_SENT } from "@ktrader/core"
-import type { Alert, Book, Desk } from "@ktrader/core"
+import type { Alert, Book, Desk, LiveEvent } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -66,6 +66,19 @@ it("shows a complete market at once and says that it is made up", () => {
     }),
   ])
   session.stop()
+})
+
+it("says that the price it makes up is Bitcoin's", () => {
+  const heard: LiveEvent[] = []
+  createPracticeSource({
+    push: (event) => heard.push(event),
+    update: () => undefined,
+  }).advance(null)
+  const coins = heard.flatMap((event) =>
+    event.type === "index" ? [event.coin] : []
+  )
+  expect(coins.length).toBeGreaterThan(850)
+  expect(new Set(coins)).toEqual(new Set(["BTC"]))
 })
 
 it("names no real contract, so that no button can lead to one", () => {

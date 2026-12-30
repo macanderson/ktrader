@@ -21,6 +21,7 @@ import type {
   MarketKind,
   ParentOrder,
   PickRecord,
+  Price,
   ScoreLine,
   TierResult,
 } from "@ktrader/core"
@@ -43,6 +44,7 @@ import {
   listSettledPicks,
   listTierDays,
   listWhaleOrders,
+  payoutsOf,
   readMinutes,
   SCORED_SECONDS_LEFT,
   sumTiers,
@@ -84,7 +86,24 @@ export async function loadNews(
 export interface JournalLine extends JournalEntry {
   /** True while the result is held back, because the contract is sealed. The result is null then. */
   held: boolean
+  /**
+   * What one YES contract paid, for a contract that was settled between yes and no.
+   * Its result stays null: neither side was right. Left out for every other one.
+   */
+  payout?: Price
 }
+
+/** Adds what they paid to the contracts without a result. Not to one that is held back. */
+export const withPayouts = (
+  lines: readonly JournalLine[],
+  payouts: ReadonlyMap<string, Price>
+): JournalLine[] =>
+  lines.map((line) => {
+    const payout = payouts.get(line.prediction.ticker)
+    return payout === undefined || line.outcome || line.held
+      ? line
+      : { ...line, payout }
+  })
 
 /** Takes the result off a prediction about a sealed contract. */
 const withoutSealed =
@@ -255,7 +274,7 @@ export interface JournalPage extends Pick<Scores, "score" | "bins"> {
 /**
  * The Journal page, from Postgres: the score, the predictions with their
  * results, and big orders against small ones. For the newest minutes, add
- * `loadRecentJournal`. Ask `heldBack(now)` what to say about the sealed weeks.
+ * `loadRecentJournal`, and `withPayouts` with the `notedPayouts` of file storage. Ask `heldBack(now)` what to say about the sealed weeks.
  */
 export async function loadJournal(
   db: Db,
@@ -270,11 +289,15 @@ export async function loadJournal(
     sumTiers(db, { from: now - days * DAY, kind, leftOut: sealedSeries(now) }),
     listPredictions(db, { limit: 1, features: false }),
   ])
+  const lines = listed.rows.map(withoutSealed(now))
+  const open = lines.flatMap(({ prediction, outcome, held }) =>
+    outcome || held ? [] : [prediction.ticker]
+  )
   return {
     score: scores.score,
     bins: scores.bins,
     picks,
-    entries: listed.rows.map(withoutSealed(now)),
+    entries: withPayouts(lines, await payoutsOf(db, [...new Set(open)])),
     next: listed.next,
     tiers,
     ts: newest.rows[0]?.prediction.ts ?? null,

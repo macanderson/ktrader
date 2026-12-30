@@ -1,6 +1,8 @@
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openAccount, recordFill } from "@ktrader/core/risk/account"
 import { noteFill, startOrder } from "@ktrader/core/risk/order-machine"
+import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
+import { market } from "@ktrader/core/sim/testing"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
@@ -96,6 +98,38 @@ beforeEach(() => {
   store = memoryStore()
 })
 
+describe("a market that was settled between yes and no", () => {
+  const between = (paid: number): Omit<BotSaved, "lease"> => {
+    const books = busy()
+    return {
+      ...books,
+      account: { ...books.account, results: { [TICKER]: paid } },
+      markets: {
+        [TICKER]: market({ ticker: TICKER, status: "settled", payout: paid }),
+      },
+      results: { [TICKER]: { result: paid, ts: NOW } },
+    }
+  }
+  const saveAndRead = async (books: Omit<BotSaved, "lease">) => {
+    await takeBotLease(store, owner, shift("a"), NOW, LEASE_MS, () => books)
+    return readBotState(store, owner)
+  }
+
+  it("comes back from the store with what it paid", async () => {
+    const { saved } = await saveAndRead(between(4_000))
+    expect(saved).toMatchObject(between(4_000))
+  })
+
+  it.each([0, 10_000, 4_000.5])(
+    "is not saved with %s: that is no value between them",
+    async (paid) => {
+      await expect(saveAndRead(between(paid))).rejects.toThrow(
+        "Refused to save"
+      )
+    }
+  )
+})
+
 describe("the bot's lease", () => {
   it("goes to the first process, with new books", async () => {
     const answer = await takeBotLease(
@@ -159,6 +193,30 @@ describe("the bot's lease", () => {
       endsTs: null,
       leaseUntil: NOW + 2 * LEASE_MS,
     })
+  })
+
+  it("can be taken before its end when nobody has renewed it for a lease time, and only as long as it is the same one", async () => {
+    // Written by a clock that ran an hour ahead: by the right clock it ends in an hour.
+    const ahead = NOW + 3_600_000
+    await takeBotLease(store, owner, shift("a", ahead), ahead, LEASE_MS, busy)
+    const seen = { holder: "a", leaseUntil: ahead + LEASE_MS }
+    const ask = (
+      abandoned: { holder: string; leaseUntil: number } | null
+    ): ReturnType<typeof takeBotLease> =>
+      takeBotLease(store, owner, shift("b"), NOW, LEASE_MS, fresh, abandoned)
+    // Without having watched it, the lease holds.
+    expect(await ask(null)).toMatchObject({ kind: "held" })
+    // Another lease than the one that was watched holds too: the holder renewed it meanwhile.
+    for (const other of [
+      { ...seen, leaseUntil: seen.leaseUntil - 1 },
+      { ...seen, holder: "c" },
+    ])
+      expect(await ask(other)).toMatchObject({ kind: "held" })
+    const answer = await ask(seen)
+    if (answer.kind !== "taken") throw new Error("The lease was not taken.")
+    const { lease, ...books } = answer.saved
+    expect(books).toEqual(busy())
+    expect(lease).toMatchObject({ holder: "b", leaseUntil: NOW + LEASE_MS })
   })
 
   it("can be taken at once when the holder gave it up", async () => {
@@ -275,6 +333,35 @@ describe("the bot's saved state", () => {
     })
   })
 
+  it("keeps what a turn that bids first has decided, at every moment of the turn", async () => {
+    const turn = { side: "yes" as const, ts: NOW, index: 50_000 }
+    const bidding = { ...turn, from: 0, goal: CONTRACT, limit: 6_000 }
+    // After the bid the limit is used up. An older bot saved none of the three.
+    const moments = [bidding, { ...turn, from: 0, goal: CONTRACT }, turn]
+    for (const attempt of moments) {
+      const rules = { [TICKER]: { ...NEW_RULE_STATE, sent: 1, attempt } }
+      await write({ ...busy(), lease, rules })
+      const { saved, problem } = await readBotState(store, owner)
+      expect(problem).toBeNull()
+      expect(saved?.rules).toEqual(rules)
+    }
+    const damaged = [
+      { limit: -1 },
+      { limit: 10_001 },
+      { limit: 60.5 },
+      { goal: 0.5 },
+      { from: "0" },
+    ]
+    for (const wrong of damaged) {
+      const attempt = { ...bidding, ...wrong }
+      const rules = { [TICKER]: { ...NEW_RULE_STATE, sent: 1, attempt } }
+      await write({ ...busy(), lease, rules })
+      const { saved, problem } = await readBotState(store, owner)
+      expect(saved).toBeNull()
+      expect(problem).not.toBeNull()
+    }
+  })
+
   it("comes back without the kept fills when an older bot saved it, and is refused when they are damaged", async () => {
     const good: BotSaved = { ...busy(), lease }
     const { trades, ...older } = good.account
@@ -329,6 +416,82 @@ describe("the bot's saved state", () => {
       const kept = await store.read("bot/owner/state.json")
       expect(new TextDecoder().decode(kept?.body)).toBe(JSON.stringify(saved))
     }
+  })
+
+  describe("of a run that trades several strategies", () => {
+    const good = (): BotSaved => {
+      const books = busy()
+      const legs = [
+        {
+          id: "btc",
+          rule: RULE,
+          markets: [{ series: "TEST15", share: 0.5 }],
+          checksum: "r1-0123456789abcdef0123456789ab",
+          behaviour: "r2-0123456789abcdef0123456789ab",
+        },
+        {
+          id: "eth",
+          rule: RULE,
+          markets: [
+            { series: "OTHER15", share: 1 },
+            { series: "THIRD15", share: 0.25 },
+          ],
+          checksum: "r1-1123456789abcdef0123456789ab",
+          behaviour: "r2-1123456789abcdef0123456789ab",
+        },
+      ]
+      return {
+        ...books,
+        run: books.run && { ...books.run, legs },
+        // Each strategy remembers a market under its own name.
+        rules: { [`btc|${TICKER}`]: NEW_RULE_STATE },
+        lease,
+      }
+    }
+
+    it("comes back with every strategy, its series, and its shares", async () => {
+      const saved = good()
+      const etag = await replaceBotState(store, owner, saved, null)
+      expect(await readBotState(store, owner)).toEqual({
+        saved,
+        etag,
+        problem: null,
+      })
+    })
+
+    it("is refused when a strategy is damaged", async () => {
+      const saved = good()
+      const [first, second] = saved.run?.legs ?? []
+      const damaged: unknown[] = [
+        "btc",
+        [{ ...first, id: "Not a name" }, second],
+        [{ ...first, checksum: "abc" }, second],
+        [{ ...first, behaviour: undefined }, second],
+        [{ ...first, markets: [{ series: "TEST15" }] }, second],
+        [{ ...first, rule: { ...RULE, market: "?" } }, second],
+        [first, {}],
+      ]
+      for (const legs of damaged) {
+        await write({ ...saved, run: { ...saved.run, legs } })
+        const reading = await readBotState(store, owner)
+        expect(reading.saved, JSON.stringify(legs)).toBe(null)
+        expect(reading.problem).not.toBe(null)
+      }
+    })
+
+    it("is refused without the advice to move it away when a newer version wrote one of the strategies", async () => {
+      const saved = good()
+      const legs = saved.run?.legs?.map((leg, index) =>
+        index === 1
+          ? { ...leg, rule: { ...leg.rule, schemaVersion: 1_000 } }
+          : leg
+      )
+      await write({ ...saved, run: { ...saved.run, legs } })
+      const { saved: read, problem } = await readBotState(store, owner)
+      expect(read).toBe(null)
+      expect(problem).toContain("written by a newer version")
+      expect(problem).not.toContain("move it away")
+    })
   })
 
   it("is refused without the advice to move it away when a newer version wrote it", async () => {

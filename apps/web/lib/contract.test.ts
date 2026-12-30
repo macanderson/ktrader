@@ -1,6 +1,8 @@
 import type * as core from "@ktrader/core"
+import { modelProblem } from "@ktrader/core/pricing/volatility-coins"
 import type * as kit from "@ktrader/ui/lib/contract"
-import { expectTypeOf, it } from "vitest"
+import { noModelDetail } from "@ktrader/ui/lib/words"
+import { expect, expectTypeOf, it } from "vitest"
 
 /**
  * The kit cannot read core's types yet and carries copies of them. Nothing here
@@ -32,4 +34,10 @@ it("the kit's copies of the contract types equal core's", () => {
   expectTypeOf<kit.CalibrationBin>().toEqualTypeOf<core.CalibrationBin>()
   expectTypeOf<kit.FeedState>().toEqualTypeOf<core.FeedState>()
   expectTypeOf<kit.FeedHealth>().toEqualTypeOf<core.FeedHealth>()
+})
+
+it("the kit's sentence for a coin without numbers is core's, word for word", () => {
+  // A made-up coin: the model has numbers for none, whichever coins get fitted later.
+  expect(modelProblem("NOCOIN")).not.toBeNull()
+  expect(noModelDetail("NOCOIN")).toBe(modelProblem("NOCOIN"))
 })

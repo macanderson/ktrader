@@ -7,6 +7,7 @@ import type { CalendarEvent, LiveEvent } from "@ktrader/core"
 import { shortenBook } from "@ktrader/core/live/book"
 import { learnedWith } from "@ktrader/core/learning/testing"
 import { createScenario } from "@ktrader/core/testing/scenario"
+import { BITCOIN } from "@ktrader/kalshi/coins"
 import type { Intake, Source } from "./source"
 
 const SECOND = 1_000
@@ -87,8 +88,9 @@ export function asSent(event: LiveEvent): LiveEvent {
         completeFrom: namedKeys(event.completeFrom),
         readAt: namedKeys(event.readAt),
       }
-    case "hello":
     case "index":
+      return { ...event, coin: BITCOIN.id }
+    case "hello":
     case "health":
     case "bye":
       return event

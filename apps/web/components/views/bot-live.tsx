@@ -1,6 +1,6 @@
 "use client"
 
-import type { Desk } from "@ktrader/core"
+import type { BotStatusDetails, Desk } from "@ktrader/core"
 import { ruleOf } from "@ktrader/core/bot"
 import type { Decision } from "@ktrader/core/records/decisions"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
@@ -62,6 +62,9 @@ import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
+import { SpeedPanel } from "@/components/views/bot-speed"
+import { TurnsPanel } from "@/components/views/bot-turns"
+import { BotStrategy } from "@/components/strategy-results/bot-strategy"
 import {
   useCall,
   useDesk,
@@ -217,6 +220,8 @@ const CARD = "rounded-xl border bg-card"
 export function LiveTab({
   now,
   hasReport,
+  counts,
+  speed,
   commit,
   record,
   failed,
@@ -227,6 +232,10 @@ export function LiveTab({
   now: number
   /** Whether a bot has said what it holds. */
   hasReport: boolean
+  /** How often it looked and what came of it. An older bot does not say. */
+  counts: BotStatusDetails["counts"]
+  /** How late its numbers were. An older bot does not say. */
+  speed: BotStatusDetails["speed"]
   /** The version that runs on the web, for the command that updates an older bot. */
   commit: string | null
   /** Null until it has been read. */
@@ -240,6 +249,7 @@ export function LiveTab({
 }) {
   return (
     <div className="grid gap-10">
+      <BotStrategy />
       <div className="grid items-start gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
         <BotCall now={now} onOwnPrice={onOwnPrice} />
         {hasReport && (
@@ -250,6 +260,8 @@ export function LiveTab({
         )}
       </div>
       <Minutes commit={commit} />
+      {hasReport && <TurnsPanel counts={counts} />}
+      {hasReport && <SpeedPanel speed={speed} />}
       <LastResults record={record} failed={failed} onHistory={onHistory} />
     </div>
   )
@@ -297,7 +309,8 @@ function BotCall({
   onOwnPrice: SaveOwnPrice
 }) {
   const view = useLiveView()
-  const { window, live, isOld, bought, own, target, isOtherRule } = view
+  const { window, live, isOld, bought, own, target, decimals, isOtherRule } =
+    view
   const side = sideOfInterest(view)
   const seen = live?.sides.find((each) => each.side === side) ?? null
   const word = side === null ? null : callWord("updown", side)
@@ -308,7 +321,7 @@ function BotCall({
       description={
         window === null
           ? "No contract trades right now"
-          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target)} or above`}`
+          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target, decimals)} or above`}`
       }
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>

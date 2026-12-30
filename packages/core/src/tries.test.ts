@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BacktestStats, BacktestTrade } from "./backtest"
 import { normCdf } from "./math/normal"
-import { summarize } from "./sim/stats"
+import { judge, neededT, summarize } from "./sim/stats"
 import { OPEN } from "./sim/testing"
 import { createRandom } from "./testing/random"
 import {
@@ -116,16 +116,64 @@ describe("triesBar", () => {
     expect(triesBar(stats, 1).tries).toBe(1)
     expect(triesBar(stats, 1).errors).toBeCloseTo(1.959964, 6)
     expect(triesBar(stats, 1).margin).toBeCloseTo(1.959964 * error, 4)
-    expect(triesBar(stats, 10).margin).toBeCloseTo(2.807034 * error, 4)
-    expect(triesBar(stats, 50).margin).toBeCloseTo(3.290527 * error, 4)
+    let before = 0
+    for (let tries = 1; tries <= 60; tries++) {
+      const { errors, margin } = triesBar(stats, tries)
+      expect(margin).toBeCloseTo(errors * error, 6)
+      expect(errors).toBeGreaterThan(before)
+      before = errors
+    }
+  })
+
+  it("asks for what the verdict asks for, where that is more", () => {
+    const stats = statsAround(2)
+    expect(stats.days).toBe(40)
+    // On the first try the shared-out one in twenty is the higher bar.
+    expect(triesBar(stats, 1).errors).toBe(errorsForTries(1))
+    expect(neededT(1, 40)).toBeLessThan(errorsForTries(1))
+    // Ten tries: the luckiest of ten worthless rules looks better than that.
+    expect(neededT(10, 40)).toBeGreaterThan(errorsForTries(10))
+    expect(triesBar(stats, 10).errors).toBe(neededT(10, 40))
+    expect(triesBar(stats, 50).errors).toBe(neededT(50, 40))
+    // With few days the same chance takes a larger value, on the first try too.
+    const short = summarize(
+      [1, 4, 2, 3, 5].map((cents, day) => trade(day, cents))
+    )
+    expect(triesBar(short, 1).errors).toBe(neededT(1, 5))
+    expect(neededT(1, 5)).toBeGreaterThan(errorsForTries(1))
+  })
+
+  it("leaves one reason for a result that clears it and could be luck: a half that does not hold", () => {
+    const random = createRandom(5)
+    let seen = 0
+    for (const tries of [1, 3, 10, 40])
+      for (let run = 0; run < 300; run++) {
+        // The later half trades more often, so the two halves do not weigh the same.
+        const mean = 5 * random.uniform()
+        const all = Array.from({ length: 40 }, (_, day) =>
+          Array.from({ length: day < 20 ? 3 : 9 }, () =>
+            trade(day, mean + 20 * random.normal())
+          )
+        )
+        const whole = summarize(all.flat())
+        const first = summarize(all.slice(0, 20).flat())
+        const second = summarize(all.slice(20).flat())
+        const needed = neededT(tries, whole.days)
+        const isLuck = judge(whole, first, second, needed) === "could_be_luck"
+        if (!isLuck || !triesBar(whole, tries).clears) continue
+        seen++
+        expect(Math.min(first.t, second.t)).toBeLessThan(needed / Math.SQRT2)
+      }
+    expect(seen).toBeGreaterThan(50)
   })
 
   it("lets a result through only while it is that many errors above zero", () => {
     const stats = statsAround(4)
     const passed: boolean[] = []
     for (const tries of [1, 2, 5, 20, 100, 1_000, 100_000, 10_000_000]) {
-      const { clears } = triesBar(stats, tries)
-      expect(clears).toBe(stats.t >= errorsForTries(tries))
+      const { clears, errors } = triesBar(stats, tries)
+      expect(clears).toBe(stats.t >= errors)
+      expect(errors).toBeGreaterThanOrEqual(errorsForTries(tries))
       passed.push(clears)
     }
     // The same result counts as the first try, and no longer as one of very many.
@@ -138,7 +186,7 @@ describe("triesBar", () => {
     const oneDay = summarize([trade(0, 40), trade(0, 45)])
     expect(triesBar(oneDay, 1)).toEqual({
       tries: 1,
-      errors: errorsForTries(1),
+      errors: neededT(1, 1),
       margin: null,
       clears: false,
     })
