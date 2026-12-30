@@ -83,6 +83,10 @@ it("keeps the changes away from everything else", () => {
     "apps/web/server/capabilities/bot-changes.ts",
     "apps/web/server/capabilities/bot-runs.ts",
   ])
+  // `candidateChanges` writes an entry that is never taken out.
+  expect(thatMatch(/from "(?:\.|[^"]*\/capabilities)\/candidates"/)).toEqual([
+    "apps/web/server/capabilities/handlers.ts",
+  ])
 })
 
 it("carries out for a program only its own change, and never in the owner's name", () => {

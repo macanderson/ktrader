@@ -7,6 +7,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
+import { candidateSeriesOf } from "@ktrader/live/candidate-store"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -253,6 +254,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
+  candidate_write: [
+    {
+      rule: defaultPlan().rule,
+      // A series that a candidate can name. Not every kept one is: `CandidateSeries`.
+      series: candidateSeriesOf("updown", NOW).open.slice(0, 1),
+      claim: "It earns more than it pays.",
+    },
+    null,
+  ],
 }
 
 describe("every capability", () => {

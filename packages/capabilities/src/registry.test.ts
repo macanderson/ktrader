@@ -8,6 +8,7 @@ const NEED_A_YES = [
   "backtest_look",
   "rule_commit",
   "rule_delete",
+  "candidate_write",
   "bot_clear_order",
   "bot_run_delete",
   "own_price_save",
@@ -34,7 +35,7 @@ it("keeps what was recorded behind the owner's yes, and leaves the bots to agent
   )
   // A name that sounds like a change has to be one. A backtest reaches nothing that is there already.
   const CHANGES =
-    /^(start|stop|set|save|assign|clear|move|commit|delete|run|look)$/
+    /^(start|stop|set|save|assign|clear|move|commit|delete|run|look|write)$/
   for (const name of NAMES)
     if (name.split("_").some((word) => CHANGES.test(word)))
       expect(isChange(name), name).toBe(name !== "backtest_run")
