@@ -364,6 +364,118 @@ describe("an account that trades a rule", () => {
     })
   })
 
+  describe("whose turns bid first", () => {
+    /** Buys in every minute, up to 10 cents above the price it saw. */
+    const AT_ONCE: Rule = {
+      ...EVERY_TURN,
+      order: { kind: "take", maxSlippage: 10 },
+    }
+    /** The same, and it waits at the best bid for five seconds first. */
+    const BID_FIRST: Rule = {
+      ...AT_ONCE,
+      order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+    }
+    const once = { ...BID_FIRST, maxEntries: 1 }
+    /** 48 to 50 cents in bars of a second, with our odds at 60%, and a trade at 47 cents in the third second after each of these minutes. */
+    const dips = (...after: number[]): MarketBars =>
+      barsFrom(
+        Array.from({ length: 900 }, (_, bar): Row =>
+          after.some((minute) => bar === minute * 60 + 2)
+            ? [48, 50, 47, 50]
+            : [48, 50]
+        ),
+        { stepMs: 1_000, odds: new Uint16Array(900).fill(6_000) }
+      )
+
+    it.each<[string, AccountSettings]>([
+      ["a fixed size", money({ kind: "contracts", contracts: 3 })],
+      ["a share of the account", money({ kind: "percent", percent: 5 })],
+      ["a stake by the edge", money({ kind: "kelly", fraction: 0.5 })],
+      [
+        "less cash than its stakes cost",
+        money({ kind: "contracts", contracts: 30 }),
+      ],
+      [
+        "a largest order",
+        money({ kind: "percent", percent: 10 }, { mostContracts: 4 }),
+      ],
+      [
+        "no money for a contract",
+        money({ kind: "contracts", contracts: 1 }, { start: 400_000 }),
+      ],
+    ])(
+      "make of it on bars of a minute what the same turns make without the bid, with %s",
+      (_what, account) => {
+        const markets = Array.from({ length: 24 }, (_, day) =>
+          sixty({
+            ticker: `TEST-${day}`,
+            openTs: OPEN + day * DAY,
+            result: day % 3 === 0 ? "no" : "yes",
+          })
+        )
+        const { curve, ...plain } = trade(AT_ONCE, markets, account)
+        const { curve: later, ...bids } = trade(BID_FIRST, markets, account)
+        // The range as well: the second order of a turn grows with the account just like the first.
+        expect(bids).toEqual(plain)
+        expect(later.map(({ worth }) => worth)).toEqual(
+          curve.map(({ worth }) => worth)
+        )
+      }
+    )
+
+    it("pay the price of the bid, and no fee, when it fills", () => {
+      const account = money({ kind: "contracts", contracts: 3 })
+      // Three contracts at 48¢ that win 52¢ each.
+      expect(trade(once, [dips(1)], account)).toMatchObject({
+        end: 100 * DOLLAR + 3 * 520_000,
+        lowest: 100 * DOLLAR,
+        trades: 1,
+        fees: 0,
+      })
+    })
+
+    it("count as one trade that the cash cut when their bid filled and nothing is left for the rest", () => {
+      // Thirty contracts at 48¢ cost $14.40. Ten dollars pay for 20 of them, and 40¢ for no other one.
+      const account = money(
+        { kind: "contracts", contracts: 30 },
+        { start: 10 * DOLLAR }
+      )
+      expect(trade(once, [dips(1)], account)).toMatchObject({
+        end: 10 * DOLLAR + 20 * 520_000,
+        trades: 1,
+        trimmed: 1,
+        skipped: 0,
+      })
+    })
+
+    it("buy the rest at once when the largest order cut their bid", () => {
+      const account = money(
+        { kind: "contracts", contracts: 5 },
+        { mostContracts: 3 }
+      )
+      // Three at 48¢ without a fee, and the other two at 50¢ with a fee of 1.75¢ each.
+      expect(trade(once, [dips(1)], account)).toMatchObject({
+        end: 100 * DOLLAR + 3 * 520_000 + 2 * WIN,
+        trades: 1,
+        capped: 1,
+        fees: 2 * FEE,
+      })
+    })
+
+    it("are left out once when the cash pays for neither of their orders", () => {
+      const account = money(
+        { kind: "contracts", contracts: 1 },
+        { start: 400_000 }
+      )
+      // Bars of a second, so that the rule is asked again while its turn still has time for the second order.
+      expect(trade(BID_FIRST, [dips()], account)).toMatchObject({
+        end: 400_000,
+        trades: 0,
+        skipped: 13,
+      })
+    })
+  })
+
   it("gets in later when the money is there by then", () => {
     const account = money(
       { kind: "contracts", contracts: 1 },

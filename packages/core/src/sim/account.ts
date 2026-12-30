@@ -205,6 +205,13 @@ interface Sent {
   isBeyond: boolean
 }
 
+/** What the sizer said the last time it was asked for one side. */
+interface Answer {
+  qty: Qty
+  /** How that size grows with the account. Worked out when the first order goes out, and the same for every order after it. */
+  growth: () => Growth
+}
+
 /** What one market adds to the account, as of its last step. */
 interface Share {
   position: Position
@@ -212,10 +219,10 @@ interface Share {
   worth: Micros
   /** Cash set aside for its orders that are out. */
   aside: Micros
-  /** Whether the money said no the last time the rule wanted to get in. */
+  /** Whether the money said no the last time the rule wanted to get in. For a rule that buys in turns: in this turn. */
   isRefused: boolean
-  /** For the size that was last worked out for each side: how it grows with the account. Only asked when the order goes out. */
-  grows: Partial<Record<Side, () => Growth>>
+  /** The newest size for each side. A turn that bids first sends both of its orders by one of them. */
+  answers: Partial<Record<Side, Answer>>
   /** Its orders that went out to open a position and have not traded, by name. */
   sent: Map<string, Sent>
   /** How many of its orders that traded are counted. */
@@ -231,7 +238,7 @@ const newShare = (ticker: string): Share => ({
   worth: 0,
   aside: 0,
   isRefused: false,
-  grows: {},
+  answers: {},
   sent: new Map(),
   counted: 0,
   sized: [],
@@ -319,11 +326,10 @@ export function runAccount(input: AccountInput): AccountResult {
 
   /** A trade that is not made: the settings gave it no stake, or the cash does not pay for one contract. */
   const leaveOut = (share: Share, why: "no stake" | "no cash"): void => {
-    // A rule that buys in turns asks once a turn. Any other rule asks again at every look, and that is still one trade.
-    if (inTurns || !share.isRefused) {
-      if (why === "no stake") unstaked++
-      else skipped++
-    }
+    // The rule asks again at every look, or for the rest of a turn whose bid was refused. That is still one trade.
+    if (share.isRefused) return
+    if (why === "no stake") unstaked++
+    else skipped++
     share.isRefused = true
   }
   const count = (cut: Cut, by: number): void => {
@@ -368,11 +374,15 @@ export function runAccount(input: AccountInput): AccountResult {
     sizeOf(...asked) {
       const [rule, side, price, view] = asked
       const { position } = view
+      // A rule that buys in turns asks once a turn, and every turn is a trade of its own.
+      if (inTurns) share.isRefused = false
       const now = worth - share.worth + position.realized - position.fees
       const sizer = moneySizer(money, now)
       const qty = sizer(rule, side, price, view)
       if (qty > 0) {
-        share.grows[side] = () => growthOf(qty, now, asked)
+        let known: Growth | null = null
+        const growth = (): Growth => (known ??= growthOf(qty, now, asked))
+        share.answers[side] = { qty, growth }
         return qty
       }
       // When enough is held already, the size is at work, and no trade is left out.
@@ -388,6 +398,13 @@ export function runAccount(input: AccountInput): AccountResult {
       const freed = Math.min(closing, priced)
       const asked = order.qty - closing
       if (asked <= 0) return freed
+      const side = order.book === "bid" ? "yes" : "no"
+      const answer = share.answers[side] ?? {
+        qty: order.qty,
+        growth: () => ({ raw: 0, least: order.qty, most: Infinity }),
+      }
+      // Asked now, while the market looks as it did when the size was worked out.
+      const growth = answer.growth()
       const bound = Math.min(most, priced - freed)
       const wanted = Math.min(asked, bound)
       const mine = held.realized - held.fees - held.cost
@@ -400,6 +417,8 @@ export function runAccount(input: AccountInput): AccountResult {
       const paysFor = Math.floor(payable / CONTRACT) * CONTRACT
       const bought = Math.min(wanted, paysFor)
       if (bought <= 0) {
+        // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
+        if (order.qty < answer.qty) return freed
         if (wanted > 0) leaveOut(share, "no cash")
         else capped++
         return freed
@@ -407,15 +426,8 @@ export function runAccount(input: AccountInput): AccountResult {
       share.isRefused = false
       const cut: Cut =
         bought < wanted ? "trimmed" : wanted < asked ? "capped" : null
-      const side = order.book === "bid" ? "yes" : "no"
-      const growth = share.grows[side]?.() ?? {
-        raw: 0,
-        least: order.qty,
-        most: Infinity,
-      }
-      share.grows[side] = undefined
-      // The part of the order that opens a position. The rest of it sets off what is held.
-      const part = asked / order.qty
+      // How much of the size this order opens. The rest sets off what is held, or the bid of the turn has bought it.
+      const part = asked / answer.qty
       const sized: Sized = {
         stake: stakeOf(order, bought, fees),
         scaling: {

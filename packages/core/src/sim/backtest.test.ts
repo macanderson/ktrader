@@ -10,10 +10,17 @@ import type { CalendarEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
+import { STRATEGY_VERSIONS } from "../strategy/catalog"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
-import { backtestProblem, runBacktest, runSettings } from "./backtest"
+import { CONTRACT } from "../units"
+import {
+  backtestProblem,
+  replayRun,
+  runBacktest,
+  runSettings,
+} from "./backtest"
 import type { BacktestInput } from "./backtest"
 import { barsFrom, fairMarkets, OPEN, ruleWith } from "./testing"
 import type { Row } from "./testing"
@@ -593,6 +600,59 @@ describe("a rule that goes by both odds combined", () => {
   })
 })
 
+describe("the strategies that buy in turns", () => {
+  const inTurns = STRATEGY_VERSIONS.filter(({ rule }) => rule.every)
+  const named = (name: string): Rule => {
+    const version = inTurns.find((one) => one.name === name)
+    if (!version) throw new Error(`No version is called ${name}.`)
+    return version.rule
+  }
+  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so. */
+  const markets = (() => {
+    const random = createRandom(6)
+    return Array.from({ length: 40 * 4 }, (_, i) =>
+      barsFrom(
+        Array.from({ length: 15 }, () => [79, 80] as const),
+        {
+          ticker: `TEST-${i}`,
+          openTs: OPEN - (OPEN % DAY) + (i * DAY) / 4,
+          odds: new Uint16Array(15).fill(9_500),
+          result: random.uniform() < 0.95 ? "yes" : "no",
+        }
+      )
+    )
+  })()
+
+  it.each(inTurns.map(({ name, rule }) => [name, rule] as const))(
+    "buy on bars of a minute: %s",
+    (_name, rule) => {
+      const { all, trades, missed } = test(rule, markets)
+      expect(all.trades).toBe(markets.length - 56)
+      // Thirteen turns in every window, one contract in each.
+      expect(trades.every(({ qty }) => qty === 13 * CONTRACT)).toBe(true)
+      expect(missed).toBe(0)
+      expect(all.net).toBeGreaterThan(0)
+    }
+  )
+
+  it.each([
+    ["Favorites, bid first", "Favorites, pays up to 10¢ more"],
+    [
+      "Favorites with edges above 0.5¢, bid first",
+      "Favorites with edges above 0.5¢, pays up to 10¢ more",
+    ],
+  ])("make on bars of a minute with %s what they make with %s", (bid, take) => {
+    const [first, atOnce] = [bid, take].map((name) =>
+      test(named(name), markets)
+    )
+    // What a filled bid saves is not in it, and the result says so.
+    expect(first?.all).toEqual(atOnce?.all)
+    const sent = 13 * (markets.length - 56)
+    expect(first?.bids).toEqual({ sent, filled: 0, unseen: sent })
+    expect(atOnce).not.toHaveProperty("bids")
+  })
+})
+
 describe("what a run sets alike in every market", () => {
   // YES costs 50¢ at the end of the first bar and 90¢ from the end of the second on.
   const away = (stepMs: number): MarketBars =>
@@ -752,6 +812,61 @@ describe("in a market where every price is fair", () => {
     })
     // It pays no fee and gets the spread. What passes its price takes all of that back.
     expect(net(waiting)).toBeLessThan(0)
+  })
+
+  it("a bid that goes first gains nothing either", () => {
+    const fives = fairMarkets({
+      seed: 12,
+      count: 600,
+      bars: 180,
+      stepMs: 5_000,
+    })
+    /** What a contract costs before its fee, in cents, when both sides are bought once a minute. */
+    const costs = (bidFirst?: number): number => {
+      const trades = (["yes", "no"] as const).flatMap((side) => {
+        const rule = ruleWith({
+          entry: { kind: "always", side },
+          every: 60,
+          maxEntries: 13,
+          filters: { secondsLeft: { min: 120, max: 840 } },
+          order: {
+            kind: "take",
+            maxSlippage: 10,
+            ...(bidFirst !== undefined && { bidFirst }),
+          },
+        })
+        const run = replayRun({
+          rule,
+          markets: fives,
+          reaction: BOT_REACTION,
+          dataset: { id: "test", version: "1", lockedFrom: NEVER },
+          locked: false,
+          tried: 1,
+        })
+        if (bidFirst !== undefined) {
+          const { sent = 0, filled = 0, unseen = NaN } = run.bids ?? {}
+          // Both happened, often: bids that filled, and bids that did not.
+          expect(filled / sent).toBeGreaterThan(0.1)
+          expect(filled / sent).toBeLessThan(0.9)
+          expect(unseen).toBe(0)
+        }
+        return run.trades
+      })
+      const sum = (of: (trade: BacktestTrade) => number): number =>
+        trades.reduce((so, trade) => so + of(trade), 0)
+      return (
+        -sum(({ pnl, fees }) => pnl + fees) /
+        sum(({ qty }) => qty / CONTRACT) /
+        10_000
+      )
+    }
+    // Half of the spread of a cent.
+    expect(Math.abs(costs() - 0.5)).toBeLessThan(0.05)
+    // A bid that fills pays less than the ask. It fills when the price has just fallen through it, and that takes it back.
+    for (const seconds of [5, 20]) {
+      expect(costs(seconds)).toBeGreaterThan(0)
+      expect(costs(seconds)).toBeLessThan(3)
+    }
   })
 
   it("hardly any rule looks promising", () => {
