@@ -52,6 +52,7 @@ const SECRETS = {
   KALSHI_PRIVATE_KEY: "secret-read-key",
   KALSHI_TRADE_API_KEY_ID: "secret-trade-id",
   KALSHI_TRADE_PRIVATE_KEY: "secret-trade-key",
+  KALSHI_DEMO_API_KEY_ID: "secret-demo-id",
   KALSHI_DEMO_PRIVATE_KEY: "secret-demo-key",
   DATABASE_URL: "postgres://secret-login",
   NODE_OPTIONS: "--title=secret-option",

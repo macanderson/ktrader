@@ -831,18 +831,20 @@ What the bots trade by comes from the web app's minute job and nights job (`docs
 When that is four hours late, the bot starts a process that learns it with the same
 functions (`runSelfLearning` in `packages/live/src/jobs/self-learning.ts`), only for the
 series and coins that this bot trades. A turn takes 400 seconds at most. The next one comes
-two minutes later while there is more to learn, and otherwise when something is four hours
-late again. `apps/bot/src/self-learning.ts` decides when, by what the bot reads every minute
-anyway: while the jobs work, nothing more is read and nothing starts.
+two minutes later while there is more to learn, a quarter of an hour later when something
+went wrong or the lease was taken, and otherwise when something is four hours late again.
+`apps/bot/src/self-learning.ts` decides when, by what the bot reads every minute anyway:
+while the jobs work, nothing more is read and nothing starts.
 
-The process (`self-learning-process.ts`) has the file store's token and no other secret. It
-is last in line for the processor and the first to go when the container's memory runs out.
-It reads Kalshi's public API from the bot's address at the pace of the jobs, a tenth of what
-Kalshi allows an address. The bot ends it when a turn takes too long, and it ends with the
-bot. Whatever happens to it, the bot trades on with what was learned last and says so in its
-log, once an hour at most. It takes the lease of the jobs and writes what they would have
-written: nothing is learned twice, and a version of the bot from before there was such a
-process reads it like the rest.
+The process (`self-learning-process.ts`) is given the file store's token and no other
+secret. It is last in line for the processor and the first to go when the container's memory
+runs out. It reads Kalshi's public API from the bot's address at the pace of the jobs, a tenth
+of what Kalshi allows an address. Orders are counted by account, so it takes no room from
+them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
+to it, the bot trades on with what was learned last and says so in its log, once an hour at
+most. It takes the lease of the jobs and writes what they would have written: nothing is
+learned twice, and a version of the bot from before there was such a process reads it like
+the rest.
 
 ## The signal log
 

@@ -123,7 +123,7 @@ sudo ktrader-bot status
   Kalshi does not accept the key, a line says so instead.
 - What the installation said is in `/var/log/cloud-init-output.log`.
 - Memory: `sudo docker stats --no-stream`. The container may use 768 MB. While the
-  server learns in place of the web app, about 230 MB of that go to the process that
+  server learns in place of the web app, up to 250 MB of that go to the process that
   does it.
 
 Then start the bot on the Bot page. In a quiet hour, look at the signal log: only
