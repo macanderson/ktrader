@@ -49,7 +49,7 @@ const NO_PROBLEMS: MoneyProblems = { limits: {} }
 
 /** Said once above the amounts that can be shares. */
 const SHARE_HELP =
-  "The smallest trade, the largest trade, and each loss limit can be a sum in dollars, or a share of the account with a percent sign: 5%. A share grows and shrinks with the account."
+  "The smallest trade, the largest trade, and each loss limit can be a sum in dollars, or a share of the account with a percent sign: 5%. A share grows and shrinks with the account. Money that you pay in or take out never counts as a gain or a loss."
 
 /**
  * The button that opens the trading settings, and the form behind it: the size of

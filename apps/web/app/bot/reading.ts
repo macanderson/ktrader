@@ -8,17 +8,19 @@ import {
   type BotStatus,
   type BotStatusDetails,
   type Order,
+  defaultPlan,
   permission,
   planProblem,
   ruleChecksum,
-  ruleOf,
   stopDistances,
 } from "@ktrader/core"
 import type { PaperRunSummary } from "@ktrader/core/go-live/paper-record"
 import { hasOldLines, paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { legsOf } from "@ktrader/core/plan-legs"
 import type { BotRelease } from "@ktrader/core/release"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 
 import type { BotHistory, BotReading } from "./api"
@@ -122,20 +124,32 @@ const TURN_NEWS_MS = 12_000
 /**
  * Whether the bot is deciding right about now and its status does not say yet what
  * came of it. A decision to buy is not the end of it: the order and the fill follow.
+ * Of several strategies, one that is not done is enough.
  */
 export function expectsTurn(
   { control, status }: Pick<BotReading, "control" | "status">,
   now: number
 ): boolean {
   if (status?.state !== "running") return false
-  const { every } = ruleOf(control)
-  if (every === undefined) return false
+  const turns = status.turns ?? []
   // The turns are counted back from the close, and every contract closes on a quarter of an hour.
   const closeTs = Math.ceil(now / QUARTER_HOUR) * QUARTER_HOUR
-  const since = sinceTurn(every * 1_000, closeTs, now)
-  if (since > TURN_NEWS_MS) return false
-  const told = status.turns?.findLast(({ turn }) => turn >= now - since)
-  return told === undefined || (told.why === null && told.refused === null)
+  return legsOf(control.plan ?? defaultPlan(), DEFAULT_SERIES).some(
+    ({ id, rule: { every } }) => {
+      if (every === undefined) return false
+      const since = sinceTurn(every * 1_000, closeTs, now)
+      if (since > TURN_NEWS_MS) return false
+      const told = turns.filter(
+        // An older bot names no strategy in its turns.
+        ({ turn, leg }) =>
+          turn >= now - since && (leg === undefined || leg === id)
+      )
+      return (
+        told.length === 0 ||
+        told.some(({ why, refused }) => why === null && refused === null)
+      )
+    }
+  )
 }
 
 /** A result that has not come after this long is not waited for. */
