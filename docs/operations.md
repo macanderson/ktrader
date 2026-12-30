@@ -133,6 +133,20 @@ that is suddenly refused can be a wrong clock.
    what is wrong.
 5. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
+**"What the bots have learned is old or gone"**
+
+The minute job of the web app learns from every contract that has finished ("The minute
+job" in `docs/jobs.md`). What it learns are the weights by which the bot trusts its own odds,
+and they are what follows an edge that slips. Once a minute the bot reads them and how far
+the learning has come. When that is more than a day and a half behind for contracts that a
+bot trades, the bot writes it to its log once an hour, where the Bot page shows it, and the
+server sends a message. The bot trades on with the weights that it has.
+
+1. Look at `minute` and at `freshness` in the answer of `/api/jobs/health`, and at the last
+   runs of `/api/cron/minute` in Vercel's log.
+2. When the job runs again, the learning catches up by itself, day by day.
+3. "Gone or damaged": the job makes the document again from the last 45 days.
+
 **"The recorder needs a look", or `/api/recorder/health` names a problem**
 
 1. On the server, run `sudo ktrader-recorder health`, then

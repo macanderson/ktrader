@@ -15,6 +15,7 @@ import {
   OWNER,
   ruleWith,
 } from "../../src/testing/bench"
+import { leaveLearning } from "../../src/testing/learning"
 import { venueOpener } from "../../src/venues"
 import { news } from "./heartbeat.mjs"
 
@@ -26,6 +27,7 @@ async function owner(options = {}) {
   // Both have to read the same bot.
   expect((await getViewer()).userId).toBe(OWNER.userId)
   const desk = bench()
+  await leaveLearning(desk.store, desk.now)
   desk.trader("a", options)
   desk.list(market())
   desk.quote(TICKER, 48, 50)
@@ -153,6 +155,24 @@ describe("the messages about a status that the bot wrote", () => {
       "ktrader: the paper bot may trade for less than a day",
       "ktrader: the paper bot may no longer trade",
     ])
+  })
+
+  it("tell that the learning has stopped, and that it goes on", async () => {
+    const { desk, look } = await owner()
+    await leaveLearning(desk.store, desk.now - 37 * 60 * MINUTE)
+    const [old, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(old?.text).toContain("Nothing new was learned about KXBTC15M since")
+    expect(await desk.status()).toMatchObject({ state: "running" })
+    await leaveLearning(desk.store, desk.now)
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the learning is up to date again",
+    ])
+    // A bot that is off trades by nothing.
+    await stopBot(desk.store, OWNER, desk.now)
+    await desk.run(10_000)
+    await leaveLearning(desk.store, 0)
+    expect(await look()).toEqual([])
   })
 
   it("say nothing about the owner's own stop", async () => {

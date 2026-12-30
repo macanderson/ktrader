@@ -30,12 +30,12 @@ import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
 import { parseKey } from "@ktrader/live/open-hub"
 import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
-import { readLearned } from "@ktrader/live/trust"
+import { readLearning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
-import { inputNews, learnedNews } from "./inputs"
+import { inputNews, learnedNews, seriesTraded } from "./inputs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
@@ -210,6 +210,15 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       learned: inputNews(log, "What the app has learned"),
       news: inputNews(log, "The news calendar"),
     }
+    /** The series that a run is on for right now. */
+    const traded = (): string[] => [
+      ...new Set(
+        bots.flatMap(({ trader }) => {
+          const run = trader.state?.run
+          return run?.endedTs === null ? seriesTraded(run.rule.market) : []
+        })
+      ),
+    ]
     const refresh = async (): Promise<void> => {
       const now = clock.now()
       const read = async (
@@ -231,9 +240,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         ),
         read(
           tellOfInputs.learned,
-          readLearned(store).then((learned) => {
-            engine.update({ learned })
-            return learnedProblem(learned)
+          readLearning(store).then((learning) => {
+            engine.update({ learned: learning.learned })
+            return learnedProblem(learning, traded(), now)
           })
         ),
         read(

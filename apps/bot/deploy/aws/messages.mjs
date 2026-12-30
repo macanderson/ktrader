@@ -55,6 +55,7 @@
  * @property {number} healthTs The round that was looked at last.
  * @property {Doubt} jobs
  * @property {Doubt} recorder
+ * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
  * @property {Partial<Record<BotSide, SideMemory>>} bots
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
@@ -72,6 +73,7 @@
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
+ * @property {{ problem: string | null } | null} [learning] What is wrong with the learning that the bots trade by. Null when no bot trades or nobody can tell.
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
 
@@ -98,6 +100,7 @@ const NOTHING = {
   healthTs: 0,
   jobs: { last: [], told: [] },
   recorder: { last: [], told: [] },
+  isLearningOld: false,
   bots: {},
   server: null,
   restartedTs: 0,
@@ -466,7 +469,10 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
  * @param {Facts} facts
  * @returns {{ memory: Memory, messages: Message[] }}
  */
-export function newsFor(memory, { now, bots, server, release, health }) {
+export function newsFor(
+  memory,
+  { now, bots, server, release, health, learning }
+) {
   /** @type {Memory} */
   const next = { ...memory, bots: { ...memory.bots } }
   /** @type {Message[]} */
@@ -523,6 +529,22 @@ export function newsFor(memory, { now, bots, server, release, health }) {
       next[what] = news.memory
       messages.push(...news.messages)
     }
+  }
+
+  if (learning) {
+    next.isLearningOld = learning.problem !== null
+    if (learning.problem !== null && !memory.isLearningOld)
+      messages.push({
+        id: `learning-old-${now}`,
+        subject: "ktrader: what the bots have learned is old or gone",
+        text: `${learning.problem}\n\nAnother message comes when the learning is up to date again.`,
+      })
+    if (learning.problem === null && memory.isLearningOld)
+      messages.push({
+        id: `learning-fresh-${now}`,
+        subject: "ktrader: the learning is up to date again",
+        text: "The bots trade by what was learned from the newest results. You do not have to do anything.",
+      })
   }
 
   if (release) {

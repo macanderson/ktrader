@@ -341,6 +341,28 @@ describe("the health of the jobs and the recorder", () => {
   })
 })
 
+describe("the learning that the bots trade by", () => {
+  it("is told once when it is old, and once when it is fresh again", () => {
+    const { look } = owner()
+    const old = { learning: { problem: "Nothing new was learned." } }
+    expect(look({ learning: { problem: null } })).toEqual([])
+    const [message, ...rest] = look(old)
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(
+      "ktrader: what the bots have learned is old or gone"
+    )
+    expect(message?.text).toContain("Nothing new was learned.")
+    expect(look(old)).toEqual([])
+    // Between two runs nobody can tell, and that is no good news.
+    expect(look({ learning: null })).toEqual([])
+    expect(look(old)).toEqual([])
+    expect(subjects(look({ learning: { problem: null } }))).toEqual([
+      "ktrader: the learning is up to date again",
+    ])
+    expect(look({ learning: { problem: null } })).toEqual([])
+  })
+})
+
 describe("a bot that halts", () => {
   const BLOCKED = { state: "halted", note: "The books cannot be read." }
 

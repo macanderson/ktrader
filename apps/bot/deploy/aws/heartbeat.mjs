@@ -25,6 +25,9 @@ import {
   readSignals,
 } from "@ktrader/db"
 
+import { readLearning } from "@ktrader/live/trust"
+
+import { learnedNews, seriesTraded } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 /**
@@ -89,6 +92,38 @@ async function endOf(store, side, status, runId) {
 }
 
 /**
+ * What is wrong with the learning that the bots trade by, in the bot's own words. Null
+ * while no run is on, and when it cannot be read: then nobody can tell.
+ *
+ * @param {DocumentStore} store
+ * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {number} now
+ */
+async function learningOf(store, statuses, now) {
+  const viewer = await getViewer()
+  try {
+    const plans = await Promise.all(
+      SIDES.map(async (side) => {
+        const status = statuses[side]
+        if (!status?.runId || status.stopReason !== null) return null
+        return (await readBotControl(store, { ...viewer, side })).control.plan
+      })
+    )
+    const traded = [
+      ...new Set(
+        plans.flatMap((plan) => (plan ? seriesTraded(plan.rule.market) : []))
+      ),
+    ]
+    if (traded.length === 0) return null
+    const learning = await readLearning(store, traded)
+    return { problem: learnedNews()(learning, traded, now) }
+  } catch (error) {
+    process.stderr.write(`The learning could not be read: ${reasonOf(error)}\n`)
+    return null
+  }
+}
+
+/**
  * @param {DocumentStore} store
  * @param {Record<BotSide, BotStatus | null>} statuses
  * @param {string} input `{ memory, server, health }` as JSON. `memory` is what this answered the last time, as text.
@@ -123,7 +158,8 @@ export async function news(store, statuses, input, now) {
     }
   }
   const release = await readBotRelease(store, viewer)
-  return newsFor(memory, { now, bots, server, release, health })
+  const learning = await learningOf(store, statuses, now)
+  return newsFor(memory, { now, bots, server, release, health, learning })
 }
 
 /** @param {string[]} args */

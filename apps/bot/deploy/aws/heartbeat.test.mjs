@@ -12,6 +12,7 @@ import {
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { leaveLearning } from "../../src/testing/learning"
 import { news, signOfLife } from "./heartbeat.mjs"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
@@ -131,6 +132,7 @@ describe("the messages", () => {
       first.memory
     )
     expect(ended.messages).toHaveLength(1)
+    await leaveLearning(store, NOW)
     await armBot(store, await real(), NOW + SECOND, null)
     expect((await look(store, on("m2"), ended.memory)).messages).toEqual([])
   })
