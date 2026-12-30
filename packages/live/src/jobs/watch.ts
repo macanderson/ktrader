@@ -23,7 +23,12 @@
  * the moment of a run: the same saved days give the same document, also in two runs
  * at once.
  *
- * It tells and stops nothing, and it changes nothing that a bot reads.
+ * Every sign is what the job is there for. A run that could not feed one has failed,
+ * also when it fed the others, so `jobs/health.ts` names the job once that has lasted.
+ *
+ * It tells and stops nothing, and it changes nothing that a bot reads. The record of
+ * the alarms is `SavedGapSign.alarms` in the document: whoever tells the owner of one
+ * reads it there, with a mark of its own for what it told.
  */
 import type { MarketBars } from "@ktrader/core"
 import type { DatasetManifest, DatasetShard } from "@ktrader/db"
@@ -64,13 +69,14 @@ export interface WatchDid {
   days: Record<string, number>
   /**
    * Gap signs that rang on one of those days: the dataset, and the UTC day in days since
-   * 1970. A day long past is among them when the document was lost and the days were
-   * read again.
+   * 1970. For the log of this run, and no record of the alarms: a run that is cut off
+   * after it wrote a day down names nothing, and a document that was lost has its old
+   * alarms named again when its days are read anew.
    */
   rang: { dataset: string; place: number }[]
   /**
-   * What went wrong. A series that could not be read waits for the next run, and the
-   * others go on without it: the sentence then names its dataset.
+   * What went wrong. A series that could not be fed waits for the next run, and the
+   * others go on without it: the sentence names its dataset. The run has failed then.
    */
   problem: string | null
 }
@@ -81,6 +87,10 @@ const LEFT: Record<WatchDid["state"], string | null> = {
   busy: "Another run is feeding the watch right now.",
   no_file_storage: "The watch needs file storage. Nothing was read.",
 }
+
+/** For a sign that has taken days and finds no list of them any more. The history job writes a new list with the next day that it saves. */
+const NO_LIST =
+  "The list of its saved days is missing or damaged, so its sign waits. The history job writes a new list with its next day."
 
 /** The saved days that one sign has not taken yet. */
 interface Work {
@@ -138,9 +148,11 @@ export async function runWatch(
       did,
       left: LEFT[did.state],
       failed:
-        did.problem !== null && !hasRead()
-          ? `Nothing was added to the watch. ${did.problem}`
-          : null,
+        did.problem === null
+          ? null
+          : hasRead()
+            ? did.problem
+            : `Nothing was added to the watch. ${did.problem}`,
     })
   if (store.kind === "memory") {
     did.state = "no_file_storage"
@@ -219,7 +231,15 @@ export async function runWatch(
     }
   }
 
-  try {
+  /**
+   * What each sign has left to take, by the document as it stands now. A sign that
+   * cannot be fed is in `failed` after it, with what is wrong.
+   */
+  const survey = async (): Promise<{
+    work: Work[]
+    startOf: (plan: GapSignPlan) => SavedGapSign
+  }> => {
+    failed.clear()
     const [{ through }, record] = await Promise.all([
       readHistoryState(store),
       readGapSigns(store),
@@ -241,11 +261,21 @@ export async function runWatch(
       // A sign that has taken a day shows without the dataset that nothing is left for it.
       if (last !== null && !gapDaysLeft(last, reached, [])) continue
       const manifest = await loadDataset(store, dataset)
-      if (!manifest || manifest.shards.length === 0) continue
+      if (!manifest || manifest.shards.length === 0) {
+        // A sign that has taken a day read it from this list, so the list was lost.
+        // Its days wait, and nobody would hear of it.
+        if (last !== null) failed.set(dataset, NO_LIST)
+        continue
+      }
       const left = gapDaysLeft(last, reached, manifest.shards)
       if (left) work.push({ plan, manifest, ...left })
     }
-    if (work.length > 0) {
+    return { work, startOf }
+  }
+
+  try {
+    // Without the lease first: a run with nothing to read writes nothing at all.
+    if ((await survey()).work.length > 0) {
       lease = await takeLease(
         store,
         WATCH_LEASE,
@@ -256,6 +286,9 @@ export async function runWatch(
         did.state = "busy"
         return done()
       }
+      // Whoever had the lease until now may have been another run of this job. What it
+      // took is no longer left, and would be counted and named a second time.
+      const { work, startOf } = await survey()
       for (const one of work) {
         if (isOver()) {
           did.state = "behind"
@@ -278,7 +311,9 @@ export async function runWatch(
   }
   if (failed.size > 0) {
     did.state = "behind"
-    did.problem ??= problemOf(failed, hasRead())
+    // One series that fails alone is named, also when nothing else was read: what
+    // stops a single sign is about its series more often than about the store.
+    did.problem ??= problemOf(failed, hasRead() || failed.size === 1)
   }
   return done()
 }

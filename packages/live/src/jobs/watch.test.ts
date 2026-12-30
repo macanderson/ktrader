@@ -422,6 +422,50 @@ describe("runWatch: an alarm", () => {
     // A day is told once: the next run has nothing to say about it.
     expect((await run(store, [jumpy])).did.rang).toEqual([])
   })
+
+  it("keeps every alarm in the document, also those of a run that died before it could report", async () => {
+    const plain = blobLike()
+    const jumpy = planOf("eth-15m", 0, { runLength: 1.01, windowDays: 3 })
+    const days = Array.from({ length: SAVE_EVERY + 5 }, (_, at) =>
+      dayOf(at, 95 - at)
+    )
+    await saveDays(plain, "eth-15m", days)
+    let reads = 0
+    let reached = (): void => undefined
+    const isGone = new Promise<void>((resolve) => (reached = resolve))
+    // The machine is gone while it reads the day after the first write.
+    const dying: DocumentStore = {
+      ...plain,
+      read(name) {
+        if (name.startsWith("datasets/shards/") && ++reads > SAVE_EVERY + 1) {
+          reached()
+          return new Promise(() => undefined)
+        }
+        return plain.read(name)
+      },
+    }
+    const clock = {
+      ...clockAt(BEGIN + 400 * DAY),
+      after: () => () => undefined,
+    }
+
+    void run(dying, [jumpy], clock)
+    await isGone
+    const written = (await readGapSigns(plain))?.signs["eth-15m"]?.alarms ?? []
+    expect(written.length).toBeGreaterThan(3)
+
+    const later = clockAt(BEGIN + 400 * DAY + 331 * SECOND)
+    const { did } = await run(plain, [jumpy], later)
+
+    // The run that carried on names only its own days. So `rang` is no record of the
+    // alarms, and whoever tells the owner of one reads the document.
+    const named = did.rang.map(({ place }) => place)
+    expect(named.filter((place) => written.includes(place))).toEqual([])
+    expect((await readGapSigns(plain))?.signs["eth-15m"]?.alarms).toEqual(
+      signAfter(jumpy, days).alarms
+    )
+    expect(signAfter(jumpy, days).alarms).toEqual([...written, ...named])
+  })
 })
 
 describe("runWatch: what is lost or broken", () => {
@@ -484,8 +528,9 @@ describe("runWatch: what is lost or broken", () => {
       expect(report.left).toBe(
         "There are saved days left to read. The next run carries on."
       )
-      // The other series was read, so the run as a whole did not fail.
-      expect(report.failed).toBeUndefined()
+      // Every sign is what the job is there for: the other series was fed, and the
+      // run has failed all the same.
+      expect(report.failed).toBe(report.did.problem)
       expect((await readGapSigns(store))?.signs["eth-15m"]).toEqual(
         signAfter(ETH, days.slice(0, 3))
       )
@@ -513,10 +558,81 @@ describe("runWatch: what is lost or broken", () => {
 
     expect(report.did.state).toBe("behind")
     expect(report.did.days).toEqual({})
+    // One series that fails alone is named, also when nothing was read.
     expect(report.failed).toBe(
-      "Nothing was added to the watch. A saved day of the data is missing or damaged. The next run reads it again."
+      "Nothing was added to the watch. eth-15m: A saved day of the data is missing or damaged. The next run reads it again."
     )
     expect(await readGapSigns(store)).toBeNull()
+  })
+
+  it("fails when the list of saved days is gone for a sign that has taken days, and goes on with a new list", async () => {
+    const store = blobLike()
+    const days = steady(6)
+    await saveDays(store, "eth-15m", days, { through: 4 })
+    await saveDays(store, "sol-15m", steady(4))
+    expect((await run(store, [ETH, SOL])).did.days).toEqual({
+      "eth-15m": 4,
+      "sol-15m": 4,
+    })
+    const list = "datasets/manifests/eth-15m.json"
+    const body = (await store.read(list))?.body
+    if (!body) throw new Error("the made-up days have no list")
+    await sayThrough(store, "eth-15m", 6)
+    const waits =
+      "eth-15m: The list of its saved days is missing or damaged, so its sign waits. The history job writes a new list with its next day."
+
+    const withoutDays = JSON.stringify({
+      ...(JSON.parse(new TextDecoder().decode(body)) as object),
+      shards: [],
+    })
+
+    // Gone, then damaged, then without a day.
+    for (const breakIt of [
+      () => store.remove([list]),
+      () => store.write(list, "{"),
+      () => store.write(list, withoutDays),
+    ]) {
+      await breakIt()
+      const report = await run(store, [ETH, SOL])
+
+      expect(report.did).toEqual({
+        state: "behind",
+        days: {},
+        rang: [],
+        problem: waits,
+      })
+      expect(report.failed).toBe(`Nothing was added to the watch. ${waits}`)
+    }
+    expect((await readGapSigns(store))?.signs["eth-15m"]).toEqual(
+      signAfter(ETH, days.slice(0, 4))
+    )
+
+    await store.write(list, body)
+    expect((await run(store, [ETH, SOL])).did).toEqual({
+      state: "up_to_date",
+      days: { "eth-15m": 2 },
+      rang: [],
+      problem: null,
+    })
+    expect((await readGapSigns(store))?.signs["eth-15m"]).toEqual(
+      signAfter(ETH, days)
+    )
+  })
+
+  it("waits without a word for the list of a series whose sign has taken no day", async () => {
+    const store = blobLike()
+    await saveDays(store, "eth-15m", steady(4))
+    await store.remove(["datasets/manifests/eth-15m.json"])
+
+    const report = await run(store)
+
+    expect(report.did).toEqual({
+      state: "up_to_date",
+      days: {},
+      rang: [],
+      problem: null,
+    })
+    expect(report.failed).toBeUndefined()
   })
 
   it("says what went wrong when the store does not answer", async () => {
@@ -745,6 +861,76 @@ describe("runWatch: its time, and other runs", () => {
       problem: null,
     })
     expect(await readGapSigns(plain)).toEqual(ahead)
+  })
+
+  it("counts and names nothing that another run took while this one was on its way to the lease", async () => {
+    const plain = blobLike()
+    const jumpy = planOf("eth-15m", 0, { runLength: 1.01, windowDays: 3 })
+    const days = Array.from({ length: 12 }, (_, at) => dayOf(at, 95 - at))
+    await saveDays(plain, "eth-15m", days)
+    let letGo = (): void => undefined
+    const isHeld = new Promise<void>((resolve) => (letGo = resolve))
+    let arrived = (): void => undefined
+    const isAtList = new Promise<void>((resolve) => (arrived = resolve))
+    // This run has read the signs and the history job's word, and is held at the list of days.
+    const slow: DocumentStore = {
+      ...plain,
+      async read(name) {
+        if (name.startsWith("datasets/manifests/")) {
+          arrived()
+          await isHeld
+        }
+        return plain.read(name)
+      },
+    }
+    const clock = clockAt(BEGIN + 400 * DAY)
+
+    const early = run(slow, [jumpy], clock)
+    await isAtList
+    const other = await run(plain, [jumpy], clock)
+    const after = await readGapSigns(plain)
+    letGo()
+    const { did } = await early
+
+    expect(other.did.days).toEqual({ "eth-15m": 12 })
+    expect(other.did.rang.length).toBeGreaterThan(3)
+    expect(did).toEqual({
+      state: "up_to_date",
+      days: {},
+      rang: [],
+      problem: null,
+    })
+    expect(await readGapSigns(plain)).toEqual(after)
+  })
+
+  it("counts its days once when the answer to its write was lost", async () => {
+    const plain = blobLike()
+    const days = steady(5)
+    await saveDays(plain, "eth-15m", days)
+    let lost = 0
+    // The store takes the write, and the answer never arrives.
+    const deaf: DocumentStore = {
+      ...plain,
+      async compareAndSwap(name, body, etag) {
+        const answer = await plain.compareAndSwap(name, body, etag)
+        if (name !== SIGNS_DOCUMENT || lost > 0) return answer
+        lost += 1
+        return null
+      },
+    }
+
+    const { did } = await run(deaf)
+
+    expect(lost).toBe(1)
+    expect(did).toEqual({
+      state: "up_to_date",
+      days: { "eth-15m": 5 },
+      rang: [],
+      problem: null,
+    })
+    expect((await readGapSigns(plain))?.signs["eth-15m"]).toEqual(
+      signAfter(ETH, days)
+    )
   })
 
   it("leaves the work to a run that is under way", async () => {
