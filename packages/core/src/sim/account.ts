@@ -452,7 +452,8 @@ export function pathOf(
     peak = Math.max(peak, worth)
     lowest = Math.min(lowest, worth)
     worstFall = Math.max(worstFall, peak - worth)
-    if (peak > 0) worstFallShare = Math.max(worstFallShare, 1 - worth / peak)
+    if (peak > 0)
+      worstFallShare = Math.max(worstFallShare, (peak - worth) / peak)
     const at = Math.min(
       MAX_CURVE_POINTS - 1,
       Math.floor((move.ts - from) / stretch)
