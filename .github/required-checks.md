@@ -23,9 +23,10 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 - **Require branches to be up to date before merging**. Two pull requests can each be green
   and break `main` together. With this on, the second one is tested again with the first in it.
 
-Require `Browser tests` and not its parts: the number of parts can change. Do not require
-the check of `infra.yml`. It only runs when `infra/` changes, and a required check that does
-not run blocks the merge for ever.
+Require `Lint, type-check, test, build` and `Browser tests`, and not their parts: the number of
+parts can change. Each of the two is red when one of its parts is red or did not run. Do not
+require the check of `infra.yml`. It only runs when `infra/` changes, and a required check that
+does not run blocks the merge for ever.
 
 Do not require `Hand the bot's image to its server` or `Hand the recorder's image to its server`
 either. They run after a merge, not in a pull request, and give the server the image of a commit
