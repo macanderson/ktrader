@@ -8,6 +8,7 @@ import {
   type Order,
   REAL_LIMITS,
   REAL_MONEY,
+  type Rule,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
