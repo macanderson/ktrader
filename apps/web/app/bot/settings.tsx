@@ -1,7 +1,6 @@
 "use client"
 
 import {
-  canMoveCash,
   knowsMoveCash,
   knowsOpenEnds,
   knowsShares,
@@ -26,6 +25,7 @@ import { type AmountField, isLossShare, LIMIT_FIELDS, NO_LIMIT } from "./limits"
 import {
   BANKROLL_FIELD,
   HALF_LIFE_FIELD,
+  hasMoveCash,
   MAX_TRADE_FIELD,
   MIN_TRADE_FIELD,
   type MoneyProblems,
@@ -76,9 +76,10 @@ export function ChangeSettings({
   const hasAccount = reading.side === "paper"
   const mayBeOff = knowsOpenEnds(reading.status)
   const mayBeShare = knowsShares(reading.status)
-  // Where Kalshi allows no moves the switch is hidden, and what was set stays set.
+  // While the switch is hidden, what was set stays set.
   const mayMoveCash = !hasAccount && knowsMoveCash(reading.status)
-  const showsMoveCash = !hasAccount && canMoveCash(reading.status)
+  const showsMoveCash =
+    !hasAccount && hasMoveCash(reading.status, current.money)
   const rules = { hasAccount, mayBeOff, mayBeShare, mayMoveCash }
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)

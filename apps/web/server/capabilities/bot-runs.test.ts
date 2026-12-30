@@ -451,10 +451,19 @@ describe("the bot with real money", () => {
         money: { ...REAL_MONEY, ...(moveCash === false && { moveCash }) },
       }))
     await money(false)
+    const documents = async () => (await tools.store.list("", null)).documents
+    const before = await documents()
     const answer = await invoke("bot_move", { commit: BEFORE }, asker)
     expect(answer).toMatchObject({ ok: false, status: 409 })
     expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+    // It is refused before anything is asked of the server or written down.
+    expect(await documents()).toEqual(before)
     await money()
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
+    // Settings that nobody can read hold up no move: the way back may be what helps.
+    await changeBotRelease(tools.store, OWNER, () => release)
+    await tools.store.write("bot/owner/real/control.json", "{")
+    expect((await readBotControl(tools.store, REAL)).problem).toBe("damaged")
     expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
   })
 

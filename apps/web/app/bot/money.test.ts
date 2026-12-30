@@ -18,6 +18,7 @@ import { limitTexts, SUMS_ONLY } from "./limits"
 import {
   boundsSentence,
   hasBounds,
+  hasMoveCash,
   boundWords,
   exampleWords,
   followsSentence,
@@ -553,6 +554,18 @@ describe("the trading settings as they are typed", () => {
     const older = { hasAccount: false, mayMoveCash: false }
     const left = parseMoney({ ...texts, movesCash: false }, older)
     expect(left.ok && left.money).not.toHaveProperty("moveCash")
+  })
+
+  it("have the switch for that where Kalshi lets the bot move cash, and else only while it is off", () => {
+    const off = { moveCash: false }
+    const numbered = { movesCash: false }
+    expect(hasMoveCash(numbered, {})).toBe(false)
+    expect(hasMoveCash(numbered, off)).toBe(true)
+    for (const money of [{}, off]) {
+      expect(hasMoveCash({ movesCash: true }, money)).toBe(true)
+      // An older bot moves none, and reads no setting for it.
+      expect(hasMoveCash({}, money)).toBe(false)
+    }
   })
 
   it("need every limit for a bot that is too old to read an empty one", () => {

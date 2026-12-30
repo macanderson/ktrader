@@ -4,7 +4,6 @@
  */
 import type { RiskLimits } from "@ktrader/core"
 import {
-  canMoveCash,
   knowsMoney,
   knowsMoveCash,
   knowsShares,
@@ -17,6 +16,7 @@ import { DOLLAR } from "@ktrader/core/units"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import { isLossShare, LIMIT_FIELDS, limitProblem } from "../../app/bot/limits"
 import {
+  hasMoveCash,
   moneyProblem,
   needsMoveCash,
   needsShares,
@@ -187,7 +187,7 @@ export function nextMoney(
     !knowsMoveCash(reading.status)
   )
     return no(409, "old_bot", OLD_FOR_MOVE_CASH)
-  if (input.movesCash !== undefined && !canMoveCash(reading.status))
+  if (input.movesCash !== undefined && !hasMoveCash(reading.status, now.money))
     return no(400, "bad_money", NO_MOVES_THERE)
   return yes({ kind: "money", money: next, limits, newAccount })
 }

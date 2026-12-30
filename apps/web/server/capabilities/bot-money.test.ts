@@ -127,15 +127,17 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
     /Only the bot with real money/
   )
 
-  // In a numbered subaccount there is nothing to switch, and what was set stays.
+  // In a numbered subaccount what was set stays, and can be switched on again. After that there is nothing to switch.
   await set("bot_set_money", off)
   await report(false)
+  await set("bot_set_money", { side: "real", maxTradePercent: 12 })
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  await set("bot_set_money", { side: "real", movesCash: true })
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
   for (const movesCash of [false, true])
     expect(await refused("bot_set_money", { side: "real", movesCash })).toMatch(
       /numbered subaccount/
     )
-  await set("bot_set_money", { side: "real", maxTradePercent: 12 })
-  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
 })
 
 it("shows every strategy of a set, and where each one trades, before a start", async () => {

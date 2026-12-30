@@ -1191,7 +1191,7 @@ account. Nothing in this repository asks Kalshi to pay money out.
   (`cashStuck`). When the bot has nothing at all to trade with, the server sends a message too
   (`docs/bot-on-aws.md`).
 - **In a numbered subaccount** the bot moves nothing, says so from the first look on, and the page has no switch
-  for it. Kalshi's call for that takes no id, so a repeated request could move money twice.
+  for it, except to switch it on again after it was off. Kalshi's call for that takes no id, so a repeated request could move money twice.
 - **Going back to the version before** is refused while the setting is off and that version does not read it: it
   would take its settings for damaged and not trade. The server notes what each version reads (`settings` in
   `release.json`, `LATE_SETTINGS` in `packages/core/src/release.ts`).

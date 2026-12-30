@@ -5,6 +5,7 @@
  * Only agents come this way, so `notOurBest` is asked here: it keeps them from giving the
  * bot with real money a strategy that is not among the best. A person uses the pages.
  */
+import { readBot } from "../../app/api/bot/service"
 import { readingOf, send } from "./bot-command"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import type { BotControl, BotPlan, BotStatusDetails } from "@ktrader/core"
@@ -422,7 +423,8 @@ export const botRuns: Pick<
       if (!read.ok) return read
       const { release, now } = read.value
       // Both bots move, and the settings for real money can hold what an older version does not read.
-      const readReal = await readingOf("real", context)
+      // When nobody can read them, no bot trades by them. That may not hold up a move.
+      const readReal = await readBot(await context.tools.bot("real"))
       if (!readReal.ok) return readReal
       const problem = moveProblem(
         release,

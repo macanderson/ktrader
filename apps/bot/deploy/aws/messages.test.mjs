@@ -428,6 +428,8 @@ describe("an account with its cash on another of Kalshi's exchanges", () => {
       })
     const moving = { ...STRANDED, movesCash: true }
     expect(real(moving)).toEqual([])
+    // Cash on its way counts for the worth, and no more once it is stuck.
+    expect(real({ ...moving, worth: 60 * DOLLAR })).toEqual([])
     const cashStuck = "Moving it is switched off in the trading settings."
     const [message] = real({ ...moving, cashStuck })
     expect(message?.text).toContain(`${cashStuck} It buys nothing until`)

@@ -7,7 +7,7 @@
  */
 import type { BotControl, Micros, RiskLimits, Rule } from "@ktrader/core"
 import { contractsText } from "@ktrader/core/orders"
-import { hasDefaultLimits } from "@ktrader/core/bot"
+import { canMoveCash, hasDefaultLimits, knowsMoveCash } from "@ktrader/core/bot"
 import type {
   BotMoney,
   ExampleTrade,
@@ -368,6 +368,17 @@ export const needsShares = (
 /** Whether these settings hold something that only a bot can read which moves cash between Kalshi's exchanges. */
 export const needsMoveCash = (money: Pick<BotMoney, "moveCash">): boolean =>
   money.moveCash !== undefined
+
+/**
+ * Whether the settings of the bot with real money have the switch for it. Where Kalshi
+ * lets the bot move nothing it is there only while it is off, to switch it on again: the
+ * bot cannot go back to a version that does not read it before that.
+ */
+export const hasMoveCash = (
+  status: Parameters<typeof canMoveCash>[0],
+  money: Pick<BotMoney, "moveCash">
+): boolean =>
+  canMoveCash(status) || (knowsMoveCash(status) && needsMoveCash(money))
 
 /** What the settings do with the cash on Kalshi's other exchanges, as a sentence. */
 export const moveCashSentence = (money: Pick<BotMoney, "moveCash">): string =>
