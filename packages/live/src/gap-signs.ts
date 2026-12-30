@@ -23,7 +23,7 @@ import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { daySignRunLength } from "@ktrader/core/watch/day-sign"
 import type { DaySign } from "@ktrader/core/watch/day-sign"
 import type { EDetector } from "@ktrader/core/watch/e-detector"
-import { gapDaysOf } from "@ktrader/core/watch/gap-day"
+import { gapDaysOf, hasGapDayReading } from "@ktrader/core/watch/gap-day"
 import type {
   GapDay,
   GapDayCuts,
@@ -68,7 +68,12 @@ export const GAP_SIGN_YEARS = 6
  */
 const NUMBERS: Numbers = undefined
 
-/** The first UTC day that a sign scores. The days before it only fill its past and fix its kinds of day. */
+/**
+ * The first UTC day that a sign may score. The days before it only fill its past and
+ * fix its kinds of day. A sign scores from this day on once 56 days with a reading
+ * have filled its past (`fillDays`): where fewer are saved before it, the days from it
+ * on go on filling, and the first day after them scores (`addGapDay`).
+ */
 const FIRST_DAY = Date.UTC(2026, 11, 30)
 
 /**
@@ -256,6 +261,29 @@ export const gapSignsDocument: JsonDocument<GapSignsRecord> = jsonDocument(
 export const readGapSigns = async (
   store: DocumentStore
 ): Promise<GapSignsRecord | null> => (await gapSignsDocument.load(store)).value
+
+/** Whether a day gave its sign something: a reading while the past fills, and evidence once the sign scores. */
+const gaveSomething = (
+  { leastGaps }: GapSignRule,
+  line: GapSignLine
+): boolean =>
+  line.outcome === "counted" ||
+  ((line.outcome === "before_first" || line.outcome === "filling") &&
+    hasGapDayReading(line, leastGaps))
+
+/**
+ * How many of a sign's newest days in a row gave it nothing: no reading while its past
+ * fills, and no evidence once it scores (the days that `DaySign.refused` counts). A
+ * sign that goes on like this is silent whatever happens, and `jobs/health.ts` says so.
+ * Counted among the days that the document keeps (`LINES_KEPT`).
+ */
+export function gapSignBlindDays(
+  { rule }: GapSignPlan,
+  { lines }: SavedGapSign
+): number {
+  const lastGood = lines.findLastIndex((line) => gaveSomething(rule, line))
+  return lines.length - 1 - lastGood
+}
 
 /** A sign that has taken no day. */
 export const startSavedGapSign = (): SavedGapSign => ({
