@@ -274,7 +274,7 @@ const parseControl = (saved: unknown): StoredControl | null => {
  * even as null, and then stops. So they are only there when there are some.
  * The same goes for what is lost, and until all of it is back the bot is off anyway.
  */
-const writeControl = ({ money, ...rest }: StoredControl): unknown => {
+const writeControl = ({ money, ...rest }: BotControl): unknown => {
   const plan = rest.plan && withStoredRule(rest.plan)
   return { ...rest, plan, ...(money !== null && { money }) }
 }
@@ -357,6 +357,22 @@ export const neededOf = (
 ): readonly OwnChoice[] =>
   withMoney ? lost : lost.filter((choice) => choice !== "money")
 
+/** Makes the change of a start, unless something it needs is lost. The answer names what is. */
+async function changeUnlessLost(
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  withMoney: boolean,
+  change: (current: BotControl) => Partial<BotControl>
+): Promise<readonly OwnChoice[]> {
+  let missing: readonly OwnChoice[] = []
+  await changeBotControl(store, owner, now, (current, lost) => {
+    missing = neededOf(lost, withMoney)
+    return missing.length > 0 ? null : change(current)
+  })
+  return missing
+}
+
 /**
  * Starts the bot: gives it permission to trade and switches it on, for `forMs` from
  * now, or until the owner stops it when that is null. It trades the rule that was
@@ -377,40 +393,33 @@ export const neededOf = (
  * Settings that are there go, or that bot could not read the start either.
  * @returns What the owner has to save again before a start. Empty when the bot was started.
  */
-export async function armBot(
+export const armBot = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   forMs: number | null,
   withMoney = true
-): Promise<readonly OwnChoice[]> {
-  let missing: readonly OwnChoice[] = []
-  await changeBotControl(store, owner, now, (current, lost) => {
-    missing = neededOf(lost, withMoney)
-    if (missing.length > 0) return null
-    return {
-      enabled: true,
-      armedTs: now,
-      armedUntil: forMs === null ? null : now + forMs,
-      ...(current.mode === "paper" && { flattenOnStop: false }),
-      ...(current.plan === null && { plan: defaultPlan() }),
-      ...(paperRunStart(current) !== null && {
-        plan: defaultPlan(),
-        limits: PAPER_LIMITS,
-        money: { ...DEFAULT_MONEY, openedTs: now },
+): Promise<readonly OwnChoice[]> =>
+  changeUnlessLost(store, owner, now, withMoney, (current) => ({
+    enabled: true,
+    armedTs: now,
+    armedUntil: forMs === null ? null : now + forMs,
+    ...(current.mode === "paper" && { flattenOnStop: false }),
+    ...(current.plan === null && { plan: defaultPlan() }),
+    ...(paperRunStart(current) !== null && {
+      plan: defaultPlan(),
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: now },
+    }),
+    ...(!withMoney && { money: null }),
+    ...(withMoney &&
+      current.money === null &&
+      current.mode === "paper" &&
+      usesMoney(current) && {
+        money: DEFAULT_MONEY,
+        ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
       }),
-      ...(!withMoney && { money: null }),
-      ...(withMoney &&
-        current.money === null &&
-        current.mode === "paper" &&
-        usesMoney(current) && {
-          money: DEFAULT_MONEY,
-          ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
-        }),
-    }
-  })
-  return missing
-}
+  }))
 
 /**
  * Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds.
