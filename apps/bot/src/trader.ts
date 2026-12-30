@@ -244,6 +244,7 @@ import {
   leaveOut,
   noteBought,
   noteOpening,
+  noteRounding,
   noteUnbought,
   settleEdge,
 } from "./edge"
@@ -1763,9 +1764,7 @@ export class Trader {
       const set = this.setOf(draft, runId)
       const leg = set === null ? null : legOfOrder(set, fill)
       const buyer = orderPrefix(runId, leg)
-      const hadTraded =
-        (leg === null ? draft.shares : draft.parts)[ticker]?.[buyer] !==
-        undefined
+      const held = boughtOn(draft, ticker)
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
       draft.shares = shares
       if (set !== null) {
@@ -1775,10 +1774,16 @@ export class Trader {
       }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
-        draft.edge = noteBought(
-          draft.edge,
-          { ticker, runId: buyer, clientId, qty: fill.qty },
-          hadTraded
+        draft.edge = noteRounding(
+          noteBought(
+            draft.edge,
+            { ticker, runId: buyer, clientId, qty: fill.qty },
+            held[buyer] !== undefined
+          ),
+          fill,
+          this.feesOf(draft)(ticker) ?? spec.fees,
+          held,
+          boughtOn(draft, ticker)
         )
       this.credit(look, before, [gain])
     }

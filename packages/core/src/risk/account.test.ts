@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { cashChange, tradeFee } from "../fees"
+import { cashChange, feePerContract, tradeFee } from "../fees"
 import type { FeeSchedule } from "../market"
 import type { BookSide, Fill, Position } from "../orders"
 import { OPEN } from "../sim/testing"
@@ -18,6 +18,7 @@ import {
   pnlOnDay,
   recordFill,
   recordResult,
+  roundingIn,
   settlePosition,
   STANDARD_FEES,
   totalPnl,
@@ -641,6 +642,59 @@ describe("the best point", () => {
         expect(early.peak).toBeGreaterThanOrEqual(totalPnl(early))
         expectToAddUp(early)
       }
+    }
+  })
+})
+
+describe("what rounding takes from a fill", () => {
+  const taken = (fill: Fill, fees = STANDARD_FEES): number =>
+    roundingIn(fill, fees)
+
+  it("is what the balance loses on top of the fee", () => {
+    // A hundredth of a contract at 99 cents costs 9,900 millionths of a dollar and a fee of 6.93. The balance loses 10,000.
+    expect(taken(trade("bid", 99, 0.01))).toBeCloseTo(100 - 6.93, 6)
+    // Ten contracts at 45 cents cost $4.50 and a fee of $0.17325. The balance loses $4.6733.
+    expect(taken(trade("bid", 45, 10))).toBeCloseTo(50, 6)
+    // A waiting order pays no fee here. A hundredth at 45.5 cents costs 4,550 and the balance loses 4,600.
+    const waited = { maker: true, fee: 50 }
+    expect(taken(trade("bid", 45.5, 0.01, waited))).toBeCloseTo(50, 6)
+  })
+
+  it("is below zero for a fill with which Kalshi gives earlier rounding back", () => {
+    const back = trade("bid", 99, 0.01, { fee: 0 })
+    expect(taken(back)).toBeCloseTo(-6.93, 6)
+  })
+
+  it("is never more than a hundredth of a cent, so a fee that nobody told us about counts as a fee", () => {
+    // Kalshi took twice the usual fee for ten contracts at 50 cents, or none at all.
+    expect(taken(trade("bid", 50, 10, { fee: 350_000 }))).toBe(101)
+    expect(taken(trade("bid", 50, 10, { fee: 0 }))).toBe(-101)
+    expect(taken(trade("bid", 50, 10, { fee: 350_000 }), times(2))).toBeCloseTo(
+      0,
+      6
+    )
+  })
+
+  it("leaves the fee as it was before rounding, for every price and size", () => {
+    const random = createRandom(11)
+    for (let round = 0; round < 500; round++) {
+      const pick = (limit: number): number =>
+        1 + Math.floor(random.uniform() * limit)
+      const fees = times(pick(4) / 2)
+      const one = trade(
+        pick(2) === 1 ? "bid" : "ask",
+        pick(999) / 10,
+        pick(3_000) / CONTRACT,
+        {},
+        fees
+      )
+      const rounded = taken(one, fees)
+      expect(rounded).toBeGreaterThanOrEqual(-1e-6)
+      expect(rounded).toBeLessThan(101)
+      expect(one.fee - rounded).toBeCloseTo(
+        feePerContract(one.price, fees, "taker") * one.qty,
+        6
+      )
     }
   })
 })

@@ -265,6 +265,10 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
 
 - **Every order counts once**, in cents for each contract, whatever its size. In dollars the
   newest orders would outweigh all the others as soon as the account has grown.
+- **Rounding does not count.** Kalshi rounds the balance against us by up to a hundredth of a
+  cent for each fill. On a hundredth of a contract that is up to a cent for each contract.
+  The account pays it. The measure takes the price and the fee from before rounding, because
+  the edge of a contract does not depend on the size of its order.
 - **The tests weigh as much as 1,000 orders** (`priorOrders`) that brought in all of the edge
   the rule expects. Without them a few results would decide, because one result is many
   times larger than one edge.

@@ -9,7 +9,7 @@
  * rounding from one fill of an order to the next, so they are recorded, not
  * worked out again.
  */
-import { cashChange, tradeFee } from "../fees"
+import { cashChange, feePerContract, tradeFee } from "../fees"
 import type { Liquidity } from "../fees"
 import { paidFor } from "../market"
 import type { Ending, FeeSchedule } from "../market"
@@ -67,6 +67,26 @@ export function feeOnFill(
   const direction = book === "bid" ? -1 : 1
   const fee = tradeFee(price, qty, schedule, liquidity)
   return direction * price * qty - cashChange(price, qty, fee, direction)
+}
+
+/** The most that rounding takes from one fill, or gives back with it: a hundredth of a cent of the balance and a millionth of a dollar of the fee. */
+const MOST_ROUNDED: Micros = 101
+
+/**
+ * How much of a fill's fee is rounding. In micro-dollars, and no whole number. On an
+ * order of a hundredth of a contract it is up to a cent for each contract, which says
+ * nothing about the price or the odds. Below zero for a fill with which Kalshi gives
+ * back what it had rounded away on earlier fills of the order.
+ *
+ * What is more than rounding can take is a fee that the market charges and that
+ * `schedule` does not know yet. That part is no rounding.
+ */
+export function roundingIn(
+  { price, qty, maker, fee }: Pick<Fill, "price" | "qty" | "maker" | "fee">,
+  schedule: FeeSchedule
+): number {
+  const exact = feePerContract(price, schedule, maker ? "maker" : "taker") * qty
+  return Math.min(MOST_ROUNDED, Math.max(-MOST_ROUNDED, fee - exact))
 }
 
 /** What `part` of `held` contracts cost, rounded down. Done in two steps, so that no number gets too large to be exact. */
