@@ -14,6 +14,8 @@ import type { Price, Qty } from "../units"
 
 export interface Decision {
   ticker: string
+  /** The strategy that the bot names for it (`PlanLeg.id`). Null from a run of one rule and from an older bot, which name none. */
+  leg: string | null
   /** The moment the bot decided for. */
   turn: number
   /** `held_back`: the rule wanted to buy and a limit said no. */
@@ -45,6 +47,7 @@ const decisionOfTurn = (turn: BotTurn): Decision => {
       : (turn.sides.find(({ side }) => side === turn.side) ?? null)
   return {
     ticker: turn.ticker,
+    leg: turn.leg ?? null,
     turn: turn.turn,
     outcome: !buys(turn)
       ? "passed"
@@ -68,6 +71,7 @@ type SignalTold = Extract<SignalLine, { kind: "signal" }>
 const decisionOfSignal = (
   {
     ticker,
+    leg,
     closeTs,
     ts,
     side,
@@ -82,6 +86,7 @@ const decisionOfSignal = (
   const yes = blended ?? model
   return {
     ticker,
+    leg: leg ?? null,
     turn: everyMs === null ? ts : ts - sinceTurn(everyMs, closeTs, ts),
     outcome: order === null ? "held_back" : "bought",
     side,

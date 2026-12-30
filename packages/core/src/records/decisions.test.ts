@@ -132,6 +132,7 @@ describe("the bot's decisions on one contract", () => {
     expect(decisionsOf(TICKER, { ...NOTHING, log })).toEqual([
       {
         ticker: TICKER,
+        leg: null,
         turn: OPEN + 2 * MINUTE,
         outcome: "bought",
         side: "no",
@@ -194,25 +195,32 @@ describe("the bot's decisions on one contract", () => {
       fill(1, 5_100, 1_000),
       signal(OPEN + 3 * MINUTE + 700, { leg: "btc2" }),
     ])
-    const outcomes = (leg: string | null) =>
-      decisionsOf(TICKER, { ...NOTHING, turns, log, leg }).map(
-        ({ turn, outcome, filled }) => [(turn - OPEN) / MINUTE, outcome, filled]
+    const outcomes = (asked: string | null) =>
+      decisionsOf(TICKER, { ...NOTHING, turns, log, leg: asked }).map(
+        ({ leg, turn, outcome, filled }) => [
+          leg,
+          (turn - OPEN) / MINUTE,
+          outcome,
+          filled,
+        ]
       )
-    expect(outcomes("btc")).toEqual([[2, "bought", 1_000]])
+    expect(outcomes("btc")).toEqual([["btc", 2, "bought", 1_000]])
     expect(outcomes("btc2")).toEqual([
-      [2, "passed", null],
-      [3, "bought", null],
+      ["btc2", 2, "passed", null],
+      ["btc2", 3, "bought", null],
     ])
     // The plan is one rule by now: the set's last contract is shown whole, and of one turn the buy.
     expect(outcomes(null)).toEqual([
-      [2, "bought", 1_000],
-      [3, "bought", null],
+      ["btc", 2, "bought", 1_000],
+      ["btc2", 3, "bought", null],
     ])
   })
 
   it("gives what an older bot told without a name to every strategy", () => {
     const told = { ...NOTHING, turns: [turnAt(2, 0.9)] }
     for (const leg of ["btc", "btc2", null])
-      expect(decisionsOf(TICKER, { ...told, leg })).toHaveLength(1)
+      expect(decisionsOf(TICKER, { ...told, leg })).toMatchObject([
+        { leg: null },
+      ])
   })
 })

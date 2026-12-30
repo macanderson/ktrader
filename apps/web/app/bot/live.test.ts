@@ -5,6 +5,7 @@ import {
   type BotStatusDetails,
   type BotTurn,
   DEFAULT_LIMITS,
+  defaultPlan,
   type Order,
   planFor,
   type Quote,
@@ -543,10 +544,7 @@ describe("a bot that trades several strategies", () => {
 
   it("tells of the buys of every strategy", () => {
     expect(
-      buysNow(reading, null, NOW).map(({ leg, decision }) => [
-        leg,
-        decision.ticker,
-      ])
+      buysNow(reading, null, NOW).map(({ leg, ticker }) => [leg, ticker])
     ).toEqual([
       ["btc", TICKER],
       ["eth", ETHER.ticker],
@@ -572,6 +570,19 @@ describe("a bot that trades several strategies", () => {
     expect(alerts([turnAt(7, 0.63)])).toEqual([null])
     expect(alerts([turnAt(7, 0.63)])).toEqual([])
   })
+
+  it("alerts once to each buy of a set that one rule has just replaced", () => {
+    // The run of the set goes on for a moment, and the plan names no strategy any more.
+    const [mine, neighbor] = ["btc", "btc2"].map((leg) => ({
+      ...turnAt(7, 0.63),
+      leg,
+    }))
+    if (!mine || !neighbor) throw new Error("There are two.")
+    const alerts = alertsOf(defaultPlan())
+    expect(alerts([mine])).toEqual(["btc"])
+    expect(alerts([mine, neighbor])).toEqual(["btc2"])
+    expect(alerts([mine, neighbor])).toEqual([])
+  })
 })
 
 describe("telling of new buys", () => {
@@ -584,9 +595,7 @@ describe("telling of new buys", () => {
       turns: [turnAt(6, 0.63), turnAt(7, 0.54), turnAt(8, 0.63)],
     })
     const told = newBuys(buysNow(after, null, now), now)
-    expect(told.map(({ decision }) => decision.turn)).toEqual([
-      OPEN + 8 * MINUTE,
-    ])
+    expect(told.map(({ turn }) => turn)).toEqual([OPEN + 8 * MINUTE])
     expect(newBuys(buysNow(after, null, now), now)).toEqual([])
     const [first] = told
     expect(first && buyNews(first)).toEqual({

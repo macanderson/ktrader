@@ -9,6 +9,7 @@ describe("a decision that bought a part of a contract", () => {
   it("says the ordered and the filled part to the hundredth", () => {
     const decision: Decision = {
       ticker: "TEST-1",
+      leg: null,
       outcome: "bought",
       side: "yes",
       turn: Date.UTC(2026, 11, 30, 15, 5),
