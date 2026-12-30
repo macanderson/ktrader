@@ -619,7 +619,7 @@ describe("the paper run", () => {
   it("says before a start what goes with the old account, and what goes on", () => {
     const start = actionWords("paper_run", reading({ openEnds: true }), NOW)
     expect(start[0]).toContain(
-      "This opens a new paper account with $10,000 in place of the one on this page."
+      "This opens a new paper account with $10,000 in place of the one there is."
     )
     expect(start[1]).toBe(PAPER_RUN_TERMS)
     expect(start).toHaveLength(3)

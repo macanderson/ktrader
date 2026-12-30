@@ -57,6 +57,9 @@ a command of the bot or a scheduled job has no capability.
   only 5 contracts" is no yes.
 - A request ends after 10 minutes. On a yes it is worked out anew, and when anything the card said is
   different by then, nothing happens. It is carried out once at most.
+- A card says everything that a yes changes. A start on a strategy, another strategy and a new version can
+  end the paper run for good, and the card says it with the sentence of the Bot page. `bot-runs.test.ts`
+  holds the size and the limits of each card against what is stored after the yes.
 - MCP and the CLI use `AGENT_ACCESS_TOKEN`. It opens reading and asking. The routes for approvals and
   for the panel refuse it, and those also refuse a request from another site.
 - The Bot page works as before. A click there is the owner's own act and needs no second yes.

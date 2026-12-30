@@ -119,6 +119,7 @@ import {
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
   oldForStrategy,
+  PAPER_RUN_LIMITS_FIXED,
 } from "../../bot/words"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
@@ -796,10 +797,7 @@ async function carryOut(
           status: null,
         }) !== null
       )
-        throw new Refused(
-          "paper_run",
-          "The limits of the paper run are fixed. They can be changed again once the bot is started on a strategy."
-        )
+        throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
       await mustKnowOpenLimits(tools, command.limits)
       await setBotLimits(store, viewer, now, command.limits)
       break

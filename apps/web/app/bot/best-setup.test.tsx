@@ -24,7 +24,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading } from "./api"
-import { BestSetup, setupWords } from "./best-setup"
+import { BestSetup } from "./best-setup"
+import { setupWords } from "./setup-words"
 import { readingOf } from "./reading"
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)

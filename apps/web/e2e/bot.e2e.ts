@@ -1036,7 +1036,7 @@ test.describe("Bot", () => {
     await expect(choice).toHaveValue("strategy")
     await choice.selectOption({ label: "The paper run" })
     await expect(start).toContainText(
-      "This opens a new paper account with $10,000 in place of the one on this page."
+      "This opens a new paper account with $10,000 in place of the one there is."
     )
     await expect(start).toContainText(
       "judged after 1,000, 2,500 and 5,000 orders"

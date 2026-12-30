@@ -3,161 +3,35 @@
  * through the same service. `changes.ts` says how a change is made.
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
-import type { BotPlan, RiskLimits } from "@ktrader/core"
-import { defaultPlan, knowsMoney, ruleChecksum, usesMoney } from "@ktrader/core"
-import type { MoneyShares } from "@ktrader/core/money"
-import { edgeFollowing, followsEdge } from "@ktrader/core/money"
+import { readingOf, send } from "./bot-command"
+import { botRuns } from "./bot-runs"
+import { knowsMoney, usesMoney } from "@ktrader/core"
+import { edgeFollowing } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import { moveProblem } from "@ktrader/core/release"
-import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import { dollars } from "@ktrader/ui/lib/format"
-import { readBot, sendCommand } from "../../app/api/bot/service"
-import type { BotCommand, BotReading } from "../../app/bot/api"
-import { LIMIT_FIELDS } from "../../app/bot/limits"
 import {
   boundsSentence,
-  followsSentence,
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
-import { setName } from "../../app/bot/plan-words"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
-import type { BotSide } from "../../app/bot/side"
 import {
-  lostWords,
-  noBotForReal,
   OLD_BOT,
-  PAPER_RUN_TERMS,
+  PAPER_RUN_LIMITS_FIXED,
   positionWords,
-  spanWords,
 } from "../../app/bot/words"
-import { ruleOf } from "../../app/strategies/names"
-import type { Answer } from "../http"
-import { type Changes, type Context, no, yes } from "./handler"
-import { legMarkets, limitNow, plainRule } from "./plain"
+import { type Changes, no } from "./handler"
 import {
-  limitChanges,
-  nextMoney,
-  nextLimits,
-  sharesOf,
   edgeWords,
+  limitChanges,
+  nextLimits,
+  nextMoney,
+  sharesOf,
 } from "./bot-money"
-import {
-  type Detail,
-  detail,
-  plan,
-  BOT,
-  money,
-  ruleDetails,
-  nameOf,
-} from "./change-words"
-
-const MINUTE = 60_000
-
-/** The bot as it stands. Refuses while its commands cannot be read: nobody should decide on a guess. */
-async function readingOf(
-  side: BotSide,
-  { tools }: Context
-): Promise<Answer<BotReading>> {
-  const answer = await readBot(await tools.bot(side))
-  if (!answer.ok) return answer
-  const { controlProblem, storage } = answer.value
-  if (storage === "memory")
-    return no(
-      503,
-      "no_file_storage",
-      "There is no file storage, so the bot cannot be given a command."
-    )
-  if (controlProblem === "damaged" || controlProblem === "unreachable")
-    return no(
-      409,
-      "no_commands",
-      "The commands of this bot cannot be read, so nobody can tell what this would change. Look at the Bot page."
-    )
-  return answer
-}
-
-const limitDetails = (limits: RiskLimits, shares?: MoneyShares): Detail[] =>
-  LIMIT_FIELDS.map((field) =>
-    detail(field.label, limitNow(field, limits, shares))
-  )
-
-async function send(
-  side: BotSide,
-  command: BotCommand,
-  { tools }: Context,
-  done: string
-): Promise<Answer<string>> {
-  const answer = await sendCommand(await tools.bot(side), command)
-  if (!answer.ok) return answer
-  return yes(
-    answer.value.logged
-      ? done
-      : `${done} It could not be written to the list of commands.`
-  )
-}
-
-/** The plan that a start puts on duty: the one that is assigned, or else the first of the catalog. */
-const startPlan = ({ control }: BotReading): BotPlan =>
-  (paperRunStart(control) === null ? control.plan : null) ?? defaultPlan()
-
-const planName = (of: BotPlan): string =>
-  of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
-
-/** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
-const planDetails = (of: BotPlan): Detail[] =>
-  of.kind === "rule"
-    ? ruleDetails(of.rule)
-    : of.legs.flatMap((leg, index) => [
-        detail(`Strategy ${index + 1}`, nameOf(leg.rule)),
-        detail(`Trades ${index + 1}`, legMarkets(leg)),
-        detail(`Rule ${index + 1}`, plainRule(leg.rule)),
-        detail(`Fingerprint ${index + 1}`, ruleChecksum(leg.rule)),
-      ])
+import { BOT, detail, money, plan } from "./change-words"
 
 export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
-  bot_start: {
-    async prepare({ side, minutes }, context) {
-      const read = await readingOf(side, context)
-      if (!read.ok) return read
-      const reading = read.value
-      const { lost = [], planProblem } = reading
-      if (lost.length > 0) return no(409, "lost_settings", lostWords(lost))
-      // Without a plan the start puts the first strategy of the catalog on duty.
-      if (reading.control.plan !== null && planProblem !== null)
-        return no(409, "bad_plan", planProblem)
-      const missing = noBotForReal(reading, reading.now)
-      if (missing !== null) return no(409, "no_bot", missing)
-      const { money: size, limits } = settingsNow(reading)
-      const until =
-        minutes === null
-          ? "until you stop it"
-          : `for ${spanWords(minutes * MINUTE)}`
-      return plan(
-        `Start ${BOT[side]}, ${until}. It then buys and sells by itself.`,
-        money(side),
-        ...planDetails(startPlan(reading)),
-        // Otherwise the rule itself says how much, and so do its words above.
-        ...(usesMoney(reading.control)
-          ? [
-              detail("Size", sizingSentence(size.sizing)),
-              detail("Bounds of a trade", boundsSentence(size)),
-              ...(followsEdge(size)
-                ? [detail("Measured edge", followsSentence(size))]
-                : []),
-            ]
-          : []),
-        ...limitDetails(limits, size.shares)
-      )
-    },
-    run: ({ side, minutes }, context) =>
-      send(
-        side,
-        { kind: "arm", forMs: minutes === null ? null : minutes * MINUTE },
-        context,
-        `Started ${BOT[side]}.`
-      ),
-  },
+  ...botRuns,
 
   bot_stop: {
     async prepare({ side, sells }, context) {
@@ -192,6 +66,8 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
     async prepare({ side, limits }, context) {
       const read = await readingOf(side, context)
       if (!read.ok) return read
+      if (paperRunStart(read.value.control) !== null)
+        return no(409, "paper_run", PAPER_RUN_LIMITS_FIXED)
       const now = settingsNow(read.value)
       const next = nextLimits(side, limits, read.value)
       if (!next.ok) return next
@@ -289,59 +165,6 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
     },
   },
 
-  bot_start_paper_run: {
-    async prepare(_, context) {
-      const read = await readingOf("paper", context)
-      return read.ok
-        ? plan(
-            "Start the bot on paper on the paper run. One that is under way goes on.",
-            money("paper"),
-            detail("Terms", PAPER_RUN_TERMS)
-          )
-        : read
-    },
-    run: (_, context) =>
-      send(
-        "paper",
-        { kind: "paper_run", starts: true },
-        context,
-        "Started the paper run."
-      ),
-  },
-
-  bot_assign_strategy: {
-    async prepare({ side, strategy }, context) {
-      const read = await readingOf(side, context)
-      if (!read.ok) return read
-      const rule = await ruleOf(strategy, await context.tools.bot(side))
-      if (rule === null)
-        return no(
-          404,
-          "no_such_strategy",
-          "There is no strategy with this name."
-        )
-      return plan(
-        `Put another strategy on duty for ${BOT[side]}.`,
-        money(side),
-        detail("Strategy now", planName(startPlan(read.value))),
-        ...ruleDetails(rule),
-        detail(
-          "When",
-          read.value.permission.ok
-            ? "At once, because the bot is on"
-            : "From the next start on"
-        )
-      )
-    },
-    run: ({ side, strategy }, context) =>
-      send(
-        side,
-        { kind: "assign", strategy },
-        context,
-        `Assigned the strategy to ${BOT[side]}.`
-      ),
-  },
-
   bot_clear_order: {
     async prepare({ side, clientId }, context) {
       const read = await readingOf(side, context)
@@ -365,42 +188,5 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
     },
     run: ({ side, clientId }, context) =>
       send(side, { kind: "clear", clientId }, context, "Gave up the order."),
-  },
-
-  bot_move: {
-    async prepare({ commit: to, paper, real }, context) {
-      const read = await readingOf("paper", context)
-      if (!read.ok) return read
-      const { release, now } = read.value
-      const problem = moveProblem(
-        release,
-        { commit: to, strategies: { paper, real } },
-        now
-      )
-      if (release === null || problem !== null)
-        return no(409, "not_ready", problem ?? "No other version is ready.")
-      const strategy = (id: string | null): string => {
-        const version = id === null ? undefined : findVersion(id)
-        return id === null
-          ? "Stays as it is"
-          : version
-            ? versionName(version)
-            : id
-      }
-      return plan(
-        "Move both bots to another version. Both restart, the one with real money too.",
-        detail("Version now", release.current.commit.slice(0, 7)),
-        detail("Version from then on", to.slice(0, 7)),
-        detail("Strategy on paper", strategy(paper)),
-        detail("Strategy with real money", strategy(real))
-      )
-    },
-    run: ({ commit: to, paper, real }, context) =>
-      send(
-        "paper",
-        { kind: "move", commit: to, strategies: { paper, real } },
-        context,
-        "Asked the bot's server to move to the other version."
-      ),
   },
 }

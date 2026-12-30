@@ -1,0 +1,291 @@
+/**
+ * What a bot trades and from when: every start, another strategy, and another version.
+ * Each of them can end a paper run for good, and then its card says so.
+ */
+import { readingOf, send } from "./bot-command"
+import type { BotReading } from "../../app/bot/api"
+import type { BotControl, BotPlan } from "@ktrader/core"
+import {
+  defaultPlan,
+  knowsMoney,
+  knowsOpenEnds,
+  ruleChecksum,
+  usesMoney,
+} from "@ktrader/core"
+import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
+import { paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { moveProblem } from "@ktrader/core/release"
+import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
+import { dollars } from "@ktrader/ui/lib/format"
+import { LIMIT_FIELDS } from "../../app/bot/limits"
+import {
+  boundsSentence,
+  followsSentence,
+  settingsNow,
+  sizingSentence,
+} from "../../app/bot/money"
+import { setName } from "../../app/bot/plan-words"
+import { keepsPaperRun, paperRunOf } from "../../app/bot/reading"
+import {
+  ENDS_PAPER_RUN,
+  lostWords,
+  noBotForReal,
+  OLD_BOT,
+  OLD_FOR_OPEN_ENDS,
+  OLD_FOR_PAPER_RUN,
+  OPENS_PAPER_RUN,
+  PAPER_RUN_TERMS,
+  spanWords,
+} from "../../app/bot/words"
+import { ruleOf } from "../../app/strategies/names"
+import { type Changes, no } from "./handler"
+import { legMarkets, limitNow, plainRule } from "./plain"
+import {
+  type Detail,
+  BOT,
+  detail,
+  money,
+  nameOf,
+  plan,
+  ruleDetails,
+} from "./change-words"
+
+const MINUTE = 60_000
+
+/**
+ * The commands as they are after a start on a strategy (`armBot`). `bot-runs.test.ts`
+ * holds this against what a start really stores.
+ */
+function afterStart({ control, status }: BotReading): BotControl {
+  const next: BotControl = {
+    ...control,
+    plan: control.plan ?? defaultPlan(),
+    ...(paperRunStart(control) !== null && {
+      ...FIRST_START,
+      plan: defaultPlan(),
+    }),
+  }
+  // A start removes the trading settings that an older bot cannot read.
+  if (!knowsMoney(status)) return { ...next, money: null }
+  return usesMoney(next) ? { ...next, ...settingsNow({ control: next }) } : next
+}
+
+/** The money and the limits of a new paper account that no paper run is on. */
+const FIRST_START = { money: DEFAULT_MONEY, limits: PAPER_LIMITS }
+
+/** How much is traded and what stops it. Without `money` the rule itself says how much, and so do its words. */
+const moneyDetails = ({
+  money: size,
+  limits,
+}: Pick<BotControl, "money" | "limits">): Detail[] => [
+  ...(size === null
+    ? []
+    : [
+        detail("Size", sizingSentence(size.sizing)),
+        detail("Bounds of a trade", boundsSentence(size)),
+        ...(followsEdge(size)
+          ? [detail("Measured edge", followsSentence(size))]
+          : []),
+      ]),
+  ...LIMIT_FIELDS.map((field) =>
+    detail(field.label, limitNow(field, limits, size?.shares))
+  ),
+]
+
+const paperRunEnds = ({ control }: BotReading): Detail[] =>
+  paperRunStart(control) === null ? [] : [detail("Paper run", ENDS_PAPER_RUN)]
+
+const planName = (of: BotPlan): string =>
+  of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
+
+/** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
+const planDetails = (of: BotPlan): Detail[] =>
+  of.kind === "rule"
+    ? ruleDetails(of.rule)
+    : of.legs.flatMap((leg, index) => [
+        detail(`Strategy ${index + 1}`, nameOf(leg.rule)),
+        detail(`Trades ${index + 1}`, legMarkets(leg)),
+        detail(`Rule ${index + 1}`, plainRule(leg.rule)),
+        detail(`Fingerprint ${index + 1}`, ruleChecksum(leg.rule)),
+      ])
+
+const NO_SUCH_STRATEGY = no(
+  404,
+  "no_such_strategy",
+  "There is no strategy with this name."
+)
+
+export const botRuns: Pick<
+  Changes,
+  | "bot_start"
+  | "bot_start_paper_run"
+  | "bot_start_over"
+  | "bot_assign_strategy"
+  | "bot_move"
+> = {
+  bot_start: {
+    async prepare({ side, minutes }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const reading = read.value
+      const { lost = [], planProblem } = reading
+      if (lost.length > 0) return no(409, "lost_settings", lostWords(lost))
+      // Without a plan the start puts the first strategy of the catalog on duty.
+      if (reading.control.plan !== null && planProblem !== null)
+        return no(409, "bad_plan", planProblem)
+      const missing = noBotForReal(reading, reading.now)
+      if (missing !== null) return no(409, "no_bot", missing)
+      const next = afterStart(reading)
+      const until =
+        minutes === null
+          ? "until you stop it"
+          : `for ${spanWords(minutes * MINUTE)}`
+      return plan(
+        `Start ${BOT[side]}, ${until}. It then buys and sells by itself.`,
+        money(side),
+        ...paperRunEnds(reading),
+        ...planDetails(next.plan ?? defaultPlan()),
+        ...moneyDetails(usesMoney(next) ? next : { ...next, money: null })
+      )
+    },
+    run: ({ side, minutes }, context) =>
+      send(
+        side,
+        { kind: "arm", forMs: minutes === null ? null : minutes * MINUTE },
+        context,
+        `Started ${BOT[side]}.`
+      ),
+  },
+
+  bot_start_paper_run: {
+    async prepare(_, context) {
+      const read = await readingOf("paper", context)
+      if (!read.ok) return read
+      if (!keepsPaperRun(read.value))
+        return no(409, "old_bot", OLD_FOR_PAPER_RUN)
+      const run = paperRunOf(read.value)
+      return run !== null && !run.isOld
+        ? plan(
+            "Start the bot on paper. It goes on with the paper run in the same paper account.",
+            money("paper"),
+            detail("Terms", PAPER_RUN_TERMS)
+          )
+        : plan(
+            "Start the bot on paper on a new paper run.",
+            money("paper"),
+            detail("Paper account", OPENS_PAPER_RUN),
+            detail("Terms", PAPER_RUN_TERMS)
+          )
+    },
+    run: (_, context) =>
+      send(
+        "paper",
+        { kind: "paper_run", starts: true },
+        context,
+        "Started the paper run."
+      ),
+  },
+
+  bot_start_over: {
+    async prepare({ strategy }, context) {
+      const read = await readingOf("paper", context)
+      if (!read.ok) return read
+      const { control, status } = read.value
+      if (!knowsMoney(status)) return no(409, "old_bot", OLD_BOT)
+      if (!knowsOpenEnds(status)) return no(409, "old_bot", OLD_FOR_OPEN_ENDS)
+      const rule = await ruleOf(strategy, await context.tools.bot("paper"))
+      if (rule === null) return NO_SUCH_STRATEGY
+      return plan(
+        "Start the bot on paper over, in a new paper account, until you stop it.",
+        money("paper"),
+        detail(
+          "Paper account",
+          paperRunStart(control) === null
+            ? `A new one with ${dollars(DEFAULT_MONEY.bankroll, 0)} takes the place of the one there is. The trade record stays.`
+            : ENDS_PAPER_RUN
+        ),
+        ...ruleDetails(rule),
+        ...moneyDetails(FIRST_START)
+      )
+    },
+    run: ({ strategy }, context) =>
+      send(
+        "paper",
+        { kind: "start_over", strategy },
+        context,
+        "Started the bot on paper over."
+      ),
+  },
+
+  bot_assign_strategy: {
+    async prepare({ side, strategy }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const rule = await ruleOf(strategy, await context.tools.bot(side))
+      if (rule === null) return NO_SUCH_STRATEGY
+      return plan(
+        `Put another strategy on duty for ${BOT[side]}.`,
+        money(side),
+        detail(
+          "Strategy now",
+          planName(read.value.control.plan ?? defaultPlan())
+        ),
+        ...ruleDetails(rule),
+        ...(paperRunStart(read.value.control) === null
+          ? []
+          : [...paperRunEnds(read.value), ...moneyDetails(FIRST_START)]),
+        detail(
+          "When",
+          read.value.permission.ok
+            ? "At once, because the bot is on"
+            : "From the next start on"
+        )
+      )
+    },
+    run: ({ side, strategy }, context) =>
+      send(
+        side,
+        { kind: "assign", strategy },
+        context,
+        `Assigned the strategy to ${BOT[side]}.`
+      ),
+  },
+
+  bot_move: {
+    async prepare({ commit: to, paper, real }, context) {
+      const read = await readingOf("paper", context)
+      if (!read.ok) return read
+      const { release, now } = read.value
+      const problem = moveProblem(
+        release,
+        { commit: to, strategies: { paper, real } },
+        now
+      )
+      if (release === null || problem !== null)
+        return no(409, "not_ready", problem ?? "No other version is ready.")
+      const strategy = (id: string | null): string => {
+        const version = id === null ? undefined : findVersion(id)
+        return id === null
+          ? "Stays as it is"
+          : version
+            ? versionName(version)
+            : id
+      }
+      return plan(
+        "Move both bots to another version. Both restart, the one with real money too.",
+        detail("Version now", release.current.commit.slice(0, 7)),
+        detail("Version from then on", to.slice(0, 7)),
+        detail("Strategy on paper", strategy(paper)),
+        detail("Strategy with real money", strategy(real)),
+        ...(paper === null ? [] : paperRunEnds(read.value))
+      )
+    },
+    run: ({ commit: to, paper, real }, context) =>
+      send(
+        "paper",
+        { kind: "move", commit: to, strategies: { paper, real } },
+        context,
+        "Asked the bot's server to move to the other version."
+      ),
+  },
+}

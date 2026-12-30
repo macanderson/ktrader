@@ -397,7 +397,7 @@ export const CAPABILITIES = {
   bot_start: capability({
     title: "Start the bot",
     description:
-      "Asks the owner to start a bot on the strategy assigned to it. Nothing starts until the owner approves.",
+      "Asks the owner to start a bot on the strategy assigned to it. Nothing starts until the owner approves. While the bot on paper is on the paper run, this ends that run for good: to go on with it use bot_start_paper_run.",
     needs: "practice_bot",
     effect: "power",
     saidAs: ["turn", "on", "trade", "trading", "enable", "launch"],
@@ -501,11 +501,20 @@ export const CAPABILITIES = {
   bot_assign_strategy: capability({
     title: "Assign a strategy",
     description:
-      "Asks the owner to put a strategy on duty for a bot. A bot that is on changes over at once.",
+      "Asks the owner to put a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     saidAs: ["use", "switch", "change"],
     input: z.strictObject({ side, strategy }),
+  }),
+  bot_start_over: capability({
+    title: "Start over on paper",
+    description:
+      "Asks the owner to start the bot on paper over: a new paper account, this strategy, and the money and limits of a first start. The best setup of the tests is under bestSetup in bot_status. It ends the run there is.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["restart", "begin", "again", "reset", "best", "setup"],
+    input: z.strictObject({ strategy }),
   }),
   bot_clear_order: capability({
     title: "Give up a lost order",
@@ -615,6 +624,7 @@ export const CAPABILITIES = {
         "minute",
         "news",
         "history",
+        "nights",
         "archive",
         "record",
         "pack",

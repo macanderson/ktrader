@@ -6,6 +6,7 @@ import { readdirSync } from "node:fs"
 import path from "node:path"
 
 import {
+  CAPABILITIES,
   type CapabilityName,
   isCapabilityName,
   NAMES,
@@ -60,6 +61,7 @@ const COMMANDS: Record<BotCommand["kind"], CapabilityName> = {
   money: "bot_set_money",
   paper_run: "bot_start_paper_run",
   assign: "bot_assign_strategy",
+  start_over: "bot_start_over",
   clear: "bot_clear_order",
   move: "bot_move",
 }
@@ -86,7 +88,9 @@ it("can run every scheduled job", () => {
     .filter((route) => route.startsWith("cron/"))
     .map((route) => route.slice("cron/".length))
   expect([...JOBS].sort()).toEqual(jobs.sort())
-  expect(Object.hasOwn(CHANGES, "job_run")).toBe(true)
+  expect([...CAPABILITIES.job_run.input.shape.job.options].sort()).toEqual(
+    [...JOBS].sort()
+  )
 })
 
 it("does each of them in one place", () => {

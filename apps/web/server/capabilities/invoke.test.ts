@@ -30,7 +30,10 @@ beforeEach(async () => {
   tools = testTools()
   asker = { viewer: OWNER, tools, via: "app", conversation: "talk" }
   await writeBotStatus(tools.store, REAL, botStatus("live"))
-  await writeBotStatus(tools.store, PAPER, botStatus("paper"))
+  await writeBotStatus(tools.store, PAPER, {
+    ...botStatus("paper"),
+    paperRecord: null,
+  })
 })
 
 async function asked(name: CapabilityName, input: object): Promise<string> {
@@ -152,6 +155,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     null,
   ],
   bot_start_paper_run: [{}, null],
+  bot_start_over: [{ strategy: "saved:none" }, /no strategy/],
   bot_assign_strategy: [
     { side: "real", strategy: "saved:none" },
     /no strategy/,

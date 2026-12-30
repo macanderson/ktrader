@@ -16,6 +16,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
+import { versionName } from "@ktrader/core/strategy/catalog"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
@@ -39,7 +40,9 @@ import {
   sizingSentence,
 } from "../../app/bot/money"
 import { legName, seriesName, shareWords } from "../../app/bot/plan-words"
+import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
+import { setupWords } from "../../app/bot/setup-words"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
@@ -230,6 +233,7 @@ export function plainReading(reading: BotReading) {
   const lost = new Set(
     lostOrders(reading, reading.now).map(({ clientId }) => clientId)
   )
+  const best = setupWords(reading, reading.now)
   return {
     side: reading.side,
     time: at(reading.now),
@@ -249,6 +253,13 @@ export function plainReading(reading: BotReading) {
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
     limits: plainLimits(limits, money.shares),
+    bestSetup: best && {
+      strategy: `version:${best.version.id}`,
+      name: versionName(best.version),
+      what: best.lines,
+      newerBot: best.newer,
+      canStart: best.canStart,
+    },
     sellsWhenStopped: control.flattenOnStop,
     bot: status && {
       state: status.state,
@@ -267,6 +278,8 @@ export function plainReading(reading: BotReading) {
       noPricesSince: at(status.quietSinceTs),
       officialIndex: status.indexes ?? null,
       measuredEdge: status.edge?.sentence ?? null,
+      nightlyNumbers: nightFacts(status, reading.now),
+      noNightlyNumbers: withoutNightWords(status),
       strategies:
         status.legs?.map((leg) => ({
           strategy: strategyName(leg.strategy),
