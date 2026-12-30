@@ -1,8 +1,8 @@
 /**
  * The saves and claims of all sessions, on GitHub in the private macanderson/ktrader-data.
  *
- *   progress/<session>   one commit without a parent: status.json, progress.md and one
- *                        bundle per folder. Each save replaces the one before.
+ *   progress/<session>   one commit: status.json, progress.md and the bundles. Each save
+ *                        replaces the one before.
  *   claims/<lane>        one commit without a parent: claim.json, who works on the lane.
  *
  * Branches and no other refs, because a cloud session may push nothing else. A cloud
@@ -11,20 +11,23 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
-import { bytes, git } from "./git.mjs"
+import { attempt, bytes, git, lines } from "./git.mjs"
 
 /** KTRADER_PROGRESS_REMOTE is for tests. */
 export const PRIVATE =
   process.env.KTRADER_PROGRESS_REMOTE ??
   "https://github.com/macanderson/ktrader-data.git"
+const FETCH = ["fetch", "-q", "--no-tags", "--no-write-fetch-head"]
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
 export class Store {
-  /** The saver has a folder of its own, "saves.git", which nobody else touches. */
+  /** The saver has one of its own per session, "saves/<session>.git". */
   constructor(home, name = "read.git") {
     this.path = join(home, name)
   }
 
-  /** `fresh` empties it: every save writes new objects, and nothing in it is the only copy. */
+  /** `fresh` empties it: nothing in it is the only copy. */
   async open({ fresh = false } = {}) {
     if (fresh) rmSync(this.path, { recursive: true, force: true })
     if (existsSync(join(this.path, "HEAD"))) return this
@@ -34,7 +37,7 @@ export class Store {
   }
 
   /** One commit that holds `files`: { name: text or bytes }. */
-  async commit(files, message) {
+  async commit(files, message, { parents = [], env } = {}) {
     const rows = []
     for (const [name, content] of Object.entries(files)) {
       const id = await git(this.path, ["hash-object", "-w", "--stdin"], {
@@ -43,7 +46,14 @@ export class Store {
       rows.push(`100644 blob ${id}\t${name}\n`)
     }
     const tree = await git(this.path, ["mktree"], { input: rows.join("") })
-    return git(this.path, ["commit-tree", tree, "-m", message])
+    return git(
+      this.path,
+      [
+        ...["commit-tree", tree, "-m", message],
+        ...parents.flatMap((parent) => ["-p", parent]),
+      ],
+      { env }
+    )
   }
 
   push(...args) {
@@ -54,29 +64,60 @@ export class Store {
     )
   }
 
-  /** Replaces the save of a session. Throws when GitHub does not have it afterwards. */
+  /**
+   * Replaces the save of a session. Throws when GitHub does not have it afterwards.
+   *
+   * Each bundle is also a commit of its own without a date, and those are the parents of the
+   * save. So git sees which bundles GitHub has from the last save, and sends only new ones.
+   */
   async save(session, files, message) {
-    const commit = await this.commit(files, message)
+    const date = "1000000000 +0000"
+    const env = { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
+    const parents = []
+    for (const [name, content] of Object.entries(files))
+      if (name.endsWith(".bundle"))
+        parents.push(await this.commit({ [name]: content }, name, { env }))
+    const commit = await this.commit(files, message, { parents })
     await this.push(
       "--force",
       PRIVATE,
       `${commit}:refs/heads/progress/${session}`
     )
+    await git(this.path, ["update-ref", "refs/last", commit])
+    await git(this.path, ["prune", "--expire=now"])
     return commit
   }
 
-  /** Fetches every save and claim, and the notes on the branch `handoff`. */
+  /**
+   * Fetches every save and claim, and the notes on the branch `handoff`. Several agents of
+   * a machine can do this at once, and git then refuses all but one.
+   */
   async fetch() {
-    await git(
-      this.path,
-      [
-        ...["fetch", "-q", "--prune", "--no-tags", PRIVATE],
-        "+refs/heads/progress/*:refs/saves/*",
-        "+refs/heads/claims/*:refs/claims/*",
-        "+refs/heads/handoff:refs/notes-of/handoff",
-      ],
-      { wait: 180_000 }
-    )
+    for (let n = 1; ; n++)
+      try {
+        return await git(
+          this.path,
+          [
+            ...[...FETCH, "--prune", PRIVATE],
+            "+refs/heads/progress/*:refs/saves/*",
+            "+refs/heads/claims/*:refs/claims/*",
+            "+refs/heads/handoff:refs/notes-of/handoff",
+          ],
+          { wait: 180_000 }
+        )
+      } catch (error) {
+        if (
+          !/cannot lock ref|\.lock'?: File exists|unable to lock/i.test(
+            error.message
+          )
+        )
+          throw error
+        if (n === 30)
+          throw new Error(
+            `${error.message} When no other list or take runs, delete the folder ${this.path} and try again.`
+          )
+        await sleep(200 + 40 * (process.pid % 10) + 50 * n)
+      }
   }
 
   async names(prefix) {
@@ -85,13 +126,10 @@ export class Store {
       "--format=%(objectname) %(refname)",
       `refs/${prefix}/`,
     ])
-    return text
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [commit, ref] = line.split(" ")
-        return { commit, name: ref.slice(`refs/${prefix}/`.length) }
-      })
+    return lines(text).map((line) => {
+      const [commit, ref] = line.split(" ")
+      return { commit, name: ref.slice(`refs/${prefix}/`.length) }
+    })
   }
 
   /** The bytes of one file of a commit, or null. */
@@ -107,6 +145,29 @@ export class Store {
     } catch {
       return null
     }
+  }
+
+  /** The claims of some lanes as GitHub has them now: [{ lane, commit, ...claim }]. */
+  async claimsOf(lanes) {
+    const found = await git(
+      this.path,
+      ["ls-remote", PRIVATE, ...lanes.map((id) => `refs/heads/claims/${id}`)],
+      { wait: 30_000 }
+    )
+    const claims = []
+    for (const line of lines(found)) {
+      const [commit, ref] = line.split("\t")
+      if (!(await attempt(git(this.path, ["cat-file", "-t", commit]))))
+        await git(this.path, [...FETCH, PRIVATE, ref], { wait: 30_000 })
+      const claim = await this.json(commit, "claim.json")
+      if (claim)
+        claims.push({
+          ...claim,
+          commit,
+          lane: ref.slice("refs/heads/claims/".length),
+        })
+    }
+    return claims
   }
 
   /**
@@ -130,7 +191,6 @@ export class Store {
         return false
       throw error
     }
-    await git(this.path, ["update-ref", `refs/claims/${lane}`, commit])
     return true
   }
 }
