@@ -3519,7 +3519,9 @@ export class Trader {
       hour,
       this.specs.values(),
       seen,
-      ordersOnHour(draft.ledger, run, id, this.ofSameHour(draft, spec)),
+      ordersOnHour(draft.ledger, run, id, this.ofSameHour(draft, spec)).map(
+        (one) => this.sent.dated(one)
+      ),
       limits.maxQuoteAgeMs
     )
   }
