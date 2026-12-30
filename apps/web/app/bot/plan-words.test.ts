@@ -13,13 +13,13 @@ import {
   STRATEGY_VERSIONS,
   versionName,
 } from "@ktrader/core/strategy/catalog"
-import { dollars } from "@ktrader/ui/lib/format"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading } from "./api"
 import type { SetLeg } from "./plan-set"
 import {
   coinsOf,
+  ENDS_PAPER_RUN,
   legName,
   madeWords,
   OLD_FOR_SETS,
@@ -271,7 +271,7 @@ describe("what a change of the strategies will do", () => {
 
   it("says where the share is taken from, and when the bot changes over", () => {
     expect(
-      planEditWords({ sizedBy: "edge", trades: true, paperRunAccount: null })
+      planEditWords({ sizedBy: "edge", trades: true, endsPaperRun: false })
     ).toEqual([
       "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
       "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. The shares can add up to more or less than 100%.",
@@ -281,7 +281,7 @@ describe("what a change of the strategies will do", () => {
     const byRule = planEditWords({
       sizedBy: "rule",
       trades: false,
-      paperRunAccount: null,
+      endsPaperRun: false,
     })
     expect(byRule).toHaveLength(3)
     expect(byRule[1]).toContain(RULE_SIZE)
@@ -293,7 +293,7 @@ describe("what a change of the strategies will do", () => {
     const fixed = planEditWords({
       sizedBy: "settings",
       trades: true,
-      paperRunAccount: null,
+      endsPaperRun: false,
     }).join(" ")
     expect(fixed).toContain(SETTINGS)
     expect(fixed).not.toContain(ONE_STAKE)
@@ -338,9 +338,7 @@ describe("what a change of the strategies will do", () => {
       money: paperRunMoney(NOW - 86_400_000),
     })
     expect(run[1]).toContain(SETTINGS)
-    expect(run.at(-1)).toBe(
-      `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
-    )
+    expect(run.at(-1)).toBe(ENDS_PAPER_RUN)
   })
 
   it("says that the paper run ends with it, and what the new account starts with", () => {
@@ -348,10 +346,10 @@ describe("what a change of the strategies will do", () => {
       planEditWords({
         sizedBy: "edge",
         trades: true,
-        paperRunAccount: 100_000_000,
+        endsPaperRun: true,
       }).at(-1)
     ).toBe(
-      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
+      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings. The trade record stays."
     )
   })
 })

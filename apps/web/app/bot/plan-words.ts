@@ -169,12 +169,18 @@ export function madeWords(pnl: Micros, fees: Micros): string {
   return `${pnl > 0 ? "Made" : "Lost"} ${dollars(Math.abs(pnl))}${after}`
 }
 
+/**
+ * What a start on a strategy, or another strategy, does to a paper run (`armBot` and
+ * `assignPlan` in `@ktrader/db`). The agent's cards say it too.
+ */
+export const ENDS_PAPER_RUN = `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)} and the standard trading settings. The trade record stays.`
+
 /** What a change of the bot's strategies will do, said before it is done. A paragraph each. */
 export function planEditWords({
   sizedBy,
   trades,
   whenOff = "The next start trades them.",
-  paperRunAccount,
+  endsPaperRun,
 }: {
   /** What sizes a trade before its share is taken: the owner's stake by the edge, another of the owner's sizes, or the size in each rule. */
   sizedBy: "edge" | "settings" | "rule"
@@ -182,8 +188,7 @@ export function planEditWords({
   trades: boolean
   /** What is said of a bot that may not. */
   whenOff?: string
-  /** What a new paper account starts with when this ends the paper run. Null when no such run is on. */
-  paperRunAccount: Micros | null
+  endsPaperRun: boolean
 }): string[] {
   return [
     "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
@@ -196,11 +201,7 @@ export function planEditWords({
     trades
       ? "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result."
       : whenOff,
-    ...(paperRunAccount === null
-      ? []
-      : [
-          `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(paperRunAccount, 0)}. The trade record stays.`,
-        ]),
+    ...(endsPaperRun ? [ENDS_PAPER_RUN] : []),
   ]
 }
 
@@ -210,9 +211,9 @@ export function planEditLines(
   whenOff?: string
 ): string[] {
   const { control, permission } = reading
-  const endsRun = paperRunOf(reading) !== null
+  const endsPaperRun = paperRunOf(reading) !== null
   // The account that opens when the paper run ends has the settings that a new account starts with.
-  const money = endsRun ? DEFAULT_MONEY : moneyOf(control)
+  const money = endsPaperRun ? DEFAULT_MONEY : moneyOf(control)
   return planEditWords({
     sizedBy:
       money === null
@@ -222,6 +223,6 @@ export function planEditLines(
           : "settings",
     trades: permission.ok,
     whenOff,
-    paperRunAccount: endsRun ? DEFAULT_MONEY.bankroll : null,
+    endsPaperRun,
   })
 }

@@ -93,7 +93,13 @@ import {
 } from "./money"
 import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
-import { coinsOf, runsSet, sentName, setName } from "./plan-words"
+import {
+  coinsOf,
+  ENDS_PAPER_RUN,
+  runsSet,
+  sentName,
+  setName,
+} from "./plan-words"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -226,9 +232,6 @@ export const START_WAITS =
 /** When a new paper account takes over from the old one. */
 export const NEW_ACCOUNT_OPENS =
   "The new account opens within seconds, or once everything the old one holds has its result."
-
-/** What a start on a strategy, or another strategy, does to a paper run. The agent's cards say it too. */
-export const ENDS_PAPER_RUN = `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
 
 /** What a new paper run does to the paper account there is. */
 export const OPENS_PAPER_RUN = `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one there is. The profit and your trading settings go with the old account. The trade record stays.`

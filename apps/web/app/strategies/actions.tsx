@@ -1,6 +1,5 @@
 "use client"
 
-import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
@@ -11,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
-import { dollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
 import Link from "next/link"
@@ -21,6 +19,7 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
+import { ENDS_PAPER_RUN } from "@/app/bot/plan-words"
 import { type BotSide, sidePath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
 import { BOT_NAMES } from "@/components/strategy-results/words"
@@ -108,7 +107,7 @@ function asksFirst(
     return {
       side,
       title: "End the paper run?",
-      text: `The paper bot is on the paper run, which trades one frozen rule. Another strategy ends that run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+      text: `The paper bot is on the paper run, which trades one frozen rule. ${ENDS_PAPER_RUN}`,
       yes: "End the run and assign",
       canAdd: false,
     }

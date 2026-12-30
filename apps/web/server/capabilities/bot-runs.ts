@@ -25,10 +25,13 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
-import { planEditLines, setName } from "../../app/bot/plan-words"
-import { keepsPaperRun, paperRunOf } from "../../app/bot/reading"
 import {
   ENDS_PAPER_RUN,
+  planEditLines,
+  setName,
+} from "../../app/bot/plan-words"
+import { keepsPaperRun, paperRunOf } from "../../app/bot/reading"
+import {
   lostWords,
   noBotForReal,
   OLD_BOT,

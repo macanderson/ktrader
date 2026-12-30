@@ -19,14 +19,10 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
-import { OLD_FOR_SETS } from "../../app/bot/plan-words"
+import { ENDS_PAPER_RUN, OLD_FOR_SETS } from "../../app/bot/plan-words"
 import { planOfSetup } from "../../app/bot/setups"
 import { writeSetupTests } from "../../e2e/bot-setup-tests"
-import {
-  ENDS_PAPER_RUN,
-  OPENS_PAPER_RUN,
-  PAPER_RUN_LIMITS_FIXED,
-} from "../../app/bot/words"
+import { OPENS_PAPER_RUN, PAPER_RUN_LIMITS_FIXED } from "../../app/bot/words"
 import {
   botStatus,
   NOW,
