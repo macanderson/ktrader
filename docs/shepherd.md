@@ -50,6 +50,10 @@ The stricter reading was chosen where the words allow two: a person cannot hand 
 strategy of a bot with real money to an agent either. That matches ADR 0002 and ADR 0005. To loosen it, change
 `PERSON_ONLY` in `capability.ts` and record the decision.
 
+The locks bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
+`AGENTS.md`, which removes a lock that protects the owner from the owner's own choices, leaves them standing.
+Only the owner loosens one.
+
 ## 1. Capabilities
 
 A capability is one thing that can be done: `get_bot_status`, `set_bot_limits`, `run_backtest`, `propose_strategy`.

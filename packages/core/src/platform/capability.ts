@@ -20,6 +20,11 @@
  * - moving money out,
  * - changing what was recorded.
  *
+ * The owner asked for these locks on 30 December 2026. They bind agents and take
+ * nothing from a signed-in person, who can do all of it. So the rule "The owner's
+ * choices" in AGENTS.md, which removes a lock that protects the owner from the owner,
+ * does not remove them. Only the owner loosens one.
+ *
  * docs/shepherd.md has the reasons.
  *
  * The parts of this file, in this order: the words (effect, measure, capability, caller,
