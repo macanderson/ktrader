@@ -361,6 +361,14 @@ describe("the parts of a rule", () => {
     ).toBe("1.5 times the Kelly stake for a bankroll of $2,000,000")
   })
 
+  it("say a large number of buys so that it can be read", () => {
+    expect(say("How often", { maxEntries: 1_200, cooldown: 1 })).toBe(
+      "Up to 1,200 times per contract, 1 s apart"
+    )
+    const turns = { every: 30, maxEntries: 1_200, cooldown: 0 }
+    expect(say("How often", turns)).toContain("up to 1,200 orders per contract")
+  })
+
   it("say how often", () => {
     expect(say("How often")).toBe("Once per contract")
     expect(say("How often", { maxEntries: 3, cooldown: 120 })).toBe(
