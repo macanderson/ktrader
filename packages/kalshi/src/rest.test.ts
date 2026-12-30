@@ -346,16 +346,28 @@ describe("reading", () => {
     expect(requests).toHaveLength(4)
   })
 
-  it("asks as often as a patient reader wants, and never waits much longer for that", async () => {
+  it("bears more refusals for a patient reader, and never waits much longer for that", async () => {
     const { rest, requests, slept } = connect(
       (_, nth) => (nth < 9 ? { status: 429 } : { body: { fine: true } }),
-      { tries: 9 }
+      { patience: 5 }
     )
     await expect(rest.read("/x")).resolves.toEqual({ fine: true })
     expect(requests).toHaveLength(9)
     expect(slept).toEqual([
       1_250, 1_500, 2_000, 3_000, 5_000, 8_500, 8_500, 8_500,
     ])
+  })
+
+  it("has no patience with an outage", async () => {
+    const down = connect(() => ({ status: 500 }), { patience: 5 })
+    await expect(down.rest.read("/x")).rejects.toMatchObject({ status: 500 })
+    expect(down.requests).toHaveLength(4)
+
+    const both = connect((_, nth) => ({ status: nth <= 3 ? 429 : 503 }), {
+      patience: 5,
+    })
+    await expect(both.rest.read("/x")).rejects.toMatchObject({ status: 503 })
+    expect(both.requests).toHaveLength(3 + 4)
   })
 })
 

@@ -99,8 +99,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   nobody else wants to.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
   each address 600 tokens and 200 more a second, whoever asks. A list of markets wants 100 at
-  once and can be refused several times in a row, so bulk reading asks up to twelve times
-  (`BULK_TRIES`), about two minutes. When a part of a day still fails, its other requests are
+  once and can be refused several times in a row, so bulk reading bears eight refusals
+  more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
+  that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
 - **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute

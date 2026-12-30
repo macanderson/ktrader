@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   BULK_PACE,
-  BULK_TRIES,
+  BULK_PATIENCE,
   bulkRest,
   QUICK_PACE,
   quickRest,
@@ -81,17 +81,20 @@ describe("the jobs' two ways to Kalshi", () => {
     await Promise.all(day)
   })
 
-  it("keeps asking in bulk while strangers use up what Kalshi gives the address, for three minutes at most", async () => {
-    const fetch = vi.fn(() =>
-      Promise.resolve(new Response("{}", { status: 429 }))
-    )
-    vi.stubGlobal("fetch", fetch)
-    const began = Date.now()
-    const reading = bulkRest().markets({ seriesTicker: "KXBTCD" })
-    const refused = expect(reading).rejects.toMatchObject({ status: 429 })
-    await vi.runAllTimersAsync()
-    await refused
-    expect(fetch).toHaveBeenCalledTimes(BULK_TRIES)
-    expect(Date.now() - began).toBeLessThan(180_000)
+  it("keeps asking in bulk while strangers use up what Kalshi gives the address, for three minutes at most, and not when Kalshi is down", async () => {
+    for (const [status, asked] of [
+      [429, BULK_PATIENCE + 4],
+      [503, 4],
+    ] as const) {
+      const fetch = vi.fn(() => Promise.resolve(new Response("{}", { status })))
+      vi.stubGlobal("fetch", fetch)
+      const began = Date.now()
+      const reading = bulkRest().markets({ seriesTicker: "KXBTCD" })
+      const refused = expect(reading).rejects.toMatchObject({ status })
+      await vi.runAllTimersAsync()
+      await refused
+      expect(fetch).toHaveBeenCalledTimes(asked)
+      expect(Date.now() - began).toBeLessThan(180_000)
+    }
   })
 })

@@ -59,8 +59,10 @@ export interface RestOptions {
   /** 0 to 1. Spreads retries out, so that many clients do not come back in step. */
   random?: () => number
   timeoutMs?: number
-  /** How often a read is attempted in total. */
+  /** How often a read is attempted in total, 4 times unless told otherwise. */
   tries?: number
+  /** So many answers of "too many requests" do not count as tries. They pass in seconds, and an outage does not. */
+  patience?: number
 }
 
 type Query = Record<
@@ -112,7 +114,7 @@ const DEFAULT_COST = 10
 
 const MINUTE = 60_000
 const SERIES_MAX_AGE = 10 * MINUTE
-/** The most that is added to a wait before the next try, so that a reader with many tries still uses them. */
+/** The most that is added to a wait before the next try, so that a patient reader still uses all of them. */
 const LONGEST_SPREAD_MS = 15_000
 
 export interface MarketRow {
@@ -255,19 +257,21 @@ export class KalshiRest {
     path: string,
     call: Pick<Call, "params" | "query" | "signal"> = {}
   ): Promise<Row> {
-    const tries = this.options.tries ?? 4
+    const { tries = 4, patience = 0, random = Math.random } = this.options
+    let refusals = 0
     for (let attempt = 1; ; attempt++) {
       const answer = await this.send({ method: "GET", path, ...call })
       const { status, body } = answer
       if (isOk(answer) && body !== null) return asRow(body, path)
+      if (status === 429) refusals++
+      const counted = attempt - Math.min(refusals, patience)
       const least = answer.retryAfterMs ?? (status === 429 ? 1_000 : 0)
       // Being sent away for longer than a minute is as good as a no.
       const mayHelp = least <= MINUTE && (isOk(answer) || worthRetrying(answer))
-      if (attempt >= tries || !mayHelp)
+      if (counted >= tries || !mayHelp)
         throw new KalshiError(answer.message, status, answer.code)
       const spread = Math.min(LONGEST_SPREAD_MS, 500 * 2 ** (attempt - 1))
-      const part = (this.options.random ?? Math.random)()
-      await this.sleep(least + part * spread, call.signal)
+      await this.sleep(least + random() * spread, call.signal)
     }
   }
 
