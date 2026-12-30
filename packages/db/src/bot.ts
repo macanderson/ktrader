@@ -281,6 +281,7 @@ export const isMoney = exactly<BotMoney>({
   maxTrade: orNull(isCash),
   shares: orMissing(isShares),
   edge: orMissing(isEdgeFollowing),
+  moveCash: orMissing(isBoolean),
 })
 
 /** Everything that the owner chooses. */
