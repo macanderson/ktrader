@@ -6,6 +6,8 @@ import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import type { ToWorker, Update } from "../lib/live/messages"
 import type { Settings } from "../lib/live/settings"
 import type { Intake, Source } from "./source"
@@ -23,9 +25,12 @@ const AWAY_MS = 120 * SECOND
 const ORDERS_KEPT = 3_000
 
 export interface SessionOptions {
+  /** The series that the page is about. Bitcoin's 15-minute contracts unless given. */
+  of?: UpDownSeries
   settings: Settings
   visible: boolean
-  createSource(engine: Intake): Source
+  /** Opens the source of the same series that the engine is about. */
+  createSource(engine: Intake, of: UpDownSeries): Source
   post(update: Update): void
 }
 
@@ -35,6 +40,7 @@ export interface Session {
 }
 
 export function startSession(options: SessionOptions): Session {
+  const { of = BITCOIN_15M } = options
   let { settings } = options
   let hiddenSince = options.visible ? null : Date.now()
   /** Null while nothing is running. */
@@ -45,8 +51,14 @@ export function startSession(options: SessionOptions): Session {
   let orders: ParentOrder[] = []
   let followed: Rule | null = null
 
-  const engine = createEngine({ closes: [], learned: {}, events: [], settings })
-  const source = options.createSource({
+  const engine = createEngine({
+    coin: of.coin.id,
+    closes: [],
+    learned: {},
+    events: [],
+    settings,
+  })
+  const intake: Intake = {
     push(event) {
       hasNews = true
       engine.push(event)
@@ -55,7 +67,8 @@ export function startSession(options: SessionOptions): Session {
       hasNews = true
       engine.update(inputs)
     },
-  })
+  }
+  const source = options.createSource(intake, of)
 
   const isNeeded = (): boolean =>
     hiddenSince === null ||
