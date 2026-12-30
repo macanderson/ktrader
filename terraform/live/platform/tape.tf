@@ -2,9 +2,15 @@ locals {
   # Each node records everything, on 8 cores. Two zones, so that no single failure leaves
   # a gap. `commit` is the version of apps/tape that the machine builds.
   nodes = {
-    a = { zone = "a", type = "c8g.2xlarge", commit = "f80f8eae71939625f6ce22c45c7251a2b50d9059" }
-    b = { zone = "b", type = "c8g.2xlarge", commit = "f80f8eae71939625f6ce22c45c7251a2b50d9059" }
+    a = { zone = "a", type = "c8g.2xlarge", commit = "9fc6220379114fed979acc94d1e073788b701f77" }
+    b = { zone = "b", type = "c8g.2xlarge", commit = "9fc6220379114fed979acc94d1e073788b701f77" }
   }
+}
+
+variable "alarm_topic" {
+  description = "The topic that mails the owner when a recorder is silent. run.sh looks it up. Empty: no alarm."
+  type        = string
+  default     = ""
 }
 
 resource "aws_s3_bucket" "tape" {
@@ -38,7 +44,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "tape" {
     filter {
       prefix = "tape/"
     }
-    # Same speed to read, a sixth of the price to keep.
+    # Same speed to read. In us-east-2 a GB costs $0.023 a month at first and $0.004 after
+    # this, and reading it nothing at first and $0.03 after this. The move costs $0.02 for
+    # 1,000 files. Whatever leaves AWS, old or new, costs up to $0.09 a GB on top.
     transition {
       days          = 30
       storage_class = "GLACIER_IR"
@@ -81,6 +89,15 @@ data "aws_iam_policy_document" "tape" {
     actions   = ["ssm:GetParameter"]
     resources = ["arn:aws:ssm:${local.region}:${local.account}:parameter/ktrader/recorder/KALSHI_*"]
   }
+  statement {
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["ktrader/tape"]
+    }
+  }
   # AWS's own policy for sessions allows every parameter, the bot's keys among them.
   statement {
     effect        = "Deny"
@@ -117,10 +134,11 @@ resource "aws_instance" "tape" {
 
   user_data_replace_on_change = true
   user_data = templatefile("${path.module}/tape.sh.tpl", {
-    node   = each.key
-    commit = each.value.commit
-    bucket = aws_s3_bucket.tape.id
-    region = local.region
+    node      = each.key
+    commit    = each.value.commit
+    bucket    = aws_s3_bucket.tape.id
+    region    = local.region
+    heartbeat = file("${path.module}/tape-heartbeat.sh")
   })
 
   metadata_options {
@@ -148,6 +166,62 @@ resource "aws_instance" "tape" {
     aws_iam_role_policy_attachment.tape_sessions,
     aws_route_table_association.public,
   ]
+}
+
+# Silence is the alarm, so it also goes off when the whole machine is gone. Made like the
+# bot's: `NoHeartbeat` in apps/recorder/deploy/aws/stack.yaml.
+resource "aws_cloudwatch_metric_alarm" "tape_silent" {
+  for_each          = var.alarm_topic == "" ? {} : local.nodes
+  alarm_name        = "ktrader-tape-${each.key}-silent"
+  alarm_description = "Recorder ${each.key} of every Kalshi market was not well for five of the last ten minutes. What it misses cannot be had again. If both recorders say so, data is being lost now. See \"When a recorder is silent\" in terraform/README.md."
+  # Five of ten, so that a process that crashes again and again rings too.
+  evaluation_periods  = 10
+  datapoints_to_alarm = 5
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [var.alarm_topic]
+  # And once more when it is back.
+  ok_actions = [var.alarm_topic]
+
+  # A missing minute counts as 0. Without this, CloudWatch looks further back for a minute
+  # that has a value, and an old sign of life keeps the alarm calm for longer.
+  metric_query {
+    id          = "filled"
+    expression  = "FILL(beats, 0)"
+    label       = "Heartbeat"
+    return_data = true
+  }
+  metric_query {
+    id = "beats"
+    metric {
+      namespace   = "ktrader/tape"
+      metric_name = "Heartbeat"
+      dimensions  = { Node = each.key }
+      period      = 60
+      stat        = "Sum"
+    }
+  }
+}
+
+# Kalshi refuses a channel or many markets for good. Its own alarm: the one above has to stay
+# free for a machine that stops.
+resource "aws_cloudwatch_metric_alarm" "tape_incomplete" {
+  for_each            = var.alarm_topic == "" ? {} : local.nodes
+  alarm_name          = "ktrader-tape-${each.key}-incomplete"
+  alarm_description   = "Kalshi does not give recorder ${each.key} everything it asks for. The rest is recorded. See \"When a recorder is silent\" in terraform/README.md."
+  namespace           = "ktrader/tape"
+  metric_name         = "Incomplete"
+  dimensions          = { Node = each.key }
+  period              = 60
+  statistic           = "Sum"
+  evaluation_periods  = 10
+  datapoints_to_alarm = 5
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [var.alarm_topic]
+  ok_actions          = [var.alarm_topic]
 }
 
 output "tape_nodes" {

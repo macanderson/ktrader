@@ -1,0 +1,55 @@
+// What a connected recorder can still fail at. report.go adds it to the health page, and
+// terraform/live/platform/tape-heartbeat.sh tells CloudWatch what the page says.
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+const (
+	// A new process gets this long to connect, list the markets and subscribe.
+	settling = 5 * time.Minute
+	// These streams never rest this long while Kalshi trades.
+	longestQuiet = 3 * time.Minute
+	// The share of the listed markets that must have a book, in percent.
+	leastBooks = 90
+)
+
+// stalls is what stops a recording although every line is connected. It passes by itself or
+// by a repair, so it takes the sign of life away.
+func stalls(now, started time.Time, h health) (problems []string) {
+	if now.Sub(started) < settling {
+		return nil
+	}
+	for _, l := range h.Lines {
+		busy := l.Name == "trades" || l.Name == "ticker" || strings.HasPrefix(l.Name, "books-")
+		// A refused stream is silent for good. `refusals` names it.
+		if quiet := time.Duration(l.QuietMs) * time.Millisecond; busy && !l.ChannelRefused && quiet > longestQuiet {
+			problems = append(problems, fmt.Sprintf("%s has had nothing for %s", l.Name, quiet.Round(time.Second)))
+		}
+	}
+	switch {
+	case h.Wanted == 0:
+		problems = append(problems, "no market is listed")
+	case (h.Markets+h.Refused)*100 < h.Wanted*leastBooks:
+		problems = append(problems, fmt.Sprintf("only %d of %d markets have a book", h.Markets, h.Wanted))
+	}
+	return problems
+}
+
+// refusals is what Kalshi does not give this key. Waiting does not help, so it has an alarm
+// of its own: it must not hide a later stop.
+func refusals(h health) (missing []string) {
+	for _, l := range h.Lines {
+		if l.ChannelRefused {
+			missing = append(missing, l.Name+" was refused by Kalshi")
+		}
+	}
+	// A market that just ended is refused now and then. Many at once are not that.
+	if h.Refused*100 > h.Wanted*(100-leastBooks) {
+		missing = append(missing, fmt.Sprintf("Kalshi refuses %d of %d markets", h.Refused, h.Wanted))
+	}
+	return missing
+}
