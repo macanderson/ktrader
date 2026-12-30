@@ -16,6 +16,10 @@
  * comes to the same signs. That is also how the rounds come in that were passed while the
  * watch waited with their series (`ResultSignsRecord.waits`). No bot reads the documents.
  *
+ * In this order: the documents and their checks, how often a detector may ring
+ * (`streamRunLength`), the rounds in a log (`roundsOf`), which of them a sign may read
+ * (`isOpenRound`, `wantsRound`, `isSettledRound`), and taking them (`readsFrom`, `takeRounds`).
+ *
  * What is set here was written down before the first real round was read:
  * macanderson/ktrader-data, `notes/watch-results/ENTRY.md`. Another idea is another sign.
  */
