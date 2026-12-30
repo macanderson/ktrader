@@ -35,6 +35,10 @@ jobs:
       - name: New migrations come after those of main
         if: github.event_name == 'pull_request' && hashFiles('packages/db/scripts/check-order.ts') != ''
         run: node packages/db/scripts/check-order.ts "origin/$GITHUB_BASE_REF"
+      # Numbers are reserved, and a record on main is superseded, never changed or deleted.
+      - name: The decision records are in order
+        if: github.event_name == 'pull_request'
+        run: node scripts/adr.mjs check origin/main
       - run: pnpm install --frozen-lockfile
       - run: node --test ".github/checks/*.test.mjs"
       - name: The files that a pull request changes are formatted

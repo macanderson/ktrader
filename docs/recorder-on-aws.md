@@ -50,7 +50,8 @@ instead of from the bucket again and again. Files under 1 MB and the trial do no
 move.
 
 At about 160 MB an hour, a month adds about 115 GB. That is about $2.65 for its
-first month and $0.46 for each month after.
+first month and $0.46 for each month after. That was with six families. The
+recorder keeps sixteen now, so measure an hour again after the update.
 
 The health report is about 43,000 small writes to the Blob store a month. At
 Vercel's price of $5 a million that is about $0.22.

@@ -225,6 +225,15 @@ export function quoteAge(
   return quote.provenTs === 0 ? Infinity : now - confirmedTs(quote)
 }
 
+/** The age of the oldest of these prices. Null when there is none. */
+export const oldestQuoteAge = (
+  quotes: readonly Pick<Quote, "ts" | "provenTs">[],
+  now: number
+): number | null =>
+  quotes.length === 0
+    ? null
+    : Math.max(...quotes.map((quote) => quoteAge(quote, now)))
+
 /**
  * Whether `quote` is from before `last`, a price of the same market. When only
  * one of them carries Kalshi's time, our own clock decides, or a difference

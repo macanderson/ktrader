@@ -5,13 +5,14 @@ import {
   COINS,
   FAMILIES,
   familyOf,
+  FIRST_FAMILIES,
   INDEX_IDS,
   inMaintenance,
   KRAKEN_SYMBOLS,
 } from "./families"
 
 describe("what is recorded", () => {
-  it("is the six families of the brief", () => {
+  it("is every short market that a bot may trade one day", () => {
     expect(FAMILIES).toEqual([
       "KXBTC15M",
       "KXBTCD",
@@ -19,7 +20,22 @@ describe("what is recorded", () => {
       "KXSOL15M",
       "KXXRP15M",
       "KXCRYPTOLEAD15M",
+      "KXBTC5M",
+      "KXDOGE15M",
+      "KXHYPE15M",
+      "KXZEC15M",
+      "KXBNB15M",
+      "KXNEAR15M",
+      "KXGOLD15M",
+      "KXSILVER15M",
+      "KXWTI15M",
+      "KXBRENT15M",
     ])
+  })
+
+  it("is only the six families of the brief in a shift on Vercel, where each one costs", () => {
+    expect(FIRST_FAMILIES).toEqual(FAMILIES.slice(0, 6))
+    expect(FIRST_FAMILIES.at(-1)).toBe("KXCRYPTOLEAD15M")
   })
 
   it("has an index name and a pair on both exchanges for every coin", () => {

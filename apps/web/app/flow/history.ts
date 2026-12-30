@@ -9,16 +9,8 @@
 import type { ParentOrder } from "@ktrader/core"
 import type { Db, TierDay, TierTotal } from "@ktrader/db"
 import { loadFlowHistory } from "@ktrader/live/jobs/readers"
-import { SEALED_UNTIL, sealedFrom } from "@ktrader/live/jobs/seal"
 
 const QUARTER = 15 * 60_000
-
-/** The weeks that are set aside for one test, and when they join the history. */
-export interface Sealed {
-  until: number
-  /** 15-minute windows that closed after this moment are left out. */
-  windowsFrom: number
-}
 
 /** Plain data: it crosses from the server to the browser as it is. */
 export interface FlowHistoryData {
@@ -32,8 +24,6 @@ export interface FlowHistoryData {
   days: TierDay[]
   /** Orders of the two biggest size classes, newest first. */
   whales: ParentOrder[]
-  /** Null when nothing is left out. */
-  sealed: Sealed | null
 }
 
 export type FlowHistoryReading =
@@ -56,16 +46,12 @@ export async function readFlowHistory(
   now: number
 ): Promise<FlowHistoryData> {
   const { from, totals, days, whales } = await loadFlowHistory(db, now)
-  const windowsFrom = sealedFrom("KXBTC15M", now)
   return {
     ts: now,
     from,
     totals,
     days,
     whales,
-    sealed: Number.isFinite(windowsFrom)
-      ? { until: SEALED_UNTIL, windowsFrom }
-      : null,
   }
 }
 

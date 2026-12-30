@@ -56,6 +56,7 @@ import {
   listOrderTallies,
   listRuns,
   listTradeTallies,
+  neededOf,
   readBotActivity,
   readBotControl,
   readBotRelease,
@@ -103,6 +104,7 @@ import {
 } from "../../bot/reading"
 import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
+  lostWords,
   noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
@@ -184,7 +186,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
-  const [{ control, problem }, release] = await Promise.all([
+  const [{ control, problem, lost = [] }, release] = await Promise.all([
     readBotControl(store, viewer, (error) =>
       logError("reading the bot's commands", error)
     ),
@@ -209,6 +211,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       commit: tools.commit,
       control,
       controlProblem: problem,
+      lost: neededOf(lost, knowsMoney(status)),
       status,
       statusUnreachable,
       release,
@@ -715,7 +718,14 @@ async function carryOut(
       )
         throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
       // An older bot takes commands with money settings for damaged ones.
-      await armBot(store, viewer, now, command.forMs, knowsMoney(status))
+      const lost = await armBot(
+        store,
+        viewer,
+        now,
+        command.forMs,
+        knowsMoney(status)
+      )
+      if (lost.length > 0) throw new Refused("lost_settings", lostWords(lost))
       break
     }
     case "stop": {

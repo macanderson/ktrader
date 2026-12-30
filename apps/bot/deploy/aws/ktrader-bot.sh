@@ -390,6 +390,17 @@ is_newer() {
     git -C "$CODE" merge-base --is-ancestor "$2" "$1" && ! same "$1" "$2"
 }
 
+# True when both bots trade what this commit makes, so an update to it would only stop
+# them for some seconds. When anybody has doubts, the answer is no: a needless move does
+# less harm than a missing one.
+already_trades() {
+  local current
+  current=$(commit_in "$(place)")
+  [[ -n $current ]] && same "$1" "$current" &&
+    # One that was stopped by hand would only be waited for.
+    [[ $(state_of "$(place)") == active ]] && trades 0
+}
+
 # Fetches the image that CI made of this commit, as "next". 1 when there is none,
 # 2 when GitHub does not hand it out, 3 when it does not answer.
 fetch_image() {
@@ -588,6 +599,11 @@ update)
   git -C "$CODE" merge-base --is-ancestor "$commit" origin/main ||
     fail "$commit is not on main."
   take_turn
+  # Somebody else may have made the same update while this one waited for its turn.
+  if already_trades "$commit"; then
+    say "nothing to do. Both bots already trade this version."
+    exit 0
+  fi
   git -C "$CODE" checkout --detach "$commit"
   # The new script takes over from here. The old bot trades until the new one is ready.
   exec bash "$HERE/ktrader-bot.sh" finish-update

@@ -7,21 +7,14 @@ import type { ActivityLine } from "@ktrader/core"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
 import { activityOf, mergeActivity, MOST_ACTIVITY } from "@ktrader/db"
 
+import { redact } from "./redact"
+
 /** Between two saves. Every save is an operation that costs money. */
 export const SAVE_EVERY_MS = 15_000
 /** Tries at one save while somebody else writes too. */
 const TRIES = 3
+/** Longer lines are cut on the page. */
 const LONGEST = 600
-
-/** Says of an error what may be shown: no address with a login in it, no token and no key. */
-export function redact(text: string): string {
-  return text
-    .replaceAll("\0", "")
-    .replace(/-----BEGIN[\s\S]*?(?:-----END[^-]*-----|$)/g, "[a key was here]")
-    .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s/@]*@\S+/gi, "[an address was here]")
-    .replace(/\b(?:vercel_blob|npg|napi)_\w+/g, "[a token was here]")
-    .slice(0, LONGEST)
-}
 
 export class ActivityLog {
   private kept: ActivityLine[] = []
@@ -43,7 +36,7 @@ export class ActivityLog {
 
   add(line: Omit<ActivityLine, "id">): void {
     const id = `${this.options.holder}-${++this.count}`
-    this.fresh.push({ ...line, id, text: redact(line.text) })
+    this.fresh.push({ ...line, id, text: redact(line.text).slice(0, LONGEST) })
     if (this.fresh.length > MOST_ACTIVITY) this.fresh.shift()
   }
 

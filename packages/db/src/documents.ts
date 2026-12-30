@@ -110,16 +110,17 @@ const parseWith =
 /**
  * Loads, changes and saves until nobody else came in between. `change` can
  * therefore run more than once, even on its own result when an answer got lost
- * on the way. It returns null to leave the document as it is.
+ * on the way. It returns null to leave the document as it is. `isDamaged` tells
+ * a document that cannot be read from one that is not there: `saved` is null for both.
  */
 export async function updateDocument<T>(
   store: DocumentStore,
   document: JsonDocument<T>,
-  change: (saved: T | null) => T | null
+  change: (saved: T | null, isDamaged: boolean) => T | null
 ): Promise<void> {
   for (let attempt = 1; attempt <= 20; attempt++) {
     const { value, etag } = await document.load(store)
-    const next = change(value)
+    const next = change(value, value === null && etag !== null)
     if (next === null) return
     if ((await document.replace(store, next, etag)) !== null) return
     await sleep(Math.random() * 20 * attempt)

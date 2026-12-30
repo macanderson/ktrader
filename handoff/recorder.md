@@ -17,9 +17,6 @@ repository `ktrader-data`.
 4. **Measure a full day's size** and correct the cost in
    `docs/recorder-on-aws.md`: [data #62](https://github.com/macanderson/ktrader-data/issues/62).
 
-One doubt: on a server, `Contracts.lose` writes no second gap while a whole gap
-is open. Shifts on Vercel do: [#97](https://github.com/macanderson/ktrader/issues/97).
-
 ## First deployment on Vercel
 
 These checks are for the shifts. [data #77](https://github.com/macanderson/ktrader-data/issues/77) has the state of every point and says what
