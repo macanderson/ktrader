@@ -13,6 +13,7 @@
  */
 import { readFileSync } from "node:fs"
 
+import type { DocumentStore } from "../blob"
 import {
   type Check,
   exactly,
@@ -28,7 +29,6 @@ import {
   orMissing,
   orNull,
 } from "../check"
-import type { DocumentStore } from "../documents"
 
 export interface RunningBot {
   /** When the older bot left. */
