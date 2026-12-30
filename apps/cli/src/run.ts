@@ -4,6 +4,7 @@
  * happens at once.
  */
 import { flagOf, inputFrom, type Schema, typesOf, UsageError } from "./flags"
+import { BrokeOff, type Send } from "./send"
 
 interface Listed {
   name: string
@@ -14,7 +15,7 @@ interface Listed {
 
 export interface Surroundings {
   env: Readonly<Record<string, string | undefined>>
-  fetch: typeof fetch
+  send: Send
   out: (text: string) => void
   err: (text: string) => void
 }
@@ -51,6 +52,12 @@ with the header x-vercel-protection-bypass. docs/agent.md says how.`
 /** Something that the person can put right. The message says how. */
 class Problem extends Error {}
 
+/** Whoever reads only that it failed gives the command a second time: another order, another try of a backtest. */
+const noAnswer = (host: string): Problem =>
+  new Problem(
+    `${host} broke off before the answer came. The command can still be at work there, or done. Look before you give it again: "ktrader help" lists the commands that read, and "ktrader help <command>" says where a long one keeps its result.`
+  )
+
 const plural = (types: string[]): string =>
   types.map((type) => (type === "null" ? "none" : type)).join(" or ")
 
@@ -75,7 +82,7 @@ function describe({ name, title, description, input }: Listed): string {
 
 export async function run(
   words: readonly string[],
-  { env, fetch: send, out, err }: Surroundings
+  { env, send, out, err }: Surroundings
 ): Promise<number> {
   async function ask(path: string, body?: unknown): Promise<unknown> {
     const url = env.KTRADER_URL?.trim() || OWNERS
@@ -87,10 +94,11 @@ export async function run(
     // The token must not travel in the open.
     if (!base || (base.protocol !== "https:" && !isHere))
       throw new Problem("KTRADER_URL has to begin with https://.")
+    const isCommand = body !== undefined
     let answer: Response
     try {
       answer = await send(new URL(path, base), {
-        method: body === undefined ? "GET" : "POST",
+        method: isCommand ? "POST" : "GET",
         headers: {
           ...(token && { Authorization: `Bearer ${token}` }),
           ...(bypass && { "x-vercel-protection-bypass": bypass }),
@@ -99,11 +107,10 @@ export async function run(
           "Content-Type": "application/json",
           "X-Ktrader-Client": "cli",
         },
-        // A redirect could carry the token to somewhere else.
-        redirect: "error",
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(isCommand && { body: JSON.stringify(body) }),
       })
-    } catch {
+    } catch (error) {
+      if (error instanceof BrokeOff && isCommand) throw noAnswer(base.host)
       throw new Problem(
         `${base.host} did not answer. In a cloud session, its network has to allow this host.`
       )
@@ -117,6 +124,9 @@ export async function run(
       )
     if (answer.ok && said !== null) return said
     const error = (said as { error?: unknown } | null)?.error
+    // Vercel says these in ktrader's place, such as 504 when the function was cut off.
+    if (typeof error !== "string" && answer.status >= 502 && isCommand)
+      throw noAnswer(base.host)
     throw new Problem(
       typeof error === "string"
         ? error
