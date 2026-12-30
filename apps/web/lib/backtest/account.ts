@@ -10,6 +10,7 @@ import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import { edgeFollowing, followsEdge } from "@ktrader/core/money"
 import type { MoneySizing } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
+import { dollars } from "@ktrader/ui/lib/format"
 
 export type SizingKind = MoneySizing["kind"]
 
@@ -31,7 +32,13 @@ export interface AccountDraft {
   halfLifeDays: number | null
 }
 
-const MOST_DOLLARS = 1_000_000_000
+const A_CENT = DOLLAR / 100
+
+/**
+ * The most whole cents that can still be counted in millionths of a dollar. It is
+ * where exact numbers end, and no choice of how much an account may hold.
+ */
+const MOST_COUNTED = Math.floor(Number.MAX_SAFE_INTEGER / A_CENT) * A_CENT
 
 /** What the fields say when another way to size is picked for the first time. */
 const FIRST_AMOUNTS: Record<SizingKind, number> = {
@@ -69,8 +76,7 @@ function sizingOf(kind: SizingKind, amount: number): MoneySizing {
 }
 
 /** Dollars as typed, as whole cents of an account. */
-const inCents = (dollars: number): number =>
-  Math.round(dollars * 100) * (DOLLAR / 100)
+const inCents = (typed: number): number => Math.round(typed * 100) * A_CENT
 
 /** These settings as the form shows them. */
 export const accountDraft = ({
@@ -93,7 +99,9 @@ const NO_NUMBER = "Enter a number."
 function dollarsProblem(amount: number | null): string | null {
   if (amount === null) return NO_NUMBER
   if (inCents(amount) <= 0) return "Enter at least $0.01."
-  return amount > MOST_DOLLARS ? "Enter at most $1,000,000,000." : null
+  return inCents(amount) > MOST_COUNTED
+    ? `Enter at most ${dollars(MOST_COUNTED)}.`
+    : null
 }
 
 const countProblem =

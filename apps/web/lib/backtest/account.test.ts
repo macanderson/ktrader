@@ -133,9 +133,16 @@ describe("the money of a run", () => {
       )
   })
 
-  it("takes any sum to start with, from a dollar and below", () => {
-    for (const start of [0.01, 1, 3.5, 1_000_000])
-      expect(accountOf({ ...FIRST_ACCOUNT, start }).start).toBe(start * DOLLAR)
+  it("takes any sum to start with that can be counted to the cent", () => {
+    // Nine billion dollars are nine thousand million million millionths. Beyond that a number of them skips some.
+    for (const start of [0.01, 1, 3.5, 1_000_000, 5e9, 9_007_199_254.74])
+      expect(accountOf({ ...FIRST_ACCOUNT, start }).start).toBe(
+        Math.round(start * 100) * 10_000
+      )
+    expect(problemsOf({ start: 9_007_199_254.75 })?.start).toBe(
+      "Enter at most $9,007,199,254.74."
+    )
+    expect(problemsOf({ start: 0.004 })?.start).toBe("Enter at least $0.01.")
   })
 
   it("lets the stakes follow the measured edge as it was typed", () => {

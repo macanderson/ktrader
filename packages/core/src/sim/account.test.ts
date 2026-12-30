@@ -1902,6 +1902,25 @@ describe("a day in an account of another size", () => {
     expect(dollars(day, 10)).toBeCloseTo(11.1, 9)
   })
 
+  it("knows no account that is too large or too small for it", () => {
+    const [first] = three()
+    /** The same order without a largest one, as an account has it whose owner set none. */
+    const free: Sized = {
+      ...hundred,
+      scaling: { ...hundred.scaling, cap: Infinity },
+    }
+    const book = dayBook(1)
+    book.add(0, 10 * DOLLAR, [free])
+    const [day] = book.outcomes(100 * DOLLAR)
+    // A hundred contracts for each hundred dollars, and every contract makes 10 cents: a tenth of any account.
+    for (const worth of [1e10, 2e10, 3e11, 5e14])
+      expect(dollars(day, worth) / (1.1 * worth)).toBeCloseTo(1, 9)
+    // With a largest order of 2,000 contracts a day makes 200 dollars, and no more in any account.
+    expect(dollars(first, 1e11) - 1e11).toBeCloseTo(200, 3)
+    // An account far below a cent buys nothing, however the day went.
+    expect(day?.(1e-9)).toBe(1e-9)
+  })
+
   it("adds up the markets of a day", () => {
     const book = dayBook(1)
     book.add(0, 10 * DOLLAR, [hundred])
