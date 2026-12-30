@@ -182,6 +182,34 @@ stands below it, because it does not depend on the money and so rules can be com
 - **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
   browser, without storage and without a server's record.
 
+**How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
+numbers of a run do not say by themselves. It replays the same rule on the same markets, so
+it is no new try.
+
+- **Luck.** Every trade that was held to the result is settled again as a fair bet at the
+  price it paid, a thousand times. Such a run loses its fees on average and nothing else.
+  The check says how many of those runs the real one beat. Trades that ended at the same
+  moment share one draw. Results are never swapped between markets: a 5¢ contract would
+  then win half the time, and any rule that buys the cheap side would win.
+- **Old signals.** The rule runs again on markets that keep their prices and their results
+  and read what was known a day earlier: Bitcoin's moves, the large orders, the window
+  before, and how far our own odds stood from the price. The rule keeps the trust in our
+  odds that it earned on the real markets, so it trades about as often. A signal that says
+  nothing about a market has to lose what a trade costs. If the rule still makes money, the
+  money does not come from its signal. A rule that reads only Kalshi's prices has no such
+  check.
+- **Over time.** Each New York month on its own, the share of months that made money, the
+  worst one, and the later half of the days against the earlier half. Then what a contract
+  made over the 30 days up to each day, and whether the newest 30 days made less than the
+  days before them by more than chance allows. A day counts as one observation here too.
+- **Fills.** The same run with every order a second later, and the same trades with every
+  fill a cent worse. The second is worked out on the trades, because the rule decided on
+  the price it saw.
+
+`runBacktest` keeps only its newest 200 trades, so the checks replay the markets themselves
+(`everyTrade`), the way `runBacktest` does, and a test holds the two together. With one run
+on signals a day old the checks take about three times as long as the backtest.
+
 `runBacktest` takes no period and reports no progress, on purpose:
 
 - **No period.** The server decides which days a run may load, and the run gets the
