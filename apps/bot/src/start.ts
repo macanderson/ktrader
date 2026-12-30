@@ -36,7 +36,8 @@ import { readLearning } from "@ktrader/live/trust"
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
-import { inputNews, learnedNews, seriesTraded } from "./inputs"
+import { inputNews, learnedNews, seriesLearned } from "./inputs"
+import { legsOfRun } from "./legs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
@@ -212,14 +213,17 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       news: inputNews(log, "The news calendar"),
     }
     /** The series that a run is on for right now. */
-    const traded = (): string[] => [
-      ...new Set(
+    const traded = (): string[] =>
+      seriesLearned(
         bots.flatMap(({ trader }) => {
           const run = trader.state?.run
-          return run?.endedTs === null ? seriesTraded(run.rule.market) : []
+          return run?.endedTs === null
+            ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
+                markets.map(({ series }) => series)
+              )
+            : []
         })
-      ),
-    ]
+      )
     const refresh = async (): Promise<void> => {
       const now = clock.now()
       const read = async (

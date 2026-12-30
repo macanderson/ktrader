@@ -102,7 +102,7 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
             now: step.now(),
             lifetimeMs: 3_600_000,
           },
-          { type: "markets", markets: [market()] },
+          { type: "markets", markets: [market({ seriesTicker: "KXBTC15M" })] },
           ...prices(),
         ],
       }

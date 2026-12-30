@@ -1,7 +1,7 @@
 import type { EngineInputs } from "@ktrader/core/live/engine"
 import { describe, expect, it } from "vitest"
 
-import { inputNews, learnedNews, seriesTraded } from "./inputs"
+import { inputNews, learnedNews, seriesLearned } from "./inputs"
 
 type Learned = EngineInputs["learned"][string]
 
@@ -71,10 +71,11 @@ describe("what was learned", () => {
   })
 })
 
-it("knows which series a rule trades", () => {
-  expect(seriesTraded("updown")).toEqual(["KXBTC15M"])
-  expect(seriesTraded("above")).toEqual(["KXBTCD"])
-  expect(seriesTraded("range")).toEqual([])
+it("asks for no learning about ranges, because there is none", () => {
+  expect(seriesLearned(["KXBTC", "KXETH15M", "KXBTC15M", "KXBTC15M"])).toEqual([
+    "KXBTC15M",
+    "KXETH15M",
+  ])
 })
 
 describe("the news about an input", () => {

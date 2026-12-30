@@ -25,9 +25,11 @@ import {
   readSignals,
 } from "@ktrader/db"
 
+import { seriesOfPlan } from "@ktrader/core/plan-legs"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { readLearning } from "@ktrader/live/trust"
 
-import { learnedNews, seriesTraded } from "../../src/inputs"
+import { learnedNews, seriesLearned } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 /**
@@ -109,11 +111,9 @@ async function learningOf(store, statuses, now) {
         return (await readBotControl(store, { ...viewer, side })).control.plan
       })
     )
-    const traded = [
-      ...new Set(
-        plans.flatMap((plan) => (plan ? seriesTraded(plan.rule.market) : []))
-      ),
-    ]
+    const traded = seriesLearned(
+      plans.flatMap((plan) => (plan ? seriesOfPlan(plan, DEFAULT_SERIES) : []))
+    )
     if (traded.length === 0) return null
     const learning = await readLearning(store, traded)
     return { problem: learnedNews()(learning, traded, now) }

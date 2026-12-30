@@ -1,6 +1,5 @@
 /** What is said about what the odds rest on besides the stream. */
-import type { RuleMarket } from "@ktrader/core"
-import { seriesOfMarket } from "@ktrader/live/strategies"
+import { PAST_SERIES } from "@ktrader/live/bars"
 import type { Learning } from "@ktrader/live/trust"
 
 import type { Log } from "./log"
@@ -9,9 +8,9 @@ const HOUR_MS = 3_600_000
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
 const LEARNING_OLD_MS = 36 * HOUR_MS
 
-/** The series that a rule for this kind of contract trades: Bitcoin's, the first of its kind. */
-export const seriesTraded = (market: RuleMarket): readonly string[] =>
-  seriesOfMarket(market).slice(0, 1)
+/** Those of the series that something is learned about, each once. Nothing is about ranges. */
+export const seriesLearned = (series: readonly string[]): string[] =>
+  PAST_SERIES.filter((one) => series.includes(one))
 
 const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
