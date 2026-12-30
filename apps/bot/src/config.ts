@@ -1,9 +1,9 @@
 /**
  * The settings of the bot's process, from its environment. What it trades, how
- * much and within which limits is not here: the owner sets that on the Bot page.
+ * much, within which limits and with how much paper money is not here: the owner
+ * sets that on the Bot page.
  */
-import type { BotSwitches, Micros } from "@ktrader/core"
-import { DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
+import type { BotSwitches } from "@ktrader/core"
 
 export type Env = Readonly<Record<string, string | undefined>>
 
@@ -16,8 +16,6 @@ export interface VenueSwitches extends BotSwitches {
 export interface Config {
   /** Whether this process is connected to the demo exchange in place of the real one, and in which subaccount real money trades. */
   switches: VenueSwitches
-  /** Paper money that new paper books start with. */
-  paperCash: Micros
   /** How long this process trades before it hands over. Null: until it is told to stop. */
   shiftMs: number | null
 }
@@ -67,16 +65,11 @@ export function readConfig(env: Env): Config {
       tradeSubaccount: whole("KALSHI_TRADE_SUBACCOUNT", 0, 0, 63),
     }),
   }
-  // The same sum that a new paper account gets with its first money settings.
-  const paperCash =
-    whole("BOT_PAPER_CASH", DEFAULT_MONEY.bankroll / DOLLAR, 1, 1_000_000) *
-    DOLLAR
   const shiftMinutes = whole("BOT_SHIFT_MINUTES", 0, 1, 24 * 60)
 
   if (problems.length > 0) throw new ConfigError(problems.join("\n"))
   return {
     switches,
-    paperCash,
     shiftMs: shiftMinutes === 0 ? null : shiftMinutes * MINUTE,
   }
 }

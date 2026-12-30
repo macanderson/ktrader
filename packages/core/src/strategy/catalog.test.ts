@@ -379,12 +379,20 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it("lets every strategy wait for the minute but the two that buy above 98¢", () => {
+  it("lets no version wait for the minute that nobody has measured with the wait", () => {
+    // A version that waits is a new one, because the wait is in its rule. Name it here with where it was measured.
     expect(
-      STRATEGIES.filter((one) => one.waitsForMinute === false).map(
-        ({ id }) => id
-      )
-    ).toEqual(["above-98", "ladder-above-98"])
+      STRATEGY_VERSIONS.filter(
+        ({ rule: { entry } }) =>
+          entry.kind === "edge" && entry.waitsForMinute !== undefined
+      ).map(({ id }) => id)
+    ).toEqual([])
+    const known = findVersion("learned-odds@12")!
+    const { entry } = known.rule
+    if (entry.kind !== "edge") throw new Error("It goes by the odds.")
+    expect(
+      versionOf({ ...known.rule, entry: { ...entry, waitsForMinute: true } })
+    ).toBeNull()
   })
 
   it("does on the ladder of an hour what the favorites above 98¢ do in a window, but for the last look", () => {

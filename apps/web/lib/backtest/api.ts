@@ -104,7 +104,7 @@ export interface DatasetView {
   tries: number
   /** The newest runs that count, newest first. */
   runs: RunView[]
-  /** The `tradeHash` of every rule that has shown a result on open days. Only such a rule gets a look at the locked weeks. */
+  /** The `backtestHash` of every rule that has shown a result on open days. Only such a rule gets a look at the locked weeks. */
   tested: string[]
   /** Every look at the locked weeks so far, newest first. A rule gets one. */
   looks: RunView[]

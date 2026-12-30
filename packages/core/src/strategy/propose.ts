@@ -97,14 +97,16 @@ const isSameKind = (one: Rule, other: Rule): boolean =>
 
 /**
  * Whether two rules could buy the same signal. Two that go by an edge do not when one
- * begins where the other ends, and only when both read the same odds: 1¢ by the numbers of
- * the night can be half a cent by the others.
+ * begins where the other ends, and only when both read the same odds at the same look: 1¢
+ * by the numbers of the night can be half a cent by the others, and half a cent at the
+ * turn can be 3¢ once the odds have its minute (`waitsForMinute`).
  */
 function wantTheSame({ entry: a }: Rule, { entry: b }: Rule): boolean {
   if (a.kind !== "edge" || b.kind !== "edge") return a.kind === b.kind
   return (
     a.odds !== b.odds ||
     a.numbers !== b.numbers ||
+    a.waitsForMinute !== b.waitsForMinute ||
     (a.minEdge < (b.maxEdge ?? Infinity) && b.minEdge < (a.maxEdge ?? Infinity))
   )
 }

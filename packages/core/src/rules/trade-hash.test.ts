@@ -8,7 +8,7 @@ import { barsFrom, fairMarkets, ruleWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { FINE_TAILS } from "../ticks"
 import { parseRule, ruleHash } from "./schema"
-import { plainRule, tradeHash } from "./trade-hash"
+import { backtestHash, plainRule, tradeHash } from "./trade-hash"
 
 type Change = Parameters<typeof ruleWith>[0]
 
@@ -316,6 +316,12 @@ describe("tradeHash", () => {
       { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1.01 } },
     ],
     [
+      // The bot's trades are measured under this name, and those come later. A backtest goes by `backtestHash`.
+      "a turn that waits for its minute",
+      { every: 60, entry: EDGE },
+      { every: 60, entry: { ...EDGE, waitsForMinute: true } },
+    ],
+    [
       "a bid that goes first",
       { ...TURNS, order: { kind: "take", maxSlippage: 10 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
@@ -349,15 +355,33 @@ describe("tradeHash", () => {
     expect(tradeHash(ruleWith(other))).not.toBe(tradeHash(ruleWith(one)))
   })
 
-  it("takes two rules for one where the data cannot tell them apart", () => {
-    const careful = ruleWith({ filters: { skipNews: true } })
-    expect(tradeHash(careful, ["skipNews"])).toBe(tradeHash(ruleWith()))
-  })
-
   it("is the exact name for a rule with nothing to take out", () => {
     expect(tradeHash(ruleWith())).toBe(ruleHash(ruleWith()))
     // It is compared with names from other days, so it may not drift.
     expect(tradeHash(ruleWith())).toBe("1fa8c0175e61aa")
+  })
+})
+
+describe("backtestHash", () => {
+  const careful = ruleWith({ filters: { skipNews: true } })
+  const plain = ruleWith({ ...TURNS, entry: EDGE })
+  const waits = ruleWith({ ...TURNS, entry: { ...EDGE, waitsForMinute: true } })
+
+  it("takes two rules for one where the data cannot tell them apart", () => {
+    expect(backtestHash(careful, ["skipNews"])).toBe(backtestHash(ruleWith()))
+    expect(backtestHash(careful)).not.toBe(backtestHash(ruleWith()))
+  })
+
+  it("takes a rule that waits for its minute for its twin that does not", () => {
+    expect(backtestHash(waits)).toBe(backtestHash(plain))
+    expect(backtestHash(waits, ["skipNews"])).toBe(
+      backtestHash(plain, ["skipNews"])
+    )
+  })
+
+  it("is the name of what the bot trades for a rule with nothing that only the bot does", () => {
+    for (const rule of [ruleWith(), careful, plain])
+      expect(backtestHash(rule)).toBe(tradeHash(rule))
   })
 })
 
@@ -489,5 +513,25 @@ describe("plainRule", () => {
     // Enough happened for this to mean something.
     expect(trades).toBeGreaterThan(1_000)
     expect(changed).toBeGreaterThan(count / 2)
+  })
+
+  // What `backtestHash` rests on. A replay that waits one day breaks this first.
+  it("trades in a replay like the twin of a rule that waits for its minute", () => {
+    let trades = 0
+    for (const minEdge of [0, 1, 4]) {
+      const entry = { ...EDGE, minEdge }
+      const rule = ruleWith({ ...TURNS, maxEntries: 13, entry })
+      const waits = {
+        ...rule,
+        entry: { ...entry, waitsForMinute: true as const },
+      }
+      expect(parseRule(waits).ok).toBe(true)
+      for (const market of markets) {
+        const made = replayWith(market, rule)
+        expect(replayWith(market, waits)).toEqual(made)
+        trades += made.trades.length
+      }
+    }
+    expect(trades).toBeGreaterThan(50)
   })
 })

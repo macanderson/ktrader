@@ -220,6 +220,46 @@ describe("what the last days propose", () => {
     ).toContainEqual(["main", wide.id])
   })
 
+  it("proposes no version that waits for its minute beside one that does not: they decide a turn by other odds", () => {
+    const edges = (minEdge: number, maxEdge?: number, waits?: true): Rule => ({
+      ...EVERY_MINUTE,
+      entry: {
+        kind: "edge",
+        odds: "blended",
+        minEdge,
+        ...(maxEdge !== undefined && { maxEdge }),
+        ...(waits && { waitsForMinute: waits }),
+      },
+    })
+    const main = version("learned-odds@12", "learned-odds", edges(1))
+    const waiting = version(
+      "learned-odds@14",
+      "learned-odds",
+      edges(1, undefined, true)
+    )
+    const small = version("learned-odds@13", "learned-odds", edges(0.5, 1))
+    const smallWaiting = version(
+      "learned-odds@15",
+      "learned-odds",
+      edges(0.5, 1, true)
+    )
+    const swaps = (beside: ProposalVersion[]) =>
+      proposeSwaps({
+        places: [main, ...beside].map((one) => ({
+          legId: one.id,
+          ...one,
+          series: ["KXBTC15M"],
+        })),
+        catalog: [main, waiting],
+        canTrade: () => true,
+        evidence: () => ({ from: WEAKER, to: test(), held: 90 }),
+      }).map(({ to }) => to.id)
+    expect(swaps([small])).toEqual([])
+    // Alone it can take the place, and so it can beside one that waits as well.
+    expect(swaps([])).toEqual([waiting.id])
+    expect(swaps([smallWaiting])).toEqual([waiting.id])
+  })
+
   it("asks every series of a place, and leaves alone what another place trades there", () => {
     const tests = { [ON_DUTY.hash]: WEAKER, [BETTER.hash]: test() }
     const onTwo = {
