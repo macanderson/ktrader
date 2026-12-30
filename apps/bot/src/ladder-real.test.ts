@@ -1,0 +1,326 @@
+/**
+ * Bitcoin's hourly levels above 98¢ with real money: the order as the exchange gets it,
+ * a person who trades the same hour by hand, a process that dies between an order and
+ * its fill, and an hour on another of Kalshi's exchanges.
+ *
+ * Everything runs against the stand-in exchange on this computer. No order of these
+ * tests leaves it. The same strategy on paper: `ladder-above-98.test.ts`.
+ */
+import type { BotControl, BotMoney, MarketSpec } from "@ktrader/core"
+import { CONTRACT } from "@ktrader/core"
+import { ruleKey } from "@ktrader/core/plan-legs"
+import { openOrders } from "@ktrader/core/risk/order-machine"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
+import { WHOLE_CENTS } from "@ktrader/core/ticks"
+import { checkSignalLog } from "@ktrader/db"
+import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
+import { afterEach, describe, expect, it } from "vitest"
+
+import {
+  A,
+  CREATE,
+  first,
+  positionOf,
+  setUp,
+  stopAll,
+} from "./testing/exchange-desk"
+import {
+  dollars,
+  FAVORITE,
+  NO_LIMITS,
+  PLENTY,
+  running,
+  sent,
+  settled,
+  toTurn,
+  turnedDown,
+} from "./testing/shared-account"
+import type { Desk } from "./testing/shared-account"
+import type { Trader } from "./trader"
+
+afterEach(stopAll)
+
+const HOURLY = "KXBTCD"
+const EVENT = "KXBTCD-27JAN0512"
+const strikeAt = (strike: number): string => `${EVENT}-T${strike}`
+/** Two at or below the $60,000 of `first`, the window that closes with this hour, and two above it. */
+const STRIKES = [59_900, 60_000, 60_100, 60_200] as const
+type Strike = (typeof STRIKES)[number]
+
+/** The hour, on the exchange with the number `shard`. */
+const hourOn = (shard = first.shard): MarketSpec[] =>
+  [59_800, ...STRIKES, 60_300].map((floorStrike) =>
+    windowSpec(first.closeTs - 3_600_000, {
+      ticker: strikeAt(floorStrike),
+      eventTicker: EVENT,
+      seriesTicker: HOURLY,
+      kind: "above",
+      closeTs: first.closeTs,
+      floorStrike,
+      floorInclusive: false,
+      bands: WHOLE_CENTS,
+      shard,
+    })
+  )
+
+/** What a strike shows: YES at this many cents, our own odds of it in percent, and how many contracts are there. */
+type Shown = readonly [ask: number, odds: number, contracts?: number]
+
+/** Shows the four strikes that a look is about. Nothing is worth buying where `offers` names nothing. */
+function show(desk: Desk, offers: Partial<Record<Strike, Shown>>): void {
+  for (const strike of STRIKES) {
+    const [ask, odds, contracts = PLENTY] = offers[strike] ?? [50, 50]
+    const ticker = strikeAt(strike)
+    desk.setNight(ticker, {
+      nightTs: NOON - 12 * 3_600_000,
+      model: odds / 100,
+      tails: "window",
+    })
+    desk.show(ticker, ask - 1, ask, contracts)
+  }
+}
+
+/** A plan with nothing but the hour, or with other strategies before it. */
+const hourly = (
+  rule = LADDER_ABOVE_98,
+  ...before: { id: string; series: string }[]
+): BotControl["plan"] => ({
+  kind: "set",
+  legs: [
+    ...before.map(({ id, series }) => ({
+      id,
+      rule: FAVORITE,
+      markets: [{ series, share: 1 }],
+    })),
+    { id: "hour", rule, markets: [{ series: HOURLY, share: 1 }] },
+  ],
+})
+
+/**
+ * Half of the Kelly stake, as a new account has it. For $100 and odds of 99.8% that is
+ * $39.26, which buys 39.62 contracts at 99 cents and their fee.
+ */
+const BY_EDGE: BotMoney = {
+  bankroll: 0,
+  openedTs: 0,
+  sizing: { kind: "kelly", fraction: 0.5 },
+  minTrade: 0,
+  maxTrade: null,
+  edge: { follows: false, priorOrders: 0, halfLifeDays: 30 },
+}
+
+/** A desk with $100, the hour on its list, and a bot that the owner started. */
+async function started(
+  plan: BotControl["plan"] = hourly(),
+  shard = first.shard
+): Promise<{ desk: Desk; trader: Trader }> {
+  const desk = await setUp("real")
+  desk.exchange.floor.open(dollars(100))
+  for (const spec of hourOn(shard)) desk.list(spec)
+  const trader = desk.trader("a", {
+    series: { updown: first.seriesTicker, ladder: HOURLY },
+  })
+  await desk.arm(LADDER_ABOVE_98, {
+    limits: NO_LIMITS,
+    armedUntil: null,
+    money: BY_EDGE,
+    plan,
+  })
+  await running(desk)
+  return { desk, trader }
+}
+
+/** The market and the number of every order that the exchange got, oldest first. */
+const names = (desk: Desk): string[] =>
+  desk.exchange.requests
+    .filter(({ call }) => call === CREATE)
+    .map(({ body }) => String(body?.client_order_id).replace(/^\w+-/, ""))
+
+const holds = (desk: Desk, trader: Trader, strike: Strike): Promise<void> =>
+  desk.until(() => {
+    expect(positionOf(trader, strikeAt(strike))).toBeGreaterThan(0)
+  })
+
+describe("the order of the hour", () => {
+  it("leaves at a whole cent and to the hundredth of a contract, once an hour, and is held to the result", async () => {
+    const { desk, trader } = await started()
+    await toTurn(desk, 13)
+    show(desk, { 59_900: [99, 99.8], 60_000: [99, 99.5] })
+    await holds(desk, trader, 59_900)
+    await settled(desk, trader)
+    expect(sent(desk)).toEqual([{ contracts: 39.62, cents: 99 }])
+    expect(names(desk)).toEqual([`hour-${strikeAt(59_900)}-1`])
+    expect(turnedDown(desk)).toEqual([])
+
+    // A minute later another strike leaves more. The hour has had its order.
+    await toTurn(desk, 12)
+    show(desk, { 59_900: [99, 99.8], 60_000: [99, 99.95] })
+    await desk.pass(300)
+    expect(sent(desk)).toHaveLength(1)
+
+    const { floor } = desk.exchange
+    const before = floor.cash
+    for (const strike of STRIKES)
+      desk.settle(strikeAt(strike), strike <= 60_000 ? "yes" : "no")
+    await desk.until(() => {
+      expect(trader.state?.account.results[strikeAt(59_900)]).toBe("yes")
+    })
+    await settled(desk, trader)
+    expect(floor.cash - before).toBe(dollars(39.62))
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        problem: null,
+        counts: { legs: { hour: { bought: 1, filled: 1, markets: 1 } } },
+      })
+    })
+  })
+
+  it("buys no more than stands at the best price, and nothing after that", async () => {
+    const { desk, trader } = await started()
+    await toTurn(desk, 13)
+    show(desk, { 59_900: [99, 99.8, 7] })
+    await holds(desk, trader, 59_900)
+    await settled(desk, trader)
+    expect(sent(desk)).toEqual([{ contracts: 7, cents: 99 }])
+    await toTurn(desk, 12)
+    show(desk, { 60_000: [99, 99.8] })
+    await desk.pass(300)
+    expect(sent(desk)).toHaveLength(1)
+  })
+})
+
+describe("a person who trades the same hour by hand", () => {
+  it.each<{ where: string; strike: Strike }>([
+    { where: "the strike that the bot buys", strike: 59_900 },
+    { where: "another strike", strike: 60_100 },
+  ])(
+    "leaves less of the stake to the bot, on $where, and stays out of its trades",
+    async ({ strike }) => {
+      const { desk, trader } = await started()
+      const ticker = strikeAt(strike)
+      show(desk, { [strike]: [90, 50] })
+      desk.exchange.floor.byHand(ticker, "bid", 9_000, 10 * CONTRACT)
+      await desk.until(() => {
+        expect(positionOf(trader, ticker)).toBe(10 * CONTRACT)
+      })
+      await settled(desk, trader)
+
+      await toTurn(desk, 13)
+      show(desk, { 59_900: [99, 99.8] })
+      await desk.until(() => {
+        expect(sent(desk)).toHaveLength(1)
+      })
+      await settled(desk, trader)
+      // The person paid $9 and a fee of 6.3 cents. $39.23 less the $9 buys this.
+      expect(sent(desk)).toEqual([{ contracts: 30.51, cents: 99 }])
+      expect(desk.held(strikeAt(59_900))).toBe(
+        3_051 + (strike === 59_900 ? 10 * CONTRACT : 0)
+      )
+
+      for (const one of STRIKES) desk.settle(strikeAt(one), "yes")
+      await desk.until(async () => {
+        // A cent less the fee on each of its own contracts, and nothing of the person's.
+        expect((await desk.status())?.legs?.[0]?.pnl).toBeCloseTo(
+          dollars(30.51 * (0.01 - 0.000693)),
+          -3
+        )
+      })
+    }
+  )
+})
+
+describe("a process that dies between the order and its fill", () => {
+  it("leaves the memory, the orders and the stake of the hour to the next one", async () => {
+    // With two orders an hour, the second one shows what the next process remembers.
+    const twice = { ...LADDER_ABOVE_98, maxEntries: 2 }
+    const { desk, trader: old } = await started(hourly(twice))
+    await toTurn(desk, 13)
+    // Ten contracts of the stake are there, and no more.
+    show(desk, { 59_900: [99, 99.8, 10] })
+    // The books only change in a look, and this is the look that sends the order.
+    await desk.until(() => {
+      expect(openOrders(old.state?.ledger ?? {})).toHaveLength(1)
+    })
+    expect(positionOf(old, strikeAt(59_900))).toBe(0)
+    desk.kill(old)
+    await desk.until(() => {
+      expect(desk.held(strikeAt(59_900))).toBe(10 * CONTRACT)
+    })
+
+    const next = desk.trader("b", {
+      series: { updown: first.seriesTicker, ladder: HOURLY },
+    })
+    await holds(desk, next, 59_900)
+    await settled(desk, next)
+    expect(next.state?.run?.id).toBe(old.state?.run?.id)
+    expect(next.state?.rules).toEqual({
+      [ruleKey("hour", EVENT)]: expect.objectContaining({
+        entries: 1,
+      }) as unknown,
+    })
+
+    // The second order of the hour, on another strike, gets what the first one left of the stake: $39.25 less $9.90.
+    await toTurn(desk, 11)
+    show(desk, { 60_000: [99, 99.8] })
+    await holds(desk, next, 60_000)
+    await settled(desk, next)
+    expect(sent(desk)).toEqual([
+      { contracts: 10, cents: 99 },
+      { contracts: 29.62, cents: 99 },
+    ])
+    expect(names(desk)).toEqual([
+      `hour-${strikeAt(59_900)}-1`,
+      `hour-${strikeAt(60_000)}-2`,
+    ])
+
+    // That was the last one, whatever else is offered.
+    await toTurn(desk, 10)
+    show(desk, { 60_100: [99, 99.9] })
+    await desk.pass(300)
+    expect(sent(desk)).toHaveLength(2)
+    expect(await checkSignalLog(desk.store, desk.owner)).toMatchObject({
+      ok: true,
+    })
+  })
+})
+
+describe("an hour on another of Kalshi's exchanges than the 15-minute windows", () => {
+  const ELSEWHERE = 5
+
+  it("takes a bot there that trades nothing else, and the window's strike is read all the same", async () => {
+    const { desk, trader } = await started(hourly(), ELSEWHERE)
+    desk.exchange.floor.deposit(dollars(60), ELSEWHERE)
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        cash: dollars(60),
+      })
+    })
+    await toTurn(desk, 13)
+    show(desk, { 59_900: [99, 99.8] })
+    await holds(desk, trader, 59_900)
+    await settled(desk, trader, ELSEWHERE)
+    // The stake of the $60 that lie there.
+    expect(sent(desk)).toEqual([{ contracts: 23.77, cents: 99 }])
+  })
+
+  it("waits when another strategy comes first in the plan, and counts one look a minute", async () => {
+    const { desk, trader } = await started(
+      hourly(LADDER_ABOVE_98, { id: "btc", series: first.seriesTicker }),
+      ELSEWHERE
+    )
+    await toTurn(desk, 13)
+    desk.show(A, 50, 52, PLENTY)
+    show(desk, { 59_900: [99, 99.8] })
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        problem: expect.stringMatching(/some strategies/) as string,
+        counts: { legs: { hour: { exchange: 1 } } },
+      })
+    })
+    expect(sent(desk)).toEqual([])
+    expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
+  })
+})
