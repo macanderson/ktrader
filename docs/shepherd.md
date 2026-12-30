@@ -36,20 +36,25 @@ The same message asks for a command line, an MCP server and an API over one arch
 dynamic threshold", that can "survive losing an edge" and research a new one, with "an agent to the system in
 charge of being its shepherd", which users can ask for "financial progress reports on the trades".
 
-How this document reads those words:
+Later the same day the owner loosened two of those guards: "remove the restrictions placed on agents related to
+starting and stopping runs upgrading strategies and setting trade run settings". And the owner added one: "we
+shouldn't let anyone manipulate the data collected for a run", only a whole run on paper may be deleted, and "it
+requires the user to delete the whole run data".
 
-| The owner's words                                       | What is built against them                                                                                                                                                                    |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "everything you can configure in the app"               | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                                                                    |
-| "give itself permission"                                | Only a signed-in person gives, widens or ends a permission. No agent does, for itself or for another                                                                                          |
-| "turn itself off or on"                                 | Only a signed-in person starts, stops, arms or restarts a bot, a run or an agent. A setting at a value where the bot opens nothing new counts as a stop, and a change away from it as a start |
-| "change the assigned strategy in a live trading system" | Only a signed-in person chooses what a bot with real money trades. For a bot on paper an agent may, inside a mandate that names that bot                                                      |
-| "withdraw"                                              | No capability moves money out. A customer's Kalshi key that could is refused: `docs/platform.md`, D2                                                                                          |
-| "manipulate the records of the profits"                 | Records are only added to, the database refuses a change, and booked money is compared with Kalshi's own account. No capability of an agent writes a record                                   |
+How this document reads those words, the later ones first:
 
-The stricter reading was chosen where the words allow two: a person cannot hand the start, the stop or the
-strategy of a bot with real money to an agent either. That matches ADR 0002 and ADR 0005. To loosen it, change
-`PERSON_ONLY` in `capability.ts` and record the decision.
+| The owner's words                         | What is built against them                                                                                                                                              |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "everything you can configure in the app" | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                                              |
+| "starting and stopping runs"              | An agent starts, stops and restarts a bot and moves it to another version, with real money and on paper                                                                 |
+| "upgrading strategies"                    | An agent chooses what a bot trades, with real money and on paper                                                                                                        |
+| "setting trade run settings"              | An agent sets the money, the size and the limits of a bot                                                                                                               |
+| "give itself permission"                  | Only a signed-in person gives, widens or ends a permission. No agent does, for itself or for another                                                                    |
+| "withdraw"                                | No capability moves money out. A customer's Kalshi key that could is refused: `docs/platform.md`, D2                                                                    |
+| "manipulate the records of the profits"   | Records are only added to, the database refuses a change, and booked money is compared with Kalshi's own account. An agent can only ask for a change of effect `record` |
+| "delete the whole run data"               | A person deletes a whole run on paper. The database refuses to delete a part of one, or a run on an exchange (`packages/db/src/deleted-runs.ts`). An agent can only ask |
+
+What stays with a person is `PERSON_ONLY` in `capability.ts`. Only a decision of the owner changes it.
 
 The locks bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
 `AGENTS.md`, which removes a lock that protects the owner from the owner's own choices, leaves them standing.
@@ -69,8 +74,7 @@ refusal as one that follows them.
 | `person` | Somebody signed in to the web app, in a browser                                                                                                             | The sign-in, and `isAllowed` for what the account bought |
 | `agent`  | Every key and every token: an API key, the token of the command line, the token an MCP client got when a person signed in for it, the shepherd's credential | `callProblem`: the locks first, then the mandates        |
 
-So nothing that a program holds can open a lock. A person who wants to stop a bot from a terminal opens the
-web app.
+So nothing that a program holds can open a lock.
 
 ### Effects
 
@@ -83,21 +87,22 @@ further down.
 | `read`       | Shows something of the account                                           | yes      | inside a mandate                               |
 | `study`      | Research that touches no bot: a backtest, a saved rule, a candidate      | yes      | inside a mandate                               |
 | `setting`    | Changes how a bot trades or how the account is set up                    | yes      | inside a mandate, each number inside its range |
-| `strategy`   | Chooses what a bot trades                                                | yes      | inside a mandate, and only for a bot on paper  |
-| `power`      | Starts, stops, arms, restarts, or moves a bot to another version         | yes      | never                                          |
+| `strategy`   | Chooses what a bot trades                                                | yes      | inside a mandate                               |
+| `power`      | Starts, stops, arms, restarts, or moves a bot to another version         | yes      | inside a mandate                               |
 | `permission` | Changes what somebody may do: a mandate, a key, a member, access, a gate | yes      | never                                          |
 | `money`      | Moves money out of an account or between accounts                        | yes      | never                                          |
 | `record`     | Changes or removes what was recorded                                     | yes      | never                                          |
 
 ### Mandates
 
-Until a person can give one, every program that the owner connected has the same one: it may read and run
-backtests (`apps/web/server/capabilities/may-call.ts`). It may ask for any change, and the owner decides each.
+Until a person can give one, every program that the owner connected has the same one: it may read, run
+backtests, and change the bots and the settings (`apps/web/server/capabilities/may-call.ts`). For a locked effect
+it may ask, and the owner decides each.
 
 A `Mandate` is what a signed-in person lets one agent do for one account: capabilities and bots by their ids,
 a range for each number, a purpose, and an end or none. There is no pattern and no "all", so a mandate never
-grows by itself when a capability is added. `mandateProblem` refuses one that names a locked capability or
-whose range reaches a stop. `callProblem` checks the locks before it reads any mandate, so a mandate that
+grows by itself when a capability is added. `mandateProblem` refuses one that names a locked capability.
+`callProblem` checks the locks before it reads any mandate, so a mandate that
 reached storage some other way opens nothing. One mandate has to cover a whole call: two do not add up.
 
 A range is in the unit of its measure. A setting that is a share of the account keeps its meaning while the
@@ -116,12 +121,12 @@ It adds no rule. In this order:
 6. Carry it out against the revision that step 3 read. If somebody changed it since, start again at step 3.
 7. Write the trail: caller, capability, mandate, values before and after, outcome.
 
-| Door         | Form                                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                                                                   |
-| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list                                                   |
-| MCP server   | One tool for each capability on the list. A tool for a change writes a request and carries nothing out (`docs/agent.md`). The hints of a tool come from the effect |
-| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent                                                                |
+| Door         | Form                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                                                                           |
+| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list                                                           |
+| MCP server   | One tool for each capability on the list. A tool with a locked effect writes a request and carries nothing out (`docs/agent.md`). The hints of a tool come from the effect |
+| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent                                                                        |
 
 Each capability names the doors it is offered on and has a schema, a test and a line of help for each. A
 check lists what is missing, so the four doors cannot drift apart.
