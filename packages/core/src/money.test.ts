@@ -39,7 +39,7 @@ import { entryCost, kellyShare } from "./rules/signal"
 import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
 import { ruleWith, viewWith } from "./sim/testing"
 import { newYorkDay } from "./time"
-import { CONTRACT, DOLLAR, opposite } from "./units"
+import { CONTRACT, DOLLAR, MOST_QTY, opposite } from "./units"
 
 const ALWAYS = ruleWith()
 const WORTH = 1_000 * DOLLAR
@@ -627,6 +627,18 @@ describe("the size of a stake, without a rule and a market", () => {
           moneySizer(money(settings), WORTH, shares)(rule, "yes", PRICE, view)
         )
     }
+  })
+})
+
+describe("the size of a very large stake", () => {
+  it("ends where the dollars that it pays out can no longer be counted", () => {
+    const stake = { each: 517_500, kelly: 0.17, held: null }
+    const of = (settings: Partial<BotMoney>) =>
+      stakeQty(money(settings), 100_000 * DOLLAR, stake)
+    const vast = { sizing: { kind: "kelly", fraction: 9e9 } } as const
+    expect(of(vast)).toBe(MOST_QTY)
+    // The owner's largest trade still counts: $1,000 at 51.75 cents.
+    expect(of({ ...vast, maxTrade: 1_000 * DOLLAR })).toBe(193_236)
   })
 })
 

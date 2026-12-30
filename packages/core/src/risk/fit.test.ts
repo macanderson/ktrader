@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { PAPER_LIMITS } from "../money"
 import type { OrderRequest } from "../orders"
 import { OPEN, orderWith, viewWith } from "../sim/testing"
-import { CONTRACT, DOLLAR } from "../units"
+import { CONTRACT, DOLLAR, MOST_QTY } from "../units"
 import { openAccount, recordFill } from "./account"
 import { fitOrder } from "./fit"
 import { checkOrder } from "./limits"
@@ -95,6 +95,8 @@ describe("an order that has to fit the limits", () => {
       cut: "$1,000,000.00 in cash does not cover this order and the others that are open.",
     })
     const sized = (qty: number) => ({ ...order(1), qty })
+    // The most that the sizer asks for is cut to the same size.
+    expect(fitOrder(sized(MOST_QTY), rich)).toMatchObject({ qty: 193_236_713 })
     expect(checkOrder(sized(193_236_713), rich).ok).toBe(true)
     expect(checkOrder(sized(193_236_714), rich).ok).toBe(false)
   })

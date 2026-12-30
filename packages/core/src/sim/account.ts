@@ -15,7 +15,8 @@
  *   that another order out there may still need is not at hand. What the cash does
  *   not cover is cut off, to the hundredth of a contract, and an order that cannot
  *   pay for a hundredth is not sent. The cash is counted as the bot's last check
- *   counts it, so both of them cut an order to the same size.
+ *   counts it, so both of them cut an order to the same size. An order that was cut
+ *   to less than the smallest trade is not sent, as with the bot.
  * - The Kelly stake follows the edge that the run's own trades brought in, when the
  *   settings say so. The run keeps the tally that the bot keeps, by the same
  *   functions: every market goes into it once it has its result.
@@ -54,14 +55,20 @@ import { feePerContract, tradeFee } from "../fees"
 import type { FeeSchedule, Side } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
-import { DEFAULT_MONEY, edgeFollowing, followsEdge, moneySizer } from "../money"
+import {
+  DEFAULT_MONEY,
+  edgeFollowing,
+  followsEdge,
+  moneySizer,
+  stakeOf as costOf,
+} from "../money"
 import type { BotMoney } from "../money"
 import type { Order, OrderRequest, Position } from "../orders"
 import { flatPosition, ROUNDING } from "../risk/account"
 import type { Rule } from "../rule"
 import type { EntrySizer } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
-import { CONTRACT, MOST_QTY, PRICE_ONE } from "../units"
+import { CONTRACT, MOST_QTY, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
@@ -133,10 +140,10 @@ export function accountProblem({
 }: AccountSettings): string | null {
   if (!(Number.isSafeInteger(start) && start > 0))
     return "The account has to start with some money."
-  if (mostContracts !== null && !(mostContracts >= 1))
-    return "The largest order has to be one contract or more."
-  if (usualOffer !== null && !(usualOffer >= 1))
-    return "What the best price offers has to be one contract or more."
+  if (mostContracts !== null && !(qtyFromContracts(mostContracts) >= 1))
+    return "The largest order has to be a hundredth of a contract or more."
+  if (usualOffer !== null && !(usualOffer > 0))
+    return "What the best price offers has to be more than nothing."
   const { sizing, minTrade, maxTrade } = money
   if (!(sizeIn(sizing) > 0 && sizeIn(sizing) < Infinity))
     return "The size of a trade has to be more than zero."
@@ -394,7 +401,7 @@ export function runAccount(input: AccountInput): AccountResult {
   const most =
     settings.mostContracts === null
       ? MOST_QTY
-      : Math.min(Math.floor(settings.mostContracts * CONTRACT), MOST_QTY)
+      : Math.min(qtyFromContracts(settings.mostContracts), MOST_QTY)
   /** An order of more than this is more than the best price usually offers. */
   const offered = usualOffer === null ? Infinity : usualOffer * CONTRACT
   const inTurns = input.rule.every !== undefined
@@ -407,7 +414,7 @@ export function runAccount(input: AccountInput): AccountResult {
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
 
-  /** A trade that is not made: the settings gave it no stake, or the cash does not pay for a hundredth of a contract. */
+  /** A trade that is not made: the settings gave it no stake, or the money leaves less of it than can be bought or than the smallest trade. */
   const leaveOut = (share: Share, why: "no stake" | "no cash"): void => {
     // The rule asks again at every look, or for the rest of a turn whose bid was refused. That is still one trade.
     if (share.isRefused) return
@@ -442,7 +449,8 @@ export function runAccount(input: AccountInput): AccountResult {
    * about the same market in accounts of other sizes, with what is held grown
    * alike. So none of its sums is written down a second time here: its answer in
    * a vast account without bounds says how fast the size grows, its answer in a
-   * tiny account is the least it buys, and its answer in a vast one the most.
+   * tiny account is the least it buys, and its answer in a vast one the most. It
+   * gives no size above `MOST_QTY`, so a large one is not asked about a vaster account.
    */
   const growthOf = (
     qty: Qty,
@@ -461,11 +469,26 @@ export function runAccount(input: AccountInput): AccountResult {
           cost: position.cost * times,
         },
       })
+    const times = ask(unbound, 1) < MOST_QTY / FINE / 2 ? FINE : 1
     return {
-      raw: ask(unbound, FINE) / FINE,
+      raw: ask(unbound, times) / times,
       least: ask(money, 1 / VAST),
       most: money.maxTrade === null ? Infinity : ask(money, VAST),
     }
+  }
+
+  /**
+   * The least of an order that still goes out once the money has cut it: what the
+   * smallest trade buys at the order's own limit, or a little less than the sizer
+   * asks for at least, because room for rounding may come off.
+   */
+  const smallestOf = (
+    order: Priced,
+    { least, most: largest }: Growth
+  ): number => {
+    const paid = paidBy(order)
+    const each = paid + feePerContract(paid, fees, "taker")
+    return Math.min(minTrade / each, least - FOR_ROUNDING / paid, largest)
   }
 
   const hooksOf = (share: Share): Hooks => ({
@@ -528,24 +551,27 @@ export function runAccount(input: AccountInput): AccountResult {
       const free = cash - share.cash + mine - elsewhere - needed
       const payable = Math.max(0, paidForBy(free, order, fees) - freed)
       const bought = Math.min(wanted, Math.floor(payable + NEARLY))
-      if (bought <= 0) {
-        // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
-        if (order.qty < answer.qty) return freed
-        if (wanted > 0) {
-          leaveOut(share, "no cash")
-          const signal = follows ? answer.unbought() : null
-          if (signal !== null)
-            share.unbought.set(inTurns ? String(ts) : side, { ...signal, side })
-        } else capped++
-        return freed
-      }
-      share.isRefused = false
       const cut: Cut =
         paidBy(order) * (wanted - bought) > FOR_ROUNDING
           ? "trimmed"
           : wanted < asked
             ? "capped"
             : null
+      // The owner wants no trade below the smallest one. What only made room for rounding does not count as cut.
+      const isBelow =
+        cut !== null &&
+        costOf({ ...order, qty: freed + bought }, fees) < minTrade
+      if (bought <= 0 || isBelow) {
+        const left = isBelow ? 0 : freed
+        // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
+        if (order.qty < answer.qty) return left
+        leaveOut(share, "no cash")
+        const signal = follows ? answer.unbought() : null
+        if (signal !== null)
+          share.unbought.set(inTurns ? String(ts) : side, { ...signal, side })
+        return left
+      }
+      share.isRefused = false
       // How much of the size this order opens. The rest sets off what is held, or the bid of the turn has bought it.
       const part = asked / answer.qty
       const sized: Sized = {
@@ -556,6 +582,7 @@ export function runAccount(input: AccountInput): AccountResult {
           most: growth.most * part,
           cap: bound,
           cash: payable,
+          floor: Math.ceil(smallestOf(order, growth) * part - NEARLY),
         },
       }
       // Whether the order trades is not known yet. It is counted when it does.
@@ -876,7 +903,8 @@ export function drawDays(count: number, random: Random): number[] {
  * it need be a whole number. In an account `scale` times as large the sizer wants `raw`
  * times `scale`, kept between `least` and `most`. A size that is fixed has no
  * `raw`, and its `least` is that size. The order then stops at `cap`, the largest
- * order, and at what the cash pays for, which grows with the account.
+ * order, and at what the cash pays for, which grows with the account. When that
+ * leaves less than `floor`, by the smallest trade, the order does not go out.
  */
 export interface Scaling {
   raw: number
@@ -884,6 +912,7 @@ export interface Scaling {
   most: number
   cap: number
   cash: number
+  floor: number
 }
 
 type Growth = Pick<Scaling, "raw" | "least" | "most">
@@ -893,11 +922,12 @@ type Growth = Pick<Scaling, "raw" | "least" | "most">
  * hundredth of a contract, as the bot buys them, and none where it is less than one.
  */
 export function sizeAt(
-  { raw, least, most, cap, cash }: Scaling,
+  { raw, least, most, cap, cash, floor }: Scaling,
   scale: number
 ): Qty {
-  const size = Math.min(cap, cash * scale, most, Math.max(least, raw * scale))
-  return Math.floor(size + NEARLY)
+  const wanted = Math.min(most, Math.max(least, raw * scale))
+  const size = Math.floor(Math.min(wanted, cap, cash * scale) + NEARLY)
+  return size < floor ? 0 : size
 }
 
 /**
@@ -906,10 +936,11 @@ export function sizeAt(
  * other way round.
  */
 export function scaleFor(
-  { raw, least, most, cap, cash }: Scaling,
+  { raw, least, most, cap, cash, floor }: Scaling,
   qty: Qty
 ): number {
-  const size = qty - NEARLY
+  // The first hundredths come all at once, with the smallest trade.
+  const size = Math.max(qty, floor) - NEARLY
   if (size > cap || size > most) return Infinity
   // The cash has to pay for it, and the sizer has to ask for it.
   return Math.max(size / cash, least >= size ? 0 : size / raw)
@@ -951,7 +982,8 @@ interface Day {
  * profit is read from a row of account sizes that were worked out ahead of time, on
  * the straight line between the two nearest. That is at most a hundredth of a
  * contract for each order off, a little more right where an order reaches a bound.
- * An account beyond either end of that row is counted order by order.
+ * An account beyond either end of that row is counted order by order, and so is every
+ * account that has a smallest trade: there an order jumps from nothing to that size.
  */
 export function dayBook(days: number): {
   /** A market that began on `day` and made `profit` in all, with the orders that opened its positions. */
@@ -1012,6 +1044,12 @@ function profitIn({
   orders,
   fixed,
 }: Day): (scale: number) => number {
+  const counted = (scale: number): number =>
+    orders.reduce(
+      (sum, [made, scaling]) => sum + made * sizeAt(scaling, scale),
+      fixed
+    )
+  if (orders.some(([, { floor }]) => floor > 1)) return counted
   const last = profits.length - 1
   const [smallest, least] = [SCALES[0] ?? 1, profits[0] ?? 0]
   const largest = SCALES[last] ?? 1
@@ -1037,11 +1075,7 @@ function profitIn({
     sums[i] = sum
   })
   return (scale) => {
-    if (!(scale >= smallest && scale < largest))
-      return orders.reduce(
-        (sum, [made, scaling]) => sum + made * sizeAt(scaling, scale),
-        fixed
-      )
+    if (!(scale >= smallest && scale < largest)) return counted(scale)
     if (scale < limit) {
       // How many of the steps this account has reached.
       let [low, high] = [0, from.length]

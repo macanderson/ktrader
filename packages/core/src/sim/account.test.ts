@@ -7,7 +7,7 @@ import { DEFAULT_EDGE } from "../edge-track"
 import type { EdgeFollowing } from "../edge-track"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
-import { DEFAULT_MONEY, moneySizer, PAPER_LIMITS } from "../money"
+import { DEFAULT_MONEY, moneySizer, PAPER_LIMITS, stakeOf } from "../money"
 import type { MoneySizing } from "../money"
 import type { Position } from "../orders"
 import { flatPosition, openAccount, STANDARD_FEES } from "../risk/account"
@@ -484,8 +484,22 @@ describe("an account that trades a rule", () => {
     expect(trade(atAnyPrice, [cheap], account)).toMatchObject({
       end: start - 96_313_981_631_000,
       fees: 6_241_989_083_600,
-      capped: 1,
+      // Nobody set a largest order, so none was cut to it.
+      capped: 0,
       trimmed: 0,
+    })
+  })
+
+  it("takes a part of a contract for the largest order", () => {
+    // 0.29 times 100 is a little less than 29 to a computer. The order still buys all of the 29 hundredths.
+    const account = money(
+      { kind: "contracts", contracts: 3 },
+      { mostContracts: 0.29 }
+    )
+    expect(trade(BUY, [calm()], account)).toMatchObject({
+      end: 100 * DOLLAR + won(0.29),
+      trades: 1,
+      capped: 1,
     })
   })
 
@@ -965,15 +979,22 @@ describe("an account that trades a rule", () => {
 })
 
 describe("the cash check of an account", () => {
-  /** How much of an order an account that starts with `start` lets go out. */
-  function sizeOf(start: number, ...asked: Parameters<Fit>): number {
+  /** How much of an order an account that starts with `start` lets go out, when its owner wants no trade below `minTrade`. */
+  function sizeOf(
+    { start, minTrade = 0 }: { start: number; minTrade?: number },
+    ...asked: Parameters<Fit>
+  ): number {
     let qty = -1
+    const sizing = { kind: "contracts", contracts: 1 } as const
     runAccount({
       rule: BUY,
       markets: [calm()],
       from: OPEN,
       to: OPEN + 15 * MINUTE,
-      settings: money({ kind: "contracts", contracts: 1 }, { start }),
+      settings: money(sizing, {
+        start,
+        money: { sizing, minTrade, maxTrade: null },
+      }),
       fees: STANDARD_FEES,
       seed: 1,
       // A market that is over at once: only the account is asked.
@@ -997,7 +1018,7 @@ describe("the cash check of an account", () => {
     const between = (low: number, high: number): number =>
       low + Math.floor(random.uniform() * (high - low + 1))
     const { spec } = viewWith()
-    const seen = { whole: 0, smaller: 0, nothing: 0 }
+    const seen = { whole: 0, smaller: 0, nothing: 0, below: 0 }
     for (let round = 0; round < 4_000; round++) {
       // From a tenth of a cent to a thousand dollars, and from a hundredth of a contract to a thousand of them.
       const start = Math.round(10 ** (3 + 6 * random.uniform()))
@@ -1046,15 +1067,21 @@ describe("the cash check of an account", () => {
         limits: PAPER_LIMITS,
       })
       const fits = bot.ok ? bot.qty : 0
-      expect(sizeOf(start, order, OPEN + MINUTE, held, waits, false)).toBe(fits)
+      const asked = [order, OPEN + MINUTE, held, waits, false] as const
+      expect(sizeOf({ start }, ...asked)).toBe(fits)
       if (fits === 0) seen.nothing++
       else if (fits < order.qty) seen.smaller++
       else seen.whole++
+
+      // The bot sends nothing when a limit left less than the smallest trade (`fit` in apps/bot/src/trader.ts).
+      const minTrade = Math.round(10 ** (3 + 6 * random.uniform()))
+      const costs = stakeOf({ ...order, qty: fits }, spec.fees)
+      const isBelow = bot.ok && bot.cut !== null && costs < minTrade
+      if (isBelow) seen.below++
+      expect(sizeOf({ start, minTrade }, ...asked)).toBe(isBelow ? 0 : fits)
     }
-    // All three happen often enough to count for something.
-    expect(Math.min(seen.whole, seen.smaller, seen.nothing)).toBeGreaterThan(
-      100
-    )
+    // All four happen often enough to count for something.
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(100)
   })
 })
 
@@ -1390,14 +1417,16 @@ describe("an account and the run it belongs to", () => {
     expect(accountProblem(money(one, { start: 0.5 }))).toBe(
       "The account has to start with some money."
     )
-    expect(accountProblem(money(one, { mostContracts: 0 }))).toBe(
-      "The largest order has to be one contract or more."
-    )
+    for (const mostContracts of [0, 0.004, Number.NaN])
+      expect(accountProblem(money(one, { mostContracts }))).toBe(
+        "The largest order has to be a hundredth of a contract or more."
+      )
+    expect(accountProblem(money(one, { mostContracts: 0.01 }))).toBeNull()
     expect(accountProblem(money(one, { usualOffer: 0 }))).toBe(
-      "What the best price offers has to be one contract or more."
+      "What the best price offers has to be more than nothing."
     )
     expect(accountProblem(money(one, { usualOffer: null }))).toBeNull()
-    expect(accountProblem(money(one, { usualOffer: 1 }))).toBeNull()
+    expect(accountProblem(money(one, { usualOffer: 0.5 }))).toBeNull()
     for (const sizing of [
       { kind: "kelly", fraction: 0 },
       { kind: "percent", percent: Number.NaN },
@@ -1609,6 +1638,7 @@ describe("an order in an account of another size", () => {
     most: Infinity,
     cap: 2_000 * CONTRACT,
     cash: 193.7 * CONTRACT,
+    floor: 0,
   }
 
   it("grows with the account until it reaches the largest order", () => {
@@ -1662,6 +1692,19 @@ describe("an order in an account of another size", () => {
     // A twentieth of the cash pays for 9.685 contracts.
     expect(contracts(bound, 0.05)).toBe(9.68)
   })
+
+  it("does not go out where the cash leaves less than the smallest trade", () => {
+    const bound = {
+      ...free,
+      raw: 3 * CONTRACT,
+      least: 20 * CONTRACT,
+      floor: 20 * CONTRACT,
+    }
+    expect(contracts(bound, 1)).toBe(20)
+    // Eleven hundredths of the cash pay for 21.3 contracts, and a tenth of it for 19.37.
+    expect(contracts(bound, 0.11)).toBe(20)
+    expect(contracts(bound, 0.1)).toBe(0)
+  })
 })
 
 describe("the account in which an order gets so large", () => {
@@ -1672,6 +1715,7 @@ describe("the account in which an order gets so large", () => {
     most: Infinity,
     cap: 2_000 * CONTRACT,
     cash: 193.7 * CONTRACT,
+    floor: 0,
   }
   const scaleOf = (scaling: Scaling, contracts: number): number =>
     scaleFor(scaling, Math.round(contracts * CONTRACT))
@@ -1718,19 +1762,24 @@ describe("the account in which an order gets so large", () => {
     const random = createRandom(11)
     for (let round = 0; round < 2_000; round++) {
       // Orders of every kind: with and without a least, a largest trade, a largest order, and short of cash or not.
+      const least =
+        random.uniform() < 0.5 ? Math.floor(random.uniform() * 4 * CONTRACT) : 0
+      const most =
+        random.uniform() < 0.3 ? random.uniform() * 60 * CONTRACT : Infinity
       const scaling: Scaling = {
         raw: random.uniform() < 0.2 ? 0 : random.uniform() * 40 * CONTRACT,
-        least:
-          random.uniform() < 0.5
-            ? Math.floor(random.uniform() * 4 * CONTRACT)
-            : 0,
-        most:
-          random.uniform() < 0.3 ? random.uniform() * 60 * CONTRACT : Infinity,
+        least,
+        most,
         cap:
           random.uniform() < 0.3
             ? Math.ceil(random.uniform() * 50 * CONTRACT)
             : Infinity,
         cash: random.uniform() * 80 * CONTRACT,
+        // A smallest trade is never more than the least that the sizer asks for.
+        floor:
+          random.uniform() < 0.5
+            ? Math.floor(random.uniform() * Math.min(least, most))
+            : 0,
       }
       const scale = 10 ** (random.uniform() * 4 - 2)
       const has = sizeAt(scaling, scale)
@@ -1751,6 +1800,7 @@ describe("a day in an account of another size", () => {
       most: Infinity,
       cap: 2_000 * CONTRACT,
       cash: 193 * CONTRACT,
+      floor: 0,
     },
   }
   /** Ten contracts, whatever the account is worth. They cost 5.175 dollars, and the cash paid for 212. */
@@ -1762,6 +1812,7 @@ describe("a day in an account of another size", () => {
       most: Infinity,
       cap: 2_000 * CONTRACT,
       cash: 212 * CONTRACT,
+      floor: 0,
     },
   }
   /** Three days of an account that began with 100 dollars: it made 10, then nothing, then lost the ten contracts. */
@@ -1818,7 +1869,14 @@ describe("a day in an account of another size", () => {
     // that it buys at least. The cash paid for two and a half.
     const one: Sized = {
       stake: 5_175,
-      scaling: { raw: 0.5, least: 1, most: Infinity, cap: Infinity, cash: 2.5 },
+      scaling: {
+        raw: 0.5,
+        least: 1,
+        most: Infinity,
+        cap: Infinity,
+        cash: 2.5,
+        floor: 0,
+      },
     }
     const book = dayBook(1)
     book.add(0, DOLLAR, [one])
@@ -1843,6 +1901,7 @@ describe("a day in an account of another size", () => {
         most: Infinity,
         cap: Infinity,
         cash: 30 * CONTRACT,
+        floor: 0,
       },
     }
     const book = dayBook(1)
@@ -1905,6 +1964,7 @@ describe("a day in an account of another size", () => {
         most: Infinity,
         cap: 2_000 * CONTRACT,
         cash: 9_000 * CONTRACT,
+        floor: 0,
       },
     }
     const book = dayBook(1)
@@ -2149,6 +2209,78 @@ describe("drawing the days again", () => {
         high: end,
         profitable: 1,
       })
+    })
+
+    it("stops where the money leaves less than the smallest trade, in every order of the days, as the bot does", () => {
+      // One percent of the account is less than the smallest trade of $5. That takes 9.67 contracts for $5.0043.
+      const sizing = { kind: "percent", percent: 1 } as const
+      const atLeast = (
+        start: number,
+        changes: Partial<AccountSettings> = {}
+      ): AccountSettings =>
+        money(sizing, {
+          start,
+          money: { sizing, minTrade: 5 * DOLLAR, maxTrade: null },
+          ...changes,
+        })
+      const losers = winners.map(
+        (market) => ({ ...market, result: "no" }) as const
+      )
+      // $112 pay for 22 of them. The $1.9054 that are left pay for 3.66 contracts, and that is too small a trade.
+      const start = 112 * DOLLAR
+      const result = trade(BUY, losers, atLeast(start), { seed: 7 })
+      expect(result).toMatchObject({
+        end: 1_905_400,
+        trades: 22,
+        trimmed: 0,
+        skipped: 18,
+      })
+      // The same draws, played by hand. The days without a trade have none in another order either.
+      const random = createRandom(7)
+      const ends = Array.from({ length: PATHS }, () => {
+        let worth = start
+        for (const day of drawDays(40, random))
+          if (day < 22 && worth >= 5 * DOLLAR) worth -= 5_004_300
+        return worth
+      }).sort((a, b) => a - b)
+      expect(result.range).toMatchObject({
+        low: ends[99],
+        middle: ends[999],
+        high: ends[1_899],
+      })
+      expect(ends[99]).toBe(1_905_400)
+
+      // $5 pay for 9.64 contracts and the cent for rounding. That is 1.5¢ less than was asked for, which is
+      // what room for rounding takes, so the order goes out. $4.99 pay for 9.62, which is 2.5¢ less.
+      expect(trade(BUY, [calm()], atLeast(5 * DOLLAR))).toMatchObject({
+        end: 5 * DOLLAR + won(9.64),
+        trades: 1,
+        skipped: 0,
+      })
+      expect(trade(BUY, [calm()], atLeast(4.99 * DOLLAR))).toMatchObject({
+        end: 4.99 * DOLLAR,
+        trades: 0,
+        skipped: 1,
+      })
+      // The largest order can leave too little as well.
+      const small = atLeast(100 * DOLLAR, { mostContracts: 5 })
+      expect(trade(BUY, [calm()], small)).toMatchObject({
+        end: 100 * DOLLAR,
+        trades: 0,
+        capped: 0,
+        skipped: 1,
+      })
+    })
+
+    it("grows an account of a billion dollars by the same share every day, in every order of the days", () => {
+      // One percent of it buys 19 million contracts on the first day, and each day wins 48.25¢ for every 51.75¢.
+      const start = 1_000_000_000 * DOLLAR
+      const account = money({ kind: "percent", percent: 1 }, { start })
+      const { end, range } = trade(BUY, winners, account)
+      expect(end / start).toBeCloseTo((1 + (0.01 * 0.4825) / 0.5175) ** 40, 6)
+      const { low, high } = range ?? noRange
+      expect(low / end).toBeCloseTo(1, 6)
+      expect(high / end).toBeCloseTo(1, 6)
     })
 
     it("buys a hundredth of a contract where the stake is too small for one, in every order of the days", () => {

@@ -112,7 +112,8 @@ export interface AccountResult {
   trades: number
   /**
    * Orders cut down to `mostContracts`, and trades left out because the cash at
-   * hand did not pay for a hundredth of one. A rule that looks again and again counts
+   * hand did not pay for a hundredth of one, or because what was left of an order that
+   * was cut is less than the smallest trade. A rule that looks again and again counts
    * once until it gets in. A rule that buys in turns counts every turn. An order
    * is in one of these counts at most: left out, or else cut to the cash, or else
    * cut to the bound. An order that was cut counts once it trades: one that went

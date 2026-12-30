@@ -488,6 +488,9 @@ export interface StakeCase {
  * the price the rule saw, so the largest trade is counted at the most the order
  * may pay. Then no fill makes the trade larger than the owner set.
  *
+ * No size is above `MOST_QTY`, where the dollars that it pays out can no longer be
+ * counted. An order for more could not be checked, so it would not go out at all.
+ *
  * A Kelly stake is what one result may cost, however many trades it takes to get
  * there. So what is already held on the same side of the same contract comes off
  * it. Without that, a rule that buys every minute would bet it many times over.
@@ -541,7 +544,8 @@ export function stakeQty(
     maxTrade === null
       ? Infinity
       : buys(maxTrade, sizes.boundAtLimit ? eachAtMost : each)
-  const qty = Math.min(Math.max(wanted, least), most)
+  const countable = Math.floor(MOST_QTY / step) * step
+  const qty = Math.min(Math.max(wanted, least), most, countable)
   return qty >= 1 ? qty : 0
 }
 
