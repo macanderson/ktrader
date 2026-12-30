@@ -263,7 +263,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its newest backtest, and which bot it is assigned to.",
+      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its newest backtest with its K Profit Score and K Safety Score, and which bot it is assigned to.",
     needs: "backtest",
     effect: "read",
     input: nothing,

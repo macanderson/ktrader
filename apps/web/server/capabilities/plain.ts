@@ -9,6 +9,7 @@ import type {
   RiskLimits,
   Rule,
 } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
 import type {
   BotTrade,
@@ -46,6 +47,7 @@ import { setupWords } from "../../app/bot/setup-words"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
+import type { RunMoney } from "../../lib/backtest/api"
 
 /** Cents, contracts and dollars all have two decimals in their stored units, or six. */
 const HUNDREDTHS = 100
@@ -156,16 +158,32 @@ export const plainStats = (stats: BacktestStats) => ({
   bestDayDollars: inDollars(stats.bestDay),
 })
 
-/** What an account made of a run: the money at its start and at its end. */
-export const plainMoney = ({
-  start,
-  end,
+/** The K scores of a backtest, or why it has none. Null is too few days, missing is a run from before the scores. */
+const plainKScores = (scores: KScores | null | undefined) =>
+  scores
+    ? {
+        kProfitScore: scores.profit,
+        kSafetyScore: scores.safety,
+        outOf: 100,
+        replays: scores.paths,
+        daysOfEachReplay: scores.days,
+        startDollars: inDollars(scores.start),
+        worstTwentiethDollars: inDollars(scores.low),
+        middleDollars: inDollars(scores.middle),
+        bestTwentiethDollars: inDollars(scores.high),
+        endedAboveTheStartPercent: inPercent(scores.profitable),
+        lostNearlyEverythingPercent: inPercent(scores.dead),
+        typicalFallFromAHighPercent: inPercent(scores.fall),
+      }
+    : { none: scores === null ? "Too few days to score" : "Not scored yet" }
+
+/** What an account made of a run: the money at its start and at its end, and the K scores. */
+export const plainMoney = ({ start, end, days, kScores }: RunMoney) => ({
+  startDollars: inDollars(start),
+  endDollars: inDollars(end),
   days,
-}: {
-  start: Micros
-  end: Micros
-  days: number
-}) => ({ startDollars: inDollars(start), endDollars: inDollars(end), days })
+  kScores: plainKScores(kScores),
+})
 
 export const plainTrade = (trade: BotTrade) => ({
   ticker: trade.ticker,

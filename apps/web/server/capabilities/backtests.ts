@@ -126,7 +126,12 @@ export const accountOf = ({
 })
 
 const plainAccount = (made: AccountResult) => ({
-  ...plainMoney({ start: made.settings.start, end: made.end, days: made.days }),
+  ...plainMoney({
+    start: made.settings.start,
+    end: made.end,
+    days: made.days,
+    kScores: made.kScores,
+  }),
   size: sizingSentence(made.settings.money.sizing),
   tradingDays: made.tradingDays,
   trades: made.trades,
