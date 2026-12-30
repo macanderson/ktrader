@@ -1,6 +1,81 @@
-import { describe, expect, it } from "vitest"
+import { readdir, readFile } from "node:fs/promises"
+import path from "node:path"
 
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { eventLine } from "./agent/turn"
+import { logError } from "./log"
 import { withoutSecrets } from "./secrets"
+import { loggedLines } from "./testing"
+
+/** What the agent's ways in and its providers use. Made up: they open nothing. */
+const OF_THE_AGENT = {
+  AGENT_ACCESS_TOKEN: "a-made-up-token-for-programs-0123456789",
+  OPENROUTER_API_KEY: "sk-made-up-0123456789",
+  STELLA_TOKEN: "a-made-up-token-for-the-engine",
+}
+
+/** Settings that the code reads and whose values anyone may see. */
+const OPEN = [
+  "AGENT_MODELS",
+  "AGENT_TURN_LIMIT_USD",
+  "JOURNAL_LIMIT_MB",
+  "KTRADER_SAMPLE_RECORDS",
+  "NODE_ENV",
+  "OWNER_LOCK",
+  "RECORDER_SHIFT_MINUTES",
+  "SOURCE_CONTACT",
+  "STELLA_URL",
+  "VERCEL_DEPLOYMENT_ID",
+  "VERCEL_ENV",
+  "VERCEL_GIT_COMMIT_REF",
+  "VERCEL_GIT_COMMIT_SHA",
+  "VERCEL_PROJECT_PRODUCTION_URL",
+  "VERCEL_REGION",
+  "VERCEL_URL",
+]
+
+const ROOT = path.resolve(import.meta.dirname, "..", "..", "..")
+/** A setting that is read, whatever the object is called that holds them. */
+const SETTING =
+  /(?:(?<=[\w)\]])(?<!\bNumber|\bconstants)\??\.|\[")([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g
+
+/** The code below a folder, without what was installed or built and without the tests. */
+async function codeBelow(folder: string): Promise<string[]> {
+  const entries = await readdir(path.join(ROOT, folder), {
+    withFileTypes: true,
+  })
+  const found = await Promise.all(
+    entries.map(async (entry) => {
+      const name = path.join(folder, entry.name)
+      if (entry.isDirectory())
+        return /^(node_modules|\.next|e2e)$/.test(entry.name)
+          ? []
+          : await codeBelow(name)
+      return /(?<!\.test)\.tsx?$/.test(entry.name) ? [name] : []
+    })
+  )
+  return found.flat()
+}
+
+/** Every setting that the web app and the packages read, with a file that reads it. */
+async function settingsRead(): Promise<Map<string, string>> {
+  const files = await Promise.all(["apps/web", "packages"].map(codeBelow))
+  const read = await Promise.all(
+    files.flat().map(async (file) => {
+      const text = await readFile(path.join(ROOT, file), "utf8")
+      return [...text.matchAll(SETTING)].map(
+        ([, name = ""]) => [name, file] as const
+      )
+    })
+  )
+  return new Map(read.flat())
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
 
 describe("withoutSecrets", () => {
   const env = {
@@ -57,6 +132,58 @@ describe("withoutSecrets", () => {
       )
     ).toBe("[hidden] / set-in-december")
   })
+
+  it("knows a key, a token, a secret and a password by the end of the name", () => {
+    // Nobody named these in the code. The next setting of this kind is hidden all the same.
+    for (const name of ["NEW_KEY", "NEW_TOKEN", "NEW_SECRET", "NEW_PASSWORD"]) {
+      expect(
+        withoutSecrets("Refused made-up-value.", { [name]: "made-up-value" }),
+        name
+      ).toBe("Refused [hidden].")
+      const note = { [`${name}_NOTE`]: "made-up-value" }
+      expect(withoutSecrets("Refused made-up-value.", note), name).toBe(
+        "Refused made-up-value."
+      )
+    }
+  })
+
+  it("hides every setting that the code reads, unless it is known to be open", async () => {
+    const read = await settingsRead()
+    for (const name of [...Object.keys(OF_THE_AGENT), "DATABASE_URL"])
+      expect([...read.keys()]).toContain(name)
+    const unknown = [...read].filter(
+      ([name]) =>
+        !OPEN.includes(name) &&
+        withoutSecrets("made-up-value", { [name]: "made-up-value" }) !==
+          "[hidden]"
+    )
+    expect(
+      unknown.map(([name, file]) => `${name} in ${file}`),
+      "Add each to SECRET_NAMES in server/secrets.ts, or to OPEN in this file when anyone may see its value."
+    ).toEqual([])
+  })
+
+  it.each(Object.entries(OF_THE_AGENT))(
+    "keeps %s out of the log and out of what the page is sent",
+    (name, value) => {
+      vi.stubEnv(name, value)
+      const lines = loggedLines()
+      logError("asking a model", new Error(`No such key: ${value}`))
+      expect(lines()).toMatchObject([
+        { causes: [{ message: "No such key: [hidden]" }] },
+      ])
+      const text = `A model answered 401: ${value}`
+      const line = eventLine({
+        type: "end",
+        ok: false,
+        text,
+        costUsd: 0,
+        models: [],
+      })
+      expect(line).toContain("A model answered 401: [hidden]")
+      expect(line).not.toContain(value)
+    }
+  )
 
   it("leaves ordinary words and other settings alone", () => {
     const text = "It ran production-like for 25 seconds. That was short."

@@ -145,5 +145,9 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.
 
+What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
+`apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
+code reads one that nobody sorted.
+
 A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
 Blob store.
