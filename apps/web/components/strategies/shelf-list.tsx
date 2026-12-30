@@ -60,7 +60,7 @@ export function ShelfList({
 }
 
 function Row({
-  each: { row, lines },
+  each: { row, lines, bots },
   assigning,
 }: {
   each: ShelfRow
@@ -75,7 +75,7 @@ function Row({
           <span className="grid min-w-0 gap-1">
             <span className="font-semibold text-pretty">{row.title}</span>
             <Contracts lines={lines} />
-            <Duty row={row} />
+            <Duty bots={bots} isOffered={row.isOffered} />
           </span>
           {scores === null ? (
             <span className="max-w-36 text-right text-ui text-muted-foreground md:col-span-2">
@@ -129,20 +129,18 @@ const SIDES_SHORT: Record<BotSide, string> = {
 }
 
 /** Which bots trade it, and which ones will. Nothing for a strategy that no bot has. */
-function Duty({ row: { assigned, trading, isOffered } }: { row: StrategyRow }) {
-  if (assigned.length === 0 && trading.length === 0 && isOffered) return null
+function Duty({
+  bots,
+  isOffered,
+}: Pick<ShelfRow, "bots"> & Pick<StrategyRow, "isOffered">) {
+  if (bots.length === 0 && isOffered) return null
   return (
     <span className="flex flex-wrap gap-1.5">
-      {(["real", "paper"] as const).flatMap((side) =>
-        trading.includes(side) || assigned.includes(side)
-          ? [
-              <Badge key={side} variant="outline">
-                {SIDES_SHORT[side]}{" "}
-                {trading.includes(side) ? "trades it" : "has it, not running"}
-              </Badge>,
-            ]
-          : []
-      )}
+      {bots.map(({ side, isRunning }) => (
+        <Badge key={side} variant="outline">
+          {SIDES_SHORT[side]} {isRunning ? "trades it" : "has it, not running"}
+        </Badge>
+      ))}
       {!isOffered && (
         <Badge variant="secondary">No longer offered to a bot</Badge>
       )}

@@ -10,7 +10,12 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
-import { growsFrom, legsOf, rulesOf } from "@ktrader/core/plan-legs"
+import {
+  EVERY_SERIES,
+  growsFrom,
+  legsOf,
+  rulesOf,
+} from "@ktrader/core/plan-legs"
 import { type DayTally, summarizeDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
@@ -157,6 +162,8 @@ export interface StrategyRow {
   assigned: BotSide[]
   /** The bots whose run under way trades it. */
   trading: BotSide[]
+  /** The same for each contract type: where each bot trades it, or will from its next start on. */
+  duty: { side: BotSide; series: string; isRunning: boolean }[]
   /** Where the stakes of its parts that grow are now and where they began, a line each. */
   stakes: string[]
 }
@@ -498,7 +505,10 @@ function onDutyOf(reading: BotReading | null): OnDuty[] {
       const hash = hashOf(rule)
       return hash === null
         ? []
-        : markets.map(({ series }) => ({ hash, series }))
+        : // Nobody can say which contracts a rule for all of them buys.
+          markets.flatMap(({ series }) =>
+            series === EVERY_SERIES ? [] : [{ hash, series }]
+          )
     }
   )
   const legs = status?.legs?.flatMap(({ strategy, markets }) =>
@@ -599,8 +609,8 @@ export interface Everything extends StrategiesRead {
 
 /** Everything on the Strategies page. */
 export interface StrategiesPage extends StrategiesRead {
-  /** The stored record of what the bots made beside what the tests had promised. */
-  tracks: NamedTrack[]
+  /** The stored record of what the bots made beside what the tests had promised. Null when it could not be read. */
+  tracks: NamedTrack[] | null
   /** What the nights made of our setups. Null when that could not be read. */
   setupTests: SetupTests | null
   /** What each bot says, for the setups that it can take. */
@@ -717,6 +727,10 @@ export async function readEverything(
     paper: tradedHashes(readings.paper),
     real: tradedHashes(readings.real),
   }
+  const onDuty = {
+    paper: onDutyOf(readings.paper),
+    real: onDutyOf(readings.real),
+  }
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
   const backtests = await withRecord(bots.paper, found.backtests).catch(
@@ -758,6 +772,11 @@ export async function readEverything(
       backtested: (hash !== null && backtests.get(hash)) || null,
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
+      duty: (["real", "paper"] as const).flatMap((side) =>
+        onDuty[side]
+          .filter((one) => one.hash === hash)
+          .map(({ series, isRunning }) => ({ side, series, isRunning }))
+      ),
       stakes: stakeLines(hash, base.rule, readings),
     }
   }
@@ -841,7 +860,7 @@ export async function readEverything(
     problems: [...new Set(problems)],
     byHash,
     assigned,
-    onDuty: { paper: onDutyOf(readings.paper), real: onDutyOf(readings.real) },
+    onDuty,
     fills: found.fills,
     daysOf: (side, hash, series) =>
       found.runs[side].find((one) => one.hash === hash)?.days.get(series) ?? [],

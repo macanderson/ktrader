@@ -86,6 +86,7 @@ const row = (more: Partial<StrategyRow> = {}): StrategyRow => ({
   backtested: null,
   assigned: [],
   trading: [],
+  duty: [],
   stakes: [],
   ...more,
 })

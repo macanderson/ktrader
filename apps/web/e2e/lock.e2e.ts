@@ -110,6 +110,8 @@ test.describe("locked with a key", () => {
       "/levels",
       "/flow",
       "/markets",
+      "/markets/btc-updown-15",
+      "/markets/btc-above-60",
       "/backtest",
       "/news",
       "/journal",
@@ -164,8 +166,8 @@ test.describe("locked with a key", () => {
     await page.goto("/sign-in?next=%2F%2Fexample.com")
     // Signed in already: the sign-in page leads on, and not to where it was told.
     expect(page.url()).toBe(addressOf(LOCKED_PORT) + "/")
-    await page.goto("/sign-in?next=%2Flevels")
-    expect(where(page)).toBe("/levels")
+    await page.goto("/sign-in?next=%2Fflow")
+    expect(where(page)).toBe("/flow")
   })
 
   test("an address under /api answers 401 without the cookie", async ({
@@ -295,7 +297,7 @@ test.describe("locked with a key", () => {
     await page.waitForURL("**/bot?practice=1")
     await expect(
       seen(page.getByRole("main")).getByRole("button", {
-        name: "Show the history",
+        name: "All trades",
       })
     ).toBeVisible()
     // The session ends: it ran out, or the owner signed out in another tab.
@@ -333,7 +335,7 @@ test.describe("locked with a key", () => {
       )
     )
     const stream = page.waitForRequest("**/api/stream")
-    await page.goto("/levels")
+    await page.goto("/flow")
     await expect(userMenu(page)).toBeVisible()
     for (const answer of await firstAnswers)
       expect(answer.status(), answer.url()).not.toBe(401)
@@ -344,7 +346,7 @@ test.describe("locked with a key", () => {
     breakStream()
     // The page asks why, is refused, and leaves.
     expect((await why).status()).toBe(401)
-    await page.waitForURL("**/sign-in?next=%2Flevels", { timeout: 45_000 })
+    await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
     await expect(field(page)).toBeVisible()
   })
 
@@ -352,16 +354,16 @@ test.describe("locked with a key", () => {
     page,
     context,
   }) => {
-    await page.goto("/levels")
+    await page.goto("/flow")
     await signIn(page)
-    await page.waitForURL("**/levels")
+    await page.waitForURL("**/flow")
     await expect(userMenu(page)).toBeVisible()
     // The network goes first: a page that is refused before that would leave with no network to load the next one.
     await context.setOffline(true)
     await context.clearCookies({ name: SESSION })
     await context.setOffline(false)
     // Several parts of the page ask again and are refused. The page leaves once.
-    await page.waitForURL("**/sign-in?next=%2Flevels", { timeout: 45_000 })
+    await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
     await expect(field(page)).toBeVisible()
   })
 
@@ -401,12 +403,12 @@ test.describe("locked with a key", () => {
     })
 
   test("the sign-in page works from the keyboard alone", async ({ page }) => {
-    await page.goto("/levels")
+    await page.goto("/flow")
     await page.keyboard.press("Tab")
     await expect(field(page)).toBeFocused()
     await page.keyboard.type(MADE_UP_KEY)
     await page.keyboard.press("Enter")
-    await page.waitForURL("**/levels")
+    await page.waitForURL("**/flow")
   })
 })
 
@@ -419,7 +421,7 @@ test.describe("locked, in a browser without JavaScript", () => {
       data: { key: MADE_UP_KEY },
     })
     expect(response.ok()).toBe(true)
-    await page.goto("/levels")
+    await page.goto("/flow")
     await page.getByRole("button", { name: "Sign out" }).click()
     await page.waitForURL("**/sign-in")
     expect((await page.request.get("/api/bot")).status()).toBe(401)

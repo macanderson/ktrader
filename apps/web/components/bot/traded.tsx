@@ -37,7 +37,7 @@ import { SideMark, useLive } from "./live-view"
 /** One strategy on one contract type, with what the trades there say about its test. */
 interface Row {
   now: PartNow
-  /** Null until it has been read, and for a strategy that nothing is known about. */
+  /** Null until it has been read, and where it could not be read. */
   line: TradedLine | null
 }
 
@@ -252,8 +252,16 @@ function Averages({
     <span className="grid gap-1">
       <EdgeGauge live={live} test={test} range={range} />
       <span className="flex justify-between gap-4 text-ui tabular-nums">
-        <Average label="Bot" of={live} none="no trades yet" />
-        <Average label="Test" of={test} none="none yet" />
+        <Average
+          label="Bot"
+          of={live}
+          none={line === null ? "not known" : "no trades yet"}
+        />
+        <Average
+          label="Test"
+          of={test}
+          none={line === null ? "not known" : "none yet"}
+        />
       </span>
     </span>
   )

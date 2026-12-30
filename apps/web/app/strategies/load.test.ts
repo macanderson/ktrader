@@ -454,7 +454,11 @@ describe("the Strategies page", () => {
     expect((await readStrategiesPage(tools)).own).toEqual([])
     await assignRule(store, tools.paper.viewer, NOW, UNNAMED)
     expect((await readStrategiesPage(tools)).own).toMatchObject([
-      { ref: "trial:asked", assigned: ["paper"], trading: [] },
+      {
+        ...{ ref: "trial:asked", assigned: ["paper"], trading: [] },
+        // It names no contract, so it is for the one that its market stands for.
+        duty: [{ side: "paper", series: "KXBTC15M", isRunning: false }],
+      },
     ])
     expect(await readStrategyResults(tools, { bot: "paper" })).toMatchObject([
       { row: { ref: "trial:asked" } },
@@ -602,7 +606,7 @@ describe("the Strategies page", () => {
     expect(strategies.flatMap((one) => one.rows)[0]?.assigned).toEqual([])
     // Of the results, the bots, the nightly tests and the stored record.
     expect(problems).toHaveLength(4)
-    expect({ tracks, setupTests }).toEqual({ tracks: [], setupTests: null })
+    expect({ tracks, setupTests }).toEqual({ tracks: null, setupTests: null })
   })
 })
 

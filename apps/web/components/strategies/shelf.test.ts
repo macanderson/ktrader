@@ -39,10 +39,14 @@ const night = (
         } as unknown as NightlyTest["line"]),
 })
 
-const row = (ref: string, nightly: NightlyTest[] = []): StrategyRow =>
+const row = (
+  ref: string,
+  nightly: NightlyTest[] = [],
+  duty: StrategyRow["duty"] = []
+): StrategyRow =>
   ({
     ...{ ref: `version:${ref}`, title: ref, rule: EVERY_MINUTE },
-    ...{ nightly, coins: [], assigned: [], trading: [] },
+    ...{ nightly, duty, coins: [], assigned: [], trading: [] },
   }) as unknown as StrategyRow
 
 /** The names of each shelf with the contracts of each strategy. */
@@ -93,7 +97,7 @@ describe("the strategies on offer by asset class", () => {
       night("KXETH15M", 45, BEHIND),
     ])
     expect(seen([some])[0]?.[1]).toEqual([["some", "Bitcoin"]])
-    // One that passes nowhere is here because a bot trades it, and says how it did everywhere.
+    // One that passes nowhere says how it did everywhere.
     const nowhere = row("nowhere", [
       night("KXBTC15M", 10, BEHIND),
       night("KXETH15M", null, { kind: "no_score" }),
@@ -123,6 +127,50 @@ describe("the strategies on offer by asset class", () => {
       ],
       [expect.any(String), [["both", "S&P 500"]]],
     ])
+  })
+
+  it("puts a strategy on every contract that a bot trades it on, and names the bot only there", () => {
+    const traded = row(
+      "traded",
+      [night("KXBTC15M", 40), night("KXETH15M", 10, BEHIND)],
+      [
+        { side: "real", series: "KXETH15M", isRunning: false },
+        { side: "paper", series: "KXETH15M", isRunning: true },
+        // Nobody has tested it there, and it stands there all the same.
+        { side: "paper", series: "KXINXU", isRunning: true },
+      ]
+    )
+    const shelves = shelvesOf([traded], EVERY_CONTRACT)
+    expect(
+      shelves.map(({ of, rows: [first] }) => [
+        of.name,
+        first?.lines.map(({ facts, scores, unscored }) => [
+          facts.asset.name,
+          scores?.profit ?? unscored,
+        ]),
+        first?.bots,
+      ])
+    ).toEqual([
+      [
+        "Crypto",
+        [
+          ["Bitcoin", 40],
+          ["Ethereum", 10],
+        ],
+        [
+          { side: "real", isRunning: false },
+          { side: "paper", isRunning: true },
+        ],
+      ],
+      [
+        "Stock indexes",
+        [["S&P 500", "No scores yet"]],
+        [{ side: "paper", isRunning: true }],
+      ],
+    ])
+    // On Bitcoin alone it is only on offer.
+    const [bitcoin] = shelvesOf([traded], { ...EVERY_CONTRACT, asset: ["BTC"] })
+    expect(bitcoin?.rows[0]?.bots).toEqual([])
   })
 
   it("shows only the contracts that were chosen, and ranks by them", () => {

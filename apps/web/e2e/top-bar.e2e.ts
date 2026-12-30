@@ -5,30 +5,32 @@ import type { BotScene } from "./bot-samples"
 import {
   accessibilityProblems,
   bitcoin,
+  LEVELS,
   openPractice,
   openPracticeAt,
   seen,
   statusBar,
   test,
+  UP_DOWN,
 } from "./support"
 
 /**
- * The bar at the top of every page: the likely result of the open 15-minute
- * contract, whether the bot's rule would buy now, and what both accounts are
- * worth. The market and the bots are made up.
+ * The bar at the top of every page: what both accounts are worth, and on the pages about
+ * Bitcoin's open 15-minute contract its likely result and whether the bot's rule would buy
+ * now. The market and the bots are made up.
  */
 const CALL = /^(YES|NO) (>?\d{2,3}(\.\d)?)%$/
-const PAGES = [
+/** About the open 15-minute contract. */
+const WITH_CALL = [UP_DOWN, "/flow"]
+/** About all asset classes, or about another contract. */
+const WITHOUT_CALL = [
   "/",
-  "/levels",
-  "/flow",
   "/markets",
+  LEVELS,
+  "/markets/eth-updown-15",
   "/strategies",
-  "/backtest",
   "/bot",
-  "/news",
   "/journal",
-  "/lab",
 ]
 
 async function ask(context: BrowserContext, scene: BotScene): Promise<void> {
@@ -54,11 +56,10 @@ const call = (page: Page) => statusBar(page).getByText(CALL)
 const account = (page: Page, name: "Real-money" | "Paper") =>
   statusBar(page).getByRole("link", { name: new RegExp(`^${name} account`) })
 
-test("every page says which side is more likely, and with what chance", async ({
+test("the pages about the 15-minute contract say which side is more likely, and with what chance", async ({
   page,
 }) => {
-  test.slow()
-  for (const path of PAGES) {
+  for (const path of WITH_CALL) {
     await openPractice(page, path)
     await expect(call(page), path).toBeVisible()
     const [, , chance] = CALL.exec(await call(page).innerText()) ?? []
@@ -75,10 +76,21 @@ test("every page says which side is more likely, and with what chance", async ({
   }
 })
 
+test("no other page speaks of the 15-minute contract up here", async ({
+  page,
+}) => {
+  test.slow()
+  for (const path of WITHOUT_CALL) {
+    await openPractice(page, path)
+    await expect(call(page), path).toHaveCount(0)
+    await expect(statusBar(page).getByRole("timer"), path).toHaveCount(0)
+  }
+})
+
 test("the call stays for three seconds, while Bitcoin's price goes on", async ({
   page,
 }) => {
-  await openPracticeAt(page, "/", MID_WINDOW)
+  await openPracticeAt(page, UP_DOWN, MID_WINDOW)
   // From here on time only passes for the page when the test says so. The market goes on.
   await page.evaluate(() => {
     const began = performance.now()
@@ -115,7 +127,7 @@ test("the call stays for three seconds, while Bitcoin's price goes on", async ({
   }).toPass()
 })
 
-test("both accounts are there on every page and lead to their bot", async ({
+test("both accounts lead to their bot, whose page says itself what it is worth", async ({
   page,
   context,
 }) => {
@@ -126,7 +138,9 @@ test("both accounts are there on every page and lead to their bot", async ({
   await expect(account(page, "Paper")).toContainText("not known yet")
   await account(page, "Real-money").click()
   await expect(page).toHaveURL(/\/bot$/)
-  await expect(account(page, "Real-money")).toContainText("$412.38")
+  await expect(seen(page.getByRole("main"))).toContainText("$412.38")
+  await expect(account(page, "Real-money")).toHaveCount(0)
+  await page.goto("/flow")
   await account(page, "Paper").click()
   await expect(page).toHaveURL(/\/bot\?side=paper$/)
 })

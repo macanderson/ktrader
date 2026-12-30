@@ -103,6 +103,7 @@ export function BotView({
           <div className="grid gap-9">
             <OpenTrades
               now={now}
+              isKnown={reading.status !== null}
               record={history?.record ?? null}
               failed={failed}
               clearOrders={<ClearOrders {...told} />}

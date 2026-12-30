@@ -4,6 +4,7 @@ import {
   accessibilityProblems,
   bitcoin,
   expectLive,
+  LEVELS,
   openPractice,
   openPracticeAt,
   PAGES,
@@ -11,6 +12,7 @@ import {
   seen,
   statusBar,
   test,
+  UP_DOWN,
   wordsOf,
 } from "./support"
 
@@ -20,9 +22,9 @@ const SCREENS = "test-results/screens"
 /** What each page must show once it is live. */
 const CONTENT = {
   // Near the end of a contract the odds can read >99.9% or <0.1%.
-  Now: /Odds (up|down)\s*[<>]?[\d.]+%/,
-  Markets: /Yes bid \/ ask|Edge ¢/i,
+  "Up or down": /Odds (up|down)\s*[<>]?[\d.]+%/,
   Levels: /Bitcoin above a level at/,
+  Ranges: /Bitcoin between two prices at/,
   Flow: /Orders a second/,
 } as const
 
@@ -212,7 +214,7 @@ for (const { name, path, loading } of PAGES) {
         expect(await accessibilityProblems(page)).toEqual([])
         // For looking at: test-results/screens/phone/levels-dark.png and so on.
         await page.screenshot({
-          path: `${SCREENS}/${project.name}/${name.toLowerCase()}-${scheme}.png`,
+          path: `${SCREENS}/${project.name}/${name.toLowerCase().replaceAll(" ", "-")}-${scheme}.png`,
           fullPage: true,
         })
       })
@@ -235,7 +237,7 @@ for (const { name, path, loading } of PAGES) {
 test("the pick table has room for the longest text of each column", async ({
   page,
 }) => {
-  await openPractice(page, "/markets")
+  await openPractice(page, LEVELS)
   await expect(page.locator("[data-reserved]").first()).toBeVisible()
   const tooNarrow = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("[data-reserved]")].flatMap(
@@ -333,7 +335,7 @@ const PASSES_A_LEVEL = Date.UTC(2026, 11, 30, 3, 59, 20)
 test("nothing jumps when Bitcoin passes a level while contradicting prices come", async ({
   page,
 }) => {
-  await openPracticeAt(page, "/levels", PASSES_A_LEVEL)
+  await openPracticeAt(page, LEVELS, PASSES_A_LEVEL)
   const { total, moved } = await page.evaluate(stability, {
     comesAndGoes: "Contradicting prices",
     newestFirst: "Signals",
@@ -351,7 +353,7 @@ test("nothing jumps when the last minute of a window starts", async ({
 }, { project }) => {
   // The narrowest phone in wide use, where the texts take the most lines.
   if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
-  await openPracticeAt(page, "/", LAST_MINUTE - 15_000)
+  await openPracticeAt(page, UP_DOWN, LAST_MINUTE - 15_000)
   const main = seen(page.getByRole("main"))
   const strip = main.getByRole("region", { name: "Final minute" })
   await expect(main.locator("figure canvas").first()).toBeVisible()
@@ -387,14 +389,18 @@ test("moving between pages keeps the made-up market", async ({
 }) => {
   const asked: string[] = []
   page.on("request", (request) => asked.push(new URL(request.url()).pathname))
-  await openPractice(page, "/")
+  await openPractice(page, UP_DOWN)
 
-  for (const { name, path } of [...PAGES.slice(1), PAGES[0]]) {
+  for (const { name, path } of [
+    { name: "Flow", path: "/flow" },
+    { name: "Home", path: "/" },
+    { name: "Markets", path: "/markets" },
+  ]) {
     const links = seen(page.getByRole("navigation", { name: "Pages" }))
     const more = links.getByRole("button", { name: "More" })
     const menu = seen(page.getByRole("dialog", { name: "More" }))
-    // A phone has room for four tabs. Markets is behind "More".
-    const behindMore = isMobile && name === "Markets"
+    // A phone has room for four tabs. Flow is behind "More".
+    const behindMore = isMobile && name === "Flow"
     if (behindMore) await more.click()
     await seen(page.getByRole("link", { name, exact: true }))
       .first()
@@ -413,18 +419,29 @@ test("moving between pages keeps the made-up market", async ({
       await expect(menu).toHaveCount(0)
     }
     await expectLive(page)
-    const price = await bitcoin(page).innerText()
-    await expect(bitcoin(page)).not.toHaveText(price)
   }
-  // Real prices would have been asked for from the server.
-  expect(asked.filter((pathname) => pathname.startsWith("/api/"))).toEqual([])
+  // From the list of all contract types back to the one that it began with.
+  await seen(page.getByRole("main"))
+    .getByRole("link", { name: /^Bitcoin.*15-minute up or down/ })
+    .click()
+  await expect(page).toHaveURL(UP_DOWN)
+  await expectLive(page)
+  const price = await bitcoin(page).innerText()
+  await expect(bitcoin(page)).not.toHaveText(price)
+  // Real prices would have been asked for from the server. What the bots did is no price.
+  expect(
+    asked.filter(
+      (pathname) =>
+        pathname.startsWith("/api/") && !pathname.startsWith("/api/trading")
+    )
+  ).toEqual([])
 })
 
 test("says so where the browser cannot run live prices", async ({ page }) => {
   await page.addInitScript(() => {
     Reflect.deleteProperty(window, "Worker")
   })
-  await page.goto("/markets")
+  await page.goto(LEVELS)
   await expect(statusBar(page).getByText("Not connected")).toBeVisible()
   await expect(statusBar(page).getByRole("alert")).toHaveText(
     "Live prices cannot run in this browser. Open ktrader in a newer browser."
@@ -440,13 +457,13 @@ plain.describe("without JavaScript", () => {
   plain.use({ javaScriptEnabled: false })
 
   plain("says what is missing and what to do", async ({ page }) => {
-    await page.goto("/levels")
+    await page.goto("/flow")
     const note = page.locator("noscript p")
     await expect(note).toBeVisible()
     await expect(note).toHaveText(
       "Live prices need JavaScript. Turn it on in your browser, then load the page again."
     )
-    await expect(page.getByRole("heading", { name: "Levels" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Flow" })).toBeVisible()
   })
 })
 
@@ -463,20 +480,21 @@ test("the gallery shows its own samples under a clock that stands still", async 
   // The chart's code loads after the page, and its table adds tabs and line breaks to the words.
   await expect(sample.locator("figure canvas").first()).toBeVisible()
 
+  // The made-up market around it is live, which `openPractice` waits for, and goes on.
   const words = await sample.innerText()
-  const price = await bitcoin(page).innerText()
-  await expect(bitcoin(page)).not.toHaveText(price)
-  await page.waitForTimeout(2_000)
+  await page.waitForTimeout(3_000)
   expect(await sample.innerText()).toBe(words)
 })
 
 test("no sentence under a table of picks moves another one when it comes or goes", async ({
   page,
 }) => {
-  await openPractice(page, "/markets")
+  await openPractice(page, LEVELS)
+  const main = seen(page.getByRole("main"))
+  await expect(main.locator("[data-reserved]").first()).toBeVisible()
   // A copy is changed and measured, so that the page itself stays as it is.
-  const notes = await seen(page.getByRole("main")).evaluate((main) =>
-    [...main.querySelectorAll("table")].map((table) => {
+  const notes = await main.evaluate((main) =>
+    [...main.querySelectorAll("table:has([data-reserved])")].map((table) => {
       const note = table.parentElement?.nextElementSibling
       const copy = note?.cloneNode(true) as HTMLElement
       note?.after(copy)
@@ -497,7 +515,7 @@ test("no sentence under a table of picks moves another one when it comes or goes
       return { texts, places }
     })
   )
-  expect(notes.length).toBeGreaterThan(1)
+  expect(notes).toHaveLength(1)
   for (const { texts, places } of notes) {
     expect(texts).toHaveLength(2)
     expect(places).toHaveLength(4)
@@ -517,7 +535,7 @@ test("the prices to buy and sell at fit on a small phone, also when Bitcoin has 
       table: group.scrollWidth,
       room: group.clientWidth,
     }))
-    // As wide as on the Markets page, or the test would prove nothing about it.
+    // As wide as on the page of the hourly levels, or the test would prove nothing about it.
     expect(room).toBe(328)
     expect(table, name).toBeLessThanOrEqual(room)
   }

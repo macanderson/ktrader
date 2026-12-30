@@ -37,7 +37,7 @@ it("names each strategy and what its contracts are, in the browser and for an ag
   const { tracks, problem } = await readTracks(await tools.bot("paper"))
   expect(problem).toBeNull()
   expect(
-    tracks.map(({ title, side, facts }) => [title, side, facts.class.name])
+    tracks?.map(({ title, side, facts }) => [title, side, facts.class.name])
   ).toEqual([
     [versionName(version), "paper", "Crypto"],
     ["A rule of your own", "real", "Currencies"],
@@ -71,6 +71,6 @@ it("says so when the record cannot be read", async () => {
   const tools = await testTools().bot("paper")
   const openDb = () => Promise.reject(new Error("The database is asleep."))
   expect(await readTracks({ ...tools, openDb })).toEqual({
-    ...{ tracks: [], problem: TRACKS_PROBLEM },
+    ...{ tracks: null, problem: TRACKS_PROBLEM },
   })
 })

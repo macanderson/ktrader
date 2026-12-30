@@ -20,12 +20,15 @@ import { Amount, SideMark, useLiveView } from "./live-view"
  */
 export function OpenTrades({
   now,
+  isKnown,
   record,
   failed,
   clearOrders,
   onHistory,
 }: {
   now: number
+  /** Whether a bot has said what it holds. */
+  isKnown: boolean
   /** Null until it has been read. */
   record: TradeRecord | null
   /** Why it could not be read. */
@@ -61,7 +64,7 @@ export function OpenTrades({
     >
       {holdings.length === 0 && waiting.length === 0 ? (
         <p className="border-y py-3 text-muted-foreground">
-          Nothing is open.
+          {isKnown ? "Nothing is open." : "No bot has said what it holds."}
           {nextTs !== null && ` The bot decides next at ${timeOfDay(nextTs)}.`}
         </p>
       ) : (

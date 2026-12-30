@@ -65,7 +65,7 @@ export function StrategiesView({
         <ContractChoiceBar
           tickers={[
             ...seriesOnShelves(rows),
-            ...tracks.map(({ series }) => series),
+            ...(tracks ?? []).map(({ series }) => series),
           ]}
           choice={choice}
           onChange={setChoice}

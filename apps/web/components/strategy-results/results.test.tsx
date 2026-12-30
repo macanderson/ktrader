@@ -69,6 +69,7 @@ const row: StrategyRow = {
   backtested: null,
   assigned: ["paper"],
   trading: [],
+  duty: [],
   stakes: [],
 }
 

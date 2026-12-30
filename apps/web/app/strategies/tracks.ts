@@ -22,8 +22,8 @@ export interface NamedTrack extends Track {
 }
 
 export interface TracksRead {
-  /** The one that traded last first. */
-  tracks: NamedTrack[]
+  /** The one that traded last first. Null when they could not be read. */
+  tracks: NamedTrack[] | null
   /** What could not be read, for people. */
   problem: string | null
 }
@@ -64,6 +64,6 @@ export async function readTracks({
     }
   } catch (error) {
     logError("reading the record of the strategies", error)
-    return { tracks: [], problem: TRACKS_PROBLEM }
+    return { tracks: null, problem: TRACKS_PROBLEM }
   }
 }

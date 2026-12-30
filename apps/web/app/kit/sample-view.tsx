@@ -29,11 +29,12 @@ import {
   sampleTrials,
 } from "@/app/kit/samples"
 import type { SampleName } from "@/app/kit/sample-names"
-import { contractPath } from "@/app/trading/contracts"
+import { contractName, contractPath } from "@/app/trading/contracts"
 import { NOT_TRADED } from "@/app/trading/model"
 import { type Live, LiveProvider } from "@/components/live-provider"
 import { HourLive } from "@/components/contract/hour-live"
 import { UpDownLive } from "@/components/contract/up-down-live"
+import { PageHeader } from "@/components/page-header"
 import { StatusBar } from "@/components/shell/status-bar"
 import {
   BacktestHeader,
@@ -84,12 +85,21 @@ const news = (
   </>
 )
 
+/** The live part of a contract type's page, under the name that the page gives it. */
+const ofContract = (series: string, live: React.ReactNode) => (
+  <>
+    <h1 className="sr-only">{contractName(factsOf(series))}</h1>
+    {live}
+  </>
+)
+const upDown = ofContract(BITCOIN_15M.series, <UpDownLive />)
+
 const VIEWS: Record<SampleName, React.ReactNode> = {
-  "up-down": <UpDownLive />,
-  "up-down-closing": <UpDownLive />,
-  "up-down-closed": <UpDownLive />,
-  "up-down-practice": <UpDownLive />,
-  hour: <HourLive family="above" />,
+  "up-down": upDown,
+  "up-down-closing": upDown,
+  "up-down-closed": upDown,
+  "up-down-practice": upDown,
+  hour: ofContract(BITCOIN_HOURLY[0], <HourLive family="above" />),
   flow: (
     <FlowView
       history={
@@ -105,9 +115,12 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
     />
   ),
   markets: (
-    <MarketList
-      contracts={SERIES_FACTS.map((facts) => ({ facts, ...NOT_TRADED }))}
-    />
+    <>
+      <PageHeader title="Markets" />
+      <MarketList
+        contracts={SERIES_FACTS.map((facts) => ({ facts, ...NOT_TRADED }))}
+      />
+    </>
   ),
   backtest: backtest(sampleBacktest),
   "backtest-no-trades": backtest(quietBacktest),

@@ -281,7 +281,7 @@ export const recordReaders: Pick<
   async strategies_record({ bot }, { tools }) {
     const { tracks, problem } = await readTracks(await tools.bot("paper"))
     return yes({
-      strategies: tracks
+      strategies: (tracks ?? [])
         .filter(({ side }) => bot === undefined || side === bot)
         .map(plainTrack),
       problem,

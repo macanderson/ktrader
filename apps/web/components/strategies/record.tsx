@@ -27,10 +27,11 @@ export function TrackRecord({
   tracks: all,
   choice,
 }: {
-  tracks: readonly NamedTrack[]
+  /** Null when they could not be read. */
+  tracks: readonly NamedTrack[] | null
   choice: ContractChoice
 }) {
-  const chosen = all.filter(({ series }) => isChosen(choice, series))
+  const chosen = (all ?? []).filter(({ series }) => isChosen(choice, series))
   const [picked, pick] = React.useState<BotSide | null>(null)
   const [isAll, setIsAll] = React.useState(false)
   // Real money first, unless only the paper bot has traded these.
@@ -56,12 +57,15 @@ export function TrackRecord({
       {tracks.length === 0 ? (
         <EmptyState
           size="small"
-          title="Nothing on record yet"
-          description={
-            side === "real"
-              ? "Every day with a trade of the real-money bot is added here."
-              : "Every day with a trade of the paper bot is added here."
-          }
+          {...(all === null
+            ? {
+                title: "The record could not be read",
+                description: "Load the page again in a minute.",
+              }
+            : {
+                title: "Nothing on record yet",
+                description: `Every day with a trade of the ${side === "real" ? "real-money" : "paper"} bot is added here.`,
+              })}
         />
       ) : (
         <div className="grid items-start gap-x-12 gap-y-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
