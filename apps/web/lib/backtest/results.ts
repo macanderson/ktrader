@@ -141,13 +141,25 @@ export function sizingWords({ money: { sizing } }: AccountSettings): string {
   }
 }
 
-/** What the verdict means for money, in one sentence. */
-export function moneyMeaning({
-  verdict,
-  account,
-  all,
-  tried,
-}: Pick<BacktestResult, "verdict" | "account" | "all" | "tried">): string {
+/**
+ * What the verdict means for money, in one sentence. `bar` is what the tries on
+ * this data ask of the result: with it the sentence says the same as `triesWords`.
+ */
+export function moneyMeaning(
+  {
+    verdict,
+    account,
+    all,
+    tried,
+  }: Pick<BacktestResult, "verdict" | "account" | "all" | "tried">,
+  bar?: Pick<TriesBar, "clears">
+): string {
+  const moreThanLuck = `more than luck explains after ${counted(tried, "try", "tries")}`
+  // The verdict asks for more than the whole time: each half has to hold too. A result
+  // that clears the bar of its tries over the whole time is not one that luck alone explains.
+  const couldBeLuck = bar?.clears
+    ? `${moreThanLuck} over the whole time, but not in both halves of it, so it can still be luck`
+    : "and luck alone could explain that"
   // Without an account, one contract at a time is all that is known.
   if (!account || account.trades === 0) {
     const each = `On average it made ${perContract(all.net)}`
@@ -157,9 +169,9 @@ export function moneyMeaning({
       case "too_few":
         return `${each} on ${counted(all.days, "day", "days")}, too few to expect the same again.`
       case "could_be_luck":
-        return `${each}, and luck alone could explain that.`
+        return `${each}, ${couldBeLuck}.`
       case "promising":
-        return `${each}, more than luck explains after ${counted(tried, "try", "tries")}.`
+        return `${each}, ${moreThanLuck}.`
     }
   }
   const profit = profitOf(account)
@@ -180,11 +192,11 @@ export function moneyMeaning({
       return `${came} on ${counted(account.tradingDays, "day", "days")} with a trade, too few to expect the same again.`
     case "could_be_luck":
       return isUp
-        ? `${came}, and luck alone could explain that.`
+        ? `${came}, ${couldBeLuck}.`
         : `${came}, although the average contract made money, so the loss comes from how the trades were sized.`
     case "promising":
       return isUp
-        ? `${came}, more than luck explains after ${counted(tried, "try", "tries")}.`
+        ? `${came}, ${moreThanLuck}.`
         : `${came}, although the average contract made money, so the loss comes from how the trades were sized.`
   }
 }

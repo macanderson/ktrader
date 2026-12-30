@@ -202,6 +202,7 @@ export function BacktestView({
       {traded && (
         <Verdict
           result={result}
+          bar={bar}
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
           noMoney={data.noMoney}
@@ -313,12 +314,15 @@ const counted = (count: number, one: string, many: string): string =>
 /** The answer: which strategy, what the money became and how sure that is. */
 function Verdict({
   result,
+  bar,
   strategy,
   missing,
   noMoney,
   hasLocked = true,
 }: {
   result: BacktestResult
+  /** What the tries on this data ask of the result. */
+  bar?: TriesBar
   strategy: StrategyName
   noMoney?: string
   hasLocked?: boolean
@@ -343,7 +347,7 @@ function Verdict({
           <p className="text-xl font-semibold tracking-tight">
             {BACKTEST_WORDS[verdict].title}
           </p>
-          <p className="mt-1 max-w-[60ch]">{moneyMeaning(result)}</p>
+          <p className="mt-1 max-w-[60ch]">{moneyMeaning(result, bar)}</p>
           {(locked || hasLocked) && (
             <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
               {locked

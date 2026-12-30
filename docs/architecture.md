@@ -255,17 +255,18 @@ it is no new try.
   made over the 30 days up to each day, and whether the newest 30 days made less than the
   days before them by more than chance allows. A day counts as one observation here too.
 - **Fills.** The same run with every order a second later (`laterFills`), and the same
-  trades with every fill a cent worse. Bars have one price each. The replay prices an
-  order on a line between two bars, and a second moves that line little, so an order at
-  the price it saw misses less often there than at the exchange. The later run takes the
-  other end: an order to get in that allows no more than the price it saw buys nothing
-  where the next price of the bars is beyond it, or where nobody is left on that side
-  (`priceIsGone` in `sim/gone.ts`). The rule looks again later. The run counts those
-  orders and says what they would have made at the price they saw. Bars show that a price
-  moved, not when, so the truth lies between the result as it is and this run. An order
-  with room for the move fills at the price that is there. What is left is measured by
-  the whole profit, because fewer orders fill. A cent worse is worked out on the trades,
-  because the rule decided on the price it saw.
+  trades with every fill a cent worse. Bars have one price each, and they show that a price
+  moved, not when. Inside a bar the replay lets no order miss for its price, so an order at
+  the price it saw looks better there than at the exchange. The later run takes the other
+  end, the replay's hard case (`gone: "by the next bar"`): an order to get in that allows
+  no more than the price it saw buys nothing where the next price of the bars is beyond it,
+  or where nobody is left on that side (`priceIsGone` in `sim/gone.ts`). The replay alone
+  decides which order trades. Such an order goes out and misses, as the bot's order does,
+  and the rule looks again later. The checks keep books of these orders by their names and
+  say what they would have made at the price they saw. The truth lies between the result
+  as it is and this run. An order with room for the move fills at the price that is there.
+  What is left is measured by the whole profit, because fewer orders fill. A cent worse is
+  worked out on the trades, because the rule decided on the price it saw.
 
 `runBacktest` keeps only its newest 200 trades. The checks need all of them and take them
 from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals

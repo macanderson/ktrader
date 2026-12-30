@@ -171,8 +171,13 @@ describe("what the verdict means for money", () => {
   const meaning = (
     verdict: Parameters<typeof moneyMeaning>[0]["verdict"],
     money?: AccountResult,
-    net = 230
-  ) => moneyMeaning({ verdict, account: money, all: stats({ net }), tried: 14 })
+    net = 230,
+    bar?: Parameters<typeof moneyMeaning>[1]
+  ) =>
+    moneyMeaning(
+      { verdict, account: money, all: stats({ net }), tried: 14 },
+      bar
+    )
 
   it("is one sentence for each verdict of a rule that made money", () => {
     expect(meaning("promising", up)).toBe(
@@ -183,6 +188,28 @@ describe("what the verdict means for money", () => {
     )
     expect(meaning("too_few", up)).toBe(
       "It made $1,140 on $100 on 58 days with a trade, too few to expect the same again."
+    )
+  })
+
+  it("does not put down to luck alone what clears the bar over the whole time", () => {
+    // The words about the tries say the same of such a result: it is one half of the time that does not hold.
+    const clears = { clears: true }
+    expect(meaning("could_be_luck", up, 230, clears)).toBe(
+      "It made $1,140 on $100, more than luck explains after 14 tries over the whole time, but not in both halves of it, so it can still be luck."
+    )
+    expect(meaning("could_be_luck", undefined, 230, clears)).toBe(
+      "On average it made $0.023 a contract, more than luck explains after 14 tries over the whole time, but not in both halves of it, so it can still be luck."
+    )
+    // A result under the bar is one that luck alone explains.
+    expect(meaning("could_be_luck", up, 230, { clears: false })).toBe(
+      "It made $1,140 on $100, and luck alone could explain that."
+    )
+    // No other verdict reads the bar.
+    for (const verdict of ["promising", "too_few", "loses"] as const)
+      expect(meaning(verdict, up, 230, clears)).toBe(meaning(verdict, up))
+    // An account that lost on a rule that made money has its own sentence, whatever the bar says.
+    expect(meaning("could_be_luck", down, 230, clears)).toBe(
+      meaning("could_be_luck", down)
     )
   })
 
