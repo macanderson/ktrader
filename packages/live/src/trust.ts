@@ -18,6 +18,8 @@ import {
   type Night,
   type PartTrust,
   PARTS,
+  type Trust,
+  trustOn,
   withEarlier,
 } from "@ktrader/core/learning/trust"
 import { type Numbers, onNightly } from "@ktrader/core/pricing/nightly"
@@ -113,6 +115,19 @@ const earlierOf = (
   jsonDocument(`${folderOf(numbers)}earlier/${series}.json`, (saved) =>
     isLearned(saved) ? saved : null
   )
+
+/**
+ * What these odds were trusted with when a market opened at `openTs`. Null when the
+ * document no longer says: it keeps the newest `NIGHTS` nights, and `trustOn` would
+ * answer a moment before the oldest of them with no trust at all.
+ */
+export const keptTrustOn = (
+  { nights }: Pick<TrustState, "nights">,
+  openTs: number
+): Trust | null =>
+  nights.length >= NIGHTS && (nights[0]?.ts ?? 0) > openTs
+    ? null
+    : trustOn(nights, openTs)
 
 /** The trust in the odds that these numbers give. Null when there is no usable document. */
 export const readTrust = async (
