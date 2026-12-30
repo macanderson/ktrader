@@ -90,7 +90,8 @@ export interface BotRun {
   storeOf?: (store: DocumentStore) => DocumentStore
   /** For a store that takes its time: moves the timers of the test by so many milliseconds. */
   passTime?: (ms: number) => Promise<void>
-  engineOf?: (now: number) => ReturnType<typeof engineWithOdds>
+  /** What our odds do between two bars. They hold unless said otherwise. */
+  oddsBetween?: "hold" | "line"
 }
 
 export interface BotResult {
@@ -198,8 +199,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
 
   const start = () => {
     const holder = `process-${++processes}`
-    const engine =
-      run.engineOf?.(clock) ?? engineWithOdds(markets, nights, clock)
+    const engine = engineWithOdds(markets, nights, clock, run.oddsBetween)
     const trader = new Trader({
       store,
       viewer: OWNER,

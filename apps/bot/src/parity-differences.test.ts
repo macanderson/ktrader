@@ -158,14 +158,20 @@ describe("a rule that may buy at any moment", () => {
   )
 
   it(
-    "buys up to a minute earlier in 4 of 24 windows when the price moves inside a minute",
+    "buys between two full minutes, and so earlier, in 8 of 24 windows when prices and odds move inside a minute",
     async () => {
-      const { backtest, bot } = await runBoth(quarterDay, ONCE, TEN_CONTRACTS, {
-        between: "line",
-      })
+      const { backtest, bot } = await runBoth(
+        quarterDay,
+        ONCE,
+        TEN_CONTRACTS,
+        {
+          between: "line",
+        },
+        { oddsBetween: "line" }
+      )
       const [tested, sent] = [backtest.orders, bot.orders].map(linesOf)
       expect(bot.orders).toHaveLength(24)
-      expect(missingIn(tested ?? [], sent ?? [])).toBe(4)
+      expect(missingIn(tested ?? [], sent ?? [])).toBe(8)
       for (const { ticker, ts, lateMs } of bot.orders) {
         const other = backtest.orders.find((one) => one.ticker === ticker)
         expect(ts + lateMs).toBeLessThanOrEqual((other?.ts ?? 0) + 1_000)
