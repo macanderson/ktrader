@@ -18,6 +18,7 @@ import type { FakeMarket } from "./testing/market"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday in winter, five minutes after noon in New York. */
 const START = Date.UTC(2026, 11, 28, 17, 5)
 const CLOSE = Date.UTC(2026, 11, 28, 17, 15)
@@ -39,7 +40,7 @@ async function run(
     deadline: at + 300 * SECOND,
     openHub: market.openHub,
     rest: market.rest,
-    load: fakePast({ ours: 0.7 }).load,
+    load: fakePast({ ours: 0.7, since: START - 2 * DAY }).load,
     history: market.history,
     viewer,
     openDb: () => Promise.resolve(null),
@@ -263,7 +264,8 @@ describe("runMinute", { timeout: 60_000 }, () => {
   it("learns alongside, and uses what it learned for the odds", async () => {
     const store = blobLike()
     const market = fakeMarket()
-    const report = await run(store, market, START)
+    const { load } = fakePast({ ours: 0.7 })
+    const report = await run(store, market, START, { load })
     expect(report.did.learning).toMatchObject({
       state: "up_to_date",
       problem: null,
@@ -281,7 +283,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(["margin", "backed"]).toContain(window?.pick?.confidence)
     expect(window?.pick?.buyUpTo).toBeGreaterThan(0)
 
-    const again = await run(store, market, START + MINUTE)
+    const again = await run(store, market, START + MINUTE, { load })
     expect(again.did.learning).toEqual({
       steps: 0,
       state: "up_to_date",
