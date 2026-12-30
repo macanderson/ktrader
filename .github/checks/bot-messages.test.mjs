@@ -444,18 +444,14 @@ describe("the settings that the bot starts with", () => {
       "DATABASE_URL",
     ])
       parameter(name, "made-up")
-    const result = spawnSync(
-      "bash",
-      [at("ktrader-bot.sh"), "secrets", "a"],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${at("bin")}:${process.env.PATH}`,
-          FOLDER: folder,
-        },
-      }
-    )
+    const result = spawnSync("bash", [at("ktrader-bot.sh"), "secrets", "a"], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${at("bin")}:${process.env.PATH}`,
+        FOLDER: folder,
+      },
+    })
     assert.equal(result.status, 0, result.stdout + result.stderr)
     return readFileSync(at("run/bot-a.env"), "utf8").split("\n")
   }
