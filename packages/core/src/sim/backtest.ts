@@ -34,6 +34,7 @@ import { newYorkDay, newYorkDayStart } from "../time"
 import { CENT } from "../units"
 import { accountProblem, runAccount, runSetAccount } from "./account"
 import type { AccountPart } from "./account"
+import { basisOf } from "./k-scores"
 import { contractsOf, ladderHours } from "./ladder-hour"
 import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
@@ -270,6 +271,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
         fees: input.fees ?? STANDARD_FEES,
         start: startIn(run),
         seed: input.seed ?? FIRST_SEED,
+        basis: basisOf(trades, { from: start, to: end, isUnseen: locked }),
       }),
     }),
   }
@@ -351,6 +353,9 @@ export function runSetBacktest({
   const from = opened(tested)
   const to = tested.reduce((ts, one) => Math.max(ts, one.closeTs), from)
   const first = Math.min(...days)
+  const names = byPart.map(
+    (markets) => new Set(contractsOf(markets).map(({ ticker }) => ticker))
+  )
   return {
     from,
     to,
@@ -371,6 +376,12 @@ export function runSetBacktest({
       to,
       settings: account,
       seed,
+      basis: basisOf(
+        runs.flatMap(({ run }, at) =>
+          run.trades.filter(({ ticker }) => names[at]?.has(ticker))
+        ),
+        { from, to, isUnseen: rest.locked }
+      ),
     }),
   }
 }

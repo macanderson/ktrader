@@ -953,6 +953,78 @@ describe("an account that trades a rule", () => {
       )
     })
 
+    describe("and looks at its order book said what that is", () => {
+      const seen = (...contracts: number[]) => ({
+        offers: { TEST: contracts.map((one) => one * CONTRACT) },
+      })
+      /** Every market wins. With all of the account as the stake it nearly doubles every day, unless something bounds an order. */
+      const winning = Array.from({ length: 30 }, (_, day) =>
+        calm({ ticker: `TEST-${day}`, openTs: OPEN + day * DAY })
+      )
+
+      it("buys what a look showed and counts the order as cut to the book", () => {
+        const result = trade(BUY, [calm()], all(seen(500)))
+        expect(result).toMatchObject({
+          end: 5_000 * DOLLAR + 500 * WIN,
+          orders: 1,
+          cutToBook: 1,
+          capped: 0,
+          trimmed: 0,
+          beyondOffer: 0,
+        })
+        // The looks are what others saw, and no setting of this account.
+        expect(result.settings).not.toHaveProperty("offers")
+      })
+
+      it("leaves an order alone that is no larger, and lets a smaller largest order count", () => {
+        expect(trade(BUY, [calm()], all(seen(20_000)))).toMatchObject({
+          end: 5_000 * DOLLAR + won(9_661.81),
+          cutToBook: 0,
+        })
+        const { capped, cutToBook } = trade(
+          BUY,
+          [calm()],
+          all({ ...seen(500), mostContracts: 100 })
+        )
+        expect([capped, cutToBook]).toEqual([1, 0])
+      })
+
+      it("meets one of the looks with every order, the same ones with the same seed", () => {
+        const account = all({
+          ...seen(1, 1_000),
+          money: {
+            sizing: { kind: "contracts", contracts: 1_000 },
+            minTrade: 0,
+            maxTrade: null,
+          },
+        })
+        const run = (seed: number) => trade(BUY, daily(40), account, { seed })
+        const { cutToBook = 0, orders } = run(1)
+        expect(orders).toBe(40)
+        expect(cutToBook).toBeGreaterThan(10)
+        expect(cutToBook).toBeLessThan(30)
+        expect(run(1)).toEqual(run(1))
+        expect(run(2).end).not.toBe(run(1).end)
+      })
+
+      it("holds the days that are drawn again to the same looks, however large the account gets", () => {
+        const { kScores } = trade(BUY, winning, all(seen(500)))
+        // Every day buys 500 contracts at most, so 90 days make no more than 90 times what those make.
+        expect(kScores?.high).toBeLessThanOrEqual(
+          5_000 * DOLLAR + 90 * 500 * WIN + 1
+        )
+        expect(kScores?.basis?.looks).toBe(1)
+      })
+
+      it("says nothing about a series whose books nobody looked at", () => {
+        const other = { offers: { OTHER: [500 * CONTRACT] } }
+        const result = trade(BUY, winning, all(other))
+        expect(result).not.toHaveProperty("cutToBook")
+        expect(result.beyondOffer).toBeGreaterThan(0)
+        expect(result.kScores?.basis?.looks).toBeNull()
+      })
+    })
+
     it("counts it when it trades, and not when it found its price gone", () => {
       // All of $100 goes in. The 193.21 contracts at 50¢ find 90¢ and buy nothing. At 90¢ the $100 buy 110.32.
       const account = (usualOffer: number): AccountSettings =>
@@ -2144,6 +2216,55 @@ describe("a day in an account of another size", () => {
     expect(dollars(first, 1e11) - 1e11).toBeCloseTo(200, 3)
     // An account far below a cent buys nothing, however the day went.
     expect(day?.(1e-9)).toBe(1e-9)
+  })
+
+  describe("with a weaker edge", () => {
+    /** What days make of an account of 100 dollars, one after the other, each from 100 dollars again. */
+    const made = (days: readonly DayOutcome[], worths: readonly number[]) =>
+      days.map((day, i) => dollars(day, worths[i] ?? 100) - (worths[i] ?? 100))
+
+    it("takes half of what a contract made on average off every contract, or all of it and the fee", () => {
+      const book = dayBook(2)
+      const by = { part: 0, fees: 2 * DOLLAR }
+      // A hundred contracts made 30 cents each, and a hundred lost 10: 10 cents on average, after 2 cents of fee.
+      book.add(0, 30 * DOLLAR, [hundred], by)
+      book.add(
+        1,
+        -10 * DOLLAR,
+        [{ ...hundred, scaling: { ...hundred.scaling, raw: 10_000 } }],
+        by
+      )
+      // The second day began with 130 dollars, in the test as in every reading of its edge.
+      const ends = (edge?: "half" | "none") =>
+        made(book.outcomes(100 * DOLLAR, edge), [100, 130])
+      const [whole, half, none] = [ends(), ends("half"), ends("none")]
+      expect(whole[0]).toBeCloseTo(30, 6)
+      expect(whole[1]).toBeCloseTo(-10, 6)
+      expect(half[0]).toBeCloseTo(25, 6)
+      expect(half[1]).toBeCloseTo(-15, 6)
+      // Ten cents and the two of the fee: the two days together lose the fee and no more.
+      expect(none[0]).toBeCloseTo(18, 6)
+      expect(none[1]).toBeCloseTo(-22, 6)
+    })
+
+    it("goes by the average of each strategy of a set", () => {
+      const book = dayBook(2)
+      book.add(0, 20 * DOLLAR, [hundred], { part: 0, fees: 0 })
+      book.add(1, 2 * DOLLAR, [hundred], { part: 1, fees: 0 })
+      const half = made(book.outcomes(100 * DOLLAR, "half"), [100, 120])
+      expect(half[0]).toBeCloseTo(10, 6)
+      expect(half[1]).toBeCloseTo(1, 6)
+    })
+
+    it("takes nothing off a strategy that lost more than its fee", () => {
+      const book = dayBook(1)
+      book.add(0, -10 * DOLLAR, [hundred], { part: 0, fees: 2 * DOLLAR })
+      for (const edge of ["half", "none"] as const)
+        expect(made(book.outcomes(100 * DOLLAR, edge), [])[0]).toBeCloseTo(
+          -10,
+          6
+        )
+    })
   })
 
   it("adds up the markets of a day", () => {

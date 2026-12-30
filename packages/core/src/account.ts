@@ -9,7 +9,14 @@ import { DEFAULT_EDGE } from "./edge-track"
 import type { EdgeReading } from "./edge-track"
 import type { BotMoney } from "./money"
 import { DOLLAR } from "./units"
-import type { Micros } from "./units"
+import type { Micros, Qty } from "./units"
+
+/**
+ * How many contracts the best price offered each time somebody looked at an order book, by
+ * the series of the market. An order of a run buys no more than one of these looks showed,
+ * picked by chance. `@ktrader/live/book-offers` takes them from the bot's own signals.
+ */
+export type BookOffers = Readonly<Record<string, readonly Qty[]>>
 
 export interface AccountSettings {
   /** What the account starts with. */
@@ -28,10 +35,16 @@ export interface AccountSettings {
    */
   mostContracts: number | null
   /**
-   * The size above which an order counts as more than the best price offers. The
-   * data does not say how much was on offer, so no order is cut there. The result
-   * counts the orders that were larger: at the exchange they would have paid more
-   * than the run says. Left out it is `USUAL_OFFER`. Null: nothing is counted.
+   * What order books really offered. The saved days do not say it, so without a look at
+   * the books of a series no order is cut there. It is no setting of the bot, which reads
+   * the book itself (`withinBook`), so `AccountResult.settings` leaves it out.
+   */
+  offers?: BookOffers
+  /**
+   * For a series without a look at its books: the size above which an order counts as more
+   * than the best price offers. The result counts the orders that were larger: at the
+   * exchange they would have paid more than the run says. Left out it is `USUAL_OFFER`.
+   * Null: nothing is counted.
    */
   usualOffer?: number | null
 }
@@ -81,12 +94,44 @@ export interface AccountRange {
   profitable: number
 }
 
+/** How many of the newest days say how often a strategy trades now. */
+export const RECENT_DAYS = 28
+
+/** What the sums of a test rest on: which days, how many trades, and what they made. */
+export interface TestBasis {
+  /** The first open and the last close of the markets that were tested. */
+  from: number
+  to: number
+  /** Trades at the size in the rules, and New York days with one. */
+  trades: number
+  tradingDays: number
+  /** What a contract made after its fees, and the half-width of its 95% interval, as in `BacktestStats`. */
+  net: number
+  margin: number
+  /** Trades a day over the whole test, and over its last `RECENT_DAYS` days. A replay trades as often as the rarer of the two. */
+  tradesADay: number
+  lately: number
+  /** Whether these are the locked weeks, which nobody had seen when the rule was final. Every other test has days that the rule was chosen on. */
+  isUnseen: boolean
+  /** How many looks at order books say what an order could buy. Null while nobody has looked at the books of all series of the test. */
+  looks: number | null
+}
+
+/** What replays ended with: 5 of 100 at or below `low`, half at or below `middle`, 95 at or below `high`. */
+export interface ReplayEnds {
+  low: Micros
+  middle: Micros
+  high: Micros
+  /** The share of replays that ended above the start. */
+  profitable: number
+}
+
 /**
  * The K Profit Score and the K Safety Score of one test with an account, with
  * what they are read from. `sim/k-scores.ts` works them out and says how. Sums
  * are what the account ended with, shares are from 0 to 1.
  */
-export interface KScores {
+export interface KScores extends ReplayEnds {
   /** From 1 to 100: 1 when the middle replay won nothing, 50 for ten times the start, 100 for a hundred times. */
   profit: number
   /** From 1 to 100: higher when more replays ended above the start and they fell less on the way. */
@@ -96,16 +141,19 @@ export interface KScores {
   /** How many replays. */
   paths: number
   start: Micros
-  /** 5 of 100 replays ended at or below this, half at or below `middle`, 95 at or below `high`. */
-  low: Micros
-  middle: Micros
-  high: Micros
-  /** The share of replays that ended above the start. */
-  profitable: number
   /** The share of replays in which 99 of every 100 dollars of the start were gone at the end of some day. */
   dead: number
   /** The deepest fall from a high, from day to day, as a share of that high: the middle one of all replays. */
   fall: number
+  /** Missing in scores from before they said what they rest on. */
+  basis?: TestBasis
+  /**
+   * The same replays, had the contracts made half of what they made in the test, and had
+   * they made nothing and lost their fees. The stakes stay those of the test: the bot would
+   * lower them once it measures the weaker edge, so a long loss comes out worse here.
+   * Missing like `basis`.
+   */
+  weaker?: { half: ReplayEnds; none: ReplayEnds }
 }
 
 /** Ten times the start is this many points of the K Profit Score, and a hundred times is twice as many. */
@@ -140,7 +188,7 @@ export interface AccountEdge {
 }
 
 export interface AccountResult {
-  /** The settings as the run used them: `usualOffer` and `money.edge` are filled in. */
+  /** The settings as the run used them, without `offers`: `usualOffer` and `money.edge` are filled in. */
   settings: AccountSettings
   /** What the account was worth at the end. `end - settings.start` is the profit. */
   end: Micros
@@ -187,6 +235,11 @@ export interface AccountResult {
    * have them in `skipped`.
    */
   unstaked?: number
+  /**
+   * Orders cut down to what a look at the order book showed. They are in none of the counts
+   * above. Missing where nobody looked, and in results from before it was counted.
+   */
+  cutToBook?: number
   /**
    * Orders of more contracts than `settings.usualOffer`. The run filled each of
    * them whole at the price that the data shows, which is kinder than an exchange

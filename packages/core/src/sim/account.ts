@@ -20,9 +20,11 @@
  * - The Kelly stake follows the edge that the run's own trades brought in, when the
  *   settings say so. The run keeps the tally that the bot keeps, by the same
  *   functions: every market goes into it once it has its result.
- * - The data does not say how many contracts the best price offered. So no order
- *   is cut there, and the result counts the orders that were larger than the best
- *   price usually offers.
+ * - The data does not say how many contracts the best price offered. The settings can
+ *   bring what looks at the order books of a series showed (`offers`). Then every order
+ *   meets one of those looks, picked by chance, and buys no more than it offered: the bot
+ *   cuts its orders to the book too. For a series without a look no order is cut, and
+ *   the result counts the orders that were larger than the best price usually offers.
  * - Markets that are open at the same time share the cash. At the same moment the
  *   one that opened first goes first.
  *
@@ -48,7 +50,8 @@
  * for one that cannot pay for a hundredth of a contract. So every order is written
  * down with the way its size answers to the size of the account, and a day that is
  * drawn again trades the sizes that the same settings give it there, to the hundredth.
- * It keeps the share of the stake that the measured edge left it when it was traded.
+ * It keeps the share of the stake that the measured edge left it when it was traded, and
+ * the look at the book that it met.
  */
 import { USUAL_OFFER } from "../account"
 import type {
@@ -58,6 +61,7 @@ import type {
   AccountResult,
   AccountSettings,
   SetAccountResult,
+  TestBasis,
 } from "../account"
 import type { BacktestTrade, MarketBars, TestMarket } from "../backtest"
 import {
@@ -130,11 +134,11 @@ const SCALES = Float64Array.from(
   { length: 2 * SCALE_POWERS * SCALE_STEPS + 1 },
   (_, i) => 10 ** (i / SCALE_STEPS - SCALE_POWERS)
 )
-/** The place in `SCALES` of the account as large as it was. */
-const SAME = SCALE_POWERS * SCALE_STEPS
 /** The sizer is asked about accounts this many times as large, to see how its answer grows. */
 const FINE = 1_024
 const VAST = 2 ** 40
+/** Mixed into the run's seed, so that picking looks at the book moves no number that draws days. */
+const OFFER_MARK = 0x4f46_4652
 /** A size this close below a hundredth of a contract is that hundredth: the sizer counts the same way. */
 const NEARLY = 1e-9
 /**
@@ -163,8 +167,10 @@ interface AccountRun {
   from: number
   to: number
   settings: AccountSettings
-  /** For drawing the days again: the same seed draws the same days. */
+  /** For drawing the days again and for the looks at the book: the same seed draws the same. */
   seed: number
+  /** What the K scores rest on, by `basisOf`. Without it they do not say. */
+  basis?: Omit<TestBasis, "looks">
 }
 
 /** One rule with the whole stake. */
@@ -302,8 +308,8 @@ function paidForBy(
   )
 }
 
-/** What became of an order that the money made smaller: cut to the largest order, or to the cash at hand. */
-type Cut = "capped" | "trimmed" | null
+/** What made an order smaller: the largest order, the cash at hand, or what the book offered. */
+type Cut = "capped" | "trimmed" | "book" | null
 
 /** What the account wrote down about an order that went out to buy, for the moment it trades. */
 interface Sent {
@@ -470,6 +476,9 @@ function sink(table: Seat[], seat: Seat): void {
   table[at] = seat
 }
 
+/** "KXBTC15M-26DEC281215-15" is of the series "KXBTC15M". */
+const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ""
+
 const byOpen = (a: TestMarket, b: TestMarket): number =>
   a.openTs - b.openTs ||
   a.closeTs - b.closeTs ||
@@ -492,11 +501,12 @@ export function runAccount({
 /** Several strategies that trade one account. The head of this file says what they share. */
 export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const { from, to } = input
-  const { start, usualOffer = USUAL_OFFER } = input.settings
-  const edge = edgeFollowing(input.settings.money)
+  const { offers = {}, ...given } = input.settings
+  const { start, usualOffer = USUAL_OFFER } = given
+  const edge = edgeFollowing(given.money)
   const settings: AccountSettings = {
-    ...input.settings,
-    money: { ...input.settings.money, edge },
+    ...given,
+    money: { ...given.money, edge },
     usualOffer,
   }
   const { sizing, minTrade, maxTrade } = settings.money
@@ -517,12 +527,26 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
       : Math.min(qtyFromContracts(settings.mostContracts), MOST_QTY)
   /** An order of more than this is more than the best price usually offers. */
   const offered = usualOffer === null ? Infinity : qtyFromContracts(usualOffer)
+  const looksAt = createRandom((input.seed ^ OFFER_MARK) >>> 0)
+  /** What the book offers an order on this contract. Null where nobody looked at the books of its series. */
+  const offerOn = (ticker: string): Qty | null => {
+    const sizes = offers[seriesOf(ticker)] ?? []
+    return sizes[Math.floor(looksAt.uniform() * sizes.length)] ?? null
+  }
+  const traded = new Set(
+    input.parts.flatMap(({ markets }) => {
+      const [first] = markets
+      return first ? [seriesOf(first.ticker)] : []
+    })
+  )
+  /** How many looks at the books of each series that is traded. */
+  const looks = [...traded].map((series) => offers[series]?.length ?? 0)
 
   /** The account, with every market counted as of its last step. */
   let cash = start
   let worth = start
   let aside = 0
-  let [orders, capped, trimmed, beyond] = [0, 0, 0, 0]
+  let [orders, capped, trimmed, atBook, beyond] = [0, 0, 0, 0, 0]
   let [skipped, unstaked, missed] = [0, 0, 0]
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
@@ -541,6 +565,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const count = (cut: Cut, by: number): void => {
     if (cut === "capped") capped += by
     else if (cut === "trimmed") trimmed += by
+    else if (cut === "book") atBook += by
   }
 
   const follows = followsEdge(money)
@@ -776,7 +801,8 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         }
         // Asked now, while the market looks as it did when the size was worked out.
         const { growth, edge: expects } = answer.terms()
-        const bound = Math.min(most, MOST_QTY - freed)
+        const inBook = offerOn(order.ticker)
+        const bound = Math.min(most, MOST_QTY - freed, inBook ?? Infinity)
         const wanted = Math.min(asked, bound)
         const mine = contracts.reduce(
           (sum, { position, counted }) =>
@@ -800,7 +826,9 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           paidBy(order) * (wanted - bought) > FOR_ROUNDING
             ? "trimmed"
             : wanted < asked
-              ? "capped"
+              ? bound === inBook
+                ? "book"
+                : "capped"
               : null
         // The owner wants no trade below the smallest one. What only made room for rounding does not count as cut.
         const isBelow =
@@ -841,7 +869,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           ts,
           qty: goes,
           edge: expects,
-          opens: { sized, cut, isBeyond: opened > offered },
+          opens: { sized, cut, isBeyond: inBook === null && opened > offered },
         })
         return goes
       },
@@ -965,7 +993,11 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     player.made += made
     missed += done.missed
     const { sized, firstTs } = notes
-    if (sized.length > 0) byDay.add(dayAt(starts, firstTs), made, sized)
+    if (sized.length > 0)
+      byDay.add(dayAt(starts, firstTs), made, sized, {
+        part: players.indexOf(player),
+        fees: done.trades.reduce((sum, trade) => sum + trade.fees, 0),
+      })
     if (follows) measure(seat, made)
   }
 
@@ -1022,6 +1054,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     trimmed,
     skipped,
     unstaked,
+    ...(looks.some((count) => count > 0) && { cutToBook: atBook }),
     ...(usualOffer === null ? {} : { beyondOffer: beyond }),
     missed,
     fees: trades.reduce((sum, trade) => sum + trade.fees, 0),
@@ -1029,7 +1062,22 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     byMonth: monthsOf(path.days, tradesOn),
     curve: path.curve,
     range: outcomes && rangeOf(start, outcomes, createRandom(input.seed)),
-    kScores: outcomes && kScoresOf(start, outcomes, input.seed),
+    kScores:
+      outcomes &&
+      kScoresOf(start, outcomes, input.seed, {
+        weaker: {
+          half: byDay.outcomes(start, "half"),
+          none: byDay.outcomes(start, "none"),
+        },
+        ...(input.basis && {
+          basis: {
+            ...input.basis,
+            looks: looks.every((count) => count > 0)
+              ? looks.reduce((sum, count) => sum + count, 0)
+              : null,
+          },
+        }),
+      }),
     parts: players.map((player): AccountPartResult => {
       const { part, tally, lowest, made, fees, trades } = player
       const from = growsFrom(part)
@@ -1260,16 +1308,30 @@ export interface Sized {
 /** What a day makes of an account: what it is worth at the end of the day, given what it is worth at the start. */
 export type DayOutcome = (worth: number) => number
 
+/**
+ * How much of the edge of a test the days have when they are played again: all of it, half
+ * of it, or none. With half, every contract makes less by half of what a contract of its
+ * strategy made on average. With none, by so much that a contract on average loses its fee
+ * and no more, which is what buying at fair prices does. Where the test itself did no better
+ * than that, nothing is taken off.
+ */
+export type Edge = "whole" | "half" | "none"
+
 /** What the book keeps of one day with a trade. */
 interface Day {
-  /** Its profit in an account of each of the sizes in `SCALES`. */
-  profits: Float64Array
-  /** How much it buys in each of them. */
-  bought: Float64Array
-  /** Its orders that have a size: what each made for a hundredth of a contract, and how its size grows. */
-  orders: [made: number, scaling: Scaling][]
+  /** What it made in the account as it was. */
+  made: number
+  /** Its orders that have a size: what each made for a hundredth of a contract, how its size grows, and whose it is. */
+  orders: [made: number, scaling: Scaling, part: number][]
   /** What its orders without a size made. It is the same in every account. */
   fixed: number
+}
+
+/** The orders of one strategy: how many, and what each made and paid in fees for a hundredth of a contract, added up. */
+interface Average {
+  orders: number
+  made: number
+  fees: number
 }
 
 /**
@@ -1291,50 +1353,61 @@ interface Day {
  * account that has a smallest trade: there an order jumps from nothing to that size.
  */
 export function dayBook(days: number): {
-  /** A market that began on `day` and made `profit` in all, with the orders that opened its positions. */
-  add: (day: number, profit: Micros, orders: readonly Sized[]) => void
+  /**
+   * A market that began on `day` and made `profit` in all, with the orders that opened its
+   * positions. `by` says which strategy traded it and what it paid in fees.
+   */
+  add: (
+    day: number,
+    profit: Micros,
+    orders: readonly Sized[],
+    by?: { part: number; fees: Micros }
+  ) => void
   /** One outcome for each day, for an account that started the run with `start`. */
-  outcomes: (start: Micros) => DayOutcome[]
+  outcomes: (start: Micros, edge?: Edge) => DayOutcome[]
 } {
   const book: (Day | undefined)[] = Array.from({ length: days })
+  const averages: Average[] = []
   return {
-    add(day, profit, orders) {
+    add(day, profit, orders, { part, fees } = { part: 0, fees: 0 }) {
       const staked = orders.reduce((sum, { stake }) => sum + stake, 0)
-      if (!(staked > 0) || profit === 0) return
-      const one = (book[day] ??= {
-        profits: new Float64Array(SCALES.length),
-        bought: new Float64Array(SCALES.length),
-        orders: [],
-        fixed: 0,
-      })
-      const { profits, bought } = one
+      if (!(staked > 0)) return
+      const one = (book[day] ??= { made: 0, orders: [], fixed: 0 })
+      const average = (averages[part] ??= { orders: 0, made: 0, fees: 0 })
       for (const { stake, scaling } of orders) {
         const share = (profit * stake) / staked
         const was = sizeAt(scaling, 1)
+        one.made += share
         if (was === 0) {
           // It had no size that the account explains: it makes the same in every account.
           one.fixed += share
-          for (let i = 0; i < profits.length; i++)
-            profits[i] = (profits[i] ?? 0) + share
           continue
         }
-        const each = share / was
-        one.orders.push([each, scaling])
-        for (let i = 0; i < profits.length; i++) {
-          const size = sizeAt(scaling, SCALES[i] ?? 1)
-          profits[i] = (profits[i] ?? 0) + each * size
-          bought[i] = (bought[i] ?? 0) + size
-        }
+        one.orders.push([share / was, scaling, part])
+        average.orders++
+        average.made += share / was
+        average.fees += (fees * stake) / staked / was
       }
     },
-    outcomes(start) {
+    outcomes(start, edge = "whole") {
+      const less = averages.map(({ orders, made, fees }) =>
+        orders === 0 || edge === "whole"
+          ? 0
+          : Math.max(0, edge === "half" ? made / 2 : made + fees) / orders
+      )
       let worth = start
       return book.map((day): DayOutcome => {
         if (!day) return (now) => now
         // What the account was worth when this day began, by the days before it.
         const was = worth
-        worth += day.profits[SAME] ?? 0
-        const made = profitIn(day)
+        worth += day.made
+        const made = profitIn(
+          day.orders.map(([each, scaling, part]) => [
+            each - (less[part] ?? 0),
+            scaling,
+          ]),
+          day.fixed
+        )
         return (now) =>
           now > 0 && was > 0 ? Math.max(0, now + made(now / was)) : now
       })
@@ -1342,19 +1415,26 @@ export function dayBook(days: number): {
   }
 }
 
-/** What a day makes in an account `scale` times as large as it was. */
-function profitIn({
-  profits,
-  bought,
-  orders,
-  fixed,
-}: Day): (scale: number) => number {
+/** What a day with these orders makes in an account `scale` times as large as it was. */
+function profitIn(
+  orders: readonly [made: number, scaling: Scaling][],
+  fixed: number
+): (scale: number) => number {
   const counted = (scale: number): number =>
     orders.reduce(
       (sum, [made, scaling]) => sum + made * sizeAt(scaling, scale),
       fixed
     )
   if (orders.some(([, { floor }]) => floor > 1)) return counted
+  /** What it makes, and how much it buys, in an account of each of the sizes in `SCALES`. */
+  const profits = new Float64Array(SCALES.length).fill(fixed)
+  const bought = new Float64Array(SCALES.length)
+  for (const [made, scaling] of orders)
+    for (let i = 0; i < SCALES.length; i++) {
+      const size = sizeAt(scaling, SCALES[i] ?? 1)
+      profits[i] = (profits[i] ?? 0) + made * size
+      bought[i] = (bought[i] ?? 0) + size
+    }
   const last = profits.length - 1
   const [smallest, least] = [SCALES[0] ?? 1, profits[0] ?? 0]
   const largest = SCALES[last] ?? 1
