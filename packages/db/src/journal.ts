@@ -730,31 +730,38 @@ export async function listUnresolved(
   from: number,
   to: number
 ): Promise<UnresolvedPage> {
-  const rows = await db
-    .selectDistinct({
-      closeTs: predictions.closeTs,
-      eventTicker: predictions.eventTicker,
-      ticker: predictions.ticker,
-    })
-    .from(predictions)
-    .leftJoin(outcomes, eq(outcomes.ticker, predictions.ticker))
-    .where(
-      and(
-        // The index is on the moment of the prediction, so this keeps the rest of the journal out of it.
-        gt(predictions.ts, from - LONGEST_AHEAD_MS),
-        lte(predictions.ts, to),
-        gt(predictions.closeTs, from),
-        lte(predictions.closeTs, to),
-        isNull(outcomes.ticker)
+  const read = (until: number) =>
+    db
+      .selectDistinct({
+        closeTs: predictions.closeTs,
+        eventTicker: predictions.eventTicker,
+        ticker: predictions.ticker,
+      })
+      .from(predictions)
+      .leftJoin(outcomes, eq(outcomes.ticker, predictions.ticker))
+      .where(
+        and(
+          // The index is on the moment of the prediction, so this keeps the rest of the journal out of it.
+          gt(predictions.ts, from - LONGEST_AHEAD_MS),
+          lte(predictions.ts, until),
+          gt(predictions.closeTs, from),
+          lte(predictions.closeTs, until),
+          isNull(outcomes.ticker)
+        )
       )
-    )
-    .orderBy(predictions.closeTs, predictions.eventTicker, predictions.ticker)
-    .limit(UNRESOLVED_AT_ONCE)
+      .orderBy(predictions.closeTs, predictions.eventTicker, predictions.ticker)
+  let rows = await read(to).limit(UNRESOLVED_AT_ONCE)
   // The last moment of a full page can be cut in half. It comes first on the next one.
-  const cut =
+  let cut =
     rows.length === UNRESOLVED_AT_ONCE ? rows.at(-1)?.closeTs : undefined
+  let through = to
+  // One moment that fills the whole page would be cut on every page. It is read whole.
+  if (cut !== undefined && rows[0]?.closeTs === cut) {
+    through = cut
+    rows = await read(cut)
+    cut = undefined
+  } else if (cut !== undefined) through = from
   const events = new Map<string, Unresolved>()
-  let through = cut === undefined ? to : from
   for (const { closeTs, eventTicker, ticker } of rows) {
     if (closeTs === cut) break
     if (cut !== undefined) through = closeTs

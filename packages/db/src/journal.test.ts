@@ -598,6 +598,23 @@ describe("flushJournal", () => {
     const closing = (ticker: string, closeTs: number): Prediction =>
       prediction({ ticker, eventTicker: `${ticker}-E`, closeTs })
 
+    it("moves on when one moment closes more contracts than one read holds", async () => {
+      const closeTs = NOW + 10 * MINUTE
+      const tickers = Array.from(
+        { length: 1_001 },
+        (_, i) => `T${String(i).padStart(4, "0")}`
+      )
+      await recordMinute(store, NOW, {
+        predictions: tickers.map((ticker) =>
+          prediction({ ticker, eventTicker: "BIG-E", closeTs })
+        ),
+      })
+      await flushJournal(store, NOW + 2 * MINUTE, open)
+      const page = await listUnresolved(test.db, NOW, closeTs + MINUTE)
+      expect(page.through).toBeGreaterThanOrEqual(closeTs)
+      expect(page.events.flatMap((event) => event.tickers)).toEqual(tickers)
+    })
+
     it("names every contract with a prediction and no result, once", async () => {
       await recordMinute(store, NOW, {
         predictions: [
