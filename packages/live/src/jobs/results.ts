@@ -26,7 +26,7 @@ import {
   tierThresholds,
 } from "@ktrader/core/flow/tiers"
 import type { SizeHistory } from "@ktrader/core/flow/tiers"
-import type { DocumentStore, Minute } from "@ktrader/db"
+import type { DocumentStore, MarketPayout, Minute } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import { isId, isMoment, listOf, recordOf, shape } from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
@@ -123,9 +123,9 @@ export interface ResultsReport {
   /** Events that still wait for a result, an average or their trades. */
   waiting: number
   /**
-   * Contracts that were settled at a value between yes and no. They are done with, and
-   * they get no line in the journal: it scores odds against what was right, and here
-   * neither side was. The bot's books and the backtests count their money.
+   * Contracts that were settled at a value between yes and no. They are done with. What
+   * they paid is noted apart from the outcomes: those are for scoring odds against
+   * the side that was right, and here neither was.
    */
   between: number
   /** Contracts whose result is no longer waited for. The repair job asks once more. */
@@ -148,9 +148,11 @@ interface Found {
 
 export interface Results {
   rows: Rows
+  /** What the contracts paid that were settled between yes and no. For `notePayouts`. */
+  payouts: MarketPayout[]
   report: ResultsReport
   /**
-   * Remembers what was found. Call it after the rows are in the journal: until
+   * Remembers what was found. Call it after the rows and the payouts are written down: until
    * then a crash loses nothing, because the next run finds the same things again.
    */
   commit(): Promise<void>
@@ -276,6 +278,7 @@ export async function collectResults(
     gaveUp: 0,
     problem: null,
   }
+  const payouts: MarketPayout[] = []
   const found = new Map<string, Found>()
   /** Finished contracts whose trades are not counted yet, soonest to close first. */
   const uncounted: { facts: Found; spec: MarketSpec; result: Side }[] = []
@@ -310,7 +313,17 @@ export async function collectResults(
           const outcome = outcomeOf(row, now)
           if (!outcome) {
             report.problem ??= endingProblem(row.spec)
-            if (endingOf(row.spec) === null) continue
+            const ending = endingOf(row.spec)
+            if (typeof ending !== "number") continue
+            const { eventTicker, seriesTicker, closeTs } = row.spec
+            payouts.push({
+              ticker,
+              eventTicker,
+              seriesTicker,
+              closeTs,
+              payout: ending,
+              settledTs: now,
+            })
             report.between += 1
             facts.resolved.set(ticker, { average: false, tape: false })
             continue
@@ -397,6 +410,7 @@ export async function collectResults(
 
   return {
     rows,
+    payouts,
     report,
     commit: () => remember(store, found, [], clock.now()),
   }

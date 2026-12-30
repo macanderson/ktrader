@@ -929,8 +929,8 @@ describe("flushJournal", () => {
         "journal/2026-12-28/13-05.json",
         "journal/2026-12-28/13-14.json",
       ])
-      // 14 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
-      expect(total).toBe(14 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
+      // 15 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
+      expect(total).toBe(15 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
 
       let cases = 0
       for (let step = 1; step <= total; step++)

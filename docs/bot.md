@@ -431,7 +431,12 @@ contract market, however many orders and runs went into it. The database adds up
 the fills of each market (`listTradeTallies`) and joins the result from the
 journal. `packages/core/src/records/bot-trades.ts` works out every figure from
 that, after fees. A trade without a result counts as waiting and is in no other
-figure. The break-even win rate is the share of trades that has to win for wins and
+figure. What a market paid that was settled between yes and no is not in the journal,
+which scores odds against the side that was right. The minute job notes it in
+`journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
+of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
+before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
+the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
 run that is chosen there. The newest 5,000 lines are read, one for
@@ -520,9 +525,9 @@ than the best bid. Without it positions are held to the result.
 - Kalshi can settle a market at a value between yes and no (`result: scalar`). Then
   each YES contract gets that value and each NO contract gets $1 less it, in the
   books, the limits, the edge tally and the backtests. Learning leaves such a market
-  out, because neither side was right. It gets no line in the journal either, so the
-  trade record on the Bot page counts its trade as waiting. If Kalshi names no value,
-  the log says so and the position stays until it does.
+  out, because neither side was right. The trade record shows the trade as settled at
+  that value. If Kalshi names no value, the log says so and the position stays until it
+  does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
   (`unknown_order`). The order stays in the books as open, and the bot stays

@@ -7,6 +7,7 @@ import {
   contractName,
   levelName,
   NO_TRADE_WORDS,
+  payoutWords,
   STOP_WORDS,
 } from "@ktrader/ui/lib/words"
 
@@ -29,6 +30,12 @@ describe("reasons in words", () => {
       expect(new Set(titles).size).toBe(titles.length)
     }
   })
+})
+
+it("says what a contract paid in dollars and cents", () => {
+  expect(payoutWords(4_000, "YES")).toBe("$0.40 for each YES contract")
+  // Finer than a cent only where the payout was.
+  expect(payoutWords(4_025, "UP")).toBe("$0.4025 for each UP contract")
 })
 
 describe("the call word", () => {

@@ -28,6 +28,7 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  notePayouts,
   readBotControl,
   saveBotHistory,
   saveRule,
@@ -36,6 +37,8 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
+import { copyPayouts } from "@ktrader/db/payouts"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
@@ -1806,6 +1809,79 @@ describe("the history", () => {
     expect(history.log.state).toBe("ready")
     expect(history.commands).toEqual({ state: "ready", entries: [] })
   })
+
+  it.each([
+    ["with the table of payouts", MIGRATIONS],
+    [
+      "before that table is there",
+      MIGRATIONS.filter(({ tag }) => tag < "0011"),
+    ],
+  ])(
+    "shows a trade as settled at what it paid, %s",
+    async (_name, migrations) => {
+      const database = await openTestDatabase()
+      try {
+        await ensureSchema(database.db, migrations)
+        const ticker = "KXBTC15M-26DEC281415-15"
+        await saveBotHistory(database.db, owner, {
+          run: {
+            id: "run-1",
+            mode: "paper",
+            plan: defaultPlan(),
+            limits: DEFAULT_LIMITS,
+            limitChanges: [],
+            startedTs: NOW - HOUR,
+            updatedTs: NOW,
+            endedTs: null,
+            stopReason: null,
+            pnl: 0,
+            fees: 0,
+          },
+          // Ten contracts of YES at 30 cents, with a fee of 15 cents.
+          fills: [
+            {
+              id: "fill",
+              orderId: "order",
+              clientId: "order",
+              ticker,
+              book: "bid",
+              price: 3_000,
+              qty: 1_000,
+              fee: 150_000,
+              ts: NOW - 20 * MINUTE,
+              maker: false,
+            },
+          ],
+        })
+        const tools = bench(owner, blobStore(), database.db)
+        const read = async () => valueOf(await readHistory(tools, ask)).record
+        expect(await read()).toMatchObject({
+          all: { trades: { settled: 0, waiting: 1 } },
+        })
+
+        await notePayouts(tools.store, [
+          {
+            ticker,
+            eventTicker: "KXBTC15M-26DEC281415",
+            seriesTicker: "KXBTC15M",
+            closeTs: NOW - 7 * MINUTE,
+            payout: 4_000,
+            settledTs: NOW - MINUTE,
+          },
+        ])
+        // Each contract brought 40 cents: ten cents more than it cost, less the fee.
+        const settled = {
+          state: "ready",
+          all: { trades: { settled: 1, waiting: 0, net: 850_000 } },
+        }
+        expect(await read()).toMatchObject(settled)
+        await copyPayouts(tools.store, database.db)
+        expect(await read()).toMatchObject(settled)
+      } finally {
+        await database.close()
+      }
+    }
+  )
 
   it("lists every order of a run with its reason, newest first, a page at a time", async () => {
     const database = await openTestDatabase()

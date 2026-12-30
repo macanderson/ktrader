@@ -61,6 +61,7 @@ import {
   listRuns,
   listTradeTallies,
   neededOf,
+  notedPayouts,
   readBotActivity,
   readBotControl,
   readBotRelease,
@@ -392,9 +393,12 @@ async function readRecord({
     const db = await openDb()
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
+    const noted = await notedPayouts(store).catch(
+      unread("reading what markets paid")
+    )
     const [runs, tallies, orders] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
-      listTradeTallies(db, viewer, mode, MOST_TRADES),
+      listTradeTallies(db, viewer, mode, MOST_TRADES, noted ?? undefined),
       listOrderTallies(db, viewer, mode),
     ])
     const viewOf = (isIn: (runId: string) => boolean): RecordView => {

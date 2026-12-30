@@ -238,6 +238,14 @@ const PLATFORM_ROWS = {
     scopes: "'{read}'",
     state: "'active'",
   },
+  market_payouts: {
+    ticker: "'T'",
+    event_ticker: "'E'",
+    series_ticker: "'S'",
+    close_ts: TS,
+    payout: "4000",
+    settled_ts: TS,
+  },
 } satisfies Record<string, Row>
 type PlatformTable = keyof typeof PLATFORM_ROWS
 const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
@@ -277,6 +285,7 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   predictions_bid: ["predictions", { bid: "-1" }],
   predictions_ask: ["predictions", { ask: "10001" }],
   predictions_contracts: ["predictions", { contracts: "-0.01" }],
+  market_payouts_payout: ["market_payouts", { payout: "10000" }],
   predictions_pick_finish: ["predictions", { ...PICK, pick_finish: "'up'" }],
   predictions_pick_side: ["predictions", { ...PICK, pick_side: "'both'" }],
   predictions_pick_confidence: [
