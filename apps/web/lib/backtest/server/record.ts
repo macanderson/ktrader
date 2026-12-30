@@ -11,13 +11,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
-import type {
-  BacktestStats,
-  BacktestVerdict,
-  Reaction,
-  Rule,
-} from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import type { Reaction, Rule } from "@ktrader/core"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
@@ -28,7 +22,6 @@ import {
   isCount,
   isId,
   isMoment,
-  isNumber,
   isText,
   listOf,
   oneOf,
@@ -37,36 +30,14 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { isRule, withRuleOfToday, withStoredRule } from "@ktrader/db/documents"
+import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
 
-import type { MissingEvents, RunEnd, RunMoney, RunView } from "../api"
+import type { MissingEvents, RunEnd, RunView } from "../api"
 
 export interface RunRecord {
   /** Oldest first. */
   runs: RunView[]
 }
-
-export const isStats = shape<BacktestStats>({
-  trades: isCount,
-  markets: isCount,
-  days: isCount,
-  net: isNumber,
-  margin: isAmount,
-  t: isNumber,
-  winRate: isAmount,
-  avgPaid: isAmount,
-  pnl: isNumber,
-  fees: isNumber,
-  maxDrawdown: isAmount,
-  worstDay: isNumber,
-  bestDay: isNumber,
-})
-
-export const isVerdict = oneOf<BacktestVerdict>({
-  loses: true,
-  too_few: true,
-  could_be_luck: true,
-  promising: true,
-})
 
 /** Longer than any order a person or a bot would wait with. */
 const LONGEST_DELAY_MS = 600_000
@@ -76,27 +47,6 @@ export const isReaction: Check<Reaction> = (value): value is Reaction =>
     kind: oneOf<Reaction["kind"]>({ bot: true, hand: true }),
     delayMs: isAmount,
   })(value) && value.delayMs <= LONGEST_DELAY_MS
-
-const isKScores = shape<KScores>({
-  profit: isAmount,
-  safety: isAmount,
-  days: isAmount,
-  paths: isAmount,
-  start: isAmount,
-  low: isAmount,
-  middle: isAmount,
-  high: isAmount,
-  profitable: isAmount,
-  dead: isAmount,
-  fall: isAmount,
-})
-
-export const isRunMoney = shape<RunMoney>({
-  start: isAmount,
-  end: isAmount,
-  days: isAmount,
-  kScores: orMissing(orNull(isKScores)),
-})
 
 const isResult = shape<Extract<RunEnd, { kind: "result" }>>({
   kind: oneOf({ result: true }),

@@ -1,4 +1,5 @@
 import type { DocumentStore } from "@ktrader/db"
+import { getViewer } from "@ktrader/db"
 import { jobsHealth } from "@ktrader/live/jobs/health"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 
@@ -21,6 +22,7 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
       const health = await jobsHealth({
         store: options.store(),
         now: options.now(),
+        viewer: await getViewer(),
         hasDatabase: Boolean(options.env.DATABASE_URL),
       })
       return answer(health, health.ok ? 200 : 503)

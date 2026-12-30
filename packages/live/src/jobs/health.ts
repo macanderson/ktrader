@@ -5,7 +5,8 @@
  * A job is late in two ways. No run of it ended well for too long, or its runs end
  * well and what they are there for falls behind all the same.
  */
-import type { DocumentStore } from "@ktrader/db"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { listDatasets } from "@ktrader/db"
 import {
   isNearlyFull,
@@ -14,6 +15,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
+import { readScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
@@ -41,7 +43,10 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   nights: 3 * HOUR,
   repair: 3 * HOUR,
   archive: 3 * HOUR,
+  scores: 3 * HOUR,
 }
+/** A test is made again with every new day, one a day. So one that is this far behind has missed its turn. */
+const SCORES_LATE_MS = 36 * HOUR
 /** The journal is copied every quarter of an hour. */
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
@@ -94,12 +99,15 @@ export interface JobsHealth {
 export interface HealthRequest {
   store: DocumentStore
   now: number
+  /** Whose nightly tests to look at. */
+  viewer: Viewer
   /** Whether a database is set up. Without one the journal waits, and that is no fault. */
   hasDatabase: boolean
 }
 
-async function incompleteDays(store: DocumentStore): Promise<IncompleteDay[]> {
-  const manifests = await listDatasets(store)
+function incompleteDays(
+  manifests: readonly DatasetManifest[]
+): IncompleteDay[] {
   return manifests
     .flatMap(({ info, shards, emptyDays = [] }) =>
       [...shards, ...emptyDays].map(({ to, missingEvents = 0 }) => ({
@@ -113,12 +121,34 @@ async function incompleteDays(store: DocumentStore): Promise<IncompleteDay[]> {
     .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
 }
 
+/** Datasets with a test of a strategy that is far behind their data. */
+async function staleScores(
+  store: DocumentStore,
+  viewer: Viewer,
+  manifests: readonly DatasetManifest[]
+): Promise<string[]> {
+  const known = new Set(STRATEGY_VERSIONS.map(({ hash }) => hash))
+  const stale = await Promise.all(
+    manifests.map(async ({ info }) => {
+      const record = await readScores(store, viewer, info.id)
+      const isBehind = Object.values(record?.strategies ?? {}).some(
+        ({ parts, through }) =>
+          parts.every(({ hash }) => known.has(hash)) &&
+          info.to - through > SCORES_LATE_MS
+      )
+      return isBehind ? [info.id] : []
+    })
+  )
+  return stale.flat()
+}
+
 const when = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
 export async function jobsHealth({
   store,
   now,
+  viewer,
   hasDatabase,
 }: HealthRequest): Promise<JobsHealth> {
   const missing: Missing[] = hasDatabase ? [] : ["database"]
@@ -140,13 +170,14 @@ export async function jobsHealth({
       freshness: null,
     }
 
-  const [runs, journal, freshness, results, incomplete] = await Promise.all([
+  const [runs, journal, freshness, results, manifests] = await Promise.all([
     readRuns(store),
     readJournalState(store),
     loadFreshness(store),
     readResultsState(store),
-    incompleteDays(store),
+    listDatasets(store),
   ])
+  const incomplete = incompleteDays(manifests)
   const late = new Set<JobName>()
   const problems: string[] = []
   const markLate = (job: JobName, why: string): void => {
@@ -218,6 +249,13 @@ export async function jobsHealth({
     markLate(
       "archive",
       `The archive is missing finished days of ${behind.join(", ")}.`
+    )
+
+  const stale = await staleScores(store, viewer, manifests)
+  if (stale.length > 0)
+    markLate(
+      "scores",
+      `The nightly tests of the strategies are far behind the data of ${stale.join(", ")}.`
     )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)

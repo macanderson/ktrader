@@ -196,3 +196,24 @@ export interface AccountResult {
   /** Null like `range`. Missing in results from before it was worked out. */
   kScores?: KScores | null
 }
+
+/** The money of a run in short: what an account started with, what it ended with and over how many days. */
+export interface RunMoney {
+  start: Micros
+  end: Micros
+  days: number
+  /** Null while there are too few days to score. Missing in a run from before the scores. */
+  kScores?: KScores | null
+}
+
+export const runMoneyOf = ({
+  settings,
+  end,
+  days,
+  kScores,
+}: AccountResult): RunMoney => ({
+  start: settings.start,
+  end,
+  days,
+  kScores,
+})
