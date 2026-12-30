@@ -171,7 +171,13 @@ replays that lie far apart.
   middle replay fell from a high on the way.
 
 A run of the Backtest page with too few days to draw again has none, and neither has a run
-from before the scores. The pages show the scores of a strategy's newest backtest.
+from before the scores.
+
+Every strategy of the catalog is tested on every saved dataset without anybody asking
+(`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
+each strategy and coin from those tests, and a line without one shows the newest backtest
+of that coin. A strategy's own section and the Bot page show the newer of the two and say
+which it is.
 
 ## How a rule buys
 
