@@ -5,8 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { BotControl, LiveEvent } from "@ktrader/core"
+import type { BotControl, LiveEvent, Rule } from "@ktrader/core"
 import { CONTRACT, DOLLAR } from "@ktrader/core"
+import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
@@ -16,14 +17,16 @@ import {
   readBotState,
   readBotStatus,
 } from "@ktrader/db"
+import { upDownOf } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Env } from "./config"
 import type { FiveTimes } from "./order-times"
 import { EXIT, findTradeKey, runBot } from "./start"
+import { Trader } from "./trader"
 import type { BotClients } from "./start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./testing/bench"
 import { leaveLearning } from "./testing/learning"
@@ -31,6 +34,10 @@ import { leaveLearning } from "./testing/learning"
 const START = OPEN + 60_000
 const TICKER = "TEST-1"
 const LOOK_MS = 250
+const [BITCOIN, ETHER] = ["KXBTC15M", "KXETH15M"] as const
+/** The one market that the made-up hub of a series lists. */
+const tickerOf = (series: string): string =>
+  series === BITCOIN ? TICKER : `${series}-1`
 
 /** Bids next to the best bid and waits there. */
 const WAITS = ruleWith({
@@ -42,6 +49,12 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 })
+
+/** A stream of prices that a test fills. */
+interface FakeHub {
+  isRunning: boolean
+  listeners: Set<(event: LiveEvent) => void>
+}
 
 interface Line {
   level: string
@@ -59,16 +72,29 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
   const store: DocumentStore = { ...memoryStore(), kind: "blob" }
   const lines: Line[] = []
   const hubs: OpenHubOptions[] = []
-  const hub = { isRunning: false, listeners: new Set<(e: LiveEvent) => void>() }
+  /** One for each series that was ever followed. */
+  const bySeries = new Map<string, FakeHub>()
+  const hubFor = (series: string): FakeHub => {
+    const hub = bySeries.get(series) ?? {
+      isRunning: false,
+      listeners: new Set(),
+    }
+    bySeries.set(series, hub)
+    return hub
+  }
+  const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
   const shown = { bid: 4_800, ask: 5_000 }
+  /** Whether the official index of the other coins arrives. */
+  const index = { isAway: false }
 
-  const prices = (): LiveEvent[] => {
+  const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
+    const ticker = tickerOf(series)
     const bid = { price: shown.bid, qty: 100 * CONTRACT }
     const ask = { price: shown.ask, qty: 100 * CONTRACT }
     const quote = {
-      ticker: TICKER,
+      ticker,
       ts,
       bid: bid.price,
       bidQty: bid.qty,
@@ -78,7 +104,17 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     }
     return [
       { type: "quotes", quotes: [quote] },
-      { type: "book", book: { ticker: TICKER, ts, bids: [bid], asks: [ask] } },
+      { type: "book", book: { ticker, ts, bids: [bid], asks: [ask] } },
+      // A coin other than Bitcoin is traded on its official index only.
+      ...(series === BITCOIN || index.isAway
+        ? []
+        : [
+            {
+              type: "index",
+              coin: upDownOf(series)!.coin.id,
+              tick: { ts, provenTs: ts, value: 3_000, source: "official" },
+            } as const,
+          ]),
     ]
   }
 
@@ -90,16 +126,24 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     },
     openHub(options) {
       hubs.push(options)
+      const series = options.of?.series ?? BITCOIN
+      const one = hubFor(series)
+      const markets: LiveEvent = {
+        type: "markets",
+        markets: [market({ ticker: tickerOf(series), seriesTicker: series })],
+      }
       return {
         start() {
-          hub.isRunning = true
+          one.isRunning = true
+          // A hub that has read its contracts says so.
+          for (const listener of [...one.listeners]) listener(markets)
         },
         stop() {
-          hub.isRunning = false
+          one.isRunning = false
         },
         on(listener) {
-          hub.listeners.add(listener)
-          return () => hub.listeners.delete(listener)
+          one.listeners.add(listener)
+          return () => one.listeners.delete(listener)
         },
         snapshot: () => [
           {
@@ -108,8 +152,8 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
             now: step.now(),
             lifetimeMs: 3_600_000,
           },
-          { type: "markets", markets: [market({ seriesTicker: "KXBTC15M" })] },
-          ...prices(),
+          markets,
+          ...prices(series),
         ],
       }
     },
@@ -143,6 +187,7 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     lines,
     hubs,
     hub,
+    index,
     seen,
     ended,
     settle,
@@ -153,9 +198,9 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     after: step.timers.after,
     shown,
     /** The prices come in now, and no time passes. */
-    tellPrices(): void {
-      for (const event of prices())
-        for (const listener of hub.listeners) listener(event)
+    tellPrices(series: string = BITCOIN): void {
+      for (const event of prices(series))
+        for (const listener of hubFor(series).listeners) listener(event)
     },
     /** Lets time pass without a word from the exchange. */
     async wait(ms: number): Promise<void> {
@@ -167,13 +212,14 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     async run(ms: number): Promise<void> {
       await settle()
       for (let passed = 0; passed < ms; passed += LOOK_MS) {
-        for (const event of prices())
-          for (const listener of hub.listeners) listener(event)
+        for (const [series, { listeners }] of bySeries)
+          for (const event of prices(series))
+            for (const listener of [...listeners]) listener(event)
         step.runUntil(step.now() + LOOK_MS)
         await settle()
       }
     },
-    arm: () =>
+    arm: (changes: Partial<BotControl> = {}) =>
       changeBotControl(store, OWNER, step.now(), (): Partial<BotControl> => ({
         enabled: true,
         mode: "paper",
@@ -182,7 +228,13 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
         armedTs: step.now(),
         armedUntil: step.now() + 3_600_000,
         flattenOnStop: false,
+        ...changes,
       })),
+    /** The series whose prices the process hears right now. */
+    followed: () =>
+      [...bySeries].flatMap(([series, { isRunning }]) =>
+        isRunning ? [series] : []
+      ),
     state: async () => (await readBotState(store, OWNER)).saved,
   }
 }
@@ -214,6 +266,23 @@ async function expectCleanEnd(bot: Started): Promise<void> {
   expect(value?.lines.map(({ text }) => text)).toContain(
     "The lease is given up. This shift has ended."
   )
+}
+
+/** A plan with one strategy on Ether's 15-minute contracts. */
+const onEther = (rule: Rule): BotControl["plan"] => ({
+  kind: "set",
+  legs: [{ id: "eth", rule, markets: [{ series: ETHER, share: 1 }] }],
+})
+
+const until = async (
+  check: () => boolean,
+  meanwhile: () => Promise<void> = () => Promise.resolve()
+): Promise<void> => {
+  for (let i = 0; i < 4_000 && !check(); i++) {
+    await meanwhile()
+    await new Promise((done) => setTimeout(done, 1))
+  }
+  expect(check()).toBe(true)
 }
 
 describe("the start", () => {
@@ -320,6 +389,84 @@ describe("the start", () => {
     expect((await bot.state())?.run?.endedTs).toBeNull()
     expect(bot.hubs.map(({ of }) => of?.series)).toEqual(["KXBTC15M"])
     expect(JSON.stringify(bot.lines)).not.toContain("cannot follow")
+  })
+
+  it("sells what a stopped run holds on another coin, also when an order still waits there", async () => {
+    /** Buys one contract at the price on offer, and offers it 20 cents higher. */
+    const rule = ruleWith({ exit: { target: 20, targetStyle: "wait" } })
+    const bot = processWith({})
+    await bot.arm({ plan: onEther(rule), flattenOnStop: true })
+    await bot.run(10_000)
+    const ticker = tickerOf(ETHER)
+    const held = await bot.state()
+    expect(openPositions(held!.account)).toMatchObject([
+      { ticker, qty: CONTRACT },
+    ])
+    expect(openOrders(held!.ledger)).toMatchObject([
+      { ticker, status: "resting" },
+    ])
+    expect(bot.followed()).toEqual([BITCOIN, ETHER])
+
+    // The look that ends the run cancels the order. The sale can only go in a later one.
+    await bot.arm({ enabled: false, plan: onEther(rule), flattenOnStop: true })
+    await bot.run(15_000)
+    const sold = await bot.state()
+    expect(sold?.run?.endedTs).not.toBeNull()
+    expect(openPositions(sold!.account)).toEqual([])
+    expect(openOrders(sold!.ledger)).toEqual([])
+    // Nothing is held there any more and nothing waits, so nobody needs that coin's prices.
+    expect(bot.followed()).toEqual([BITCOIN])
+  })
+
+  it("looks at once when a price arrives of what a stopped run still holds", async () => {
+    const looks = vi.spyOn(Trader.prototype, "look")
+    const plan = onEther(ruleWith())
+    const bot = processWith({})
+    await bot.arm({ plan })
+    await bot.run(10_000)
+    await bot.arm({ enabled: false, plan })
+    await bot.run(15_000)
+    const held = await bot.state()
+    expect(held?.run?.endedTs).not.toBeNull()
+    expect(openPositions(held!.account)).toMatchObject([
+      { ticker: tickerOf(ETHER) },
+    ])
+    // Between two looks, so that only the price can start the next one.
+    await bot.wait(100)
+    await new Promise((done) => setTimeout(done, 50))
+    const ts = bot.now()
+    const before = looks.mock.calls.length
+    bot.tellPrices(ETHER)
+    await until(() => looks.mock.calls.length > before)
+    expect(bot.now()).toBe(ts)
+    looks.mockRestore()
+  })
+
+  it("opens nothing on a coin whose official index is away, and still sells what it holds there", async () => {
+    const plan = onEther(ruleWith())
+    const bot = processWith({})
+    bot.index.isAway = true
+    await bot.arm({ plan, flattenOnStop: true })
+    await bot.run(10_000)
+    const before = await bot.state()
+    expect(before?.run?.endedTs).toBeNull()
+    expect(bot.followed()).toEqual([BITCOIN, ETHER])
+    expect(before?.ledger).toEqual({})
+    // The index comes, and the bot buys.
+    bot.index.isAway = false
+    await bot.run(5_000)
+    const held = await bot.state()
+    expect(openPositions(held!.account)).toMatchObject([
+      { ticker: tickerOf(ETHER), qty: CONTRACT },
+    ])
+    // It goes away again, and five seconds later the desk says so. Then the owner stops the bot.
+    bot.index.isAway = true
+    await bot.run(10_000)
+    await bot.arm({ enabled: false, plan, flattenOnStop: true })
+    await bot.run(15_000)
+    const sold = await bot.state()
+    expect(sold?.run?.endedTs).not.toBeNull()
+    expect(openPositions(sold!.account)).toEqual([])
   })
 
   it("reads Bitcoin's last hours at the start and every minute", async () => {
@@ -621,16 +768,6 @@ describe("the way from a price to an order", () => {
   const STORE_MS = 400
 
   /** Waits for work on the real disk. The made-up time stands still, unless `meanwhile` moves it. */
-  const until = async (
-    check: () => boolean,
-    meanwhile: () => Promise<void> = () => Promise.resolve()
-  ): Promise<void> => {
-    for (let i = 0; i < 4_000 && !check(); i++) {
-      await meanwhile()
-      await new Promise((done) => setTimeout(done, 1))
-    }
-    expect(check()).toBe(true)
-  }
 
   /** On, with a price that is no good. From now on the shared store takes `STORE_MS` for every save. */
   async function waitingForAPrice(env: Env): Promise<Started> {

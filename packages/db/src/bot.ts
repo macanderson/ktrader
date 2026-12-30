@@ -51,6 +51,7 @@ import {
   usesMoney,
 } from "@ktrader/core"
 import {
+  hasOldLines,
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
   paperRunMoney,
@@ -475,7 +476,7 @@ async function changeUnlessLost(
 /**
  * Starts the bot: gives it permission to trade and switches it on, for `forMs` from
  * now, or until the owner stops it when that is null. It trades the rule that was
- * chosen, and `defaultPlan` when none was. A 90-day paper run ends with it, over or
+ * chosen, and `defaultPlan` when none was. A paper run ends with it, over or
  * not: then the bot trades `defaultPlan` with the money and the limits of a first
  * start, in a new paper account.
  *
@@ -610,9 +611,9 @@ export const setBotMoney = (
   })
 
 /**
- * Starts the bot on the 90-day paper run. A run that is under way goes on as it is.
- * `isNew` begins one: its frozen plan, its limits and a new paper account, as one
- * change. The 90 days count from then, and the bot itself ends the run after them.
+ * Starts the bot on the paper run. A run that is under way goes on as it is, unless
+ * it began with the lines of before. `isNew` begins one in any case: its frozen plan,
+ * its limits and a new paper account, as one change. It has no end of its own.
  *
  * @param forMs How long the permission lasts, for a bot that knows none without an end.
  */
@@ -628,7 +629,7 @@ export const startPaperRun = (
     armedTs: now,
     armedUntil: forMs === null ? null : now + forMs,
     flattenOnStop: false,
-    ...((isNew || paperRunStart(current) === null) && {
+    ...((isNew || paperRunStart(current) === null || hasOldLines(current)) && {
       mode: "paper",
       plan: PAPER_RUN_PLAN,
       limits: PAPER_RUN_LIMITS,
@@ -641,7 +642,7 @@ export const startPaperRun = (
  * goes on with it by itself: it ends the run of the old rule and starts one for the new
  * rule at its next look. A bot that is off trades it from the next start on.
  *
- * A 90-day run trades its frozen rule and nothing else, so it ends with this, and a new
+ * A paper run trades its frozen rule and nothing else, so it ends with this, and a new
  * paper account takes the place of the run's.
  */
 export const assignRule = (

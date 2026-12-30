@@ -6,12 +6,13 @@
 import type { MarketView } from "../engine"
 import { paidFor } from "../market"
 import type { Ending, MarketSpec, Side } from "../market"
+import { contractsText } from "../orders"
 import type { Fill, OrderRequest, Position } from "../orders"
 import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
 import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
-import { CENT, CONTRACT, DOLLAR } from "../units"
+import { CENT, DOLLAR } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
 import type { TurnReading } from "./turn-reading"
 
@@ -31,8 +32,6 @@ const cents = (price: number): string => {
   const text = (price / CENT).toFixed(1)
   return `${text === "-0.0" ? "0.0" : text}¢`
 }
-
-const amount = (qty: number): string => String(qty / CONTRACT)
 
 const minutesLeft = ({ closeTs }: MarketSpec, turn: number): string => {
   const seconds = Math.round((closeTs - turn) / 1_000)
@@ -153,7 +152,7 @@ function orderName(
 ): string {
   // An offer of YES sells YES when it may only close, and buys NO otherwise.
   const side: Side = (book === "bid") === reduceOnly ? "no" : "yes"
-  return `${amount(qty)} ${sideName(spec, side)} at ${cents(onYesScale(side, price))}`
+  return `${contractsText(qty)} ${sideName(spec, side)} at ${cents(onYesScale(side, price))}`
 }
 
 /** "Sent: buy 10 UP at 54.0¢ or better. The odds beat the price." */
@@ -172,7 +171,7 @@ export const refusedWords = (
   `Not sent: ${request.reduceOnly ? "sell" : "buy"} ${orderName(spec, request)}. ${why}`
 
 const heldName = (spec: Kind, qty: number): string =>
-  `${amount(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
+  `${contractsText(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
 
 /**
  * "Settled: UP. Held 2 DOWN, lost $0.92 before fees." For a market that was settled

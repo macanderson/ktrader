@@ -50,7 +50,8 @@ jobs:
           xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
       # Checks and build are separate steps: `next build` rewrites .next while
       # the type-checker reads it, so they must not run in the same invocation.
-      - run: pnpm exec turbo run lint typecheck test --ui=stream
+      # One package that fails does not end the others, so that one run names every red test.
+      - run: pnpm exec turbo run lint typecheck test --ui=stream --continue=dependencies-successful
       - run: pnpm exec turbo run build --ui=stream
 
   browser:

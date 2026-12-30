@@ -262,16 +262,21 @@ describe("shareSizer", () => {
     expect(shareSizer(undefined, 1)).toBe(undefined)
   })
 
-  it("gives the share of what the rule itself buys, in whole contracts", () => {
+  it("gives the share of what the rule itself buys, to the hundredth of a contract", () => {
     expect(entrySize(rule, "yes", 5_000, view)).toBe(10 * CONTRACT)
-    const of = (share: number): number =>
-      shareSizer(undefined, share)?.(rule, "yes", 5_000, view) ?? -1
+    const of = (share: number, from = rule): number =>
+      shareSizer(undefined, share)?.(from, "yes", 5_000, view) ?? -1
     expect(of(0.5)).toBe(5 * CONTRACT)
-    expect(of(0.25)).toBe(2 * CONTRACT)
+    expect(of(0.25)).toBe(2.5 * CONTRACT)
     expect(of(0.3)).toBe(3 * CONTRACT)
     expect(of(2)).toBe(20 * CONTRACT)
-    // Less than one contract buys nothing.
-    expect(of(0.09)).toBe(0)
+    // Ten contracts are 1,000 hundredths. 0.0019 of them are 1.9, which buys one. 0.0009 are 0.9, which buys nothing.
+    expect(of(0.0019)).toBe(1)
+    expect(of(0.0009)).toBe(0)
+    // A part of one contract is a trade too. A computer makes 28.999999999999996 of 100 times 0.29.
+    const one = ruleWith({ size: { kind: "contracts", contracts: 1 } })
+    expect(of(0.5, one)).toBe(50)
+    expect(of(0.29, one)).toBe(29)
   })
 
   it("gives the share of what the money settings buy", () => {
@@ -303,7 +308,7 @@ describe("sizedWith", () => {
     realized: 0,
     fees: 0,
   }
-  /** Ten contracts, of which this part gets a twentieth: less than one. */
+  /** Ten contracts, of which this part gets one in two thousand: half of a hundredth of a contract. */
   const sizer = moneySizer(
     {
       bankroll: 0,
@@ -313,16 +318,16 @@ describe("sizedWith", () => {
       maxTrade: null,
     },
     100 * DOLLAR,
-    { share: 0.05 }
+    { share: 0.0005 }
   )
 
   it("counts what is held on the market as bought already, whoever bought it", () => {
-    // With nothing on that side an account is never too small for one contract.
+    // With nothing on that side a part is never too small for a hundredth of a contract.
     expect(view.position.qty).toBe(0)
-    expect(sizer(rule, "yes", 5_000, view)).toBe(CONTRACT)
+    expect(sizer(rule, "yes", 5_000, view)).toBe(1)
     expect(sizedWith(sizer, held)(rule, "yes", 5_000, view)).toBe(0)
     // What is held is on the YES side. A stake on NO does not count it.
-    expect(sizedWith(sizer, held)(rule, "no", 5_000, view)).toBe(CONTRACT)
+    expect(sizedWith(sizer, held)(rule, "no", 5_000, view)).toBe(1)
   })
 
   it("asks the size in the rule where no sizer is given", () => {

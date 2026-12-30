@@ -14,11 +14,12 @@ import {
   partResult,
   type Parts,
   partsOf,
+  roleOf,
   sellable,
   together,
   unowned,
 } from "./legs"
-import { bench, market, ruleWith } from "./testing/bench"
+import { bench, market, OPEN, ruleWith } from "./testing/bench"
 
 /** Buys one YES contract at the price on offer and holds it to the result. */
 const TAKE = ruleWith()
@@ -283,6 +284,44 @@ describe("a plan of several strategies", () => {
     ])
   })
 
+  it.each([
+    { what: "the size in the rule", money: null },
+    {
+      what: "the size in the money settings",
+      money: {
+        bankroll: 1_000 * DOLLAR,
+        openedTs: 0,
+        sizing: { kind: "contracts" as const, contracts: 4 },
+        minTrade: 0,
+        maxTrade: null,
+      },
+    },
+  ])(
+    "takes a share above one and a part of a contract as they are, of $what",
+    async ({ money }) => {
+      const desk = bench()
+      const trader = desk.trader("a", { series: SERIES })
+      /** Four contracts a trade. The money settings say the same. */
+      const four = ruleWith({ size: { kind: "contracts", contracts: 4 } })
+      desk.list(bitcoin, ether)
+      desk.quote(bitcoin.ticker, 48, 50)
+      desk.quote(ether.ticker, 48, 50)
+      await desk.arm(four, {
+        ...set(
+          { id: "btc", rule: four, markets: on("BTC15", 2.5) },
+          { id: "eth", rule: four, markets: on("ETH15", 0.04) }
+        ),
+        money,
+      })
+      await desk.run(5_000)
+      const positions: Partial<Record<string, Position>> =
+        trader.state?.account.positions ?? {}
+      // Two and a half times four contracts are ten. A twenty-fifth of four is sixteen hundredths.
+      expect(positions[bitcoin.ticker]?.qty).toBe(10 * CONTRACT)
+      expect(positions[ether.ticker]?.qty).toBe(16)
+    }
+  )
+
   it("lets two strategies trade one market, each with what it bought itself", async () => {
     const desk = bench()
     const trader = desk.trader("a", { series: SERIES })
@@ -355,6 +394,122 @@ describe("a plan of several strategies", () => {
     expect(up?.pnl).toBeGreaterThan(0)
     expect(low?.pnl).toBeLessThan(0)
     expect((up?.pnl ?? 0) + (low?.pnl ?? 0)).toBe(status?.pnlRun)
+  })
+
+  it("sends the buy of a strategy that buys in turns, also when it sets off what the strategy holds and another one holds that side", async () => {
+    // The first turn, with 14 minutes left, is 30 seconds away.
+    const desk = bench(OPEN + 30_000)
+    const warned: string[] = []
+    const trader = desk.trader("a", {
+      series: SERIES,
+      trace: ({ level, text }) => {
+        if (level === "warn") warned.push(text)
+      },
+    })
+    /** Buys three contracts of the side that is ahead, in every minute, and holds them to the result. */
+    const turns = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      entry: { kind: "leader", pick: "leader" },
+      size: { kind: "contracts", contracts: 3 },
+    })
+    /** Buys six contracts of NO at once and holds them to the result. */
+    const down = ruleWith({
+      entry: { kind: "always", side: "no" },
+      size: { kind: "contracts", contracts: 6 },
+    })
+    const { ticker } = bitcoin
+    desk.list(bitcoin)
+    desk.quote(ticker, 60, 62)
+    await desk.arm(
+      turns,
+      set(
+        { id: "turns", rule: turns, markets: on("BTC15") },
+        { id: "down", rule: down, markets: on("BTC15") }
+      )
+    )
+    // Two turns with YES ahead: six contracts of YES. The other strategy holds six of NO, so the account holds nothing.
+    await pass(desk, 100_000, [ticker, 60, 62])
+    const run = trader.state?.run?.id ?? ""
+    expect(placed(desk)).toEqual([
+      `${run}-down-BTC15-1-1`,
+      `${run}-turns-BTC15-1-1`,
+      `${run}-turns-BTC15-1-2`,
+    ])
+    expect(trader.state?.account.positions[ticker]?.qty ?? 0).toBe(0)
+    // Now NO is ahead, and the third turn buys three of it. That is a buy, and no sale of what it holds.
+    await pass(desk, 60_000, [ticker, 38, 40])
+    expect(placed(desk).slice(3)).toEqual([`${run}-turns-BTC15-1-3`])
+    const parts = trader.state?.parts ?? {}
+    expect(partOf(parts, run, "turns", ticker).qty).toBe(3 * CONTRACT)
+    expect(partOf(parts, run, "down", ticker).qty).toBe(-6 * CONTRACT)
+    expect(trader.state?.account.positions[ticker]?.qty).toBe(-3 * CONTRACT)
+    expect(warned.filter((text) => text.includes("cannot be sold"))).toEqual([])
+    // The turn bought, and the count of the strategy says so.
+    const status = await desk.status()
+    expect(status?.state).toBe("running")
+  })
+
+  it("counts the sale after a stop to what the strategies hold from the run before, so that they buy there again", async () => {
+    const desk = bench()
+    const warned: string[] = []
+    const trader = desk.trader("a", {
+      series: SERIES,
+      trace: ({ level, text }) => {
+        if (level === "warn") warned.push(text)
+      },
+    })
+    /** May buy twice on a market: once it holds nothing there any more, it buys again. */
+    const twice = ruleWith({ maxEntries: 2 })
+    const legs = (share: number): PlanLeg[] => [
+      { id: "btc", rule: twice, markets: on("BTC15") },
+      { id: "eth", rule: twice, markets: on("ETH15", share) },
+    ]
+    desk.list(bitcoin, ether)
+    await desk.arm(twice, { ...set(...legs(1)), flattenOnStop: true })
+    await pass(desk, 6_000, ...PRICES)
+    const first = trader.state?.run?.id ?? ""
+    expect(placed(desk)).toEqual([
+      `${first}-btc-BTC15-1-1`,
+      `${first}-eth-ETH15-1-1`,
+    ])
+    // Another share is another set: a new run, which goes on with what the strategies of its names hold.
+    await desk.control(set(...legs(2)))
+    await pass(desk, 20_000, ...PRICES)
+    const second = trader.state?.run?.id ?? ""
+    expect(second).not.toBe(first)
+    expect(placed(desk)).toHaveLength(2)
+    expect(heldByLeg(trader.state?.parts ?? {}, "eth", ether.ticker).qty).toBe(
+      CONTRACT
+    )
+    // The owner stops the bot, and it sells what it holds: all of it was bought by the run before.
+    await desk.control({ enabled: false })
+    await pass(desk, 20_000, ...PRICES)
+    // The sales go by the name of the run that was on, and the last part is the second they were sent in.
+    const sales = placed(desk).slice(2)
+    expect(sales.map((id) => id.slice(0, id.lastIndexOf("-"))).sort()).toEqual([
+      `${second}x-${bitcoin.ticker}`,
+      `${second}x-${ether.ticker}`,
+    ])
+    const sold = trader.state
+    expect(sold?.account.positions[bitcoin.ticker]?.qty ?? 0).toBe(0)
+    expect(sold?.account.positions[ether.ticker]?.qty ?? 0).toBe(0)
+    expect(heldByLeg(sold?.parts ?? {}, "btc", bitcoin.ticker).qty).toBe(0)
+    expect(heldByLeg(sold?.parts ?? {}, "eth", ether.ticker).qty).toBe(0)
+    // Started again, each strategy holds nothing there, and takes its second buy: one contract on Bitcoin, two on Ether.
+    await desk.arm(twice, { ...set(...legs(2)), flattenOnStop: true })
+    await pass(desk, 20_000, ...PRICES)
+    const third = trader.state?.run?.id ?? ""
+    expect(third).not.toBe(second)
+    expect(placed(desk).slice(4)).toEqual([
+      `${third}-btc-BTC15-1-1`,
+      `${third}-eth-ETH15-1-1`,
+    ])
+    expect(trader.state?.account.positions[ether.ticker]?.qty).toBe(
+      2 * CONTRACT
+    )
+    // Nothing was held back from a sale, and nobody was said to hold the other side.
+    expect(warned.filter((text) => text.includes("cannot be sold"))).toEqual([])
   })
 
   it("goes on with the same run while the set stays as it is, and starts a new one when it changes", async () => {
@@ -462,9 +617,9 @@ describe("a plan of several strategies", () => {
     await desk.arm(TAKE)
     await pass(desk, 6_000, prices[0]!)
     expect(placed(desk)).toHaveLength(1)
-    // Ten contracts a trade, of which the strategy gets a twentieth: less than one.
+    // Ten contracts a trade, of which the strategy gets one in two thousand: half of a hundredth of a contract.
     await desk.control({
-      ...set({ id: "btc", rule: TAKE, markets: on("BTC15", 0.05) }),
+      ...set({ id: "btc", rule: TAKE, markets: on("BTC15", 0.0005) }),
       money: {
         bankroll: 1_000 * DOLLAR,
         openedTs: 0,
@@ -476,12 +631,13 @@ describe("a plan of several strategies", () => {
     await pass(desk, 20_000, prices[0]!)
     const run = trader.state?.run
     expect(run?.legs).toHaveLength(1)
-    // A stake that is too small for one contract buys nothing where the account holds that side.
+    // A stake that is too small for a hundredth buys nothing where the account holds that side.
     expect(placed(desk)).toHaveLength(1)
-    // Where nothing is held, it buys one.
+    // Where nothing is held, it buys one hundredth.
     desk.list(bitcoin, second)
     await pass(desk, 6_000, ...prices)
     expect(placed(desk).slice(1)).toEqual([`${run?.id}-btc-BTC15-2-1`])
+    expect(trader.state?.account.positions[second.ticker]?.qty).toBe(1)
     // What no strategy bought is in no strategy's record.
     expect(Object.keys(trader.state?.parts ?? {})).toEqual([second.ticker])
   })
@@ -607,6 +763,116 @@ describe("what each strategy holds", () => {
     ])
     // Ten cents a contract, minus the fee.
     expect(sold.gains.map(({ pnl }) => pnl)).toEqual([180_000, 90_000])
+  })
+
+  it("shares a sale of the whole run out among what the strategies hold from earlier runs too", () => {
+    const bought = (clientId: string, qty: number, id: string): Fill =>
+      fill({ id, clientId, qty: qty * CONTRACT, fee: qty * 10_000 })
+    // The run before bought three for "a" and one for a strategy that the set no longer has. This run bought two for "a".
+    let parts: Parts = {}
+    for (const [run, one] of [
+      [
+        { id: "r0", legs: [{ id: "a" }, { id: "gone" }] },
+        bought("r0-a-BTC15-1-1", 3, "f1"),
+      ],
+      [
+        { id: "r0", legs: [{ id: "a" }, { id: "gone" }] },
+        bought("r0-gone-BTC15-1-1", 1, "f2"),
+      ],
+      [RUN, bought("r1-a-BTC15-1-1", 2, "f3")],
+    ] as const)
+      parts = partFill(parts, run, one, undefined).parts
+    expect(heldByLeg(parts, "a", "BTC15-1").qty).toBe(5 * CONTRACT)
+    // After a stop this run sells all six at once, at 60 cents, for a fee of six cents.
+    const sale = fill({
+      id: "f4",
+      clientId: "r1x-BTC15-1-1",
+      book: "ask",
+      price: 6_000,
+      qty: 6 * CONTRACT,
+      fee: 60_000,
+    })
+    const sold = partFill(parts, RUN, sale, undefined)
+    expect(heldByLeg(sold.parts, "a", "BTC15-1").qty).toBe(0)
+    expect(heldByLeg(sold.parts, "gone", "BTC15-1").qty).toBe(0)
+    // The strategies of the run come first, each with this run's part before the earlier ones. Then what is left of others.
+    expect(sold.gains).toEqual([
+      { runId: "r1", leg: "a", pnl: 180_000, fees: 20_000 },
+      { runId: "r0", leg: "a", pnl: 270_000, fees: 30_000 },
+      { runId: "r0", leg: "gone", pnl: 90_000, fees: 10_000 },
+    ])
+  })
+
+  it("books no more of a sale of the whole run than the strategies hold, with the fee of that much", () => {
+    const { parts } = partFill({}, RUN, fill({}), undefined)
+    // The account held five: two of a strategy, and three that a person bought by hand.
+    const sale = fill({
+      id: "f2",
+      clientId: "r1x-BTC15-1-1",
+      book: "ask",
+      price: 6_000,
+      qty: 5 * CONTRACT,
+      fee: 50_000,
+    })
+    const sold = partFill(parts, RUN, sale, undefined)
+    expect(partOf(sold.parts, "r1", "a", "BTC15-1").qty).toBe(0)
+    // Two fifths of the fee, and ten cents a contract on two.
+    expect(sold.gains).toEqual([
+      { runId: "r1", leg: "a", pnl: 180_000, fees: 20_000 },
+    ])
+  })
+
+  it("tells a buy of a rule that buys in turns from a sale, and says what the account makes of an order", () => {
+    const turns = { every: 60 }
+    const once = {}
+    const held = (contracts: number) => ({ qty: contracts * CONTRACT })
+    const order = (
+      book: "bid" | "ask",
+      contracts: number,
+      reduceOnly = false
+    ) => ({ book, qty: contracts * CONTRACT, reduceOnly }) as const
+    // A rule that buys in turns holds five of YES and buys three of NO. Another strategy holds five of NO, so the account holds nothing: a new trade.
+    expect(roleOf(order("ask", 3), turns, held(5), held(0))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // Alone on the market, the same buy can only make the position smaller. It is still no sale.
+    expect(roleOf(order("ask", 3), turns, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: true,
+    })
+    // More than it holds opens the other side.
+    expect(roleOf(order("ask", 6), turns, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // The same from the other side: it holds five of NO and buys YES, and the account holds two of NO.
+    expect(roleOf(order("bid", 2), turns, held(-5), held(-2))).toEqual({
+      isSale: false,
+      isClosing: true,
+    })
+    expect(roleOf(order("bid", 3), turns, held(-5), held(-2))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // A rule with an exit sells what it holds: with an order that waits at its target, or one that can only close.
+    expect(roleOf(order("ask", 5), once, held(5), held(0))).toEqual({
+      isSale: true,
+      isClosing: false,
+    })
+    expect(roleOf(order("ask", 5, true), once, held(5), held(5))).toEqual({
+      isSale: true,
+      isClosing: true,
+    })
+    // Its first buy is no sale, and neither is an order that buys more of what it holds.
+    expect(roleOf(order("bid", 1), once, held(0), held(0))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    expect(roleOf(order("bid", 1), once, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
   })
 
   it("counts the result to every strategy that traded the market", () => {

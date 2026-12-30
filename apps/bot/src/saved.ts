@@ -13,6 +13,7 @@ import type {
   Order,
   RiskLimits,
 } from "@ktrader/core"
+import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
 import { readSpeed } from "@ktrader/core/records/speed"
 import type { SpeedCounts } from "@ktrader/core/records/speed"
 import { readCounts } from "@ktrader/core/records/turn-counts"
@@ -91,6 +92,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   signalBreak: SignalBreak | null
   /** `openedTs` of the money settings that the paper account was opened with. 0 for the account there was before the owner could ask for one. */
   paperOpenedTs: number
+  /** What the paper run has shown so far. Null while the paper account is not one of a run. */
+  paperRecord: PaperRecord | null
   /** What each run has traded on the markets that have no result yet. */
   shares: Shares
   /** The same for each strategy of a run that trades several: `legs.ts`. */
@@ -118,6 +121,7 @@ type Unread = Record<
   | "equity"
   | "signalBreak"
   | "paperOpenedTs"
+  | "paperRecord"
   | "shares"
   | "parts"
   | "signalOf"
@@ -148,6 +152,12 @@ const isSignalBreak = (value: unknown): value is SignalBreak =>
   isRecord(value) &&
   typeof value.ts === "number" &&
   typeof value.why === "string"
+
+const isPaperRecord = (value: unknown): value is PaperRecord =>
+  isRecord(value) &&
+  ["openedTs", "peak", "fall"].every((key) => Number.isFinite(value[key])) &&
+  Array.isArray(value.tallies) &&
+  Array.isArray(value.verdicts)
 
 const isText = (value: unknown): value is string => typeof value === "string"
 
@@ -275,6 +285,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       signalBreak: isSignalBreak(more.signalBreak) ? more.signalBreak : null,
       paperOpenedTs:
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
+      paperRecord: isPaperRecord(more.paperRecord) ? more.paperRecord : null,
       shares,
       parts: partsOf(shares, more.parts),
       signalOf: signalLinesOf(saved, more.signalOf),
@@ -298,7 +309,7 @@ export function gainOfRun(
 ): { pnl: Micros; fees: Micros } {
   const account = accountOf(saved, run)
   const { elsewhere = { pnl: 0, fees: 0 } } = run
-  // The books of a run begin with what the day, or the 90-day run it goes on with, had brought before it.
+  // The books of a run begin with what the day, or the paper run it goes on with, had brought before it.
   return {
     pnl: totalPnl(account) - run.carried - elsewhere.pnl,
     fees: account.fees - elsewhere.fees,

@@ -135,7 +135,7 @@ describe("what the window about a new version says", () => {
 
   it("says what another strategy changes, and nothing when both keep theirs", () => {
     expect(pickWords(null, null)).toBeNull()
-    expect(pickWords("learned-odds@4", null)).toContain("ends a 90-day run")
+    expect(pickWords("learned-odds@4", null)).toContain("ends a paper run")
     expect(pickWords(null, "learned-odds@4")).toContain("real money")
   })
 

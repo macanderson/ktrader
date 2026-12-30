@@ -122,7 +122,7 @@ describe("damaged commands on paper", () => {
     await store.write(`${botFolder(owner)}control.json`, "{")
   })
 
-  it("do not keep the 90-day run from starting, which brings its own settings", async () => {
+  it("do not keep the paper run from starting, which brings its own settings", async () => {
     await startPaperRun(store, owner, NOW, true)
     const { control, lost } = await readBotControl(store, owner)
     expect(control).toMatchObject({ enabled: true, plan: PAPER_RUN_PLAN })

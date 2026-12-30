@@ -700,7 +700,7 @@ describe("the commands", () => {
     expect((await read()).plan).toEqual(planFor(RULE))
   })
 
-  it("end the 90-day run when several strategies are assigned, in a new account", async () => {
+  it("end the paper run when several strategies are assigned, in a new account", async () => {
     await startPaperRun(store, owner, NOW, true)
     expect(paperRunStart(await read())).not.toBe(null)
     await assignSet(store, owner, NOW + 5, LEGS)
@@ -888,7 +888,7 @@ describe("the commands", () => {
     })
   })
 
-  it("start the 90-day run with a new account, and go on with it as it is", async () => {
+  it("start the paper run with a new account, and go on with it as it is", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     await startPaperRun(store, owner, NOW + 1, true)
     const begun = await read()
@@ -916,12 +916,21 @@ describe("the commands", () => {
     expect(paperRunStart(await read())).toBe(NOW + 4)
   })
 
-  it("begin the 90-day run where there is none to go on with", async () => {
+  it("begin the paper run where there is none to go on with", async () => {
     await startPaperRun(store, owner, NOW, false)
     expect(paperRunStart(await read())).toBe(NOW)
   })
 
-  it("end the 90-day run with a start of its own, in a new account", async () => {
+  it("begin a new paper run in place of one with the lines of before", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    const old = { ...PAPER_RUN_LIMITS, maxDrawdown: 3_609_000_000 }
+    await setBotLimits(store, owner, NOW + 1, old)
+    await startPaperRun(store, owner, NOW + 2, false)
+    expect(paperRunStart(await read())).toBe(NOW + 2)
+    expect((await read()).limits).toEqual(PAPER_RUN_LIMITS)
+  })
+
+  it("end the paper run with a start of its own, in a new account", async () => {
     await startPaperRun(store, owner, NOW, true)
     await armBot(store, owner, NOW + 1, null)
     const ended = await read()
@@ -940,7 +949,7 @@ describe("the commands", () => {
     expect((await read()).money).toEqual(ended.money)
   })
 
-  it("end the 90-day run when another strategy is assigned, in a new account", async () => {
+  it("end the paper run when another strategy is assigned, in a new account", async () => {
     await startPaperRun(store, owner, NOW, true)
     await assignRule(store, owner, NOW + 1, RULE)
     const ended = await read()

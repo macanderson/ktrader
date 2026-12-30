@@ -15,6 +15,7 @@ import type {
   Order,
   OrderRequest,
   Position,
+  Rule,
 } from "@ktrader/core"
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
@@ -161,18 +162,65 @@ export function withGain(
   }
 }
 
-/** What the trader books for the legs of a run: the parts as they are now, and what each leg gained. */
+/** What a leg gained, in the run whose orders bought what the gain is of. */
+export interface LegGain {
+  runId: string
+  leg: string
+  pnl: Micros
+  fees: Micros
+}
+
+/** What the trader books for the legs: the parts as they are now, and what each leg gained. */
 export interface PartsBooked {
   parts: Parts
-  gains: { leg: string; pnl: Micros; fees: Micros }[]
+  gains: LegGain[]
+}
+
+/** The gain of one part, named by its run and its leg. */
+function gainOfKey(
+  key: string,
+  { pnl, fees }: Pick<RunGain, "pnl" | "fees">
+): LegGain {
+  const leg = legOfKey(key)
+  return { runId: key.slice(0, -leg.length - 1), leg, pnl, fees }
+}
+
+/**
+ * The parts that a sale of a whole run is taken from, in order: the legs of the
+ * run in the order of its plan, each with what this run bought before what the
+ * runs before it bought, and then what legs hold that the run no longer has.
+ */
+function holdersOf(parts: Parts, run: LegRun, fill: Fill): string[] {
+  const legs = run.legs ?? []
+  const place = (key: string): [number, number] => {
+    const leg = legOfKey(key)
+    const at = legs.findIndex(({ id }) => id === leg)
+    return [
+      at === -1 ? legs.length : at,
+      key === orderPrefix(run.id, leg) ? 0 : 1,
+    ]
+  }
+  return Object.entries(parts[fill.ticker] ?? {})
+    .filter(([, { qty }]) => (fill.book === "ask" ? qty > 0 : qty < 0))
+    .map(([key]) => ({ key, place: place(key) }))
+    .sort(
+      (a, b) =>
+        a.place[0] - b.place[0] ||
+        a.place[1] - b.place[1] ||
+        (a.key < b.key ? -1 : 1)
+    )
+    .map(({ key }) => key)
 }
 
 /**
  * Counts a fill of a run that trades several strategies to the leg that sent
- * its order. A sale that the run made for all of them at once, after a stop, is
- * shared out among the legs that hold that side, in the order of the run's legs.
- * A fill of any other order is no leg's: one of another run, or a trade that a
- * person made by hand. It changes no part.
+ * its order. A sale that the run made of everything the account holds on a
+ * market, after a stop, is shared out among all who hold that side: what a leg
+ * holds counts whichever run bought it, so each part gets smaller by what was
+ * sold of it, and a leg that holds nothing any more buys there again. What the
+ * sale took beyond the parts was nobody's: a trade that a person made by hand.
+ * A fill of any other order is no leg's: one of another run, or a trade by hand.
+ * It changes no part.
  *
  * @param result The market's, when that is booked already.
  */
@@ -182,46 +230,36 @@ export function partFill(
   fill: Fill,
   result: Ending | undefined
 ): PartsBooked {
-  const { legs } = run
-  if (legs === undefined || !isOrderOf(run.id, fill.clientId))
+  if (run.legs === undefined || !isOrderOf(run.id, fill.clientId))
     return { parts, gains: [] }
   const own = legOfOrder(run, fill)
   if (own !== null) {
-    const { shares, gain } = shareFill(
-      parts,
-      orderPrefix(run.id, own),
-      fill,
-      result
-    )
-    return { parts: shares, gains: [{ ...gain, leg: own }] }
+    const key = orderPrefix(run.id, own)
+    const { shares, gain } = shareFill(parts, key, fill, result)
+    return { parts: shares, gains: [gainOfKey(key, gain)] }
   }
   let booked: PartsBooked = { parts, gains: [] }
   let left = fill.qty
   let feeLeft = fill.fee
-  const holders = legs.filter(({ id }) => {
-    const { qty } = partOf(parts, run.id, id, fill.ticker)
-    return fill.book === "ask" ? qty > 0 : qty < 0
-  })
-  holders.forEach(({ id }, index) => {
-    const held = Math.abs(partOf(parts, run.id, id, fill.ticker).qty)
+  for (const key of holdersOf(parts, run, fill)) {
+    const held = Math.abs(booked.parts[fill.ticker]?.[key]?.qty ?? 0)
     const qty = Math.min(left, held)
-    if (qty === 0) return
-    // The last one takes what rounding left of the fee.
-    const isLast = index === holders.length - 1 || qty === left
-    const fee = isLast ? feeLeft : Math.round((fill.fee * qty) / fill.qty)
+    if (qty === 0) continue
+    // Whoever takes the last of the sale takes what rounding left of the fee. No part pays more than is left of it.
+    const fee =
+      qty === left
+        ? feeLeft
+        : Math.min(feeLeft, Math.round((fill.fee * qty) / fill.qty))
     left -= qty
     feeLeft -= fee
     const { shares, gain } = shareFill(
       booked.parts,
-      orderPrefix(run.id, id),
+      key,
       { ...fill, qty, fee },
       result
     )
-    booked = {
-      parts: shares,
-      gains: [...booked.gains, { ...gain, leg: id }],
-    }
-  })
+    booked = { parts: shares, gains: [...booked.gains, gainOfKey(key, gain)] }
+  }
   return booked
 }
 
@@ -230,17 +268,11 @@ export function partResult(
   parts: Parts,
   ticker: string,
   result: Ending
-): {
-  parts: Parts
-  gains: (PartsBooked["gains"][number] & { runId: string })[]
-} {
+): PartsBooked {
   const { shares, gains } = shareResult(parts, ticker, result)
   return {
     parts: shares,
-    gains: gains.map(({ runId: key, pnl, fees }) => {
-      const leg = legOfKey(key)
-      return { runId: key.slice(0, -leg.length - 1), leg, pnl, fees }
-    }),
+    gains: gains.map((gain) => gainOfKey(gain.runId, gain)),
   }
 }
 
@@ -298,6 +330,52 @@ export const ordersOfLeg = (
     (one) =>
       one.ticker === ticker && (leg === null || legOfOrder(run, one) === leg)
   )
+
+/** Whether an order can only make a position smaller. */
+export const closes = (
+  { book, qty }: Pick<OrderRequest, "book" | "qty">,
+  { qty: held }: Pick<Position, "qty">
+): boolean => (book === "ask" ? qty <= held : qty <= -held)
+
+/** What an order of a rule is to the strategy that sends it, and to the account that all strategies trade. */
+export interface OrderRole {
+  /**
+   * It sells what the strategy holds. In a run of several strategies such an
+   * order is cut to what the account holds (`sellable`), and never opens a
+   * position there.
+   */
+  isSale: boolean
+  /**
+   * It can only make smaller what the strategy holds and what the account holds.
+   * That is no new trade: the limits on new trades are not asked, and a run that
+   * may only close still sends it.
+   */
+  isClosing: boolean
+}
+
+/**
+ * Says what an order of a rule is. A rule that buys in turns only ever buys, and
+ * holds everything to the result. When it buys the other side, the exchange sets
+ * that off against what the strategy holds, and it is a buy all the same: it is
+ * never cut the way a sale is. Where another strategy holds that other side, the
+ * buy opens a position for the account, so there it is a new trade, sized and
+ * checked like one.
+ *
+ * @param part What the strategy holds on the market. For a run of one rule, what the account holds.
+ * @param account What the account holds on the market.
+ */
+export function roleOf(
+  request: Pick<OrderRequest, "book" | "qty" | "reduceOnly">,
+  { every }: Pick<Rule, "every">,
+  part: Pick<Position, "qty">,
+  account: Pick<Position, "qty">
+): OrderRole {
+  const closesPart = closes(request, part)
+  return {
+    isSale: request.reduceOnly || (every === undefined && closesPart),
+    isClosing: closesPart && closes(request, account),
+  }
+}
 
 /**
  * How much of a leg's sale the account can make. The exchange keeps one position

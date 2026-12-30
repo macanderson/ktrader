@@ -63,6 +63,7 @@ import type {
   Price,
   Quote,
   RiskLimits,
+  Rule,
   RunMode,
   Side,
   SignalHead,
@@ -102,11 +103,8 @@ import {
   unboughtContract,
   withTurn,
 } from "@ktrader/core"
-import {
-  judgePaperRun,
-  PAPER_RUN,
-  paperRunStart,
-} from "@ktrader/core/go-live/paper-run"
+import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
+import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
 import {
   legsKey,
@@ -245,19 +243,22 @@ import {
   ordersOfLeg,
   partFill,
   partResult,
+  roleOf,
   sellable,
   together,
   unowned,
   withGain,
 } from "./legs"
-import type { LegGains, LegRun } from "./legs"
+import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
+import { recordWith } from "./paper-record"
 import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
+import type { ToldTurn } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */
 export interface Venue {
@@ -352,6 +353,7 @@ const LAST_TRY_MS = TURN_MS - 1_000
 
 /** Why something that is held cannot be sold when the other side of the market is empty. */
 const NOBODY_BIDS = "Nobody bids for it right now."
+const NO_PRICES = "The bot hears no prices of this market right now."
 
 /** After this many position checks in a row without an answer, nothing new is opened. */
 const MOST_MISSED_CHECKS = 3
@@ -371,8 +373,18 @@ export interface TraderOptions {
   paperCash: Micros
   /** When this shift hands over. Null for a process that runs until it is told to leave. */
   shiftEndsTs: number | null
-  /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
+  /**
+   * The engine that turns the stream into what a rule sees. Whoever starts the
+   * traders feeds it, once for all of them. It shows every contract that it hears
+   * prices of, also while its series has a `seriesProblem`.
+   */
   engine: Pick<Engine, "view">
+  /**
+   * Why nothing may be opened on the contracts of a series right now, as one
+   * sentence: nobody vouches for the price of its coin. What is held there can
+   * still be sold. Null when nothing is in the way. Left out, nothing ever is.
+   */
+  seriesProblem?: (series: string, now: number) => string | null
   /**
    * The series that a plan trades when it names none, for each kind of market.
    * Left out, a plan with one rule trades every market of its kind that it is shown.
@@ -507,12 +519,6 @@ const MODE_WORDS: Record<RunMode, string> = {
   live: "real money",
 }
 
-/** Why the 90-day paper run ends. Whether it passed is known once everything it holds has its result, so the note does not say. */
-const PAPER_RUN_NOTES = {
-  expired: `The ${PAPER_RUN.days} days of the run are over.`,
-  drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
-}
-
 /** The command document has something in it that this code does not know, as after an update of the web app alone. */
 const UNREAD_COMMANDS =
   "The commands were saved in a form that this version of the bot cannot read. Update the bot's program."
@@ -632,12 +638,6 @@ const withoutRun = <T extends { runId: string }>(row: T): Omit<T, "runId"> => {
   const { runId: _, ...rest } = row
   return rest
 }
-
-/** Whether an order can only make a position smaller. */
-export const closes = (
-  { book, qty }: Pick<OrderRequest, "book" | "qty">,
-  { qty: held }: Pick<Position, "qty">
-): boolean => (book === "ask" ? qty <= held : qty <= -held)
 
 /** The saved books cannot be used. The message says what is missing. */
 class UnreadableBooks extends Error {
@@ -1612,7 +1612,7 @@ export class Trader {
       if (set !== null) {
         const booked = partFill(draft.parts, set, fill, result)
         draft.parts = booked.parts
-        this.creditLegs(look, runId, booked.gains)
+        this.creditLegs(look, booked.gains)
       }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
@@ -1712,13 +1712,13 @@ export class Trader {
     return isSetPlan(plan) ? { id: runId, legs: plan.legs } : null
   }
 
-  /** Adds to what each strategy of a run has made. A run whose row is put aside keeps it with the row. */
-  private creditLegs(
-    { draft }: Look,
-    runId: string,
-    gains: readonly { leg: string; pnl: Micros; fees: Micros }[]
-  ): void {
-    for (const { leg, ...gain } of gains) {
+  /**
+   * Adds to what each strategy has made, in the run whose orders bought what the
+   * gain is of: a sale after a stop also sells what the runs before bought. A run
+   * whose row is put aside keeps it with the row.
+   */
+  private creditLegs({ draft }: Look, gains: readonly LegGain[]): void {
+    for (const { leg, runId, ...gain } of gains) {
       if (gain.pnl === 0 && gain.fees === 0) continue
       const { run } = draft
       if (run?.id === runId && !isPast(draft, run))
@@ -2031,9 +2031,9 @@ export class Trader {
       draft.shares = shares
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
-      for (const { runId, ...gain } of parts.gains)
-        this.creditLegs(look, runId, [gain])
+      this.creditLegs(look, parts.gains)
       this.credit(look, before, gains)
+      this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
       const spec = draft.markets[ticker]
@@ -2065,6 +2065,22 @@ export class Trader {
         this.following.halfLifeDays
       )
     }
+  }
+
+  /** Counts a finished market to the paper run. A verdict is told once it is saved. */
+  private countForRecord(look: Look, ticker: string): void {
+    const { draft, now } = look
+    const given = draft.paperRecord?.verdicts.length ?? 0
+    draft.paperRecord = recordWith(draft, ticker, now)
+    for (const { result, orders } of draft.paperRecord?.verdicts.slice(given) ??
+      [])
+      look.after.push(() => {
+        this.say(
+          "info",
+          "paper_verdict",
+          `The paper run was judged after ${orders} orders: ${result}. It goes on.`
+        )
+      })
   }
 
   /* The run */
@@ -2157,19 +2173,6 @@ export class Trader {
         )
       if (loss !== null && loss !== "daily_loss")
         return this.endRun(look, loss, STOP_NOTES[loss])
-      const startedTs = paperRunStart(control)
-      if (startedTs !== null) {
-        const { state } = judgePaperRun({
-          startedTs,
-          now,
-          profit: totalPnl(draft.account),
-          fall: drawdown(draft.account),
-        })
-        if (state !== "running") {
-          const reason = state === "stopped" ? "drawdown" : "expired"
-          return this.endRun(look, reason, PAPER_RUN_NOTES[reason])
-        }
-      }
       if (doubt)
         return this.endRun(
           look,
@@ -2262,7 +2265,7 @@ export class Trader {
       })
     )
     const { account, run: last } = draft
-    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
+    // The paper run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
     const goesOn =
       paperRunStart(this.control) !== null &&
       last?.mode === "paper" &&
@@ -2651,6 +2654,10 @@ export class Trader {
     }
     this.closeRun(look)
     draft.paperOpenedTs = openedTs
+    draft.paperRecord =
+      paperRunStart(this.control) === openedTs
+        ? openPaperRecord(openedTs)
+        : null
     this.takeBooks(look, openAccount(bankroll))
     look.after.push(() => {
       this.say(
@@ -2881,11 +2888,37 @@ export class Trader {
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
-      if (this.closingOnly !== null) {
-        this.cancelOpening(look, view)
+      // The account holds one position on a market for all strategies together.
+      const held =
+        leg.id === null
+          ? view.position
+          : (draft.account.positions[ticker] ?? flatPosition(ticker))
+      const before = draft.rules[memory] ?? NEW_RULE_STATE
+      // Nobody vouches for the price of this coin right now. What is held there can still be sold.
+      const isBlind =
+        (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !== null
+      const mayOpen = this.closingOnly === null && !isBlind
+      if (!mayOpen) {
+        this.cancelOpening(look, view, rule, held)
+        // A rule that buys in turns never sells. Its turn stays open until it is too late for it.
+        if (isBlind && rule.every !== undefined) {
+          const missed =
+            this.closingOnly === null
+              ? this.tracer(leg.id).look(
+                  rule,
+                  before,
+                  before,
+                  view,
+                  undefined,
+                  "no_odds"
+                )
+              : null
+          const outcome = this.tell(look, view, missed)
+          if (outcome !== null) this.count(look, spec, leg.id, outcome)
+          continue
+        }
         if (view.position.qty === 0) continue
       }
-      const before = draft.rules[memory] ?? NEW_RULE_STATE
       // The stake is the owner's, times the share that this strategy gets on this market.
       const stake =
         money === null
@@ -2925,30 +2958,17 @@ export class Trader {
       const seen = isWaiting ? { ...view, bid: null, ask: null } : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
-      const told =
-        this.closingOnly === null
-          ? this.tracer(leg.id).look(
-              rule,
-              before,
-              step.state,
-              seen,
-              sizer,
-              isWaiting ? waitsFor : null
-            )
-          : null
-      let outcome: TurnOutcome | null = told?.outcome ?? null
-      if (told !== null) {
-        this.trace(look, "minute", ticker, told.words)
-        look.after.push(() => {
-          this.decided = withTurn(this.decided, {
-            ...told.reading,
-            refused: null,
-            ...lateness(view),
-          })
-        })
-        if (told.reading.sides.length > 0)
-          draft.speed = countSpeed(draft.speed, now, latenessOf(view))
-      }
+      const told = mayOpen
+        ? this.tracer(leg.id).look(
+            rule,
+            before,
+            step.state,
+            seen,
+            sizer,
+            isWaiting ? waitsFor : null
+          )
+        : null
+      let outcome = this.tell(look, view, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [memory]: step.state }
       const { trade } = step.state
@@ -2970,11 +2990,17 @@ export class Trader {
           this.cancel(look, planned.clientId)
           continue
         }
-        const isClosing = closes(planned.request, view.position)
-        if (this.closingOnly !== null && !isClosing) continue
-        const isEntry = !planned.request.reduceOnly && !isClosing
+        // A buy of a rule that buys in turns is no sale, also when it sets off what the strategy holds.
+        const { isSale, isClosing } = roleOf(
+          planned.request,
+          rule,
+          view.position,
+          held
+        )
+        const opensNothing = isSale || isClosing
+        if (!mayOpen && !opensNothing) continue
         const fitted =
-          money !== null && isEntry && isAlone
+          money !== null && !opensNothing && isAlone
             ? this.fit(look, view, planned, money, leg)
             : planned
         if (fitted === null) {
@@ -2982,9 +3008,8 @@ export class Trader {
           this.freeTurn(look, spec, before, leg)
           continue
         }
-        // The account holds one position on a market for all strategies together.
         const command =
-          leg.id !== null && isClosing ? this.sale(look, spec, fitted) : fitted
+          leg.id !== null && isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
         const { request } = command
         const check = checkOrder(
@@ -2994,7 +3019,7 @@ export class Trader {
         const obstacle = request.reduceOnly
           ? null
           : (this.venue?.gateway.problem ??
-            (isClosing ? null : this.positionsProblem) ??
+            (opensNothing ? null : this.positionsProblem) ??
             // It could not leave, and while it waits the rule cannot sell what it holds.
             (this.isLogDown && view.position.qty !== 0 ? NO_LOG : null))
         const refusal = check.ok ? obstacle : check.reason
@@ -3040,6 +3065,27 @@ export class Trader {
       }
       if (outcome !== null) this.count(look, spec, leg.id, outcome)
     }
+  }
+
+  /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */
+  private tell(
+    look: Look,
+    view: MarketView,
+    told: ToldTurn | null
+  ): TurnOutcome | null {
+    if (told === null) return null
+    const { draft, now } = look
+    this.trace(look, "minute", view.spec.ticker, told.words)
+    look.after.push(() => {
+      this.decided = withTurn(this.decided, {
+        ...told.reading,
+        refused: null,
+        ...lateness(view),
+      })
+    })
+    if (told.reading.sides.length > 0)
+      draft.speed = countSpeed(draft.speed, now, latenessOf(view))
+    return told.outcome
   }
 
   /**
@@ -3154,15 +3200,36 @@ export class Trader {
     )
   }
 
-  /** Cancels what waits on a market and could open something there. */
-  private cancelOpening(look: Look, { orders, position }: MarketView): void {
-    for (const { clientId, status, book, qty, filledQty } of orders)
+  /**
+   * Cancels what waits on a market and could open something there, for the
+   * strategy or for the account.
+   *
+   * @param held What the account holds on the market.
+   */
+  private cancelOpening(
+    look: Look,
+    { orders, position }: MarketView,
+    rule: Rule,
+    held: Position
+  ): void {
+    for (const {
+      clientId,
+      status,
+      book,
+      qty,
+      filledQty,
+      reduceOnly,
+    } of orders) {
+      const rest = { book, qty: qty - filledQty, reduceOnly }
+      const { isSale, isClosing } = roleOf(rest, rule, position, held)
       if (
         status === "resting" &&
-        !closes({ book, qty: qty - filledQty }, position) &&
+        !isSale &&
+        !isClosing &&
         this.isDue(`cancel:${clientId}`, look.now, AGAIN_MS)
       )
         this.cancel(look, clientId)
+    }
   }
 
   private cancel(look: Look, clientId: string): void {
@@ -3200,14 +3267,19 @@ export class Trader {
       return
     for (const position of openPositions(draft.account)) {
       const { ticker } = position
-      const spec = this.specs.get(ticker)
+      // The books know a market that the stream has not listed yet, or no longer lists.
+      const spec = this.specs.get(ticker) ?? draft.markets[ticker]
       if (!spec || spec.status !== "open" || now >= spec.closeTs) continue
       if (openOrders(draft.ledger).some((one) => one.ticker === ticker))
         continue
       if (!this.isDue(`flatten:${ticker}`, now, AGAIN_MS)) continue
-      const view = this.viewOf(look, spec)
-      const request = view && flattenRequest(run.id, view, position)
-      if (!view || !request) {
+      const view = this.specs.has(ticker) ? this.viewOf(look, spec) : null
+      if (!view) {
+        this.keep(look, spec, NO_PRICES)
+        continue
+      }
+      const request = flattenRequest(run.id, view, position)
+      if (!request) {
         this.keep(look, spec, NOBODY_BIDS)
         continue
       }
@@ -4066,6 +4138,7 @@ export class Trader {
       unsold: this.unsoldWords(saved, now),
       money: moneyOf(this.control),
       paperOpenedTs: saved.paperOpenedTs,
+      paperRecord: saved.paperRecord && summaryOf(saved.paperRecord),
       prices: {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,
