@@ -30,7 +30,6 @@ const LONGEST = 800
 
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/agent/turn/route.ts": () => import("../agent/turn/route"),
-  "app/api/agent/approvals/route.ts": () => import("../agent/approvals/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
   "app/api/mcp/route.ts": () => import("../mcp/route"),
@@ -187,7 +186,7 @@ describe("vercel.json", () => {
     const cancellable = Object.entries(settings.functions)
       .filter(([, { supportsCancellation }]) => supportsCancellation)
       .map(([file]) => file)
-    // The agent stops paying for models then. What the owner approved goes on in `waitUntil`.
+    // The agent stops paying for models then. A change that began goes on in `waitUntil`.
     expect(cancellable.sort()).toEqual([
       "app/api/agent/turn/route.ts",
       "app/api/stream/route.ts",
