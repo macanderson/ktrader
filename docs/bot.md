@@ -292,7 +292,8 @@ smallest trade, and it names the limit that cut it.
 - **An order that is too large for a limit or for the cash is made smaller**, to the
   largest size that fits, to the hundredth of a contract (`fitTrade`). The live log says
   so. When that is worth less than the smallest trade, nothing is sent, and the signal
-  log has the reason.
+  log has the reason. A limit refuses the size in a rule and the two orders of a strategy
+  that quotes both sides whole: "Size and limits" in `docs/strategies.md`.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
   smallest and the largest trade are for one order, so they are not multiplied. When two

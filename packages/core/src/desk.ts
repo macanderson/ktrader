@@ -152,8 +152,8 @@ export interface Lock {
   legs: { ticker: string; side: Side; price: Price }[]
   /** Guaranteed profit per set after fees, in price units, when all that is on offer is bought at once. */
   profit: number
-  /** Sets on offer at these prices. A set is one contract of each leg, and it is counted like contracts: 100 is one set. */
-  sets: Qty
+  /** Sets on offer at these prices. A set is one contract of each leg, and it is counted like contracts: 100 is one set. In words: `setsOnOffer` in `apps/web/lib/live/set-words.ts`. */
+  qty: Qty
 }
 
 export interface HourView {
