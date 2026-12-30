@@ -151,7 +151,8 @@ const madeWith = (
 /**
  * The prices of the same contract in the minutes after a prediction, oldest first,
  * as `[ts, bid, ask]`. The minute is in the primary key, so only later rows are read.
- * No contract of a pick trades past midnight UTC, so its rows are all of one day.
+ * They come from the same source as the prediction. A packed day has them all: picks are
+ * scored minutes before a close, and a contract that closes at midnight UTC trades no longer.
  */
 const quotesAfter = (
   source: Source,
