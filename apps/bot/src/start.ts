@@ -3,7 +3,11 @@
  * at all, what it reads and where it trades, and how it goes when it is told to.
  * `main.ts` gives it the real environment and the real clients.
  *
- * Commands come from the control document only. The process ends cleanly on
+ * It runs the bots of the list (`crew.ts`): those that a thread is given, and by itself
+ * all of them. One that is added to the list begins within seconds, and one that is put
+ * away ends, without a stop for the others.
+ *
+ * Commands come from the control documents only. The process ends cleanly on
  * SIGTERM, on SIGINT, or when its shift is over: it stops placing orders,
  * cancels what waits and gives the lease up before it goes.
  */
@@ -11,9 +15,18 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DEFAULT_MONEY } from "@ktrader/core"
+import type { Allotment } from "@ktrader/core/bots/capital"
+import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
+import type { ListedBot } from "@ktrader/core/bots/list"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
-import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
+import {
+  environmentVault,
+  getViewer,
+  ownerOfBot,
+  readBotList,
+  saveBotHistory,
+} from "@ktrader/db"
 import type {
   BotHistory,
   BotOwner,
@@ -43,6 +56,7 @@ import { ActivityLog } from "./activity"
 import { kalshiClock } from "./clock"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
+import { Crew } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
 import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
 import { guarded, openJournal } from "./journal"
@@ -63,6 +77,7 @@ import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
+import { shareCapital } from "./shared-capital"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -76,6 +91,12 @@ const LAST_LINES_MS = 5_000
 const STORE_WAIT_MS = 1
 /** How long the first look waits for Kalshi's time. The connection knows it with its first message, so mostly before the learning has been read. */
 const CLOCK_WAIT_MS = 5_000
+/** Between two reads of the list of bots, and of the commands of a bot that has new ones. */
+const LIST_MS = 5_000
+/** How long the check of the settings waits for the list of bots, whose pages say what is wrong. */
+const FIRST_LIST_MS = 5_000
+/** Between two tries to read the list at the start. */
+const LIST_RETRY_MS = 1_000
 /** How long after the start Kalshi is asked which official indexes it sends. The prices get their lines first. */
 const ASK_INDEXES_MS = 10_000
 
@@ -112,6 +133,39 @@ export interface BotClients {
   write?: (line: string) => void
 }
 
+/** Where one thread is among those of the process: `threads.ts`. */
+export interface ThreadPlace {
+  crew: Crew
+  /** Names the process. All its threads have the same. */
+  holder: string
+  /** When the process began. */
+  startedTs: number
+  /** The first thread notes the start of the process and reads the list of bots for all. */
+  isFirst: boolean
+  /** Which bots of the list this thread runs. */
+  runs: (bot: ListedBot) => boolean
+  /** Which try this is to run the thread. One after the first follows a thread that died. */
+  attempt?: number
+  /** Called once the settings are right and the bots begin. The other threads wait for it. */
+  onBegin?: (about: {
+    shiftEndsTs: number | null
+    hasRealMoney: boolean
+  }) => void
+}
+
+/** A bot that this thread runs. */
+interface RunningBot {
+  trader: Trader
+  wake: () => void
+  isAbout: (event: LiveEvent) => boolean
+  /** Resolves when it has handed over. */
+  ended: Promise<void>
+}
+
+/** How the lines about a bot begin in the log of the process, where all bots write. */
+const prefixOf = ({ id, name }: ListedBot): string =>
+  id === "paper" ? "" : id === "real" ? "Real money: " : `${name}: `
+
 async function findKey(
   env: Env,
   viewer: Viewer,
@@ -145,10 +199,32 @@ export async function findTradeKey(
   }
 }
 
-/** Runs the bot until it has handed over, or says why it cannot start. Never rejects: the answer is the exit code. */
-export async function runBot(env: Env, clients: BotClients): Promise<number> {
+/** The place of a thread that is the whole process. */
+const alone = (now: number): ThreadPlace => ({
+  crew: new Crew(),
+  holder: newHolder(now),
+  startedTs: now,
+  isFirst: true,
+  runs: () => true,
+})
+
+/** Names a process. A new one for every start. */
+export const newHolder = (now: number): string =>
+  `${now.toString(36)}-${randomUUID().slice(0, 8)}`
+
+/**
+ * Runs the bots until they have handed over, or says why it cannot start. Never rejects:
+ * the answer is the exit code.
+ *
+ * @param place Left out, this thread is the whole process and runs every bot of the list.
+ */
+export async function runBot(
+  env: Env,
+  clients: BotClients,
+  place?: ThreadPlace
+): Promise<number> {
   const clock = kalshiClock(clients.clock, clients.passed)
-  /** Whose bot this is. Known once the process knows for whom it trades. */
+  /** Whose bots these are. Known once the process knows for whom it trades. */
   let botId: string | null = null
   const toOutput = jsonLog(
     () => clock.now(),
@@ -230,7 +306,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const orderTimes = new OrderTimes(
       () => clock.now(),
       (clientId, times) => {
-        const run = bots
+        const run = [...bots.values()]
           .map(({ trader }) => trader.state?.run?.id)
           .find((id) => id !== undefined && isOrderOf(id, clientId))
         toOutput("info", timesWords(clientId, times), {
@@ -241,20 +317,97 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       }
     )
     const store = orderTimes.watch(journal ?? shared)
-    const startedTs = clock.now()
-    const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+    const {
+      crew,
+      startedTs,
+      isFirst,
+      runs,
+      attempt = 1,
+      holder: processHolder,
+      onBegin,
+    } = place ?? alone(clock.now())
+    // A thread that follows one that died takes over from it, as a new process does.
+    const holder = attempt === 1 ? processHolder : `${processHolder}-${attempt}`
     // Before the first look, which reads the books.
-    const restartPlace = await openRestartPlace(env, holder, toOutput)
-    // Two bots trade next to each other, on one stream of prices. The demo exchange has other prices, so nothing real is traded there.
-    const owners: BotOwner[] = switches.allowDemo
-      ? [viewer]
-      : [viewer, { ...viewer, side: "real" }]
-    const desks = owners.map((owner) => ({
-      owner,
-      page: new ActivityLog({ store, viewer: owner, holder }),
-      prefix: owner.side === "real" ? "Real money: " : "",
-    }))
-    activities.push(...desks.map(({ page }) => page))
+    const restartPlace = await openRestartPlace(
+      env,
+      processHolder,
+      toOutput,
+      !isFirst
+    )
+    const ranBefore = (other: string): boolean =>
+      (attempt > 1 &&
+        (other === processHolder || other.startsWith(`${processHolder}-`))) ||
+      (restartPlace?.ranBefore(other) ?? false)
+    const shiftEndsTs =
+      config.shiftMs === null ? null : startedTs + config.shiftMs
+    // Before the first wait: a stop that comes while the bot still starts must not get lost.
+    for (const signal of ["SIGTERM", "SIGINT"] as const)
+      clients.signals.on(signal, () => {
+        log("info", `Told to stop with ${signal}. Handing over.`, {
+          event: "bot_told_to_stop",
+        })
+        crew.leave()
+      })
+    clients.signals.on("unhandledRejection", (error) => {
+      log(
+        "error",
+        `Something failed that nobody handled: ${sentence(reasonOf(error))}`,
+        { event: "unhandled" }
+      )
+    })
+
+    const tellOfList = inputNews(log, "The list of your bots")
+    /** Reads the list of bots for all threads. A list that cannot be read changes nothing: the bots go on. */
+    const readList = async (): Promise<void> => {
+      let problem: string | null = null
+      try {
+        const list = await readBotList(shared, viewer)
+        if (list) crew.read(list)
+        else {
+          problem = "It is damaged, so no bot is added and none is taken away."
+          // At a start there is nothing to go on with. The two bots from before the list are always there.
+          if (crew.list === null) crew.read({ bots: OLD_BOTS, changed: {} })
+        }
+      } catch (error) {
+        problem = sentence(reasonOf(error))
+      }
+      tellOfList(problem, clock.now())
+    }
+    /** Nobody can say which bots there are before the list has been read, and without the store none could trade. */
+    const listKnown = async (): Promise<void> => {
+      const isWaiting = (): boolean => crew.list === null && !crew.isToldToLeave
+      while (isWaiting()) {
+        // Every other thread hears it from the first one.
+        if (isFirst) await readList()
+        if (isWaiting())
+          await new Promise<void>((done) => clock.after(LIST_RETRY_MS, done))
+      }
+    }
+
+    /** The bots of the list that this thread runs. The demo exchange has other prices, so there only the paper bot from before trades. */
+    const wanted = (): ListedBot[] =>
+      crew.bots.filter((bot) =>
+        switches.allowDemo ? bot.id === "paper" : runs(bot)
+      )
+    /** Where the lines about a bot go. Its page is there before the bot is, so that it says why nothing starts. */
+    const pages = new Map<string, ActivityLog>()
+    const pageOf = (bot: ListedBot): ActivityLog => {
+      const page =
+        pages.get(bot.id) ??
+        new ActivityLog({ store, viewer: ownerOfBot(viewer, bot), holder })
+      pages.set(bot.id, page)
+      if (!activities.includes(page)) activities.push(page)
+      return page
+    }
+    // Wrong settings are said also while the store does not answer, on the pages of the bots that are always there.
+    if (isFirst)
+      await Promise.race([
+        readList(),
+        new Promise<void>((done) => clock.after(FIRST_LIST_MS, done)),
+      ])
+    if (crew.list) wanted().forEach(pageOf)
+    else OLD_BOTS.filter(runs).forEach(pageOf)
 
     // Prices come from the exchange that is traded on: the demo exchange has books of its own.
     const key = await findKey(env, viewer, switches.allowDemo ? "demo" : "read")
@@ -263,6 +416,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       throw new ConfigError(
         `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to your Kalshi key"}.`
       )
+    await listKnown()
+    if (crew.isToldToLeave) return EXIT.done
+    wanted().forEach(pageOf)
     if (key.whyPolling) log("warn", key.whyPolling, { event: "prices" })
     if (!key.credentials)
       log(
@@ -272,7 +428,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       )
     // One hub and one engine for every series that is followed: Bitcoin's 15-minute
     // contracts, and what `desk.follow` names. All hubs share the key's allowance of requests.
-    const budget = hubBudget(() => clock.now())
+    // Counted once, so a thread that comes later slows down itself and not the others.
+    const budget = hubBudget(
+      () => clock.now(),
+      place === undefined ? 1 : 1 + withRealMoney(crew.bots).length
+    )
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -303,9 +463,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       const run = trader.state?.run
       return run?.endedTs === null ? legsOfRun(run, DEFAULT_SERIES) : []
     }
-    /** The books of both bots, as far as they have been read. */
+    /** The books of all bots of this thread, as far as they have been read. */
     const books = (): Books[] =>
-      bots.flatMap(({ trader }) => trader.state ?? [])
+      [...bots.values()].flatMap(({ trader }) => trader.state ?? [])
     /** The series that a run is on for right now, by odds that rest on these numbers. */
     const traded = (numbers?: Numbers): string[] =>
       seriesLearned(books().flatMap(legsTraded), numbers)
@@ -402,8 +562,15 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       if (db) await saveBotHistory(db, viewer, history)
     }
 
-    /** Every order is timed. With a journal the lease is looked at once more before it leaves. */
-    const openFor = (owner: BotOwner): TraderOptions["open"] => {
+    /**
+     * Every order is timed. With a journal the lease is looked at once more before it leaves.
+     * A bot with real money sees its part of the account that it shares with the others.
+     */
+    const openFor = (
+      bot: ListedBot,
+      owner: BotOwner,
+      tell: (allotment: Allotment) => void
+    ): TraderOptions["open"] => {
       const open = venueOpener({
         switches,
         holder,
@@ -414,6 +581,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       return (...about) => {
         const venue = open(...about)
         const { gateway } = venue
+        if (gateway.mode === "live")
+          shareCapital(gateway, bot, () => crew.claims(), tell)
         const place = gateway.place.bind(gateway)
         gateway.place = (request) => orderTimes.time(request, place)
         return journal === null
@@ -426,56 +595,46 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
             })
       }
     }
-    const bots = desks.map(({ owner, page, prefix }) => ({
-      page,
-      trader: new Trader({
+    /** The bots that this thread runs right now, by their ids. */
+    const bots = new Map<string, RunningBot>()
+    const traderOf = (bot: ListedBot, page: ActivityLog): Trader => {
+      const owner = ownerOfBot(viewer, bot)
+      const prefix = prefixOf(bot)
+      let allotment: Allotment | null = null
+      return new Trader({
         store,
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
         viewer: owner,
         holder,
-        ranBefore: restartPlace?.ranBefore,
+        ranBefore,
         switches,
         // What the Bot page shows until the owner sets another account value there.
         paperCash: DEFAULT_MONEY.bankroll,
-        shiftEndsTs:
-          config.shiftMs === null ? null : startedTs + config.shiftMs,
+        shiftEndsTs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
         engine: { view: desk.viewDespiteProblem },
-        seriesProblem: (series, now) => desk.problem(series, now),
+        seriesProblem: (series, now) =>
+          crew.seriesTaken(bot, series) ?? desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
-        open: openFor(owner),
+        open: openFor(bot, owner, (now) => {
+          allotment = now
+        }),
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
         indexes: () => indexes,
+        allotment: () => allotment,
+        // Many paper bots would read their commands all day for nothing. The bots with real money do not rely on the list for a stop.
+        ...(owner.botId !== undefined &&
+          bot.side === "paper" && {
+            hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
+          }),
         clockGapMs: () => clock.gapMs(),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
-      }),
-    }))
-
-    log(
-      "info",
-      `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
-      { event: "bot_started" }
-    )
-
-    // Before the first read: a stop that comes while the bot still starts must not get lost.
-    for (const signal of ["SIGTERM", "SIGINT"] as const)
-      clients.signals.on(signal, () => {
-        log("info", `Told to stop with ${signal}. Handing over.`, {
-          event: "bot_told_to_stop",
-        })
-        for (const { trader } of bots) trader.leave()
       })
-    clients.signals.on("unhandledRejection", (error) => {
-      log(
-        "error",
-        `Something failed that nobody handled: ${sentence(reasonOf(error))}`,
-        { event: "unhandled" }
-      )
-    })
+    }
 
     const tellOfPrices = priceNews(log)
     const tellOfClock = clockNews(log, () => clock.gapMs())
@@ -487,7 +646,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       now: number
     ): Promise<void> => {
       await trader.look(now)
-      follow(books().flatMap(seriesNeeded))
+      followSeries(books().flatMap(seriesNeeded))
       followed.forget(now)
       // Not waited for: the page's log must never hold up a trade.
       void page.flush(now)
@@ -499,35 +658,95 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           { event: "look_slow", runId: trader.state?.run?.id }
         )
     }
-    const loops = bots.map(({ trader, page }) => {
+    /** Whether nothing is left to wait for once no bot is at work. */
+    const isOver = (): boolean =>
+      crew.isToldToLeave ||
+      !isFirst ||
+      (shiftEndsTs !== null && clock.now() >= shiftEndsTs)
+    /** A bot has handed over. The last lines of the process still go to the pages of those that were there until the end. */
+    const end = (id: string, page: ActivityLog): void => {
+      bots.delete(id)
+      if (isOver()) return
+      pages.delete(id)
+      activities.splice(activities.indexOf(page), 1)
+      void page.close()
+    }
+    /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
+    const begin = (bot: ListedBot, ready: Promise<unknown>): void => {
+      const page = pageOf(bot)
+      const trader = traderOf(bot, page)
       /** The series whose events are worth a look: see `seriesNeeded`. Worked out once a look, not once an event. */
       let needed = new Set<string>()
       const loop = lookLoop({
         clock,
         look: async (now) => {
           await look(trader, page, now)
-          needed = new Set(trader.state ? seriesNeeded(trader.state) : [])
+          const { state } = trader
+          needed = new Set(state ? seriesNeeded(state) : [])
+          if (state && bot.side === "real")
+            crew.say(bot.id, {
+              isOn: state.run?.endedTs === null,
+              series: [...needed],
+            })
         },
         isOver: () => trader.isGone,
         nextTurn: (ts) => followed.nextTurn(legsOn(trader), ts),
       })
-      return {
+      bots.set(bot.id, {
         trader,
-        loop,
-        isAbout: (event: LiveEvent) => followed.isAbout(event, needed),
+        wake: () => {
+          loop.wake()
+        },
+        isAbout: (event) => followed.isAbout(event, needed),
+        ended: ready
+          .then(() => loop.run())
+          .then(() => {
+            end(bot.id, page)
+          }),
+      })
+      const now = clock.now()
+      for (const event of desk.snapshot()) trader.hear(event, now)
+    }
+    /** Begins what is new on the list and ends what is gone from it. */
+    const follow = (ready: Promise<unknown>): void => {
+      if (crew.isToldToLeave) {
+        for (const { trader } of bots.values()) trader.leave()
+        return
       }
-    })
+      const list = wanted()
+      const ids = new Set(list.map(({ id }) => id))
+      for (const [id, { trader }] of bots) if (!ids.has(id)) trader.leave()
+      for (const bot of list) if (!bots.has(bot.id)) begin(bot, ready)
+    }
     const hear = (event: LiveEvent): void => {
       const now = clock.now()
       tellOfPrices(event)
       tellOfClock(event)
       followed.hear(event)
       orderTimes.hear(event, now)
-      for (const { trader, loop, isAbout } of loops) {
+      for (const { trader, wake, isAbout } of bots.values()) {
         trader.hear(event, now)
-        if (isAbout(event)) loop.wake()
+        if (isAbout(event)) wake()
       }
     }
+
+    let start = (): void => undefined
+    /** Resolves once the odds have what they rest on. */
+    const ready = new Promise<void>((done) => {
+      start = done
+    })
+    let hearNews = (): void => undefined
+    const stopFollowing = crew.onNews(() => {
+      follow(ready)
+      hearNews()
+    })
+    follow(ready)
+    onBegin?.({ shiftEndsTs, hasRealMoney: !switches.allowDemo })
+    log(
+      "info",
+      `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
+      { event: "bot_started" }
+    )
     desk.snapshot().forEach(hear)
     const leave = desk.on(hear)
     desk.start()
@@ -540,10 +759,26 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     // Once for a process, and after the prices have their lines.
     const stopAsking = clock.after(ASK_INDEXES_MS, () => void askForIndexes())
     // The one place that tells the desk what to follow: the coins of the runs that are on, and of what is still held.
-    const follow = seriesFollower(desk, log, () => void refresh())
+    const followSeries = seriesFollower(desk, log, () => void refresh())
 
-    // One look after the other. Neither bot waits for the other.
-    await Promise.all(loops.map(({ loop }) => loop.run()))
+    start()
+    const stopReading = isFirst
+      ? clock.every(LIST_MS, () => void readList())
+      : () => undefined
+
+    // Each bot looks for itself, and none waits for another.
+    while (bots.size > 0 || !isOver()) {
+      await Promise.race([
+        new Promise<void>((done) => {
+          hearNews = done
+        }),
+        ...[...bots.values()].map(({ ended }) => ended),
+      ])
+      // One that was put on the list again while it ended.
+      if (!isOver()) follow(ready)
+    }
+    stopReading()
+    stopFollowing()
     stopRefreshing()
     stopAsking()
     leave()

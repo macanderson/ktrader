@@ -25,8 +25,8 @@ was learned last.
 | Watcher                                         | What it looks at                                                        | What it does                                                                    |
 | ----------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | systemd on the server                           | The processes of the bot and the recorder                               | Starts the bot again after 2 seconds and the recorder after 10, not on exit 78  |
-| The bot's sign of life, once a minute           | The age of the status of both bots in the store                         | Tells AWS only while both are fresh                                             |
-| The messages of the bot's server, once a minute | What both bots say about their run, their permission, and why they halt | Sends an e-mail for each new event, one message each                            |
+| The bot's sign of life, once a minute           | The age of the status of the bots in the store                          | Tells AWS only while all are fresh                                              |
+| The messages of the bot's server, once a minute | What the bots say about their run , their permission, and why they halt | Sends an e-mail for each new event, one message each                            |
 | The AWS alarm `NoHeartbeat`                     | The sign of life                                                        | Sends an e-mail after five minutes without one, and one when back               |
 | The bot itself                                  | Its lease, its orders, its positions, the prices                        | See "When something fails"                                                      |
 | The same server, every five minutes             | `/api/jobs/health` and the recorder's health                            | Sends an e-mail when two rounds in a row show trouble, and one when all is well |

@@ -9,7 +9,7 @@ import type {
   JournalOptions,
   JournalStore,
 } from "@ktrader/db"
-import { journalFiles, journalStore } from "@ktrader/db"
+import { botIdOf, journalFiles, journalStore } from "@ktrader/db"
 
 import { ConfigError } from "./config"
 import type { Env } from "./config"
@@ -67,12 +67,16 @@ export async function openJournal(
   })
 }
 
+/** How the lines about one bot begin in the log of the process. A bot of the list has its id there, because this knows no names. */
+const prefixOf = ({ side, botId }: BotOwner): string =>
+  botId !== undefined ? `${botId}: ` : side === "real" ? "Real money: " : ""
+
 /** Says when the books cannot be copied and when they are again, each time once. */
 function copyNews(log: Log): (owner: BotOwner, problem: string | null) => void {
   const failing = new Set<string>()
-  return ({ side }, problem) => {
-    const who = side === "real" ? "Real money: " : ""
-    const key = side ?? "paper"
+  return (owner, problem) => {
+    const who = prefixOf(owner)
+    const key = botIdOf(owner)
     if (problem === null) {
       if (failing.delete(key))
         log("info", `${who}The books are copied to the Blob store again.`, {
@@ -93,9 +97,9 @@ function copyNews(log: Log): (owner: BotOwner, problem: string | null) => void {
 /** Says when the journal cannot be written to this computer's disk and when it can again, each time once. */
 function diskNews(log: Log): (owner: BotOwner, problem: string | null) => void {
   const failing = new Set<string>()
-  return ({ side }, problem) => {
-    const who = side === "real" ? "Real money: " : ""
-    const key = side ?? "paper"
+  return (owner, problem) => {
+    const who = prefixOf(owner)
+    const key = botIdOf(owner)
     if (problem === null) {
       if (failing.delete(key))
         log("info", `${who}The bot writes its journal to the disk again.`, {
