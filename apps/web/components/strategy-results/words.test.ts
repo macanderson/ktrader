@@ -557,6 +557,25 @@ describe("every strategy, best first", () => {
     expect(names("safety")).toEqual(["low", "even", "high", "none"])
   })
 
+  it("puts the one that made more first where both have the highest score there is", () => {
+    const start = 100 * DOLLAR
+    const made = (name: string, safety: number, middle: number) => ({
+      ...line(name, 100),
+      scored: {
+        scores: { profit: 100, safety, start, middle } as KScores,
+        became: "",
+      },
+    })
+    const both = [
+      made("much", 60, 20_000 * DOLLAR),
+      made("more", 30, 90_000 * DOLLAR),
+    ]
+    const names = (by: "profit" | "safety") =>
+      bestFirst(both, by).map(({ name }) => name)
+    expect(names("profit")).toEqual(["more", "much"])
+    expect(names("safety")).toEqual(["much", "more"])
+  })
+
   it("keeps the coins of one strategy together, its best one first", () => {
     const on = (ref: string, coin: string, profit: number | null) => ({
       ...line(ref, profit),

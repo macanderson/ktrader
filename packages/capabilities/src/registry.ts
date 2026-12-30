@@ -29,6 +29,8 @@ const strategy = z
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
+/** How many strategies one request may name. An approval holds the lines of so many (`approval.ts`). */
+export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
 const strategies = z
   .array(
@@ -74,7 +76,7 @@ const strategies = z
     })
   )
   .min(1)
-  .max(40)
+  .max(MOST_STRATEGIES)
   .describe("All strategies of the bot from then on. One left out is removed.")
 const amount = (what: string) =>
   z

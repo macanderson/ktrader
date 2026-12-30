@@ -342,9 +342,14 @@ export function setupWords(
   })
   if (choices.length === 0) return null
   const ranked = choices.length > 1 ? byScores(choices) : null
-  const trades = plans.flatMap(({ setup, found }) =>
-    found === null ? [setup.name] : found.better.map(versionName)
-  )
+  // Several setups hold the same strategy, and each would name its better version.
+  const trades = [
+    ...new Set(
+      plans.flatMap(({ setup, found }) =>
+        found === null ? [setup.name] : found.better.map(versionName)
+      )
+    ),
+  ]
   const gains = [
     ...(trades.length === 0
       ? []

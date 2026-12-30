@@ -6,9 +6,9 @@ import {
   type SetupStrategy,
 } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
-import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
+import { seriesFor } from "./plan-set"
 import { commandOfSetup, planOfSetup } from "./setups"
 
 const NEWEST = { engine: ENGINE_VERSION, sets: true, grows: true }
@@ -19,16 +19,15 @@ const bitcoin: SetupStrategy = { versions: [LEARNED], coin: "BTC", share: 1 }
 
 describe("the plan of a setup", () => {
   it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
-    "of %s is one that the bot trades, on series that a rule was tested on",
+    "of %s is one that the bot trades, on series that the editor offers for each rule",
     (_name, setup) => {
       // Null: no bot has reported yet, so none has to read it.
       for (const status of [NEWEST, null]) {
         const found = planOfSetup(setup, status)
         expect(found?.legs).toHaveLength(setup.strategies.length)
         expect(planProblem(found?.plan ?? null)).toBeNull()
-        const tested = TESTED_SERIES.map(({ series }) => series)
-        for (const { markets } of found?.legs ?? [])
-          expect(tested).toContain(markets[0]?.series)
+        for (const { rule, markets } of found?.legs ?? [])
+          expect(seriesFor(rule.market)).toContain(markets[0]?.series)
       }
     }
   )

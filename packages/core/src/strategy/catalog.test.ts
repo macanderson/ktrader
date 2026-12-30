@@ -527,6 +527,46 @@ describe("the setups of a new paper account", () => {
     }
   })
 
+  it("all begin with the same strategy in one bot, because its days are the ones that a setup is tested on", () => {
+    for (let engine = 1; engine <= ENGINE_VERSION; engine++) {
+      const firsts = BEST_SETUPS.flatMap(({ strategies }) => {
+        const best = strategies.map(({ versions, coin, share }) => ({
+          id: bestFor({ engine }, versions)?.version.id,
+          ...{ coin, share },
+        }))
+        return best.some(({ id }) => id === undefined) ? [] : [best[0]]
+      })
+      expect(firsts[0], `engine ${engine}`).toMatchObject({
+        ...{ coin: "BTC", share: 1 },
+      })
+      for (const first of firsts)
+        expect(first, `engine ${engine}`).toEqual(firsts[0])
+    }
+  })
+
+  it("trade the best version of the favorites wherever they trade the favorites", () => {
+    const favorites = BEST_SETUPS.flatMap(({ strategies }) =>
+      strategies.filter(({ versions }) => versions.includes("learned-odds@10"))
+    )
+    expect(new Set(favorites.map(({ coin }) => coin)).size).toBe(4)
+    for (const { versions } of favorites)
+      expect(versions[0]).toBe(BEST_VERSIONS[0])
+  })
+
+  it("let the main rule take the stake before the one for its smaller edges", () => {
+    for (const { name, strategies } of BEST_SETUPS) {
+      const at = strategies.findIndex(({ versions }) =>
+        versions.includes("learned-odds@13")
+      )
+      const main = strategies.findIndex(
+        ({ versions, coin }) =>
+          versions[0] === BEST_VERSIONS[0] && coin === strategies[at]?.coin
+      )
+      if (at !== -1) expect(main, name).toBeLessThan(at)
+      if (at !== -1) expect(main, name).toBeGreaterThanOrEqual(0)
+    }
+  })
+
   it("have one for every bot, also for one of the first engine", () => {
     for (const status of [null, {}, { engine: 1 }, { engine: ENGINE_VERSION }])
       expect(
@@ -549,13 +589,16 @@ describe("the best version", () => {
       expect(bestFor(status)).not.toBeNull()
   })
 
-  it("puts the nightly numbers before the fixed ones", () => {
-    expect(bestFor({ engine: ENGINE_VERSION })?.version.id).toBe(
-      "learned-odds@10"
-    )
+  it("puts the nightly numbers before the fixed ones, and the bid just below the offer before both", () => {
+    const best = "learned-odds@12"
+    expect(bestFor({ engine: ENGINE_VERSION })?.version.id).toBe(best)
+    expect(bestFor({ engine: 5 })).toMatchObject({
+      version: { id: "learned-odds@10" },
+      better: { id: best },
+    })
     expect(bestFor({ engine: 1 })).toMatchObject({
       version: { id: "learned-odds@5" },
-      better: { id: "learned-odds@10" },
+      better: { id: best },
     })
   })
 
