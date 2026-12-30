@@ -1061,6 +1061,19 @@ const sampleAccount = ((): AccountResult => {
   const end = worths.at(-1) ?? start
   let before = start
   return {
+    kScores: {
+      profit: 17,
+      safety: 73,
+      days: 90,
+      paths: 2_000,
+      start,
+      low: dollars(88),
+      middle: dollars(214),
+      high: dollars(480),
+      profitable: 0.93,
+      dead: 0,
+      fall: 0.21,
+    },
     settings: DEFAULT_ACCOUNT,
     end,
     lowest: Math.min(...worths),

@@ -51,6 +51,7 @@ import {
 } from "@/app/backtest/money-result"
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
+import { KScoresView } from "@/components/strategy-results/k-scores"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents, RunMoney } from "@/lib/backtest/api"
@@ -350,6 +351,11 @@ function Verdict({
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
       <StrategyHeading strategy={strategy} />
+      {account?.kScores && (
+        <div className="lg:col-span-full">
+          <KScoresView scores={account.kScores} />
+        </div>
+      )}
       {account ? (
         <MoneyHero account={account} isSure={isSure} />
       ) : (

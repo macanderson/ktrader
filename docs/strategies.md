@@ -145,9 +145,9 @@ pages and in the tests.
 
 - **A new idea is a new strategy version**, added at the end. Never change the rule of one
   that exists: its results would then belong to something else.
-- **What is in it** earned something in at least one of its tests, or could not be tested
-  yet and says so. A strategy version that only ever lost is taken out. The numbers of
-  removed ones are not used again.
+- **What is in it** stays, whatever its tests say. Nothing is hidden, locked or asked twice
+  because of a result. The K scores below tell its owner how it did. A strategy version that
+  could not be tested yet says so.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
 - **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
@@ -157,6 +157,21 @@ pages and in the tests.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
 `packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
 says how.
+
+## The K Profit Score and the K Safety Score
+
+Two numbers from 1 to 100 that inform and never decide. `packages/core/src/sim/k-scores.ts`
+works them out, from the same test with an account as the rest of the result: 2,000
+replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
+replays that lie far apart.
+
+- **The K Profit Score** is what the middle replay made of the start: 1 for nothing, 50 for ten times
+  the start, 100 for a hundred times or more.
+- **The K Safety Score** is the share of replays that ended above the start, lowered by how far the
+  middle replay fell from a high on the way.
+
+A run of the Backtest page with too few days to draw again has none, and neither has a run
+from before the scores. The pages show the scores of a strategy's newest backtest.
 
 ## How a rule buys
 

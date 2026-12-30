@@ -94,7 +94,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   turn, and say in the lease that somebody waits. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
-  is up.
+  is up. The days before learning began come last of all: they are read only while
+  nobody else wants to.
 - **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, while Neon is still awake.
@@ -271,6 +272,36 @@ in `packages/core/src/pricing/nightly.ts`.
   rated by these odds and this trust, in records of their own. The usual trust and the
   usual records never see any of it.
 
+### The days before learning began
+
+`learnEarlierDays` in `jobs/earlier-days.ts`, called by the same address with the time that
+the nights leave of a run. The trust in the odds of the nightly numbers begins with the
+saved days, and a rule that goes by it buys too little until enough days have come in. So
+this goes back from the first of those days, one day at a time, and puts what each one
+taught in front (`addEarlierDay` in `trust.ts`). In the end the trust is the same as if the app had
+watched all along.
+
+- **A day** is a series' markets from Kalshi's archive, on the odds of the night in which
+  it begins. That night is learned for it from the 77 days of the index before, and
+  nothing later goes in. It is about 110 requests and four and a half minutes, because the
+  archive wants one request for every market. A run has time for two of them, so a year of
+  one series takes about two days.
+- **The order.** The newest day first, because a day counts less the older it is.
+  Bitcoin's 120 newest days come before all others, and then it is the turn of whichever
+  coin's next day is the newest. Hourly contracts are left out: a day of them takes half an
+  hour.
+- **Where it stopped** is in `jobs/earlier-days.json`. Of the index, the nights job keeps
+  the days that the next one rests on. A day that was cut off is read again, and no day
+  counts twice.
+- **The end.** After seven days in a row without a market the series had not begun yet, and
+  nobody asks for it again.
+- **When something fails**, the next run tries the same day again and the other coins go on.
+  The report has it in `problem`, and the run is still a good one: the nights are what the
+  job is there for. A day that fails for six hours is left out. A market whose prices the
+  archive does not have costs only itself.
+- **A document left by hand** as `trust/nightly/earlier/<series>.json` saves the time for
+  the days in it. This goes on before the first of them.
+
 ## The repair job
 
 `runRepair` in `jobs/repair.ts`. A day after a contract closed it looks whether its
@@ -401,8 +432,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/tapes/<ticker>/<to>-<from>.json`      | minute          | Trades of a contract that is not counted yet. Removed once it is                                           |
 | `trust/<series>.json`                       | minute          | `TrustState`: what was learned. Changes when a market finishes                                             |
 | `trust/earlier/<series>.json`               | by hand         | `Learned` of the days before learning began. Added once                                                    |
-| `trust/nightly/<series>.json`               | history, minute | `TrustState` of the odds of the nightly numbers                                                            |
-| `trust/nightly/earlier/<series>.json`       | by hand         | The same as `trust/earlier/`, learned on the odds of the nightly numbers                                   |
+| `trust/nightly/<series>.json`               | history, minute | `TrustState` of the odds of the nightly numbers. The nights job puts earlier days in front                 |
+| `trust/nightly/earlier/<series>.json`       | nights          | The same as `trust/earlier/`, learned on the odds of the nightly numbers. Grows backwards                  |
 | `strategies/<userId>/nightly/<series>.json` | minute          | What the versions made that go by the nightly numbers                                                      |
 | `strategies/<userId>/<series>.json`         | minute          | What every strategy version made. Read it with `readStrategies`                                            |
 | `news/latest.json`                          | news            | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                     |
@@ -410,9 +441,10 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `datasets/manifests/<id>.json`              | history         | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                  |
 | `datasets/shards/<id>/<hash>.bin`           | history         | One day of markets, packed (`unpackBars`). Never changes: a day that gets nightly odds later is a new file |
 | `jobs/history.json`                         | history         | `HistoryState`: `{ through, lockedFrom }` by dataset                                                       |
-| `index/<coin>/<yyyy-mm-dd>.json`            | nights          | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days                                           |
+| `index/<coin>/<yyyy-mm-dd>.json`            | nights          | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs      |
 | `model/nights/<coin>.json`                  | nights          | `CoinNights`: `{ through, nights }`. A night never changes                                                 |
 | `jobs/nights.json`                          | nights          | `NightsState`: `{ nights, stuck }` by coin                                                                 |
+| `jobs/earlier-days.json`                    | nights          | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                             |
 | `archive/<series>/<day>.json.gz`            | archive         | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                     |
 | `jobs/archive.json`                         | archive         | `ArchiveState`: `{ through, days, cleanedTs }`                                                             |
 | `jobs/repair.json`                          | repair          | `{ through }`: how far it has looked for missing results                                                   |
