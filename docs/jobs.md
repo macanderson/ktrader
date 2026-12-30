@@ -332,7 +332,9 @@ watched all along.
 for every strategy of the catalog on every dataset, with the account that the page opens
 with, so that each one has its numbers and its K scores. After them it tests every set of
 strategies that the card "Our best setup" starts in one account (`jobs/score-sets.ts`). It
-asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
+asks Kalshi for nothing, and it changes nothing that a bot reads. Before the first test it
+measures what order books offered at the newest signals of both bots, without deleted runs
+(`book-offers.ts`), and no order of a test buys more than that. The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -600,6 +602,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/<series>.json`         | minute            | What every strategy version made. Read it with `readStrategies`                                                                      |
 | `strategies/<userId>/scores/<id>.json`      | scores            | What each version made on the saved days of a dataset (`ScoresRecord`)                                                               |
 | `strategies/<userId>/scores/sets.json`      | scores            | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
+| `strategies/<userId>/scores/offers.json`    | scores            | What the best price offered at the newest signals of the bots, by series (`readOffers`)                                              |
 | `news/latest.json`                          | news              | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
 | `jobs/news.json`                            | news              | What the poller remembers between runs                                                                                               |
 | `datasets/manifests/<id>.json`              | history           | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                            |

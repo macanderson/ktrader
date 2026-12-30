@@ -171,7 +171,10 @@ says how.
 Two numbers from 1 to 100 that inform and never decide. `packages/core/src/sim/k-scores.ts`
 works them out, from the same test with an account as the rest of the result: 2,000
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
-replays that lie far apart.
+replays that lie far apart. Where the strategy traded less often in the last four weeks of the
+test than in all of it, the replays do too. The same replays with half the edge and with none
+stand beside them, and what all of them rest on: `docs/architecture.md`, "In dollars". The
+scores are read from the replays with the edge of the test.
 
 - **The K Profit Score** is what the middle replay made of the start: 1 for nothing, 50 for ten times
   the start, 100 for a hundred times or more.
