@@ -321,30 +321,37 @@ test("the gallery shows its own samples under a clock that stands still", async 
   expect(await sample.innerText()).toBe(words)
 })
 
-test("the note under a table of picks takes the same room, whatever it says", async ({
+test("no sentence under a table of picks moves another one when it comes or goes", async ({
   page,
 }) => {
   await openPractice(page, "/markets")
   // A copy is changed and measured, so that the page itself stays as it is.
-  const heights = await seen(page.getByRole("main")).evaluate((main) =>
+  const notes = await seen(page.getByRole("main")).evaluate((main) =>
     [...main.querySelectorAll("table")].map((table) => {
       const note = table.parentElement?.nextElementSibling
       const copy = note?.cloneNode(true) as HTMLElement
       note?.after(copy)
-      const [room, text] = copy.querySelectorAll("p")
-      const longest = room?.dataset.text ?? ""
-      const taken = ["Short.", longest].map((words) => {
-        if (text) text.textContent = words
-        return copy.offsetHeight
+      const sentences = [...copy.querySelectorAll<HTMLElement>("p[data-text]")]
+      const texts = sentences.map(({ dataset }) => dataset.text ?? "")
+      // Every mix of sentences that are there and sentences that are away.
+      const places = Array.from({ length: 2 ** texts.length }, (_, mix) => {
+        sentences.forEach((sentence, i) => {
+          sentence.textContent = (mix >> i) & 1 ? (texts[i] ?? "") : ""
+        })
+        const top = copy.getBoundingClientRect().top
+        return [...copy.children, copy]
+          .map((each) => each.getBoundingClientRect())
+          .map((box) => `${box.top - top} to ${box.bottom - top}`)
+          .join(", ")
       })
       copy.remove()
-      return { longest, taken }
+      return { texts, places }
     })
   )
-  expect(heights.length).toBeGreaterThan(1)
-  for (const { longest, taken } of heights) {
-    expect(longest).toContain("says why to wait")
-    expect(taken[0]).toBeGreaterThan(0)
-    expect(taken[0]).toBe(taken[1])
+  expect(notes.length).toBeGreaterThan(1)
+  for (const { texts, places } of notes) {
+    expect(texts).toHaveLength(2)
+    expect(places).toHaveLength(4)
+    expect(new Set(places).size, places.join("\n")).toBe(1)
   }
 })

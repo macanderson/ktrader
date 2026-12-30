@@ -24,8 +24,8 @@ const EDGE = "hidden @min-[31rem]/picks:table-cell"
 /** What is always said under the table, and what is said only while a row calls for it. */
 const NOTE =
   "Buy at that price or less. Sell at that price or more, or hold to the result. A filled price is worth buying now."
-const BLOCKED_NOTE = " A word in place of a price says why to wait."
-const UNPROVEN_NOTE = " *\u00a0ktrader's own odds, which results do not back."
+const BLOCKED_NOTE = "A word in place of a price says why to wait."
+const UNPROVEN_NOTE = "*\u00a0ktrader's own odds, which results do not back."
 
 /** As wide as its longest text, "Buy YES 58¢". Columns that move with every price are hard to read. */
 const buyIn = cva("inline-block min-w-24 rounded-md px-1.5 py-0.5", {
@@ -114,21 +114,28 @@ export function PickTable({
           </tbody>
         </table>
       </div>
-      {/* The odds bring and take these sentences by the second, so there is always room for all of them. */}
-      <div className="mt-3 grid text-xs text-muted-foreground *:col-start-1 *:row-start-1">
-        {/* The words are drawn by the style sheet, so that nobody finds or hears them. */}
-        <p
-          aria-hidden="true"
-          data-text={NOTE + BLOCKED_NOTE + UNPROVEN_NOTE}
-          className="invisible before:content-[attr(data-text)]"
-        />
-        <p>
-          {NOTE}
-          {isBlocked && BLOCKED_NOTE}
-          {isUnproven && UNPROVEN_NOTE}
-        </p>
+      <div className="mt-3 text-xs text-muted-foreground">
+        <p>{NOTE}</p>
+        <Sometimes text={BLOCKED_NOTE} shown={isBlocked} />
+        <Sometimes text={UNPROVEN_NOTE} shown={isUnproven} />
       </div>
     </div>
+  )
+}
+
+/**
+ * A sentence that the odds bring and take by the second. It has a place of its own that
+ * stays when it goes, so that it never moves what follows it. While it is away the style
+ * sheet draws it unseen, so that nobody finds or hears it.
+ */
+function Sometimes({ text, shown }: { text: string; shown: boolean }) {
+  return (
+    <p
+      data-text={text}
+      className="empty:invisible empty:before:content-[attr(data-text)]"
+    >
+      {shown && text}
+    </p>
   )
 }
 
