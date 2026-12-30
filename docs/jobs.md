@@ -308,9 +308,9 @@ interface JobsHealth {
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:
   nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
-- It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it. The
-  sign-in gate (`apps/web/lib/owner/gate.ts`) does not let the secret through to this
-  address yet, only to the recorder's health. Until it does, only the owner can ask.
+- It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it.
+  The sign-in gate (`apps/web/lib/owner/gate.ts`) lets that secret through to this
+  address and to the recorder's health, and to nothing else but the jobs themselves.
 
 ## What is stored where
 

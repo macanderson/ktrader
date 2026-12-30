@@ -13,8 +13,11 @@ export const SIGN_IN_PATH = "/sign-in"
 /** Signing in, and asking whether the session still stands. */
 export const SESSION_PATH = "/api/session"
 export const SIGN_OUT_PATH = "/api/session/sign-out"
-/** The recorder's health, which a monitor may also ask for with the jobs' secret. */
-export const HEALTH_PATH = "/api/recorder/health"
+/** How the recorder and the scheduled jobs are doing, which a monitor may also ask for with the jobs' secret. */
+export const HEALTH_PATHS: ReadonlySet<string> = new Set([
+  "/api/recorder/health",
+  "/api/jobs/health",
+])
 
 /** Where somebody lands who came with nowhere to go. */
 const HOME = "/"
@@ -28,7 +31,7 @@ export type RouteClass =
   | "session"
   /** A scheduled job. It checks `CRON_SECRET` itself, and Vercel calls it without a cookie. */
   | "cron"
-  /** The recorder's health: a session or the jobs' secret. */
+  /** A report on health: a session or the jobs' secret. */
   | "health"
   /** Any other address under /api. */
   | "api"
@@ -45,7 +48,7 @@ export function routeClassOf(pathname: string): RouteClass {
   if (pathname === SIGN_IN_PATH) return "sign_in"
   if (pathname === SESSION_PATH || pathname === SIGN_OUT_PATH) return "session"
   if (CRON.test(pathname)) return "cron"
-  if (pathname === HEALTH_PATH) return "health"
+  if (HEALTH_PATHS.has(pathname)) return "health"
   if (pathname === "/api" || pathname.startsWith("/api/")) return "api"
   return "page"
 }
