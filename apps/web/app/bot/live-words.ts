@@ -1,17 +1,12 @@
 /** The sentences of the Live tab. The numbers come from `live.ts`. */
 import type { MarketKind } from "@ktrader/core"
+import { contractsText } from "@ktrader/core/orders"
 import type { BotTrade } from "@ktrader/core/records/bot-trades"
 import type { Decision } from "@ktrader/core/records/decisions"
 import { paidMore } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { noTradeWords } from "@ktrader/core/sim/turn-words"
-import {
-  cents,
-  contracts,
-  countdown,
-  strike,
-  timeOfDay,
-} from "@ktrader/ui/lib/format"
+import { cents, countdown, strike, timeOfDay } from "@ktrader/ui/lib/format"
 import { callWord } from "@ktrader/ui/lib/words"
 import type { BuyNews } from "../../lib/live"
 import { tickerName } from "../../lib/records"
@@ -38,8 +33,8 @@ function filledWords({ filled, paid, qty }: Decision): string | null {
   if (filled === 0) return "Nothing was filled."
   const share =
     qty === null || filled === qty
-      ? contracts(filled)
-      : `${contracts(filled)} of ${contracts(qty)}`
+      ? contractsText(filled)
+      : `${contractsText(filled)} of ${contractsText(qty)}`
   return `${share} filled${paid === null ? "" : ` at ${cents(paid)}`}.`
 }
 
@@ -53,7 +48,7 @@ export function decisionWords(decision: Decision): string {
       const order =
         qty === null || limit === null
           ? "."
-          : `: buy ${contracts(qty)} at ${cents(limit)} or better.`
+          : `: buy ${contractsText(qty)} at ${cents(limit)} or better.`
       return [`At ${at} the bot called ${word}${order}`, filledWords(decision)]
         .filter((part) => part !== null)
         .join(" ")
@@ -139,6 +134,6 @@ export function buyNews(decision: Decision): BuyNews | null {
     detail:
       qty === null || limit === null
         ? `${tickerName(ticker)}.`
-        : `${tickerName(ticker)}: buy ${contracts(qty)} at ${cents(limit)} or better.`,
+        : `${tickerName(ticker)}: buy ${contractsText(qty)} at ${cents(limit)} or better.`,
   }
 }

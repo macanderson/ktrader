@@ -1060,6 +1060,25 @@ describe("a line of the signal log", () => {
       title: "Filled 10 contracts for the signal in line 9",
       detail: "YES price 63¢, fee $0.17, as the order that took.",
     })
+    // 0.07 x 0.63 x 0.37 x 0.16 is a quarter of a cent.
+    expect(
+      logWords(
+        entryOf(10, {
+          kind: "fill",
+          ts: NOW,
+          signal: 9,
+          clientId: "run-1-2",
+          price: 6_300,
+          qty: 16,
+          fee: 2_611,
+          maker: false,
+          fillTs: NOW - 40,
+        })
+      )
+    ).toEqual({
+      title: "Filled 0.16 contracts for the signal in line 9",
+      detail: "YES price 63¢, fee under 1¢, as the order that took.",
+    })
     expect(
       logWords(
         entryOf(11, {

@@ -9,7 +9,8 @@
 import type { RiskLimits } from "@ktrader/core"
 import type { MoneyShares, ShareName } from "@ktrader/core/money"
 import { SHARE_NAMES } from "@ktrader/core/money"
-import { DOLLAR, parseFixed } from "@ktrader/core/units"
+import { contractsText } from "@ktrader/core/orders"
+import { CONTRACT, DOLLAR, parseFixed } from "@ktrader/core/units"
 import { delay, dollars } from "@ktrader/ui/lib/format"
 
 export type LimitKey = keyof RiskLimits
@@ -21,7 +22,14 @@ export type LossShare = Exclude<ShareName, "minTrade" | "maxTrade">
 export const isLossShare = (key: LimitKey): key is LossShare =>
   (SHARE_NAMES as readonly string[]).includes(key)
 
-type Unit = "dollars" | "count" | "percent" | "seconds" | "seconds_as_ms"
+type Unit =
+  | "dollars"
+  | "count"
+  /** Contracts, to the hundredth: Kalshi takes no smaller part. The bot reads 0.25 for a quarter of one. */
+  | "contracts"
+  | "percent"
+  | "seconds"
+  | "seconds_as_ms"
 
 /** A number that is typed into a form of the Bot page. */
 export interface AmountField {
@@ -74,6 +82,8 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
       "Most contracts in one order",
       "On paper, a larger order is made smaller to fit."
     ),
+    kind: "contracts",
+    min: 1 / CONTRACT,
     max: 1_000_000,
   },
   money("maxMarketLoss", "Loss on one market", "The most one market may lose."),
@@ -126,6 +136,7 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
 const DECIMALS: Record<Unit, number> = {
   dollars: 2,
   count: 0,
+  contracts: 2,
   percent: 2,
   seconds: 0,
   seconds_as_ms: 3,
@@ -135,10 +146,14 @@ const DECIMALS: Record<Unit, number> = {
 const SCALE: Record<Unit, number> = {
   dollars: DOLLAR / 100,
   count: 1,
+  contracts: 1 / CONTRACT,
   percent: 1,
   seconds: 1,
   seconds_as_ms: 1,
 }
+/** The number that the bot reads. Contracts are divided: 29 x 0.01 is a hair off 0.29. */
+const fromTyped = (kind: Unit, units: number): number =>
+  kind === "contracts" ? units / CONTRACT : units * SCALE[kind]
 
 /** A limit as it is typed: "25", "2.5", "0.25". Trailing zeros are left off. */
 export function limitText({ kind }: AmountField, value: number): string {
@@ -159,6 +174,8 @@ export function limitWords(field: AmountField, value: number | null): string {
       return dollars(value)
     case "count":
       return value.toLocaleString("en-US")
+    case "contracts":
+      return contractsText(Math.round(value * CONTRACT))
     case "percent":
       return `${limitText(field, value)}%`
     case "seconds":
@@ -176,8 +193,16 @@ export function limitProblem(
   field: AmountField,
   value: unknown
 ): string | null {
-  if (!Number.isSafeInteger(value)) return "Enter a number."
-  const amount = value as number
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return "Enter a number."
+  const amount = value
+  // Contracts are whole hundredths of one. Everything else is a whole number of the bot's units.
+  if (
+    field.kind === "contracts"
+      ? amount !== Math.round(amount * CONTRACT) / CONTRACT
+      : !Number.isSafeInteger(amount)
+  )
+    return "Enter a number."
   if (amount < field.min)
     return field.kind === "dollars" && field.min > 0
       ? `Enter at least ${amountWords(field, field.min)}. To keep the bot from trading, stop it.`
@@ -207,7 +232,7 @@ export function parseLimit(
           : `Enter at most ${decimals} digits after the point.`,
     }
   }
-  const value = units * SCALE[field.kind]
+  const value = fromTyped(field.kind, units)
   const problem = limitProblem(field, value)
   return problem === null ? { value } : { problem }
 }
