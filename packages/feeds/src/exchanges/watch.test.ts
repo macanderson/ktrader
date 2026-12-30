@@ -161,6 +161,33 @@ describe("watchExchanges", () => {
     ])
   })
 
+  it("dates prices and measures their age and the silence by the clock it is given", () => {
+    const { WebSocket, made } = fakeSockets()
+    const quotes: VenueQuote[] = []
+    const AHEAD = 600_000
+    let now = T + AHEAD
+    const watch = watchExchanges({
+      WebSocket,
+      onQuote: (quote) => quotes.push(quote),
+      exchanges: exchangesFor("BTC", ["kraken"]),
+      now: () => now,
+    })
+    const state = () => watch.health()[0]?.state
+    made[0]?.say(ticker(now - 40))
+    expect(quotes[0]).toMatchObject({ ts: now - 40, seenTs: now })
+    expect(state()).toBe("live")
+    // The device's own clock runs on, and that is no silence.
+    vi.advanceTimersByTime(120_000)
+    expect(state()).toBe("live")
+    expect(made).toHaveLength(1)
+    now += 11_000
+    expect(state()).toBe("delayed")
+    now += 120_000
+    vi.advanceTimersByTime(1_000)
+    expect(state()).toBe("down")
+    watch.stop()
+  })
+
   it("adds a trade to the quote without making its prices look newer", () => {
     const { quotes, latest } = start()
     const bitstamp = latest("bitstamp")

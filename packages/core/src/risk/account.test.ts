@@ -12,6 +12,7 @@ import {
   drawdown,
   feeOnFill,
   flatPosition,
+  freeCash,
   marketRisk,
   openAccount,
   openPositions,
@@ -713,14 +714,52 @@ const riskOfAll = (
   feesOf: FeesOf = () => STANDARD_FEES
 ): Micros => totalRisk(positions, orders, feesOf)
 
-describe("what can still be lost", () => {
-  const order = (book: BookSide, cents: number, contracts: number) => ({
-    ticker: "TEST-1",
-    book,
-    price: cents * 100,
-    qty: contracts * CONTRACT,
-    filledQty: 0,
+/** An order that nobody has filled yet. */
+const order = (book: BookSide, cents: number, contracts: number) => ({
+  ticker: "TEST-1",
+  book,
+  price: cents * 100,
+  qty: contracts * CONTRACT,
+  filledQty: 0,
+})
+
+describe("the cash that is free", () => {
+  const free = (account: Account, orders: readonly RiskOrder[]): Micros =>
+    freeCash(account, riskOfAll(openPositions(account), orders))
+
+  it("is all of it while no order is open, whatever is held", () => {
+    const account = booked([
+      trade("bid", 45, 10),
+      trade("ask", 30, 4, { ticker: "TEST-2" }),
+    ])
+    expect(account.cash).toBeLessThan(100 * DOLLAR)
+    expect(free(account, [])).toBe(account.cash)
   })
+
+  it("is less by what the open orders cost if they are filled", () => {
+    const account = openAccount(10 * DOLLAR)
+    // $4.50 + $0.17325 + $0.01, and twice that for two markets.
+    const bid = order("bid", 45, 10)
+    expect(free(account, [bid])).toBe(10 * DOLLAR - 4_683_250)
+    expect(free(account, [bid, { ...bid, ticker: "TEST-2" }])).toBe(
+      10 * DOLLAR - 2 * 4_683_250
+    )
+  })
+
+  it("does not shrink through an order that sells what is held", () => {
+    const account = booked([trade("bid", 45, 10)])
+    const sale = { ...order("ask", 60, 10), reduceOnly: true }
+    expect(free(account, [sale])).toBe(account.cash)
+  })
+
+  it("is below zero when the orders can cost more than is there", () => {
+    expect(free(openAccount(DOLLAR), [order("bid", 45, 10)])).toBe(
+      DOLLAR - 4_683_250
+    )
+  })
+})
+
+describe("what can still be lost", () => {
   const flat = flatPosition("TEST-1")
 
   it("is the price and the fee of an order, with a cent for rounding", () => {

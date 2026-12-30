@@ -19,7 +19,7 @@ import type {
 
 import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
-import type { Channel, Dial, Timers, Timing } from "./connection"
+import type { Channel, ClockMeasure, Dial, Timers, Timing } from "./connection"
 import { LIVE_HOSTS } from "./hosts"
 import {
   eventFeesFrom,
@@ -108,6 +108,8 @@ export interface SocketOptions {
   /** For networks that need a proxy. */
   agent?: Agent
   now?: () => number
+  /** Moves the clock behind `now` to Kalshi's time. See `ConnectionOptions.measure`. */
+  measure?: ClockMeasure
   /** From 0 up to 1, for the pauses between attempts. The real thing unless told otherwise. */
   random?: () => number
   /** Kalshi's socket at `url` unless told otherwise. */

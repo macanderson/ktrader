@@ -204,6 +204,8 @@ export class KalshiGateway implements OrderGateway {
   /** The latest moment up to which Kalshi's lists were complete when we read them. */
   private asOf = -Infinity
   private lookedTs = -Infinity
+  /** What our clock showed last. */
+  private tickedTs = -Infinity
   private isLooking = false
   /** How many look-ups in a row failed, and what was wrong with the last one. */
   private failures = 0
@@ -880,9 +882,24 @@ export class KalshiGateway implements OrderGateway {
 
   // Looking things up
 
+  /**
+   * Our clock was set back by `ms`, as a correction of one that ran ahead does. What
+   * only waits for a time moves back with it, or nothing would be looked up until the
+   * old time came round again. The times of the orders stay: Kalshi goes by them.
+   */
+  private clockSetBack(ms: number): void {
+    this.lookedTs -= ms
+    this.startedTs -= ms
+    // Until the lists have caught up, both of its times are only a mark to wait for. The next lines set a new one.
+    if (this.isCaughtUp && this.live) this.live.ts -= ms
+    else this.live = null
+  }
+
   private tick(): void {
     const { connection, log, timing } = this
     const now = this.now()
+    if (now < this.tickedTs) this.clockSetBack(this.tickedTs - now)
+    this.tickedTs = now
     if (!this.live && CHANNELS.every((name) => connection.has(name)))
       this.live = {
         ts: now,

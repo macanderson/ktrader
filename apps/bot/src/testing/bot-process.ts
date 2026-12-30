@@ -60,12 +60,32 @@ interface Line {
   times?: FiveTimes
 }
 
-/** A process on made-up time. Nothing it does leaves this computer. */
-export function processWith(env: Env, changes: Partial<BotClients> = {}) {
+/** What a test may set wrong about the computer that the bot runs on. */
+interface Computer {
+  /** How far its clock is ahead of the true time, which is Kalshi's and the test's `now`. */
+  aheadMs: number
+  /** Whether a connection to Kalshi compares the two clocks as soon as it opens. */
+  isCompared: boolean
+}
+
+/** The shared store. The bot refuses one that forgets, so this one stands in for the real one. */
+export const sharedStore = (): DocumentStore => ({
+  ...memoryStore(),
+  kind: "blob",
+})
+
+/** A process on made-up time. Nothing it does leaves this computer. Two processes with one `store` follow each other or run side by side. */
+export function processWith(
+  env: Env,
+  changes: Partial<BotClients> = {},
+  {
+    store = sharedStore(),
+    ...made
+  }: Partial<Computer> & { store?: DocumentStore } = {}
+) {
   const step = new StepClock(START)
+  const computer: Computer = { aheadMs: 0, isCompared: true, ...made }
   const signals = new EventEmitter()
-  // The bot refuses a store that forgets. This one stands in for the real one.
-  const store: DocumentStore = { ...memoryStore(), kind: "blob" }
   const lines: Line[] = []
   const hubs: OpenHubOptions[] = []
   /** One for each series that was ever followed. */
@@ -84,14 +104,23 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
   /** The official index of the other coins: whether it arrives, and what it says. */
   const index = { isAway: false, price: OTHER_PRICE }
 
+  /** What a hub dates by its own clock. */
+  const hubNow = (): number => hubs[0]?.clock?.now() ?? step.now()
+  const compare = ({ measure }: OpenHubOptions): void =>
+    measure?.set(step.now() - measure.base())
+
+  /** The latest time that a hub told a price with. */
+  let toldTs = -Infinity
+
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
+    toldTs = hubNow()
     const ticker = tickerOf(series)
     const bid = { price: shown.bid, qty: 100 * CONTRACT }
     const ask = { price: shown.ask, qty: 100 * CONTRACT }
     const quote = {
       ticker,
-      ts,
+      ts: hubNow(),
       bid: bid.price,
       bidQty: bid.qty,
       ask: ask.price,
@@ -110,7 +139,7 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
               coin: coinOfTicker(series)?.id,
               tick: {
                 ts,
-                provenTs: ts,
+                provenTs: hubNow(),
                 value: index.price,
                 source: "official",
               },
@@ -118,6 +147,13 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
           ]),
     ]
   }
+
+  /** How things stand, for a listener that joins late or has to start over. */
+  const standing = (series: string): LiveEvent[] => [
+    { type: "hello", mode: "socket", now: hubNow(), lifetimeMs: 3_600_000 },
+    { type: "markets", markets: [marketOf(series)] },
+    ...prices(series),
+  ]
 
   const clients: BotClients = {
     openDocuments: () => store,
@@ -136,6 +172,7 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
       return {
         start() {
           one.isRunning = true
+          if (computer.isCompared) compare(options)
           // A hub that has read its contracts says so.
           for (const listener of [...one.listeners]) listener(markets)
         },
@@ -146,16 +183,7 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
           one.listeners.add(listener)
           return () => one.listeners.delete(listener)
         },
-        snapshot: () => [
-          {
-            type: "hello",
-            mode: "socket",
-            now: step.now(),
-            lifetimeMs: 3_600_000,
-          },
-          markets,
-          ...prices(series),
-        ],
+        snapshot: () => standing(series),
       }
     },
     rest: {
@@ -167,7 +195,8 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
       return Promise.resolve({ closes: [] })
     },
     askIndexList: () => Promise.reject(new Error("Nobody should ask.")),
-    clock: { now: step.now, ...step.timers },
+    clock: { now: () => step.now() + computer.aheadMs, ...step.timers },
+    passed: step.now,
     signals,
     write(line) {
       lines.push(JSON.parse(line) as Line)
@@ -197,6 +226,23 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
     },
     now: step.now,
     after: step.timers.after,
+    computer,
+    /** The connections compare the clocks, and the hubs say how they are. */
+    compareClocks(): void {
+      hubs.forEach(compare)
+      const kalshi = {
+        id: "kalshi",
+        label: "Kalshi",
+        state: "live",
+        lastTs: null,
+        delayMs: null,
+        clockGapMs: 0,
+        note: null,
+      } as const
+      for (const { listeners } of bySeries.values())
+        for (const listener of [...listeners])
+          listener({ type: "health", feeds: [kalshi] })
+    },
     shown,
     /** The prices come in now, and no time passes. */
     tellPrices(series: string = BITCOIN): void {
@@ -213,8 +259,10 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
     async run(ms: number): Promise<void> {
       await settle()
       for (let passed = 0; passed < ms; passed += LOOK_MS) {
+        // A hub whose clock went back starts over, like the real one.
+        const tell = hubNow() < toldTs ? standing : prices
         for (const [series, { listeners }] of bySeries)
-          for (const event of prices(series))
+          for (const event of tell(series))
             for (const listener of [...listeners]) listener(event)
         step.runUntil(step.now() + LOOK_MS)
         await settle()

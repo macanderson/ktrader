@@ -3,7 +3,7 @@
  * order leaves while the shared store does not answer, the process dies, and the
  * next one knows the order, on the same disk and without it.
  */
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -19,8 +19,12 @@ import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import { heldByBot } from "./legs"
 import type { Log } from "./log"
+import { openRestartPlace } from "./restart-place"
+import type { RestartPlace } from "./restart-place"
 import {
   A,
+  B,
+  later,
   positionOf,
   setUp,
   stopAll,
@@ -69,6 +73,17 @@ async function journalDesk(side: "demo" | "real") {
     shutOut += 1
     return new Promise(() => undefined)
   }
+  /** Processes whose saves the shared store does not take while they are in here. The others go on. */
+  const cutOff = new Set<string>()
+  const storeOf = (holder: string): DocumentStore => ({
+    ...store,
+    async compareAndSwap(name, body, expected) {
+      while (cutOff.has(holder)) await later(5)
+      return store.compareAndSwap(name, body, expected)
+    },
+  })
+  /** What each process handed to its gateway, past every check. */
+  const sent: [holder: string, ticker: string][] = []
   let isSilent = false
   const said: string[] = []
   const log: Log = (_level, message) => void said.push(message)
@@ -106,21 +121,44 @@ async function journalDesk(side: "demo" | "real") {
     silence: (is: boolean) => {
       isSilent = is
     },
-    start: (
+    sent,
+    cutOff,
+    /** What a process does that a service starts in this place, before it looks for the first time. */
+    enter: async (
+      place: string,
       holder: string,
       disk: string
+    ): Promise<RestartPlace | null> => {
+      const env = { BOT_PLACE: place, BOT_JOURNAL_DIR: join(folder, disk) }
+      await mkdir(env.BOT_JOURNAL_DIR, { recursive: true })
+      return openRestartPlace(env, holder, log)
+    },
+    start: (
+      holder: string,
+      disk: string,
+      place: RestartPlace | null = null
     ): { trader: Trader; journal: JournalStore } => {
-      const journal = journalOn(disk)
+      const journal = journalOn(disk, storeOf(holder))
       const open = desk.openFor(holder)
       const trader = desk.trader(holder, {
         store: journal,
         timing: TIMING,
-        open: (...about) =>
-          guarded(open(...about), {
+        ranBefore: place?.ranBefore,
+        open(...about) {
+          const venue = open(...about)
+          const { gateway } = venue
+          const send = gateway.place.bind(gateway)
+          gateway.place = (request) => {
+            sent.push([holder, request.ticker])
+            return send(request)
+          }
+          return guarded(venue, {
             mayOpen: () => journal.mayOpen(desk.owner),
             mayClose: () => journal.mayClose(desk.owner),
+            isLatest: place?.isLatest,
             now: desk.clock.now,
-          }),
+          })
+        },
       })
       return { trader, journal }
     },
@@ -128,11 +166,15 @@ async function journalDesk(side: "demo" | "real") {
 }
 
 /** Armed and ready, and the first price worth a trade comes once the shared store has stopped answering. */
-async function tradedInTheDark(side: "demo" | "real") {
+async function tradedInTheDark(side: "demo" | "real", place?: string) {
   const all = await journalDesk(side)
   const { desk } = all
   desk.show(A, 45, 85)
-  const { trader } = all.start("a", "first")
+  const { trader } = all.start(
+    "a",
+    "first",
+    place === undefined ? null : await all.enter(place, "a", "first")
+  )
   // Two contracts with real money too, where the money's size goes before the rule's.
   await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
   await desk.until(async () => {
@@ -151,6 +193,17 @@ async function tradedInTheDark(side: "demo" | "real") {
   desk.kill(trader)
   all.shut(false)
   return all
+}
+
+/** From now on the desk does not wait for this process, which can stand still over its store. A process of its own holds up no other. */
+function onItsOwn<P extends { trader: Trader }>(process: P): P {
+  const { trader } = process
+  const look = trader.look.bind(trader)
+  trader.look = (now) => {
+    void look(now)
+    return Promise.resolve()
+  }
+  return process
 }
 
 /** The next process knows the order, books what it bought, and never sends it or its like again. */
@@ -202,6 +255,76 @@ describe.each(["demo", "real"] as const)(
       silence(false)
       await expectNothingLost(desk, trader)
       expect(said).toEqual([expect.stringContaining("1 were missing")])
+    })
+
+    it("dies, and the next one in its place goes on at once with the books of this disk", async () => {
+      const { desk, enter, start, said } = await tradedInTheDark(side, "x")
+      const { now } = desk.clock
+      const [diedTs, place] = [now(), await enter("x", "b", "first")]
+      const { trader } = start("b", "first", place)
+      await expectNothingLost(desk, trader)
+      expect(said).toEqual([])
+      // The lease of the dead one would have lasted much longer.
+      expect(now() - diedTs).toBeLessThan(LEASE_MS / 2)
+    })
+
+    it("dies, and one in another place on the same disk waits until the lease ends", async () => {
+      const { desk, enter, start } = await tradedInTheDark(side, "x")
+      const { trader } = start("b", "first", await enter("y", "b", "first"))
+      await desk.pass(300)
+      desk.clock.jump(LEASE_MS / 2)
+      await desk.pass(300)
+      expect(trader.isHolding).toBe(false)
+      desk.clock.jump(LEASE_MS / 2)
+      await expectNothingLost(desk, trader)
+    })
+
+    it("sends nothing any more once another one runs in its place, though it still runs and nobody told it", async () => {
+      const all = await journalDesk(side)
+      const { desk, enter, start, sent, cutOff } = all
+      for (const ticker of [A, B]) desk.show(ticker, 45, 85)
+      const a = onItsOwn(start("a", "first", await enter("x", "a", "first")))
+      await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
+      await desk.until(async () => {
+        expect((await desk.status())?.state).toBe("running")
+      })
+      // The store does not answer it from now on. It holds a lease for a minute and more, and trades on.
+      cutOff.add("a")
+      desk.show(A, 45, 47)
+      await desk.until(() => {
+        expect(desk.held(A)).toBe(2 * CONTRACT)
+      })
+      expect(sent).toEqual([["a", A]])
+
+      // The service starts another one, and has not ended the first. Both see the same price, the first one before the other has the lease.
+      const place = await enter("x", "b", "first")
+      expect(a.journal.mayOpen(desk.owner)).toBe(true)
+      desk.show(B, 45, 47)
+      await desk.pass(100)
+      expect(sent).toEqual([["a", A]])
+      const b = onItsOwn(start("b", "first", place))
+      await desk.until(() => {
+        expect(desk.held(B)).toBe(2 * CONTRACT)
+      })
+      expect(sent).toEqual([
+        ["a", A],
+        ["b", B],
+      ])
+      // What the first one bought is in the books of the other one.
+      expect(positionOf(b.trader, A)).toBe(2 * CONTRACT)
+      expect(b.trader.state?.byHand).toEqual({})
+
+      // The store answers the first one again. It hears that it has lost the lease, and never takes it back from one that runs.
+      cutOff.clear()
+      const c = onItsOwn(start("c", "first", await enter("y", "c", "first")))
+      for (let i = 0; i < 4; i++) {
+        desk.clock.jump(LEASE_MS / 3)
+        await desk.pass(400)
+      }
+      expect(b.trader.isHolding).toBe(true)
+      expect([a.trader.isHolding, c.trader.isHolding]).toEqual([false, false])
+      expect(sent).toHaveLength(2)
+      expect(desk.created()).toHaveLength(2)
     })
   }
 )

@@ -9,6 +9,7 @@ import {
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
 import {
+  armBot,
   botFolder,
   memoryStore,
   readBotControl,
@@ -23,8 +24,10 @@ import { booksOf } from "./saved"
 import { oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import {
   bench,
+  LIMITS,
   market,
   NO_TRADE_KEY,
+  OPEN,
   OWNER,
   ruleWith,
   TICK_MS,
@@ -471,9 +474,9 @@ describe("a bot on its way back", () => {
 describe("what the exchange holds", () => {
   /**
    * A bot on real money that bought what was on offer. Then one more contract was
-   * bought by hand on the same account, the run ended over the difference, and the
-   * books took what the exchange holds. `odds` are those of YES that the rule sees:
-   * with them, the bot's own order has an edge to measure.
+   * bought by hand on the same account, and the books took what the exchange holds.
+   * The run goes on. `odds` are those of YES that the rule sees: with them, the bot's
+   * own order has an edge to measure.
    */
   async function withHandTrade(odds: number | null = null) {
     const desk = await setUp("real")
@@ -819,16 +822,20 @@ describe("commands that this version of the bot cannot read", () => {
     return { desk, trader, first: trader.state?.run?.id }
   }
   /** Saves the commands with a field that this code does not know, as a web app that is newer than the bot does. */
-  const saveNewer = async (desk: Bench, enabled = true): Promise<string> => {
+  const saveNewer = async (
+    desk: Bench,
+    enabled = true,
+    flattenOnStop = false
+  ): Promise<string> => {
     const { control, problem } = await readBotControl(desk.store, OWNER)
     expect(problem).toBeNull()
-    const known = JSON.stringify({ ...control, enabled })
+    const known = { ...control, enabled, flattenOnStop }
     await desk.store.write(
       FILE,
-      JSON.stringify({ ...control, enabled, somethingNew: true })
+      JSON.stringify({ ...known, somethingNew: true })
     )
     expect((await readBotControl(desk.store, OWNER)).problem).toBe("damaged")
-    return known
+    return JSON.stringify(known)
   }
 
   it("are left aside for the last ones it could read, and the status says so", async () => {
@@ -853,6 +860,35 @@ describe("commands that this version of the bot cannot read", () => {
     })
     expect((await desk.status())?.state).toBe("off")
   })
+
+  it.each([
+    ["sell what is held", "in the process that runs", true, false],
+    ["sell what is held", "in a process that starts", true, true],
+    ["keep what is held", "in the process that runs", false, false],
+    ["keep what is held", "in a process that starts", false, true],
+  ])(
+    "%s when they stop the bot and say so, %s",
+    async (_what, _where, sells, isNext) => {
+      const { desk, trader, first } = await withRun()
+      await saveNewer(desk, false, sells)
+      if (isNext) desk.kill(trader)
+      const last = isNext ? desk.trader("b") : trader
+      desk.list(market())
+      for (let i = 0; i < 10; i++) {
+        desk.quote(TICKER, 48, 50)
+        await desk.run(10_000)
+      }
+      expect(last.state?.run).toMatchObject({
+        id: first,
+        stopReason: "stopped_by_owner",
+      })
+      expect(desk.sends.map(({ reduceOnly }) => reduceOnly)).toEqual(
+        sells ? [false, true] : [false]
+      )
+      const held = openPositions(last.state?.account ?? openAccount(0))
+      expect(held).toHaveLength(sells ? 0 : 1)
+    }
+  )
 
   it("decide nothing in a process that starts, until they can be read", async () => {
     const { desk, trader, first } = await withRun()
@@ -932,6 +968,111 @@ describe("a clock that is set back", () => {
     await desk.run(600_000)
     expect(trader.isHolding).toBe(true)
     expect(next.isHolding).toBe(false)
+  })
+
+  it("does not keep the bot from buying in every minute, on markets that open later too", async () => {
+    const desk = bench(OPEN + 60_000)
+    const trader = desk.trader("a")
+    const turns = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      filters: { secondsLeft: { min: 120, max: 840 } },
+    })
+    /** Five minutes with a new price every 15 seconds. Returns how many orders left in them. */
+    const trade = async (ticker: string): Promise<number> => {
+      const before = desk.sends.length
+      for (let passed = 0; passed < 300; passed += 15) {
+        desk.quote(ticker, 48, 50)
+        await desk.run(15_000)
+      }
+      return desk.sends.length - before
+    }
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    // The page and the bot run on one computer, so the start is dated in the future once the clock was set back.
+    await desk.arm(turns, { limits: { ...LIMITS, maxOrdersPerMinute: 3 } })
+    await desk.run(500)
+    expect(await trade(TICKER)).toBe(5)
+    const first = trader.state?.run?.id
+    desk.setBack(8 * 60_000)
+    const closeTs = desk.now + 14 * 60_000
+    const next = { ticker: "TEST-2", openTs: closeTs - 900_000, closeTs }
+    desk.list(market(next))
+    expect(await trade(next.ticker)).toBe(5)
+    // Every order was filled, and it is still the same run.
+    const orders = Object.values(trader.state?.ledger ?? {}).map(
+      ({ order }) => order.status
+    )
+    expect(orders).toEqual(Array<string>(10).fill("filled"))
+    expect(trader.state?.run).toMatchObject({ id: first, endedTs: null })
+  })
+
+  it("leaves no pause from the old time behind on the market that the bot trades", async () => {
+    const desk = bench(OPEN + 5 * 60_000)
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(
+      ruleWith({
+        every: 60,
+        maxEntries: 13,
+        filters: { secondsLeft: { min: 120, max: 840 } },
+      })
+    )
+    await desk.run(4_000)
+    desk.setBack(3 * 60_000)
+    for (let second = 0; second < 180; second++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(1_000)
+    }
+    const minutes = Object.values(trader.state?.ledger ?? {}).map(({ order }) =>
+      Math.floor((order.createdTs - OPEN) / 60_000)
+    )
+    // The minute that was under way, the second, is the one that it had bought in.
+    expect(minutes).toEqual([5, 3, 4, 5])
+    expect(openPositions(trader.state!.account)[0]?.qty).toBe(4 * CONTRACT)
+  })
+
+  it.each([
+    ["in the process that saw it", false],
+    ["in the next process", true],
+  ])("takes a start that comes after it, %s", async (_where, isNext) => {
+    const { desk, trader, first } = await withRun()
+    await stopBot(desk.store, OWNER, desk.now)
+    await desk.run(20_000)
+    expect(trader.state?.run?.stopReason).toBe("stopped_by_owner")
+    if (isNext) desk.kill(trader)
+    desk.setBack(HOUR)
+    const last = isNext ? desk.trader("b") : trader
+    if (isNext) await desk.run(120_000)
+    await armBot(desk.store, OWNER, desk.now, null)
+    await desk.run(20_000)
+    expect(last.state?.run).toMatchObject({ endedTs: null })
+    expect(last.state?.run?.id).not.toBe(first)
+  })
+
+  it("does not make an old start look like a new one after the bot ended its run", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const first = trader.state?.run?.id
+    // Set back between the start and the end, so the end is dated before the start.
+    desk.setBack(40_000)
+    desk.quote(TICKER, 20, 22)
+    await desk.control({ limits: { ...LIMITS, maxTotalLoss: 10_000 } })
+    await desk.run(10_000)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "total_loss",
+    })
+    // As if the bot could not have written down that it is off.
+    await desk.control({ enabled: true, limits: LIMITS })
+    await desk.run(120_000)
+    expect(trader.state?.run?.id).toBe(first)
+    expect((await desk.status())?.state).toBe("halted")
   })
 })
 

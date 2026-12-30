@@ -13,7 +13,7 @@ import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { leaveLearning } from "../../src/testing/learning"
-import { news, signOfLife, speedOf } from "./heartbeat.mjs"
+import { clockGapOf, news, signOfLife, speedOf } from "./heartbeat.mjs"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const SECOND = 1_000
@@ -96,6 +96,15 @@ describe("how fast the bots are", () => {
       paper: null,
     })
     expect(speedOf({ real: null, paper: status(NOW) }).paper).toBeNull()
+  })
+})
+
+describe("how far the server's clock is off", () => {
+  it("comes from the status of either bot, and is null while the clocks agree", () => {
+    const off = status(NOW, { clockGapMs: -2_000 })
+    expect(clockGapOf({ real: null, paper: off })).toBe(-2_000)
+    expect(clockGapOf({ real: off, paper: off })).toBe(-2_000)
+    expect(clockGapOf({ real: status(NOW), paper: null })).toBeNull()
   })
 })
 

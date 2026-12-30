@@ -344,17 +344,19 @@ describe("the health of the jobs and the recorder", () => {
     assert.deepEqual(health().jobs, { status: 502, body: null })
   })
 
-  it("stands next to how fast the bots are", () => {
+  it("stands next to how fast the bots are and how far the server's clock is off", () => {
     const index = { count: 3, middleMs: 400, slowMs: 2_100 }
     const speed = { real: { sinceTs: 1, day: { index } }, paper: null }
-    answer([], undefined, { speed })
+    answer([], undefined, { speed, clockGapMs: -2_000 })
     assert.equal(run().status, 0)
     assert.deepEqual(health().speed, speed)
+    assert.equal(health().clockGapMs, -2_000)
   })
 
-  it("gets along with a version of the bot that does not say how fast it is", () => {
+  it("gets along with a version of the bot that says neither", () => {
     assert.equal(run().status, 0)
     assert.equal(health().speed, null)
+    assert.equal(health().clockGapMs, null)
     writeFileSync(at("answer"), "The bot's last sign of life is 9 seconds old.")
     wait()
     assert.equal(run().status, 0)

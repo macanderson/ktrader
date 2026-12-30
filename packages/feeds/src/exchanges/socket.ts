@@ -20,6 +20,8 @@ export interface SocketOptions {
   /** Reconnect when nothing arrives for this long. */
   silenceMs: number
   WebSocket: SocketConstructor
+  /** Measures the silence. The device's clock unless given. */
+  now?: () => number
   /** Called with parsed JSON. Anything else is ignored. */
   onMessage(message: unknown): void
   /** The connection is gone and another one is on its way. */
@@ -40,6 +42,7 @@ const CONNECT_MS = 10_000
 const CHECK_EVERY_MS = 1_000
 
 export function openSocket(options: SocketOptions): LiveSocket {
+  const { now = Date.now } = options
   let socket: SocketLike | null = null
   let startedAt = 0
   let heardAt: number | null = null
@@ -48,7 +51,7 @@ export function openSocket(options: SocketOptions): LiveSocket {
 
   function connect(): void {
     let current: SocketLike
-    startedAt = Date.now()
+    startedAt = now()
     heardAt = null
     try {
       current = new options.WebSocket(options.url)
@@ -64,7 +67,7 @@ export function openSocket(options: SocketOptions): LiveSocket {
     })
     current.addEventListener("message", (event) => {
       if (!isCurrent()) return
-      heardAt = Date.now()
+      heardAt = now()
       const { data } = event as { data?: unknown }
       const message = typeof data === "string" ? parseJson(data) : undefined
       if (message !== undefined) options.onMessage(message)
@@ -81,7 +84,7 @@ export function openSocket(options: SocketOptions): LiveSocket {
     const old = socket
     socket = null
     // A connection that lasted earns a quick retry. One that keeps dying waits longer each time.
-    if (Date.now() - startedAt > LONGEST_WAIT_MS) failures = 0
+    if (now() - startedAt > LONGEST_WAIT_MS) failures = 0
     const wait = Math.min(FIRST_WAIT_MS * 2 ** failures, LONGEST_WAIT_MS)
     failures++
     clearTimeout(retry)
@@ -95,7 +98,7 @@ export function openSocket(options: SocketOptions): LiveSocket {
     if (!socket) return
     const deadline =
       heardAt === null ? startedAt + CONNECT_MS : heardAt + options.silenceMs
-    if (Date.now() > deadline)
+    if (now() > deadline)
       lost(heardAt === null ? "No answer." : "The connection went silent.")
   }, CHECK_EVERY_MS)
 

@@ -155,6 +155,8 @@ export class MockExchange {
   silent = false
   /** Answer the next connection attempts with this status. */
   refuse: number | null = null
+  /** Whether the answer to a refused line says what time it is, as Kalshi's does. */
+  tellsTime = true
   /** The one subaccount that the key is locked to. Null: it may use them all. */
   lockedTo: number | null = null
   /** Channels whose messages all get lost. */
@@ -957,7 +959,12 @@ export class MockExchange {
     if (status !== null) {
       // The caller may hang up before it has read this.
       socket.on("error", () => undefined)
-      socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\n\r\n`)
+      const date = this.tellsTime
+        ? `Date: ${new Date(this.now()).toUTCString()}\r\n`
+        : ""
+      socket.end(
+        `HTTP/1.1 ${status} Refused\r\n${date}Connection: close\r\n\r\n`
+      )
       return
     }
     this.sockets.handleUpgrade(request, socket, head, (ws) => {

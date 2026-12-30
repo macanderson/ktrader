@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest"
 import { SpeedPanel } from "./bot-speed"
 
 /** The words of the panel in the order they are read. */
-const words = (speed: SpeedReport | undefined): string =>
-  renderToStaticMarkup(<SpeedPanel speed={speed} />)
+const words = (speed: SpeedReport | undefined, clockGapMs?: number): string =>
+  renderToStaticMarkup(<SpeedPanel speed={speed} clockGapMs={clockGapMs} />)
     .replace(/<[^>]*>/g, " ")
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"')
@@ -43,6 +43,16 @@ describe("how fast the bot is", () => {
     expect(text).toContain('The slowest step is "Writes": 0.7 s')
     for (const name of ["Decision", "Writes", "Sending", "Exchange's answer"])
       expect(text).toContain(name)
+  })
+
+  it("says how far the clock of the bot's computer is off, also before anything was measured", () => {
+    for (const speed of [{ sinceTs: 0, day }, undefined]) {
+      expect(words(speed)).not.toContain("clock")
+      expect(words(speed, 2_040)).toContain(
+        "The clock of the bot's computer is 2.0 s behind Kalshi's."
+      )
+      expect(words(speed, -600_000)).toContain("600 s ahead of Kalshi's.")
+    }
   })
 
   it("says what is missing when nothing was measured", () => {

@@ -790,6 +790,8 @@ describe("a hub for another coin", SLOW, () => {
           ...options,
           openFeed: feed.open,
           watchExchanges: (asked) => {
+            // Prices of the exchanges stand next to Kalshi's, so one clock dates both.
+            expect(asked.now?.()).toBe(Date.now())
             watched.options = asked
             return { health: () => [], stop: () => undefined }
           },

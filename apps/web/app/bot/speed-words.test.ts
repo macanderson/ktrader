@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { secondsWords, speedWords } from "./speed-words"
+import { clockWords, secondsWords, speedWords } from "./speed-words"
 
 const of = (middleMs: number, slowMs = middleMs) => ({
   count: 9,
@@ -42,5 +42,18 @@ describe("the words for how fast the bot is", () => {
     expect(speedWords({ day: {} })).toBe(
       "Nothing was measured in the last 24 hours."
     )
+  })
+})
+
+describe("the words for a clock that is wrong", () => {
+  it("say which way the computer's clock is off, and that nothing has to be done", () => {
+    expect(clockWords(2_000)).toBe(
+      "The clock of the bot's computer is 2.0 s behind Kalshi's. The bot goes by Kalshi's time, so there is nothing to do."
+    )
+    expect(clockWords(-600_000)).toContain("is 600 s ahead of Kalshi's.")
+  })
+
+  it("are none while the two clocks agree", () => {
+    expect(clockWords(undefined)).toBeNull()
   })
 })

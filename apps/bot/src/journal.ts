@@ -20,6 +20,8 @@ import type { Venue } from "./trader"
 
 const NOT_CONFIRMED =
   "The Blob store has not confirmed the bot's lease for long enough, so nothing new is sent."
+const REPLACED =
+  "Another process of the bot has started in the place of this one, so this one sends nothing."
 
 /** The store with a journal in `BOT_JOURNAL_DIR`, or null when that is not set. Throws when the folder cannot be written to. */
 export async function openJournal(
@@ -101,7 +103,7 @@ function diskNews(log: Log): (owner: BotOwner, problem: string | null) => void {
 }
 
 /** An order that never left. */
-const notSent = (request: OrderRequest, now: number): Order => ({
+const notSent = (request: OrderRequest, now: number, error: string): Order => ({
   ...request,
   orderId: null,
   status: "rejected",
@@ -110,7 +112,7 @@ const notSent = (request: OrderRequest, now: number): Order => ({
   fees: 0,
   createdTs: now,
   updatedTs: now,
-  error: NOT_CONFIRMED,
+  error,
 })
 
 /**
@@ -118,29 +120,43 @@ const notSent = (request: OrderRequest, now: number): Order => ({
  * leaves. The books were saved under a lease that held, but an order can wait
  * after that. One that only closes a position needs a lease that still holds: a
  * process that stood still could otherwise sell what the next one bought.
+ *
+ * `isLatest` of the restart place counts more than any lease: a process that started
+ * in the place of this one does not wait for its lease (`restart-place.ts`).
  */
 export function guarded(
   venue: Venue,
   {
     mayOpen,
     mayClose,
+    isLatest = () => true,
     now,
   }: {
     mayOpen: () => boolean
     mayClose: () => boolean
+    isLatest?: () => boolean
     now: () => number
   }
 ): Venue {
   const { gateway } = venue
   const place = gateway.place.bind(gateway)
   const renew = gateway.renew.bind(gateway)
-  gateway.place = (request) =>
-    (request.reduceOnly ? mayClose() : mayOpen())
+  /** Why nothing may leave under that lease. Null when it may. */
+  const problem = (isLeased: () => boolean): string | null => {
+    if (!isLatest()) return REPLACED
+    return isLeased() ? null : NOT_CONFIRMED
+  }
+  gateway.place = (request) => {
+    const why = problem(request.reduceOnly ? mayClose : mayOpen)
+    return why === null
       ? place(request)
-      : Promise.resolve(notSent(request, now()))
-  gateway.renew = (order, expiresTs) =>
-    mayOpen()
+      : Promise.resolve(notSent(request, now(), why))
+  }
+  gateway.renew = (order, expiresTs) => {
+    const why = problem(mayOpen)
+    return why === null
       ? renew(order, expiresTs)
-      : Promise.reject(new Error(NOT_CONFIRMED))
+      : Promise.reject(new Error(why))
+  }
   return venue
 }

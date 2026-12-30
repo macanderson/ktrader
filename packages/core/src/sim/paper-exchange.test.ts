@@ -881,6 +881,46 @@ describe("the stream", () => {
   })
 })
 
+describe("a clock that is set back", () => {
+  const BACK = 45_000
+  /** The true time when our clock, which runs ahead, shows `START`. */
+  const TRUE = START - BACK
+
+  it("does not hold up an order that is on its way, or make it expire", () => {
+    const { paper } = open()
+    const take = { price: 5_000, postOnly: false }
+    paper.place(requestWith({ ...take, clientId: "before" }), START)
+    paper.setBack(BACK)
+    const expiresTs = TRUE + 3_000
+    paper.place(
+      requestWith({ ...take, clientId: "after", expiresTs }),
+      TRUE + 10
+    )
+    expect(paper.advance(TRUE + DELAY - 1)).toEqual([])
+    const orders = ordersIn(paper.advance(TRUE + DELAY + 10))
+    expect(orders).toMatchObject([
+      { clientId: "before", status: "filled", updatedTs: TRUE + DELAY },
+      { clientId: "after", status: "filled", updatedTs: TRUE + DELAY + 10 },
+    ])
+  })
+
+  it("does not hide the trades that a waiting order meets", () => {
+    const { paper, order } = open()
+    // What the exchange shows is dated by its own clock, which is right.
+    paper.push(
+      { type: "hello", mode: "socket", now: START, lifetimeMs: 1 },
+      START
+    )
+    paper.push(bookAt(TRUE, [[48, 100]], [[50, 100]]), START)
+    expect(ordersIn(order(JOIN))).toMatchObject([{ status: "resting" }])
+    paper.setBack(BACK)
+    // The 100 contracts ahead trade, and then ours.
+    const next = TRUE + 1_000
+    const events = paper.push(printAt(next, 48, 110, "no"), next)
+    expect(deals(events)).toEqual([[48, 10]])
+  })
+})
+
 describe("any sequence of events", () => {
   const flip = (price: number): number => 10_000 - price
   const other = (book: BookSide): BookSide => (book === "bid" ? "ask" : "bid")

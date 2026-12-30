@@ -10,7 +10,9 @@
  *   has traded, or when somebody trades or offers through its price.
  * - Orders and cancels arrive after a delay and meet the book as it is by then.
  *
- * It has no clock. Every call says what time it is, and time never runs backwards.
+ * It has no clock. Every call says what time it is. An earlier time than the last one
+ * counts as that one, because a caller can be late. When the clock itself was set back,
+ * the caller says so with `setBack`.
  */
 import type { BotEvent } from "../bot"
 import type { Liquidity } from "../fees"
@@ -19,6 +21,7 @@ import type { Book, BookLevel, Ending, MarketSpec, Print } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
+  freeCash,
   openPositions,
   recordFill,
   recordResult,
@@ -39,6 +42,8 @@ export interface PaperExchange {
   push(event: LiveEvent, now: number): PaperEvent[]
   /** Only lets time pass, so that orders arrive and expire while the stream is quiet. */
   advance(now: number): PaperEvent[]
+  /** The clock that tells `now` was set back by `ms`. What is on its way still arrives after the same delay. */
+  setBack(ms: number): void
   /** Sends an order. What becomes of it is reported later. An id that was used before sends nothing. */
   place(request: OrderRequest, now: number): Order
   cancel(clientId: string, now: number): void
@@ -197,13 +202,12 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     )
       return "It would have traded at once."
 
-    const held = openPositions(account)
-    const paid = held.reduce((sum, { cost }) => sum + cost, 0)
     const orders = open
       .filter((one) => one.order.status === "resting")
       .map((one) => one.order)
     const feesOf: FeesOf = (ticker) => markets.get(ticker)?.spec.fees
-    return totalRisk(held, [...orders, order], feesOf) > account.cash + paid
+    const held = openPositions(account)
+    return freeCash(account, totalRisk(held, [...orders, order], feesOf)) < 0
       ? "There is not enough cash."
       : null
   }
@@ -419,6 +423,11 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
   return {
     push: (event, now) => at(now, () => hear(event)),
     advance: (now) => at(now),
+    setBack(ms) {
+      clock -= ms
+      for (const one of onTheWay) one.at -= ms
+      for (const own of open) own.liveTs -= ms
+    },
     settle: (ticker, result, now) => at(now, () => payOut(ticker, result)),
     place(request, now) {
       const existing = known.get(request.clientId)

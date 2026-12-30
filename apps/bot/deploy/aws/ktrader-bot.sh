@@ -189,11 +189,12 @@ web_health() {
   printf 'Authorization: Bearer %s' "$2" | health_of --proto '=https' --header @- "$1"
 }
 
-# Every five minutes: how the scheduled jobs and the recorder are doing, and how fast the
-# bots are. That part comes from the answer of heartbeat.mjs. Without the address
+# Every five minutes: how the scheduled jobs and the recorder are doing, how fast the bots
+# are, and how far the server's clock is behind Kalshi's. The last two come from the
+# answer of heartbeat.mjs. Without the address
 # of the web app and the secret of its jobs in Parameter Store nobody asks the web app.
 ask_health() {
-  local address secret speed jobs=null recorder=null
+  local address secret speed gap jobs=null recorder=null
   [[ -z $(find "$MESSAGES/health.json" -mmin -4.5 2>/dev/null) ]] || return 0
   address=$(optional_parameter WEB_ADDRESS) && secret=$(optional_parameter JOBS_SECRET) || return 1
   address=${address%/}
@@ -212,12 +213,14 @@ ask_health() {
     # Without an answer nobody knows. The message about the jobs says that the web app is away.
     [[ $(jq .status <<<"$recorder") != 0 ]] || recorder=null
   fi
-  # A version of the bot that does not say how fast it is may answer something that is no JSON.
+  # A version of the bot that does not say these may answer something that is no JSON.
   speed=$(jq -c '.speed // null' <<<"$1" 2>/dev/null) || speed=null
+  gap=$(jq -c '.clockGapMs // null' <<<"$1" 2>/dev/null) || gap=null
   mkdir -p "$MESSAGES" || return 1
   jq -n --argjson ts "$(date +%s)000" --argjson jobs "$jobs" --argjson recorder "$recorder" \
-    --argjson speed "${speed:-null}" \
-    '{ts: $ts, jobs: $jobs, recorder: $recorder, speed: $speed}' >"$MESSAGES/health.part" || return 1
+    --argjson speed "${speed:-null}" --argjson gap "${gap:-null}" \
+    '{ts: $ts, jobs: $jobs, recorder: $recorder, speed: $speed, clockGapMs: $gap}' \
+    >"$MESSAGES/health.part" || return 1
   mv "$MESSAGES/health.part" "$MESSAGES/health.json"
 }
 

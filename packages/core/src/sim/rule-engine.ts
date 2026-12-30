@@ -771,3 +771,49 @@ function cancel(
 }
 
 const wholeSecond = (ts: number): number => Math.floor(ts / 1_000) * 1_000
+
+/* A clock that was set back */
+
+/**
+ * The state without a time after `ts`. One comes from a clock that ran ahead and was put
+ * right since: the rule would do nothing until the old time comes round again. What it
+ * did then counts as done now, so a turn that bought does not buy again. The same object
+ * when nothing is wrong. Whoever calls it keeps the answer: worked out anew at every look,
+ * the pause would move on with the clock.
+ */
+export function withoutFuture(
+  rule: Rule,
+  state: RuleState,
+  { spec, ts }: Pick<MarketView, "spec" | "ts">
+): RuleState {
+  const { every, cooldown } = rule
+  // The longest pause that the rule can have begun by now.
+  const latest =
+    every === undefined
+      ? ts + Math.max(cooldown * 1_000, BUY_AGAIN_MS)
+      : ts -
+        sinceTurn(every * 1_000, spec.closeTs, ts) +
+        turnPause(every, cooldown) * 1_000
+  const { pausedUntil, attempt, trade, canceled } = state
+  const times = [
+    attempt?.ts ?? 0,
+    trade?.since ?? 0,
+    trade?.triedTs ?? 0,
+    ...Object.values(canceled),
+  ]
+  if (pausedUntil <= latest && times.every((at) => at <= ts)) return state
+  const past = (at: number): number => Math.min(at, ts)
+  return {
+    ...state,
+    pausedUntil: Math.min(pausedUntil, latest),
+    attempt: attempt && { ...attempt, ts: past(attempt.ts) },
+    trade: trade && {
+      ...trade,
+      since: past(trade.since),
+      triedTs: past(trade.triedTs),
+    },
+    canceled: Object.fromEntries(
+      Object.entries(canceled).map(([id, at]) => [id, past(at)])
+    ),
+  }
+}

@@ -25,6 +25,12 @@ export const speedName = (key: SpeedKey): { name: string; what: string } =>
 export const secondsWords = (ms: number): string =>
   `${(ms / 1_000).toFixed(ms < 10_000 ? 1 : 0)} s`
 
+/** Which clock counts when the one of the bot's computer is wrong. Null while it agrees with Kalshi's. */
+export const clockWords = (gapMs: number | undefined): string | null =>
+  gapMs === undefined
+    ? null
+    : `The clock of the bot's computer is ${secondsWords(Math.abs(gapMs))} ${gapMs > 0 ? "behind" : "ahead of"} Kalshi's. The bot goes by Kalshi's time, so there is nothing to do.`
+
 /** One sentence: which step is the slowest, or what is known while there is only one. */
 export function speedWords(report: Pick<SpeedReport, "day">): string {
   const { day } = report

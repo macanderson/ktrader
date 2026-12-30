@@ -6,7 +6,12 @@ import { applyFill, flatPosition } from "../risk/account"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
 import { createRandom } from "../testing/random"
-import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
+import {
+  judgeTurn,
+  NEW_RULE_STATE,
+  stepRule,
+  withoutFuture,
+} from "./rule-engine"
 import type { RuleState } from "./rule-engine"
 import {
   CLOSE,
@@ -1544,5 +1549,91 @@ describe("bidding first", () => {
   it("leaves everything alone once the market is closed", () => {
     const { last } = play(BID_FIRST, [{}, { ts: CLOSE, orders: [bid()] }])
     expect(last).toEqual([])
+  })
+})
+
+describe("a clock that ran ahead and was put right", () => {
+  const TURNS = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    filters: { secondsLeft: { min: 120, max: 840 } },
+  })
+  /** Ten minutes. Everything the rule did is dated by a clock that was so far ahead. */
+  const AHEAD = 600
+  const view = (after: number) => viewWith({ ts: at(after) })
+
+  it.each([
+    [0, [60, 120, 180, 240]],
+    [60, [60, 120, 180, 240]],
+    [150, [180]],
+  ])(
+    "does not keep a rule that buys in turns from its next one after a pause of %i seconds",
+    (cooldown, turns) => {
+      const rule = { ...TURNS, cooldown }
+      const ahead = play(rule, [{ after: AHEAD + 1 }]).state
+      expect(ahead).toMatchObject({ entries: 1 })
+      const start = withoutFuture(rule, ahead, view(2))
+      const looks = Array.from({ length: 298 }, (_, n) => ({ after: n + 2 }))
+      const { did } = play(rule, looks, start)
+      const when = did.flatMap((one, n) => (one.length > 0 ? [n + 2] : []))
+      // The turn that was under way is the one it bought in.
+      expect(when).toEqual(turns)
+      // Left as it was, it would have bought nothing in these five minutes.
+      expect(play(rule, looks, ahead).did.flat()).toEqual([])
+    }
+  )
+
+  it("lets the pause after a trade begin now, and not when the old time comes round again", () => {
+    const rule = ruleWith({ maxEntries: 5, cooldown: 30 })
+    const sold = play(rule, [
+      { after: AHEAD, position: held(1) },
+      { after: AHEAD + 5, position: { ...held(1), qty: 0, realized: 100 } },
+    ]).state
+    const state = withoutFuture(rule, sold, view(0))
+    expect(state.pausedUntil).toBe(at(30))
+  })
+
+  it("counts the holding time from now", () => {
+    const rule = ruleWith({ exit: { after: 20 } })
+    const holding = play(rule, [{ after: AHEAD, position: held(1) }]).state
+    const start = withoutFuture(rule, holding, view(0))
+    const looks = [19, 20].map((after) => ({ after, position: held(1) }))
+    expect(play(rule, looks, start).did.map((one) => one.length)).toEqual([
+      0, 1,
+    ])
+  })
+
+  it("asks again for a cancel that was asked for then", () => {
+    const state = {
+      ...NEW_RULE_STATE,
+      attempt: { side: "yes", ts: at(AHEAD), index: 50_000 } as const,
+      canceled: { "c-1": at(AHEAD) },
+    }
+    expect(withoutFuture(WAITING, state, view(0))).toMatchObject({
+      attempt: { ts: at(0) },
+      canceled: { "c-1": at(0) },
+    })
+  })
+
+  it("leaves a state alone that has no such time, right after every kind of step too", () => {
+    const states: [Rule, RuleState, number][] = [
+      [TURNS, NEW_RULE_STATE, 0],
+      ...[0, 3, 59, 61, 700].map((after): [Rule, RuleState, number] => [
+        TURNS,
+        play(TURNS, [{ after }]).state,
+        after,
+      ]),
+      ...[0, 30].flatMap((cooldown): [Rule, RuleState, number][] => {
+        const rule = ruleWith({ cooldown, maxEntries: 3 })
+        const looks = [{}, { after: 1, position: held(1) }, { after: 4 }]
+        return looks.map((_, n) => [
+          rule,
+          play(rule, looks.slice(0, n + 1)).state,
+          looks[n]?.after ?? 0,
+        ])
+      }),
+    ]
+    for (const [rule, state, after] of states)
+      expect(withoutFuture(rule, state, view(after))).toBe(state)
   })
 })

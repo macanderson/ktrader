@@ -40,6 +40,7 @@ import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
 import { readLearning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
+import { kalshiClock } from "./clock"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
@@ -59,6 +60,7 @@ import type { Log } from "./log"
 import { FollowedMarkets, lookLoop } from "./look-loop"
 import { nightNews } from "./nights"
 import { OrderTimes, timesWords } from "./order-times"
+import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
 import { Trader } from "./trader"
@@ -72,6 +74,8 @@ const SLOW_LOOK_MS = 5_000
 const LAST_LINES_MS = 5_000
 /** With a journal a look waits for nothing in the Blob store. What the store says later still counts. */
 const STORE_WAIT_MS = 1
+/** How long the first look waits for Kalshi's time. The connection knows it with its first message, so mostly before the learning has been read. */
+const CLOCK_WAIT_MS = 5_000
 /** How long after the start Kalshi is asked which official indexes it sends. The prices get their lines first. */
 const ASK_INDEXES_MS = 10_000
 
@@ -92,13 +96,16 @@ export interface BotClients {
   openHub(options: OpenHubOptions): Hub
   /** Of which indexes Kalshi sends the readings to a key. Null when it does not say. Never rejects. */
   askIndexList(
-    options: Pick<IndexListOptions, "credentials" | "url">
+    options: Pick<IndexListOptions, "credentials" | "url" | "now">
   ): Promise<readonly string[] | null>
   /** Public reads of the real exchange, for results that the stream no longer shows. */
   rest: Pick<KalshiRest, "event" | "markets">
   /** The last hours of a coin. Bitcoin's unless another coin is named. */
   readMinutes(now: number, coin?: Coin): Promise<Pick<MinuteHistory, "closes">>
+  /** The computer's clock. The process goes by Kalshi's time as soon as that is known: see `clock.ts`. */
   clock: Clock
+  /** `timePassed()`. Left out, nobody ever sets `clock`. */
+  passed?: () => number
   /** Where the signals to stop arrive: the process itself. */
   signals: Pick<NodeJS.EventEmitter, "on">
   /** Takes one line of the log. Standard output unless told otherwise. */
@@ -140,7 +147,7 @@ export async function findTradeKey(
 
 /** Runs the bot until it has handed over, or says why it cannot start. Never rejects: the answer is the exit code. */
 export async function runBot(env: Env, clients: BotClients): Promise<number> {
-  const { clock } = clients
+  const clock = kalshiClock(clients.clock, clients.passed)
   /** Whose bot this is. Known once the process knows for whom it trades. */
   let botId: string | null = null
   const toOutput = jsonLog(
@@ -236,6 +243,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const store = orderTimes.watch(journal ?? shared)
     const startedTs = clock.now()
     const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+    // Before the first look, which reads the books.
+    const restartPlace = await openRestartPlace(env, holder, toOutput)
     // Two bots trade next to each other, on one stream of prices. The demo exchange has other prices, so nothing real is traded there.
     const owners: BotOwner[] = switches.allowDemo
       ? [viewer]
@@ -271,6 +280,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           watchExchanges,
           of,
           budget,
+          clock,
+          measure: clock.measure,
           ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
         }),
       inputs: {
@@ -369,6 +380,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       if (!key.credentials) return
       const ids = await clients.askIndexList({
         credentials: key.credentials,
+        now: () => clock.now(),
         ...(switches.allowDemo && { url: DEMO_HOSTS.socket }),
       })
       indexes = indexesSent(ids)
@@ -395,6 +407,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         holder,
         demoKey: switches.allowDemo ? key.credentials : null,
         tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
+        gateway: { now: () => clock.now() },
       })
       return (...about) => {
         const venue = open(...about)
@@ -406,6 +419,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           : guarded(venue, {
               mayOpen: () => journal.mayOpen(owner),
               mayClose: () => journal.mayClose(owner),
+              isLatest: restartPlace?.isLatest,
               now: () => clock.now(),
             })
       }
@@ -417,6 +431,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
         viewer: owner,
         holder,
+        ranBefore: restartPlace?.ranBefore,
         switches,
         paperCash: config.paperCash,
         shiftEndsTs:
@@ -431,6 +446,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
         indexes: () => indexes,
+        clockGapMs: () => clock.gapMs(),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
       }),
@@ -459,7 +475,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     })
 
     const tellOfPrices = priceNews(log)
-    const tellOfClock = clockNews(log)
+    const tellOfClock = clockNews(log, () => clock.gapMs())
     const followed = new FollowedMarkets()
     /** One look. It never throws: what goes wrong is in the status. */
     const look = async (
@@ -512,7 +528,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     desk.snapshot().forEach(hear)
     const leave = desk.on(hear)
     desk.start()
-    await refresh()
+    // A look by a clock that is wrong could take a lease that still runs, or miss the end of one.
+    await Promise.all([
+      refresh(),
+      key.credentials && clock.known(CLOCK_WAIT_MS),
+    ])
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
     // Once for a process, and after the prices have their lines.
     const stopAsking = clock.after(ASK_INDEXES_MS, () => void askForIndexes())
