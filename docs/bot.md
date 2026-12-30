@@ -1261,6 +1261,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
@@ -1373,7 +1374,10 @@ computer is off (`ConnectionOptions.measure`), and the whole process reads the c
 one: turns, ages, orders, signatures, the lease and every date it saves. Three messages have
 to agree on how far it is off, because one can have a wrong date (`AGREED` in
 `packages/kalshi/src/connection.ts`), and a connection that the others contradict is not
-followed (`isCredible` in `clock.ts`). The first look
+followed (`isCredible` in `clock.ts`). Messages that wait at Kalshi before they leave make
+its clock look further back than it is, never further ahead. So a new connection that puts
+it further back is believed only when the computer's clock agrees, or after ten minutes,
+and until then the messages count as old (`waiting-messages.test.ts`). The first look
 waits up to 5 seconds for the first measurement. After that it makes no difference when
 the computer's clock is set back or leaps ahead: the bot's time runs on by the time that
 passes, a sleep of the computer included. Kalshi refuses a signature that is more than 30

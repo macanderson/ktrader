@@ -64,8 +64,8 @@
  *   and is written to the Blob store in the same step that takes the lease. The order
  *   is in it without an answer, so the exchange is asked what became of it, and
  *   its id is never used again.
- * - The disk is gone, or its file is older than the copy: the books in the Blob store
- *   count. What was sent after them is not in them, so `recover` is asked to
+ * - The disk is gone or broken, or its file is older than the copy: the books in the Blob
+ *   store count. What was sent after them is not in them, so `recover` is asked to
  *   complete them before the lease is taken. When it cannot, the lease is not taken.
  * - The lease names a later end, but its holder was given up on: the same holds. The
  *   file on this disk counts if it is there, and `recover` is asked if it is not.
@@ -631,10 +631,10 @@ class BotJournal {
     return `${this.folder}books.${holder}.json`
   }
 
-  /** A file that is damaged is as good as none. */
+  /** A file that is damaged, or that a broken disk does not give back, is as good as none. */
   private async readFile(holder: string): Promise<StateText | null> {
     if (!/^[\w-]{1,100}$/.test(holder)) return null
-    const text = await this.files.read(this.fileOf(holder))
+    const text = await this.files.read(this.fileOf(holder)).catch(() => null)
     const state = text === null ? null : parse(text)
     return state?.journal?.holder === holder ? state : null
   }

@@ -160,6 +160,21 @@ describe("a lease that is taken before its end, because its holder is known to b
     })
     expect({ asked, orders }).toEqual({ asked: 1, orders: ["r1-T-1"] })
   })
+
+  it("asks for the lost orders when the disk does not give the file back, and does not wait for it", async () => {
+    const dead = await deadHolder(0)
+    const broken = Object.assign(new Error("EIO: i/o error, read"), {
+      code: "EIO",
+    })
+    const orders = await nextOne(dead, {
+      files: { ...journalFiles(folder), read: () => Promise.reject(broken) },
+      recover: (text) => {
+        const books = withOrder(JSON.parse(text) as BotSaved, NOW)
+        return Promise.resolve(JSON.stringify(books))
+      },
+    })
+    expect(orders).toEqual(["r1-T-1"])
+  })
 })
 
 describe("a disk that is full", () => {

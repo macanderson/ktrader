@@ -219,12 +219,13 @@ setting the bot saves in the Blob store first, as on any other computer.
   copy. Both places, a and b, share the folder.
 - `place.<name>` in the folder has one line for each process that started in a place, since
   the server started: see "When the bot is gone".
-- Without the old disk the bot asks Kalshi for the orders it sent since the last copy and
-  takes them in before it takes the lease. When Kalshi does not answer, it waits and asks
-  again. Lines of the signal log that were never copied are lost with the disk, and so are
+- Without the old disk, or when it does not give the file back, the bot asks Kalshi for the
+  orders it sent since the last copy and takes them in before it takes the lease. When
+  Kalshi does not answer, it waits and asks again. Lines of the signal log that were never copied are lost with the disk, and so are
   paper orders, because no exchange knows them.
 - When the disk cannot be written to, the bot says so and saves in the Blob store before
-  each order, as it does without a journal.
+  each order, as it does without a journal. A full or broken disk does not keep it from
+  starting either. Only a folder that is not the bot's to write to does (exit code 78).
 - Going back to a version that does not know the journal is safe after a clean stop:
   then the Blob store has everything. After a crash, first start a version that knows it
   once. An older one would not see what was not copied yet.

@@ -63,8 +63,10 @@ describe("the time that passes", () => {
   })
 })
 
-function setUp() {
+/** @param offMs How far the computer's clock is ahead of the truth from the beginning. */
+function setUp(offMs = 0) {
   const machine = computer()
+  machine.set(offMs)
   return { ...machine, clock: kalshiClock(machine.wall, machine.passed) }
 }
 
@@ -195,6 +197,74 @@ describe("the bot's clock once Kalshi's time is known", () => {
     }
     measure.set(5_000)
     expect(clock.now()).toBe(truth() + 5_000)
+  })
+
+  describe("when a connection says that Kalshi's clock is further back", () => {
+    /** Somebody says `ms(second)` once a second, for so many seconds. How far the clock was off the truth at most. */
+    function worst(
+      { clock, pass, truth }: ReturnType<typeof setUp>,
+      seconds: number,
+      ms: (second: number) => number
+    ): number {
+      let most = 0
+      for (let second = 1; second <= seconds; second++) {
+        pass(1_000)
+        clock.measure.set(ms(second), 60)
+        most = Math.max(most, Math.abs(clock.now() - truth()))
+      }
+      return most
+    }
+
+    it.each([400, 5_000, 20_000])(
+      "stays right for ten minutes, because messages that wait there for %i ms look like that",
+      (waitsMs) => {
+        const test = setUp()
+        test.clock.measure.set(0, 60)
+        expect(worst(test, 600, () => -waitsMs)).toBe(0)
+        expect(worst(test, 1, () => 0)).toBe(0)
+      }
+    )
+
+    it("does not go along with a wait that grows by a little with every new line", () => {
+      const test = setUp()
+      test.clock.measure.set(0, 60)
+      expect(worst(test, 600, (second) => -300 - second * 20)).toBe(0)
+    })
+
+    it("believes it after that, so that a wrong time never stays for good", () => {
+      const test = setUp()
+      test.clock.measure.set(0, 60)
+      worst(test, 602, () => -5_000)
+      expect(test.clock.now()).toBe(test.truth() - 5_000)
+      // And the right time is back at once.
+      test.clock.measure.set(0, 60)
+      expect(test.clock.now()).toBe(test.truth())
+    })
+
+    it("believes it at once when the computer's clock says the same", () => {
+      const { clock, pass, truth } = setUp()
+      clock.measure.set(8_000, 60)
+      pass(1_000)
+      clock.measure.set(200, 60)
+      expect(clock.now()).toBe(truth() + 200)
+    })
+
+    it("does not take the computer's clock for a witness when that is far off itself", () => {
+      const HOUR = 60 * MINUTE
+      const test = setUp(-HOUR)
+      test.clock.measure.set(HOUR, 60)
+      expect(worst(test, 60, () => HOUR - 5_000)).toBe(0)
+    })
+
+    it("believes it at once within the doubt that the measure had which counts so far", () => {
+      const { clock, pass, truth } = setUp(3_000)
+      // The first line took long to open, so little was known.
+      clock.measure.set(-1_500, 1_530)
+      pass(1_000)
+      clock.measure.set(-2_940, 90)
+      pass(2_000)
+      expect(clock.now()).toBe(truth() + 60)
+    })
   })
 
   it("shows whole milliseconds, because every time that is saved has to be one", () => {

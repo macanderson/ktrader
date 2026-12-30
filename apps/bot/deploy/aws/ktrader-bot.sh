@@ -585,7 +585,7 @@ install)
   build
   fill a
   systemctl enable ktrader-bot@a
-  # Without its keys it tries again every ten seconds, so they may also come later.
+  # Without its keys it tries again every few seconds, so they may also come later.
   systemctl start --no-block ktrader-bot@a
   say "started. Look at it with: ktrader-bot status"
   ;;

@@ -127,10 +127,10 @@ export interface DialOptions {
 export interface ClockMeasure {
   /** The caller's `now` before it was corrected. It may never go back. */
   base: () => number
-  /** Whether `set` was called before. */
-  isKnown: () => boolean
-  /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. */
-  set: (ms: number) => void
+  /** By how much the caller corrects it. Null until it was measured. The caller need not believe what this connection says. */
+  ahead: () => number | null
+  /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. The true difference may be larger by `doubtMs`. */
+  set: (ms: number, doubtMs?: number) => void
 }
 
 /** Opens a signed line to Kalshi's socket. */
@@ -300,6 +300,9 @@ interface Limit {
   ts: number
 }
 
+/** How far a limit may have moved since it was found. */
+const driftOf = ({ ts }: Limit, now: number): number => DRIFT * (now - ts)
+
 export class Connection {
   isOpen = false
   /** When Kalshi sent the last message on this connection, by its own clock. Null when it did not say. */
@@ -349,6 +352,8 @@ export class Connection {
   private odd = 0
   /** Since when every message has seemed to be older than an answer that came before it. Null when the last one was not. */
   private lateSince: number | null = null
+  /** How long the last message waited at Kalshi while an answer went past it. 0 when none did. */
+  private waitedMs = 0
   /**
    * `provenTs` by our own clock.
    *
@@ -422,8 +427,7 @@ export class Connection {
   get delayMs(): number | null {
     const sorted = [...this.delays].sort((a, b) => a - b)
     const middle = sorted[Math.floor(sorted.length / 2)]
-    if (middle === undefined) return null
-    return Math.max(0, middle + (this.gap()?.ms ?? 0))
+    return middle === undefined ? null : Math.max(0, middle + this.ahead)
   }
 
   /**
@@ -431,8 +435,8 @@ export class Connection {
    * behind, 0 when the two may agree. Null while nobody can tell.
    */
   get clockGapMs(): number | null {
-    const ms = this.clearGap()
-    return ms === null ? null : ms - this.shift
+    const gap = this.clearGap()
+    return gap && this.atLeastKnown(gap.ms) - this.shift
   }
 
   /** When the last message or ping arrived. */
@@ -458,7 +462,25 @@ export class Connection {
   /** What Kalshi's clock shows, as well as we know. */
   private theirNow(): number {
     const now = this.now()
-    return now + (this.toldAhead ?? this.gap()?.ms ?? this.shift)
+    return now + (this.toldAhead ?? this.ahead)
+  }
+
+  /** How far Kalshi's clock is ahead of ours, as well as we know. */
+  private get ahead(): number {
+    const ms = this.gap()?.ms
+    return ms === undefined
+      ? (this.options.measure?.ahead() ?? 0)
+      : this.atLeastKnown(ms)
+  }
+
+  /**
+   * `ms`, a word of this line on how far Kalshi's clock is ahead of ours, or what the
+   * caller goes by when that is more. Messages that wait at Kalshi make its clock look
+   * slower than it is, and nothing makes it look faster. So a line that says less than
+   * is known has late messages, as long as the caller does not believe it.
+   */
+  private atLeastKnown(ms: number): number {
+    return Math.max(ms, this.options.measure?.ahead() ?? -Infinity)
   }
 
   /**
@@ -469,7 +491,9 @@ export class Connection {
     // Notices first when our clock was changed, because then nothing is known.
     this.now()
     const { mostAhead } = this
-    return mostAhead && theirTs - mostAhead.ms - this.slackMs + this.shift
+    if (!mostAhead) return null
+    const ahead = this.atLeastKnown(mostAhead.ms)
+    return theirTs - ahead - this.slackMs + this.shift
   }
 
   /** How far the clocks may have drifted since they were last compared. A `ping` makes a new comparison possible. */
@@ -487,11 +511,11 @@ export class Connection {
   }
 
   /** The same when it says something. Null when the clocks may agree and may also be far apart. */
-  private clearGap(): number | null {
+  private clearGap(): { ms: number; doubt: number } | null {
     const gap = this.gap()
     const isDoubtful =
       !gap || (gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS)
-    return isDoubtful ? null : gap.ms
+    return isDoubtful ? null : gap
   }
 
   /**
@@ -593,8 +617,8 @@ export class Connection {
       onClose: (refusal, theirTs = null) => {
         if (this.line !== line) return
         // In an outage a page from a cache can answer, with the time at which it was made.
-        const isKnown =
-          this.options.measure?.isKnown() ?? this.mostAhead !== null
+        const { measure } = this.options
+        const isKnown = (measure ? measure.ahead() : this.mostAhead) !== null
         if (theirTs !== null && (isKeyRefusal(refusal) || !isKnown))
           this.told(theirTs)
         this.closed(refusal)
@@ -763,6 +787,7 @@ export class Connection {
    * Kalshi had our ping after it left here, so its answer vouches for that
    * moment and not for a later one. The shortest delay we know turns it into
    * Kalshi's time. No message is faster than that, so the result is never too late.
+   * When the last message had waited while an answer went past it, others may still wait.
    *
    * This does not count as having heard something: Kalshi goes on pinging a quiet
    * line by itself, and when it stops doing so something is wrong.
@@ -777,14 +802,14 @@ export class Connection {
     // Without a delay this would be our time, which does not compare with Kalshi's.
     if (delays.length > 0 || this.sentTs === null)
       this.pongTs = Math.max(ts, pongTs ?? -Infinity)
-    this.vouch(asked.ts)
+    this.vouch(asked.ts, this.waitedMs)
     this.options.onPong?.()
   }
 
-  /** Everything that Kalshi sent before `ts` has arrived, and whatever comes from now on left it later. By our clock. */
-  private vouch(ts: number): void {
+  /** Everything that Kalshi sent before `ts` has arrived, less what may still wait there, and whatever comes from now on left it later. By our clock. */
+  private vouch(ts: number, waitedMs = 0): void {
     this.answeredTs = Math.max(ts, this.answeredTs ?? -Infinity)
-    this.proven = Math.max(ts, this.proven ?? -Infinity)
+    this.proven = Math.max(ts - waitedMs, this.proven ?? -Infinity)
   }
 
   /**
@@ -798,8 +823,7 @@ export class Connection {
    */
   private compareClocks(sentTs: number, heardTs: number): boolean {
     const { answeredTs, leastAhead, mostAhead } = this
-    /** How far a limit may have moved since it was found. */
-    const drift = ({ ts }: Limit): number => DRIFT * (heardTs - ts)
+    const drift = (limit: Limit): number => driftOf(limit, heardTs)
     const least = sentTs - heardTs
     /** By how much it would have arrived before it left. */
     const early = mostAhead ? least - mostAhead.ms - drift(mostAhead) : 0
@@ -811,9 +835,9 @@ export class Connection {
     const isSure = this.agreed >= AGREED
     if (late > ODD_MS && (isSure || late <= OVERTAKEN_MS)) {
       // It waited at Kalshi while the answer went past it, and it is as late as the limits say.
-      this.lateSince ??= heardTs
       this.odd = 0
       this.noteDelay(-least)
+      this.prove(sentTs, heardTs)
       return true
     }
     if (early > ODD_MS && isSure && ++this.odd < AGREED) return false
@@ -827,7 +851,6 @@ export class Connection {
     }
     this.agreed += 1
     this.odd = 0
-    this.lateSince = null
     if (
       !this.leastAhead ||
       least >= this.leastAhead.ms - drift(this.leastAhead)
@@ -843,12 +866,30 @@ export class Connection {
         !this.mostAhead || most <= this.mostAhead.ms + drift(this.mostAhead)
       if (isPossible && isCloser) this.mostAhead = { ms: most, ts: heardTs }
     }
-    if (!this.mostAhead) return true
-    const ts = sentTs - this.mostAhead.ms - drift(this.mostAhead)
-    this.proven = Math.max(ts, this.proven ?? -Infinity)
-    const ahead = this.agreed >= AGREED ? this.clearGap() : null
-    if (ahead !== null) this.options.measure?.set(ahead)
+    const gap = this.agreed >= AGREED ? this.clearGap() : null
+    if (gap) this.options.measure?.set(gap.ms, gap.doubt)
+    this.prove(sentTs, heardTs)
     return true
+  }
+
+  /**
+   * Moves `proven` on to when this message left. Back to it, when it left before a question
+   * that was answered before it came: then answers go past what waits at Kalshi, and the
+   * last ones have proven too much.
+   */
+  private prove(sentTs: number, heardTs: number): void {
+    const { answeredTs, leastAhead, mostAhead } = this
+    if (!leastAhead) return
+    /** When it left, by our clock and at the latest. */
+    const leftTs =
+      sentTs - this.atLeastKnown(leastAhead.ms - driftOf(leastAhead, heardTs))
+    const isOvertaken = answeredTs !== null && answeredTs - leftTs > ODD_MS
+    this.waitedMs = isOvertaken ? heardTs - leftTs : 0
+    this.lateSince = isOvertaken ? (this.lateSince ?? heardTs) : null
+    if (!mostAhead) return
+    const ts =
+      sentTs - this.atLeastKnown(mostAhead.ms) - driftOf(mostAhead, heardTs)
+    this.proven = isOvertaken ? ts : Math.max(ts, this.proven ?? -Infinity)
   }
 
   private noteDelay(ms: number): void {
@@ -867,7 +908,7 @@ export class Connection {
   private forgetGap(): void {
     this.leastAhead = this.mostAhead = null
     this.delays = []
-    this.agreed = this.odd = 0
+    this.agreed = this.odd = this.waitedMs = 0
     this.lateSince = null
   }
 
