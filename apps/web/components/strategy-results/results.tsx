@@ -27,13 +27,14 @@ import {
   comparisons,
   isFollowed,
   moneyWords,
+  newestTest,
+  noScoresWords,
   type ResultLine,
   resultLines,
   scoresOf,
   testAddress,
   testWords,
   tradingWords,
-  unscoredWords,
 } from "./words"
 
 /** Money with its sign, its mark and its colour. */
@@ -123,7 +124,8 @@ export function StrategyResults({
 }) {
   const lines = resultLines(row)
   const backtests = backtestWords(row.backtested)
-  const money = moneyWords(row.backtested)
+  const money = moneyWords(row)
+  const isNightly = newestTest(row)?.kind === "nightly"
   const followed = isFollowed(row)
   const scores = scoresOf(row)
   // A table without a line says less than the sentence above it.
@@ -151,7 +153,7 @@ export function StrategyResults({
             <KScoresView scores={scores} />
           ) : (
             <p className="text-ui text-muted-foreground">
-              K scores: {unscoredWords(row.backtested).toLowerCase()}.
+              {noScoresWords(row)}
             </p>
           )}
         </div>
@@ -215,7 +217,12 @@ export function StrategyResults({
               </p>
             ))}
           <p>{tradingWords(row)}</p>
-          {backtests !== null && followed && (
+          {row.stakes.map((line) => (
+            <p key={line} className="figure">
+              {line}
+            </p>
+          ))}
+          {backtests !== null && (followed || isNightly) && (
             <p className="text-muted-foreground">{backtests}</p>
           )}
           {followed && (

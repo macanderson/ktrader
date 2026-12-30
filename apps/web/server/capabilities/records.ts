@@ -76,6 +76,23 @@ const plainStrategy = (row: StrategyRow) => ({
     tradedOnPaper: traded.paper && plainTraded(traded.paper),
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
+  stakesNow: row.stakes,
+  nightlyTests: row.nightly.map(({ series, market, line }) => ({
+    series,
+    coin: market,
+    ...(line === null
+      ? { none: "No night has tested it yet" }
+      : {
+          time: at(line.ts),
+          ...("problem" in line
+            ? { cannotBeTested: line.problem }
+            : {
+                tradesADay: line.tradesADay,
+                account: line.account && plainMoney(line.account),
+                ...plainStats(line.stats),
+              }),
+        }),
+  })),
   backtested: row.backtested && {
     runs: row.backtested.count,
     newest: at(row.backtested.ts),
@@ -173,6 +190,8 @@ export const recordReaders: Pick<
         versions: rows.map(plainStrategy),
       })),
       yourOwn: read.own.map(plainStrategy),
+      newestNightlyTest: at(read.testedTs),
+      strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.isPaperRun,
       problems: read.problems,
     })

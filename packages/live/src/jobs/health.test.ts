@@ -1,11 +1,13 @@
 import { prediction } from "@ktrader/core/records/testing"
-import type { DocumentStore } from "@ktrader/db"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
+import { scoresDocument } from "../scores"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
@@ -23,6 +25,7 @@ const NOW = Date.UTC(2026, 11, 28, 17, 2)
 const TODAY = Date.UTC(2026, 11, 28)
 
 let store: DocumentStore
+const OWNER: Viewer = { userId: "owner", role: "owner" }
 
 /** Everything as it is a minute after every job has done its work. */
 beforeEach(async () => {
@@ -93,7 +96,7 @@ async function lookUp(ts: number, failure: Error): Promise<number> {
   return results.report.gaveUp
 }
 const look = (now = NOW, hasDatabase = true) =>
-  jobsHealth({ store, now, hasDatabase })
+  jobsHealth({ store, now, viewer: OWNER, hasDatabase })
 
 describe("jobsHealth", () => {
   it("is well when every job did its work", async () => {
@@ -174,6 +177,48 @@ describe("jobsHealth", () => {
     expect(health.late).toEqual(["nights"])
     expect(health.problems).toEqual([
       "The nightly numbers of Ethereum, Solana are old. The oldest are from 2026-12-26 00:00 UTC.",
+    ])
+  })
+
+  it("names the datasets whose nightly tests are far behind", async () => {
+    const [strategy] = STRATEGY_VERSIONS
+    if (!strategy) throw new Error("The catalog is empty.")
+    const { info } = await publishDataset(
+      store,
+      {
+        id: "btc-15m",
+        title: "Bitcoin, 15 minutes",
+        kind: "updown",
+        stepMs: MINUTE,
+        lockedFrom: TODAY,
+        source: "Made up for a test.",
+      },
+      [await saveShard(store, "btc-15m", [windowAt(TODAY)])]
+    )
+    const tested = (through: number, key = strategy.hash) =>
+      scoresDocument(OWNER, "btc-15m").save(store, {
+        strategies: {
+          [key]: {
+            parts: [{ hash: key, share: 1 }],
+            testedTs: through,
+            version: info.version,
+            scoring: 1,
+            from: through - DAY,
+            through,
+            problem: "Made up.",
+          },
+        },
+      })
+    await tested(info.to - 36 * HOUR)
+    expect((await look()).ok).toBe(true)
+    // A strategy that left the catalog is not tested any more, and that is no fault.
+    await tested(info.to - 48 * HOUR, "gone")
+    expect((await look()).ok).toBe(true)
+    await tested(info.to - 48 * HOUR)
+    const health = await look()
+    expect(health.late).toEqual(["scores"])
+    expect(health.problems).toEqual([
+      "The nightly tests of the strategies are far behind the data of btc-15m.",
     ])
   })
 

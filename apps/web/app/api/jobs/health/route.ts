@@ -1,3 +1,4 @@
+import { getViewer } from "@ktrader/db"
 import { connection } from "next/server"
 
 import { requireOwnerOrJob } from "../../../owner"
@@ -11,5 +12,5 @@ export const maxDuration = 30
  */
 export async function GET(): Promise<Response> {
   await connection()
-  return (await requireOwnerOrJob()) ?? deployedJobsHealth()
+  return (await requireOwnerOrJob()) ?? deployedJobsHealth(getViewer)
 }

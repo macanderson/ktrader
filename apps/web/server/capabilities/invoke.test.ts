@@ -160,6 +160,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { side: "real", strategy: "saved:none" },
     /no strategy/,
   ],
+  bot_assign_strategies: [
+    {
+      side: "real",
+      strategies: [
+        { strategy: "saved:none", markets: [{ series: "KXBTC15M" }] },
+      ],
+    },
+    /no strategy/,
+  ],
   bot_clear_order: [{ side: "real", clientId: "x" }, /no order that got lost/],
   bot_move: [{ commit: "b".repeat(40) }, /./],
   own_price_save: [

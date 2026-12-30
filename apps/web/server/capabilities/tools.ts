@@ -58,7 +58,7 @@ export function openTools(viewer: Viewer): Tools {
     rest,
     history,
     checks: {
-      jobs: deployedJobsHealth,
+      jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
       recorder: deployedRecorderHealth,
       kalshi: deployedCheck,
     },

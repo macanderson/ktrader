@@ -1,7 +1,8 @@
 /** What a yes to a start really stores, held against what the card said. */
-import type { BotControl } from "@ktrader/core"
+import { type BotControl, ruleChecksum } from "@ktrader/core"
 import { PAPER_RUN, PAPER_RUN_LIMITS } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, PAPER_LIMITS } from "@ktrader/core/money"
+import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
   readBotControl,
@@ -13,6 +14,8 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
+import { OLD_FOR_SETS } from "../../app/bot/plan-words"
+import { planOfSetup } from "../../app/bot/setups"
 import {
   ENDS_PAPER_RUN,
   OPENS_PAPER_RUN,
@@ -32,6 +35,13 @@ import { limitNow } from "./plain"
 
 const PAPER = { ...OWNER, side: "paper" } as const
 const STRATEGY = "version:learned-odds@5"
+const SET = [
+  { strategy: STRATEGY, markets: [{ series: "KXBTC15M" }] },
+  {
+    strategy: STRATEGY,
+    markets: [{ series: "KXETH15M", sharePercent: 25, grows: true }],
+  },
+]
 
 let tools: TestTools
 let asker: Asker
@@ -43,6 +53,8 @@ beforeEach(async () => {
     shares: true,
     engine: 99,
     paperRecord: null,
+    sets: true,
+    grows: true,
   })
 })
 
@@ -133,6 +145,113 @@ describe("while the bot is on the paper run", () => {
     const { said, yes } = await card("bot_start_over", { strategy: STRATEGY })
     expect(said["Paper account"]).toBe(ENDS_PAPER_RUN)
     expectSame(said, await yes())
+  })
+
+  it("says that several strategies end the run", async () => {
+    const { said, yes } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: SET,
+    })
+    expect(said["Paper run"]).toBe(ENDS_PAPER_RUN)
+    expectSame(said, await yes())
+  })
+})
+
+describe("several strategies", () => {
+  it("shows each with its coin, its share and whether the share grows, and stores that", async () => {
+    const { said, yes } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: SET,
+    })
+    expect(said["Trades 1"]).toBe("Bitcoin: 100% of the stake")
+    expect(said["Trades 2"]).toBe(
+      "Ethereum: 25% of the stake to start, then up or down with what it earns"
+    )
+    const { plan } = await yes()
+    if (plan?.kind !== "set") throw new Error("No set was stored.")
+    expect(plan.legs.map(({ id, markets }) => ({ id, markets }))).toEqual([
+      { id: "btc", markets: [{ series: "KXBTC15M", share: 1 }] },
+      {
+        id: "eth",
+        markets: [{ series: "KXETH15M", share: 0.25, grows: true }],
+      },
+    ])
+    expect(said["Fingerprint 1"]).toBe(
+      plan.legs[0] && ruleChecksum(plan.legs[0].rule)
+    )
+  })
+
+  it("starts over on each setup exactly as bot_status hands it out", async () => {
+    const read = await invoke("bot_status", { side: "paper" }, asker)
+    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    const { bestSetups } = read.value.value as {
+      bestSetups: {
+        setups: { name: string; inputOfBotStartOver: object }[]
+      }
+    }
+    expect(bestSetups.setups.map(({ name }) => name)).toEqual(
+      BEST_SETUPS.map(({ name }) => name)
+    )
+    for (const [index, setup] of BEST_SETUPS.entries()) {
+      const { said, yes } = await card(
+        "bot_start_over",
+        bestSetups.setups[index]?.inputOfBotStartOver ?? {}
+      )
+      const after = await yes()
+      expect(after.plan).toEqual(
+        planOfSetup(setup, { engine: 99, sets: true, grows: true })?.plan
+      )
+      expectSame(said, after)
+    }
+  })
+
+  it("keeps what the bot has when it is sent back as bot_status shows it", async () => {
+    await (
+      await card("bot_assign_strategies", { side: "paper", strategies: SET })
+    ).yes()
+    const before = await control()
+    const read = await invoke("bot_status", { side: "paper" }, asker)
+    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    const { trades } = read.value.value as {
+      trades: { id: string; ref: string; markets: object[] }[]
+    }
+    const { yes } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: trades.map(({ id, ref, markets }) => ({
+        id,
+        strategy: ref,
+        markets,
+      })),
+    })
+    expect((await yes()).plan).toEqual(before.plan)
+  })
+
+  it("refuses a coin that the rule was not made for", async () => {
+    expect(
+      await invoke(
+        "bot_assign_strategies",
+        {
+          side: "paper",
+          strategies: [{ strategy: STRATEGY, markets: [{ series: "KXNONE" }] }],
+        },
+        asker
+      )
+    ).toMatchObject({
+      refusal: {
+        error: expect.stringContaining("cannot trade the series KXNONE"),
+      },
+    })
+  })
+
+  it("refuses a bot that is too old for it, before anybody is asked", async () => {
+    await writeBotStatus(tools.store, PAPER, botStatus("paper"))
+    expect(
+      await invoke(
+        "bot_assign_strategies",
+        { side: "paper", strategies: SET },
+        asker
+      )
+    ).toMatchObject({ refusal: { error: OLD_FOR_SETS } })
   })
 })
 

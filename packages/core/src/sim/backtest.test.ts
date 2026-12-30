@@ -673,7 +673,10 @@ describe("a rule that goes by the numbers of each night", () => {
 })
 
 describe("the strategies that buy in turns", () => {
-  const inTurns = STRATEGY_VERSIONS.filter(({ rule }) => rule.every)
+  // Those that buy at the price of these markets. `rules/above-98.test.ts` has the one that does not.
+  const inTurns = STRATEGY_VERSIONS.filter(
+    ({ rule }) => rule.every && rule.filters.price.min <= 80
+  )
   const named = (name: string): Rule => {
     const version = inTurns.find((one) => one.name === name)
     if (!version) throw new Error(`No version is called ${name}.`)

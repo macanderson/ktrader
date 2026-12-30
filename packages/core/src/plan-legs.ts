@@ -29,7 +29,30 @@ export interface PlanMarket {
   series: string
   /** The share of the stake that the money settings give one trade. 1 is all of it, and more than 1 is allowed. */
   share: number
+  /**
+   * With it, `share` is where the stake starts, and the trades of the strategy say
+   * where it goes: up to a whole stake while they bring in the edge the rule
+   * expects, down to nothing when they do not (`readEdge` with `from`). It changes
+   * nothing with a share of 1 or more, or while the stakes do not follow the edge.
+   * A bot without `knowsGrowth` takes a document with this field for damaged.
+   */
+  grows?: true
 }
+
+/**
+ * Where the stake of this market starts to grow from: its share when it grows.
+ * 1 when it does not, which is what `readEdge` takes for a part that only falls.
+ */
+export const growsFrom = ({
+  share,
+  grows,
+}: Pick<PlanMarket, "share" | "grows">): number =>
+  grows && share < 1 ? share : 1
+
+/** Whether a market of one of these strategies grows. A bot has to know the field to read them. */
+export const someGrow = (
+  legs: readonly { markets: readonly Pick<PlanMarket, "grows">[] }[]
+): boolean => legs.some(({ markets }) => markets.some(({ grows }) => grows))
 
 /** One strategy of a set. */
 export interface PlanLeg {
@@ -182,7 +205,12 @@ export const legsKey = (
     legs: legs.map(({ id, rule, markets }) => ({
       id,
       rule,
-      markets: markets.map(({ series, share }) => ({ series, share })),
+      markets: markets.map(({ series, share, grows }) => ({
+        series,
+        share,
+        // Left out where it is not set, so that a set from before keeps its name.
+        ...(grows && { grows }),
+      })),
     })),
   })
 

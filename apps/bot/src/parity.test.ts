@@ -31,9 +31,13 @@ const EVERY_MINUTE = versionOf("learned-odds@2").rule
  * Rules that decide once a turn and buy at once. `parity-differences.test.ts` has the
  * others: those that may buy at any moment, and those that wait at the bid first.
  */
+// `above-98.test.ts` holds the one that buys above 98¢: on these days nothing costs that much.
 const inTurns = STRATEGY_VERSIONS.filter(
-  ({ rule: { every, order } }) =>
-    every !== undefined && order.kind === "take" && order.bidFirst === undefined
+  ({ rule: { every, order, filters } }) =>
+    every !== undefined &&
+    order.kind === "take" &&
+    order.bidFirst === undefined &&
+    filters.price.min <= 80
 )
 const quarterDay = madeUpDays({ seed: 1, windows: 24 })
 

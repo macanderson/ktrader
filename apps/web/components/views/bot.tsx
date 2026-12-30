@@ -4,6 +4,7 @@ import type { Order, StopDistance } from "@ktrader/core"
 import {
   knowsMoney,
   knowsOpenEnds,
+  knowsSets,
   moneyOf,
   ruleOf,
   runPnl,
@@ -69,8 +70,10 @@ import {
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
 import { nightFacts } from "@/app/bot/night-words"
+import { ChangeStrategies } from "@/app/bot/plan-editor"
 import { PlanIndexes } from "@/app/bot/plan-indexes"
 import { PlanLegs } from "@/app/bot/plan-legs"
+import { planEditLines } from "@/app/bot/plan-words"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { ChangeSettings } from "@/app/bot/settings"
@@ -207,7 +210,7 @@ export function BotView({
       <div className="grid gap-8">
         <Problems problems={problems} />
         <NewVersion {...told} />
-        <BestSetup {...told} />
+        <BestSetup {...told} place="top" />
         <Status {...told} />
         <Segmented
           label="Show"
@@ -244,11 +247,12 @@ export function BotView({
         {tab === "setup" && (
           <div className="grid gap-10">
             {reading.side === "paper" && <PaperRun reading={reading} />}
+            <BestSetup {...told} place="setup" />
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
-                <Strategy reading={reading} />
+                <Strategy reading={reading} onCommand={onCommand} />
               </div>
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
@@ -1222,11 +1226,23 @@ function Limits({
   )
 }
 
-/** The strategy version that this bot trades. */
-function Strategy({ reading }: { reading: BotReading }) {
-  const { control, status, checksum, planProblem } = reading
+/** What this bot trades: one strategy version, or several side by side, each on its coin with its share of the stake. */
+function Strategy({
+  reading,
+  onCommand,
+}: {
+  reading: BotReading
+  onCommand: SendCommand
+}) {
+  const { control, controlProblem, status, checksum, planProblem } = reading
   const { plan } = control
   const { name, note, isChosen, running: other } = strategyNow(reading)
+  const still = other !== null && (
+    <p className="text-ui font-medium text-warn">
+      The run under way still trades another one: {other}. The bot changes over
+      at its next look.
+    </p>
+  )
   const about = (
     <div className="grid gap-1 rounded-xl border bg-card p-4">
       <p className="font-medium">{name}</p>
@@ -1238,34 +1254,49 @@ function Strategy({ reading }: { reading: BotReading }) {
             : "Nothing is assigned yet, so the first start takes this one."}
         </p>
       )}
-      {other !== null && (
-        <p className="text-ui font-medium text-warn">
-          The run under way still trades another one: {other}. The bot changes
-          over at its next look.
-        </p>
-      )}
+      {still}
     </div>
   )
   const all = <MoreLink href="/strategies">All strategies</MoreLink>
+  // A bot from before would take several strategies for damaged commands, and commands that cannot be read are not changed from here.
+  const canChange =
+    knowsSets(status) &&
+    (controlProblem === null || controlProblem === "missing")
+  const action = canChange ? (
+    <ChangeStrategies
+      plan={plan}
+      lines={planEditLines(reading)}
+      onCommand={onCommand}
+    />
+  ) : (
+    all
+  )
+  // The heading row has room for one control. The link moves below when the button is there.
+  const more = canChange && <div className="flex justify-end">{all}</div>
   if (!plan)
     return (
-      <Panel title="Strategy" action={all}>
-        {about}
+      <Panel title="Strategy" action={action}>
+        <div className="grid gap-3">
+          {about}
+          {more}
+        </div>
       </Panel>
     )
   if (plan.kind === "set")
     return (
-      <Panel title="Strategies" action={all}>
+      <Panel title="Strategies" action={action}>
         <div className="grid gap-3">
           {planProblem !== null && <Problems problems={[planProblem]} />}
-          <PlanLegs legs={plan.legs} />
+          {still}
+          <PlanLegs legs={plan.legs} running={status?.legs} />
           <PlanIndexes legs={plan.legs} indexes={status?.indexes} />
+          {more}
         </div>
       </Panel>
     )
   const running = status?.rule ?? null
   return (
-    <Panel title="Strategy" action={all}>
+    <Panel title="Strategy" action={action}>
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
         {about}
@@ -1302,6 +1333,7 @@ function Strategy({ reading }: { reading: BotReading }) {
           The checksum names exactly what the rule decides. A rule with another
           checksum is another rule.
         </p>
+        {more}
       </div>
     </Panel>
   )

@@ -129,6 +129,14 @@ test.describe("Strategies", () => {
     const first = ranking.getByRole("row").nth(1)
     await expect(first).toContainText("My patient one")
     await expect(first).toContainText("47%")
+    // What the night tested stands there too, and what it could not test says why.
+    await expect(ranking).toContainText("$100 became $210")
+    await expect(ranking).toContainText(
+      "This data does not say how large orders were."
+    )
+    await expect(main).toContainText(
+      "ktrader tests every strategy again each night, with $100 to start and the newest days."
+    )
     // Every strategy is in it, the ones that nothing has scored too.
     await expect(ranking).toContainText("Not tested yet")
     await ranking.getByRole("button", { name: "K Safety Score" }).click()
@@ -238,6 +246,31 @@ test.describe("Strategies", () => {
     await expect(dialog).toBeHidden()
     await button.click()
     await dialog.getByRole("button", { name: "End the run and assign" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
+  })
+
+  test("asks before one strategy takes the place of several", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "set")
+    const button = card(main, "4.").getByRole("button", {
+      name: "Assign to the paper bot: Learned odds 4",
+    })
+    await button.click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("Trade only this strategy?")
+    await expect(dialog).toContainText(/The paper bot has \d strategies\./)
+    // The way to keep them all leads to where they are changed.
+    await expect(
+      dialog.getByRole("link", { name: "Change the strategies" })
+    ).toHaveAttribute("href", "/bot?side=paper&tab=setup")
+    await looksRight(page, "strategies-in-place-of-several")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await button.click()
+    await dialog.getByRole("button", { name: "Trade only this one" }).click()
     await expect(dialog).toBeHidden()
     await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
   })

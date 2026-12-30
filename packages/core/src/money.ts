@@ -468,6 +468,12 @@ export interface StakeShares {
    * of a contract.
    */
   share?: number
+  /**
+   * What the account holds on each side of the market, at cost, whoever bought it.
+   * Null for a side where it holds nothing. For a strategy of several, because one
+   * result pays or takes all of it. Left out, what the rule sees is all there is.
+   */
+  held?: Readonly<Record<Side, Micros | null>>
 }
 
 /**
@@ -492,6 +498,8 @@ export interface SizeChoices {
   boundAtLimit?: true
   /** An order that buys at once asks for no more than the book offers at prices that the rule still buys at. Absent: it asks for the whole stake. */
   withinBook?: true
+  /** The strategies of a set share one Kelly stake on a market: `held` of `StakeShares`. Absent: each has a stake of its own there. A run of one strategy sizes the same either way. */
+  oneStake?: true
 }
 
 /** The choices of a run that starts now. */
@@ -500,12 +508,19 @@ export const NEW_RUN_SIZES: Required<SizeChoices> = {
   followsEdge: true,
   boundAtLimit: true,
   withinBook: true,
+  oneStake: true,
 }
 
-/** Whether a run with these choices sizes in another way than one that starts now. */
-export const hasOldSizes = (sizes: SizeChoices): boolean =>
+/**
+ * Whether a run with these choices sizes in another way than one that starts now.
+ *
+ * @param isSet Whether the run trades a set of strategies. Without one, `oneStake` changes nothing and does not count.
+ */
+export const hasOldSizes = (sizes: SizeChoices, isSet: boolean): boolean =>
   Object.keys(NEW_RUN_SIZES).some(
-    (choice) => sizes[choice as keyof SizeChoices] !== true
+    (choice) =>
+      sizes[choice as keyof SizeChoices] !== true &&
+      (isSet || choice !== "oneStake")
   )
 
 /** The smallest part of an order that these choices know. */
@@ -530,6 +545,8 @@ export interface StakeCase {
   kelly: number
   /** What is held on the same side of the same contract already, at cost. Null when nothing is. */
   held: Micros | null
+  /** What the strategy that asks bought of that. Left out, all of it. */
+  own?: Micros
 }
 
 /**
@@ -558,6 +575,9 @@ export interface StakeCase {
  * A Kelly stake is what one result may cost, however many trades it takes to get
  * there. So what is already held on the same side of the same contract comes off
  * it. Without that, a rule that buys every minute would bet it many times over.
+ * Where several strategies trade one market, each gets its share of the stake, and
+ * all of them together no more than one whole stake, or the share of one strategy
+ * that got more than that. So two strategies with a half each both buy.
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
@@ -566,7 +586,7 @@ export interface StakeCase {
 export function stakeQty(
   money: BotMoney,
   worth: Micros,
-  { each, eachAtMost = each, kelly, held }: StakeCase,
+  { each, eachAtMost = each, kelly, held, own = held ?? 0 }: StakeCase,
   { edge = 1, share = 1 }: StakeShares = {},
   sizes: SizeChoices = NEW_RUN_SIZES
 ): Qty {
@@ -595,8 +615,10 @@ export function stakeQty(
       const arrived =
         sizes.followsEdge && followsEdge(money) ? Math.min(1, partOf(edge)) : 1
       asks = kelly > 0
-      const stake = kelly * sizing.fraction * worth * arrived * part
-      wanted = buys(stake - (held ?? 0))
+      const stake = kelly * sizing.fraction * worth * arrived
+      wanted = buys(
+        Math.min(stake * part - own, stake * Math.max(1, part) - (held ?? 0))
+      )
       break
     }
   }
@@ -655,6 +677,8 @@ export const moneySizer =
   (rule, side, price, view) => {
     const { qty, cost: paid } = view.position
     const isHeld = side === "yes" ? qty > 0 : qty < 0
+    const own = isHeld ? paid : null
+    const all = shares.held === undefined ? own : shares.held[side]
     const most = mostPaid(rule, side, price, view)
     return stakeQty(
       money,
@@ -663,7 +687,9 @@ export const moneySizer =
         each: entryCost(rule, price, view) * CONTRACT,
         eachAtMost: entryCost(rule, most, view) * CONTRACT,
         kelly: kellyShare(rule, side, price, view),
-        held: isHeld ? paid : null,
+        // The account can be flat where the strategy is not: someone else holds the other side.
+        held: all ?? (own === null ? null : 0),
+        own: own ?? 0,
       },
       shares,
       sizes

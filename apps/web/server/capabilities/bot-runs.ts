@@ -3,12 +3,13 @@
  * Each of them can end a paper run for good, and then its card says so.
  */
 import { readingOf, send } from "./bot-command"
-import type { BotReading } from "../../app/bot/api"
+import type { BotCommand, BotReading } from "../../app/bot/api"
 import type { BotControl, BotPlan } from "@ktrader/core"
 import {
   defaultPlan,
   knowsMoney,
   knowsOpenEnds,
+  planFor,
   ruleChecksum,
   usesMoney,
 } from "@ktrader/core"
@@ -24,7 +25,7 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
-import { setName } from "../../app/bot/plan-words"
+import { planEditLines, setName } from "../../app/bot/plan-words"
 import { keepsPaperRun, paperRunOf } from "../../app/bot/reading"
 import {
   ENDS_PAPER_RUN,
@@ -38,7 +39,9 @@ import {
   spanWords,
 } from "../../app/bot/words"
 import { ruleOf } from "../../app/strategies/names"
-import { type Changes, no } from "./handler"
+import { planOfWanted, type Wanted } from "./bot-sets"
+import type { Answer } from "../http"
+import { type Changes, type Context, no, yes } from "./handler"
 import { legMarkets, limitNow, plainRule } from "./plain"
 import {
   type Detail,
@@ -98,12 +101,23 @@ const paperRunEnds = ({ control }: BotReading): Detail[] =>
 const planName = (of: BotPlan): string =>
   of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
 
+/** Every strategy of a plan with its coins, in one line. */
+const eachOf = (of: BotPlan): string =>
+  of.kind === "rule"
+    ? nameOf(of.rule)
+    : of.legs
+        .map((leg) => `${nameOf(leg.rule)} (${legMarkets(leg)})`)
+        .join("; ")
+
 /** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
 const planDetails = (of: BotPlan): Detail[] =>
   of.kind === "rule"
     ? ruleDetails(of.rule)
     : of.legs.flatMap((leg, index) => [
-        detail(`Strategy ${index + 1}`, nameOf(leg.rule)),
+        detail(
+          `Strategy ${index + 1}`,
+          `${nameOf(leg.rule)}, named "${leg.id}" in its orders`
+        ),
         detail(`Trades ${index + 1}`, legMarkets(leg)),
         detail(`Rule ${index + 1}`, plainRule(leg.rule)),
         detail(`Fingerprint ${index + 1}`, ruleChecksum(leg.rule)),
@@ -115,12 +129,34 @@ const NO_SUCH_STRATEGY = no(
   "There is no strategy with this name."
 )
 
+/** What starting over puts on duty, and the command for it. */
+async function startOverOn(
+  { strategy, strategies }: { strategy?: string; strategies?: Wanted },
+  { control, status }: BotReading,
+  { tools }: Context
+): Promise<
+  Answer<{ on: BotPlan; command: Extract<BotCommand, { kind: "start_over" }> }>
+> {
+  const bot = await tools.bot("paper")
+  if (strategies !== undefined) {
+    const made = await planOfWanted(strategies, control.plan, status, bot)
+    if (!made.ok) return made
+    const { legs, plan: on } = made.value
+    return yes({ on, command: { kind: "start_over", legs } })
+  }
+  const rule = strategy === undefined ? null : await ruleOf(strategy, bot)
+  return rule === null || strategy === undefined
+    ? NO_SUCH_STRATEGY
+    : yes({ on: planFor(rule), command: { kind: "start_over", strategy } })
+}
+
 export const botRuns: Pick<
   Changes,
   | "bot_start"
   | "bot_start_paper_run"
   | "bot_start_over"
   | "bot_assign_strategy"
+  | "bot_assign_strategies"
   | "bot_move"
 > = {
   bot_start: {
@@ -187,14 +223,14 @@ export const botRuns: Pick<
   },
 
   bot_start_over: {
-    async prepare({ strategy }, context) {
+    async prepare(input, context) {
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { control, status } = read.value
       if (!knowsMoney(status)) return no(409, "old_bot", OLD_BOT)
       if (!knowsOpenEnds(status)) return no(409, "old_bot", OLD_FOR_OPEN_ENDS)
-      const rule = await ruleOf(strategy, await context.tools.bot("paper"))
-      if (rule === null) return NO_SUCH_STRATEGY
+      const wanted = await startOverOn(input, read.value, context)
+      if (!wanted.ok) return wanted
       return plan(
         "Start the bot on paper over, in a new paper account, until you stop it.",
         money("paper"),
@@ -204,17 +240,23 @@ export const botRuns: Pick<
             ? `A new one with ${dollars(DEFAULT_MONEY.bankroll, 0)} takes the place of the one there is. The trade record stays.`
             : ENDS_PAPER_RUN
         ),
-        ...ruleDetails(rule),
+        ...planDetails(wanted.value.on),
         ...moneyDetails(FIRST_START)
       )
     },
-    run: ({ strategy }, context) =>
-      send(
-        "paper",
-        { kind: "start_over", strategy },
-        context,
-        "Started the bot on paper over."
-      ),
+    async run(input, context) {
+      const read = await readingOf("paper", context)
+      if (!read.ok) return read
+      const wanted = await startOverOn(input, read.value, context)
+      return wanted.ok
+        ? send(
+            "paper",
+            wanted.value.command,
+            context,
+            "Started the bot on paper over."
+          )
+        : wanted
+    },
   },
 
   bot_assign_strategy: {
@@ -249,6 +291,50 @@ export const botRuns: Pick<
         context,
         `Assigned the strategy to ${BOT[side]}.`
       ),
+  },
+
+  bot_assign_strategies: {
+    async prepare({ side, strategies }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const { control, status } = read.value
+      const made = await planOfWanted(
+        strategies,
+        control.plan,
+        status,
+        await context.tools.bot(side)
+      )
+      if (!made.ok) return made
+      return plan(
+        `Put other strategies on duty for ${BOT[side]}, in place of all it has.`,
+        money(side),
+        detail("Strategies now", eachOf(control.plan ?? defaultPlan())),
+        ...planDetails(made.value.plan),
+        ...(paperRunStart(control) === null
+          ? []
+          : [...paperRunEnds(read.value), ...moneyDetails(FIRST_START)]),
+        detail("What it does", planEditLines(read.value).join(" "))
+      )
+    },
+    async run({ side, strategies }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const { control, status } = read.value
+      const made = await planOfWanted(
+        strategies,
+        control.plan,
+        status,
+        await context.tools.bot(side)
+      )
+      return made.ok
+        ? send(
+            side,
+            { kind: "assign_set", legs: made.value.legs },
+            context,
+            `Assigned the strategies to ${BOT[side]}.`
+          )
+        : made
+    },
   },
 
   bot_move: {

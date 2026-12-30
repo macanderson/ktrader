@@ -29,6 +29,53 @@ const strategy = z
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
+/** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
+const strategies = z
+  .array(
+    z.strictObject({
+      id: z
+        .string()
+        .regex(/^[a-z0-9]{1,8}$/)
+        .nullable()
+        .default(null)
+        .describe(
+          "The id that bot_status shows for a strategy the bot has already: it keeps its record. Null for a new one."
+        ),
+      strategy: z
+        .string()
+        .regex(/^(?:version|saved|run|trial|plan):[^\s]+$/)
+        .max(200)
+        .describe(
+          'A "ref" of strategies_list, or of a strategy in bot_status.'
+        ),
+      markets: z
+        .array(
+          z.strictObject({
+            series: z
+              .string()
+              .regex(/^[\w.:-]{1,64}$/)
+              .describe("What it trades, such as KXBTC15M or KXETH15M."),
+            sharePercent: z
+              .number()
+              .min(0.0001)
+              .max(1_000_000)
+              .default(100)
+              .describe("Its share of the stake. 100 is all of it."),
+            grows: z
+              .boolean()
+              .default(false)
+              .describe(
+                "The share is where the stake starts, and what the strategy earns moves it between nothing and a whole stake."
+              ),
+          })
+        )
+        .min(1)
+        .max(20),
+    })
+  )
+  .min(1)
+  .max(40)
+  .describe("All strategies of the bot from then on. One left out is removed.")
 const amount = (what: string) =>
   z
     .number()
@@ -263,7 +310,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its newest backtest with its K Profit Score and K Safety Score, and which bot it is assigned to.",
+      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -507,14 +554,32 @@ export const CAPABILITIES = {
     saidAs: ["use", "switch", "change"],
     input: z.strictObject({ side, strategy }),
   }),
+  bot_assign_strategies: capability({
+    title: "Assign several strategies",
+    description:
+      "Asks the owner to put several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. On paper it ends a paper run for good.",
+    needs: "practice_bot",
+    effect: "strategy",
+    saidAs: ["use", "switch", "change", "set"],
+    input: z.strictObject({ side, strategies }),
+  }),
   bot_start_over: capability({
     title: "Start over on paper",
     description:
-      "Asks the owner to start the bot on paper over: a new paper account, this strategy, and the money and limits of a first start. The best setup of the tests is under bestSetup in bot_status. It ends the run there is.",
+      "Asks the owner to start the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status, each with the input for this. It ends the run there is.",
     needs: "practice_bot",
     effect: "power",
     saidAs: ["restart", "begin", "again", "reset", "best", "setup"],
-    input: z.strictObject({ strategy }),
+    input: z
+      .strictObject({
+        strategy: strategy.optional(),
+        strategies: strategies.optional(),
+      })
+      .refine(
+        (one) =>
+          (one.strategy === undefined) !== (one.strategies === undefined),
+        "Name one strategy, or several under strategies. Not both."
+      ),
   }),
   bot_clear_order: capability({
     title: "Give up a lost order",
@@ -629,6 +694,7 @@ export const CAPABILITIES = {
         "record",
         "pack",
         "repair",
+        "scores",
       ]),
     }),
   }),

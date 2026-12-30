@@ -6,6 +6,7 @@ import { moneySizer } from "./money"
 import {
   EVERY_SERIES,
   freeLegId,
+  growsFrom,
   isLegId,
   legIdOf,
   legsKey,
@@ -240,6 +241,31 @@ describe("names of legs", () => {
       [legs[0]!],
     ]
     for (const other of changes) expect(legsKey(other)).not.toBe(legsKey(legs))
+  })
+
+  it("keeps the name of a set without a part that grows, and gives one with it another", () => {
+    const markets = [{ series: "BTC15", share: 0.25 }]
+    const legs = [leg({ id: "btc", rule: LEARNED_ODDS, markets })]
+    // Written down before the field was there: a run that is on stays the same set.
+    expect(legsKey(legs)).toBe("0e2c390a2acf6a")
+    const growing = [
+      leg({
+        id: "btc",
+        rule: LEARNED_ODDS,
+        markets: [{ series: "BTC15", share: 0.25, grows: true }],
+      }),
+    ]
+    expect(legsKey(growing)).not.toBe(legsKey(legs))
+  })
+})
+
+describe("where a stake grows from", () => {
+  it("is the share of a market that grows, and else 1", () => {
+    expect(growsFrom({ share: 0.25, grows: true })).toBe(0.25)
+    expect(growsFrom({ share: 0.25 })).toBe(1)
+    // With a whole stake or more there is nothing to grow to.
+    expect(growsFrom({ share: 1, grows: true })).toBe(1)
+    expect(growsFrom({ share: 2, grows: true })).toBe(1)
   })
 })
 

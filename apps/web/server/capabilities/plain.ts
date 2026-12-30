@@ -17,10 +17,9 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
-import { versionName } from "@ktrader/core/strategy/catalog"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
-import type { PlanLeg } from "@ktrader/core/plan-legs"
+import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import { COINS } from "@ktrader/kalshi/coins"
@@ -40,14 +39,17 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
-import { legName, seriesName, shareWords } from "../../app/bot/plan-words"
+import { percentOf, strategyOf } from "../../app/bot/plan-set"
+import { legName, seriesName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
 import { setupWords } from "../../app/bot/setup-words"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
-import type { RunMoney } from "../../lib/backtest/api"
+import type { RunMoney } from "@ktrader/core/account"
+
+import { plainMarkets } from "./bot-sets"
 
 /** Cents, contracts and dollars all have two decimals in their stored units, or six. */
 const HUNDREDTHS = 100
@@ -110,18 +112,31 @@ export const plainRule = (rule: Rule): string => ruleInWords(rule).sentence
 export const plainPlan = (plan: BotPlan) =>
   plan.kind === "set"
     ? plan.legs.map((leg) => ({
+        id: leg.id,
+        ref: strategyOf(leg.rule),
         strategy: legName(leg.rule),
         on: legMarkets(leg),
+        markets: plainMarkets(leg.markets),
         rule: plainRule(leg.rule),
       }))
-    : [{ strategy: legName(plan.rule), rule: plainRule(plan.rule) }]
+    : [
+        {
+          ref: strategyOf(plan.rule),
+          strategy: legName(plan.rule),
+          rule: plainRule(plan.rule),
+        },
+      ]
 
-/** "Bitcoin with 50% of the stake, Ethereum with 100% of the stake". */
+/** "Bitcoin: 100% of the stake, Ethereum: 25% of the stake to start, then up or down with what it earns". */
 export const legMarkets = ({ markets }: Pick<PlanLeg, "markets">): string =>
   markets
     .map(
-      ({ series, share }) =>
-        `${seriesName(series)} with ${shareWords(share)} of the stake`
+      (market) =>
+        `${seriesName(market.series)}: ${percentOf(market.share)}% of the stake${
+          growsFrom(market) < 1
+            ? " to start, then up or down with what it earns"
+            : ""
+        }`
     )
     .join(", ")
 
@@ -271,10 +286,27 @@ export function plainReading(reading: BotReading) {
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
     limits: plainLimits(limits, money.shares),
-    bestSetup: best && {
-      strategy: `version:${best.version.id}`,
-      name: versionName(best.version),
-      what: best.lines,
+    bestSetups: best && {
+      setups: best.choices.map(
+        ({ name, note, strategies, waits, isOn, command }) => ({
+          name,
+          note,
+          strategies,
+          waits,
+          isOn,
+          inputOfBotStartOver:
+            "legs" in command
+              ? {
+                  strategies: command.legs.map(({ id, strategy, markets }) => ({
+                    id,
+                    strategy,
+                    markets: plainMarkets(markets),
+                  })),
+                }
+              : { strategy: command.strategy },
+        })
+      ),
+      whatAStartDoes: best.lines,
       newerBot: best.newer,
       canStart: best.canStart,
     },
@@ -301,7 +333,13 @@ export function plainReading(reading: BotReading) {
       strategies:
         status.legs?.map((leg) => ({
           strategy: strategyName(leg.strategy),
-          on: legMarkets(leg),
+          id: leg.id,
+          on: leg.markets
+            .map(
+              (market) =>
+                `${seriesName(market.series)}: ${stakeWords(market, leg)}`
+            )
+            .join(", "),
           profitDollars: inDollars(leg.pnl),
           feesDollars: inDollars(leg.fees),
           measuredEdge: leg.edge?.sentence ?? null,

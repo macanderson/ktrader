@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest"
 
-import { probeAnswers, ruleChecksum } from "../bot"
+import {
+  behaviourChecksum,
+  needsTenths,
+  probeAnswers,
+  ruleChecksum,
+  ruleProbes,
+  TENTHS,
+  tenthsChecksum,
+} from "../bot"
 import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
 import { IDEAS } from "../rules/ideas"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
 import {
+  BEST_SETUPS,
   BEST_VERSIONS,
   bestFor,
   bodyHash,
@@ -17,128 +26,157 @@ import {
   versionName,
   versionOf,
 } from "./catalog"
-import { engineNeeded } from "./version"
+import { ENGINE_VERSION, engineNeeded } from "./version"
 
 /**
- * Every version with the checksum of how this code trades it and the hash that
- * names its rule. A version is never edited: when one of these fails, add a
- * version instead.
+ * Every version with the two checksums of how this code trades it, which a run
+ * freezes at its start, and the hash that names its rule. A version is never
+ * edited: when one of these fails, add a version instead.
  */
-const PINS: [id: string, checksum: string, hash: string][] = [
+const PINS: [id: string, r1: string, r2: string, hash: string][] = [
   [
     "learned-odds@1",
     "r1-1b6d588ca912fe0f84f8644cd82d",
+    "r2-04c7d0bc0ab7890c60e148f3b7d5",
     "96b946ffb3614b3db074536458454aa884fe0c2bca418c8a92e3245a29a1e984",
   ],
   [
     "learned-odds@2",
     "r1-0847eec978deb71d3b1611a67156",
+    "r2-0cd07d82d526bb1366f9138b49d0",
     "dc1abd46d44b5c7924a3f9269522153af750e3fa049a53223a7e572102f9fe18",
   ],
   [
     "learned-odds@3",
     "r1-1283cd2029a5481415563c7d9019",
+    "r2-0885ace610b3a319de4af6233935",
     "6db706d8e986381b0986fe110af362b986afdbfbbb518c39e4c602747e516b68",
   ],
   [
     "learned-odds@4",
     "r1-0777cd13f675da1e3104c1d205a5",
+    "r2-1724da593b413819f51f21781cef",
     "03c805ae7066ae932ea7ff731b77930e91137ec1a15d55e26d51beab657da2b4",
   ],
   [
     "learned-odds@5",
     "r1-0b68526461b4561c1ede7fa41766",
+    "r2-0c0613bfaba2470d370a7b2b25ed",
     "288a5d4ccfc642843d5adecdc8907d2605b3328fd693278a75c0334dfb1c413c",
   ],
   [
     "learned-odds@6",
     "r1-09bc87e719c939071ba47b216552",
+    "r2-0cf808d2b662240929127cd2bc5a",
     "e8a9931038fe7018be3ba37a1edaa02e2e2645b054bb82aeb9fef4631aea5726",
   ],
   [
     "learned-odds@7",
     "r1-1bb78ae85396e90035900f35afc5",
+    "r2-16b6ec45c7dfa400d9288f066502",
     "44b2a85e0e11cb94932587dd339f0276fc0095a3fcbcfd9fccacd83763206702",
   ],
   [
     "learned-odds@8",
     "r1-031fc2453d872201ee1eee06d93c",
+    "r2-0cad11ece1a62409210d252a647b",
     "dce7ccd3df055dd2420e0aa851c8ef03e592089525881ac6b5ab6d399251560a",
   ],
   [
     "learned-odds@9",
     "r1-09f577e74c390e1265a507ab31ae",
+    "r2-0200df0bd990d01d4d17dfddeeac",
     "b6ff2c2cd4867be39e98bf2c4fe611b7ab247ece7f1e5b7ab3828e0f0e2ebdb9",
   ],
   [
     "learned-odds@10",
     "r1-11860ca5926ef11b83518c5f69ac",
+    "r2-052288f91d90d01fda16823a6b4d",
     "2bfe5180137747a3beb37393322e02052ceff1a81027c0613b12825fd0d3639a",
   ],
   [
     "learned-odds@11",
     "r1-0984fd370b2cec0cbc4bb36fa077",
+    "r2-09c5e801c8a419194f479904b958",
     "c25a238a44cbd73f721ed6ced117c4c4b48d681be3e4cf4c9a5ed2bcf8cf3b77",
   ],
   [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
+    "r2-06d720c7d176e818357c6196a2d2",
     "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
   ],
   [
     "late-favorite@1",
     "r1-0e391680a74b6804e45949f76a50",
+    "r2-1de48e9ec417ec19849c2ec36833",
     "32deeba2ab6f6892fd65a42269a230b2cb9a5b84d3b4d1a069836eececd96139",
   ],
   [
     "first-to-30@1",
     "r1-16e48b6300aacd1df10430bc0805",
+    "r2-1bd9ec2474cc84063aded07050a7",
     "c55179a2291cd9577b53e33b9db84b0f73cf019e243c3c37650df41babc64221",
   ],
   [
     "snap-back@1",
     "r1-1ac2575be53b231f7cfc5e94799b",
+    "r2-02008966b4f43f0136518b0ed8fe",
     "82cce8a01a4b464095e7800ad9232d4d54a0c3d9a5181e415e6369c9a3c99726",
   ],
   [
     "follow-bitcoin@1",
     "r1-0c6cef2a860f001a736d08106a76",
+    "r2-0a444b086494db00885bae92b617",
     "0fc13085801064203379df2e056ba5165ddf87400033cb28535ff96956b10ab6",
   ],
   [
     "after-a-big-window@1",
     "r1-04b4475343f213068460ea33b76f",
+    "r2-15135efcd3fd9108624955a75f28",
     "dd8cdd27c4f67f36263fcaeb331a96a80e82af6b8233943f1858f94804523022",
   ],
   [
     "big-orders@1",
     "r1-1ae6884b15a28e1beff8683b6177",
+    "r2-082503f9c7e20209ef02c90a2a53",
     "91778bffeb3877b270242ae2f89e2558d8457b5fe9f246a31e47ac1b0613897d",
   ],
   [
     "both-sides@1",
     "r1-1612f488821250196b85176f1e9e",
+    "r2-0583771fa8813009e2af26be775a",
     "38d3bcdec896ff98b44a2016cdea81a37bd3c2c8fe3310ff718328adee2aedab",
   ],
   [
     "early-dip@1",
     "r1-05b8db8a8fe5191b6cf471e8ebe1",
+    "r2-15b5ad534702161d8b05afad3b60",
     "a10380544b317082209151f3e2f3761c24fd9888f2422962184d68a56fea666d",
   ],
   [
     "early-drop@1",
     "r1-009c9baa9b3ca704fbb35dee4fc3",
+    "r2-1a64c54ceb35c3055e026160dcaa",
     "b59734b8a597b815399862362d01e50881b9b87e93e0f65b3fee4fee14c742ac",
   ],
   [
     "long-shot@1",
     "r1-06fb55eea1e7c411073e1aa51c66",
+    "r2-155fc03c9f1d9a190a070d7277c6",
     "34edac70a148ce9c853128cec3f0d21b280021ae0adb121dfaa33d91f1ebb674",
   ],
   [
     "hourly-learned-odds@1",
     "r1-1fb78752153db517ddcd3a292d20",
+    "r2-1e6ea1a5a2cfac0f350f7f4ec0c9",
     "10bcf7141198078aafac20f1696847c1f05b18213299265df19fce92399913f8",
+  ],
+  [
+    "above-98@1",
+    "r1-1430e72315b225048cfea8f10dc2",
+    "r2-1b1122a6ee272e0ea16c441aa972",
+    "f5bf2b3ff1443d81738552a0f16a6c36f68de76c444f04876687318e67cafaab",
   ],
 ]
 
@@ -148,6 +186,8 @@ const TWINS: Record<string, string> = {
   "learned-odds@6": "learned-odds@11",
 }
 const twins = Object.values(TWINS)
+/** Versions that were only ever tested on the numbers of each night. No version has their rule with the fixed ones. */
+const NIGHTLY_ONLY = ["above-98@1"]
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -168,11 +208,32 @@ describe("the list of strategies", () => {
     expect(parseRule(rule).ok).toBe(true)
   })
 
-  it.each(PINS)("still trades %s as it was tested", (id, checksum, hash) => {
+  it.each(PINS)("still trades %s as it was tested", (id, r1, r2, hash) => {
     const version = findVersion(id)!
-    expect(ruleChecksum(version.rule)).toBe(checksum)
+    expect(ruleChecksum(version.rule)).toBe(r1)
+    expect(behaviourChecksum(version.rule)).toBe(r2)
     expect(version.hash).toBe(hash)
   })
+
+  it("still trades the versions between whole cents as they were tested, by a third name", () => {
+    expect(
+      STRATEGY_VERSIONS.filter(({ rule }) => needsTenths(rule)).map(
+        ({ id, rule }) => [id, tenthsChecksum(rule)]
+      )
+    ).toEqual([["above-98@1", "r3-1151d1440f0e7e02256927775e6c"]])
+  })
+
+  it.each(STRATEGY_VERSIONS)(
+    "makes $id order on the markets behind a name that its run freezes",
+    ({ rule }) => {
+      const answers = needsTenths(rule)
+        ? ruleProbes(rule, undefined, TENTHS)
+        : ruleProbes(rule)
+      const orders = answers.filter(([fresh]) => JSON.stringify(fresh) !== "[]")
+      expect(orders.length).toBeGreaterThan(40)
+      expect(answers.length - orders.length).toBeGreaterThan(40)
+    }
+  )
 
   it("has no version without such a line", () => {
     expect(PINS.map(([id]) => id)).toEqual(
@@ -194,7 +255,11 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it.each(STRATEGY_VERSIONS.filter(({ id }) => !twins.includes(id)))(
+  it.each(
+    STRATEGY_VERSIONS.filter(
+      ({ id }) => ![...twins, ...NIGHTLY_ONLY].includes(id)
+    )
+  )(
     "names $id the same with the numbers behind its odds left out or not set",
     ({ id, rule, hash }) => {
       const { entry } = rule
@@ -212,9 +277,9 @@ describe("the list of strategies", () => {
     }
   )
 
-  it("has the numbers of each night in two versions, which are twins of older ones in all else", () => {
+  it("asks for the numbers of each night in the twins of two older versions, and in those that have no other", () => {
     const asking = STRATEGY_VERSIONS.filter(({ rule }) => numbersOf(rule))
-    expect(asking.map(({ id }) => id)).toEqual(twins)
+    expect(asking.map(({ id }) => id)).toEqual([...twins, ...NIGHTLY_ONLY])
     for (const [older, twin] of Object.entries(TWINS)) {
       const [{ rule: known }, { rule }] = [
         findVersion(older)!,
@@ -238,9 +303,26 @@ describe("the list of strategies", () => {
       "patient-favorite",
       ...Object.keys(IDEAS).filter((id) => id !== "hourly-learned-odds"),
       "hourly-learned-odds",
+      "above-98",
     ])
     for (const [id, rule] of Object.entries(IDEAS))
       expect(findVersion(`${id}@1`)?.rule).toBe(rule)
+  })
+
+  it("starts the favorites above 98¢ with half a stake in a set, and every other with a whole one", () => {
+    expect(
+      STRATEGIES.filter(({ startShare = 1 }) => startShare !== 1).map(
+        ({ id, startShare }) => [id, startShare]
+      )
+    ).toEqual([["above-98", 0.5]])
+  })
+
+  it("lets every strategy wait for the minute but the favorites above 98¢", () => {
+    expect(
+      STRATEGIES.filter((one) => one.waitsForMinute === false).map(
+        ({ id }) => id
+      )
+    ).toEqual(["above-98"])
   })
 
   it("only pays 70¢ or more in the favorites version", () => {
@@ -271,6 +353,7 @@ describe("the list of strategies", () => {
       ["learned-odds@9", 3],
       ["learned-odds@10", 5],
       ["learned-odds@11", 5],
+      ["above-98@1", 5],
     ])
   })
 
@@ -317,7 +400,37 @@ describe("the version of a rule", () => {
   })
 })
 
-describe("the best setup", () => {
+describe("the setups of a new paper account", () => {
+  it("name versions of the catalog, and each strategy of a setup trades on its own", () => {
+    const names = BEST_SETUPS.map(({ name }) => name)
+    expect(new Set(names).size).toBe(names.length)
+    for (const { name, note, strategies } of BEST_SETUPS) {
+      expect(note, name).toMatch(/\.$/)
+      expect(strategies.length, name).toBeGreaterThan(0)
+      for (const { versions, share } of strategies) {
+        expect(versions.length, name).toBeGreaterThan(0)
+        for (const id of versions) expect(findVersion(id)?.id).toBe(id)
+        expect(share, name).toBeGreaterThan(0)
+      }
+      // The same rule twice on one coin would be one strategy with a larger share.
+      const each = strategies.map(
+        ({ versions, coin }) => `${versions[0]} ${coin}`
+      )
+      expect(new Set(each).size, name).toBe(each.length)
+    }
+  })
+
+  it("have one for every bot, also for one of the first engine", () => {
+    for (const status of [null, {}, { engine: 1 }, { engine: ENGINE_VERSION }])
+      expect(
+        BEST_SETUPS.some(({ strategies }) =>
+          strategies.every(({ versions }) => bestFor(status, versions) !== null)
+        )
+      ).toBe(true)
+  })
+})
+
+describe("the best version", () => {
   it("names versions of the catalog, each once", () => {
     expect(BEST_VERSIONS.length).toBeGreaterThan(0)
     expect(new Set(BEST_VERSIONS).size).toBe(BEST_VERSIONS.length)
@@ -327,6 +440,16 @@ describe("the best setup", () => {
   it("has a version for every bot, also for one of the first engine", () => {
     for (const status of [null, {}, { engine: 1 }])
       expect(bestFor(status)).not.toBeNull()
+  })
+
+  it("puts the nightly numbers before the fixed ones", () => {
+    expect(bestFor({ engine: ENGINE_VERSION })?.version.id).toBe(
+      "learned-odds@10"
+    )
+    expect(bestFor({ engine: 1 })).toMatchObject({
+      version: { id: "learned-odds@5" },
+      better: { id: "learned-odds@10" },
+    })
   })
 
   it("is the best that the bot's engine can trade, and names a better one that needs a newer bot", () => {

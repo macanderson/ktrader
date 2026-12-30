@@ -79,6 +79,8 @@ export interface RunLeg extends PlanLeg {
   checksum: string
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour: string
+  /** `tenthsChecksum` of the rule at the start. Only for a rule that `needsTenths`, and never from a bot before that name. */
+  tenths?: string
 }
 
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
@@ -297,6 +299,7 @@ const isSaved = shape<BotSaved>({
             markets: listOf(isPlanMarket),
             checksum: isChecksum,
             behaviour: isChecksum,
+            tenths: orMissing(isChecksum),
           })
         )
       ),

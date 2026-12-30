@@ -464,6 +464,10 @@ series on its own. It needs no journal: like the strategies' results, everything
 can be worked out again from Kalshi's past prices. A backtest learns the same way as it
 goes along, so on every day it knows only what was known then.
 
+`runScoreStrategies` (`packages/live/src/jobs/score-strategies.ts`) runs the Backtest
+page's test for every catalog strategy on every saved dataset, and the Strategies page
+reads what it wrote (`docs/jobs.md`).
+
 A new store starts learning 45 days back, so it knows less than a rule that was tested on
 months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
 before had taught, worked out by a study, and `advanceTrust` adds it once.

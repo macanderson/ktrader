@@ -57,9 +57,11 @@ const row: StrategyRow = {
       traded: { paper: null, real: null },
     },
   ],
+  nightly: [],
   backtested: null,
   assigned: ["paper"],
   trading: [],
+  stakes: [],
 }
 
 const html = renderToStaticMarkup(

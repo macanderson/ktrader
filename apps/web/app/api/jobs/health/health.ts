@@ -1,4 +1,4 @@
-import { type DocumentStore, getDocuments } from "@ktrader/db"
+import { type DocumentStore, getDocuments, type Viewer } from "@ktrader/db"
 import { jobsHealth } from "@ktrader/live/jobs/health"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 
@@ -6,6 +6,8 @@ import { answer } from "../../cron/cron"
 
 export interface HealthOptions {
   store: () => DocumentStore
+  /** Whose scores are looked at. The route hands it in, because it asks who is there. */
+  viewer: () => Promise<Viewer>
   env: Readonly<Record<string, string | undefined>>
   now: () => number
 }
@@ -21,6 +23,7 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
       const health = await jobsHealth({
         store: options.store(),
         now: options.now(),
+        viewer: await options.viewer(),
         hasDatabase: Boolean(options.env.DATABASE_URL),
       })
       return answer(health, health.ok ? 200 : 503)
@@ -38,9 +41,13 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
   }
 }
 
-/** The one for this deployment's own storage. */
-export const deployedJobsHealth = createHealth({
-  store: getDocuments,
-  env: process.env,
-  now: () => Date.now(),
-})
+/** The check of this deployment's own storage, for whoever asks. */
+export const deployedJobsHealth = (
+  viewer: HealthOptions["viewer"]
+): Promise<Response> =>
+  createHealth({
+    store: getDocuments,
+    viewer,
+    env: process.env,
+    now: () => Date.now(),
+  })()

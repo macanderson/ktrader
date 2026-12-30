@@ -113,7 +113,7 @@ it("shows every strategy of a set, and where each one trades, before a start", a
     expect.arrayContaining([
       {
         label: "Trades 1",
-        value: "Bitcoin with 100% of the stake, Ethereum with 50% of the stake",
+        value: "Bitcoin: 100% of the stake, Ethereum: 50% of the stake",
       },
     ])
   )

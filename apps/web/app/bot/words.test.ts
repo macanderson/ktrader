@@ -1674,6 +1674,14 @@ describe("a line of the list of commands", () => {
     expect(commandWords(entry(over, null)).title).toBe(
       "Start over with $100 on Learned odds 2: every minute"
     )
+    const legs = ["KXBTC15M", "KXETH15M"].map((series, at) => ({
+      id: `s${at}`,
+      strategy: "version:learned-odds@2",
+      markets: [{ series, share: 1 }],
+    }))
+    expect(commandWords(entry({ kind: "start_over", legs }, null)).title).toBe(
+      "Start over with $100 on 2 strategies on Bitcoin and Ethereum"
+    )
     const { openedTs: _, ...money } = DEFAULT_MONEY
     const set = { kind: "money", money, limits: DEFAULT_LIMITS } as const
     expect(commandWords(entry({ ...set, newAccount: false }, null)).title).toBe(

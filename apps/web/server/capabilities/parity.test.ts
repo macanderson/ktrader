@@ -61,6 +61,7 @@ const COMMANDS: Record<BotCommand["kind"], CapabilityName> = {
   money: "bot_set_money",
   paper_run: "bot_start_paper_run",
   assign: "bot_assign_strategy",
+  assign_set: "bot_assign_strategies",
   start_over: "bot_start_over",
   clear: "bot_clear_order",
   move: "bot_move",

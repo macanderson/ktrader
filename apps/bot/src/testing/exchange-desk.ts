@@ -167,6 +167,12 @@ export async function setUp(side: "demo" | "real" = "demo") {
       odds.set(ticker, model)
       for (const one of engines) one.setOdds(ticker, model)
     },
+    /** The exchange opens another market, and the stream says so. */
+    list(spec: MarketSpec): void {
+      exchange.floor.addMarket(spec)
+      specs = [...specs, spec]
+      tell([{ type: "markets", markets: specs }])
+    },
     /** The exchange decides a market, and the stream says so. */
     settle(ticker: string, result: Ending): void {
       exchange.settle(ticker, result)

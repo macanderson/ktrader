@@ -964,4 +964,65 @@ describe("the first move from a bot without a journal", () => {
     door.shut()
     expect(await copiedBySave(bot, 1)).not.toContain("order-1")
   })
+
+  /** A disk that answers at once, so a save that is not done after `settle` waits for the Blob store. */
+  const quickFiles = (): JournalFiles => {
+    const kept = new Map<string, string>()
+    return {
+      read: (name) => Promise.resolve(kept.get(name) ?? null),
+      write: (name, body) => Promise.resolve(void kept.set(name, body)),
+      list: () => Promise.resolve([]),
+      remove: (name) => Promise.resolve(void kept.delete(name)),
+    }
+  }
+
+  /** Whether a save with one more order is still not done while the Blob store answers nothing. */
+  async function waits(bot: Process, n: number): Promise<boolean> {
+    await settle()
+    const open = remote.hold()
+    let isDone = false
+    bot.decide(n)
+    const saving = bot.save().then((isSaved) => {
+      expect(isSaved).toBe(true)
+      isDone = true
+    })
+    await settle()
+    const isWaiting = !isDone
+    open()
+    await saving
+    return isWaiting
+  }
+
+  it("ends at the same moment for a process that starts again in the ten minutes", async () => {
+    await leftByPlainBot()
+    const moved = now
+    const files = quickFiles()
+    const first = start("a", { files })
+    await first.take()
+    expect(await waits(first, 1)).toBe(true)
+    // It dies. The next one finds books with a journal.
+    now = moved + FIRST_MOVE_MS - 10_000
+    const second = start("b", { files })
+    await second.take()
+    expect(await waits(second, 2)).toBe(true)
+    now = moved + FIRST_MOVE_MS
+    expect(await waits(second, 3)).toBe(false)
+  })
+
+  it("comes again after the older bot was put back and wrote, which keeps the mark that it does not know", async () => {
+    await leftByPlainBot()
+    const files = quickFiles()
+    const first = start("a", { files })
+    await first.take()
+    now += FIRST_MOVE_MS
+    await first.save()
+    expect(await waits(first, 1)).toBe(false)
+    await settle()
+    const left = await stored()
+    left.lease = { ...left.lease, holder: "old", leaseUntil: 0 }
+    await remote.store.write(STATE, JSON.stringify(left))
+    const second = start("b", { files })
+    await second.take()
+    expect(await waits(second, 2)).toBe(true)
+  })
 })
