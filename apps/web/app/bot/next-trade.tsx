@@ -35,7 +35,7 @@ export function NextTrades({
               {names[index]},{" "}
               <span className="tabular-nums">{dollars(trade.worth)}</span>
             </dt>
-            <dd className="text-right">
+            <dd className="ml-auto text-right">
               <span className="font-medium tabular-nums">
                 {nextTradeWords(trade)}
               </span>
