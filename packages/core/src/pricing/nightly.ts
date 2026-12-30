@@ -357,6 +357,13 @@ export function onNightly(market: MarketBars): MarketBars | null {
   return nightly ? { ...bars, ...nightly, numbers: "nightly" } : null
 }
 
+/** Whether a past market has the odds of the nightly numbers. A day gets them after it was saved. */
+export const hasNightlyOdds = ({
+  nightly,
+  numbers,
+}: Pick<MarketBars, "nightly" | "numbers">): boolean =>
+  nightly !== undefined || numbers === "nightly"
+
 /**
  * Past markets with the odds from these numbers in place. Every test of a rule starts
  * here, with `numbersOf` the rule. It does no harm to call this twice.
