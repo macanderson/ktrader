@@ -1,9 +1,13 @@
-/** scripts/progress/lanes.mjs and facts.mjs: which work is one lane, and who has it. */
+/** scripts/progress/lanes.mjs, list.mjs and facts.mjs: which work is one lane, and who has it. */
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
+import "./progress-world.mjs"
+
 const { checksOf } = await import("../../scripts/progress/facts.mjs")
-const { lanesOf: all, list } = await import("../../scripts/progress/lanes.mjs")
+const { keysOf, lanesOf: all } =
+  await import("../../scripts/progress/lanes.mjs")
+const { list } = await import("../../scripts/progress/list.mjs")
 
 const NOW = Date.parse("2026-12-30T12:00:00Z")
 const minutes = (n) => new Date(NOW - n * 60_000).toISOString()
@@ -19,10 +23,12 @@ const save = (session, fields) => ({
   ...fields,
 })
 const folder = (branch, bundle = "0.bundle") => ({
-  repo: "ktrader",
-  branch,
-  bundle,
+  ...{ repo: "ktrader", branch, bundle },
+  ...{ path: `/${branch}`, clone: "/c", commit: `commit of ${branch}` },
 })
+/** What a claim that sees all of a lane has as its keys. */
+const keysIn = (some, id) =>
+  keysOf(all(some, NOW).lanes.find((l) => l.id === id))
 const pull = (number, branch, changed = 60) => ({
   number,
   branch,
@@ -30,6 +36,7 @@ const pull = (number, branch, changed = 60) => ({
   base: "main",
   url: "u",
   checks: "all green",
+  head: `head of ${branch}`,
   changedAt: NOW - changed * 60_000,
 })
 const facts = (fields) => ({
@@ -79,7 +86,7 @@ describe("the lanes", () => {
     )
     assert.deepEqual(short(lanes), [
       ["s1", false],
-      ["ktrader-2", false],
+      ["pull-ktrader-2", false],
     ])
     assert.equal(lanes[0].pulls[0].number, 1)
     assert.deepEqual(
@@ -117,7 +124,7 @@ describe("the lanes", () => {
       }),
       NOW
     )
-    assert.deepEqual(short(lanes), [["ktrader-1", false]])
+    assert.deepEqual(short(lanes), [["pull-ktrader-1", false]])
   })
 
   it("stay with the session that took them for as long as it works", () => {
@@ -127,41 +134,68 @@ describe("the lanes", () => {
           ktrader: { pulls: [pull(1, "claude/a")] },
           claims: [
             {
-              lane: "ktrader-1",
+              lane: "pull-ktrader-1",
               session: "s2",
               state: "taken",
               at: minutes(300),
-              keys: [],
+              keys: {},
             },
           ],
           saves: [save("s2", { state: "waiting", activeAt: minutes(ago) })],
         }),
         NOW
-      ).find((l) => l.id === "ktrader-1")
+      ).find((l) => l.id === "pull-ktrader-1")
     assert.match(at(3).busy, /s2 took it/)
     assert.equal(at(30).busy, null)
   })
 
-  it("end when they are given back as done, and open again when something changes", () => {
-    const at = (changed) =>
+  it("end when they are given back as done, and open again when there is new work", () => {
+    const at = (head, changed) =>
       lanesOf(
         facts({
-          ktrader: { pulls: [pull(1, "claude/a", changed)] },
+          ktrader: { pulls: [{ ...pull(1, "claude/a", changed), head }] },
           claims: [
             {
-              lane: "ktrader-1",
+              lane: "pull-ktrader-1",
               session: "s2",
               state: "done",
               at: minutes(60),
-              keys: ["pull:ktrader:1"],
+              keys: { "pull:ktrader:1": "seen" },
               text: "waits for the owner",
             },
           ],
         }),
         NOW
       ).length
-    assert.equal(at(90), 0)
-    assert.equal(at(30), 1)
+    assert.equal(at("seen", 90), 0)
+    // Also a commit that is older than the word "done", and was pushed after it.
+    assert.equal(at("not seen", 90), 1)
+  })
+
+  it("open again when a session saves new work or its owner asks again, not when it only talks", () => {
+    const at = (claimed, fields) =>
+      lanesOf(
+        facts({
+          saves: [
+            save("s1", { ...{ folders: [folder("claude/a")] }, ...fields }),
+          ],
+          claims: claimed && [
+            {
+              ...{ lane: "s1", session: "s2", state: "done" },
+              ...{ at: minutes(90), text: "", keys: claimed },
+            },
+          ],
+        }),
+        NOW
+      ).length
+    const first = facts({
+      saves: [save("s1", { folders: [folder("claude/a")], askedAt: "1" })],
+    })
+    const keys = keysIn(first, "s1")
+    assert.equal(at(keys, { askedAt: "1", activeAt: minutes(1) }), 0)
+    assert.equal(at(keys, { askedAt: "2" }), 1)
+    const more = { ...folder("claude/a"), commit: "a new one" }
+    assert.equal(at(keys, { askedAt: "1", folders: [more] }), 1)
   })
 
   it("keep the notes of a merged branch that name open work, and gather what is a day old", () => {
@@ -180,7 +214,7 @@ describe("the lanes", () => {
       NOW
     )
     assert.deepEqual(short(lanes), [
-      ["after-ktrader-claude+a", false],
+      ["after-ktrader+claude+a", false],
       ["leftovers", false],
     ])
     assert.equal(lanes[1].notes.length, 2)
@@ -188,7 +222,7 @@ describe("the lanes", () => {
 
   it("are one lane for all sessions with the same branch, whoever took over from whom", () => {
     const taken = (lane, session, ago) => ({
-      ...{ lane, session, state: "taken", at: minutes(ago), keys: [] },
+      ...{ lane, session, state: "taken", at: minutes(ago), keys: {} },
     })
     // s1 ran out, s2 took it and ran out too. Nobody may get the branch twice.
     const both = [
@@ -209,7 +243,7 @@ describe("the lanes", () => {
       saves: [both[0], save("s2", { activeAt: minutes(1) })],
       claims: [taken("s1", "s2", 5)],
     })
-    assert.deepEqual(short(lanesOf(early, NOW)), [["s2", true]])
+    assert.deepEqual(short(lanesOf(early, NOW)), [["s1", true]])
     // s2 ended its turn long ago without a word: s1 is open again.
     const left = facts({
       saves: [both[0], save("s2", { state: "waiting", activeAt: minutes(30) })],
@@ -226,21 +260,21 @@ describe("the lanes", () => {
             ktrader: { pulls: [pull(1, "claude/a")] },
             claims: [
               {
-                ...{ lane: "ktrader-1", session: "s2", state: "taken" },
-                ...{ at: minutes(10), keys: [] },
+                ...{ lane: "pull-ktrader-1", session: "s2", state: "taken" },
+                ...{ at: minutes(10), keys: {} },
               },
             ],
             saves: [save("s2", { state, activeAt: minutes(2) })],
           }),
           NOW
         )
-      ).find(([id]) => id === "ktrader-1")
-    assert.deepEqual(at("working"), ["ktrader-1", true])
-    assert.deepEqual(at("limit"), ["ktrader-1", false])
+      ).find(([id]) => id === "pull-ktrader-1")
+    assert.deepEqual(at("working"), ["pull-ktrader-1", true])
+    assert.deepEqual(at("limit"), ["pull-ktrader-1", false])
   })
 
   it("keep a session for 20 minutes after its turn, and for longer when a folder could not be saved", () => {
-    const at = (ago, problems) =>
+    const at = (ago, problems, leftOut = []) =>
       short(
         lanesOf(
           facts({
@@ -248,7 +282,7 @@ describe("the lanes", () => {
             saves: [
               save("s1", {
                 ...{ state: "waiting", activeAt: minutes(ago), problems },
-                folders: [folder("claude/a", null)],
+                folders: [{ ...folder("claude/a", null), leftOut }],
               }),
             ],
           }),
@@ -256,8 +290,11 @@ describe("the lanes", () => {
         )
       )
     assert.deepEqual(at(5, []), [["s1", true]])
-    assert.deepEqual(at(25, []), [["ktrader-1", false]])
+    assert.deepEqual(at(25, []), [["pull-ktrader-1", false]])
     assert.deepEqual(at(25, ["/x: too large"]), [["s1", false]])
+    assert.deepEqual(at(25, [], ["big.csv (too large)"]), [["s1", false]])
+    const secret = [".env (holds secrets, by its name)"]
+    assert.deepEqual(at(25, [], secret), [["pull-ktrader-1", false]])
   })
 
   it("give a folder that two sessions of one computer saved to the one that was active last", () => {
@@ -294,14 +331,17 @@ describe("the lanes", () => {
       ...{ name, status: "working", where: "", text: "" },
       changedAt: NOW - hours * 3600_000,
     })
-    const at = (keys) =>
+    const notes = [note("n", 30), note("o", 40), note("p", 50)]
+    const seen = keysIn(facts({ notes }), "leftovers")
+    const at = (names) =>
       lanesOf(
         facts({
-          notes: [note("n", 30), note("o", 40), note("p", 50)],
+          notes,
           claims: [
             {
               ...{ lane: "leftovers", session: "s2", state: "done" },
-              ...{ at: minutes(60), keys, text: "" },
+              ...{ at: minutes(60), text: "" },
+              keys: Object.fromEntries(names.map((name) => [name, seen[name]])),
             },
           ],
         }),
@@ -329,9 +369,13 @@ describe("the lanes", () => {
         // It took the issue an hour ago and still works.
         saves: [save("s2", { activeAt: minutes(1) })],
         claims: [
-          claim("ktrader-issue-5", "taken", ["issue:ktrader:5"]),
-          claim("ktrader-issue-6", "done", ["issue:ktrader:6"]),
-          claim("ktrader-1", "done", ["pull:ktrader:1"]),
+          claim("issue-ktrader-5", "taken", {}),
+          claim("issue-ktrader-6", "done", {
+            "issue:ktrader:6": String(NOW - 1e7),
+          }),
+          claim("pull-ktrader-1", "done", {
+            "pull:ktrader:1": "head of claude/a",
+          }),
         ],
       }),
       NOW
@@ -340,9 +384,9 @@ describe("the lanes", () => {
     const page = JSON.parse(list({ ...more, ...state }, true))
     assert.deepEqual(
       page.ready.map((i) => i.id),
-      ["ktrader-issue-7"]
+      ["issue-ktrader-7"]
     )
-    assert.ok(page.busy.some((b) => b.id === "ktrader-issue-5"))
+    assert.ok(page.busy.some((b) => b.id === "issue-ktrader-5"))
     assert.equal(page.aside[0].word, "the owner decides")
     assert.match(list({ ...more, ...state }), /#1\]\(u\): the owner decides/)
   })
@@ -371,15 +415,89 @@ describe("the lanes", () => {
     )
   })
 
-  it("have a name of their own for each branch", () => {
+  it("have a name of their own for each branch and pull request", () => {
     const branch = (name) => ({ name, title: name, ahead: 1, changedAt: NOW })
-    const lanes = lanesOf(
-      facts({
-        ktrader: { branches: [branch("claude/a-b"), branch("claude-a/b")] },
-      }),
-      NOW
+    const other = {
+      ...{ repo: "ktrader-data", merged: [], branches: [], issues: [] },
+      pulls: [pull(5, "claude/c")],
+    }
+    const some = facts({
+      ktrader: {
+        branches: ["claude/a-b", "claude-a/b", "data-5"].map(branch),
+      },
+    })
+    some.repositories.push(other)
+    const lanes = lanesOf(some, NOW)
+    assert.equal(new Set(lanes.map((l) => l.id)).size, 4)
+  })
+
+  it("have what a session did in their folders, whoever that is, and not what else it does", () => {
+    const row = (branch, lane) => ({ ...folder(branch), lane, whole: true })
+    const claim = (state, ago) => ({
+      ...{ lane: "s1", session: "s2", state, at: minutes(ago), keys: {} },
+      ...{ title: "the task of s1", text: "half of it" },
+    })
+    const worker = save("s2", {
+      ...{ title: "resume", activeAt: minutes(1) },
+      folders: [folder("claude/own"), row("main-saved-0", "s1")],
+    })
+    const old = save("s1", { folders: [folder("main")] })
+    const at = (claims) => lanesOf(facts({ saves: [worker, old], claims }), NOW)
+    // It gave the lane back an hour ago, and still works on something else.
+    const free = at([claim("free", 1)])
+    assert.deepEqual(short(free), [
+      ["s2", true],
+      ["s1", false],
+    ])
+    assert.deepEqual(
+      free[1].saves.map((part) => part.id),
+      ["s2@s1", "s1"]
     )
-    assert.equal(new Set(lanes.map((l) => l.id)).size, 2)
+    assert.equal(free[1].title, "the task of s1")
+    assert.equal(free[1].lastWord, "half of it")
+    // While it has the lane, its other work is one with it.
+    assert.deepEqual(short(at([claim("taken", 5)])), [["s1", true]])
+  })
+
+  it("keep what a session had on a machine that is gone for that session while it works", () => {
+    const at = (ago) =>
+      all(
+        facts({
+          saves: [
+            save("s1", { activeAt: minutes(ago), folders: [folder("main")] }),
+            save("s1.m1", {
+              ...{ of: "s1", activeAt: minutes(200) },
+              folders: [folder("claude/a")],
+            }),
+          ],
+        }),
+        NOW
+      ).lanes
+    const [, waits] = at(3)
+    assert.match(waits.busy, /s1 is at work/)
+    assert.equal(waits.waitsFor, "s1")
+    assert.deepEqual(short(at(30)), [["s1", false]])
+  })
+
+  it("show a copy from the owner's computer again when it changed", () => {
+    const at = (sha) => {
+      const copy = { folder: "f", repo: "ktrader", branch: "x", sha }
+      return lanesOf(
+        facts({
+          copies: [{ ...copy, ref: "refs/wip/main-checkout" }],
+          claims: [
+            {
+              ...{ lane: "copy-main-checkout", session: "s2", state: "done" },
+              ...{ at: minutes(60), text: "" },
+              keys: { "copy:refs/wip/main-checkout": "one" },
+            },
+          ],
+        }),
+        NOW
+      ).length
+    }
+    assert.equal(at("one"), 0)
+    assert.equal(at("two"), 1)
   })
 
   it("say in words how the checks of a pull request stand", () => {

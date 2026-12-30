@@ -1,11 +1,9 @@
 /** The background process of scripts/progress.mjs that saves every session of a machine. */
-import { existsSync } from "node:fs"
-import { hostname } from "node:os"
 import { join } from "node:path"
 
-import { lookAt, lookAtRest } from "./folder.mjs"
-import { attempt, findFolders } from "./git.mjs"
+import { attempt } from "./git.mjs"
 import * as machine from "./machine.mjs"
+import { lackingIn, pageOf, recordOf } from "./record.mjs"
 import { Store } from "./store.mjs"
 import { Session, activeAt } from "./words.mjs"
 
@@ -21,127 +19,55 @@ const IDLE = 6 * 3600_000
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-/** What a save holds. `mark` is the same for two saves with nothing new between them. */
-async function recordOf(entry, words, now) {
-  const said = words.read(now)
-  // A cloud machine belongs to one session, so every folder on it is that session's. On
-  // a person's computer only what the session worked in or changed since it began is.
-  const roots = entry.cloud ? machine.CLOUD_ROOTS : []
-  const since = entry.cloud ? 0 : Math.min(entry.since, said.startedAt)
-  const problems = []
-  const files = {}
-  const keep = ({ bundle, ...row }) => {
-    if (!bundle) return row
-    const name = `${Object.keys(files).length}.bundle`
-    files[name] = bundle
-    return { ...row, bundle: name }
-  }
-  const trying = async (folder, work) => {
-    try {
-      await work()
-    } catch (error) {
-      if (existsSync(folder.path))
-        problems.push(`${folder.path}: ${error.message}`)
+/** The save before, and what of it must not be lost. Read once, then kept in `own`. */
+async function lastOf(store, entry, own) {
+  if (own.last === undefined) {
+    own.last = await store.last(entry.name)
+    const { status } = own.last ?? {}
+    if (status?.machineId && status.machineId !== machine.machineId()) {
+      if ([...status.folders, ...status.rest].some((row) => row.bundle))
+        own.before = await store.setAside(own.last)
+      own.last = null
     }
   }
-  const folders = []
-  const rest = []
-  const leftOut = []
-  const clones = new Map()
-  for (const folder of await findFolders(roots, said.folders)) {
-    if (!clones.has(folder.clone)) clones.set(folder.clone, folder)
-    await trying(folder, async () => folders.push(keep(await lookAt(folder))))
-  }
-  for (const folder of clones.values())
-    await trying(folder, async () => {
-      const found = await lookAtRest(folder, since)
-      rest.push(...found.rows.map(keep))
-      leftOut.push(...found.leftOut.map((what) => `${folder.repo} ${what}`))
-    })
-  const status = {
-    version: 1,
-    session: entry.name,
-    machine: entry.cloud ? "cloud" : hostname(),
-    title: said.title,
-    state: said.state,
-    activeAt: new Date(said.activeAt).toISOString(),
-    ...{ folders, rest, leftOut, problems },
-  }
-  const commits = [...folders, ...rest].map((row) => row.commit)
-  return {
-    ...{ status, text: said.text, files },
-    mark: JSON.stringify([status, commits]),
-  }
+  return own.last
 }
 
-const page = ({ status, text }) => `# ${status.title}
-
-Session ${status.session} on ${status.machine}. State: ${status.state}. Last active ${status.activeAt}, saved ${status.savedAt}.
-
-## Folders
-
-${[
-  ...status.folders.map((row) =>
-    [
-      `- ${row.path}: ${row.repo}, branch ${row.branch ?? "(none)"}, last commit "${row.last}".`,
-      row.doing ? `In the middle of ${row.doing}.` : "",
-      row.bundle
-        ? `Not on GitHub: ${row.unpushed} commits and ${row.changed} files, in ${row.bundle}.`
-        : "Everything is on GitHub.",
-      row.withoutCommits
-        ? "The files only: a commit has a secret or is too large."
-        : "",
-      row.leftOut.length ? `Left out: ${row.leftOut.join(", ")}.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ")
-  ),
-  ...status.rest.map(
-    (row) =>
-      `- ${row.clone}: ${row.kind} ${row.name}, which no folder shows. ${row.ahead} commits that GitHub does not have, in ${row.bundle}: "${row.title}".`
-  ),
-  ...status.leftOut.map((what) => `- NOT SAVED: ${what}`),
-  ...status.problems.map((problem) => `- NOT SAVED: ${problem}`),
-].join("\n")}
-
-${text}
-`
-
 /** Saves one session, and returns how it went for its file, which `check` and the hooks read. */
-async function saveOne(store, entry, words, now) {
+async function saveOne(store, entry, own, now) {
   try {
-    const record = await recordOf(entry, words, now)
+    await store.open()
+    const last = await lastOf(store, entry, own)
+    const record = await recordOf(entry, own.words, now, last)
+    const { status, files, mark } = record
     // Idle: nothing new to save, so what GitHub has is all there is.
-    if (record.mark !== entry.mark) {
-      record.status.savedAt = new Date(now).toISOString()
-      await (
-        await store.open()
-      ).save(
+    if (mark !== entry.mark || !last) {
+      status.savedAt = new Date(now).toISOString()
+      const commit = await store.save(
         entry.name,
         {
-          "status.json": `${JSON.stringify(record.status, null, 2)}\n`,
-          "progress.md": page(record),
-          ...record.files,
+          "status.json": `${JSON.stringify(status, null, 2)}\n`,
+          "progress.md": pageOf(record),
+          ...files,
         },
-        `${record.status.state}: ${record.status.title}`
+        `${status.state}: ${status.title}`
       )
+      own.last = { commit, status, file: (name) => store.file(commit, name) }
     }
-    const { folders, rest, leftOut, problems } = record.status
     // Somebody else can have taken the work of this session, or a lane that it took.
     const lanes = machine.readJson(machine.fileOf(entry.name, "lanes")) ?? []
-    const claims = await attempt(
-      store.open().then(() => store.claimsOf([entry.name, ...lanes])),
-      []
-    )
+    const claims = await attempt(store.claimsOf([entry.name, ...lanes]), [])
     return {
-      mark: record.mark,
+      mark,
       savedAt: now,
-      problem: [...problems, ...leftOut].join(" ") || null,
-      kept: { folders: folders.length, rest: rest.length },
-      work: Object.keys(record.files).length,
-      leftOut: folders.flatMap((row) =>
-        row.leftOut.map((file) => `${row.path}/${file}`)
+      problem: status.problems.join(" ") || null,
+      kept: { folders: status.folders.length, rest: status.rest.length },
+      work: Object.keys(files).length,
+      leftOut: status.folders.flatMap((row) =>
+        row.leftOut.map((file) => join(row.path, file))
       ),
+      lacks: lackingIn(status),
+      ...(own.before ? { before: own.before } : {}),
       others: claims.filter(
         ({ session, state }) => session !== entry.name && state !== "free"
       ),
@@ -149,6 +75,7 @@ async function saveOne(store, entry, words, now) {
   } catch (error) {
     // Nothing in the store is the only copy, and what is wrong can be in there.
     await store.open({ fresh: true }).catch(() => {})
+    own.last = undefined
     return { problem: error.message }
   }
 }
@@ -163,7 +90,8 @@ export async function loop() {
   }
   // Apart from the saves, because one of them can take longer than a saver may be silent.
   const heart = setInterval(machine.beat, 5_000)
-  const sessions = new Map() // name: { words, store, startedAt, running }
+  // name: { words, store, last, before, startedAt, running }
+  const sessions = new Map()
   const save = async (name, own) => {
     const entry = machine.readJson(machine.fileOf(name))
     const now = Date.now()
@@ -174,7 +102,7 @@ export async function loop() {
       own.store = new Store(machine.HOME, join("saves", `${name}.git`))
       await own.store.open({ fresh: true })
     }
-    const result = await saveOne(own.store, entry, own.words, now)
+    const result = await saveOne(own.store, entry, own, now)
     if (!machine.isSaver()) return // the new one has emptied the store in the meantime
     machine.writeJson(machine.fileOf(name), {
       ...{ ...machine.readJson(machine.fileOf(name)), ...result },
@@ -187,8 +115,9 @@ export async function loop() {
   while (machine.isSaver()) {
     const now = Date.now()
     const live = machine.registered().filter((name) => {
-      const path = machine.readJson(machine.fileOf(name))?.transcript
-      return path && now - activeAt(path) < IDLE
+      // A new session has a hook before it has a transcript.
+      const { transcript, since } = machine.readJson(machine.fileOf(name)) ?? {}
+      return transcript && now - Math.max(since, activeAt(transcript)) < IDLE
     })
     if (live.length === 0) break
     for (const name of live)
@@ -215,4 +144,6 @@ export async function loop() {
     await sleep(STEP)
   }
   clearInterval(heart)
+  await Promise.all([...sessions.values()].map((own) => own.running))
+  machine.endSaver()
 }

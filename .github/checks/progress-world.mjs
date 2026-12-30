@@ -38,7 +38,10 @@ export const settings = {
   KTRADER_WORK: join(top, "lanes"),
   GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
 }
+// What a test calls without the program uses these too. Without them it would write into the
+// real state of the machine that it runs on.
 for (const name of [
+  "KTRADER_PROGRESS_HOME",
   "KTRADER_PROGRESS_REMOTE",
   "KTRADER_CLONES",
   "KTRADER_WORK",
@@ -117,7 +120,7 @@ export const use = (name, input, more = {}) =>
   })
 
 before(() => {
-  mkdirSync(home, { recursive: true })
+  mkdirSync(settings.KTRADER_PROGRESS_HOME, { recursive: true })
   mkdirSync(settings.TMPDIR)
   writeFileSync(
     settings.GIT_CONFIG_GLOBAL,

@@ -2,7 +2,8 @@
  * The saves and claims of all sessions, on GitHub in the private macanderson/ktrader-data.
  *
  *   progress/<session>   one commit: status.json, progress.md and the bundles. Each save
- *                        replaces the one before.
+ *                        replaces the one before. "<session>.<machine>" is what a cloud
+ *                        session had on a machine that is gone.
  *   claims/<lane>        one commit without a parent: claim.json, who works on the lane.
  *
  * Branches and no other refs, because a cloud session may push nothing else. A cloud
@@ -11,7 +12,7 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
-import { attempt, bytes, git, lines } from "./git.mjs"
+import { attempt, bytes, git, lines, parts } from "./git.mjs"
 
 /** KTRADER_PROGRESS_REMOTE is for tests. */
 export const PRIVATE =
@@ -70,7 +71,7 @@ export class Store {
    * Each bundle is also a commit of its own without a date, and those are the parents of the
    * save. So git sees which bundles GitHub has from the last save, and sends only new ones.
    */
-  async save(session, files, message) {
+  async save(session, files, message, { last = true } = {}) {
     const date = "1000000000 +0000"
     const env = { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
     const parents = []
@@ -83,9 +84,64 @@ export class Store {
       PRIVATE,
       `${commit}:refs/heads/progress/${session}`
     )
-    await git(this.path, ["update-ref", "refs/last", commit])
+    if (last) await git(this.path, ["update-ref", "refs/last", commit])
     await git(this.path, ["prune", "--expire=now"])
     return commit
+  }
+
+  /** The save that GitHub has of a session: { commit, status, file(name) }, or null. */
+  async last(session) {
+    const ref = `refs/heads/progress/${session}`
+    if (
+      !(await attempt(
+        git(this.path, ["rev-parse", "-q", "--verify", "refs/last"])
+      ))
+    ) {
+      const there = await git(this.path, ["ls-remote", PRIVATE, ref], {
+        wait: 30_000,
+      })
+      if (!there) return null
+      await git(this.path, [...FETCH, PRIVATE, `+${ref}:refs/last`], {
+        wait: 180_000,
+      })
+    }
+    const commit = await git(this.path, ["rev-parse", "refs/last"])
+    const status = await this.json(commit, "status.json")
+    if (!status) return null
+    status.rest ??= []
+    return { commit, status, file: (name) => this.file(commit, name) }
+  }
+
+  /**
+   * Puts what a cloud session had on a machine that is gone apart, before its first save from
+   * the new machine replaces it. Returns the name, which is also that of its lane.
+   */
+  async setAside({ commit, status, file }) {
+    const { session, machineId } = status
+    const name = `${session}.${machineId}`
+    const names = parts(
+      await git(this.path, ["ls-tree", "-z", "--name-only", commit])
+    )
+    const files = {}
+    for (const one of names) files[one] = await file(one)
+    files["status.json"] = JSON.stringify(
+      { ...status, session: name, of: session },
+      null,
+      2
+    )
+    await this.save(name, files, `the machine is gone: ${status.title}`, {
+      last: false,
+    })
+    await git(this.path, ["update-ref", "-d", "refs/last"])
+    return name
+  }
+
+  /** The copies that the owner's computer made: Map of ref to commit. */
+  async copies() {
+    const found = await git(this.path, ["ls-remote", PRIVATE, "refs/wip/*"], {
+      wait: 30_000,
+    })
+    return new Map(lines(found).map((line) => line.split("\t").reverse()))
   }
 
   /**

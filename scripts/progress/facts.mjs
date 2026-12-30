@@ -79,6 +79,7 @@ export async function readRepository(repo) {
     if (compared.ahead_by === 0) continue
     loose.push({
       name,
+      sha: commit.sha,
       ahead: compared.ahead_by,
       title: last.commit.message.split("\n")[0],
       changedAt: Date.parse(last.commit.committer.date),
@@ -145,6 +146,7 @@ export async function readNotes(store) {
     })
   )
   const page = String(await store.file(handoff.commit, "RESUME.md"))
+  const shas = await store.copies()
   const copies = [
     ...page.matchAll(
       /^\| ([^|]+) \| ([^|]+) \|.*\| (refs\/wip\/\S+) \| ([^|]*) \|$/gm
@@ -153,7 +155,7 @@ export async function readNotes(store) {
     const [, repo = "ktrader", branch] = /^(?:(ktrader[\w-]*): )?(.+)$/.exec(
       where
     )
-    return { folder, repo, branch, ref, last }
+    return { folder, repo, branch, ref, last, sha: shas.get(ref) }
   })
   return { notes, copies }
 }

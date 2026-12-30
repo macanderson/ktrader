@@ -1,99 +1,157 @@
 /**
- * All open work on ktrader as lanes.
+ * All open work on ktrader as lanes. Pure: list.mjs reads the facts, take.mjs takes a lane.
  *
  * A lane is work that one session finishes: a saved session with everything it had open,
  * else a pull request, else a note, else a branch, else a copy of a folder on the owner's
  * computer. Work that belongs together is one lane, so two sessions never share a branch.
  *
  *   busy   somebody works on it: something changed in the last 20 minutes, or it is claimed
- *   free   take it (take.mjs)
+ *   free   take it
  *
  * Notes, branches and copies that nobody touched for a day are one lane, "leftovers".
  *
- * Everything in a lane has a key: "session:<id>", "pull:<repo>:<number>", "note:<name>",
- * "branch:<repo>:<name>", "copy:<ref>", "issue:<repo>:<number>". A claim holds the keys of
- * its lane, and `done` settles exactly these, each until it changes again.
+ * What a session does in the folders of a lane that it took belongs to that lane and not to
+ * the session. So a save has several parts: its own, and "<session>@<lane>" for each lane.
+ *
+ * Everything in a lane has a key and a version, which changes when there is new work in it:
+ * "session:<part>", "pull:<repo>:<number>", "note:<name>", "branch:<repo>:<name>",
+ * "copy:<ref>", "issue:<repo>:<number>". A claim holds those that its session has seen, as
+ * { key: version }, and `done` settles exactly these.
  */
-import { NO_WORK, REPOS, readNotes, readRepository } from "./facts.mjs"
+import { NO_WORK } from "./facts.mjs"
+import { hash } from "./machine.mjs"
+import { lackingIn } from "./record.mjs"
 
 const QUIET = 20 * 60_000
 const DAY = 24 * 3600_000
 const ENDED = /^(?:done|finished|merged|replaced|closed|handed over)\b/i
 
-const ago = (time, now) => {
-  if (!time) return "not known"
-  const minutes = Math.round((now - time) / 60_000)
-  if (minutes < 120) return `${minutes} minutes ago`
-  if (minutes < 2880) return `${Math.round(minutes / 60)} hours ago`
-  return `${Math.round(minutes / 1440)} days ago`
-}
 /** For the name of a lane, a folder or a branch. "a/b" and "a-b" stay two names. */
 export const safe = (text) =>
   text.replaceAll("/", "+").replace(/[^\w.+-]+/g, "-")
 /** What only the save has: folders, branches that no folder shows, and stashes. */
 export const workOf = (save) =>
   [...save.folders, ...save.rest].filter((row) => row.bundle)
-
-const newer = (a, b) => b.activeAt.localeCompare(a.activeAt)
+const activeAt = (save) => Date.parse(save.activeAt)
+const newer = (a, b) => activeAt(b) - activeAt(a)
 
 /**
- * On a person's computer several sessions can save the same folder or branch. It belongs
- * to the one that was active last. `saves` are sorted, the newest first.
+ * On a person's computer several sessions can save the same folder or branch. It belongs to
+ * the one that worked in it, and among those to the one that was active last. `saves` are
+ * sorted, the newest first.
  */
 function shared(saves) {
-  const seen = new Set()
-  const first = (...key) => {
-    const text = key.join("\n")
-    return !seen.has(text) && Boolean(seen.add(text))
+  const at = (save) =>
+    save.machine === "cloud" ? save.session : (save.machineId ?? save.machine)
+  /** The name of a row first. A folder has its branch too, but only for the rest of others. */
+  const namesOf = (save, row) => {
+    const name = (...of) => [at(save), ...of].join("\n")
+    if (row.kind === "stash") return [name(row.clone, row.commit)]
+    if (!row.path) return [name(row.clone, "branch", row.name)]
+    return [
+      name(row.path, row.branch ?? ""),
+      name(row.clone, "branch", row.branch ?? ""),
+    ]
   }
+  const has = new Map() // name: the session that has it
+  for (const own of [true, false])
+    for (const save of saves)
+      for (const row of [...save.folders, ...save.rest])
+        if ((row.own ?? true) === own)
+          for (const name of namesOf(save, row))
+            if (!has.has(name)) has.set(name, save.session)
   return saves.map((save) => {
-    const machine = save.machine === "cloud" ? save.session : save.machine
+    const its = (row) => has.get(namesOf(save, row)[0]) === save.session
     return {
       ...save,
-      folders: save.folders.filter((row) =>
-        first(machine, "folder", row.path, row.branch)
-      ),
-      rest: save.rest.filter((row) =>
-        first(
-          machine,
-          row.kind,
-          row.clone,
-          row.kind === "stash" ? row.commit : row.name
-        )
-      ),
+      folders: save.folders.filter(its),
+      rest: save.rest.filter(its),
     }
   })
 }
 
-const branchesOf = (save) =>
+/** Its own part first, without the rows of the lanes it took, and then one for each lane. */
+function partsOfSave(save) {
+  const rows = [...save.folders, ...save.rest]
+  const lanes = new Set(rows.map((row) => row.lane).filter(Boolean))
+  const only = (lane) => ({
+    folders: save.folders.filter((row) => row.lane === lane),
+    rest: save.rest.filter((row) => row.lane === lane),
+  })
+  return [
+    { ...save, ...only(undefined), id: save.session },
+    ...[...lanes].map((lane) => ({
+      ...{ ...save, ...only(lane), id: `${save.session}@${lane}`, lane },
+      ...{ problems: [], leftOut: [] },
+    })),
+  ]
+}
+
+const branchesOf = (part) =>
   [
-    ...save.folders.map((row) => [row.repo, row.branch]),
-    ...save.rest
+    ...part.folders.map((row) => [row.repo, row.branch]),
+    ...part.rest
       .filter((row) => row.kind === "branch")
       .map((row) => [row.repo, row.name]),
   ]
     .filter(([, branch]) => branch && !NO_WORK.test(branch))
     .map(([repo, branch]) => `${repo}:${branch}`)
 
-/** Groups of saves that are one piece of work: the same branch, or one took over the other. */
-function together(saves, claims) {
-  const groups = new Map(saves.map((save) => [save.session, [save]]))
+/** The version of a part of a save: its work, and what the owner asked its session last. */
+const versionOf = (part) =>
+  hash([
+    workOf(part)
+      .map((row) => row.commit)
+      .sort(),
+    part.lane ? null : (part.askedAt ?? null),
+  ])
+
+/** { key: version } of all that is in a lane. */
+export const keysOf = (l) =>
+  Object.fromEntries([
+    ...l.saves.map((part) => [`session:${part.id}`, versionOf(part)]),
+    ...l.pulls.map((pull) => [`pull:${pull.repo}:${pull.number}`, pull.head]),
+    ...l.notes.map((note) => [`note:${note.name}`, hash(note.text)]),
+    ...l.branches.map((b) => [`branch:${b.repo}:${b.name}`, b.sha]),
+    ...l.copies.map((copy) => [`copy:${copy.ref}`, copy.sha]),
+  ])
+
+/**
+ * Groups of parts that are one piece of work: the same lane, the same branch, or one session
+ * that took over from another. `apart` says which parts wait for their own session.
+ */
+function together(parts, claims, apart) {
+  const groups = new Map(parts.map((part) => [part.id, [part]]))
   const join = (a, b) => {
     const [one, two] = [groups.get(a), groups.get(b)]
     if (!one || !two || one === two) return
     one.push(...two)
-    for (const save of two) groups.set(save.session, one)
+    for (const part of two) groups.set(part.id, one)
   }
-  const byBranch = new Map()
-  for (const save of saves)
-    for (const key of branchesOf(save)) {
-      if (byBranch.has(key)) join(byBranch.get(key), save.session)
-      else byBranch.set(key, save.session)
+  const first = new Map()
+  const joinBy = (key, part) => {
+    if (first.has(key)) join(first.get(key), part.id)
+    else first.set(key, part.id)
+  }
+  for (const part of parts) {
+    if (part.lane) {
+      joinBy(`lane ${part.lane}`, part)
+      join(part.lane, part.id)
     }
-  for (const claim of claims) {
-    const holder = saves.find((save) => save.session === claim.session)
-    if (claim.state === "taken" && holder?.activeAt >= claim.at)
-      join(claim.session, claim.lane)
+    if (apart(part)) continue
+    if (part.of) join(part.of, part.id)
+    for (const key of branchesOf(part)) joinBy(key, part)
+  }
+  // Its own work belongs to the lane that it took, unless it has several of them.
+  for (const { id, lane, session, activeAt: at } of parts) {
+    const its = claims.filter(
+      (claim) => claim.state === "taken" && claim.session === session
+    )
+    if (!lane && its.length === 1 && at >= its[0].at) {
+      join(its[0].lane, id)
+      const part = parts.find((one) => one.lane === its[0].lane)
+      if (part) join(part.id, id)
+    }
   }
   return [...new Set(groups.values())].map((group) => group.sort(newer))
 }
@@ -106,109 +164,121 @@ function gather(lanes, now) {
       l.pulls.length === 0 &&
       now - l.changedAt > DAY
   )
-  if (old.length < 2) return lanes
+  const before = lanes.find((l) => l.id === "leftovers")
+  if (old.length < 2 && !before) return lanes
+  const all = [...old, ...(before ? [before] : [])]
   return [
-    ...lanes.filter((l) => !old.includes(l)),
+    ...lanes.filter((l) => !all.includes(l)),
     {
       id: "leftovers",
       kind: "leftovers",
       title: `${old.length} old notes, branches and copies: which of them still hold work that main lacks?`,
-      changedAt: Math.max(...old.map((l) => l.changedAt)),
-      saves: [],
-      pulls: [],
-      notes: old.flatMap((l) => l.notes),
-      branches: old.flatMap((l) => l.branches),
-      copies: old.flatMap((l) => l.copies),
+      changedAt: Math.max(0, ...all.map((l) => l.changedAt)),
+      saves: before?.saves ?? [],
+      pulls: before?.pulls ?? [],
+      notes: all.flatMap((l) => l.notes),
+      branches: all.flatMap((l) => l.branches),
+      copies: all.flatMap((l) => l.copies),
     },
   ]
 }
 
-export const keysOf = (l) => [
-  ...l.saves.map((save) => `session:${save.session}`),
-  ...l.pulls.map((pull) => `pull:${pull.repo}:${pull.number}`),
-  ...l.notes.map((note) => `note:${note.name}`),
-  ...l.branches.map((branch) => `branch:${branch.repo}:${branch.name}`),
-  ...l.copies.map((copy) => `copy:${copy.ref}`),
-]
-
 /**
- * Puts all facts together. Pure: `now` and everything read are arguments.
- * `lanes`, `issues` that are ready, and `aside`: open pull requests that a session was done
- * with, and that did not change since.
+ * Puts all facts together: `now` and everything read are arguments. Returns `lanes`, `issues`,
+ * and `aside`: open pull requests that a session was done with, and that did not change since.
  */
 export function lanesOf(facts, now) {
   const { repositories, claims, notes, copies } = facts
   const claimOf = (id) => claims.find((claim) => claim.lane === id)
-  const settledBy = (key, changedAt) =>
+  const settledBy = (key, version) =>
     claims.find(
-      (claim) =>
-        claim.state === "done" &&
-        claim.keys.includes(key) &&
-        Date.parse(claim.at) >= changedAt
+      ({ state, keys }) =>
+        state === "done" && version !== undefined && keys[key] === version
     )
+  const works = (session) => {
+    const save = facts.saves.find((one) => one.session === session)
+    return save && save.state !== "limit" && now - activeAt(save) < QUIET
+  }
   /** The session that holds a claim. It loses it when it is quiet, or has no usage left. */
   const holderOf = (id) => {
     const claim = claimOf(id)
     if (claim?.state !== "taken") return null
     const save = facts.saves.find((one) => one.session === claim.session)
     if (save?.state === "limit" && save.activeAt >= claim.at) return null
-    const last = Math.max(
-      Date.parse(claim.at),
-      Date.parse(save?.activeAt ?? claim.at)
-    )
+    const last = Math.max(Date.parse(claim.at), save ? activeAt(save) : 0)
     return now - last < QUIET ? claim.session : null
   }
 
-  const lanes = []
+  const lanes = new Map()
   const byBranch = new Map()
   const lane = (id, fields) => {
-    const made = {
-      ...{ id, changedAt: 0, saves: [], pulls: [] },
-      ...{ notes: [], branches: [], copies: [], ...fields },
-    }
-    lanes.push(made)
-    return made
+    if (!lanes.has(id))
+      lanes.set(id, {
+        ...{ id, changedAt: 0, saves: [], pulls: [] },
+        ...{ notes: [], branches: [], copies: [], ...fields },
+      })
+    return lanes.get(id)
   }
 
   // Sessions first: each takes the branches of its folders with it.
-  const saves = shared([...facts.saves].sort(newer)).filter((save) => {
-    const at = Date.parse(save.activeAt)
-    if (settledBy(`session:${save.session}`, at)) return false
-    // The turn is over and GitHub has everything: what is open has a pull request.
-    const over =
-      save.state === "waiting" &&
-      workOf(save).length === 0 &&
-      save.problems.length === 0
-    return !over || now - at < QUIET
-  })
-  for (const group of together(saves, claims)) {
-    const made = lane(group[0].session, {
+  const parts = shared([...facts.saves].sort(newer))
+    .flatMap(partsOfSave)
+    .filter((part) => {
+      if (settledBy(`session:${part.id}`, versionOf(part))) return false
+      if (part.lane) return workOf(part).length > 0
+      // The turn is over and GitHub has everything: what is open has a pull request.
+      const over =
+        part.state === "waiting" &&
+        workOf(part).length === 0 &&
+        part.problems.length === 0 &&
+        lackingIn(part).length === 0
+      return !over || now - activeAt(part) < QUIET
+    })
+  // What a session had on a machine that is gone waits for that session while it works.
+  const apart = (part) => Boolean(part.of && works(part.of))
+  for (const group of together(parts, claims, apart)) {
+    // The lane keeps its name, whoever has worked on it.
+    const id =
+      group.find((part) => part.lane)?.lane ??
+      group.find(({ id: own }) => claimOf(own) && !claimOf(own).partOf)?.id ??
+      group[0].id
+    const root =
+      group.find((part) => part.id === id) ?? group.find((part) => !part.lane)
+    const made = lane(id, {
       kind: "session",
-      title: group[0].title,
-      changedAt: Date.parse(group[0].activeAt),
+      title: claimOf(id)?.title ?? (root ?? group[0]).title,
+      changedAt: activeAt(group[0]),
       saves: group,
     })
-    for (const key of group.flatMap(branchesOf)) byBranch.set(key, made)
+    for (const key of group.flatMap(branchesOf))
+      if (!byBranch.has(key)) byBranch.set(key, made)
   }
 
   const aside = []
+  const changed = new Map() // lane: when something in it changed that is not a save
+  const touch = (made, at) => {
+    changed.set(made.id, Math.max(changed.get(made.id) ?? 0, at))
+    made.changedAt = Math.max(made.changedAt, at)
+  }
   for (const { repo, pulls, branches } of repositories) {
     const add = (list, part, name, id, kind) => {
       const key = `${repo}:${name}`
-      const made =
-        byBranch.get(key) ?? lane(`${repo}-${id}`, { kind, title: part.title })
-      made.changedAt = Math.max(made.changedAt, part.changedAt)
+      const made = byBranch.get(key) ?? lane(id, { kind, title: part.title })
+      touch(made, part.changedAt)
       made[list].push({ repo, ...part })
       byBranch.set(key, made)
     }
     for (const pull of pulls) {
-      const by = settledBy(`pull:${repo}:${pull.number}`, pull.changedAt)
+      const by = settledBy(`pull:${repo}:${pull.number}`, pull.head)
+      const id = `pull-${repo}-${pull.number}`
       if (by) aside.push({ repo, ...pull, word: by.text })
-      else add("pulls", pull, pull.branch, pull.number, "pull request")
+      else add("pulls", pull, pull.branch, id, "pull request")
     }
-    for (const branch of branches)
-      if (!settledBy(`branch:${repo}:${branch.name}`, branch.changedAt))
-        add("branches", branch, branch.name, safe(branch.name), "branch")
+    for (const branch of branches) {
+      const id = `branch-${safe(`${repo}/${branch.name}`)}`
+      if (!settledBy(`branch:${repo}:${branch.name}`, branch.sha))
+        add("branches", branch, branch.name, id, "branch")
+    }
   }
 
   const merged = repositories.flatMap(({ repo, merged: some }) =>
@@ -216,7 +286,7 @@ export function lanesOf(facts, now) {
   )
   for (const note of notes) {
     if (ENDED.test(note.status) || now - note.changedAt > 14 * DAY) continue
-    if (settledBy(`note:${note.name}`, note.changedAt)) continue
+    if (settledBy(`note:${note.name}`, hash(note.text))) continue
     // Its head says whose it is. Below that a note names other sessions too.
     const [head] = note.text.split("\n## ")
     const top = note.where || head.slice(0, 2000)
@@ -229,23 +299,25 @@ export function lanesOf(facts, now) {
     if (after && !byBranch.has(`${after.repo}:${after.branch}`))
       byBranch.set(
         `${after.repo}:${after.branch}`,
-        lane(`after-${after.repo}-${safe(after.branch)}`, {
+        lane(`after-${safe(`${after.repo}/${after.branch}`)}`, {
           kind: "note",
           title: `${after.branch} is merged. Which work that its notes name is still open?`,
         })
       )
     const made =
-      lanes.find((l) => l.saves.some((s) => head.includes(s.session))) ??
+      [...lanes.values()].find((l) =>
+        l.saves.some((part) => !part.lane && head.includes(part.session))
+      ) ??
       byBranch.get(key || `${after?.repo}:${after?.branch}`) ??
       lane(`note-${safe(note.name)}`, {
         kind: "note",
         title: `${note.name}: ${note.status || "no status"}`,
       })
-    made.changedAt = Math.max(made.changedAt, note.changedAt)
+    touch(made, note.changedAt)
     made.notes.push(note)
   }
   for (const copy of copies) {
-    if (settledBy(`copy:${copy.ref}`, 0)) continue
+    if (settledBy(`copy:${copy.ref}`, copy.sha)) continue
     const made =
       byBranch.get(`${copy.repo}:${copy.branch}`) ??
       lane(`copy-${safe(copy.ref.slice("refs/wip/".length))}`, {
@@ -255,204 +327,52 @@ export function lanesOf(facts, now) {
     made.copies.push(copy)
   }
 
+  const busyOf = (l) => {
+    const claim = claimOf(l.id)
+    const holder = [
+      l.id,
+      ...l.saves.filter((part) => !part.lane).map((part) => part.session),
+    ]
+      .map(holderOf)
+      .find(Boolean)
+    if (holder) return `${holder} took it`
+    if (l.saves.length && l.saves.every(apart))
+      return `${l.saves[0].of} is at work, and has it from another machine`
+    // Who gave it back can still work on something else.
+    const given = claim?.state === "free" ? claim : null
+    const others = l.saves.filter((part) => part.session !== given?.session)
+    // An account without usage left does not come back within 20 minutes.
+    const out = l.saves[0]?.state === "limit"
+    const last = Math.max(
+      out ? 0 : (changed.get(l.id) ?? 0),
+      ...others.filter(({ state }) => !out || state !== "limit").map(activeAt)
+    )
+    return last > Date.parse(given?.at ?? 0) && now - last < QUIET
+      ? `something changed ${Math.round((now - last) / 60_000)} minutes ago`
+      : null
+  }
+  const ready = gather([...lanes.values()], now)
   return {
     aside,
-    lanes: gather(lanes, now).map((l) => {
-      const holder = [l.id, ...l.saves.map((save) => save.session)]
-        .map(holderOf)
-        .find(Boolean)
-      // An account without usage left does not come back within 20 minutes.
-      const moving =
-        l.saves[0]?.state === "limit"
-          ? l.saves.some(
-              (save) =>
-                save.state !== "limit" &&
-                now - Date.parse(save.activeAt) < QUIET
-            )
-          : now - l.changedAt < QUIET
+    lanes: ready.map((l) => {
       const claim = claimOf(l.id)
       return {
         ...l,
-        busy: holder
-          ? `${holder} took it`
-          : moving
-            ? `something changed ${ago(l.changedAt, now)}`
-            : null,
+        busy: busyOf(l),
+        // Only this session may take it although it is busy.
+        waitsFor: l.saves.every(apart) ? l.saves[0]?.of : undefined,
         lastWord: claim?.state === "free" ? claim.text : undefined,
       }
     }),
     issues: repositories
       .flatMap(({ repo, issues }) =>
         issues.map((issue) => ({
-          ...{ repo, ...issue, id: `${repo}-issue-${issue.number}` },
+          ...{ repo, ...issue, id: `issue-${repo}-${issue.number}` },
           key: `issue:${repo}:${issue.number}`,
+          version: String(issue.changedAt),
         }))
       )
-      .filter(({ key, changedAt }) => !settledBy(key, changedAt))
+      .filter(({ key, version }) => !settledBy(key, version))
       .map((issue) => ({ ...issue, holder: holderOf(issue.id) })),
   }
-}
-
-/** Every claim: [{ lane, commit, session, state, at, text, keys }]. */
-export const claimsIn = async (store) =>
-  (
-    await Promise.all(
-      (await store.names("claims")).map(async ({ name, commit }) => {
-        const claim = await store.json(commit, "claim.json")
-        return claim && { keys: [], ...claim, lane: name, commit }
-      })
-    )
-  ).filter(Boolean)
-
-/** Everything that is open, read from GitHub now. `read` is swapped in tests. */
-export async function open(store, now, read = readRepository) {
-  await store.fetch()
-  const problems = []
-  const [repositories, { notes, copies }, saves, claims] = await Promise.all([
-    Promise.all(
-      REPOS.map((repo) =>
-        read(repo).catch((error) => {
-          problems.push(`${repo} could not be read: ${error.message}`)
-          return {
-            ...{ repo, pulls: [], merged: [], outside: [] },
-            ...{ branches: [], issues: [] },
-          }
-        })
-      )
-    ),
-    readNotes(store),
-    store.names("saves").then((all) =>
-      Promise.all(
-        all.map(async ({ commit }) => {
-          const save = await store.json(commit, "status.json")
-          return save && { ...save, rest: save.rest ?? [], commit }
-        })
-      )
-    ),
-    claimsIn(store),
-  ])
-  return {
-    now,
-    problems,
-    claims,
-    ...lanesOf(
-      { repositories, saves: saves.filter(Boolean), claims, notes, copies },
-      now
-    ),
-    outside: repositories.flatMap(({ outside }) => outside),
-    owner: notes
-      .filter(
-        (note) =>
-          now - note.changedAt < 3 * DAY && !/^replaced/i.test(note.status)
-      )
-      .map((note) => ({
-        note: note.name,
-        asks: (
-          /^## Needs Mac\n+([\s\S]*?)(?=\n## |$)/m.exec(note.text)?.[1] ?? ""
-        ).trim(),
-      }))
-      .filter(
-        ({ asks }) => asks && !/^[-*\s]*(?:nothing|none|no\b)/i.test(asks)
-      ),
-  }
-}
-
-const ORDER = ["session", "pull request", "note", "branch", "copy", "leftovers"]
-
-/** What is in a lane, in one line for each part. */
-export const partsOf = (l, now) => [
-  ...l.saves.map(
-    (save) =>
-      `session ${save.session}, ${save.state}${save.state === "limit" ? " (its account has no usage left)" : ""}, last active ${ago(Date.parse(save.activeAt), now)}: ${workOf(save).length} folders, branches and stashes that only its save has.${save.problems.map((problem) => ` NOT SAVED: ${problem}`).join("")}`
-  ),
-  ...l.pulls.map(
-    (p) =>
-      `[${p.repo}#${p.number}](${p.url})${p.draft ? ", a draft" : ""}, into ${p.base}, ${p.checks}: ${p.title}`
-  ),
-  ...l.branches.map(
-    (b) => `${b.repo} branch ${b.name}, ${b.ahead} commits that main lacks`
-  ),
-  ...l.notes.map(
-    (n) =>
-      `note ${n.name}, changed ${ago(n.changedAt, now)}: ${n.status.slice(0, 160)}`
-  ),
-  ...l.copies.map((c) => `copy of ${c.folder}: ${c.ref} in ktrader-data`),
-]
-
-export function list(state, json = false) {
-  const { now, lanes, issues, aside, outside, owner, problems } = state
-  const free = lanes
-    .filter((l) => !l.busy)
-    .sort(
-      (a, b) =>
-        ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
-        b.changedAt - a.changedAt
-    )
-  const busy = lanes.filter((l) => l.busy)
-  const marked = issues.filter((issue) =>
-    issue.labels.some((label) => /^status: (?:ready|in progress)$/.test(label))
-  )
-  const ready = marked.filter((issue) => !issue.holder)
-  const taken = marked.filter((issue) => issue.holder)
-  if (json)
-    return JSON.stringify(
-      {
-        free: free.map((l) => ({
-          ...{ id: l.id, kind: l.kind, title: l.title },
-          ...{ parts: partsOf(l, now), lastWord: l.lastWord },
-        })),
-        busy: [
-          ...busy.map((l) => ({ id: l.id, title: l.title, why: l.busy })),
-          ...taken.map((i) => ({
-            ...{ id: i.id, title: i.title, why: `${i.holder} took it` },
-          })),
-        ],
-        ready: ready.map(({ id, title, url }) => ({ id, title, url })),
-        ...{ aside, outside, owner, problems },
-      },
-      null,
-      1
-    )
-  const show = (l) =>
-    [
-      `- **${l.id}** (${l.kind}): ${l.title}${l.busy ? `. BUSY: ${l.busy}` : `. Last change ${ago(l.changedAt, now)}`}`,
-      ...(l.lastWord ? [`  - given back: ${l.lastWord}`] : []),
-      ...partsOf(l, now).map((part) => `  - ${part}`),
-    ].join("\n")
-  const section = (title, rows) => [title, rows.join("\n") || "None."]
-  return [
-    `# Open work on ktrader, ${new Date(now).toISOString().slice(0, 16)} UTC`,
-    ...problems.map((problem) => `**INCOMPLETE:** ${problem}`),
-    ...section(
-      `## Free: ${free.length}. Take one with \`node scripts/progress.mjs take <lane>\``,
-      free.map(show)
-    ),
-    ...section(`## Busy: ${busy.length + taken.length}. Leave these alone`, [
-      ...busy.map(show),
-      ...taken.map(
-        (i) => `- **${i.id}**: ${i.title}. BUSY: ${i.holder} took it`
-      ),
-    ]),
-    ...section(
-      `## Issues that are ready: ${ready.length}. For when no lane is free`,
-      ready.map((i) => `- **${i.id}**: ${i.title}. ${i.url}`)
-    ),
-    ...section(
-      `## Open pull requests that a session is done with: ${aside.length}. Something else has to happen first`,
-      aside.map((p) => `- [${p.repo}#${p.number}](${p.url}): ${p.word}`)
-    ),
-    ...section(
-      `## What notes ask of the owner: ${owner.length}. Some of it can be done by now`,
-      owner.map(
-        ({ note, asks }) =>
-          `- ${note}: ${asks.replace(/\s+/g, " ").slice(0, 400)}`
-      )
-    ),
-    ...(outside.length
-      ? section(
-          "## Pull requests of strangers. Only the owner decides on them",
-          outside.map((p) => `- ${p.title}. ${p.url}`)
-        )
-      : []),
-  ].join("\n\n")
 }

@@ -1,7 +1,6 @@
 /** git for scripts/progress.mjs: runs it, and finds the ktrader folders of this machine. */
-import { execFile } from "node:child_process"
+import { spawn } from "node:child_process"
 import { existsSync, readdirSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 /**
@@ -52,6 +51,9 @@ const environment = {
   GIT_COMMITTER_EMAIL: "progress@ktrader.invalid",
 }
 
+/** A problem that the reader can act on. Shown without a stack. */
+export class Problem extends Error {}
+
 /**
  * Runs a program and gives its output as bytes. Never waits for a password or for ever.
  * The error has the exit code in `status`.
@@ -63,32 +65,39 @@ export const bytes = (
   { input, env = {}, wait = 60_000 } = {}
 ) =>
   new Promise((resolve, reject) => {
-    let last
-    const child = execFile(
-      program,
-      args,
-      {
-        cwd,
-        encoding: "buffer",
-        // SIGTERM lets git end the programs that it started. SIGKILL would leave them.
-        timeout: wait,
-        maxBuffer: 256 * 1024 * 1024,
-        env: { ...environment, ...env },
-      },
-      (error, out, err) => {
-        clearTimeout(last)
-        if (!error) return resolve(out)
-        const text = String(err).trim().split("\n").slice(-4).join(" ")
-        const late = error.killed ? `no end after ${wait / 1000} seconds. ` : ""
-        reject(
-          Object.assign(
-            new Error(`${program} ${args[0]}: ${late}${text || error.message}`),
-            { status: error.code }
-          )
-        )
+    // In a group of its own, because git starts programs for a push that outlive it.
+    const child = spawn(program, args, {
+      ...{ cwd, detached: true, env: { ...environment, ...env } },
+    })
+    const out = []
+    const err = []
+    let late = ""
+    const clock = setTimeout(() => {
+      late = `no end after ${wait / 1000} seconds. `
+      try {
+        process.kill(-child.pid, "SIGKILL")
+      } catch {
+        // It ended by itself a moment ago.
       }
-    )
-    last = setTimeout(() => child.kill("SIGKILL"), wait + 5000)
+    }, wait)
+    const fail = (text, status) => {
+      clearTimeout(clock)
+      const said = String(Buffer.concat(err)).trim().split("\n").slice(-4)
+      const words = said.join(" ") || text
+      reject(
+        Object.assign(new Error(`${program} ${args[0]}: ${late}${words}`), {
+          status,
+        })
+      )
+    }
+    child.stdout.on("data", (part) => out.push(part))
+    child.stderr.on("data", (part) => err.push(part))
+    child.on("error", (error) => fail(error.message))
+    child.on("close", (status, signal) => {
+      if (status !== 0) return fail(`ended with ${signal ?? status}`, status)
+      clearTimeout(clock)
+      resolve(Buffer.concat(out))
+    })
     child.stdin.on("error", () => {}) // the program ended before it read all
     child.stdin.end(input ?? "")
   })
@@ -105,9 +114,12 @@ export const attempt = async (promise, otherwise = "") =>
 
 /** The remotes of a folder that are one of the three repositories: [{ name, repo }], origin first. */
 export async function remotesOf(folder) {
-  const urls = await attempt(
-    git(folder, ["config", "--get-regexp", "^remote\\..*\\.url$"])
-  )
+  const urls = await git(folder, [
+    ...["config", "--get-regexp", "^remote\\..*\\.url$"],
+  ]).catch((error) => {
+    if (error.status === 1) return "" // it has none
+    throw error
+  })
   return lines(urls)
     .map((line) => {
       const url = line.slice(line.indexOf(" ") + 1)
@@ -148,37 +160,56 @@ function topOf(path, seen) {
   return top
 }
 
+/** Every worktree of a clone: [{ path, head, branch }], also those whose folder is gone. */
+export async function treesOf(folder) {
+  const text = await git(folder, ["worktree", "list", "--porcelain", "-z"])
+  return text
+    .split("\0\0")
+    .map((block) => parts(block))
+    .filter((block) => block.length)
+    .map((block) => {
+      const field = (name) =>
+        block.find((one) => one.startsWith(`${name} `))?.slice(name.length + 1)
+      const head = field("HEAD")
+      return {
+        path: field("worktree"),
+        head: /^0*$/.test(head ?? "") ? null : head,
+        branch: field("branch")?.replace("refs/heads/", ""),
+      }
+    })
+}
+
 /**
- * Every ktrader folder: [{ path, repo, clone }], where worktrees of one clone have the same
- * `clone`. `roots` is [[folder, how deep], ...]: all that lies there, with every worktree.
- * `used` are paths that a session worked with: only the folder that each one lies in,
- * because on a person's computer the other worktrees belong to other sessions.
+ * ktrader folders: [{ path, repo, clone }], where worktrees of one clone have the same `clone`.
+ * `roots` is [[folder, how deep], ...]: all that lies there. `paths`: the folder that each one
+ * lies in. `trees`: also every other worktree of what was found.
  */
-export async function findFolders(roots, used = []) {
+export async function findFolders({ roots = [], paths = [], trees = false }) {
   const found = new Set()
   for (const [root, depth] of roots) clonesBelow(root, depth, found)
-  for (const path of [...found])
-    for (const part of parts(
-      await attempt(git(path, ["worktree", "list", "--porcelain", "-z"]))
-    ))
-      if (part.startsWith("worktree ")) found.add(part.slice(9))
   const seen = new Map()
-  for (const path of used) {
-    const top = topOf(path.replace(/^~(?=\/)/, homedir()), seen)
+  for (const path of paths) {
+    const top = topOf(path, seen)
     if (top) found.add(top)
   }
   const result = new Map()
+  const clones = new Set()
+  // The set grows while the worktrees come in.
   for (const place of found) {
     if (!existsSync(join(place, ".git"))) continue
     const path = realpathSync(place)
     if (result.has(path)) continue
-    const repo = (await remotesOf(path))[0]?.repo
+    const repo = (await attempt(remotesOf(path), []))[0]?.repo
     const clone =
       repo &&
       (await attempt(
         git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
       ))
-    if (clone) result.set(path, { path, repo, clone })
+    if (!clone) continue
+    result.set(path, { path, repo, clone })
+    if (!trees || clones.has(clone)) continue
+    clones.add(clone)
+    for (const tree of await attempt(treesOf(path), [])) found.add(tree.path)
   }
   return [...result.values()].sort((a, b) => a.path.localeCompare(b.path))
 }

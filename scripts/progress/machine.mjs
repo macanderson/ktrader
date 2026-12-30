@@ -7,8 +7,15 @@
  *   sessions/<name>.poke    when the session asked for a save
  *   sessions/<name>.lanes   the lanes that it took
  *   sessions/<name>.told    what it was told already
+ *   machine                 the name of this machine, made up once
+ *   settled.json            work that a session dropped with `done`: no save holds it again
+ *   seen/<clone>.json       commits that GitHub had once, also when their branch is gone there
+ *
+ * The folders of the lanes that sessions took are below ~/ktrader-work. `lane.json` in each
+ * says which lane it is, and whose.
  */
 import { spawn } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
 import {
   closeSync,
   existsSync,
@@ -17,12 +24,13 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 /** KTRADER_PROGRESS_HOME is for tests. */
@@ -31,7 +39,10 @@ export const HOME =
 export const PROGRAM = fileURLToPath(
   new URL("../progress.mjs", import.meta.url)
 )
+/** Where `take` puts the folders of a lane. KTRADER_WORK is for tests. */
+export const WORK = process.env.KTRADER_WORK ?? join(homedir(), "ktrader-work")
 const SESSIONS = join(HOME, "sessions")
+const SETTLED = join(HOME, "settled.json")
 const SAVER = join(HOME, "saver.json")
 /** A saver without a heartbeat for this long is gone. It beats every 5 seconds. */
 const DEAD = 60_000
@@ -54,6 +65,20 @@ export const readJson = (path) => {
 export const writeJson = (path, value) => {
   writeFileSync(`${path}.${process.pid}`, `${JSON.stringify(value)}\n`)
   renameSync(`${path}.${process.pid}`, path)
+}
+
+/** The same for the same value, on every machine. */
+export const hash = (value) =>
+  createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 12)
+
+/** A cloud session goes on under its old name on a new machine, whose folders are new. */
+export function machineId() {
+  const path = join(HOME, "machine")
+  if (!existsSync(path)) {
+    mkdirSync(HOME, { recursive: true, mode: 0o700 })
+    writeFileSync(path, randomBytes(4).toString("hex"))
+  }
+  return readFileSync(path, "utf8")
 }
 
 /** The path of a file of a session. */
@@ -90,8 +115,20 @@ export const beat = () => {
   const now = new Date()
   if (isSaver()) utimesSync(SAVER, now, now)
 }
-export const saverRuns = () =>
-  Date.now() - (statSync(SAVER, { throwIfNoEntry: false })?.mtimeMs ?? 0) < DEAD
+/** A saver that ends by itself says so, and the next hook starts another one. */
+export const endSaver = () => {
+  if (isSaver()) rmSync(SAVER)
+}
+export function saverRuns() {
+  const beatAt = statSync(SAVER, { throwIfNoEntry: false })?.mtimeMs ?? 0
+  if (Date.now() - beatAt >= DEAD) return false
+  try {
+    process.kill(readJson(SAVER)?.pid ?? 0, 0)
+    return true
+  } catch (error) {
+    return error.code === "EPERM"
+  }
+}
 
 /** Starts a new saver. An older one sees that it is not the saver any more, and ends. */
 export function startSaver() {
@@ -104,4 +141,38 @@ export function startSaver() {
   writeJson(SAVER, { pid: child.pid })
   child.unref()
   closeSync(log)
+}
+
+const LANE = "lane.json"
+/** Writes down whose a folder of a lane is. `whole`: all saved work of the lane is in it. */
+export const nameLane = (folder, lane, session, whole) =>
+  writeJson(join(folder, LANE), { lane, session, whole })
+/** The lane whose folder a clone lies in: { lane, session, whole }, or null. */
+export const laneOf = (clone) => readJson(join(dirname(dirname(clone)), LANE))
+/** The folders of lanes that a session took on this machine: [{ folder, lane, session }]. */
+export const lanesOf = (session) =>
+  (existsSync(WORK) ? readdirSync(WORK) : [])
+    .map((name) => join(WORK, name))
+    .map((folder) => ({ folder, ...readJson(join(folder, LANE)) }))
+    .filter((one) => one.session === session)
+
+/** One part of a save in one state. */
+const stateOf = (row) => `${row.path ?? row.clone} ${row.commit}`
+export const settledRows = () => new Set(readJson(SETTLED) ?? [])
+export const isSettled = (row, all = settledRows()) => all.has(stateOf(row))
+/** No save holds these parts again until they change. */
+export const settle = (rows) =>
+  writeJson(SETTLED, [...settledRows(), ...rows.map(stateOf)].slice(-2000))
+
+/** Adds the commits that GitHub has of a clone now, and gives all that it ever had. */
+export function seen(clone, tips) {
+  const path = join(HOME, "seen", `${hash(clone)}.json`)
+  const all = new Set(readJson(path) ?? [])
+  const before = all.size
+  for (const tip of tips) all.add(tip)
+  if (all.size === before) return [...all]
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const kept = [...all].slice(-5000)
+  writeJson(path, kept)
+  return kept
 }
