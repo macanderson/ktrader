@@ -10,7 +10,7 @@
  */
 import type { PlanMarket } from "../plan-legs"
 import type { Rule, RuleMarket } from "../rule"
-import { ABOVE_98 } from "../rules/above-98"
+import { ABOVE_98, ABOVE_98_BID_FIRST } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
@@ -122,6 +122,17 @@ const bidFirst = (rule: Rule): Rule => ({
   order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
 })
 
+/** The same as `bidFirst`, but the bid stands one price step below the offer. */
+const bidBelowOffer = (rule: Rule): Rule => ({
+  ...rule,
+  order: {
+    kind: "take",
+    maxSlippage: 10,
+    bidFirst: 5,
+    bidAt: "below_offer",
+  },
+})
+
 /** The same rule on odds from the numbers that are learned again each night (pricing/nightly.ts). */
 function nightly(rule: Rule): Rule {
   const { entry } = rule
@@ -191,6 +202,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with nightly numbers, bid first",
         note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
         rule: nightly(bidFirst(FAVORITES)),
+      },
+      {
+        name: "Favorites with nightly numbers, bid just below the offer",
+        note: "The side that costs 70¢ or more, by odds learned again each night. Waits one price step below the offer for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
+        rule: nightly(bidBelowOffer(FAVORITES)),
       },
     ]
   ),
@@ -375,6 +391,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once a window",
         note: "Looks at the end of every minute, buys the first time the odds are good enough, and holds to the result. Pays more than the price it saw only while the edge is still there.",
         rule: ABOVE_98,
+      },
+      {
+        name: "Once a window, bid just below the offer",
+        note: "The same looks and the same odds. Waits one price step below the offer for 5 seconds first, then buys what is left while its price still has the edge. It buys once and holds to the result.",
+        rule: ABOVE_98_BID_FIRST,
       },
     ]
   ),

@@ -136,6 +136,9 @@ const fields = z.strictObject({
       maxSlippage: between(0, 20),
       upTo: z.literal("edge", 'Has to be "edge", or left out.').optional(),
       bidFirst: whole(1, 600).optional(),
+      bidAt: z
+        .literal("below_offer", 'Has to be "below_offer", or left out.')
+        .optional(),
     }),
     z.strictObject({
       kind: z.literal("wait"),
@@ -280,6 +283,16 @@ function* contradictions({
         "A rule for all levels of an hour buys at once. Leave this out.",
       ]
   }
+
+  if (
+    order.kind === "take" &&
+    order.bidAt !== undefined &&
+    order.bidFirst === undefined
+  )
+    yield [
+      "order.bidAt",
+      "This says where the first bid stands, and the rule sends none. Say for how many seconds it bids first, or leave this out.",
+    ]
 
   if (order.kind === "take" && order.bidFirst !== undefined) {
     const longest = (every ?? 0) - BID_FIRST_LEAD

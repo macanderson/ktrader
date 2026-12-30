@@ -98,8 +98,10 @@ to nobody new. A bot that trades it is not moved to another one.
 `minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
 when a rule can ask for something that an older engine would leave out or cannot read:
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
-4 a size of any height and any number of buys per contract, and engine 5 odds from the
-numbers that are learned again each night. `engineNeeded` says which engine a rule needs.
+4 a size of any height and any number of buys per contract, engine 5 odds from the
+numbers that are learned again each night, engine 6 a rule that takes all levels of an
+hour as one market, and engine 7 a first bid that stands one price step below the offer.
+`engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -213,6 +215,12 @@ in the plain way says so in its name, in the words below.
   at the best bid for that long as a bid that cannot trade at once, then buys what is left
   at once with the limit that the turn decided, without a new look at the signal. It is the
   right one when part of the contracts can be had at the bid, where they cost less.
+- **Bids first, just below the offer** (`bidFirst: 5` with `bidAt: "below_offer"`). The same,
+  but the bid stands one price step below the offer: 0.1¢ below it under 10¢ and over 90¢ in
+  the 15-minute markets, and 1¢ below it between. Where the best bid is there already, the
+  bid joins that line. Where the gap is wider, or nobody bids at all, it stands alone and is
+  the first to buy. When the offer comes down before the bid arrives, the exchange refuses
+  the bid, because it would trade at once, and the turn buys at once instead.
 - **Waits** (`{ kind: "wait" }`). The order is a bid at or above the best bid that stays
   until it fills, its time is over or Bitcoin moves against it. It is the right one for a
   rule that should never pay the price on offer, and it buys only when somebody sells to it.
@@ -223,7 +231,8 @@ that wait, or not at all: the limit is from before the bid, and a bot that was a
 longer would buy at odds that nobody has seen. It also has to be sent five seconds before
 the next turn.
 
-A rule that bids first needs engine 3, and one that pays up to the edge needs engine 2. A
+A rule that bids first needs engine 3, one whose bid stands just below the offer needs
+engine 7, and one that pays up to the edge needs engine 2. A
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
 
@@ -238,6 +247,12 @@ bot with an older engine would refuse the rule and end its run, so it is never g
 - It buys once in a window and holds to the result. The order pays up to the highest price
   that still has that edge. At 99.8¢ the fee leaves too little, so it buys nothing there.
 - It needs no engine code of its own. An engine that knows the numbers of each night trades it.
+
+`above-98@2` looks at the same moments and buys by the same odds. Its order bids first, one
+price step below the offer, for 5 seconds, and what is left is bought up to the highest price
+that had the edge when the turn began. One purchase in a window means a purchase here and not
+a try: a turn that bought nothing leaves the next minute free to buy, and one that bought a
+part is the purchase of that window.
 
 Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
 both as legs, the two never decide at the same price. A contract counts for the leg that sent
