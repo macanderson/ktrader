@@ -329,7 +329,10 @@ async function readDeleted({
   }
 }
 
-/** The lines about the chosen contracts, oldest first. A fill and the end of an order name the line of their signal and no market. */
+/**
+ * The lines about the chosen contracts, oldest first. A fill and the end of an order name the
+ * line of their signal and no market, so one whose signal is older than these lines is left out.
+ */
 function linesAbout(
   choice: ContractChoice,
   entries: readonly SignalEntry[]

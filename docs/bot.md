@@ -693,7 +693,8 @@ and `record.every` has the sums of all beside them. `record.all.parts` has a row
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
 together, so the curve of a choice is made of its results (`records/profit-curve.ts`), and an open
-position is in it only once its market has ended.
+position is in it only once its market has ended. The signals of a choice are those among the newest lines
+of the log, which is not searched for older ones.
 
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a
 mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
