@@ -1,6 +1,6 @@
 /**
- * What a projection in dollars says and what it rests on, the same on every page that has
- * `KScores`. It leads with the range: from the low end with no edge left to the high end
+ * What a projection in dollars says and what it rests on, the same for the agent
+ * (`plainMoney` in `server/capabilities/plain.ts`) and for a page that shows `KScores`. It leads with the range: from the low end with no edge left to the high end
  * with the edge of the test. The middle comes after it, never alone. The numbers are
  * worked out in `@ktrader/core/sim/k-scores`.
  */
@@ -66,7 +66,7 @@ function sourceWords({
   margin,
   tradesADay,
   lately,
-  isUnseen,
+  isLocked,
   looks,
 }: TestBasis): string {
   const day = dayWithin(to - from)
@@ -74,8 +74,9 @@ function sourceWords({
   return [
     `It rests on ${count(trades)} trades on ${count(tradingDays)} days, from ${day(from)} to ${day(to)}.`,
     `They ${net < 0 ? "lost" : "made"} ${eachDollars(Math.abs(net))} on each contract after fees, and the true average is most likely ${betweenEach(net, margin)}.`,
-    isUnseen
-      ? "Nobody had seen these weeks when the rule was final."
+    // Being locked proves only that the rule was committed before its look (`TestBasis.isLocked`).
+    isLocked
+      ? "These are the locked weeks, and the rule was final before it was tested on them. The results of other rules on the same weeks can have shaped it, so new weeks can bring less."
       : "The rule was chosen with some of these weeks in view, so new weeks can bring less.",
     ...(lately < QUIETER * tradesADay
       ? [
@@ -83,7 +84,7 @@ function sourceWords({
         ]
       : []),
     looks === null
-      ? "How much the order books offer is not measured for all of these contracts, so large sums can be too high."
+      ? "Not every order of this test was held to what an order book offered, so large sums can be too high."
       : `No order buys more than the order books offered at ${count(looks)} signals of your bots.`,
   ].join(" ")
 }

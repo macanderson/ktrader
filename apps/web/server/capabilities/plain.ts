@@ -54,6 +54,7 @@ import {
   versionWith,
 } from "../../app/bot/words"
 import { marketName, nameInSentence } from "../../app/strategies/markets"
+import { projectionWords } from "../../components/strategy-results/projection-words"
 import type { RunMoney } from "@ktrader/core/account"
 
 import { plainMarkets } from "./bot-sets"
@@ -203,13 +204,17 @@ const plainBasis = ({ basis, weaker }: KScores) => ({
         plusOrMinusCents: inCents(basis.margin),
         tradesADay: basis.tradesADay,
         tradesADayInTheLastFourWeeks: basis.lately,
-        ruleWasChosenOnSomeOfTheseDays: !basis.isUnseen,
+        areTheLockedWeeks: basis.isLocked,
         looksAtOrderBooks: basis.looks,
       }
     : null,
 })
 
-/** The K scores of a backtest, or why it has none. Null is too few days, missing is a run from before the scores. */
+/**
+ * The K scores of a backtest, or why it has none. Null is too few days, missing is a run from
+ * before the scores. `inWords` leads with the range and says what it rests on, so that whoever
+ * tells the sums can tell it the same way.
+ */
 const plainKScores = (scores: KScores | null | undefined) =>
   scores
     ? {
@@ -219,6 +224,7 @@ const plainKScores = (scores: KScores | null | undefined) =>
         replays: scores.paths,
         daysOfEachReplay: scores.days,
         startDollars: inDollars(scores.start),
+        inWords: projectionWords(scores),
         ...plainEnds(scores),
         ...plainBasis(scores),
         endedAboveTheStartPercent: inPercent(scores.profitable),

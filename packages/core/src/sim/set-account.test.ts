@@ -470,7 +470,7 @@ describe("the days of a set", () => {
       to,
       trades: 1.5 * count,
       tradingDays: count,
-      isUnseen: false,
+      isLocked: false,
       looks: null,
     })
   })

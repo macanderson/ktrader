@@ -271,7 +271,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
         fees: input.fees ?? STANDARD_FEES,
         start: startIn(run),
         seed: input.seed ?? FIRST_SEED,
-        basis: basisOf(trades, { from: start, to: end, isUnseen: locked }),
+        basis: basisOf(trades, { from: start, to: end, isLocked: locked }),
       }),
     }),
   }
@@ -380,7 +380,7 @@ export function runSetBacktest({
         runs.flatMap(({ run }, at) =>
           run.trades.filter(({ ticker }) => names[at]?.has(ticker))
         ),
-        { from, to, isUnseen: rest.locked }
+        { from, to, isLocked: rest.locked }
       ),
     }),
   }

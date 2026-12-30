@@ -60,7 +60,7 @@ const isBasis = shape<TestBasis>({
   margin: isAmount,
   tradesADay: isAmount,
   lately: isAmount,
-  isUnseen: (value): value is boolean => typeof value === "boolean",
+  isLocked: (value): value is boolean => typeof value === "boolean",
   looks: orNull(isCount),
 })
 

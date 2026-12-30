@@ -31,6 +31,12 @@ describe("the K scores of a backtest", () => {
       replays: 1000,
       daysOfEachReplay: 90,
       startDollars: 100,
+      inWords: {
+        range: "In 90 days $100 became between $40 and $900",
+        inside:
+          "That is the range of 1,000 replays, without the worst and the best 5 of 100. In the middle $100 became $251.",
+        source: null,
+      },
       worstTwentiethDollars: 40,
       middleDollars: 251,
       bestTwentiethDollars: 900,
@@ -67,12 +73,18 @@ describe("the K scores of a backtest", () => {
           margin: 110,
           tradesADay: 10,
           lately: 6.5,
-          isUnseen: false,
+          isLocked: false,
           looks: 500,
         },
       },
     })
     expect(kScores).toMatchObject({
+      inWords: {
+        range: "In 90 days $100 became between $10 and $900",
+        source: expect.stringContaining(
+          "It rests on 300 trades on 29 days"
+        ) as string,
+      },
       withHalfOfTheEdge: {
         worstTwentiethDollars: 30,
         middleDollars: 150,
@@ -92,7 +104,7 @@ describe("the K scores of a backtest", () => {
         plusOrMinusCents: 1.1,
         tradesADay: 10,
         tradesADayInTheLastFourWeeks: 6.5,
-        ruleWasChosenOnSomeOfTheseDays: true,
+        areTheLockedWeeks: false,
         looksAtOrderBooks: 500,
       },
     })

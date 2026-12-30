@@ -19,7 +19,7 @@ const basis: TestBasis = {
   margin: 110,
   tradesADay: 20,
   lately: 12.5,
-  isUnseen: false,
+  isLocked: false,
   looks: 500,
 }
 const scores: KScores = {
@@ -48,18 +48,22 @@ describe("the words of a projection", () => {
     )
   })
 
-  it("say when nobody had seen the weeks, and leave out a pace that did not slow down", () => {
-    const words = sourceOf({ isUnseen: true, lately: 19 })
+  it("say of the locked weeks only that the rule was final before, not that nobody knew them", () => {
+    const words = sourceOf({ isLocked: true })
     expect(words).toContain(
-      "Nobody had seen these weeks when the rule was final."
+      "These are the locked weeks, and the rule was final before it was tested on them. The results of other rules on the same weeks can have shaped it, so new weeks can bring less."
     )
     expect(words).not.toContain("in view")
-    expect(words).not.toContain("times a day")
+    expect(words).not.toMatch(/nobody/i)
   })
 
-  it("say when the size that the books offer is not measured", () => {
+  it("leave out a pace that did not slow down", () => {
+    expect(sourceOf({ lately: 19 })).not.toContain("times a day")
+  })
+
+  it("say when an order was not held to what a book offered", () => {
     expect(sourceOf({ looks: null })).toContain(
-      "How much the order books offer is not measured for all of these contracts, so large sums can be too high."
+      "Not every order of this test was held to what an order book offered, so large sums can be too high."
     )
   })
 

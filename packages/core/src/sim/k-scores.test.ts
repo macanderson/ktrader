@@ -118,7 +118,7 @@ const tradeOn = (day: number, isWin = true): BacktestTrade => ({
   waited: false,
 })
 const basis = (changes: Partial<TestBasis> = {}): TestBasis => ({
-  ...basisOf([tradeOn(0)], { from: FROM, to: FROM + DAY, isUnseen: false }),
+  ...basisOf([tradeOn(0)], { from: FROM, to: FROM + DAY, isLocked: false }),
   looks: null,
   ...changes,
 })
@@ -134,7 +134,7 @@ describe("what the sums of a test rest on", () => {
     const made = basisOf(trades, {
       from: FROM - DAY / 2,
       to: FROM + 59.5 * DAY,
-      isUnseen: true,
+      isLocked: true,
     })
     const { net, margin } = summarize(trades)
     expect(made).toEqual({
@@ -146,7 +146,7 @@ describe("what the sums of a test rest on", () => {
       margin,
       tradesADay: 1.5,
       lately: 1,
-      isUnseen: true,
+      isLocked: true,
     })
     // 70 won and 20 lost ten cents: 50 dimes in 90 contracts.
     expect(net).toBeCloseTo(5_000 / 9, 9)
@@ -157,7 +157,7 @@ describe("what the sums of a test rest on", () => {
     const short = basisOf(trades.slice(0, 20), {
       from: FROM - DAY / 2,
       to: FROM + 9.5 * DAY,
-      isUnseen: false,
+      isLocked: false,
     })
     expect(short).toMatchObject({ tradesADay: 2, lately: 2 })
   })

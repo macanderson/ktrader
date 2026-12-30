@@ -40,7 +40,7 @@ const at = (sorted: Float64Array, share: number): number =>
 export function basisOf(
   /** Every trade of the test at the size in the rules. Those of a set together. */
   trades: readonly BacktestTrade[],
-  { from, to, isUnseen }: Pick<TestBasis, "from" | "to" | "isUnseen">
+  { from, to, isLocked }: Pick<TestBasis, "from" | "to" | "isLocked">
 ): Omit<TestBasis, "looks"> {
   const { net, margin, days } = summarize(trades)
   const long = Math.max(1, (to - from) / DAY)
@@ -55,7 +55,7 @@ export function basisOf(
     margin,
     tradesADay: trades.length / long,
     lately: trades.filter(({ entryTs }) => entryTs >= since).length / recent,
-    isUnseen,
+    isLocked,
   }
 }
 

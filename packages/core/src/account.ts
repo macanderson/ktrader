@@ -13,8 +13,9 @@ import type { Micros, Qty } from "./units"
 
 /**
  * How many contracts the best price offered each time somebody looked at an order book, by
- * the series of the market. An order of a run buys no more than one of these looks showed,
- * picked by chance. `@ktrader/live/book-offers` takes them from the bot's own signals.
+ * the series of the market. In a run all orders that take from the same side of a contract at
+ * the same moment buy together no more than one of these looks showed, picked by chance
+ * (`sim/account.ts`). `@ktrader/live/book-offers` takes them from the bot's own signals.
  */
 export type BookOffers = Readonly<Record<string, readonly Qty[]>>
 
@@ -41,8 +42,8 @@ export interface AccountSettings {
    */
   offers?: BookOffers
   /**
-   * For a series without a look at its books: the size above which an order counts as more
-   * than the best price offers. The result counts the orders that were larger: at the
+   * For an order that is held to no look, because it waits for somebody or nobody looked at
+   * the books of its series: the size above which it counts as more than the best price offers. The result counts the orders that were larger: at the
    * exchange they would have paid more than the run says. Left out it is `USUAL_OFFER`.
    * Null: nothing is counted.
    */
@@ -111,9 +112,18 @@ export interface TestBasis {
   /** Trades a day over the whole test, and over its last `RECENT_DAYS` days. A replay trades as often as the rarer of the two. */
   tradesADay: number
   lately: number
-  /** Whether these are the locked weeks, which nobody had seen when the rule was final. Every other test has days that the rule was chosen on. */
-  isUnseen: boolean
-  /** How many looks at order books say what an order could buy. Null while nobody has looked at the books of all series of the test. */
+  /**
+   * Whether these are the locked weeks, which a rule is tested on once and only after it was
+   * committed. It does not say that nobody had seen them: other rules had their look at the
+   * same weeks, and the nightly tests replay them too. On every other test the rule was chosen
+   * with some of the days in view.
+   */
+  isLocked: boolean
+  /**
+   * How many looks at order books say what an order could buy. Null when that does not hold for
+   * every order: nobody has looked at the books of a series, or a rule waits for somebody
+   * instead of taking what a book offers.
+   */
   looks: number | null
 }
 
@@ -236,12 +246,13 @@ export interface AccountResult {
    */
   unstaked?: number
   /**
-   * Orders cut down to what a look at the order book showed. They are in none of the counts
-   * above. Missing where nobody looked, and in results from before it was counted.
+   * Orders cut down to what a look at the order book had left for them. They are in none of the
+   * counts above. Missing where nobody looked, where every order waits for somebody, and in
+   * results from before it was counted.
    */
   cutToBook?: number
   /**
-   * Orders of more contracts than `settings.usualOffer`. The run filled each of
+   * Orders of more contracts than `settings.usualOffer`, among those held to no look. The run filled each of
    * them whole at the price that the data shows, which is kinder than an exchange
    * is to an order that large. Missing when nothing was counted, and in results
    * from before it was counted.
