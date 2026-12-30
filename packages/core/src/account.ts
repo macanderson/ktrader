@@ -111,6 +111,12 @@ export interface AccountResult {
   tradingDays: number
   trades: number
   /**
+   * Orders to get in that traded. A rule that buys in turns has several to a trade.
+   * `capped`, `trimmed`, and `beyondOffer` are a part of these, never of `trades`.
+   * Missing in results from before it was counted.
+   */
+  orders?: number
+  /**
    * Orders cut down to `mostContracts`, and trades left out because the cash at
    * hand did not pay for a hundredth of one, or because what was left of an order that
    * was cut is less than the smallest trade. A rule that looks again and again counts

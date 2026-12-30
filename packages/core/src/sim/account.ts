@@ -410,7 +410,8 @@ export function runAccount(input: AccountInput): AccountResult {
   let cash = start
   let worth = start
   let aside = 0
-  let [capped, trimmed, skipped, unstaked, beyond, missed] = [0, 0, 0, 0, 0, 0]
+  let [orders, capped, trimmed, beyond] = [0, 0, 0, 0]
+  let [skipped, unstaked, missed] = [0, 0, 0]
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
 
@@ -619,6 +620,7 @@ export function runAccount(input: AccountInput): AccountResult {
             }
       if (one.opens === null) continue
       const { sized, cut, isBeyond } = one.opens
+      orders++
       count(cut, 1)
       if (isBeyond) beyond++
       if (share.sized.length === 0) share.firstTs = one.ts
@@ -725,6 +727,7 @@ export function runAccount(input: AccountInput): AccountResult {
     days,
     tradingDays: tradesOn.size,
     trades: trades.length,
+    orders,
     capped,
     trimmed,
     skipped,

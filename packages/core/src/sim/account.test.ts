@@ -153,6 +153,7 @@ describe("an account that trades a rule", () => {
       days: 1,
       tradingDays: 1,
       trades: 1,
+      orders: 1,
       capped: 0,
       trimmed: 0,
       skipped: 0,
@@ -602,6 +603,7 @@ describe("an account that trades a rule", () => {
     expect(trade(EVERY_TURN, [sixty()], account)).toMatchObject({
       end: 5_000,
       trades: 0,
+      orders: 0,
       skipped: 13,
     })
   })
@@ -947,8 +949,28 @@ describe("an account that trades a rule", () => {
         missed: 1,
       })
       expect(trade(BUY, [jumping], account(100))).toMatchObject({
+        orders: 1,
         beyondOffer: 1,
         missed: 1,
+      })
+    })
+
+    it("counts every turn of a rule that buys in turns, and says how many orders there were", () => {
+      const three = (changes: Partial<AccountSettings>) =>
+        trade(
+          EVERY_TURN,
+          [sixty()],
+          money({ kind: "contracts", contracts: 3 }, changes)
+        )
+      expect(three({ usualOffer: 2 })).toMatchObject({
+        trades: 1,
+        orders: 13,
+        beyondOffer: 13,
+      })
+      expect(three({ mostContracts: 1 })).toMatchObject({
+        trades: 1,
+        orders: 13,
+        capped: 13,
       })
     })
 
@@ -971,6 +993,7 @@ describe("an account that trades a rule", () => {
       expect(trade(whileCheap, [cheap], account)).toMatchObject({
         end: DOLLAR,
         trades: 0,
+        orders: 0,
         beyondOffer: 0,
         missed: 1,
       })
