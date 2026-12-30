@@ -407,6 +407,7 @@ describe("loadJournal, on rows of its own", () => {
         picks: null,
         entries: [],
         next: null,
+        oldDaysMissing: false,
         tiers: [],
         ts: null,
       })

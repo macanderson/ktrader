@@ -172,7 +172,7 @@ describe("the old days of the journal", () => {
         undefined
       )
     } finally {
-      await test.postgres.exec("reset session authorization")
+      await test.postgres.exec("set session authorization postgres")
     }
     expect((await makeRoom(DUE + HOUR)).failed).toBeUndefined()
   })

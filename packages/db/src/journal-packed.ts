@@ -16,9 +16,10 @@
  * row of such a day are in Postgres: one that came in later, until the next run adds it to
  * the file, and every call to trade (`LEAVES`), which is in both. A reader takes each once.
  *
- * WHO NEEDS THE FILES. A reader asks Postgres first, and opens the file of a day only when
- * its answer needs rows of that day. So what lies within the kept days does not depend on
- * the document store. A file that cannot be read is an `OldDaysError`, never a shorter answer.
+ * WHO NEEDS THE FILES. A reader learns from Postgres which days are packed, and opens the
+ * file of a day only when its answer needs rows of it. So nothing within the kept days
+ * depends on the document store. A file that cannot be read is an `OldDaysError`, never a
+ * shorter answer.
  * - A list, newest first, goes on in the packed days: `newestOf`.
  * - A long list, oldest first, has them in front: `allSince`.
  * - A sum gets the table with the packed rows under it: `withPacked`.

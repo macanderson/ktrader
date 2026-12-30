@@ -461,26 +461,29 @@ contracts that have a prediction in the database (see "What is stored where").
 
 **Room in the database.** Then it moves the days of the journal that are older than
 `JOURNAL_KEEP_DAYS` out of Neon, the oldest first: the `predictions`, `tier_results` and
-`whale_orders` of one UTC day become one file in `journal-packed/`. Without that setting
-every row stays in Neon. `packages/db/src/journal-packed.ts` says how no row is lost and
-how the readers join both. `did.packed` in the answer names the days that were moved. When
-it cannot make room, the job has failed and says why.
+`whale_orders` of one UTC day become one file in `journal-packed/`, and `packed_days` says
+so. Without that setting every row stays in Neon. `packages/db/src/journal-packed.ts` says
+how no row is lost and how the readers join both. `did.packed` in the answer names the days
+that were moved. When it cannot make room, the job has failed and says why.
 
 - **When to set it.** Neon does not get smaller, it only fills the space again. So set it
   long before the 70%: with 32 the three tables stop growing after about a month. Where it
   came too late, the copying stays stopped although there is room. After the job has moved
   the old days, `vacuum full` of the three tables, by hand as their owner, gives their space
   back to Neon.
-- **What still grows:** `outcomes`, `news_items` and everything of the bots. The results
-  stay because the bots' trades of all time are counted with them.
+- **What still grows:** `outcomes`, `news_items`, the calls to buy in `predictions`, and
+  everything of the bots: `bot_equity` gets a row a minute for each run, besides the orders
+  and fills. The results stay because the bots' trades of all time are counted with them, and
+  the calls because the list of them would open the file of every day. No job moves the bots'
+  rows anywhere.
 - **How fast it fills** follows from the series that the minute job follows
   (`packages/live/src/follow.ts`). A row takes, with its indexes, about 480 bytes in
   `predictions`, 200 in `tier_results`, 290 in `whale_orders` and 240 in `outcomes`. A
   finished contract has one row in `outcomes` and at most four in `tier_results`. A
   15-minute series makes 1,440 predictions a day. An hourly one makes two for each level.
-- **The login.** The job tells Postgres that the space is free again. The login
-  `ktrader_runtime` may do that once `packages/db/scripts/logins.sql` has run in the form it
-  has now, so run it again where it ran before. Without the right only autovacuum does it.
+- **The login.** The job tells Postgres that the space is free again. Migration 0013 gives
+  `ktrader_runtime` the right to do that. Postgres skips the tables without an error when a
+  login lacks it, so the job asks in every run and fails with the line that gives the right.
 
 ## The archive job
 
@@ -655,6 +658,7 @@ a quarter of an hour behind the Blob store.
 | `tier_results`   | One per finished contract and size class        |
 | `whale_orders`   | Orders of the two biggest size classes          |
 | `news_items`     | Headlines, once each                            |
+| `packed_days`    | The days that moved to `journal-packed/`        |
 
 The minute job writes about 51 predictions a minute: the window, and 25 levels
 and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the
@@ -669,7 +673,11 @@ not set) and reports `database_full`. Then the minutes wait in the Blob store an
 minute job answers `500` each time it tries. From 70% on every copy says so in the
 minute job's `problems`, and `/api/jobs/health` answers `503`. 900 is below
 the 1 GB of Neon's free plan, so that the bots can still write their runs when the journal
-may not. Learning and trading do not read these tables: they go on. "The repair job" says how to make room.
+may not. That holds for a while only: the tables of the bots grow without an end, and at 1 GB
+Neon refuses their rows too. A bot then goes on trading and keeps the newest 2,000 rows of
+each kind for later (`MOST_UNSAVED` in `apps/bot/src/trader.ts`), and what is older is missing in its
+history. Learning and trading do not read these tables: they go on. "The repair job" says how
+to make room.
 
 ## Readers for the pages
 
@@ -680,13 +688,20 @@ that uses one has to `await connection()` first.
 A reader that takes `store` (`getDocuments()`) reads the Blob store. A reader that
 takes `db` (`getDb()`, null when there is none) reads Neon: keep its answer for a
 quarter of an hour, the data does not change faster. One that takes both reads old days
-from the Blob store, where the repair job put them. Up to 30 days it opens no such file.
+from the Blob store, where the repair job put them. It asks the Blob store for nothing that
+Neon still has, so while that is down only old days are missing.
+
+- The sums of a page go back 30 days and open no file.
+- A page of a list opens the file of each day that it reaches into: none for the newest page.
+- The list of the calls to buy opens none, however far it goes back.
+- A new list with a filter that few rows pass would open the files of every day. Keep its rows
+  in Neon as the calls are (`LEAVES`), or give it a first day.
 
 | Reader                                    | For           | Reads | Returns                                                                   |
 | ----------------------------------------- | ------------- | ----- | ------------------------------------------------------------------------- |
 | `loadNews(store)`                         | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run   |
 | `loadRecentJournal(store, now, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes           |
-| `loadJournal(db, store, now, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                   |
+| `loadJournal(db, store, now, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing` |
 | `loadScores(db, store, now, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                |
 | `loadFlowHistory(db, store, now, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                |
 | `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night         |

@@ -185,6 +185,11 @@ async function everyAnswer(from: DocumentStore = store): Promise<unknown> {
         kind: "updown",
         leftOut,
       }),
+      // These are calls, which Postgres keeps without the minutes that follow.
+      await listSettledPicks(db, from, {
+        from: start,
+        secondsLeft: { min: 300, max: 360 },
+      }),
       await sumTiers(db, from, { from: start }),
       await sumTiers(db, from, { from: start, to: DAYS[3]!, leftOut }),
       await sumTiers(db, from, { from: start, kind: "above" })
