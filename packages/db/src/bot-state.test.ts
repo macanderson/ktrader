@@ -394,6 +394,82 @@ describe("the bot's saved state", () => {
     }
   })
 
+  describe("of a run that trades several strategies", () => {
+    const good = (): BotSaved => {
+      const books = busy()
+      const legs = [
+        {
+          id: "btc",
+          rule: RULE,
+          markets: [{ series: "TEST15", share: 0.5 }],
+          checksum: "r1-0123456789abcdef0123456789ab",
+          behaviour: "r2-0123456789abcdef0123456789ab",
+        },
+        {
+          id: "eth",
+          rule: RULE,
+          markets: [
+            { series: "OTHER15", share: 1 },
+            { series: "THIRD15", share: 0.25 },
+          ],
+          checksum: "r1-1123456789abcdef0123456789ab",
+          behaviour: "r2-1123456789abcdef0123456789ab",
+        },
+      ]
+      return {
+        ...books,
+        run: books.run && { ...books.run, legs },
+        // Each strategy remembers a market under its own name.
+        rules: { [`btc|${TICKER}`]: NEW_RULE_STATE },
+        lease,
+      }
+    }
+
+    it("comes back with every strategy, its series, and its shares", async () => {
+      const saved = good()
+      const etag = await replaceBotState(store, owner, saved, null)
+      expect(await readBotState(store, owner)).toEqual({
+        saved,
+        etag,
+        problem: null,
+      })
+    })
+
+    it("is refused when a strategy is damaged", async () => {
+      const saved = good()
+      const [first, second] = saved.run?.legs ?? []
+      const damaged: unknown[] = [
+        "btc",
+        [{ ...first, id: "Not a name" }, second],
+        [{ ...first, checksum: "abc" }, second],
+        [{ ...first, behaviour: undefined }, second],
+        [{ ...first, markets: [{ series: "TEST15" }] }, second],
+        [{ ...first, rule: { ...RULE, market: "?" } }, second],
+        [first, {}],
+      ]
+      for (const legs of damaged) {
+        await write({ ...saved, run: { ...saved.run, legs } })
+        const reading = await readBotState(store, owner)
+        expect(reading.saved, JSON.stringify(legs)).toBe(null)
+        expect(reading.problem).not.toBe(null)
+      }
+    })
+
+    it("is refused without the advice to move it away when a newer version wrote one of the strategies", async () => {
+      const saved = good()
+      const legs = saved.run?.legs?.map((leg, index) =>
+        index === 1
+          ? { ...leg, rule: { ...leg.rule, schemaVersion: 1_000 } }
+          : leg
+      )
+      await write({ ...saved, run: { ...saved.run, legs } })
+      const { saved: read, problem } = await readBotState(store, owner)
+      expect(read).toBe(null)
+      expect(problem).toContain("written by a newer version")
+      expect(problem).not.toContain("move it away")
+    })
+  })
+
   it("is refused without the advice to move it away when a newer version wrote it", async () => {
     const good: BotSaved = { ...busy(), lease }
     const run = good.run && {

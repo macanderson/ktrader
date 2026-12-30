@@ -55,7 +55,12 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import { isLegId } from "@ktrader/core/plan-legs"
-import type { PlanLeg, PlanMarket, SetPlan } from "@ktrader/core/plan-legs"
+import type {
+  LegStatus,
+  PlanLeg,
+  PlanMarket,
+  SetPlan,
+} from "@ktrader/core/plan-legs"
 import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
@@ -552,9 +557,29 @@ export const assignRule = (
   owner: BotOwner,
   now: number,
   rule: Rule
+): Promise<void> => assignPlan(store, owner, now, planFor(rule))
+
+/**
+ * Puts several strategies on duty, side by side: each trades the series it names
+ * with its share of the stake. The bot goes on with them the way it does after
+ * `assignRule`. Check the set with `planProblem` first: this writes what it is given.
+ */
+export const assignSet = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  legs: readonly PlanLeg[]
+): Promise<void> =>
+  assignPlan(store, owner, now, { kind: "set", legs: [...legs] })
+
+const assignPlan = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  plan: BotPlan
 ): Promise<void> =>
   changeBotControl(store, owner, now, (current) => ({
-    plan: planFor(rule),
+    plan,
     ...(paperRunStart(current) !== null && {
       limits: PAPER_LIMITS,
       money: { ...DEFAULT_MONEY, openedTs: now },
@@ -635,6 +660,16 @@ const isEdgeStatus = shape<EdgeStatus>({
   sentence: isText,
 })
 
+/** The page shows what each strategy made as it is, so a list that it cannot read is left out. */
+const isLegStatus = shape<LegStatus>({
+  id: isLegId,
+  strategy: isId,
+  markets: listOf(isPlanMarket),
+  pnl: isInteger,
+  fees: isInteger,
+  edge: orNull(isEdgeStatus),
+})
+
 /** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
@@ -686,7 +721,7 @@ const isTurn = shape<BotTurn>({
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, counts, worth, edge, ...rest } = saved
+  const { turns, counts, worth, edge, sets, legs, ...rest } = saved
   const report = readTurnReport(counts)
   return {
     ...rest,
@@ -694,6 +729,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(report && { counts: report }),
     ...(isInteger(worth) && { worth }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
+    ...(sets === true && { sets }),
+    ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
   }
 }
 

@@ -270,6 +270,60 @@ describe("the chain of the signal log", () => {
     }
   })
 
+  it("keeps the strategies of a run and the strategy of each signal, and finds a damaged one", () => {
+    const run: SignalLine = {
+      kind: "run",
+      ts: NOW,
+      runId: "run-1",
+      mode: "paper",
+      rule: { checksum: "r1-0f3a9c2d41b7e85c6a1d9e04b3f7", counted: false },
+      limits: DEFAULT_LIMITS,
+      legs: [
+        {
+          id: "btc",
+          checksum: "r1-0f3a9c2d41b7e85c6a1d9e04b3f7",
+          markets: [{ series: "TEST15", share: 0.5 }],
+        },
+        {
+          id: "eth",
+          checksum: "r1-1f3a9c2d41b7e85c6a1d9e04b3f7",
+          markets: [{ series: "OTHER15", share: 1 }],
+        },
+      ],
+    }
+    const bought: SignalLine = { ...signal(2), leg: "eth" }
+    const first = chainSignal(NO_SIGNALS, run)
+    const second = chainSignal({ seq: first.seq, hash: first.hash }, bought)
+    expect(checkSignals([first, second])).toMatchObject({ ok: true, count: 2 })
+    expect(JSON.parse(JSON.stringify([first, second]))).toEqual([first, second])
+    // The hash covers the strategies: another share is another line.
+    const other = {
+      ...first,
+      line: { ...run, legs: run.legs?.map((leg) => ({ ...leg, markets: [] })) },
+    }
+    expect(checkSignals([other, second])).toMatchObject({ ok: false, at: 1 })
+    for (const line of [
+      { ...run, legs: "btc" },
+      { ...run, legs: [{ id: "Not a name", checksum: "abc", markets: [] }] },
+      { ...run, legs: [{ id: "btc" }] },
+    ])
+      expect(checkSignals([{ ...first, line }, second])).toMatchObject({
+        ok: false,
+        at: 1,
+        problem: "Line 1 is damaged: it is not a signal line.",
+      })
+    expect(
+      checkSignals([
+        first,
+        { ...second, line: { ...bought, leg: "Not a name" } },
+      ])
+    ).toMatchObject({
+      ok: false,
+      at: 2,
+      problem: "Line 2 is damaged: it is not a signal line.",
+    })
+  })
+
   it("finds a log that was written anew from some line on", () => {
     const entries = chain(8)
     // Everything from line 5 on is replaced by a chain that adds up.

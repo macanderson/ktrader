@@ -17,6 +17,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { market } from "@ktrader/core/sim/testing"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
@@ -26,6 +27,7 @@ import { type DocumentStore, memoryStore } from "./blob"
 import {
   armBot,
   assignRule,
+  assignSet,
   changeBotControl,
   clearBotOrder,
   readBotControl,
@@ -43,6 +45,19 @@ import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const other: Viewer = { userId: "other", role: "member" }
+
+/** Two strategies side by side: one on two series with a share each, one on a third. */
+const LEGS: PlanLeg[] = [
+  {
+    id: "btc",
+    rule: RULE,
+    markets: [
+      { series: "TEST15", share: 0.5 },
+      { series: "OTHER15", share: 0.25 },
+    ],
+  },
+  { id: "eth", rule: LEARNED_ODDS, markets: [{ series: "THIRD15", share: 1 }] },
+]
 
 let store: DocumentStore
 beforeEach(() => {
@@ -89,6 +104,45 @@ describe("the bot's control document", () => {
       control: armed,
       problem: null,
     })
+  })
+
+  it("keeps a plan of several strategies, each with its series and its shares", async () => {
+    const set: BotControl = { ...armed, plan: { kind: "set", legs: LEGS } }
+    await store.write(FILE, JSON.stringify(set))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: set,
+      problem: null,
+    })
+  })
+
+  it("means off when a strategy of the plan is damaged", async () => {
+    const [first, second] = LEGS
+    const broken: unknown[] = [
+      // A name that does not fit into an order id.
+      [{ ...first, id: "Not a name" }, second],
+      [{ ...first, id: "" }, second],
+      [{ ...first, rule: { ...RULE, market: "?" } }, second],
+      [{ ...first, rule: undefined }, second],
+      [{ ...first, markets: "TEST15" }, second],
+      [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [{ ...first, markets: [{ series: "TEST15", share: "half" }] }, second],
+      [{ ...first, markets: [{ series: 15, share: 1 }] }, second],
+      [{ ...first, shares: 1 }, second],
+      [first, "eth"],
+      "btc",
+    ]
+    for (const legs of broken) {
+      const text = JSON.stringify({ ...armed, plan: { kind: "set", legs } })
+      await store.write(FILE, text)
+      expect(await readBotControl(store, owner), text).toEqual({
+        control: off,
+        problem: "damaged",
+      })
+    }
+    // A set and a rule in one plan is neither.
+    const both = { kind: "set", legs: LEGS, rule: RULE }
+    await store.write(FILE, JSON.stringify({ ...armed, plan: both }))
+    expect((await readBotControl(store, owner)).problem).toBe("damaged")
   })
 
   it("reads a plan that picked among several rules as no plan", async () => {
@@ -384,6 +438,56 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(stopped)
   })
 
+  it("keeps what each strategy of a run made, and does without the list when it is damaged", async () => {
+    const legs: LegStatus[] = [
+      {
+        id: "btc",
+        strategy: "b1-0f3a9c2d41b7e85c6a1d9e04b3f7",
+        markets: [{ series: "TEST15", share: 0.5 }],
+        pnl: -1_250_000,
+        fees: 40_000,
+        edge: null,
+      },
+      {
+        id: "eth",
+        strategy: "b1-1f3a9c2d41b7e85c6a1d9e04b3f7",
+        markets: [{ series: "THIRD15", share: 1 }],
+        pnl: 3_000_000,
+        fees: 70_000,
+        edge: {
+          share: 0.5,
+          measured: 0.42,
+          orders: 12,
+          contracts: 30,
+          expected: 900_000,
+          made: 380_000,
+          follows: true,
+          sentence: "About half of the edge arrived.",
+        },
+      },
+    ]
+    await writeBotStatus(store, owner, { ...status, sets: true, legs })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      sets: true,
+      legs,
+    })
+    const [first, second] = legs
+    for (const broken of [
+      "btc",
+      [{ ...first, id: "Not a name" }, second],
+      [{ ...first, pnl: 1.5 }, second],
+      [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [first, { ...second, edge: { share: 2 } }],
+      [first, {}],
+    ]) {
+      const saved = { ...status, sets: "yes", legs: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      // The rest of the status is still good, and a page reads it.
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("is nothing when it is damaged", async () => {
     for (const broken of [
       "{",
@@ -509,6 +613,35 @@ describe("the commands", () => {
       plan: planFor(RULE),
       revision: before.revision + 1,
       updatedTs: NOW + 1,
+    })
+  })
+
+  it("put several strategies on duty and leave everything else as it is", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const before = await read()
+    await assignSet(store, owner, NOW + 1, LEGS)
+    expect(await read()).toEqual({
+      ...before,
+      revision: before.revision + 1,
+      updatedTs: NOW + 1,
+      plan: { kind: "set", legs: LEGS },
+    })
+    // And back to one rule.
+    await assignRule(store, owner, NOW + 2, RULE)
+    expect((await read()).plan).toEqual(planFor(RULE))
+  })
+
+  it("end the 90-day run when several strategies are assigned, in a new account", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    expect(paperRunStart(await read())).not.toBe(null)
+    await assignSet(store, owner, NOW + 5, LEGS)
+    const control = await read()
+    expect(paperRunStart(control)).toBe(null)
+    expect(control).toMatchObject({
+      enabled: true,
+      plan: { kind: "set", legs: LEGS },
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 5 },
     })
   })
 

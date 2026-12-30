@@ -29,6 +29,7 @@ export { type BotOwner, botFolder } from "./bot-owner"
 export {
   armBot,
   assignRule,
+  assignSet,
   changeBotControl,
   clearBotOrder,
   type ControlReading,
