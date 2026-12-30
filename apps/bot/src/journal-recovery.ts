@@ -193,14 +193,14 @@ export async function withLostOrders(
     }
     rules[key] = { ...before, entries, sent: Math.max(before.sent, number) }
   }
-  const shard = newest?.shard ?? shardOf(saved)
+  const shard = newest?.shard ?? shardOf(books)
   return {
     saved: {
       ...saved,
       ledger,
       markets,
       rules,
-      ...(shard !== shardOf(saved) && { shard }),
+      ...(shard !== shardOf(books) && { shard }),
     },
     count,
   }
