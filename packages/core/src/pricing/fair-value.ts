@@ -36,7 +36,7 @@ export interface Distribution {
  * 8 is what the 15-minute study used. On the hourly strikes 4 and 5 did equally
  * well until the last 15 minutes, where 4 was slightly better. Both beat 8.
  */
-const WINDOW_TAILS = 8
+export const WINDOW_TAILS = 8
 export const HOURLY_TAILS = 5
 
 /**
