@@ -10,6 +10,7 @@ import { triesBar, type TriesBar } from "@ktrader/core/tries"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import {
   type Check,
+  isBoolean,
   isCount,
   isId,
   isMoment,
@@ -40,8 +41,10 @@ export interface RunAnswer {
   startedTs: number
   /** Nobody works on it from then on: its function is cut off, or it broke off before. */
   cutOffTs: number
-  /** What `backtest_run` answers. Null while the run is at work. */
+  /** What `backtest_run` answers. Null while there is no result. */
   answer: Answer<object> | null
+  /** The answer has the result, and nothing of the checks yet: they are still at work. */
+  isChecking: boolean
 }
 
 const isAnswer: Check<Answer<object>> = (value): value is Answer<object> =>
@@ -58,6 +61,7 @@ const isRunAnswer = shape<RunAnswer>({
   startedTs: isMoment,
   cutOffTs: isMoment,
   answer: orNull(isAnswer),
+  isChecking: isBoolean,
 })
 
 /** @param run Letters, digits and dashes: the contract of `backtest_result` lets nothing else through. */
@@ -134,9 +138,9 @@ const fromRecord = (
   })
 
 /**
- * The answer of a run: what `backtest_run` answered or would have, or how it stands. Without
- * a kept answer the record of runs decides, so a run that has a result never passes for one
- * that broke off.
+ * The answer of a run: what `backtest_run` answered or would have, or how it stands. A run
+ * that was cut off during its checks has the answer without them. Without a kept answer the
+ * record of runs decides, so a run that has a result never passes for one that broke off.
  */
 export async function readAnswer(
   store: DocumentStore,
@@ -151,12 +155,14 @@ export async function readAnswer(
       "no_run",
       "The server has no answer of a run with this id. It keeps those of backtest_run and backtest_look. What a run on the Backtest page came to is under newestRuns in backtest_setup."
     )
-  if (value.answer) return value.answer
+  const isOver = now >= value.cutOffTs
+  if (value.answer)
+    return value.isChecking && !isOver ? atWork(value) : value.answer
   const record = await readRecord(store, viewer, value.datasetId)
   const recorded =
     record === "damaged" ? undefined : record.runs.find(({ id }) => id === run)
   const end = recorded?.end ?? null
-  if (now < value.cutOffTs && (end === null || now < end.ts + KEEPING_MS))
+  if (!isOver && (end === null || now < end.ts + KEEPING_MS))
     return atWork(value)
   if (recorded && end?.kind === "result")
     return fromRecord(recorded, end, value.tried)

@@ -190,6 +190,13 @@ const followsEdge = z.strictObject({
 /** How many of the newest open days `backtest_run` reads when nobody says which. */
 export const DAYS_OF_A_BACKTEST = 30
 
+const asJob = z
+  .boolean()
+  .default(false)
+  .describe(
+    "Answer at once with the id of the run and go on without anybody waiting. backtest_result has the result."
+  )
+
 /** The inputs of the Backtest page. What is left out is what the page opens with. */
 const testDays = {
   dataset: z
@@ -418,7 +425,7 @@ export const CAPABILITIES = {
   backtest_run: capability({
     title: "Run a backtest",
     description:
-      "Replays a strategy or a new rule on the open days and answers with the result, the days it read, and what the runs so far ask of it. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. A run over many days, or on hourly levels, can take minutes: use asJob then. Give either strategy or rule.",
+      "Replays a strategy or a new rule on the open days and answers with the result, the days it read, and what the runs so far ask of it. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. A run over many days, or on hourly levels, can take minutes: use asJob then. When the connection breaks before the answer, do not start it again: newestRuns in backtest_setup has its id for backtest_result. Give either strategy or rule.",
     needs: "backtest",
     effect: "study",
     input: z.strictObject({
@@ -437,18 +444,13 @@ export const CAPABILITIES = {
         .describe(
           `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
         ),
-      asJob: z
-        .boolean()
-        .default(false)
-        .describe(
-          "Answer at once with the id of the run and go on without anybody waiting. backtest_result has the result."
-        ),
+      asJob,
     }),
   }),
   backtest_result: capability({
     title: "Read the result of a backtest",
     description:
-      "The answer of a run that backtest_run started, also when it runs as a job or when the connection broke before the answer came. Says so while the run is still at work. Reading is no new run and is not counted.",
+      "The answer of a run that backtest_run or backtest_look started, also when it runs as a job or when the connection broke before the answer came. Says so while the run is still at work. Reading is no new run and is not counted.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -456,18 +458,19 @@ export const CAPABILITIES = {
         .string()
         .regex(/^[\w-]{1,100}$/)
         .describe(
-          "The id of the run, from backtest_run or from newestRuns in backtest_setup."
+          "The id of the run, from the capability that started it or from newestRuns in backtest_setup."
         ),
     }),
   }),
   backtest_look: capability({
     title: "Use the one look at the locked weeks",
     description:
-      "Runs a committed rule on the locked weeks. A rule gets this once, ever.",
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever. It can take minutes: use asJob then. When the connection breaks before the answer, newestRuns in backtest_setup has the id of the run for backtest_result.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
       ...testDays,
+      asJob,
       ruleId: z
         .string()
         .max(200)

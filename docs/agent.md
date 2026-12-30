@@ -120,7 +120,8 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    ```
 
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
-   was not done, and the command says why.
+   was not done, and the command says why, or that the connection broke before the answer: then
+   it says to look first, because the command may be done.
 
    `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
    in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at

@@ -9,6 +9,7 @@ import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { postChecks } from "../../lib/backtest/checks-run"
 import { runTicket } from "../../lib/backtest/run"
 import { commit, readSetup } from "../../lib/backtest/server/service"
 import {
@@ -21,8 +22,9 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 import { accountOf, runHere } from "./backtests"
 import { type Asker, invoke } from "./invoke"
 
-/** As it is, until a test lets it fail. */
+/** As they are, until a test lets one fail or never end. */
 vi.mock("../../lib/backtest/run", { spy: true })
+vi.mock("../../lib/backtest/checks-run", { spy: true })
 
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
@@ -138,6 +140,7 @@ it("says that a rule with nightly numbers has no day to be tested on yet", async
 /** What `runHere` gets beside the request, as the contract fills it in. */
 const ASKED = {
   checks: false,
+  asJob: false,
   account: {
     startDollars: 100,
     sizing: { kind: "contracts", contracts: 1 },
@@ -148,18 +151,37 @@ const ASKED = {
   },
 } as const
 
-/** Twelve open days and the eight newest locked, and a way to ask with one line. */
-async function bench() {
+/**
+ * Twelve open days and the eight newest locked, and a way to ask with one line.
+ *
+ * @param empty The days, counted back from today, that nothing came back for.
+ * @param short The days that lack one event.
+ */
+async function bench(
+  empty: readonly number[] = [],
+  short: readonly number[] = []
+) {
   const tools = testTools()
+  const days = sampleDays({
+    firstDay: TODAY - 20 * DAY,
+    days: 20,
+    perDay: 24,
+    withOdds: true,
+  }).map((markets, at) => ({ markets, daysAgo: 20 - at }))
+  const full = days.filter(({ daysAgo }) => !empty.includes(daysAgo))
   await publishSample(
     tools.store,
-    sampleDays({
-      firstDay: TODAY - 20 * DAY,
-      days: 20,
-      perDay: 24,
-      withOdds: true,
-    }),
-    TODAY - 8 * DAY
+    full.map(({ markets }) => markets),
+    TODAY - 8 * DAY,
+    SAMPLE_DATASET,
+    Object.fromEntries(
+      full.map(({ daysAgo }, at) => [at, short.includes(daysAgo) ? 1 : 0])
+    ),
+    empty.map((daysAgo) => ({
+      from: TODAY - daysAgo * DAY,
+      to: TODAY - (daysAgo - 1) * DAY,
+      missingEvents: 24,
+    }))
   )
   const asker: Asker = { viewer: OWNER, tools, via: "cli", conversation: null }
   const ask = async (name: string, input: object) => {
@@ -218,17 +240,39 @@ describe("the days of a run", () => {
       })
   })
 
+  it("have those named that had no data, and no other day", async () => {
+    // One before the period, one in it and one that is locked. The day in it that lacks one event has data.
+    const { run } = await bench([19, 14, 5], [13])
+    const asked = { firstDay: day(16), lastDay: day(11) }
+    expect(await run(asked)).toMatchObject({
+      firstDay: day(16),
+      lastDay: day(11),
+      days: 5,
+      daysWithoutData: [day(14)],
+      eventsMissingFromTheData: 25,
+    })
+    expect(await run()).toMatchObject({ daysWithoutData: [day(19), day(14)] })
+  })
+
   it("are refused when one is locked, and then no locked day is read and no run counts", async () => {
     const { tools, run, tries } = await bench()
     const reads = await watchReads(tools)
-    for (const input of [
-      { firstDay: day(8), lastDay: day(8) },
-      { firstDay: day(12), lastDay: day(1) },
-      { lastDay: day(1) },
-    ])
+    const asked: [input: object, locked: number][] = [
+      [{ firstDay: day(8), lastDay: day(8) }, 8],
+      [{ firstDay: day(12), lastDay: day(1) }, 8],
+      [{ firstDay: day(3), lastDay: day(1) }, 3],
+      [{ lastDay: day(1) }, 8],
+      [{ lastDay: day(1), lastDays: 2 }, 8],
+      // Without a last day: the newest days, as whoever names only the first one means them.
+      [{ firstDay: day(8) }, 8],
+      [{ firstDay: day(3) }, 3],
+      // Today has no data yet, and is locked like the days before it.
+      [{ firstDay: day(0) }, 0],
+    ]
+    for (const [input, locked] of asked)
       expect(await run(input), JSON.stringify(input)).toMatchObject({
         refused: "locked",
-        error: `${day(8)} is locked. The open days are ${day(20)} to ${day(9)}. A rule reads the locked weeks once, with backtest_look.`,
+        error: `${day(locked)} is locked. The open days are ${day(20)} to ${day(9)}. A rule reads the locked weeks once, with backtest_look.`,
       })
     expect(reads.days()).toBe(0)
     expect(await tries()).toBe(0)
@@ -271,11 +315,11 @@ describe("the days of a run", () => {
 })
 
 /** A bench with a rule that is final and was tried on the open days, and its one look. */
-async function lookBench() {
+async function lookBench(empty: readonly number[] = []) {
   const database = await openTestDatabase()
   onTestFinished(() => database.close())
   await ensureSchema(database.db)
-  const one = await bench()
+  const one = await bench(empty)
   const { tools, asker, run } = one
   const backtest = {
     ...tools.backtest,
@@ -286,8 +330,10 @@ async function lookBench() {
   await run()
   return {
     ...one,
-    /** What `backtest_look` does once the owner said yes. */
-    look: async () => {
+    ruleId: saved.value.rule.id,
+    asker: { ...asker, tools: { ...tools, backtest } },
+    /** What `backtest_look` does. */
+    look: async (input: { checks?: boolean } = {}) => {
       const answer = await runHere(
         {
           datasetId: SAMPLE_DATASET,
@@ -295,7 +341,7 @@ async function lookBench() {
           ruleId: saved.value.rule.id,
           reaction: BOT_REACTION,
         },
-        ASKED,
+        { ...ASKED, ...input },
         { ...asker, tools: { ...tools, backtest } }
       )
       return answer.ok
@@ -306,16 +352,37 @@ async function lookBench() {
 }
 
 it("names the locked days that a look tested, and says how many it only learned from", async () => {
-  const { look, result } = await lookBench()
+  const { look, result } = await lookBench([15, 5])
   const answer = await look()
   expect(answer).toMatchObject({
     isLockedLook: true,
     firstDay: day(8),
     lastDay: day(1),
-    days: 8,
-    openDaysToLearnFrom: 12,
+    days: 7,
+    daysWithoutData: [day(5)],
+    openDaysToLearnFrom: 11,
   })
   expect(await result(answer.run)).toEqual(answer)
+})
+
+it("runs a look as a job, and the log of changes keeps its id", async () => {
+  const { asker, ruleId, result } = await lookBench()
+  const answer = await invoke(
+    "backtest_look",
+    { dataset: SAMPLE_DATASET, ruleId, asJob: true },
+    asker
+  )
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  const { done } = answer.value.value as { done: string }
+  expect(done).toMatch(/^The look is used up.*"state":"running"/)
+  const run = /"run":"([^"]+)"/.exec(done)?.[1]
+  await Promise.all(asker.tools.goingOn)
+  expect(await result(run)).toMatchObject({
+    state: "done",
+    run,
+    isLockedLook: true,
+    days: 8,
+  })
 })
 
 it("refuses a largest trade below the smallest one, before the run counts", async () => {
@@ -390,6 +457,23 @@ async function held() {
   }
 }
 
+/** Holds the checks of the next run back when they begin, for good unless `goOn` is called. */
+async function holdChecks() {
+  const { postChecks: check } = await vi.importActual<
+    typeof import("../../lib/backtest/checks-run")
+  >("../../lib/backtest/checks-run")
+  let goOn = (): void => undefined
+  const gate = new Promise<void>((resolve) => (goOn = resolve))
+  const begun = new Promise<void>((begin) => {
+    vi.mocked(postChecks).mockImplementationOnce(async (...asked) => {
+      begin()
+      await gate
+      await check(...asked)
+    })
+  })
+  return { begun, goOn: () => goOn() }
+}
+
 describe("a run as a job", () => {
   it("answers at once, goes on alone, and gives the answer that the request would have had", async () => {
     const { run, result, tries, open } = await held()
@@ -441,10 +525,84 @@ describe("a run as a job", () => {
     expect(await tries()).toBe(0)
   })
 
+  it("is at work until its checks are over, however long they take", async () => {
+    const { tools, run, result } = await bench()
+    const checks = await holdChecks()
+    const started = await run({ asJob: true, checks: true })
+    await checks.begun
+    tools.clock.now += 600_000
+    expect(await result(started.run)).toEqual(started)
+    checks.goOn()
+    await Promise.all(tools.goingOn)
+    expect(await result(started.run)).toMatchObject({
+      state: "done",
+      checks: { summary: expect.any(String) as string },
+    })
+  })
+
   it("is not known under an id that no run has", async () => {
     const { result } = await bench()
     expect(await result("gone")).toMatchObject({ refused: "no_run" })
     expect(await result("../approvals")).toMatchObject({ refused: "bad_input" })
+  })
+})
+
+describe("a run that is cut off during its checks", () => {
+  const recordOf = async ({ backtest }: TestTools) =>
+    (await readSetup(backtest)).datasets[0]?.runs[0]
+  const NO_CHECKS = "The checks could not be worked out for this run."
+
+  it("has its result in the record before they begin, and answers without them", async () => {
+    const whole = await (await bench()).run({ checks: true })
+    const { tools, run, result, tries } = await bench()
+    const { begun } = await holdChecks()
+    const started = await run({ asJob: true, checks: true })
+    await begun
+    expect((await recordOf(tools))?.end).toMatchObject({
+      kind: "result",
+      verdict: whole.verdict,
+      ts: NOW,
+    })
+    expect(await result(started.run)).toEqual(started)
+    tools.clock.now = tools.cutOffTs()
+    expect(await result(started.run)).toEqual({ ...whole, checks: NO_CHECKS })
+    expect(await tries()).toBe(1)
+  })
+
+  it("does not take the result of a rule's one look with it", async () => {
+    const whole = await (await lookBench()).look()
+    const { tools, look, result } = await lookBench()
+    const { begun } = await holdChecks()
+    void look({ checks: true })
+    await begun
+    tools.clock.now = tools.cutOffTs()
+    expect(await result(whole.run)).toEqual({ ...whole, checks: NO_CHECKS })
+  })
+
+  it("has what the record has when the answer could not be kept either", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const { tools, run, result } = await bench()
+    const { begun } = await holdChecks()
+    const started = await run({ asJob: true, checks: true })
+    vi.spyOn(tools.store, "write").mockRejectedValue(new Error("Down."))
+    await begun
+    tools.clock.now = tools.cutOffTs()
+    expect(await result(started.run)).toMatchObject({
+      state: "done",
+      leftOut: expect.stringMatching(/the checks/) as string,
+    })
+  })
+
+  it("answers without them at once when a fault ends them", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.mocked(postChecks).mockRejectedValueOnce(new Error("A fault."))
+    const { tools, run, result } = await bench()
+    const started = await run({ asJob: true, checks: true })
+    await Promise.all(tools.goingOn)
+    expect(await result(started.run)).toMatchObject({
+      state: "done",
+      checks: NO_CHECKS,
+    })
   })
 })
 
