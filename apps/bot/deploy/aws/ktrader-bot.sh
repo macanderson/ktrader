@@ -14,6 +14,9 @@ IMAGES=ghcr.io/macanderson/ktrader-bot
 PARTS=(apps/bot packages/contracts packages/core packages/db packages/feeds
   packages/kalshi packages/live packages/vault pnpm-lock.yaml)
 PROBLEM=/run/ktrader/release-problem
+# What the owner was told already, and the messages that wait to be sent. systemd names
+# the folder for the heartbeat. It is on the disk, so that a restart repeats nothing.
+MESSAGES=${STATE_DIRECTORY:-/var/lib/ktrader-bot}
 
 say() { echo "ktrader-bot: $*"; }
 fail() {
@@ -99,9 +102,13 @@ build() {
 fill() {
   docker tag ktrader-bot:next "ktrader-bot:$1"
   docker image prune -f >/dev/null
+  # The layers of old builds are no images. Left alone, they fill the disk update by update.
+  docker builder prune -f --filter until=168h >/dev/null ||
+    say "the layers of old builds could not be removed. The update goes on."
 }
 
 setup() {
+  command -v jq >/dev/null || dnf install -y jq
   install -m 755 "$HERE/ktrader-bot.sh" /usr/local/bin/ktrader-bot
   install -m 644 "$HERE/ktrader-bot@.service" \
     "$HERE/ktrader-bot-heartbeat.service" "$HERE/ktrader-bot-heartbeat.timer" \
@@ -122,23 +129,90 @@ take_turn() {
   docker rm -f ktrader-bot-release >/dev/null 2>&1 || true
 }
 
-# Called by systemd once a minute. It tells AWS that the bot is alive, and stays
-# silent when it is not: an alarm waits for that silence. See stack.yaml.
+# Called by systemd once a minute. It tells AWS that both bots are alive, and stays
+# silent when one is not: an alarm waits for that silence. See stack.yaml. It also sends
+# the owner a message about what is new: apps/bot/deploy/aws/messages.mjs.
 heartbeat() {
-  local now
+  local now news code=0
   now=$(place)
   # The same version as the bot, in a container of its own, so that it takes nothing
-  # from the bot's memory. It ends with an error when the bot shows no sign of life.
+  # from the bot's memory. It ends with an error when a bot shows no sign of life.
   # --mount and not --volume: that one would make a folder in the place of a missing file.
-  docker run --rm --name ktrader-bot-heartbeat \
+  news=$(docker run --rm --interactive --name ktrader-bot-heartbeat \
     --read-only --tmpfs /tmp \
     --cap-drop ALL --security-opt no-new-privileges \
     --memory 256m --log-driver none \
     --mount "type=bind,source=/run/ktrader/bot-$now.env,target=/run/ktrader/bot.env,readonly" \
     "ktrader-bot:$now" \
-    node --env-file=/run/ktrader/bot.env --import tsx deploy/aws/heartbeat.mjs
-  aws cloudwatch put-metric-data --region "$REGION" \
-    --namespace ktrader/bot --metric-name Heartbeat --value 1
+    node --env-file=/run/ktrader/bot.env --import tsx deploy/aws/heartbeat.mjs messages \
+    < <(server_facts "$now")) || code=1
+  # The sign of life comes first. Nothing about a message may keep it back.
+  if ((code == 0)); then
+    aws cloudwatch put-metric-data --region "$REGION" \
+      --namespace ktrader/bot --metric-name Heartbeat --value 1 || code=1
+  fi
+  tell_owner "$news" || say "a message could not be sent. It is tried again in a minute." >&2
+  return "$code"
+}
+
+# What only the server knows, and what the owner was told already.
+server_facts() {
+  local restarts
+  restarts=$(systemctl show --property NRestarts --value "ktrader-bot@$1" || true)
+  [[ $restarts =~ ^[0-9]+$ ]] || restarts=0
+  jq -n --arg boot "$(cat /proc/sys/kernel/random/boot_id)" --arg place "$1" \
+    --argjson restarts "$restarts" --arg memory "$(cat "$MESSAGES/memory.json" 2>/dev/null || true)" \
+    '{memory: $memory, server: {boot: $boot, place: $place, restarts: $restarts}}'
+}
+
+# Where messages go: the topic that the stack has made. Empty while the stack is older
+# than that, or while nobody has opened the link in the first e-mail of AWS. AWS would
+# throw away what is sent before then.
+open_topic() {
+  local topic count
+  topic=$(optional_parameter ALARM_TOPIC) || return 1
+  [[ -n $topic ]] || return 0
+  count=$(aws sns get-topic-attributes --region "$REGION" --topic-arn "$topic" \
+    --query Attributes.SubscriptionsConfirmed --output text) || return 1
+  if [[ $count != 0 ]]; then echo "$topic"; fi
+}
+
+# Sends what is new. A message is on the disk before the memory says that it was told, and
+# it leaves the disk once AWS has it. So nothing is lost when this is cut off or AWS does
+# not answer, and the next minute goes on from there.
+tell_owner() {
+  local news=$1 topic="" file
+  # A version from before there were messages says something else.
+  jq -e 'type == "object" and has("memory")' <<<"$news" >/dev/null 2>&1 || news=""
+  mkdir -p "$MESSAGES/waiting" || return 1
+  if [[ -n $news ]] && jq -e '.messages | length > 0' <<<"$news" >/dev/null ||
+    [[ -n $(ls "$MESSAGES/waiting") ]]; then
+    topic=$(open_topic) || return 1
+    # Nothing is remembered, so it is told once there is somebody to tell.
+    if [[ -z $topic ]]; then
+      say "there is something to tell the owner, and no confirmed e-mail address: docs/bot-on-aws.md."
+      return 0
+    fi
+  fi
+  if [[ -n $news ]]; then
+    while read -r message; do
+      file=$MESSAGES/waiting/$(jq -r .id <<<"$message")
+      echo "$message" >"$file.part" || return 1
+      mv "$file.part" "$file.json" || return 1
+    done < <(jq -c '.messages[]' <<<"$news")
+    jq -c .memory <<<"$news" >"$MESSAGES/memory.part" || return 1
+    mv "$MESSAGES/memory.part" "$MESSAGES/memory.json" || return 1
+  fi
+  for file in "$MESSAGES"/waiting/*.json; do
+    [[ -e $file ]] || continue
+    send "$topic" "$(jq -r .subject "$file")" "$(jq -r .text "$file")" || return 1
+    rm "$file"
+  done
+}
+
+send() {
+  aws sns publish --region "$REGION" --topic-arn "$1" --subject "$2" --message "$3" >/dev/null || return 1
+  say "sent the owner a message: $2"
 }
 
 pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
@@ -501,6 +575,16 @@ heartbeat)
   . /etc/ktrader/aws.conf
   heartbeat
   ;;
+message)
+  # shellcheck source=/dev/null
+  . /etc/ktrader/aws.conf
+  topic=$(open_topic) || fail "AWS did not answer. Try it again."
+  [[ -n $topic ]] ||
+    fail "no confirmed e-mail address. Update the stack with it, and open the link that AWS sends there: docs/bot-on-aws.md."
+  send "$topic" "ktrader: a message to try it out" \
+    "Messages from the bot's server arrive. This one was asked for with \"ktrader-bot message\"." ||
+    fail "AWS did not take the message."
+  ;;
 status)
   now=$(place)
   say "commit $(commit_in "$now")"
@@ -515,6 +599,7 @@ ktrader-bot stop               end it cleanly until "start" or until the server 
                                After five minutes AWS sends the message that it is silent
 ktrader-bot start              start it again
 ktrader-bot restart            end it cleanly and start it with changed keys
+ktrader-bot message            send the owner a message, to see that it arrives
 ktrader-bot update <commit>    run another commit of main. The old version trades until the new one is ready
 journalctl -fu 'ktrader-bot@*'  what it says
 journalctl -u ktrader-bot-heartbeat -n 5  when it last showed a sign of life

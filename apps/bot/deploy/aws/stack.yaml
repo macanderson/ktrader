@@ -18,8 +18,8 @@ Parameters:
     AllowedPattern: "[^@\\s]+@[^@\\s]+\\.[^@\\s]+"
     ConstraintDescription: must be one e-mail address
     Description: >-
-      Where a message goes when the bot shows no sign of life. AWS first sends a
-      link to this address, and nothing arrives until somebody has opened it.
+      Where a message goes when a bot shows no sign of life, ends its run, or
+      needs you for something else. AWS first sends a link to this address, and nothing arrives until somebody has opened it.
 
 Resources:
   Role:
@@ -117,16 +117,16 @@ Resources:
         - Protocol: email
           Endpoint: !Ref AlarmEmail
 
-  # `ktrader-bot heartbeat` sends the metric once a minute, as long as the bot
-  # itself writes signs of life. Silence is the alarm, so it also goes off when
+  # `ktrader-bot heartbeat` sends the metric once a minute, as long as both
+  # bots write signs of life. Silence is the alarm, so it also goes off when
   # the whole server is gone.
   NoHeartbeat:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmDescription: >-
-        The ktrader paper bot has shown no sign of life for five minutes. Nothing
-        looks after its open positions until it is back. Look at the Bot page, or
-        run "sudo ktrader-bot status" on the server.
+        A ktrader bot, the one with real money or the one on paper, has shown no sign
+        of life for five minutes. Nothing looks after its open positions until it is
+        back. Look at the Bot page, or run "sudo ktrader-bot status" on the server.
       Namespace: ktrader/bot
       MetricName: Heartbeat
       Statistic: Sum
@@ -141,6 +141,32 @@ Resources:
       # And once more when it is back.
       OKActions:
         - !Ref Alarms
+
+  # The server sends the owner messages through the topic of the alarm. It asks first
+  # whether anybody has confirmed the address, because AWS throws away what comes before.
+  Messages:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: messages
+      Roles:
+        - !Ref Role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - sns:Publish
+              - sns:GetTopicAttributes
+            Resource: !Ref Alarms
+
+  # The server finds the topic here, beside the bot's keys, which it may read already.
+  AlarmTopic:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /ktrader/bot/ALARM_TOPIC
+      Description: Where the bot's server sends its messages to the owner
+      Type: String
+      Value: !Ref Alarms
 
 Outputs:
   Server:

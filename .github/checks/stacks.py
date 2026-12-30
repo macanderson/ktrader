@@ -112,6 +112,23 @@ class HeartbeatAlarm(unittest.TestCase):
                 {"StringEquals": {"cloudwatch:namespace": alarm["Namespace"]}},
             )
 
+    def test_the_server_can_send_to_the_topic_of_the_alarm_and_to_no_other(self):
+        script = (ROOT / "apps/bot/deploy/aws/ktrader-bot.sh").read_text()
+        for template, alarm in self.alarms():
+            resources = template["Resources"]
+            topic = alarm["AlarmActions"][0]
+            (rule,) = resources["Messages"]["Properties"]["PolicyDocument"]["Statement"]
+            self.assertEqual(rule["Resource"], topic)
+            self.assertEqual(set(rule["Action"]), {"sns:Publish", "sns:GetTopicAttributes"})
+            self.assertEqual(resources["Messages"]["Properties"]["Roles"], [{"Ref": "Role"}])
+            # The script finds the topic under this name.
+            place = resources["AlarmTopic"]["Properties"]
+            self.assertEqual(place["Value"], topic)
+            self.assertEqual(place["Name"], "/ktrader/bot/ALARM_TOPIC")
+            for name in ("Messages", "AlarmTopic"):
+                self.assertEqual(resources[name].get("Condition"), resources["Alarms"].get("Condition"))
+        self.assertIn("optional_parameter ALARM_TOPIC", script)
+
 
 if __name__ == "__main__":
     unittest.main()

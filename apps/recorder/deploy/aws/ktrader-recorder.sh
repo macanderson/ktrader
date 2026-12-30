@@ -63,6 +63,16 @@ setup() {
   systemctl daemon-reload
 }
 
+# The bot's server script changes the same folder when it moves the bot. Whoever changes
+# it does it alone. The lock lasts until this process ends, also when it goes on as
+# another script.
+take_turn() {
+  # The keys are in this folder, so nobody else looks into it.
+  install -d -m 700 /run/ktrader
+  exec 9>/run/ktrader/release.lock
+  flock 9
+}
+
 run_mode() {
   systemctl enable ktrader-recorder
   systemctl restart ktrader-recorder
@@ -120,11 +130,14 @@ update)
   git -C "$CODE" fetch origin main
   git -C "$CODE" merge-base --is-ancestor "$commit" origin/main ||
     fail "$commit is not on main."
+  take_turn
   git -C "$CODE" checkout --detach "$commit"
   # The new script takes over from here. The old recorder runs until the new image is ready.
   exec bash "$HERE/ktrader-recorder.sh" finish-update
   ;;
 finish-update)
+  # An older script came here without a lock.
+  [[ -e /proc/self/fd/9 ]] || take_turn
   setup
   build
   [[ -f $MODE ]] || fail "updated. Nothing is recorded yet: choose trial or live."
