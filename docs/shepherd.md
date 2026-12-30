@@ -213,17 +213,21 @@ Rules that every use of the watch keeps:
   one. The series comes from the lines of the signal log, so a sign works for every kind of contract that a bot
   trades. A strategy that sells before the result has no sign on results, and one that buys by no odds of ours
   has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
-  log wrote down before the result was known.
+  log wrote down before the result was known. What a ring means is `RESULT_SIGN_SAYS` there, for every text that
+  tells of one: the sign on the odds rings when the truth lies part of the way from our odds to the price, so
+  also while ours are the better ones and the orders earn.
 - **A round goes to these signs when nothing more will be known of it:** its orders are over and Kalshi has given
   every result, or a day has passed. Until then it holds back the later rounds of its own stream, so the
   order is the order of the closes. `watchWaitsUntil` holds for them as well: of Bitcoin's 15-minute windows they
-  take nothing before the test of January 2027. Lines of a deleted run count nowhere, and a stream that
-  had taken some begins again at zero.
+  take nothing before the test of January 2027. The rounds that they pass until then are not lost: `waits` in
+  the documents keeps where in the log they begin, and once the wait has an end, those after it are taken. Lines
+  of a deleted run count nowhere, and a stream that had taken some begins again at zero.
 - **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
   Alarm rates add up, so it is divided among all detectors: one for each gap sign, and one for each sign of
   each stream that had a round in the last 30 days. A stream more or a new choice moves the lines of all the
-  others from the next look on, and never the evidence that they have. What the job last went by is in
-  `watch/state.json`, so the pages and the capabilities show the lines that count.
+  others, and never the evidence that they have. What the watch goes by is in `watch/state.json`. The job writes
+  it, and so does whoever saves the setting (`saveWatchChoice`), so the pages and the capabilities show the lines
+  that count, also while no bot trades.
 - **What the owner has to hear of is `news` in `watch/state.json`** (`watchNews` in
   `packages/live/src/watch-state.ts`). It follows from the alarms that the signs keep in their documents and
   from no report of a run, which can miss one or name one twice. `GET /api/jobs/health` passes it on for a week without
@@ -233,9 +237,11 @@ Rules that every use of the watch keeps:
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
-- **How the signs stand is on the Bot page, and is read with the capability `watch_read`** by the agent, MCP, the
-  command line and HTTP alike. For the signs that read a bot, `resultSigns` says how far each is on its way, its
-  newest rounds, and about how many rounds a lost edge takes to show. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
+- **How the signs stand is read with the capability `watch_read`**, by the agent, MCP, the command line and
+  HTTP alike. For the signs that read a bot, `resultSigns` says how far each is on its way, its newest rounds, how
+  many it could not use, and about how many rounds a lost edge takes to show. One is `idle` once its strategy has
+  given no signal on the series for 30 days, and a strategy that has given none since the signs were set is not
+  named. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
   begun, fills its past or watches, how far its level is on its way to the alarm, whether it is in doubt, on
   which days it rang, what its newest days measured and how many of them in a row had no reading. It reads only
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part

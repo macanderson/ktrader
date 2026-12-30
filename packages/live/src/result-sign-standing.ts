@@ -148,7 +148,9 @@ export function resultSignStandings(
   return [...keys].flatMap((key) =>
     RESULT_SIGNS.flatMap((sign) => {
       const stream = records[sign]?.streams[key]
-      return stream ? [resultSignStanding(sign, stream, years, rounds, now)] : []
+      return stream
+        ? [resultSignStanding(sign, stream, years, rounds, now)]
+        : []
     })
   )
 }

@@ -21,10 +21,7 @@ import {
   watchChoiceOf,
   yearsForEach,
 } from "@ktrader/core/watch/false-alarms"
-import {
-  RESULT_SIGN_SAYS,
-  RESULT_SIGNS,
-} from "@ktrader/core/watch/result-sign"
+import { RESULT_SIGN_SAYS, RESULT_SIGNS } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"

@@ -483,7 +483,7 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
 const HEARD = 60
 
 /**
- * What the watch of the web app has to tell: signs that an edge is gone. The web app says
+ * What the watch of the web app has to tell: signs that an edge may have faded. The web app says
  * what is news and in which words (`WatchNews` in packages/live/src/watch-state.ts).
  * Here each one is sent once. Nothing of it reaches a bot.
  *

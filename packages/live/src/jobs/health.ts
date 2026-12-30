@@ -135,7 +135,7 @@ export interface JobsHealth {
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
   /**
-   * What the watch has to tell the owner: signs of a lost edge, no fault of a job. So it
+   * What the watch has to tell the owner: signs that an edge may have faded, no fault of a job. So it
    * leaves `ok` as it is. The bots' server asks here and sends each one once, by its id.
    */
   news: WatchNews[]

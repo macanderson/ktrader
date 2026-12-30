@@ -305,7 +305,12 @@ describe("readWatchStanding", () => {
       "watch/gap-signs.json",
       '{"signs":{"eth-15m":{"state":3}}}'
     )
-    const { signs: told, problems } = await readWatchStanding(store, 2, NOW, signs)
+    const { signs: told, problems } = await readWatchStanding(
+      store,
+      2,
+      NOW,
+      signs
+    )
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/could not be read/)
     expect(told.map(({ stage, lastDay }) => [stage, lastDay])).toEqual([
@@ -317,7 +322,12 @@ describe("readWatchStanding", () => {
   it("says that the watch needs file storage where there is none", async () => {
     const store = memoryStore()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
-    const { signs: told, problems } = await readWatchStanding(store, 2, NOW, signs)
+    const { signs: told, problems } = await readWatchStanding(
+      store,
+      2,
+      NOW,
+      signs
+    )
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/needs file storage/)
     // What the store holds is told all the same.

@@ -120,7 +120,9 @@ export async function saveAccount(
   const now = tools.now()
   for (const [key, value] of known)
     await saveSetting(db, tools.viewer, key, value, now)
-  if (known.some(([key]) => key === FALSE_ALARMS_KEY || key === TELLS_DOUBT_KEY))
+  if (
+    known.some(([key]) => key === FALSE_ALARMS_KEY || key === TELLS_DOUBT_KEY)
+  )
     await tellWatch(tools, db)
   return readAccount({ ...tools, openDb: () => Promise.resolve(db) })
 }

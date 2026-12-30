@@ -364,13 +364,19 @@ and then the gap signs. It changes nothing that a bot reads, and an alarm stops 
 - **What it reads.** Each bot's signal log from the line that the last run came to, the rules
   of its runs from Neon, and from Kalshi how the markets ended. A run without a closed round
   that is new asks neither. `result-signs.ts` says when a round is taken, and once.
-- **All or nothing.** When Neon or Kalshi does not answer, no round is taken and the run has
-  failed: the next one finds the same rounds. Without a database the report names it in
-  `missing`, and that is no failure.
+- **When something does not answer.** While Neon or Kalshi is away, no round is taken and the run
+  has failed: the next one finds the same rounds. Without a database the report names it in
+  `missing`, and that is no failure. When the time is up, the rounds whose results are in are
+  taken, oldest first, and the run is `behind`.
 - **The documents follow from the log.** When one is lost, or the log no longer goes on from
-  the line that the document names, the log is read again from its first line.
-- **`watch/state.json`** is written at the end of every run that changes it: the owner's number
-  of false alarms, how many signs share it, and what the owner has to hear of.
+  the line that the document names, the log is read again from its first line. Kalshi lists a
+  market for some weeks after its result, and then the job finds it in the archive.
+- **A series that the watch waits with** (`WATCH_WAITS` in `gap-signs.ts`) holds up nothing. Its
+  rounds are passed, and `waits` keeps where they begin. Once the wait has an end, the next run
+  reads the log again from there and takes those after it.
+- **`watch/state.json`** is written at the end of every run that changes it, and when the owner
+  saves a new choice (`apps/web/app/api/settings/service.ts`): the number of false alarms, how
+  many signs share it, and what the owner has to hear of.
 
 **The gap signs.** It gives each one the UTC days that the
 history job has saved since the sign's last one, oldest first, and writes the signs down in
@@ -633,7 +639,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                               |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
 | `watch/results.json`, `watch/odds.json`     | watch             | `ResultSignsRecord`: how far each bot's log is read, and by bot, series and strategy the sign's state and its newest rounds          |
-| `watch/state.json`                          | watch             | `WatchState`: the owner's number of false alarms, how many signs share it, and what the owner has to hear of                         |
+| `watch/state.json`                          | watch, settings   | `WatchState`: the owner's number of false alarms, how many signs share it, and what the owner has to hear of                         |
 | `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the signs right now                                                                             |
 | `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
 | `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |

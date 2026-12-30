@@ -80,7 +80,10 @@ const stream: SavedResultStream = {
 }
 
 it("tells of a sign that read a bot in the words of the sign, and names the bot, the rule and the contracts", () => {
-  const record = { ...NO_RESULT_SIGNS, streams: { [streamKey(stream)]: stream } }
+  const record = {
+    ...NO_RESULT_SIGNS,
+    streams: { [streamKey(stream)]: stream },
+  }
   const news = watchNews(null, { results: record, odds: record }, false)
   expect(news).toHaveLength(RESULT_SIGNS.length)
   for (const sign of RESULT_SIGNS)

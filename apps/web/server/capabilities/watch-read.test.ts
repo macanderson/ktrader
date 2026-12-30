@@ -152,6 +152,12 @@ it("goes by the number of false alarms that settings_save writes", async () => {
       falseAlarmsAYear: 12,
       tellsDoubt: true,
     })
+    // At once, although no bot has traded and the watch job has not run since.
+    const { falseAlarmsAYear, signs } = await read({})
+    expect(falseAlarmsAYear).toBe(12)
+    expect(signs[0]?.falseAlarmOnceInDays).toBeLessThan(
+      gapSignStandings(null, 0)[0]?.falseAlarmOnceInDays ?? 0
+    )
   } finally {
     await test.close()
   }

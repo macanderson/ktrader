@@ -90,9 +90,10 @@ const FIRST_DAY = Date.UTC(2026, 11, 30)
  * which is due on 17 January 2027 (`jobs/seal.ts`), and nothing that the watch shows is
  * to move a rule before that test has run. The wait ends on the day after the test.
  * Write that day here only when the test has run, and never by taking the row out:
- * this one line begins Bitcoin's gap sign and opens the series for candidate rules
- * (`candidateSeriesOf` in candidate-store.ts). gap-signs.test.ts refuses a day before
- * 18 January 2027.
+ * this one line begins Bitcoin's gap sign, opens the series for candidate rules
+ * (`candidateSeriesOf` in candidate-store.ts), and has the signs that read the bots take
+ * the rounds since that day, which they have passed (`ResultSignsRecord.waits` in
+ * result-signs.ts). gap-signs.test.ts refuses a day before 18 January 2027.
  */
 const WATCH_WAITS: Readonly<Record<string, number | null>> = {
   [BITCOIN_15M.series]: null,

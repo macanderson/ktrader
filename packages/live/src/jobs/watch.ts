@@ -310,9 +310,7 @@ export async function runWatch(
    * Feeds the signs that read the bots. Answers what the whole watch goes by from now on,
    * and what kept these signs from being fed.
    */
-  const feedBots = async (): Promise<
-    WatchRun & { problem: string | null }
-  > => {
+  const feedBots = async (): Promise<WatchRun & { problem: string | null }> => {
     const stored =
       (await watchStateDocument.load(store)).value ?? USUAL_WATCH_STATE
     const goesOn = { began: stored, goesBy: stored }
@@ -326,7 +324,11 @@ export async function runWatch(
       const { viewer } = results
       const now = clock.now()
       const choice = await readWatchChoice(db, viewer)
-      const { did: fed, detectors, isCut } = await feedResults({
+      const {
+        did: fed,
+        detectors,
+        isCut,
+      } = await feedResults({
         ...results,
         store,
         db,

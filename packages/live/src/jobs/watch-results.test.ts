@@ -75,7 +75,10 @@ beforeEach(async () => {
 })
 
 const rest = {
-  markets({ tickers = [], archive = false }: MarketFilter): Promise<MarketRow[]> {
+  markets({
+    tickers = [],
+    archive = false,
+  }: MarketFilter): Promise<MarketRow[]> {
     asked.push([...tickers])
     const listed = tickers.filter((ticker) => archived.has(ticker) === archive)
     return Promise.resolve(
@@ -340,6 +343,19 @@ describe("what holds a round back", () => {
       expect((await only(sign)).state).toMatchObject({ counted: 1, refused: 1 })
   })
 
+  it("has the log read again from the round that waits, and from no earlier line", async () => {
+    await addSignals(store, rounds(1, 2, holds))
+    await look(closeAt(2) + 4 * MINUTE)
+    const place = async () => (await readResultSigns(store)).odds?.read.paper
+    const reached = await place()
+    // A signal, its fill and the end of its order for each round.
+    expect(reached?.seq).toBe(6)
+    await addSignals(store, rounds(3, 3, holds))
+    endings.delete(windowTicker(ETH, closeAt(3)))
+    await look(closeAt(3) + 4 * MINUTE)
+    expect(await place()).toEqual(reached)
+  })
+
   it("waits for the end of an order: a fill can still come", async () => {
     await addSignals(store, rounds(1, 1, holds, { isOver: false }))
     await look(closeAt(1) + 4 * MINUTE)
@@ -512,6 +528,28 @@ describe("the rounds that were passed while the watch waited with their series",
     expect((await only("odds")).state.counted).toBe(2)
   })
 
+  it("still wait for their results once the wait has an end", async () => {
+    await addSignals(store, [
+      ...rounds(3, 3, holds, {}, BTC),
+      ...rounds(3, 4, holds),
+    ])
+    const late = windowTicker(BTC, closeAt(3))
+    endings.delete(late)
+    await look(closeAt(4) + 4 * MINUTE)
+    await look(closeAt(5) + 4 * MINUTE, { waitsUntil })
+    const counted = async () =>
+      Object.fromEntries(
+        (await streams("odds")).map(({ series, state }) => [
+          series,
+          state.counted,
+        ])
+      )
+    expect(await counted()).toEqual({ [ETH]: 2, [BTC]: 0 })
+    endings.set(late, "yes")
+    await look(closeAt(7) + 4 * MINUTE, { waitsUntil })
+    expect(await counted()).toEqual({ [ETH]: 2, [BTC]: 1 })
+  })
+
   it("are taken from the new log when the bot has put the old one aside", async () => {
     await addSignals(store, [
       ...rounds(1, 9, holds),
@@ -643,7 +681,10 @@ describe("what is broken", () => {
 
   it("makes lost documents again from the log, also of markets that only Kalshi's archive has", async () => {
     await startRun(FAVORITES)
-    await addSignals(store, rounds(1, 40, () => false, { blended: 0.95 }))
+    await addSignals(
+      store,
+      rounds(1, 40, () => false, { blended: 0.95 })
+    )
     await look(closeAt(40) + 4 * MINUTE)
     const before = await readResultSigns(store)
     expect((await only("odds")).state.alarms).toBeGreaterThan(0)
@@ -654,9 +695,7 @@ describe("what is broken", () => {
     for (const sign of ["results", "odds"] as const) {
       const { state, rang } = await only(sign)
       expect(state).toMatchObject({ counted: 40, refused: 0 })
-      expect(rang).toEqual(
-        Object.values(before[sign]?.streams ?? {})[0]?.rang
-      )
+      expect(rang).toEqual(Object.values(before[sign]?.streams ?? {})[0]?.rang)
     }
   })
 
