@@ -2,6 +2,10 @@
  * Whether what ktrader booked agrees with what Kalshi says, day by day. A day is one
  * of New York's.
  *
+ * Its parts, in this order: what is compared (`OrderBooks` to `PublishedResult`), what is
+ * found (`BooksDifference` to `BooksCheck`), the days, `compareAccount` for real money,
+ * `compareResults` for paper, and `booksAgreement`.
+ *
  * With real money an order is compared as a whole: its contracts, what they traded for
  * and its fees. Not fill by fill, because the bot books a fill that Kalshi never named as
  * one for the rest of its order. An order belongs to the day of its first fill at Kalshi,
@@ -10,12 +14,16 @@
  *
  * On paper there is no account at Kalshi. There the result of each market is compared with
  * the one that Kalshi published.
+ *
+ * Those are the results in ktrader's own journal, which the trade record goes by. What the
+ * bot itself went by is in the profit of its run: `compareProfit` in `books-profit.ts`.
  */
 import { paidFor, payoutOf } from "../market"
 import type { Ending } from "../market"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CENT, CONTRACT } from "../units"
 import type { Micros, Price, Qty } from "../units"
+import type { ProfitCheck } from "./books-profit"
 
 /** Less than this is rounding and no difference. */
 export const BOOKS_CENT: Micros = CENT * CONTRACT
@@ -41,9 +49,13 @@ export interface MarketBooks {
   /** Contracts of YES that it held to the end. Below zero for contracts of NO. */
   held: Qty
   result: Ending | null
-  /** When ktrader learned the result. Null while it has none, and when that was not kept. */
-  settledTs: number | null
+  /** Null when nobody noted it. */
   closeTs: number | null
+  /**
+   * Whether ktrader's journal follows its result. It does that for the contracts that it
+   * makes predictions about, and a bot trades others as well. There no result is no fault.
+   */
+  isFollowed: boolean
 }
 
 /** What Kalshi paid for one market. */
@@ -62,6 +74,8 @@ export interface Settlement {
 export interface PublishedResult {
   ticker: string
   closeTs: number
+  /** Null when it is not settled yet, or Kalshi does not say when it was. */
+  settledTs: number | null
   result: Ending | null
 }
 
@@ -74,6 +88,8 @@ export type DifferenceKind =
   | "payout"
   /** What one YES contract paid. */
   | "result"
+  /** What a run made on the day, after fees. */
+  | "profit"
 
 export interface BooksDifference {
   kind: DifferenceKind
@@ -81,6 +97,8 @@ export interface BooksDifference {
   ticker: string | null
   /** Null when it is about a market. */
   orderId: string | null
+  /** The run whose profit it is. Left out for every other kind. */
+  runId?: string
   /** Both sides: `Qty` for contracts, `Price` for a result, `Micros` for the rest. Null where that side has nothing. */
   booked: number | null
   kalshi: number | null
@@ -98,10 +116,13 @@ export interface BooksDay {
   /** "2026-12-29", New York. */
   day: string
   comparedTs: number
-  /** Orders and markets that were compared. */
+  /** Orders and markets that were compared, and runs whose profit was. */
   orders: number
   markets: number
-  /** Markets that closed on the day and have no result on either side. */
+  runs: number
+  /** Markets whose results only the profit of the runs can show, because the journal does not follow them. */
+  unfollowed: number
+  /** Markets that closed on the day and have no result yet, or that nobody could ask Kalshi about. */
   waiting: number
   /** Null on paper. */
   totals: { booked: BooksTotals; kalshi: BooksTotals } | null
@@ -118,9 +139,14 @@ export interface CashCheck {
   ts: number
   booked: Micros
   kalshi: Micros
+  /** Since when they differ without a check in between that found them equal. Left out while they agree. */
+  offSince?: number
 }
 
-export const isCashOff = ({ booked, kalshi }: CashCheck): boolean =>
+export const isCashOff = ({
+  booked,
+  kalshi,
+}: Pick<CashCheck, "booked" | "kalshi">): boolean =>
   Math.abs(booked - kalshi) >= BOOKS_CENT
 
 /** Everything that the check found so far, for one bot. */
@@ -168,8 +194,13 @@ const none = (): BooksTotals => ({
   payouts: 0,
 })
 
-interface Draft extends Omit<BooksDay, "comparedTs" | "more" | "totals"> {
+interface Draft extends Omit<
+  BooksDay,
+  "comparedTs" | "more" | "totals" | "waiting"
+> {
   totals: { booked: BooksTotals; kalshi: BooksTotals }
+  /** By ticker, so that none counts twice. */
+  waiting: Set<string>
 }
 
 const draftsFor = (days: readonly string[]): Map<string, Draft> =>
@@ -180,25 +211,42 @@ const draftsFor = (days: readonly string[]): Map<string, Draft> =>
         day,
         orders: 0,
         markets: 0,
-        waiting: 0,
+        runs: 0,
+        unfollowed: 0,
+        waiting: new Set(),
         totals: { booked: none(), kalshi: none() },
         differences: [],
       },
     ])
   )
 
-const finished = (
+/** Adds what the profits of the runs say. */
+function finished(
   drafts: ReadonlyMap<string, Draft>,
+  profits: readonly ProfitCheck[],
   now: number,
   hasTotals: boolean
-): BooksDay[] =>
-  [...drafts.values()].map(({ totals, differences, ...day }) => ({
-    ...day,
-    comparedTs: now,
-    totals: hasTotals ? totals : null,
-    differences: differences.slice(0, MOST_DIFFERENCES),
-    more: Math.max(0, differences.length - MOST_DIFFERENCES),
-  }))
+): BooksDay[] {
+  for (const { day, runId, gap, unknown } of profits) {
+    const draft = drafts.get(day)
+    if (!draft) continue
+    for (const ticker of unknown) draft.waiting.add(ticker)
+    if (unknown.length > 0) continue
+    draft.runs += 1
+    if (gap)
+      draft.differences.push({ kind: "profit", ...gap, orderId: null, runId })
+  }
+  return [...drafts.values()].map(
+    ({ totals, differences, waiting, ...day }) => ({
+      ...day,
+      waiting: waiting.size,
+      comparedTs: now,
+      totals: hasTotals ? totals : null,
+      differences: differences.slice(0, MOST_DIFFERENCES),
+      more: Math.max(0, differences.length - MOST_DIFFERENCES),
+    })
+  )
+}
 
 export interface AccountBooks {
   /** From a day before the first of the days on, so that no order is cut in two. */
@@ -214,7 +262,8 @@ export interface AccountBooks {
 export function compareAccount(
   days: readonly string[],
   { booked, kalshi }: AccountBooks,
-  now: number
+  now: number,
+  profits: readonly ProfitCheck[] = []
 ): BooksDay[] {
   const drafts = draftsFor(days)
   const ours = byKey(booked.orders, ({ orderId }) => orderId)
@@ -267,7 +316,8 @@ export function compareAccount(
   ])) {
     const market = markets.get(ticker)
     const settlement = settled.get(ticker)
-    const ts = settlement?.ts ?? market?.settledTs ?? null
+    // Without a settlement it belongs to the day of its close. When ktrader heard of the result says nothing about Kalshi.
+    const ts = settlement?.ts ?? market?.closeTs ?? null
     const draft = ts === null ? undefined : drafts.get(newYorkDay(ts))
     if (!draft) continue
     const own = market?.held ?? 0
@@ -276,9 +326,13 @@ export function compareAccount(
     const theirPay = settlement
       ? paidToBot(settlement, own + (lacking.get(ticker) ?? 0))
       : null
-    // Kalshi settled it and does not say at what. Nobody can compare that.
-    if (settlement && theirPay === null) {
-      draft.waiting += 1
+    // Kalshi settled it and does not say at what, or nobody knows a result yet. Nothing is left to compare where the bot had sold.
+    if (theirPay === null && (settlement || ourPay === null)) {
+      if (settlement || own !== 0) draft.waiting.add(ticker)
+      continue
+    }
+    if (market && ourPay === null && !market.isFollowed) {
+      draft.unfollowed += 1
       continue
     }
     draft.markets += 1
@@ -319,7 +373,7 @@ export function compareAccount(
           booked: totals.booked[of],
           kalshi: totals.kalshi[of],
         })
-  return finished(drafts, now, true)
+  return finished(drafts, profits, now, true)
 }
 
 const theirsTickers = (orders: readonly OrderBooks[]): Set<string> =>
@@ -340,16 +394,23 @@ export function compareResults(
   days: readonly string[],
   booked: readonly MarketBooks[],
   published: readonly PublishedResult[],
-  now: number
+  now: number,
+  profits: readonly ProfitCheck[] = []
 ): BooksDay[] {
   const drafts = draftsFor(days)
   const theirs = byKey(published, ({ ticker }) => ticker)
-  for (const { ticker, result } of booked) {
+  for (const { ticker, result, closeTs, isFollowed } of booked) {
     const other = theirs.get(ticker)
-    const draft = other && drafts.get(newYorkDay(other.closeTs))
+    const ts = other?.closeTs ?? closeTs
+    const draft = ts === null ? undefined : drafts.get(newYorkDay(ts))
     if (!draft) continue
-    if (result === null && other.result === null) {
-      draft.waiting += 1
+    // Nobody knows a result yet, or Kalshi does not name the market at all.
+    if (!other || (result === null && other.result === null)) {
+      draft.waiting.add(ticker)
+      continue
+    }
+    if (result === null && !isFollowed) {
+      draft.unfollowed += 1
       continue
     }
     draft.markets += 1
@@ -362,7 +423,7 @@ export function compareResults(
         kalshi: priceOf(other.result),
       })
   }
-  return finished(drafts, now, false)
+  return finished(drafts, profits, now, false)
 }
 
 const priceOf = (result: Ending | null): Price | null =>

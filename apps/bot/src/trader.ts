@@ -104,6 +104,7 @@ import {
   moneySizer,
   needsTenths,
   NEW_RUN_SIZES,
+  PAYOUT_MS,
   ruleSizer,
   sizeStep,
   permission,
@@ -606,8 +607,6 @@ interface PositionList {
 const MOST_UNSAVED = 2_000
 const AGAIN_MS = 2_000
 const HOUR_MS = 3_600_000
-/** How long the exchange may take to pay a result out. Until then it shows less cash than the books. */
-const PAYOUT_MS = 5 * 60_000
 /** The exchange tells its cash to a hundredth of a cent. */
 const CASH_STEP: Micros = 100
 const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]

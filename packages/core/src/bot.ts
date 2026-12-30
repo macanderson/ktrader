@@ -1086,6 +1086,9 @@ export const runPnl = ({
 /** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
 export const BOT_SILENT_MS = 60_000
 
+/** How long the exchange may take to pay a result out. Until then it shows less cash than the books of the bot. */
+export const PAYOUT_MS = 5 * 60_000
+
 /** Whether the last sign of life is too old for the bot to be running. A time that is no number counts as silence. */
 export const isBotSilent = (heartbeatTs: number, now: number): boolean =>
   !(now - heartbeatTs <= BOT_SILENT_MS)

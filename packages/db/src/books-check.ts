@@ -1,11 +1,11 @@
 /**
  * The daily check of ktrader's books against Kalshi's: what ktrader booked, read from
- * the database, and the outcome, one document beside those of the bot. The math is in
- * `@ktrader/core/records/books-check`. Only the job `books` writes the document, and no
+ * the database, and the outcome, one document beside those of the bot. The profit of the
+ * runs is read in `run-books.ts`. The math is in `@ktrader/core/records/books-check`. Only the job `books` writes the document, and no
  * bot reads it.
  */
 import { endingAt } from "@ktrader/core"
-import type { Price, RunMode } from "@ktrader/core"
+import type { RunMode } from "@ktrader/core"
 import type {
   BooksCheck,
   BooksDay,
@@ -28,14 +28,16 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "./check"
 import type { Db } from "./client"
 import { jsonDocument, updateDocument } from "./documents"
 import type { JsonDocument } from "./documents"
-import { payoutsOf } from "./payouts"
-import { botFills, botRuns, outcomes } from "./schema"
+import { paidMarketsOf } from "./payouts"
+import type { PaidMarket } from "./payouts"
+import { botFills, botRuns, outcomes, predictions } from "./schema"
 import type { Viewer } from "./viewer"
 
 /* What ktrader booked */
@@ -85,17 +87,18 @@ export function listBookedOrders(
 /**
  * Every market with a fill from `fromTs` on: what all fills on it leave, those from
  * before as well, and its result. `noted` are the payouts that are not in the database
- * yet (`payouts.ts`).
+ * yet (`payouts.ts`). The minute job looks up the result of a contract that got a
+ * prediction, and of no other.
  */
 export async function listBookedMarkets(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
   fromTs: number,
-  noted: ReadonlyMap<string, Price> = new Map()
+  noted: ReadonlyMap<string, PaidMarket> = new Map()
 ): Promise<MarketBooks[]> {
   const { ticker, ts, book, qty, runId } = botFills
-  const { result, settledTs, closeTs } = outcomes
+  const { result, closeTs } = outcomes
   const markets = await db
     .select({
       ticker,
@@ -103,8 +106,8 @@ export async function listBookedMarkets(
         Number
       ),
       result,
-      settledTs,
       closeTs,
+      isFollowed: sql<boolean>`exists (select 1 from ${predictions} where ${predictions.ticker} = ${ticker})`,
     })
     .from(botFills)
     .innerJoin(
@@ -113,16 +116,16 @@ export async function listBookedMarkets(
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
     .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
-    .groupBy(ticker, result, settledTs, closeTs)
+    .groupBy(ticker, result, closeTs)
     .having(sql`max(${ts}) >= ${sql.param(fromTs, ts)}`)
-  const paid = await payoutsOf(
+  const paid = await paidMarketsOf(
     db,
     markets.flatMap((one) => (one.result === null ? [one.ticker] : []))
   )
   return markets.map((one) => {
-    const payout = noted.get(one.ticker) ?? paid.get(one.ticker)
-    return one.result === null && payout !== undefined
-      ? { ...one, result: endingAt(payout) }
+    const between = noted.get(one.ticker) ?? paid.get(one.ticker)
+    return one.result === null && between
+      ? { ...one, result: endingAt(between.payout), closeTs: between.closeTs }
       : one
   })
 }
@@ -145,6 +148,8 @@ const isCheck = shape<BooksCheck>({
       comparedTs: isMoment,
       orders: isCount,
       markets: isCount,
+      runs: isCount,
+      unfollowed: isCount,
       waiting: isCount,
       totals: orNull(
         shape<NonNullable<BooksDay["totals"]>>({
@@ -160,9 +165,11 @@ const isCheck = shape<BooksCheck>({
             fee: true,
             payout: true,
             result: true,
+            profit: true,
           }),
           ticker: orNull(isId),
           orderId: orNull(isId),
+          runId: orMissing(isId),
           booked: orNull(isInteger),
           kalshi: orNull(isInteger),
         })
@@ -171,7 +178,12 @@ const isCheck = shape<BooksCheck>({
     })
   ),
   cash: orNull(
-    shape<CashCheck>({ ts: isMoment, booked: isInteger, kalshi: isInteger })
+    shape<CashCheck>({
+      ts: isMoment,
+      booked: isInteger,
+      kalshi: isInteger,
+      offSince: orMissing(isMoment),
+    })
   ),
   problem: orNull(isText),
 })

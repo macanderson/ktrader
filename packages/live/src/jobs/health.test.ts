@@ -640,12 +640,14 @@ describe("jobsHealth", () => {
     ])
   })
 
-  it("names a day on which the books differ from the account at Kalshi, under the name of the job", async () => {
+  it("has news of a day on which the books differ from Kalshi's, and calls no job late for it", async () => {
     const day = {
       day: "2026-12-27",
       comparedTs: NOW - HOUR,
       orders: 1,
       markets: 0,
+      runs: 0,
+      unfollowed: 0,
       waiting: 0,
       totals: null,
       differences: [],
@@ -653,7 +655,7 @@ describe("jobsHealth", () => {
     }
     const real = { ...OWNER, side: "real" } as const
     await saveBooksCheck(store, real, { days: [day] })
-    expect((await look()).ok).toBe(true)
+    expect(await look()).toMatchObject({ ok: true, news: [] })
     const fee = {
       kind: "fee",
       ticker: "T",
@@ -665,10 +667,9 @@ describe("jobsHealth", () => {
       days: [{ ...day, differences: [fee] }],
     })
     const health = await look()
-    expect(health).toMatchObject({ ok: false, late: ["books"] })
-    expect(health.problems).toHaveLength(1)
-    expect(health.problems[0]).toContain("2026-12-27")
-    expect(health.problems[0]).not.toMatch(/7[.,]?65/)
+    expect(health).toMatchObject({ ok: true, late: [], problems: [] })
+    expect(health.news).toMatchObject([{ id: "books-real-2026-12-27" }])
+    expect(JSON.stringify(health.news)).not.toMatch(/7[.,]?65/)
   })
 
   it("knows nothing without file storage, and says so", async () => {

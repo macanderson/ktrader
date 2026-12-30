@@ -1,5 +1,6 @@
 import { getDb, getViewer } from "@ktrader/db"
-import { openAccount, runBooks } from "@ktrader/live/jobs/books"
+import { runBooks } from "@ktrader/live/jobs/books"
+import { openAccount } from "@ktrader/live/jobs/books-account"
 import { bulkRest } from "@ktrader/live/jobs/kalshi"
 
 import { cronJob, readKey } from "../cron"

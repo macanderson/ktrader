@@ -124,6 +124,8 @@ export interface MarketRow {
   /** Contracts traded so far. */
   volume: Qty
   openInterest: Qty
+  /** When Kalshi settled it. Left out before that, and when Kalshi does not say. */
+  settledTs?: number
 }
 
 export interface EventInfo {
@@ -547,11 +549,15 @@ export class KalshiRest {
 }
 
 function marketRow(row: Row, context: MarketContext, ts: number): MarketRow {
+  // The bot reads its markets through here as well, so a time that makes no sense is left out and refuses nothing.
+  const settledTs =
+    typeof row.settlement_ts === "string" ? Date.parse(row.settlement_ts) : NaN
   return {
     spec: specFrom(row, context),
     quote: quoteFromMarket(row, ts),
     volume: optional(readQty, row, "volume_fp") ?? 0,
     openInterest: optional(readQty, row, "open_interest_fp") ?? 0,
+    ...(Number.isFinite(settledTs) && { settledTs }),
   }
 }
 

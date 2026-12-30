@@ -894,6 +894,7 @@ export class MockExchange {
   private marketRow(spec: MarketSpec): Row {
     const now = this.now()
     const ending = endingOf(spec)
+    const settledTs = this.floor.settledAt.get(spec.ticker)
     const strike = spec.floorStrike
     const status =
       spec.status === "settled"
@@ -929,6 +930,9 @@ export class MockExchange {
       result: ending === null ? "" : resultWire(ending),
       ...(ending !== null && {
         settlement_value_dollars: formatPriceWire(payoutOf(ending)),
+      }),
+      ...(settledTs !== undefined && {
+        settlement_ts: new Date(settledTs).toISOString(),
       }),
     }
   }

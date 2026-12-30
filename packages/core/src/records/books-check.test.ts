@@ -33,8 +33,8 @@ const market = (over: Partial<MarketBooks> = {}): MarketBooks => ({
   ticker: "MARKET",
   held: 1_000,
   result: "yes",
-  settledTs: NOON + HOUR,
   closeTs: NOON + HOUR,
+  isFollowed: true,
   ...over,
 })
 const settlement = (over: Partial<Settlement> = {}): Settlement => ({
@@ -113,6 +113,8 @@ describe("the account at Kalshi", () => {
         comparedTs: NOW,
         orders: 1,
         markets: 1,
+        runs: 0,
+        unfollowed: 0,
         waiting: 0,
         totals: { booked: totals, kalshi: totals },
         differences: [],
@@ -201,7 +203,7 @@ describe("the account at Kalshi", () => {
 
   it("paid what ktrader has no result for, a loss as well", () => {
     const payout = { kind: "payout", ticker: "MARKET", orderId: null }
-    const open = [market({ result: null, settledTs: null })]
+    const open = [market({ result: null })]
     expect(differences({ markets: open }, {})).toEqual([
       { ...payout, booked: null, kalshi: 10_000_000 },
     ])
@@ -228,6 +230,81 @@ describe("the account at Kalshi", () => {
     expect(
       differences({ markets: [market({ result: "no" })] }, { settlements: [] })
     ).toEqual([])
+  })
+
+  it("has not paid for a market that ended in between", () => {
+    const between = [market({ result: 2_500 })]
+    expect(differences({ markets: between }, { settlements: [] })).toEqual([
+      {
+        kind: "payout",
+        ticker: "MARKET",
+        orderId: null,
+        booked: 2_500_000,
+        kalshi: null,
+      },
+    ])
+  })
+
+  it("puts a payout that Kalshi never made on the day of the close", () => {
+    const evening = [market({ closeTs: NOON + 11 * HOUR })]
+    expect(
+      compare({ markets: evening }, { settlements: [] }, [DAY, "2026-12-30"])
+    ).toMatchObject([
+      { day: DAY, markets: 1, differences: [{ kind: "payout", kalshi: null }] },
+      { day: "2026-12-30", markets: 0, differences: [] },
+    ])
+  })
+
+  it("leaves a market whose result nobody follows to the profit of the run", () => {
+    const open = [market({ result: null, isFollowed: false })]
+    const [day] = compare({ markets: open }, {})
+    expect(day).toMatchObject({
+      ...{ orders: 1, markets: 0, unfollowed: 1, waiting: 0 },
+      differences: [],
+    })
+    // It counts on neither side, or the sums of the day would differ.
+    expect(day?.totals?.kalshi.payouts).toBe(0)
+    // Its contracts and its fees are compared all the same.
+    expect(
+      differences(
+        { orders: [order({ fees: 0 })], markets: open },
+        { orders: [order()] }
+      )
+    ).toMatchObject([{ kind: "fee" }])
+  })
+
+  it("waits for a market that was held to the end while nobody knows its result", () => {
+    const at = (held: number) =>
+      compare(
+        { markets: [market({ result: null, held })] },
+        { settlements: [] }
+      )[0]
+    expect(at(1_000)).toMatchObject({ waiting: 1, markets: 0, differences: [] })
+    // With nothing left at the close, nothing is due.
+    expect(at(0)).toMatchObject({ waiting: 0, markets: 0, differences: [] })
+  })
+
+  it("has what the runs made on the day, with every kind of contract", () => {
+    const gap = { ticker: "MARKET", booked: 5_830_000, kalshi: -4_170_000 }
+    const profit = { day: DAY, runId: "m1", gap: null, unknown: [] }
+    const [day] = compareAccount(
+      [DAY],
+      {
+        booked: { orders: [], markets: [] },
+        kalshi: { orders: [], settlements: [] },
+      },
+      NOW,
+      [
+        profit,
+        { ...profit, runId: "m2", gap },
+        { ...profit, runId: "m3", unknown: ["A", "B"] },
+        { ...profit, day: "2026-12-28", gap },
+      ]
+    )
+    expect(day).toMatchObject({ runs: 2, waiting: 2 })
+    expect(day?.differences).toEqual([
+      { kind: "profit", ...gap, orderId: null, runId: "m2" },
+    ])
   })
 
   it("counts contracts of NO and a market that ended in between", () => {
@@ -269,7 +346,7 @@ describe("the account at Kalshi", () => {
   it("puts an order on the day of its first fill and a payout on the day it was settled", () => {
     const late = {
       orders: [order({ ts: NOON + 11 * HOUR })],
-      markets: [market({ settledTs: NOON + 13 * HOUR })],
+      markets: [market({ closeTs: NOON + 13 * HOUR })],
     }
     const days = compare(
       // ktrader heard of the fill a little later, on the next day.
@@ -299,7 +376,7 @@ describe("the account at Kalshi", () => {
   })
 })
 
-describe("the results that the bot on paper went by", () => {
+describe("the results in ktrader's journal, for what the bot on paper traded", () => {
   const closeTs = NOON + HOUR
   const results = (
     booked: Partial<MarketBooks>,
@@ -308,7 +385,7 @@ describe("the results that the bot on paper went by", () => {
     compareResults(
       [DAY],
       [market(booked)],
-      [{ ticker: "MARKET", closeTs, result }],
+      [{ ticker: "MARKET", closeTs, settledTs: closeTs, result }],
       NOW
     )
 
@@ -319,6 +396,8 @@ describe("the results that the bot on paper went by", () => {
         comparedTs: NOW,
         orders: 0,
         markets: 1,
+        runs: 0,
+        unfollowed: 0,
         waiting: 0,
         totals: null,
         differences: [],
@@ -345,13 +424,29 @@ describe("the results that the bot on paper went by", () => {
       { waiting: 1, markets: 0, differences: [] },
     ])
     const other = [
-      { ticker: "MARKET", closeTs: NOON - 24 * HOUR, result: null },
+      {
+        ...{ ticker: "MARKET", closeTs: NOON - 24 * HOUR },
+        ...{ settledTs: null, result: null },
+      },
     ]
     expect(compareResults([DAY], [market()], other, NOW)).toMatchObject([
       { waiting: 0, markets: 0, differences: [] },
     ])
+  })
+
+  it("wait for a market that Kalshi does not name", () => {
     expect(compareResults([DAY], [market()], [], NOW)).toMatchObject([
-      { markets: 0, differences: [] },
+      { waiting: 1, markets: 0, differences: [] },
+    ])
+  })
+
+  it("say nothing about a market that the journal does not follow", () => {
+    expect(results({ result: null, isFollowed: false }, "yes")).toMatchObject([
+      { unfollowed: 1, markets: 0, waiting: 0, differences: [] },
+    ])
+    // A result that is there all the same is compared.
+    expect(results({ isFollowed: false }, "no")).toMatchObject([
+      { unfollowed: 0, markets: 1, differences: [{ kind: "result" }] },
     ])
   })
 })

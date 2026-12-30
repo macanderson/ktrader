@@ -178,6 +178,8 @@ type Levels = Map<Price, Qty>
 
 export class MemoryExchange {
   readonly markets = new Map<string, MarketSpec>()
+  /** When a market was settled, by ticker. */
+  readonly settledAt = new Map<string, number>()
   /** The markets that take whole contracts only. Nothing in a market's answer names them: an order learns it from its refusal. */
   readonly wholeOnly = new Set<string>()
   readonly prints: Print[] = []
@@ -450,6 +452,7 @@ export class MemoryExchange {
         ? { result: null, payout: result }
         : { result }),
     })
+    this.settledAt.set(ticker, this.now())
     for (const [subaccount, wallet] of this.wallets) {
       const position = wallet.positions.get(ticker)
       if (!position) continue
