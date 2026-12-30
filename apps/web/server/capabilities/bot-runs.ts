@@ -1,10 +1,13 @@
 /**
  * What a bot trades and from when: every start, another strategy, and another version.
  * Each of them can end a paper run for good, and then its card says so.
+ *
+ * Only agents come this way, so `notOurBest` is asked here: it keeps them from giving the
+ * bot with real money a strategy that is not among the best. A person uses the pages.
  */
 import { readingOf, send } from "./bot-command"
 import type { BotCommand, BotReading } from "../../app/bot/api"
-import type { BotControl, BotPlan } from "@ktrader/core"
+import type { BotControl, BotPlan, BotStatusDetails } from "@ktrader/core"
 import {
   defaultPlan,
   knowsMoney,
@@ -15,8 +18,15 @@ import {
 } from "@ktrader/core"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { legsOf } from "@ktrader/core/plan-legs"
 import { moveProblem } from "@ktrader/core/release"
-import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { isOurBest } from "@ktrader/kalshi/setup-parts"
 import { dollars } from "@ktrader/ui/lib/format"
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import {
@@ -134,6 +144,41 @@ const NO_SUCH_STRATEGY = no(
   "There is no strategy with this name."
 )
 
+/** Every strategy of a plan on every series it trades, a name each. */
+const tradedBy = (of: BotPlan | null) =>
+  of === null
+    ? []
+    : legsOf(of, DEFAULT_SERIES).flatMap(({ rule, markets }) =>
+        markets.map(({ series }) => ({
+          rule,
+          series,
+          key: `${bodyHash(rule)} ${series}`,
+        }))
+      )
+
+/**
+ * Why an agent may not put this plan on the bot with real money. Null when each strategy
+ * is one of our best, or is on that bot already, where a person may have put it. On paper
+ * an agent tries whatever it likes: that is how the next best one is found.
+ */
+function notOurBest(
+  next: BotPlan,
+  held: BotPlan | null,
+  status: Pick<BotStatusDetails, "engine"> | null
+): Answer<never> | null {
+  const has = new Set(tradedBy(held).map(({ key }) => key))
+  const other = tradedBy(next).find(
+    ({ rule, series, key }) => !has.has(key) && !isOurBest(rule, series, status)
+  )
+  return other === undefined
+    ? null
+    : no(
+        403,
+        "not_our_best",
+        `${nameOf(other.rule)} on ${other.series} is not one of our best strategies, so an agent cannot give it to the bot with real money. bot_status lists the best ones under bestSetups. On paper every strategy can run.`
+      )
+}
+
 /** What starting over puts on duty, and the command for it. */
 async function startOverOn(
   { strategy, strategies }: { strategy?: string; strategies?: Wanted },
@@ -174,6 +219,11 @@ export const botRuns: Pick<
       // Without a plan the start puts the first strategy of the catalog on duty.
       if (reading.control.plan !== null && planProblem !== null)
         return no(409, "bad_plan", planProblem)
+      const refused =
+        side === "real" && reading.control.plan === null
+          ? notOurBest(defaultPlan(), null, reading.status)
+          : null
+      if (refused !== null) return refused
       const missing = noBotForReal(reading, reading.now)
       if (missing !== null) return no(409, "no_bot", missing)
       const next = afterStart(reading)
@@ -269,6 +319,10 @@ export const botRuns: Pick<
       if (!read.ok) return read
       const rule = await ruleOf(strategy, await context.tools.bot(side))
       if (rule === null) return NO_SUCH_STRATEGY
+      const { control, status } = read.value
+      const refused =
+        side === "real" ? notOurBest(planFor(rule), control.plan, status) : null
+      if (refused !== null) return refused
       return plan(
         `Put another strategy on duty for ${BOT[side]}.`,
         money(side),
@@ -309,6 +363,11 @@ export const botRuns: Pick<
         await context.tools.bot(side)
       )
       if (!made.ok) return made
+      const refused =
+        side === "real"
+          ? notOurBest(made.value.plan, control.plan, status)
+          : null
+      if (refused !== null) return refused
       return plan(
         `Put other strategies on duty for ${BOT[side]}, in place of all it has.`,
         money(side),
@@ -347,6 +406,18 @@ export const botRuns: Pick<
 
   bot_move: {
     async prepare({ commit: to, paper, real }, context) {
+      if (real !== null) {
+        const version = findVersion(real)
+        if (version === null)
+          return no(
+            403,
+            "not_our_best",
+            `${real} is not one of our best strategies. Leave "real" out to keep the strategy, or name one of bestSetups in bot_status.`
+          )
+        // The engine that trades it then is the one of the new version.
+        const refused = notOurBest(planFor(version.rule), null, null)
+        if (refused !== null) return refused
+      }
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value

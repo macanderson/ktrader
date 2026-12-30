@@ -6,7 +6,6 @@ import {
   type Approvals,
   type Asked,
   cardOf,
-  decline,
   parseApprovals,
   settle,
   stateAt,
@@ -27,13 +26,12 @@ const asked = (id: string, over: Partial<Asked> = {}): Asked => ({
 })
 const claim = (name: string, now = NOW + 1) => ({
   claim: name,
-  by: "button" as const,
   now,
 })
 const states = (approvals: Approvals) => approvals.map(({ state }) => state)
 
 describe("approvals", () => {
-  it("lets one attempt have a request, and only once", () => {
+  it("lets one attempt have a change, and only once", () => {
     const list = ask([], asked("a"))
     const taken = take(list, "a", claim("first"))
     expect(states(taken ?? [])).toEqual(["running"])
@@ -47,10 +45,9 @@ describe("approvals", () => {
     })
     expect(states(done)).toEqual(["done"])
     expect(take(done, "a", claim("third"))).toBeNull()
-    expect(decline(done, "a", { by: "button", now: NOW + 2 })).toBeNull()
   })
 
-  it("ends when nobody answers in time", () => {
+  it("ends when nobody takes it on in time", () => {
     const list = ask([], asked("a"))
     const late = NOW + ANSWER_WITHIN_MS
     expect(stateAt(list[0]!, late - 1)).toBe("waiting")
@@ -58,7 +55,7 @@ describe("approvals", () => {
     expect(take(list, "a", claim("x", late))).toBeNull()
   })
 
-  it("replaces an older request about the same thing, and no other", () => {
+  it("replaces an older entry about the same thing, and no other", () => {
     let list = ask([], asked("a"))
     list = ask(
       list,
@@ -73,23 +70,16 @@ describe("approvals", () => {
     expect(take(list, "a", claim("x"))).toBeNull()
   })
 
-  it("shows which change an agent made itself", () => {
-    const own = asked("a", { capability: "bot_start", input: {} })
-    const list = ask([], own)
-    expect(cardOf(list[0]!, NOW)).toMatchObject({ byAgent: false })
-    const by = { claim: "agent", by: null, now: NOW }
-    const taken = take(list, "a", by) ?? []
-    expect(parseApprovals(JSON.parse(JSON.stringify(taken)))).toEqual(taken)
-    const end = { claim: "agent", ok: true, outcome: "Started." }
-    const [done] = settle(taken, "a", end)
-    expect(cardOf(done!, NOW)).toMatchObject({ state: "done", byAgent: true })
-    const [approved] = take(ask([], asked("b")), "b", claim("owner")) ?? []
-    expect(cardOf(approved!, NOW)).toMatchObject({ byAgent: false })
-  })
-
-  it("does not take what was declined", () => {
-    const list = decline(ask([], asked("a")), "a", { by: "words", now: NOW })
-    expect(take(list ?? [], "a", claim("x"))).toBeNull()
+  it("still reads what waited for a yes before 30 December 2026", () => {
+    const [one] = ask([], asked("a"))
+    const old = [
+      { ...one!, state: "declined", answeredBy: "words", answeredTs: NOW },
+      { ...one!, id: "b", state: "done", answeredBy: "button", claim: "x" },
+    ]
+    const read = parseApprovals(old) ?? []
+    expect(states(read)).toEqual(["declined", "done"])
+    expect(take(read, "a", claim("y"))).toBeNull()
+    expect(cardOf(read[0]!, NOW)).toMatchObject({ state: "declined" })
   })
 
   it("lets nobody but the claimant write the outcome", () => {

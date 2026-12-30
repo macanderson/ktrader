@@ -20,7 +20,6 @@ import { beforeEach, expect, it } from "vitest"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Asker, forModel, invoke } from "./invoke"
-import { WITHOUT_ASKING } from "./may-call"
 
 /** Two made-up signs under the names of real ones: one that fills and one that watches. */
 const RECORD: GapSignsRecord = {
@@ -163,8 +162,7 @@ it("goes by the number of false alarms that settings_save writes", async () => {
   }
 })
 
-it("is for an account that may read the journal, and needs no asking", async () => {
-  expect(WITHOUT_ASKING).toContain("watch_read")
+it("is for an account that may read the journal", async () => {
   const member = { userId: "somebody", role: "member" } as const
   expect(
     await invoke("watch_read", {}, { ...asker, viewer: member })
