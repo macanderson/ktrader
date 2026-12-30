@@ -305,6 +305,12 @@ describe("what a change of the strategies will do", () => {
     const off = planEditLines(reading(plan, {}))
     expect(off[1]).toContain(RULE_SIZE)
     expect(off.at(-1)).toBe("The next start trades them.")
+    // Another place on the page may say that in its own words.
+    const own = "It waits for you."
+    expect(planEditLines(reading(plan, {}), own)).toEqual([
+      ...off.slice(0, -1),
+      own,
+    ])
     const from = reading(plan, { permission: { ok: true } })
     const lines = (control: Partial<BotControl>): string[] =>
       planEditLines({ ...from, control: { ...from.control, ...control } })
@@ -315,6 +321,7 @@ describe("what a change of the strategies will do", () => {
     expect(on[1]).toContain(SETTINGS)
     expect(on[2]).toContain(ONE_STAKE)
     expect(on.at(-1)).toContain("The bot changes over within seconds.")
+    expect(planEditLines(from, own).join(" ")).not.toContain(own)
     const fixed = lines({
       money: { ...DEFAULT_MONEY, sizing: { kind: "percent", percent: 5 } },
     })

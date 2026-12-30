@@ -432,7 +432,7 @@ export interface SetupStrategy {
   grows?: true
 }
 
-/** Strategies that start together in one new paper account. */
+/** Strategies that one bot trades side by side in one account. */
 export interface StrategySetup {
   name: string
   /** What sets it apart, in plain words. */
@@ -441,8 +441,9 @@ export interface StrategySetup {
 }
 
 /**
- * What the Bot page offers a paper bot as "Our best setup", our best first. One press
- * opens a new account on any of them. To offer another one, add it here.
+ * What the Bot page offers each bot as "Our best setup", our best first. One press opens a
+ * new paper account on any of them, or gives its strategies to the bot with real money. To
+ * offer another one, add it here.
  */
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {

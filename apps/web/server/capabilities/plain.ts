@@ -43,7 +43,7 @@ import { percentOf, strategyOf } from "../../app/bot/plan-set"
 import { legName, seriesName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
-import { setupWords } from "../../app/bot/setup-words"
+import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
@@ -260,6 +260,28 @@ const counted = (tally: Tally): string => {
   return `${lookWords(sums)} ${orderWords(sums)}`
 }
 
+/** What the button of a setup sends, as the input of the capability that asks for the same. */
+function setupInput(command: SetupChoice["command"]) {
+  const what =
+    "legs" in command
+      ? {
+          strategies: command.legs.map(({ id, strategy, markets }) => ({
+            id,
+            strategy,
+            markets: plainMarkets(markets),
+          })),
+        }
+      : { strategy: command.strategy }
+  switch (command.kind) {
+    case "start_over":
+      return { inputOfBotStartOver: what }
+    case "assign":
+      return { inputOfBotAssignStrategy: { side: "real", ...what } }
+    case "assign_set":
+      return { inputOfBotAssignStrategies: { side: "real", ...what } }
+  }
+}
+
 /** @param setupTests What the nightly tests made of our setups. Null when they could not be read. */
 export function plainReading(
   reading: BotReading,
@@ -299,7 +321,7 @@ export function plainReading(
           scores,
           scoresLine,
           waits,
-          isOn,
+          has,
           command,
         }) => ({
           name,
@@ -309,22 +331,13 @@ export function plainReading(
             ? { ...plainKScores(scores), testedOn: scoresLine }
             : { none: scoresLine },
           waits,
-          isOn,
-          inputOfBotStartOver:
-            "legs" in command
-              ? {
-                  strategies: command.legs.map(({ id, strategy, markets }) => ({
-                    id,
-                    strategy,
-                    markets: plainMarkets(markets),
-                  })),
-                }
-              : { strategy: command.strategy },
+          botHasIt: has,
+          ...setupInput(command),
         })
       ),
-      whatAStartDoes: best.lines,
+      whatItDoes: best.lines,
       newerBot: best.newer,
-      canStart: best.canStart,
+      botCanTradeThem: best.canTrade,
     },
     sellsWhenStopped: control.flattenOnStop,
     bot: status && {

@@ -5,6 +5,7 @@ import {
   type BotStatusDetails,
   type BotTurn,
   DEFAULT_LIMITS,
+  defaultPlan,
   type Order,
   planFor,
   type Quote,
@@ -19,7 +20,7 @@ import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
 import type { BotHistory, BotReading } from "./api"
-import { buysNow, createBuyWatch, livePartsOf, liveView } from "./live"
+import { buysNow, createBuyWatch, livePartsOf, liveView, NO_PART } from "./live"
 import {
   botWords,
   buyNews,
@@ -196,11 +197,7 @@ const BOUGHT_DOWN: SignalLine[] = [
 ]
 
 /** The one that the page shows first. */
-const firstPart = (reading: BotReading) => {
-  const [first] = livePartsOf(reading)
-  if (first === undefined) throw new Error("A plan has a strategy.")
-  return first
-}
+const firstPart = (reading: BotReading) => livePartsOf(reading)[0] ?? NO_PART
 
 const viewWith = (parts: Partial<Parameters<typeof liveView>[0]> = {}) =>
   liveView({
@@ -494,6 +491,17 @@ describe("a bot that trades several strategies", () => {
     return viewWith({ reading, part })
   }
 
+  it("stands beside a plan without a strategy, which nothing writes", () => {
+    const empty = readingWith({}, { plan: { kind: "set", legs: [] } })
+    expect(livePartsOf(empty)).toEqual([])
+    expect(viewWith({ reading: empty })).toMatchObject({
+      part: NO_PART,
+      parts: [],
+      calls: [],
+      window: { ticker: TICKER },
+    })
+  })
+
   it("says what each of them did on its own contract", () => {
     const { parts, calls } = shown("btc")
     expect(
@@ -536,10 +544,7 @@ describe("a bot that trades several strategies", () => {
 
   it("tells of the buys of every strategy", () => {
     expect(
-      buysNow(reading, null, NOW).map(({ leg, decision }) => [
-        leg,
-        decision.ticker,
-      ])
+      buysNow(reading, null, NOW).map(({ leg, ticker }) => [leg, ticker])
     ).toEqual([
       ["btc", TICKER],
       ["eth", ETHER.ticker],
@@ -565,6 +570,19 @@ describe("a bot that trades several strategies", () => {
     expect(alerts([turnAt(7, 0.63)])).toEqual([null])
     expect(alerts([turnAt(7, 0.63)])).toEqual([])
   })
+
+  it("alerts once to each buy of a set that one rule has just replaced", () => {
+    // The run of the set goes on for a moment, and the plan names no strategy any more.
+    const [mine, neighbor] = ["btc", "btc2"].map((leg) => ({
+      ...turnAt(7, 0.63),
+      leg,
+    }))
+    if (!mine || !neighbor) throw new Error("There are two.")
+    const alerts = alertsOf(defaultPlan())
+    expect(alerts([mine])).toEqual(["btc"])
+    expect(alerts([mine, neighbor])).toEqual(["btc2"])
+    expect(alerts([mine, neighbor])).toEqual([])
+  })
 })
 
 describe("telling of new buys", () => {
@@ -577,9 +595,7 @@ describe("telling of new buys", () => {
       turns: [turnAt(6, 0.63), turnAt(7, 0.54), turnAt(8, 0.63)],
     })
     const told = newBuys(buysNow(after, null, now), now)
-    expect(told.map(({ decision }) => decision.turn)).toEqual([
-      OPEN + 8 * MINUTE,
-    ])
+    expect(told.map(({ turn }) => turn)).toEqual([OPEN + 8 * MINUTE])
     expect(newBuys(buysNow(after, null, now), now)).toEqual([])
     const [first] = told
     expect(first && buyNews(first)).toEqual({
