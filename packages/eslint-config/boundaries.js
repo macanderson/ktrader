@@ -244,13 +244,48 @@ const forbiddenLater = (workspace, file) =>
   }))
 
 /**
+ * A number of contracts can be a part of one, and as a float 0.29 x 100 is a hair less
+ * than 29. So `contracts * CONTRACT` loses a hundredth in every comparison and every
+ * `Math.floor`. This finds each such product by the name of its other side. One that goes
+ * straight into `Math.round` is right: `qtyFromContracts` does just that.
+ */
+const PARTS = {
+  selector: [
+    ["left", "right"],
+    ["right", "left"],
+  ]
+    .map(
+      ([count, one]) =>
+        `BinaryExpression[operator='*'][${one}.name='CONTRACT']:matches([${count}.name=/contracts$/i], [${count}.property.name=/contracts$/i])`
+    )
+    .map(
+      (product) =>
+        `${product}:not(CallExpression[callee.property.name='round'] > *)`
+    )
+    .join(", "),
+  message:
+    "Use qtyFromContracts(contracts) from @ktrader/core/units: 0.29 * CONTRACT is a hair less than 29.",
+}
+
+/**
+ * Everything that `no-restricted-syntax` forbids in a file.
+ *
+ * @param {string} workspace
+ * @param {{ isTest: boolean, except?: readonly string[] }} file
+ */
+const forbiddenSyntax = (workspace, file) => [
+  ...forbiddenLater(workspace, file),
+  ...(file.isTest ? [] : [PARTS]),
+]
+
+/**
  * @param {string} workspace
  * @param {{ isTest: boolean, except?: readonly string[] }} file
  * @returns {import("eslint").Linter.RulesRecord}
  */
 const rulesFor = (workspace, file) => ({
   "no-restricted-imports": ["error", { patterns: forbidden(workspace, file) }],
-  "no-restricted-syntax": ["error", ...forbiddenLater(workspace, file)],
+  "no-restricted-syntax": ["error", ...forbiddenSyntax(workspace, file)],
 })
 
 /** The name of the workspace that ESLint runs in, without "@ktrader/". */
@@ -267,7 +302,7 @@ function here() {
  * of a rule and does not join two, so that config has to repeat this part.
  */
 export const importsLater = (workspace = here()) =>
-  forbiddenLater(workspace, { isTest: false })
+  forbiddenSyntax(workspace, { isTest: false })
 
 /**
  * The import rules of one workspace.

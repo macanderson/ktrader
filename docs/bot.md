@@ -320,8 +320,9 @@ fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of 
 | $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
 
 The Setup tab shows the same example with the owner's own settings, for the account as it
-is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
-limits and the same check of the cash as a real order, and it names the limit that cut it.
+is now and for ten and a hundred times that (`exampleTrade`). The function that decides the
+size of a real order decides this one too (`fitTrade`), with the same limits, cash and
+smallest trade, and it names the limit that cut it.
 
 - **By the edge.** The Kelly stake is the share of the account that grows it
   fastest over time when the odds are right. It is larger the more the odds beat
@@ -343,9 +344,10 @@ limits and the same check of the cash as a real order, and it names the limit th
   price at that moment. A rule with `maxSlippage`, or one that pays up to its edge, names a
   higher price in its order. No fill then makes a trade larger than the owner set.
 - **An order that is too large for a limit or for the cash is made smaller**, to the
-  largest size that fits, to the hundredth of a contract (`fitOrder`). The live log says
+  largest size that fits, to the hundredth of a contract (`fitTrade`). The live log says
   so. When that is worth less than the smallest trade, nothing is sent, and the signal
-  log has the reason.
+  log has the reason. A limit refuses the size in a rule and the two orders of a strategy
+  that quotes both sides whole: "Size and limits" in `docs/strategies.md`.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
   smallest and the largest trade are for one order, so they are not multiplied. When two

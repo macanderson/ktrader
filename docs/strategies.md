@@ -416,13 +416,26 @@ the hundredth and never more: 10 cents buy 0.15 of a contract at 62 cents. A siz
 many contracts stays that number. The code counts in hundredths everywhere (`Qty` in
 `packages/core/src/units.ts`).
 
-`sizeOrder` works out what the bot's size asks for, in the same way as the engine. When
-that is more than its limits allow, it gives the largest size that fits. A strategy that
-suggests 5 contracts buys 2 for a bot with a limit of 2. The answer is zero, with a
-reason, only when not even a hundredth of a contract fits.
+The owner's money settings work out what an order asks for (`moneySizer` in
+`packages/core/src/money.ts`). When that is more than the limits or the cash allow,
+`fitTrade` gives the largest size that fits. Settings that ask for 5 contracts buy 2 for a
+bot with a limit of 2. Nothing is sent, with a reason, only when not even a hundredth of a
+contract fits, or when a limit leaves less than the owner's smallest trade.
 
-It asks `checkOrder`, so there is one place that knows the limits. `checkOrder` is still
-the last gate, and looks at every order before it leaves.
+Two kinds of orders do not go through `fitTrade`. A limit that they break refuses them
+whole (`apps/bot/src/size-in-rule.test.ts`):
+
+- **The size in the rule trades** (`entrySize`): in a plan that counts as proof, on the demo
+  exchange, and while the bot has no money settings. A limit of 2 refuses its 5 contracts,
+  and nothing is bought. Only too little cash makes such an order smaller (`afford` in
+  `apps/bot/src/trader.ts`).
+- **A strategy that quotes both sides** sends two orders at once. One that is made smaller
+  alone would be a bet on the other, so neither a limit nor the cash makes one smaller.
+
+`fitTrade` decides the bot's other orders that open something and the example on the Bot
+page, and a backtest with money settings is held to it. `apps/bot/src/next-trade.test.ts`
+compares all three. It asks `checkOrder`, so there is one place that knows the limits.
+`checkOrder` is still the last gate, and looks at every order before it leaves.
 
 ## Size and the book
 

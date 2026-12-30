@@ -46,7 +46,7 @@ import type { SpeedReport } from "./records/speed"
 import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
-import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
+import { CENT, CONTRACT, DOLLAR, PRICE_ONE, qtyFromContracts } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 /* The plan */
@@ -789,7 +789,7 @@ function whileHolding(
 ): unknown[] {
   const { exit } = rule
   const contracts = 1 + Math.floor(next() * 5)
-  const qty = contracts * CONTRACT
+  const qty = qtyFromContracts(contracts)
   const swing = Math.max(exit.stop ?? 0, exit.target ?? 0, 5)
   const paid =
     within(Math.round(bid / CENT - around(next, swing)), 1, 99) * CENT

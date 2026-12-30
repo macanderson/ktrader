@@ -92,6 +92,7 @@ import {
   endingAt,
   endingOf,
   expectedEdge,
+  fitTrade,
   followsEdge,
   isOlder,
   isShortOfCash,
@@ -3946,35 +3947,28 @@ export class Trader {
     )
     const { spec, quoteAgeMs } = view
     const { request } = command
-    const fitted = fitOrder(
+    const fitted = fitTrade(
       request,
       this.contextOf(look, spec, quoteAgeMs),
+      minTrade,
       this.stepOn(run, spec.ticker)
     )
-    if (!fitted.ok || fitted.qty === request.qty) return command
-    const smaller = { ...request, qty: fitted.qty }
-    // Only the room for rounding came off: no limit to name, and no smallest trade that it falls below.
-    if (fitted.cut === null) return { ...command, request: smaller }
-    const why = sentence(fitted.cut)
-    const cost = stakeOf(smaller, spec.fees)
-    if (cost < minTrade) {
-      this.refuse(
-        look,
-        view,
-        request,
-        `Only ${dollarWords(cost)} of it fits, and your smallest trade is ${dollarWords(minTrade)}. ${why}`,
-        leg,
-        true
-      )
+    if (!fitted.ok) {
+      if (!fitted.isBelowSmallest) return command
+      this.refuse(look, view, request, fitted.reason, leg, true)
       return null
     }
-    this.trace(
-      look,
-      "order",
-      spec.ticker,
-      `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(fitted.qty)}. ${why}`
-    )
-    return { ...command, request: smaller }
+    const { qty, cut } = fitted
+    if (qty === request.qty) return command
+    // Without a limit to name, only the room for rounding came off.
+    if (cut !== null)
+      this.trace(
+        look,
+        "order",
+        spec.ticker,
+        `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(qty)}. ${sentence(cut)}`
+      )
+    return { ...command, request: { ...request, qty } }
   }
 
   /**
