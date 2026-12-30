@@ -28,7 +28,8 @@ import {
   CallAndTotalsRow,
 } from "@/components/shell/call-and-totals"
 import { isPractice, worstFeed } from "@/lib/feeds"
-import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
+import { useDesk, useLiveState, useProblem } from "@/lib/live"
+import { PROBLEM_WORDS } from "@/lib/live/problem-words"
 
 /**
  * What to know on every page: is the data alive, where is Bitcoin, how the open
@@ -113,18 +114,6 @@ function TimeOfDay() {
   )
 }
 
-const PROBLEM_WORDS: Record<Problem, { title: string; detail: string }> = {
-  unsupported: {
-    title: "Live prices cannot run in this browser.",
-    detail: "Open ktrader in a newer browser.",
-  },
-  broken: {
-    title: "Live prices stopped working.",
-    detail:
-      "ktrader keeps trying to start them again. Load the page again if this stays.",
-  },
-}
-
 /** One line under the bar for what has to be known before reading any number. */
 function Notice() {
   const problem = useProblem()
@@ -133,7 +122,7 @@ function Notice() {
     const { title, detail } = PROBLEM_WORDS[problem]
     return (
       <p role="alert" className="bg-warn-wash px-4 py-1.5 text-xs md:px-6">
-        <strong className="font-semibold">{title}</strong> {detail}
+        <strong className="font-semibold">{title}.</strong> {detail}
       </p>
     )
   }

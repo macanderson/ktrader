@@ -11,8 +11,15 @@ import * as React from "react"
 import { TimeLeft } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
-import { useDesk, useLiveState } from "@/lib/live"
-import { type Group, type GroupKind, marketGroups } from "@/lib/live/parts"
+import { useDesk, useLiveState, useProblem } from "@/lib/live"
+import {
+  type Group,
+  type GroupKind,
+  marketGroups,
+  oldestPrice,
+  priceAgeWords,
+} from "@/lib/live/parts"
+import { offTitle } from "@/lib/live/problem-words"
 
 const KINDS: { value: GroupKind; label: string }[] = [
   { value: "all", label: "All" },
@@ -33,6 +40,7 @@ const NOTHING: Record<GroupKind, string> = {
 /** Everything ktrader follows, grouped by when it ends. */
 export function MarketsView({ setup }: { setup?: React.ReactNode }) {
   const state = useLiveState()
+  const problem = useProblem()
   const [kind, setKind] = React.useState<GroupKind>("all")
   if (state === "connecting") return <MarketsSkeleton />
   if (state === "off")
@@ -43,7 +51,7 @@ export function MarketsView({ setup }: { setup?: React.ReactNode }) {
           <EmptyState
             size="page"
             icon={<ListIcon />}
-            title="Live prices are not connected"
+            title={offTitle(problem)}
             description="Every Bitcoin contract ktrader follows, in one list, with the side to buy and the prices to get in and out."
           />
           {setup}
@@ -70,8 +78,14 @@ export function MarketsView({ setup }: { setup?: React.ReactNode }) {
 function Groups({ kind }: { kind: GroupKind }) {
   // Drawn again with the contracts, about once a second. What is above this, and the other pages, are not.
   const groups = useDesk((desk) => marketGroups(desk, kind)) ?? []
+  const age = useDesk((desk) => oldestPrice(desk, kind))
   return (
     <>
+      {age !== null && (
+        <p className="mb-6 text-xs text-muted-foreground tabular-nums">
+          {priceAgeWords(age)}
+        </p>
+      )}
       {groups.length === 0 && (
         <EmptyState title="Nothing to show" description={NOTHING[kind]} />
       )}

@@ -14,12 +14,6 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const dollars = (value: number) => Math.round(value * 1_000_000)
 
-/** As on the real page at the sample's clock: the weeks that are set aside. */
-const SEALED = {
-  until: Date.UTC(2026, 11, 28),
-  windowsFrom: Date.UTC(2026, 11, 6),
-}
-
 /** Midnight in New York on 10 November 2026: 30 trading days up to the sample's day. */
 const FROM = Date.UTC(2026, 10, 10, 5)
 
@@ -33,19 +27,18 @@ const CLASSES: [SizeTier, number, number, number][] = [
 
 const next = createRandom(29).uniform
 
-/** Newest first. Since the 5th of December only the hourly contracts count, so the days are thinner. */
+/** Newest first. */
 const days: FlowHistoryData["days"] = Array.from({ length: 30 }, (_, back) => {
   const noon = SAMPLE_NOW - back * DAY
   const day = new Date(noon - 5 * HOUR).toISOString().slice(0, 10)
-  const share = noon > SEALED.windowsFrom ? 0.35 : 1
   return CLASSES.map(([tier, orders, spent, luck], size) => {
-    const yes = dollars(spent * share * (0.7 + next() * 0.6))
-    const no = dollars(spent * share * (0.7 + next() * 0.6))
+    const yes = dollars(spent * (0.7 + next() * 0.6))
+    const no = dollars(spent * (0.7 + next() * 0.6))
     return {
       day,
       tier,
-      markets: Math.round(share * (96 - size)),
-      orders: Math.max(1, Math.round(orders * share * (0.8 + next() * 0.4))),
+      markets: 96 - size,
+      orders: Math.max(1, Math.round(orders * (0.8 + next() * 0.4))),
       yes,
       no,
       profit: Math.round((yes + no) * (luck + (next() - 0.5) * 0.08)),
@@ -75,12 +68,12 @@ const totals: FlowHistoryData["totals"] = CLASSES.map(([tier]) => {
   }
 })
 
-/** Newest first: hourly levels of the last days, and 15-minute windows from before the 6th. */
+/** Newest first: hourly levels of the last days, and 15-minute windows. */
 const whales: ParentOrder[] = Array.from({ length: 30 }, (_, i) => {
   const isHourly = i < 12
   const closeTs = isHourly
     ? Date.UTC(2026, 11, 9, 19) - i * 7 * HOUR
-    : SEALED.windowsFrom - (i - 12) * 135 * MINUTE
+    : Date.UTC(2026, 11, 6) - (i - 12) * 135 * MINUTE
   const msToClose = Math.round((2 + next() * 11) * MINUTE)
   const tier: SizeTier = next() > 0.8 ? "mega" : "whale"
   const taker = next() > 0.45 ? "yes" : "no"
@@ -122,7 +115,6 @@ export const sampleFlowHistory: FlowHistoryData = {
   totals,
   days,
   whales,
-  sealed: SEALED,
 }
 
 /** Kalshi has gone quiet in the middle of a window: what was counted is no longer the whole story. */

@@ -281,7 +281,7 @@ test("says so where the browser cannot run live prices", async ({ page }) => {
     "Live prices cannot run in this browser. Open ktrader in a newer browser."
   )
   await expect(seen(page.getByRole("main"))).toContainText(
-    "Live prices are not connected"
+    "Live prices cannot run in this browser"
   )
   expect(await accessibilityProblems(page)).toEqual([])
 })
