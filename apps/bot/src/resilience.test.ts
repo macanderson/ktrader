@@ -836,6 +836,69 @@ describe("commands that this version of the bot cannot read", () => {
   })
 })
 
+describe("a clock that is set back", () => {
+  const HOUR = 3_600_000
+  /** A paper bot that has bought once and whose run is under way. Its clock runs an hour ahead, so the owner's start is two hours old for it. */
+  const withRun = async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith(), {
+      armedTs: desk.now - 2 * HOUR,
+      armedUntil: desk.now + 2 * HOUR,
+    })
+    await desk.run(40_000)
+    expect(desk.sends).toHaveLength(1)
+    return { desk, trader, first: trader.state?.run?.id }
+  }
+
+  it("keeps the bot's sign of life and its ear for commands", async () => {
+    const { desk, trader, first } = await withRun()
+    desk.setBack(HOUR)
+    await desk.run(120_000)
+    // The status and the lease in the store carry the time of the clock as it is now.
+    const status = await desk.status()
+    expect(status?.state).toBe("running")
+    expect(status?.heartbeatTs).toBeLessThanOrEqual(desk.now)
+    expect(status?.heartbeatTs).toBeGreaterThan(desk.now - 35_000)
+    const { saved } = await readBotState(desk.store, OWNER)
+    expect(saved?.lease.leaseUntil).toBeLessThanOrEqual(desk.now + 90_000)
+    expect(saved?.lease.leaseUntil).toBeGreaterThan(desk.now)
+    // A stop is heard within seconds, not when the old time comes round again.
+    await stopBot(desk.store, OWNER, desk.now)
+    await desk.run(20_000)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "stopped_by_owner",
+    })
+    expect((await desk.status())?.state).toBe("off")
+  })
+
+  it("does not make the next process wait for a lease that nobody renews", async () => {
+    const { desk, trader, first } = await withRun()
+    // The process ends. Its lease was written by a clock that ran an hour ahead.
+    desk.kill(trader)
+    desk.setBack(HOUR)
+    const next = desk.trader("b")
+    await desk.run(60_000)
+    // For one lease time the lease could still be renewed, so it is left alone.
+    expect(next.isHolding).toBe(false)
+    await desk.run(60_000)
+    expect(next.isHolding).toBe(true)
+    expect(next.state?.run).toMatchObject({ id: first, endedTs: null })
+    expect((await desk.status())?.state).toBe("running")
+  })
+
+  it("still waits for a lease that another process keeps renewing", async () => {
+    const { desk, trader } = await withRun()
+    const next = desk.trader("b")
+    await desk.run(600_000)
+    expect(trader.isHolding).toBe(true)
+    expect(next.isHolding).toBe(false)
+  })
+})
+
 describe("a permission to trade that has run out", () => {
   // With a run on, the run ends as "expired" with the same words: trader.test.ts has that. On the way back after an end, see above.
   it("is said in the status of a bot that was still waiting for its place to trade", async () => {

@@ -195,6 +195,30 @@ describe("the bot's lease", () => {
     })
   })
 
+  it("can be taken before its end when nobody has renewed it for a lease time, and only as long as it is the same one", async () => {
+    // Written by a clock that ran an hour ahead: by the right clock it ends in an hour.
+    const ahead = NOW + 3_600_000
+    await takeBotLease(store, owner, shift("a", ahead), ahead, LEASE_MS, busy)
+    const seen = { holder: "a", leaseUntil: ahead + LEASE_MS }
+    const ask = (
+      abandoned: { holder: string; leaseUntil: number } | null
+    ): ReturnType<typeof takeBotLease> =>
+      takeBotLease(store, owner, shift("b"), NOW, LEASE_MS, fresh, abandoned)
+    // Without having watched it, the lease holds.
+    expect(await ask(null)).toMatchObject({ kind: "held" })
+    // Another lease than the one that was watched holds too: the holder renewed it meanwhile.
+    for (const other of [
+      { ...seen, leaseUntil: seen.leaseUntil - 1 },
+      { ...seen, holder: "c" },
+    ])
+      expect(await ask(other)).toMatchObject({ kind: "held" })
+    const answer = await ask(seen)
+    if (answer.kind !== "taken") throw new Error("The lease was not taken.")
+    const { lease, ...books } = answer.saved
+    expect(books).toEqual(busy())
+    expect(lease).toMatchObject({ holder: "b", leaseUntil: NOW + LEASE_MS })
+  })
+
   it("can be taken at once when the holder gave it up", async () => {
     const first = await takeBotLease(
       store,

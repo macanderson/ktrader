@@ -923,6 +923,14 @@ still obeys a stop.` A stop in such a document is obeyed, because the switch is 
 own (`readBotSwitch`). A process that starts in that time decides nothing until it can
 read the commands: it ends no run and starts none.
 
+**A clock that is set back.** The bot waits between its reads of the commands, its saves
+and its signs of life. When the clock of its computer is set back, as a correction of a
+clock that ran ahead does, these waits move back with it (`clockSetBack` in the trader).
+The live log gets one line, `clock_set_back`. A process that waits for another one's lease
+does not go by the end that the lease names alone: a lease that nobody has renewed for a
+whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
+(`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
+
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when
 the pause is over.

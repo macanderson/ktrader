@@ -686,6 +686,14 @@ export class Trader {
   private statusWrite: Promise<void> | null = null
   private leaseAt = -Infinity
   private leaseHolder: string | null = null
+  /** The lease of another process as it was last seen, and since when it has looked exactly like that. */
+  private leaseSeen: {
+    holder: string
+    leaseUntil: number
+    since: number
+  } | null = null
+  /** The time of the last look. A look with an earlier time means that the clock was set back. */
+  private lookedAt = -Infinity
   private wantsToLeave = false
   private leaveBy = Infinity
 
@@ -839,6 +847,8 @@ export class Trader {
     if (this.isBusy) return
     this.isBusy = true
     try {
+      if (now < this.lookedAt) this.clockSetBack(this.lookedAt - now)
+      this.lookedAt = now
       await this.step(now)
       this.trouble = null
     } catch (error) {
@@ -851,6 +861,39 @@ export class Trader {
     } finally {
       this.isBusy = false
     }
+  }
+
+  /**
+   * The clock of this computer was set back by `ms`, as a correction of a clock
+   * that ran ahead does. Whatever only waits for a time moves back with it. Left
+   * where it was, it would lie in the future: the bot would read no command, save
+   * nothing and give no sign of life until the old time came round again.
+   */
+  private clockSetBack(ms: number): void {
+    this.savedAt -= ms
+    this.statusAt -= ms
+    this.controlAt -= ms
+    this.leaseAt -= ms
+    this.leaveBy -= ms
+    this.venueRetryAt -= ms
+    this.historyAt -= ms
+    this.historyRetryAt -= ms
+    this.bookedAt -= ms
+    if (this.differedAt !== null) this.differedAt -= ms
+    if (this.positionsCheckedTs !== null) this.positionsCheckedTs -= ms
+    if (this.leaseSeen) this.leaseSeen.since -= ms
+    for (const [what, at] of this.asked) this.asked.set(what, at - ms)
+    for (const [ticker, at] of this.lastFillAt)
+      this.lastFillAt.set(ticker, at - ms)
+    this.unsent = this.unsent.map((one) => ({ ...one, since: one.since - ms }))
+    this.held = this.held.map((one) => ({ ...one, since: one.since - ms }))
+    // A correction of a few milliseconds happens all the time and is not worth a line.
+    if (ms >= 1_000)
+      this.say(
+        "warn",
+        "clock_set_back",
+        `The clock of this computer was set back by ${Math.round(ms / 1_000)} seconds. The bot's waiting times moved back with it.`
+      )
   }
 
   /**
@@ -1037,25 +1080,40 @@ export class Trader {
     }
     this.startedTs ??= now
     const me = { holder, startedTs: this.startedTs, endsTs: shiftEndsTs }
+    // A process that trades renews its lease several times in one lease time. One that was not renewed for that long has no holder any more, also when its end is hours away because a clock ran ahead.
+    const seen = this.leaseSeen
+    const abandoned =
+      seen !== null && now - seen.since >= this.timing.leaseMs ? seen : null
     const answer = await takeBotLease(
       store,
       viewer,
       me,
       now,
       this.timing.leaseMs,
-      () => freshState(paperCash, head, viewer.side)
+      () => freshState(paperCash, head, viewer.side),
+      abandoned
     )
     if (answer.kind === "unreadable") throw new UnreadableBooks(answer.problem)
     if (answer.kind === "held") {
-      if (answer.lease.holder !== this.leaseHolder)
+      const { holder: other, leaseUntil } = answer.lease
+      if (other !== this.leaseHolder)
         this.say(
           "info",
           "lease_waiting",
           "Another process trades. Waiting for its lease."
         )
-      this.leaseHolder = answer.lease.holder
+      this.leaseHolder = other
+      const isSame = seen?.holder === other && seen.leaseUntil === leaseUntil
+      if (!isSame) this.leaseSeen = { holder: other, leaseUntil, since: now }
       return
     }
+    if (abandoned !== null && abandoned.leaseUntil > now)
+      this.say(
+        "warn",
+        "lease_abandoned",
+        `The process ${abandoned.holder} has not renewed its lease for ${Math.round(this.timing.leaseMs / 1_000)} seconds, although the lease names a later end. This process takes over.`
+      )
+    this.leaseSeen = null
     const decided = await this.decisionsBefore()
     // From here on nothing waits, so that nobody sees half of the change.
     // What had no answer when the last process ended may have been sent or not.

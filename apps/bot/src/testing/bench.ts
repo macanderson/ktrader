@@ -165,6 +165,8 @@ export interface Bench {
   quote(ticker: string, bid: number, ask: number, contracts?: number): void
   /** Lets `ms` pass in steps of half a second. Every trader looks at each step: one after the other, or all at the same time as processes do. */
   run(ms: number, looks?: "in turn" | "at once"): Promise<void>
+  /** Sets the clock of this computer back by `ms`, as a correction of a clock that ran ahead does. */
+  setBack(ms: number): void
   control(
     change: Partial<Omit<BotControl, "revision" | "updatedTs">>
   ): Promise<void>
@@ -324,6 +326,9 @@ export function bench(start = OPEN + 60_000): Bench {
         // Answers of the gateway arrive between two looks.
         await new Promise((done) => setImmediate(done))
       }
+    },
+    setBack(ms) {
+      now -= ms
     },
     control: (change) => changeBotControl(store, OWNER, now, () => change),
     arm: (rule, changes = {}) =>
