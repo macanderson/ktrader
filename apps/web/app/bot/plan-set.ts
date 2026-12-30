@@ -10,7 +10,13 @@ import type {
   PlanLeg,
   PlanMarket,
 } from "@ktrader/core/plan-legs"
-import { freeLegId, legsOf, rulesOf, setProblem } from "@ktrader/core/plan-legs"
+import {
+  freeLegId,
+  legsKey,
+  legsOf,
+  rulesOf,
+  setProblem,
+} from "@ktrader/core/plan-legs"
 import {
   findStrategy,
   findVersion,
@@ -36,6 +42,17 @@ export interface SetLeg {
   strategy: string
   markets: PlanMarket[]
 }
+
+/**
+ * Names a plan as it stands. A command that was made for one plan carries it (`onPlan`), so
+ * that it is refused once the bot has another plan. Null is a bot that was assigned nothing.
+ */
+export const planKey = (plan: BotPlan | null): string =>
+  plan === null
+    ? "none"
+    : plan.kind === "set"
+      ? `set-${legsKey(plan.legs)}`
+      : `rule-${ruleChecksum(plan.rule)}`
 
 const KEPT = "plan:"
 const VERSION = "version:"

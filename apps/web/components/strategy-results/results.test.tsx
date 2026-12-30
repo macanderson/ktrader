@@ -39,9 +39,14 @@ const row: StrategyRow = {
         from: Date.UTC(2026, 10, 13, 17),
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 20,
+        recent: [],
       },
       traded: {
-        paper: { each: stats(440, 2.21 * DOLLAR), tradesADay: null },
+        paper: {
+          each: stats(440, 2.21 * DOLLAR),
+          tradesADay: null,
+          recent: [],
+        },
         real: null,
       },
     },
@@ -53,6 +58,7 @@ const row: StrategyRow = {
         from: Date.UTC(2026, 11, 14, 17),
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 8,
+        recent: [],
       },
       traded: { paper: null, real: null },
     },
