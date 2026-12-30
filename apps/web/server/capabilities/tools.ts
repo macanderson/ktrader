@@ -8,6 +8,7 @@ import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
+import { getDeadline, waitUntil } from "@vercel/functions"
 
 import { deployedJobsHealth } from "../../app/api/jobs/health/health"
 import { deployedCheck } from "../../app/api/kalshi/check/check"
@@ -33,7 +34,14 @@ export interface Tools {
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
   startJob: typeof startJob
+  /** Keeps this function alive for work that goes on after its answer. */
+  waitUntil(work: Promise<unknown>): void
+  /** When this function is cut off, whatever it is doing. Such work has to be over by then. */
+  cutOffTs(): number
 }
+
+/** The limit of the routes that start such work, for a server that cuts nothing off by itself. */
+const LONGEST_MS = 800_000
 
 // Kept between requests: they remember what no longer changes and how much may be asked.
 const rest = new KalshiRest()
@@ -63,5 +71,7 @@ export function openTools(viewer: Viewer): Tools {
       kalshi: deployedCheck,
     },
     startJob,
+    waitUntil,
+    cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }
 }
