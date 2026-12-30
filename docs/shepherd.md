@@ -194,8 +194,8 @@ Rules that every use of the watch keeps:
   what a round gives each of them, and `packages/live/src/result-signs.ts` keeps their state. There is one
   detector for each bot, strategy (`bodyHash` of its rule) and series, so a change of the strategy begins a new
   one. The series comes from the lines of the signal log, so a sign works for every kind of contract that a bot
-  trades. A strategy that sells before the result has no sign on results, and one that buys by no odds of ours
-  has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
+  trades. A strategy that sells before the result has no sign on results, and one that buys by no odds of ours,
+  or by the model's own, has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
   log wrote down before the result was known. What a ring means is `RESULT_SIGN_SAYS` there, for every text that
   tells of one: the sign on the odds rings when the truth lies part of the way from our odds to the price, so
   also while ours are the better ones and the orders earn.
@@ -206,9 +206,10 @@ Rules that every use of the watch keeps:
   the documents keeps where in the log they begin, and once the wait has an end, those after it are taken. Lines
   of a deleted run count nowhere, and a stream that had taken some begins again at zero.
 - **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
-  Alarm rates add up, so it is divided among all detectors: one for each gap sign, and one for each sign of
-  each stream that had a round in the last 30 days. A stream more or a new choice moves the lines of all the
-  others, and never the evidence that they have. What the watch goes by is in `watch/state.json`. The job writes
+  Alarm rates add up, so it is divided among all detectors. One half goes to the gap signs, because they are
+  few and the only ones that see a fade early. The other half goes to the signs that read the bots: one for each
+  sign of each stream that had a round in the last 30 days. A new choice moves the lines of all of them, and a
+  stream more those of the other streams, and never the evidence that they have. What the watch goes by is in `watch/state.json`. The job writes
   it, and so does whoever saves the setting (`saveWatchChoice`), so the pages and the capabilities show the lines
   that count, also while no bot trades.
 - **What the owner has to hear of is `news` in `watch/state.json`** (`watchNews` in
@@ -237,8 +238,8 @@ Rules that every use of the watch keeps:
   false alarms is much sooner. So where an edge is thin, the signs on results guard against a break, and what
   tells a fade in time is a sign that needs no result.
 - **The sign on our odds is fed the odds that the rule trades on.** It rings when the truth lies part of the
-  way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds for a
-  rule that trades on learned ones, it rings on the distance between the two, whatever the edge.
+  way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds, it rings
+  on the distance between the two, whatever the edge. So only a rule that trades on learned odds has this sign.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
   A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with

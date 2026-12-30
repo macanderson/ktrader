@@ -29,7 +29,7 @@ import { run as savedRun } from "@ktrader/db/testing/samples"
 import type { MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { GAP_SIGNS, readGapSigns } from "../gap-signs"
+import { readGapSigns } from "../gap-signs"
 import { readResultSigns } from "../result-signs"
 import type { SavedResultStream } from "../result-signs"
 import {
@@ -277,20 +277,28 @@ describe("which rounds the signs take", () => {
       })),
     ])
     await look(closeTs + 4 * MINUTE)
-    expect(
-      (await streams("odds")).map(({ series, version, state }) => [
+    const told = async (sign: "results" | "odds") =>
+      (await streams(sign)).map(({ series, version, has, state }) => [
         series,
         version,
+        has,
         state.counted,
       ])
-    ).toEqual([
-      [ETH, VERSION, 1],
-      ["KXBTCD", versionOf(LADDER_ABOVE_98)?.id, 1],
+    const ladder = ["KXBTCD", versionOf(LADDER_ABOVE_98)?.id] as const
+    expect(await told("results")).toEqual([
+      [ETH, VERSION, true, 1],
+      [...ladder, true, 1],
     ])
+    // The levels trade on the model's own odds: no sign, and no part of the owner's number.
+    expect(await told("odds")).toEqual([
+      [ETH, VERSION, true, 1],
+      [...ladder, false, 0],
+    ])
+    expect(await goesBy()).toMatchObject({ resultDetectors: 3 })
     // An hour has fewer rounds a year than a quarter of an hour, and so a nearer line.
-    const [windows, hours] = await streams("odds")
+    const [windows, hours] = await streams("results")
     if (!windows || !hours) throw new Error("A stream is missing.")
-    const years = GAP_SIGNS.length + 4
+    const years = 3 * 2
     for (const [{ state, rounds: taken }, minutes] of [
       [windows, 15],
       [hours, 60],
@@ -569,14 +577,14 @@ describe("the rounds that were passed while the watch waited with their series",
 })
 
 describe("the owner's number", () => {
-  it("is divided among the gap signs and the streams that are fed", async () => {
+  it("is divided among the streams that are fed, one half of it", async () => {
     await startRun(FAVORITES)
     await addSignals(store, rounds(1, 1))
     await look(closeAt(1) + 4 * MINUTE)
     expect(await goesBy()).toEqual({
       falseAlarmsAYear: 1,
       tellsDoubt: false,
-      detectors: GAP_SIGNS.length + 2,
+      resultDetectors: 2,
       news: [],
     })
 
@@ -590,9 +598,12 @@ describe("the owner's number", () => {
     await addSignals(store, rounds(2, 2))
     await look(closeAt(2) + 4 * MINUTE)
     const { state, rounds: taken } = await only("odds")
-    expect(await goesBy()).toMatchObject({ falseAlarmsAYear: 4, detectors: 6 })
+    expect(await goesBy()).toMatchObject({
+      falseAlarmsAYear: 4,
+      resultDetectors: 2,
+    })
     expect(taken.at(-1)?.share).toBeCloseTo(
-      alarmShare(state.detector, runLengthFor(15 * MINUTE, 6 / 4)),
+      alarmShare(state.detector, runLengthFor(15 * MINUTE, 2 / (4 / 2))),
       12
     )
   })
@@ -602,10 +613,10 @@ describe("the owner's number", () => {
     await addSignals(store, rounds(1, 1, holds, { paid: null }))
     await look(closeAt(1) + 4 * MINUTE)
     expect((await only("results")).state.lastTs).toBeNull()
-    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
+    expect(await goesBy()).toMatchObject({ resultDetectors: 2 })
     await addSignals(store, rounds(2, 2, holds, {}, "KXSOL15M"))
     await look(closeAt(2) + 4 * MINUTE)
-    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 4 })
+    expect(await goesBy()).toMatchObject({ resultDetectors: 4 })
   })
 
   it("no longer counts a stream that has had no round for a month", async () => {
@@ -615,12 +626,12 @@ describe("the owner's number", () => {
     const later = 31 * 96
     await addSignals(store, rounds(later, later, holds, {}, "KXSOL15M"))
     await look(closeAt(later) + 4 * MINUTE)
-    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
+    expect(await goesBy()).toMatchObject({ resultDetectors: 2 })
 
     // The same when the whole log is read again.
     store = await storeWith("bot/")
     await look(closeAt(later) + 4 * MINUTE)
-    expect(await goesBy()).toMatchObject({ detectors: GAP_SIGNS.length + 2 })
+    expect(await goesBy()).toMatchObject({ resultDetectors: 2 })
   })
 
   it("tells of a sign that rings once the odds no longer hold, and of a doubt only when he wants it", async () => {

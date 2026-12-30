@@ -5,7 +5,8 @@
  * each series there, are fed here: each takes one saved UTC day at a time.
  *
  * How often a sign may ring by mistake is the owner's one number, divided among all of
- * them (`yearsForEach`). So the bots come first in a run: with them the job reads the
+ * them: one half among the gap signs, the other among those that read the bots
+ * (`yearsForEach`). So the bots come first in a run: with them the job reads the
  * number and counts the signs. While the database does not answer, the gap signs go on
  * by what "watch/state.json" says. A run with nothing to read asks nobody for the number:
  * a new one is in that document as soon as the owner has saved it (`saveWatchChoice`).
@@ -326,7 +327,7 @@ export async function runWatch(
       const choice = await readWatchChoice(db, viewer)
       const {
         did: fed,
-        detectors,
+        resultDetectors,
         isCut,
       } = await feedResults({
         ...results,
@@ -334,14 +335,17 @@ export async function runWatch(
         db,
         choice,
         survey: await surveyResults(store, results, now),
-        others: GAP_SIGNS.length,
         now,
         isOver,
         signal,
       })
       if (fed.rounds > 0) did.results = fed
       if (isCut) did.state = "behind"
-      return { ...goesOn, goesBy: { ...choice, detectors }, problem: null }
+      return {
+        ...goesOn,
+        goesBy: { ...choice, resultDetectors },
+        problem: null,
+      }
     } catch (error) {
       if (signal.aborted) throw error
       return { ...goesOn, problem: sentenceOf(error) }
@@ -371,7 +375,8 @@ export async function runWatch(
       const bots = await feedBots()
       run = bots
       const { work, startOf } = await survey(
-        request.signs ?? gapSignsOf(watchWaitsUntil, watchYears(bots.goesBy))
+        request.signs ??
+          gapSignsOf(watchWaitsUntil, watchYears(bots.goesBy, "gaps"))
       )
       if (bots.problem !== null) failed.set(BOTS, bots.problem)
       for (const one of work) {

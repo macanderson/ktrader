@@ -234,7 +234,7 @@ const isWanted = (records: ResultRecords, round: StreamRound): boolean =>
   })
 
 /**
- * How many detectors of these signs share the owner's number: one for each stream that
+ * How many detectors share the half of the owner's number for these signs: one for each stream that
  * has the sign and had a round in the last month, those of this run with them.
  *
  * @param rounds The rounds that these signs may read, taken before or not.
@@ -262,8 +262,6 @@ export interface FeedRequest extends ResultTools {
   db: Db
   survey: ResultSurvey
   choice: WatchChoice
-  /** Detectors of the watch beside these: one for each gap sign. */
-  others: number
   now: number
   isOver: () => boolean
   signal: AbortSignal
@@ -271,8 +269,8 @@ export interface FeedRequest extends ResultTools {
 
 export interface FeedAnswer {
   did: ResultsDid
-  /** How many detectors share the owner's number now. */
-  detectors: number
+  /** How many detectors share the half of the owner's number for these signs now. */
+  resultDetectors: number
   /** Whether the time was up before Kalshi was asked about every round. */
   isCut: boolean
 }
@@ -286,7 +284,6 @@ export async function feedResults({
   waitsUntil = watchWaitsUntil,
   survey: { records, logs },
   choice,
-  others,
   now,
   isOver,
   signal,
@@ -331,8 +328,8 @@ export async function feedResults({
     )
   )
   const endings = await readEndings(rest, tickers, isOver, signal)
-  const detectors = others + detectorsOf(records, open, take)
-  const years = yearsForEach(choice, detectors)
+  const resultDetectors = detectorsOf(records, open, take)
+  const years = yearsForEach(choice, "results", resultDetectors)
 
   const did: ResultsDid = { rounds: 0, rang: [] }
   for (const sign of RESULT_SIGNS) {
@@ -363,5 +360,5 @@ export async function feedResults({
         if (ts > (lastTs ?? 0)) did.rang.push({ sign, stream, ts })
     }
   }
-  return { did, detectors, isCut: endings.size < tickers.length }
+  return { did, resultDetectors, isCut: endings.size < tickers.length }
 }

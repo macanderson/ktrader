@@ -120,11 +120,14 @@ const MINUTES = 15
 const DAY = 86_400_000
 
 /**
- * Once in so many years each gap sign may ring by mistake while the watch feeds no other
- * sign and the owner has chosen nothing. With other signs, or another number, the job
- * says how many years it is (`jobs/watch.ts`).
+ * Once in so many years each gap sign may ring by mistake while the owner has chosen
+ * nothing. With another number the job says how many years it is (`jobs/watch.ts`).
  */
-const USUAL_YEARS = yearsForEach(watchChoiceOf({}), Object.keys(SEEDS).length)
+const USUAL_YEARS = yearsForEach(
+  watchChoiceOf({}),
+  "gaps",
+  Object.keys(SEEDS).length
+)
 
 /** One series with a gap sign. */
 export interface GapSignPlan {

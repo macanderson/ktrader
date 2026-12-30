@@ -139,7 +139,7 @@ describe("jobsHealth", () => {
     await watchStateDocument.save(store, {
       falseAlarmsAYear: 1,
       tellsDoubt: false,
-      detectors: 4,
+      resultDetectors: 0,
       news: [old, fresh],
     })
     expect(await look()).toMatchObject({ ok: true, late: [], news: [fresh] })

@@ -2,7 +2,8 @@
  * The owner's one number for all signs of the watch: how many false alarms a year.
  *
  * Alarm rates add up, whatever the signs have in common. So the number is divided among
- * the detectors, and the sum stays at the number. It is about the alarm "faded". "In
+ * the detectors, and the sum stays at the number: one half for the few gap signs, the
+ * other for all signs on results (`PARTS`). It is about the alarm "faded". "In
  * doubt" is the same detector read ten times earlier (`DOUBT_TIMES_SHORTER`), so it
  * comes up to ten times as often by chance and sends a message only when the owner
  * wants that.
@@ -51,13 +52,27 @@ export const watchChoiceOf = (
   tellsDoubt: saved[TELLS_DOUBT_KEY] === true,
 })
 
+/** `gaps`: the gap signs (`gap-sign.ts`). `results`: the signs on results and on odds (`result-sign.ts`). */
+export type SignKind = "gaps" | "results"
+
 /**
- * Once in how many years each detector may ring by mistake, so that all of them
- * together keep to the owner's number. For `runLengthFor` and `daySignRunLength`.
+ * The part of the owner's number that each kind of sign gets. Together 1 at most.
  *
- * @param detectors How many detectors the watch feeds, of every kind of sign.
+ * Not one even part for each detector: the gap signs are the only ones that see a fade
+ * early, they are few, and a bot with many strategies would make them wait longest. A
+ * detector on results loses little by it, because its wait grows with the logarithm of
+ * its run length. The parts are fixed, so what a bot trades never moves a gap sign.
+ */
+const PARTS: Readonly<Record<SignKind, number>> = { gaps: 0.5, results: 0.5 }
+
+/**
+ * Once in how many years each detector of a kind may ring by mistake, so that all of
+ * them together keep to the owner's number. For `runLengthFor` and `daySignRunLength`.
+ *
+ * @param detectors How many detectors of this kind the watch feeds.
  */
 export const yearsForEach = (
   { falseAlarmsAYear }: Pick<WatchChoice, "falseAlarmsAYear">,
+  kind: SignKind,
   detectors: number
-): number => Math.max(1, detectors) / falseAlarmsAYear
+): number => Math.max(1, detectors) / (falseAlarmsAYear * PARTS[kind])

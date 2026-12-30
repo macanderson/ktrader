@@ -32,7 +32,7 @@ const RECORD: GapSignsRecord = {
 /** What it answers beside the gap signs while no bot has traded a round. */
 const NO_ROUNDS = {
   falseAlarmsAYear: 1,
-  dividedAmong: 4,
+  dividedAmong: { gapSigns: 4, resultSigns: 0 },
   resultSigns: [],
   problems: [],
 }

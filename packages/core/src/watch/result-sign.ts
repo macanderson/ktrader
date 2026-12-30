@@ -63,8 +63,13 @@ export interface ResultSignPlan {
    * what the result paid, so it has no such sign.
    */
   orders: number | null
-  /** The odds in a signal line that the rule trades on, for `odds`. Null for a rule that buys by no odds of ours. */
-  odds: "model" | "blended" | null
+  /**
+   * The odds in a signal line that the rule trades on, for `odds`. Null for a rule that
+   * buys by no odds of ours, and for one that trades on the model's own: such a rule buys
+   * where the model lies far from the price, and the truth is often part of the way back.
+   * The sign would ring on that distance while the rule earns, and use up false alarms.
+   */
+  odds: "blended" | null
 }
 
 export function resultSignPlan({
@@ -77,7 +82,7 @@ export function resultSignPlan({
     onReversal || [target, stop, after, beforeClose].some((one) => one !== null)
   return {
     orders: sells ? null : maxEntries,
-    odds: entry.kind === "edge" ? entry.odds : null,
+    odds: entry.kind === "edge" && entry.odds === "blended" ? "blended" : null,
   }
 }
 
@@ -164,7 +169,7 @@ function readResults(
 function readOdds(
   signals: readonly RoundSignal[],
   endings: Endings,
-  which: "model" | "blended"
+  which: "blended"
 ): RoundRead {
   // One signal for the whole round: the later ones ask the same question again, and
   // the strikes of one hour share their result.
@@ -174,7 +179,9 @@ function readOdds(
     if (ours === null || theirs === null) continue
     const ending = endings.get(line.ticker)
     return {
-      // A market that was settled in between has no side that happened.
+      // A market that was settled in between has no side that happened. That is a result, and
+      // a round may be left out only for what was known before it. It is fair here because
+      // both odds are read as the chance of yes given that the market ends yes or no.
       evidence:
         ending === "yes" || ending === "no"
           ? oddsEvidence(ours, theirs, ending === "yes")

@@ -178,10 +178,11 @@ export const gapSignStandings = (
 export interface WatchStanding {
   /**
    * How many false alarms a year all signs together may give, and among how many signs the
-   * watch job last divided that: "watch/state.json".
+   * watch job last divided that: one half among the gap signs (`signs`), the other among
+   * those that read the bots (`resultSigns`). From "watch/state.json".
    */
   falseAlarmsAYear: number
-  dividedAmong: number
+  dividedAmong: { gapSigns: number; resultSigns: number }
   /** One for each 15-minute series: the gap between our odds and Kalshi's price, day by day. */
   signs: GapSignStanding[]
   /** Those that read the bots, round by round: two for each strategy on each series. */
@@ -211,7 +212,6 @@ export async function readWatchStanding(
     watchStateDocument.load(store),
   ])
   const state = saved.value ?? USUAL_WATCH_STATE
-  const years = watchYears(state)
   const problems: string[] = []
   if (store.kind === "memory")
     problems.push(
@@ -228,15 +228,18 @@ export async function readWatchStanding(
     )
   return {
     falseAlarmsAYear: state.falseAlarmsAYear,
-    dividedAmong: state.detectors,
+    dividedAmong: {
+      gapSigns: GAP_SIGNS.length,
+      resultSigns: state.resultDetectors,
+    },
     signs: gapSignStandings(
       value,
       days,
-      signs ?? gapSignsOf(watchWaitsUntil, years)
+      signs ?? gapSignsOf(watchWaitsUntil, watchYears(state, "gaps"))
     ),
     resultSigns: resultSignStandings(
       { results: results.value, odds: odds.value },
-      years,
+      watchYears(state, "results"),
       days,
       now
     ),

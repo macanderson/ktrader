@@ -237,7 +237,7 @@ describe("gapSignStandings", () => {
     ])
     expect(
       new Set(all.map(({ falseAlarmOnceInDays }) => falseAlarmOnceInDays))
-    ).toEqual(new Set([daySignRunLength(4, 1)]))
+    ).toEqual(new Set([daySignRunLength(8, 1)]))
   })
 
   it("reads each sign from the document by its series, and leaves out what is no sign of the watch", () => {
@@ -266,7 +266,7 @@ describe("readWatchStanding", () => {
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
     expect(await readWatchStanding(store, 2, NOW, signs)).toEqual({
       falseAlarmsAYear: 1,
-      dividedAmong: 4,
+      dividedAmong: { gapSigns: 4, resultSigns: 0 },
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
       resultSigns: [],
       problems: [],
@@ -278,13 +278,16 @@ describe("readWatchStanding", () => {
     await watchStateDocument.save(store, {
       falseAlarmsAYear: 4,
       tellsDoubt: false,
-      detectors: 10,
+      resultDetectors: 10,
       news: [],
     })
     const told = await readWatchStanding(store, 0, NOW)
-    expect(told).toMatchObject({ falseAlarmsAYear: 4, dividedAmong: 10 })
+    expect(told).toMatchObject({
+      falseAlarmsAYear: 4,
+      dividedAmong: { gapSigns: 4, resultSigns: 10 },
+    })
     expect(new Set(told.signs.map((one) => one.falseAlarmOnceInDays))).toEqual(
-      new Set([daySignRunLength(10 / 4, 1)])
+      new Set([daySignRunLength(4 / (4 / 2), 1)])
     )
   })
 

@@ -20,6 +20,7 @@ import {
   type WatchChoice,
   watchChoiceOf,
   yearsForEach,
+  type SignKind,
 } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS, RESULT_SIGNS } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
@@ -65,8 +66,8 @@ export interface WatchNews {
 }
 
 export interface WatchState extends WatchChoice {
-  /** Among how many detectors the number of false alarms is divided. */
-  detectors: number
+  /** How many detectors read the bots: the half of the number for them is divided among these. */
+  resultDetectors: number
   /** The newest last. */
   news: WatchNews[]
 }
@@ -74,7 +75,7 @@ export interface WatchState extends WatchChoice {
 const isState = shape<WatchState>({
   falseAlarmsAYear: isAmount,
   tellsDoubt: isBoolean,
-  detectors: isCount,
+  resultDetectors: isCount,
   news: listOf(
     shape<WatchNews>({ id: isId, ts: isMoment, title: isText, text: isText })
   ),
@@ -88,13 +89,20 @@ export const watchStateDocument: JsonDocument<WatchState> = jsonDocument(
 /** Before the job has read anything. */
 export const USUAL_WATCH_STATE: WatchState = {
   ...watchChoiceOf({}),
-  detectors: GAP_SIGNS.length,
+  resultDetectors: 0,
   news: [],
 }
 
-/** Once in how many years each detector may ring by mistake. */
-export const watchYears = (state: Omit<WatchState, "news">): number =>
-  yearsForEach(state, state.detectors)
+/** Once in how many years each detector of a kind may ring by mistake. */
+export const watchYears = (
+  state: Omit<WatchState, "news">,
+  kind: SignKind
+): number =>
+  yearsForEach(
+    state,
+    kind,
+    kind === "gaps" ? GAP_SIGNS.length : state.resultDetectors
+  )
 
 /** The contracts of a series in words. One that is in no list is named by its ticker. */
 export function seriesWords(series: string): string {
@@ -212,11 +220,11 @@ async function writeState(
   ])
   await updateDocument(store, watchStateDocument, (saved) => {
     const before = saved ?? USUAL_WATCH_STATE
-    const { falseAlarmsAYear, tellsDoubt, detectors } = change(before)
+    const { falseAlarmsAYear, tellsDoubt, resultDetectors } = change(before)
     const next: WatchState = {
       falseAlarmsAYear,
       tellsDoubt,
-      detectors,
+      resultDetectors,
       news: watchNews(gaps, streams, tellsDoubt),
     }
     return isDeepStrictEqual(next, before) ? null : next
@@ -239,7 +247,9 @@ export const saveWatchState = (
     const isNewer =
       before.falseAlarmsAYear !== began.falseAlarmsAYear ||
       before.tellsDoubt !== began.tellsDoubt
-    return isNewer ? { ...before, detectors: goesBy.detectors } : goesBy
+    return isNewer
+      ? { ...before, resultDetectors: goesBy.resultDetectors }
+      : goesBy
   })
 
 /** Has the watch go by a choice that the owner has just saved in the settings. */

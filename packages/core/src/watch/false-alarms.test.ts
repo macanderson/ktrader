@@ -7,6 +7,7 @@ import {
   TELLS_DOUBT_KEY,
   watchChoiceOf,
   yearsForEach,
+  type SignKind,
 } from "./false-alarms"
 
 describe("the owner's number of false alarms", () => {
@@ -34,13 +35,25 @@ describe("the owner's number of false alarms", () => {
 
   it("is divided among the detectors, so that all of them together keep to it", () => {
     for (const falseAlarmsAYear of [0.5, 1, 4])
-      for (const detectors of [1, 6, 40]) {
-        const days = daySignRunLength(
-          yearsForEach({ falseAlarmsAYear }, detectors),
-          1
+      for (const results of [1, 6, 40]) {
+        const aYear = (kind: SignKind, detectors: number) =>
+          (detectors * 365.25) /
+          daySignRunLength(
+            yearsForEach({ falseAlarmsAYear }, kind, detectors),
+            1
+          )
+        expect(aYear("gaps", 4) + aYear("results", results)).toBeCloseTo(
+          falseAlarmsAYear,
+          10
         )
-        expect((detectors * 365.25) / days).toBeCloseTo(falseAlarmsAYear, 10)
       }
-    expect(yearsForEach({ falseAlarmsAYear: 1 }, 0)).toBe(1)
+  })
+
+  it("gives the gap signs one half, however many signs read the bots", () => {
+    const once = { falseAlarmsAYear: 1 }
+    expect(yearsForEach(once, "gaps", 4)).toBe(8)
+    expect(yearsForEach(once, "results", 60)).toBe(120)
+    // Before a bot has traded.
+    expect(yearsForEach(once, "results", 0)).toBe(2)
   })
 })

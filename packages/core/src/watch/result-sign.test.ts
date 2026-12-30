@@ -69,12 +69,12 @@ const halves = (evidence: readonly number[] | null | undefined): number[] =>
   (evidence ?? []).map((one) => 1 + (one - 1) / 2)
 
 describe("what the signs read of a rule", () => {
-  it("is the odds that the rule trades on, and as many orders as it buys on a market", () => {
+  it("is the learned odds that the rule trades on, never the model's own, and as many orders as it buys on a market", () => {
     expect(resultSignPlan(FAVORITES)).toEqual({ orders: 13, odds: "blended" })
-    expect(resultSignPlan(ABOVE_98)).toEqual({ orders: 1, odds: "model" })
+    expect(resultSignPlan(ABOVE_98)).toEqual({ orders: 1, odds: null })
     expect(resultSignPlan(LADDER_ABOVE_98)).toEqual({
       orders: 1,
-      odds: "model",
+      odds: null,
     })
   })
 
@@ -142,19 +142,16 @@ describe("what a round gives the sign on results", () => {
 })
 
 describe("what a round gives the sign on our odds", () => {
-  const read = (
-    signals: RoundSignal[],
-    endings = ended("yes"),
-    odds: ResultSignPlan["odds"] = "blended"
-  ) => readRound("odds", { ...PLAN, odds }, signals, endings)
+  const read = (signals: RoundSignal[], endings = ended("yes")) =>
+    readRound("odds", { ...PLAN, odds: "blended" }, signals, endings)
 
   it("is the odds that the rule trades on against the middle price, whether the order went out or not", () => {
     expect(read([signal({}, null)])).toEqual({
       evidence: oddsEvidence(0.74, 0.7, true),
       measure: [0.74, 0.7],
     })
-    expect(read([signal()], ended("no"), "model")?.evidence).toEqual(
-      oddsEvidence(0.8, 0.7, false)
+    expect(read([signal()], ended("no"))?.evidence).toEqual(
+      oddsEvidence(0.74, 0.7, false)
     )
   })
 

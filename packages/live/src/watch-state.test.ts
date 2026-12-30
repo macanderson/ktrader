@@ -130,21 +130,22 @@ describe("saveWatchState", () => {
   it("keeps what the last run went by when this one had nothing to feed, and finds news that a run did not write down", async () => {
     const store = memoryStore()
     await saveWatchState(store, {
-      goesBy: { falseAlarmsAYear: 2, tellsDoubt: false, detectors: 8 },
+      goesBy: { falseAlarmsAYear: 2, tellsDoubt: false, resultDetectors: 8 },
       began: USUAL_WATCH_STATE,
     })
     await gapSignsDocument.save(store, gaps({ alarms: [PLACE] }))
     await saveWatchState(store, null)
     const { value } = await watchStateDocument.load(store)
-    expect(value).toMatchObject({ falseAlarmsAYear: 2, detectors: 8 })
-    expect(value && watchYears(value)).toBe(4)
+    expect(value).toMatchObject({ falseAlarmsAYear: 2, resultDetectors: 8 })
+    expect(value && watchYears(value, "results")).toBe(8)
     const end = (PLACE + 1) * DAY
     expect(await readWatchNews(store, end + 7 * DAY - 1)).toHaveLength(1)
     expect(await readWatchNews(store, end + 7 * DAY)).toEqual([])
   })
 
   it("goes by the usual number before there is a document", () => {
-    expect(watchYears(USUAL_WATCH_STATE)).toBe(4)
+    expect(watchYears(USUAL_WATCH_STATE, "gaps")).toBe(8)
+    expect(watchYears(USUAL_WATCH_STATE, "results")).toBe(2)
   })
 })
 
@@ -155,23 +156,27 @@ describe("saveWatchChoice", () => {
     const store = memoryStore()
     await gapSignsDocument.save(store, gaps({ doubts: [PLACE] }))
     await saveWatchState(store, {
-      goesBy: { falseAlarmsAYear: 1, tellsDoubt: false, detectors: 9 },
+      goesBy: { falseAlarmsAYear: 1, tellsDoubt: false, resultDetectors: 9 },
       began: USUAL_WATCH_STATE,
     })
     await saveWatchChoice(store, monthly)
     const { value } = await watchStateDocument.load(store)
-    expect(value).toMatchObject({ ...monthly, detectors: 9 })
+    expect(value).toMatchObject({ ...monthly, resultDetectors: 9 })
     expect(value?.news).toHaveLength(1)
   })
 
   it("is not undone by a run that had read the choice before it", async () => {
     const store = memoryStore()
     await saveWatchChoice(store, monthly)
-    const goesBy = { falseAlarmsAYear: 1, tellsDoubt: false, detectors: 6 }
+    const goesBy = {
+      falseAlarmsAYear: 1,
+      tellsDoubt: false,
+      resultDetectors: 6,
+    }
     await saveWatchState(store, { goesBy, began: USUAL_WATCH_STATE })
     expect((await watchStateDocument.load(store)).value).toMatchObject({
       ...monthly,
-      detectors: 6,
+      resultDetectors: 6,
     })
     // One that began after it read it from the database, or found a newer one there.
     await saveWatchState(store, { goesBy, began: monthly })
