@@ -79,9 +79,10 @@ decision has ended. One ADR may supersede several.
 you design something. When an ADR and the code differ, one of them is a bug: say so
 and do not pick one silently.
 
-**The check.** CI refuses a pull request in which an ADR has a number that was not
-reserved for it, is not complete, was changed or deleted after its merge, or is
-superseded in one direction only.
+**The check.** The job `Lint, type-check, test, build` fails for a pull request in which an
+ADR has a number that was not reserved for it, has an empty part, was changed or deleted
+after its merge, or is superseded in one direction only. A red check only stops a merge
+when the settings of the repository require it. Until then, nobody merges an ADR on red.
 
 ## Options considered
 
@@ -100,9 +101,13 @@ superseded in one direction only.
 
 ## Consequences
 
-- Two agents can no longer hold one number, and pull requests with ADRs do not conflict.
-  The exception is two that supersede the same ADR. That is a real disagreement, and it
-  should show.
+- GitHub gives each number to one reservation only, and pull requests with ADRs do not
+  conflict. The exception is two that supersede the same ADR. That is a real
+  disagreement, and it should show.
+- Numbers belong to the repository that `origin` names. In a fork they count for the fork
+  only.
+- When one record reaches `main` under two file names, one of the two files is deleted.
+  That is the only deletion the check allows, because the record itself stays.
 - Taking a number needs a connection to GitHub and the right to push there. An agent
   without it asks one that has it.
 - CI cannot see that an ADR is missing. The agent that writes the code and the one that

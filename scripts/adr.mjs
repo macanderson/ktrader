@@ -4,7 +4,7 @@
  *   node scripts/adr.mjs new "Title of the decision"
  *   node scripts/adr.mjs supersede 7 "Title of the new decision"     (or 7,9)
  *   node scripts/adr.mjs list
- *   node scripts/adr.mjs check [the commit it will be merged into]
+ *   node scripts/adr.mjs check [the main branch, like origin/main]
  *
  * A number is taken on GitHub before the file exists: it is the ref refs/adr/0007,
  * made with a push that GitHub refuses when the ref is already there. So two agents
@@ -21,7 +21,7 @@ import {
   realpathSync,
   writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const FOLDER = "docs/adr"
@@ -42,13 +42,19 @@ class Problem extends Error {}
 
 const four = (number) => String(number).padStart(4, "0")
 
-const git = (root, ...args) =>
-  execFileSync("git", args, {
+/** Runs a program. Never waits for a password or for ever. */
+const run = (root, program, args, input = "") =>
+  execFileSync(program, args, {
     cwd: root,
     encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
+    input,
+    stdio: ["pipe", "pipe", "pipe"],
+    timeout: 60_000,
     maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
   }).trimEnd()
+
+const git = (root, ...args) => run(root, "git", args)
 
 const why = (error) =>
   String(error?.stderr || error?.message || error)
@@ -107,7 +113,11 @@ export function problems({ here, base = new Map(), taken = new Map() }) {
       )
     const record = parse(text)
     if (!record) {
-      say("the fields between the two --- lines cannot be read.")
+      say(
+        text.includes("\r")
+          ? "it has Windows line endings. Save it with LF."
+          : "the fields between the two --- lines cannot be read."
+      )
       continue
     }
     const { fields, body } = record
@@ -132,9 +142,14 @@ export function problems({ here, base = new Map(), taken = new Map() }) {
       )
     if (!new RegExp(`^\\s*# ADR ${number}: \\S`).test(body))
       say(`the text must begin with "# ADR ${number}: " and the title.`)
-    for (const section of SECTIONS)
-      if (!new RegExp(`^## ${section}$`, "m").test(body))
-        say(`the part "## ${section}" is missing.`)
+    for (const section of SECTIONS) {
+      const part = body
+        .split(/^(?=## )/m)
+        .find((one) => one.startsWith(`## ${section}\n`))
+      if (!part) say(`the part "## ${section}" is missing.`)
+      else if (!part.slice(part.indexOf("\n")).trim())
+        say(`the part "## ${section}" is empty.`)
+    }
     if (text.includes("TODO:")) say("a TODO of the template is still in it.")
 
     if (!base.has(name) && taken.get(number) !== fields.reservation)
@@ -167,6 +182,15 @@ export function problems({ here, base = new Map(), taken = new Map() }) {
     if (!NAME.test(name)) continue
     const say = (words) => found.push(`${FOLDER}/${name}: ${words}`)
     const now = here.get(name)
+    // Two names for one record can meet on main. Then one of them may go.
+    const twin = [...base].some(
+      ([other, text]) =>
+        other !== name &&
+        here.has(other) &&
+        other.slice(0, 4) === name.slice(0, 4) &&
+        parse(text)?.fields.reservation === parse(before)?.fields.reservation
+    )
+    if (now === undefined && twin) continue
     if (now === undefined) {
       say("a record on main is never deleted or renamed. Supersede it instead.")
       continue
@@ -189,8 +213,14 @@ function readHere(root) {
   const folder = join(root, FOLDER)
   if (!existsSync(folder)) return new Map()
   return new Map(
-    readdirSync(folder)
-      .filter((name) => name.endsWith(".md"))
+    readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) =>
+        relative(folder, join(entry.parentPath, entry.name)).replaceAll(
+          "\\",
+          "/"
+        )
+      )
       .sort()
       .map((name) => [name, readFileSync(join(folder, name), "utf8")])
   )
@@ -198,11 +228,11 @@ function readHere(root) {
 
 /** The records in a commit. */
 function readAt(root, commit) {
-  const names = git(root, "ls-tree", "--name-only", commit, `${FOLDER}/`)
+  const names = git(root, "ls-tree", "-r", "--name-only", commit, `${FOLDER}/`)
   return new Map(
     names
       .split("\n")
-      .filter((path) => path.endsWith(".md"))
+      .filter(Boolean)
       .map((path) => [
         path.slice(FOLDER.length + 1),
         `${git(root, "show", `${commit}:${path}`)}\n`,
@@ -228,12 +258,8 @@ function readTaken(root) {
 }
 
 /** Makes the ref with a push. An existing ref is refused, also when another agent was faster. */
-function pushRef(root, number, message) {
-  const empty = execFileSync("git", ["mktree"], {
-    cwd: root,
-    encoding: "utf8",
-    input: "",
-  }).trim()
+export function pushRef(root, number, message) {
+  const empty = git(root, "mktree")
   const commit = git(root, "commit-tree", empty, "-m", message)
   const ref = `refs/adr/${number}`
   git(
@@ -248,22 +274,28 @@ function pushRef(root, number, message) {
 }
 
 /** The same through GitHub's API, for a computer where git may push only its own branch. */
-function postRef(root, number, message) {
-  const api = (path, ...fields) =>
-    execFileSync(
-      "gh",
-      [
-        "api",
-        `repos/{owner}/{repo}/git/${path}`,
-        ...fields.flatMap((field) => ["-f", field]),
-        "--jq",
-        ".sha // .object.sha",
-      ],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
-    ).trim()
-  const tree = git(root, "rev-parse", "origin/main^{tree}")
-  const commit = api("commits", `message=${message}`, `tree=${tree}`)
-  api("refs", `ref=refs/adr/${number}`, `sha=${commit}`)
+export function postRef(root, number, message) {
+  // The repository that the numbers are read from, also when git reaches it by a proxy.
+  const repo = /([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(
+    git(root, "remote", "get-url", "origin")
+  )?.[1]
+  if (!repo) throw new Problem("The remote origin names no repository.")
+  const api = (path, answer, ...fields) =>
+    run(root, "gh", [
+      "api",
+      `repos/${repo}/${path}`,
+      ...fields.flatMap((field) => ["-f", field]),
+      "--jq",
+      answer,
+    ]).trim()
+  const tree = api("commits/HEAD", ".commit.tree.sha")
+  const commit = api(
+    "git/commits",
+    ".sha",
+    `message=${message}`,
+    `tree=${tree}`
+  )
+  api("git/refs", ".ref", `ref=refs/adr/${number}`, `sha=${commit}`)
   return commit
 }
 
@@ -345,7 +377,7 @@ TODO: what becomes easier, what becomes harder, and what must now always hold.
 
 /** Makes a record, and marks the ones it supersedes. Gives back the paths it wrote. */
 export function create(root, title, supersedes = [], ways = undefined) {
-  if (!slug(title ?? ""))
+  if (!slug(title ?? "") || title.startsWith("-"))
     throw new Problem(
       'Give the decision a title: node scripts/adr.mjs new "Title"'
     )
@@ -403,11 +435,18 @@ function list(root) {
       console.log(`${number}  reserved, and not on this branch`)
 }
 
-export function check(root, commit) {
+/**
+ * `main` is the main branch. A record counts as merged when it was on main where this
+ * branch left it: what main got since then is not deleted here, and what another open
+ * branch holds is not merged.
+ */
+export function check(root, main) {
   return problems({
     here: readHere(root),
-    base: commit ? readAt(root, commit) : readHere(root),
-    taken: commit ? readTaken(root) : new Map(),
+    base: main
+      ? readAt(root, git(root, "merge-base", "HEAD", main))
+      : readHere(root),
+    taken: main ? readTaken(root) : new Map(),
   })
 }
 
@@ -429,7 +468,7 @@ function main([command, ...rest]) {
     else console.log("The decision records are in order.")
   } else {
     throw new Problem(
-      'Use: new "Title" | supersede 7 "Title" | list | check [commit]'
+      'Use: new "Title" | supersede 7 "Title" | list | check [origin/main]'
     )
   }
 }
