@@ -36,12 +36,17 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
   const atKalshi = (
     exchange: Pick<
       GatewayOptions,
-      "mode" | "allowLive" | "credentials" | "ownGroups" | "subaccount"
+      | "mode"
+      | "allowLive"
+      | "credentials"
+      | "ownGroups"
+      | "subaccount"
+      | "shard"
     >
   ): Venue => ({
     gateway: new KalshiGateway({ ...options.gateway, ...exchange }),
   })
-  return (mode, account, now, ownGroups) => {
+  return (mode, account, now, ownGroups, shard) => {
     switch (mode) {
       case "paper": {
         if (switches.allowDemo)
@@ -75,7 +80,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           throw new Error(
             "The demo exchange needs a key of its own. Set KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY in the bot's environment."
           )
-        return atKalshi({ mode, credentials: demoKey, ownGroups })
+        return atKalshi({ mode, credentials: demoKey, ownGroups, shard })
       }
       case "live": {
         if (switches.allowDemo)
@@ -90,6 +95,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           credentials,
           ownGroups,
           subaccount: switches.tradeSubaccount,
+          shard,
         })
       }
     }

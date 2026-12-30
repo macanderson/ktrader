@@ -281,7 +281,8 @@ export class MemoryExchange {
     const group = input.groupId === null ? null : this.group(input.groupId)
     if (group && group.subaccount !== subaccount)
       throw new Refusal(404, "not_found")
-    if (group && group.shard !== market.shard)
+    const { shard } = market
+    if (group && group.shard !== shard)
       throw new Refusal(404, "order_group_not_found")
     if (group?.tripped)
       throw new Refusal(400, "exceeded_order_group_contracts_limit")
@@ -293,7 +294,6 @@ export class MemoryExchange {
     const qty = input.reduceOnly ? closing : input.qty
     const each = book === "bid" ? price : PRICE_ONE - price
     const opening = qty - closing
-    const { shard } = market
     const cash = wallet.money.get(shard)
     if (opening > 0 && cash === undefined)
       throw new Refusal(404, "insufficient_shard_balance")

@@ -47,7 +47,7 @@ import {
   subaccountOf,
   verdictOn,
 } from "./order-wire"
-import { Portfolio } from "./portfolio"
+import { CRYPTO_SHARD, Portfolio } from "./portfolio"
 import { isOk, KalshiError, KalshiRest, worthRetrying } from "./rest"
 import { authHeaders } from "./sign"
 import type { KalshiCredentials } from "./sign"
@@ -85,7 +85,7 @@ export interface GatewayOptions {
   /** Real money needs exactly `true` here. */
   allowLive?: boolean
   credentials: KalshiCredentials
-  /** The exchange that lists the markets to trade, `MarketSpec.shard`. The Bitcoin markets are on 2. */
+  /** The exchange that lists the markets to trade: `MarketSpec.shard`. A gateway keeps it for life. `CRYPTO_SHARD` unless given. */
   shard?: number
   /**
    * The main account, 0, unless given. A key that is locked to a subaccount needs
@@ -212,7 +212,7 @@ export class KalshiGateway implements OrderGateway {
 
   constructor(options: GatewayOptions) {
     const { mode, credentials, agent, budget } = options
-    const { shard = 2, subaccount = 0 } = options
+    const { shard = CRYPTO_SHARD, subaccount = 0 } = options
     const kalshi = HOSTS.get(mode)
     if (mode === "live" && options.allowLive !== true)
       throw new Error("Trading with real money is not allowed here.")

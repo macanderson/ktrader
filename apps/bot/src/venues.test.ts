@@ -1,4 +1,5 @@
 import { openAccount } from "@ktrader/core/risk/account"
+import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 import { MockExchange } from "@ktrader/kalshi/testing/mock-exchange"
 import { describe, expect, it } from "vitest"
 
@@ -16,29 +17,33 @@ describe("the places to trade", () => {
       demoKey: null,
       tradeKey: NO_TRADE_KEY,
     })
-    expect(() => open("live", account, 0, new Set())).toThrow(
+    expect(() => open("live", account, 0, new Set(), CRYPTO_SHARD)).toThrow(
       "There is no key for real money."
     )
-    expect(() => open("demo", account, 0, new Set())).toThrow(
+    expect(() => open("demo", account, 0, new Set(), CRYPTO_SHARD)).toThrow(
       "BOT_ALLOW_DEMO=true"
     )
-    expect(open("paper", account, 0, new Set()).gateway.mode).toBe("paper")
+    expect(
+      open("paper", account, 0, new Set(), CRYPTO_SHARD).gateway.mode
+    ).toBe("paper")
   })
 
-  it("send real money to the subaccount of the settings", async () => {
+  it("trade real money in the subaccount of the settings, on the exchange that is asked for", async () => {
     const exchange = await MockExchange.start()
     try {
       exchange.floor.openSubaccount(3, 5_000_000)
-      const cashWith = (env: Record<string, string>) =>
+      const cashWith = (env: Record<string, string>, shard = CRYPTO_SHARD) =>
         venueOpener({
           switches: readConfig(env).switches,
           holder: "a",
           demoKey: null,
           tradeKey: { credentials: exchange.credentials },
           gateway: { hosts: exchange.hosts },
-        })("live", account, 0, new Set()).gateway.balance()
+        })("live", account, 0, new Set(), shard).gateway.balance()
       expect(await cashWith({ KALSHI_TRADE_SUBACCOUNT: "3" })).toBe(5_000_000)
       expect(await cashWith({})).toBe(exchange.floor.cash)
+      exchange.floor.deposit(7_000_000, 5)
+      expect(await cashWith({}, 5)).toBe(7_000_000)
     } finally {
       await exchange.stop()
     }
@@ -51,13 +56,13 @@ describe("the places to trade", () => {
       demoKey: null,
       tradeKey: NO_TRADE_KEY,
     })
-    expect(() => open("live", account, 0, new Set())).toThrow(
+    expect(() => open("live", account, 0, new Set(), CRYPTO_SHARD)).toThrow(
       "needs the real prices"
     )
-    expect(() => open("paper", account, 0, new Set())).toThrow(
+    expect(() => open("paper", account, 0, new Set(), CRYPTO_SHARD)).toThrow(
       "needs the real prices"
     )
-    expect(() => open("demo", account, 0, new Set())).toThrow(
+    expect(() => open("demo", account, 0, new Set(), CRYPTO_SHARD)).toThrow(
       "KALSHI_DEMO_API_KEY_ID"
     )
   })

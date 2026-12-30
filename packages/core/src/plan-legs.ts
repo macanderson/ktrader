@@ -14,6 +14,7 @@
  * which strategy made it.
  */
 import type { BotPlan, EdgeStatus } from "./bot"
+import { UNKNOWN_SHARD } from "./market"
 import type { MarketSpec } from "./market"
 import type { StakeShares } from "./money"
 import type { Position } from "./orders"
@@ -144,8 +145,9 @@ export const marketOf = (
  * first leg decides, and legs whose markets are elsewhere wait.
  *
  * Null while no market of the first leg is listed, as for a moment between two
- * windows. Then the bot stays where it is: what the other legs trade must not
- * draw it away and back again at the end of every window.
+ * windows, and when Kalshi does not say where it is. Then the bot stays where it
+ * is: what the other legs trade must not draw it away and back again at the end of
+ * every window.
  */
 export function shardToTrade(
   legs: readonly Pick<TradedLeg, "rule" | "markets">[],
@@ -162,7 +164,7 @@ export function shardToTrade(
       marketOf(first, spec) !== null
     )
       next = spec
-  return next?.shard ?? null
+  return next === null || next.shard === UNKNOWN_SHARD ? null : next.shard
 }
 
 const LEG_ID = /^[a-z0-9]{1,8}$/

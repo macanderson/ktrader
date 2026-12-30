@@ -25,6 +25,7 @@ import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import { readLossBase } from "@ktrader/core/risk/loss-base"
 import type { LossBase } from "@ktrader/core/risk/loss-base"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
+import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
@@ -120,6 +121,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   signalOf: Record<string, number>
   /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
   groups: string[]
+  /** Which of Kalshi's exchanges these books are about: `MarketSpec.shard` of the markets that the bot trades. Read it with `shardOf`. Left out until the bot went to another one than `CRYPTO_SHARD`. */
+  shard?: number
   /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
   edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
@@ -127,6 +130,10 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   /** How late the numbers of its turns were. Null before the first measure. */
   speed: SpeedCounts | null
 }
+
+/** The one of Kalshi's exchanges that these books are about. Without a meaning on paper. */
+export const shardOf = ({ shard }: Pick<Books, "shard">): number =>
+  shard ?? CRYPTO_SHARD
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
 export const runIdOf = (
@@ -146,6 +153,7 @@ type Unread = Record<
   | "parts"
   | "signalOf"
   | "groups"
+  | "shard"
   | "edge"
   | "counts"
   | "speed",
@@ -180,6 +188,9 @@ const isPaperRecord = (value: unknown): value is PaperRecord =>
   Array.isArray(value.verdicts)
 
 const isText = (value: unknown): value is string => typeof value === "string"
+
+const isShard = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 
 const isLimitChange = (value: unknown): value is LimitChange =>
   isRecord(value) && typeof value.ts === "number" && isRecord(value.limits)
@@ -312,10 +323,12 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
+  const { shard, ...others } = more
   const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
-      ...saved,
+      ...others,
+      ...(isShard(shard) && { shard }),
       run: runOf(saved.run),
       unsaved,
       pastRuns,

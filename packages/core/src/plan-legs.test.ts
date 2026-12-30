@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { defaultPlan, isCounted, planFor, planProblem, ruleOf } from "./bot"
 import type { BotPlan } from "./bot"
+import { UNKNOWN_SHARD } from "./market"
 import { moneySizer } from "./money"
 import {
   EVERY_SERIES,
@@ -462,6 +463,12 @@ describe("shardToTrade", () => {
     expect(shardToTrade([btc, eth], [over, other], NOW)).toBeNull()
     expect(shardToTrade([btc], [], NOW)).toBeNull()
     expect(shardToTrade([], [over, other], NOW)).toBeNull()
+  })
+
+  it("says nothing when Kalshi did not say where the next market is", () => {
+    const unsaid = listed("BTC15", NOW + 60_000, UNKNOWN_SHARD)
+    const later = listed("BTC15", NOW + 900_000, 5)
+    expect(shardToTrade([btc], [unsaid, later], NOW)).toBeNull()
   })
 
   it("looks only at markets of the kind that the rule is for", () => {

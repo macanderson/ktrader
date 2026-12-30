@@ -12,6 +12,7 @@ import type {
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { CRYPTO_EXCHANGE } from "@ktrader/kalshi/testing/memory-exchange"
 import { expect } from "vitest"
 
 import type { Trader, TraderOptions } from "../trader"
@@ -167,10 +168,19 @@ export const tried = (
     status: order.status,
   }))
 
-/** What the exchange holds and has, and nothing of the bot's is on its way. */
-export async function settled(desk: Desk, trader: Trader): Promise<void> {
+/** The books say what the exchange `shard` holds and has, and nothing of the bot's is on its way. */
+export async function settled(
+  desk: Desk,
+  trader: Trader,
+  shard = CRYPTO_EXCHANGE
+): Promise<void> {
   await desk.until(() => {
-    const { cash, positions } = desk.exchange.floor.account(0)
+    const { floor } = desk.exchange
+    const { money, positions: all } = floor.account(0)
+    const cash = money.get(shard) ?? 0
+    const positions = all.filter(
+      ({ ticker }) => floor.markets.get(ticker)?.shard === shard
+    )
     const books = trader.state?.account
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
     // The exchange tells its cash to a hundredth of a cent.
