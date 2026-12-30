@@ -2,7 +2,7 @@ import { defaultPlan, ruleChecksum } from "@ktrader/core"
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
-import { openDesk } from "./bot-desk"
+import { openDesk, openKalshiDesk } from "./bot-desk"
 import type { BotScene } from "./bot-samples"
 import { SET_LEGS } from "./bot-set"
 import { SAMPLE_COMMIT } from "./sample-commit"
@@ -1422,6 +1422,61 @@ test.describe("Bot", () => {
         await desk.close()
       }
     })
+
+  test("stops a bot, moves it to another account at Kalshi and starts it again", async ({
+    page,
+    context,
+  }) => {
+    const desk = await openKalshiDesk(await ask(context, "accounts", true))
+    try {
+      const main = await openReal(page)
+      const status = panel(main, "Bot status")
+      await expect(status).toContainText("Cash at Kalshi $500.00")
+      const press = async (action: string, answer: string): Promise<void> => {
+        await main.getByRole("button", { name: action }).click()
+        const dialog = page.getByRole("dialog", { name: action })
+        await dialog.getByRole("button", { name: answer }).click()
+        await expect(dialog).toHaveCount(0)
+      }
+      await press("Stop the bot", "Stop the bot")
+      await expect(
+        main.getByRole("button", { name: "Stop the bot" })
+      ).toHaveCount(0)
+
+      await show(main, "Setup")
+      const account = panel(main, "Kalshi account")
+      const choice = account.getByRole("combobox", { name: "Account" })
+      await expect(choice.getByRole("option")).toHaveText([
+        "Main account: $500.00 in cash",
+        "Subaccount 3: $100.00 in cash",
+      ])
+      await expect(choice).toHaveValue("0")
+      const change = account.getByRole("button", {
+        name: "Trade in this account",
+      })
+      await expect(change).toBeDisabled()
+      await looksRight(page, "bot-kalshi-accounts")
+      await choice.selectOption({ label: "Subaccount 3: $100.00 in cash" })
+      await change.click()
+      await expect(account).toContainText(
+        "The bot is told to trade in subaccount 3. Start it to trade there."
+      )
+      await expect(choice).toHaveValue("3")
+
+      // The bot is there before it is started, and it does not start by itself.
+      await show(main, "Live")
+      await expect(status).toContainText("Cash at Kalshi $100.00")
+      await press("Start the bot", "Start with real money")
+      await expect(status).toContainText("Running")
+      await expect(status).toContainText("Cash at Kalshi $100.00")
+      await show(main, "History")
+      await expect(panel(main, "Commands").getByRole("listitem")).toContainText(
+        ["Start until you stop it", "Trade in subaccount 3 at Kalshi", "Stop"]
+      )
+    } finally {
+      await desk.close()
+    }
+  })
 
   test("keeps the choice to sell away from real money", async ({
     page,

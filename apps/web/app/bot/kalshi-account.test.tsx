@@ -49,13 +49,14 @@ const STATUS: BotStatus & BotStatusDetails = {
   openEnds: true,
 }
 const CONTROL: BotControl = {
+  updatedTs: 0,
   revision: 1,
   enabled: false,
   mode: "live",
   plan: defaultPlan(),
   limits: REAL_LIMITS,
   money: REAL_MONEY,
-  armedTs: null,
+  armedTs: 0,
   armedUntil: 0,
   flattenOnStop: false,
   clearedOrders: [],

@@ -1049,8 +1049,7 @@ async function carryOut(
       await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
       // An older bot takes commands that name an account for damaged ones.
-      if (!knowsAccounts(status))
-        throw new Refused("old_bot", OLD_FOR_ACCOUNTS)
+      if (!knowsAccounts(status)) throw new Refused("old_bot", OLD_FOR_ACCOUNTS)
       const problem = accountProblem(status.accounts, subaccount)
       if (problem !== null) throw new Refused("bad_account", problem)
       await setKalshiAccount(store, viewer, now, subaccount)

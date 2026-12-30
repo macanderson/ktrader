@@ -143,6 +143,8 @@ export const BOT_SCENES = [
   "nokey",
   /** Real money: started until the owner stops it, and holding a contract. No database. */
   "live",
+  /** Real money: a bot that a test runs next to the browser, on a stand-in for Kalshi with two accounts: see `bot-desk.ts`. No database. */
+  "accounts",
   /** Trading on paper, and a new version of the bot is ready on its server. No database. */
   "update",
   /** For the Strategies page: results of the strategies, a saved rule, backtests and runs of both bots. */
@@ -162,7 +164,10 @@ const WITH_REAL_MONEY: readonly BotScene[] = [
   "choose",
   "nokey",
   "live",
+  "accounts",
 ]
+/** The scenes whose documents a bot next to the browser writes. */
+const BESIDE_A_BOT: readonly BotScene[] = ["desk", "accounts"]
 const sideOfScene = (scene: BotScene): BotSide =>
   WITH_REAL_MONEY.includes(scene) ? "real" : "paper"
 
@@ -811,7 +816,8 @@ async function writeScene(
   clock: { now: number }
 ): Promise<void> {
   const { store, viewer } = tools
-  if (scene === "new" || scene === "failed" || scene === "desk") return
+  if (scene === "new" || scene === "failed" || BESIDE_A_BOT.includes(scene))
+    return
   if (scene === "strategies" || scene === "several") {
     await writeResults(store, viewer)
     if (scene === "several")
@@ -1397,10 +1403,9 @@ async function build(
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))
       : null
-  const store: DocumentStore =
-    scene === "desk"
-      ? { ...folderStore(deskFolder(name)), kind: "blob" }
-      : sampleStore()
+  const store: DocumentStore = BESIDE_A_BOT.includes(scene)
+    ? { ...folderStore(deskFolder(name)), kind: "blob" }
+    : sampleStore()
   const tools = toolsOn(name, viewer, store, db, clock)
   await writeScene(scene, tools, clock)
   return tools

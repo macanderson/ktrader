@@ -107,13 +107,18 @@ export const later = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
 /** A trader of the demo exchange, or with `side: "real"` one that trades real money. Both reach the stand-in only. */
-export async function setUp(side: "demo" | "real" = "demo") {
+export async function setUp(
+  side: "demo" | "real" = "demo",
+  {
+    store = memoryStore(),
+    startTs = NOON + 60_000,
+  }: { store?: DocumentStore; startTs?: number } = {}
+) {
   const isReal = side === "real"
   const owner: BotOwner = isReal ? { ...OWNER, side } : OWNER
-  const clock = testClock(NOON + 60_000)
+  const clock = testClock(startTs)
   const exchange = await MockExchange.start({ now: clock.now })
   running.push(exchange)
-  const store: DocumentStore = memoryStore()
   const traders: Trader[] = []
   let specs: MarketSpec[] = [first, second]
   const shown = new Map<string, [bid: number, ask: number, qty: number]>()

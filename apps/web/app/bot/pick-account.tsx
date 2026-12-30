@@ -58,13 +58,9 @@ export function PickAccount({
           {locked === null && (
             <Button
               variant="outline"
-              disabled={
-                subaccount === chosen || refusal !== null || isSending
-              }
-              onClick={() =>
-                void send({ kind: "kalshi_account", subaccount })
-              }
-              className="touch-target justify-self-start"
+              disabled={subaccount === chosen || refusal !== null || isSending}
+              onClick={() => void send({ kind: "kalshi_account", subaccount })}
+              className="justify-self-start touch-target"
             >
               {isSending ? "Changing" : "Trade in this account"}
             </Button>

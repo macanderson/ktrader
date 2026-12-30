@@ -12,13 +12,7 @@ import { openOrders } from "@ktrader/core/risk/order-machine"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { readConfig } from "./config"
-import {
-  A,
-  first,
-  positionOf,
-  setUp,
-  stopAll,
-} from "./testing/exchange-desk"
+import { A, first, positionOf, setUp, stopAll } from "./testing/exchange-desk"
 import {
   contracts,
   dollars,
