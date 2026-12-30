@@ -44,12 +44,25 @@ describe("an order that has to fit the limits", () => {
   })
 
   it("becomes the largest one that fits, and says which limit was in the way", () => {
-    const fitted = fitOrder(order(5_000), context())
+    const limited = context({
+      limits: { ...PAPER_LIMITS, maxMarketLoss: 250 * DOLLAR },
+    })
+    const fitted = fitOrder(order(5_000), limited)
     if (!fitted.ok) throw new Error(fitted.reason)
     expect(fitted.cut).toContain("on this market")
     const contracts = fitted.qty / CONTRACT
     expect(Number.isInteger(contracts)).toBe(true)
-    expect(checkOrder(order(contracts), context()).ok).toBe(true)
+    expect(checkOrder(order(contracts), limited).ok).toBe(true)
+    expect(checkOrder(order(contracts + 1), limited).ok).toBe(false)
+  })
+
+  it("is cut by nothing but the cash when no limit is an amount of money", () => {
+    // 5,000 contracts at 50 cents cost $2,587.50 with the fee, and the account has $1,000.
+    const fitted = fitOrder(order(5_000), context())
+    if (!fitted.ok) throw new Error(fitted.reason)
+    expect(fitted.cut).toContain("in cash does not cover")
+    const contracts = fitted.qty / CONTRACT
+    expect(contracts).toBe(1_932)
     expect(checkOrder(order(contracts + 1), context()).ok).toBe(false)
   })
 

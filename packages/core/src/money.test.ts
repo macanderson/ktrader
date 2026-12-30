@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest"
 
+import { DEFAULT_EDGE } from "./edge-track"
 import {
   accountValue,
+  accountWorth,
   asksNewAccount,
   type BotMoney,
   DEFAULT_MONEY,
+  edgeFollowing,
+  followsEdge,
+  limitsInForce,
   moneyPreset,
   moneySizer,
   moneyWarnings,
   PAPER_LIMITS,
+  REAL_LIMITS,
+  REAL_MONEY,
   stakeOf,
+  tradeBounds,
 } from "./money"
+import { openAccount } from "./risk/account"
 import { EVERY_MINUTE } from "./rules/learned-odds"
 import { ruleWith, viewWith } from "./sim/testing"
+import { newYorkDay } from "./time"
 import { CONTRACT, DOLLAR } from "./units"
 
 const ALWAYS = ruleWith()
@@ -28,9 +38,29 @@ const money = (changes: Partial<BotMoney>): BotMoney => ({
 })
 const buys = (
   settings: Partial<BotMoney>,
-  { worth = WORTH, rule = ALWAYS, view = viewWith() } = {}
+  {
+    worth = WORTH,
+    rule = ALWAYS,
+    view = viewWith(),
+    edgeShare = undefined as number | undefined,
+  } = {}
 ): number =>
-  moneySizer(money(settings), worth)(rule, "yes", PRICE, view) / CONTRACT
+  moneySizer(money(settings), worth, edgeShare)(rule, "yes", PRICE, view) /
+  CONTRACT
+
+/** The rule puts YES at 60%, so the edge on a contract at 50 cents is 8.25 cents. */
+const EDGE = viewWith({ blended: 0.6, model: 0.6 })
+const HALF = { sizing: { kind: "kelly", fraction: 0.5 } } as const
+const holding = (qty: number, view = EDGE) => ({
+  ...view,
+  position: {
+    ticker: "TEST-1",
+    qty: qty * CONTRACT,
+    cost: 50 * DOLLAR,
+    realized: 0,
+    fees: 0,
+  },
+})
 
 describe("the size of a trade", () => {
   it("is a number of contracts, an amount, or a share of the account", () => {
@@ -90,6 +120,39 @@ describe("the size of a trade", () => {
     expect(buys({ ...one, maxTrade: 0.4 * DOLLAR })).toBe(0)
   })
 
+  it("is one contract at least while nothing is held on that side", () => {
+    // Half of the Kelly stake on $5 is 43 cents, and a contract costs 51.75.
+    expect(buys(HALF, { view: EDGE, worth: 5 * DOLLAR })).toBe(1)
+    const percent = { sizing: { kind: "percent", percent: 1 } } as const
+    expect(buys(percent, { worth: 10 * DOLLAR })).toBe(1)
+    const cents = {
+      sizing: { kind: "dollars", dollars: 0.3 * DOLLAR },
+    } as const
+    expect(buys(cents)).toBe(1)
+    // With something held there, a stake that buys nothing more buys nothing.
+    expect(buys(HALF, { view: holding(1), worth: 5 * DOLLAR })).toBe(0)
+    expect(buys(percent, { view: holding(1), worth: 10 * DOLLAR })).toBe(0)
+    // A largest trade below one contract is the owner's, and it holds.
+    expect(
+      buys(
+        { ...HALF, maxTrade: 0.4 * DOLLAR },
+        { view: EDGE, worth: 5 * DOLLAR }
+      )
+    ).toBe(0)
+  })
+
+  it("grows tenfold when the account does, with the settings a new account starts with", () => {
+    const at = (worth: number): number =>
+      moneySizer(DEFAULT_MONEY, worth)(ALWAYS, "yes", PRICE, EDGE) / CONTRACT
+    // 8.549% of the account, at 51.75 cents a contract: $8.55, $85.49, $854.92 and $8,549.22.
+    expect(at(100 * DOLLAR)).toBe(16)
+    expect(at(1_000 * DOLLAR)).toBe(165)
+    expect(at(10_000 * DOLLAR)).toBe(1_652)
+    expect(at(100_000 * DOLLAR)).toBe(16_520)
+    const real = moneySizer(REAL_MONEY, 100_000 * DOLLAR)
+    expect(real(ALWAYS, "yes", PRICE, EDGE)).toBe(16_520 * CONTRACT)
+  })
+
   it("takes the place of the size in the rule on duty", () => {
     const view = viewWith({ blended: 0.6, model: 0.6 })
     expect(EVERY_MINUTE.size).toEqual({ kind: "contracts", contracts: 1 })
@@ -99,39 +162,254 @@ describe("the size of a trade", () => {
   })
 })
 
-describe("a preset", () => {
-  it("called bold is what the bot starts with on a thousand dollars", () => {
-    const { openedTs: _, ...usual } = DEFAULT_MONEY
-    expect(moneyPreset("bold", WORTH, PAPER_LIMITS)).toEqual({
-      money: usual,
-      limits: PAPER_LIMITS,
+describe("what a new account starts with", () => {
+  it("is half of the Kelly stake, with no bound on a trade and no limit that is an amount of money", () => {
+    for (const settings of [DEFAULT_MONEY, REAL_MONEY]) {
+      expect(settings).toMatchObject({
+        sizing: { kind: "kelly", fraction: 0.5 },
+        minTrade: 0,
+        maxTrade: null,
+      })
+      expect(settings.shares).toBeUndefined()
+      expect(followsEdge(settings)).toBe(true)
+    }
+    for (const limits of [PAPER_LIMITS, REAL_LIMITS])
+      expect(limits).toMatchObject({
+        maxOrderContracts: null,
+        maxMarketLoss: null,
+        maxOpenLoss: null,
+        maxDailyLoss: null,
+        maxTotalLoss: null,
+        maxDrawdown: null,
+      })
+    // What is left is about prices and orders, not about money.
+    expect(PAPER_LIMITS).toMatchObject({
+      maxOrdersPerMinute: 60,
+      maxOpenOrders: 20,
+      maxQuoteAgeMs: 5_000,
+      minSecondsToClose: 5,
+    })
+    expect(REAL_LIMITS).toMatchObject({
+      maxQuoteAgeMs: 5_000,
+      minSecondsToClose: 5,
+    })
+  })
+})
+
+describe("an amount that is a share of the account", () => {
+  it("bounds a trade by what the account is worth right now", () => {
+    const shares = { shares: { minTrade: 0.02, maxTrade: 0.05 } }
+    expect(tradeBounds(money(shares), WORTH)).toEqual({
+      minTrade: 20 * DOLLAR,
+      maxTrade: 50 * DOLLAR,
+    })
+    const one = { sizing: { kind: "contracts", contracts: 1 } } as const
+    const many = { sizing: { kind: "contracts", contracts: 9_000 } } as const
+    // $20 is 38.6 contracts at 51.75 cents, and $50 is 96.6.
+    expect(buys({ ...one, ...shares })).toBe(39)
+    expect(buys({ ...many, ...shares })).toBe(96)
+    expect(buys({ ...one, ...shares }, { worth: 10 * WORTH })).toBe(387)
+    expect(buys({ ...many, ...shares }, { worth: 10 * WORTH })).toBe(966)
+  })
+
+  it("takes the place of the sum of the same name, and leaves the other sums alone", () => {
+    const mixed = money({
+      minTrade: 10 * DOLLAR,
+      maxTrade: 40 * DOLLAR,
+      shares: { maxTrade: 0.5 },
+    })
+    expect(tradeBounds(mixed, WORTH)).toEqual({
+      minTrade: 10 * DOLLAR,
+      maxTrade: 500 * DOLLAR,
+    })
+    // Settings from before there were shares stay the sums that they are, whatever the account is worth.
+    const sums = money({ minTrade: 10 * DOLLAR, maxTrade: 250 * DOLLAR })
+    for (const worth of [DOLLAR, WORTH, 1_000 * WORTH])
+      expect(tradeBounds(sums, worth)).toEqual({
+        minTrade: 10 * DOLLAR,
+        maxTrade: 250 * DOLLAR,
+      })
+  })
+
+  it("limits each loss by what the account was worth when that loss began to count", () => {
+    const now = Date.UTC(2026, 11, 30, 18)
+    const yesterday = newYorkDay(now - 24 * 3_600_000)
+    // It began with $1,000, made $30 yesterday, which was its best point, and lost $80 today.
+    const account = openAccount(950 * DOLLAR, {
+      days: { [yesterday]: 30 * DOLLAR, [newYorkDay(now)]: -80 * DOLLAR },
+      peak: 30 * DOLLAR,
+    })
+    const worth = accountWorth(account, now)
+    expect(worth).toEqual({
+      now: 950 * DOLLAR,
+      dayStart: 1_030 * DOLLAR,
+      runStart: 1_000 * DOLLAR,
+      best: 1_030 * DOLLAR,
+    })
+    const tenth = {
+      shares: {
+        maxMarketLoss: 0.1,
+        maxOpenLoss: 0.1,
+        maxDailyLoss: 0.1,
+        maxTotalLoss: 0.1,
+        maxDrawdown: 0.1,
+      },
+    }
+    expect(limitsInForce(PAPER_LIMITS, tenth, worth)).toEqual({
+      ...PAPER_LIMITS,
+      maxMarketLoss: 95 * DOLLAR,
+      maxOpenLoss: 95 * DOLLAR,
+      maxDailyLoss: 103 * DOLLAR,
+      maxTotalLoss: 100 * DOLLAR,
+      maxDrawdown: 103 * DOLLAR,
     })
   })
 
-  it("grows with the account, and never works against itself", () => {
-    for (const name of ["steady", "bold", "all_in"] as const)
-      for (const bankroll of [DOLLAR, 1_234_567_891, 1_000_000 * DOLLAR]) {
-        const { money: settings, limits } = moneyPreset(
-          name,
-          bankroll,
-          PAPER_LIMITS
-        )
-        expect(moneyWarnings({ ...settings, openedTs: 0 }, limits)).toEqual([])
-        expect(settings.minTrade % 10_000).toBe(0)
-      }
+  it("leaves a limit that is a sum, or that is not set, as it is", () => {
+    const worth = accountWorth(openAccount(WORTH), 0)
+    const limits = { ...PAPER_LIMITS, maxDailyLoss: 60 * DOLLAR }
+    expect(limitsInForce(limits, null, worth)).toBe(limits)
+    expect(limitsInForce(limits, money({}), worth)).toBe(limits)
+    expect(
+      limitsInForce(limits, { shares: { maxDrawdown: 0.25 } }, worth)
+    ).toEqual({ ...limits, maxDrawdown: 250 * DOLLAR })
+  })
+
+  it("is never a limit of nothing, also when the account is worth nothing", () => {
+    const empty = accountWorth(openAccount(0), 0)
+    const inForce = limitsInForce(
+      PAPER_LIMITS,
+      { shares: { maxTotalLoss: 0.5, maxDailyLoss: 0.5 } },
+      empty
+    )
+    expect(inForce.maxTotalLoss).toBe(1)
+    expect(inForce.maxDailyLoss).toBe(1)
+  })
+})
+
+describe("a stake that follows the measured edge", () => {
+  it("is the Kelly stake times the share of the edge that arrived", () => {
+    // The whole stake is $85.49, which buys 165.
+    expect(buys(HALF, { view: EDGE, edgeShare: 1 })).toBe(165)
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.82 })).toBe(135)
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.5 })).toBe(82)
+    // It never raises a stake above what the rule asks for.
+    expect(buys(HALF, { view: EDGE, edgeShare: 1.7 })).toBe(165)
+    expect(buys(HALF, { view: EDGE, edgeShare: Number.NaN })).toBe(165)
+  })
+
+  it("still buys one contract on a signal when none of the edge arrived", () => {
+    expect(buys(HALF, { view: EDGE, edgeShare: 0 })).toBe(1)
+    expect(buys(HALF, { view: EDGE, edgeShare: -3 })).toBe(1)
+    // One for a result, not one every time the rule comes round again.
+    expect(buys(HALF, { view: holding(1), edgeShare: 0 })).toBe(0)
+    // A smallest trade that the owner set holds here too: 20 contracts cost $10.35.
+    expect(
+      buys({ ...HALF, minTrade: 10 * DOLLAR }, { view: EDGE, edgeShare: 0 })
+    ).toBe(20)
+  })
+
+  it("is a setting that the owner can turn off, and that only a stake by the edge has", () => {
+    const off = { ...HALF, edge: { ...DEFAULT_EDGE, follows: false } }
+    expect(followsEdge(money(off))).toBe(false)
+    expect(buys(off, { view: EDGE, edgeShare: 0.5 })).toBe(165)
+    expect(followsEdge(money({ ...HALF, edge: DEFAULT_EDGE }))).toBe(true)
+    // Settings from before there was such a setting follow the edge as a new account does.
+    expect(followsEdge(money(HALF))).toBe(true)
+    expect(edgeFollowing(money(HALF))).toEqual({
+      follows: true,
+      priorOrders: 1_000,
+      halfLifeDays: 30,
+    })
+    const fixed = { sizing: { kind: "contracts", contracts: 7 } } as const
+    expect(followsEdge(money(fixed))).toBe(false)
+    expect(buys(fixed, { view: EDGE, edgeShare: 0.5 })).toBe(7)
+    const percent = { sizing: { kind: "percent", percent: 10 } } as const
+    expect(buys(percent, { view: EDGE, edgeShare: 0.5 })).toBe(193)
+  })
+})
+
+describe("a preset", () => {
+  const NAMES = ["steady", "bold", "all_in"] as const
+
+  it("gives shares of the account, so it stays right while the account grows", () => {
+    const { money: settings, limits } = moneyPreset("bold", WORTH, {
+      ...PAPER_LIMITS,
+      maxOrderContracts: 10,
+      maxDailyLoss: 60 * DOLLAR,
+    })
+    expect(settings).toEqual({
+      bankroll: WORTH,
+      sizing: { kind: "kelly", fraction: 0.5 },
+      minTrade: 0,
+      maxTrade: null,
+      shares: {
+        minTrade: 0.01,
+        maxTrade: 0.25,
+        maxMarketLoss: 0.25,
+        maxOpenLoss: 0.5,
+        maxDailyLoss: 0.5,
+        maxTotalLoss: 1,
+        maxDrawdown: 1,
+      },
+    })
+    // No sum is left, and no cap on the contracts in one order: both would hold a growing account back.
+    expect(limits).toEqual(PAPER_LIMITS)
+    const bold = { ...settings, openedTs: 0 }
+    expect(tradeBounds(bold, 100 * DOLLAR).maxTrade).toBe(25 * DOLLAR)
+    expect(tradeBounds(bold, 1_000_000 * DOLLAR).maxTrade).toBe(
+      250_000 * DOLLAR
+    )
+  })
+
+  it("never works against itself, at any size of the account", () => {
+    for (const name of NAMES)
+      for (const form of ["shares", "sums"] as const)
+        for (const bankroll of [DOLLAR, 1_234_567_891, 1_000_000 * DOLLAR]) {
+          const { money: settings, limits } = moneyPreset(
+            name,
+            bankroll,
+            { ...PAPER_LIMITS, maxOrderContracts: 10 },
+            form
+          )
+          const all = { ...settings, openedTs: 0 }
+          expect(moneyWarnings(all, limits)).toEqual([])
+          expect(settings.minTrade % 10_000).toBe(0)
+        }
+  })
+
+  it("can be had in sums, for a bot from before there were shares", () => {
     const { money: settings, limits } = moneyPreset(
       "all_in",
       5 * WORTH,
-      PAPER_LIMITS
+      PAPER_LIMITS,
+      "sums"
     )
-    expect(settings).toMatchObject({
-      sizing: { fraction: 1 },
+    expect(settings).toEqual({
+      bankroll: 5 * WORTH,
+      sizing: { kind: "kelly", fraction: 1 },
+      minTrade: 100 * DOLLAR,
       maxTrade: 5 * WORTH,
     })
     expect(limits).toMatchObject({
+      maxMarketLoss: 5 * WORTH,
       maxDailyLoss: 5 * WORTH,
       maxOpenOrders: PAPER_LIMITS.maxOpenOrders,
     })
+  })
+
+  it("in sums leaves room in one order for its largest trade, however large the account", () => {
+    const capped = { ...PAPER_LIMITS, maxOrderContracts: 10 }
+    // A quarter of a million dollars buys 2,500,000 contracts at ten cents.
+    const large = moneyPreset("bold", 1_000_000 * DOLLAR, capped, "sums")
+    expect(large.money.maxTrade).toBe(250_000 * DOLLAR)
+    expect(large.limits.maxOrderContracts).toBe(2_500_000)
+    // A small account keeps the room it had.
+    const small = moneyPreset("bold", WORTH, capped, "sums")
+    expect(small.limits.maxOrderContracts).toBe(10_000)
+    // No cap stays no cap.
+    const open = moneyPreset("bold", WORTH, PAPER_LIMITS, "sums")
+    expect(open.limits.maxOrderContracts).toBeNull()
   })
 })
 
@@ -182,6 +460,20 @@ describe("settings that work against each other", () => {
     ).toHaveLength(1)
   })
 
+  it("are worked out from the account when an amount is a share of it", () => {
+    // A smallest trade of 20% is $200 of $1,000, and a loss on one market of 5% is $50.
+    const settings = money({
+      shares: { minTrade: 0.2, maxMarketLoss: 0.05 },
+    })
+    expect(moneyWarnings(settings, PAPER_LIMITS)).toEqual([
+      "The limit for the loss on one market is smaller than one trade.",
+    ])
+    // With real money nobody says here what the account is worth, so shares are not compared.
+    const real = { ...settings, bankroll: 0 }
+    expect(moneyWarnings(real, PAPER_LIMITS)).toEqual([])
+    expect(moneyWarnings(real, PAPER_LIMITS, WORTH)).toHaveLength(1)
+  })
+
   it("name a limit of contracts that no trade can keep to", () => {
     const warning =
       "The limit for contracts per order is smaller than one trade."
@@ -189,9 +481,10 @@ describe("settings that work against each other", () => {
       ...PAPER_LIMITS,
       maxOrderContracts,
     })
-    // Ten contracts cost less than the smallest trade of $10 at any price.
-    expect(moneyWarnings(DEFAULT_MONEY, upTo(10))).toEqual([warning])
-    expect(moneyWarnings(DEFAULT_MONEY, upTo(11))).toEqual([])
+    // Ten contracts cost less than a smallest trade of $10 at any price.
+    const ten = money({ minTrade: 10 * DOLLAR })
+    expect(moneyWarnings(ten, upTo(10))).toEqual([warning])
+    expect(moneyWarnings(ten, upTo(11))).toEqual([])
     const fixed = money({ sizing: { kind: "contracts", contracts: 40 } })
     expect(moneyWarnings(fixed, upTo(39))).toEqual([warning])
     expect(moneyWarnings(fixed, upTo(40))).toEqual([])

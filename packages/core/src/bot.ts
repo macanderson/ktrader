@@ -11,6 +11,7 @@
  * make in the same way (may it trade, is the rule the frozen one, what did a
  * signal cost).
  */
+import type { EdgeReading } from "./edge-track"
 import type { MarketView } from "./engine"
 import { combine } from "./learning/trust"
 import type { Trust } from "./learning/trust"
@@ -726,7 +727,7 @@ export interface BotStatus {
   stopReason: StopReason | null
   /** One plain sentence about what it is doing or why it stopped. */
   note: string
-  /** The limits in force. */
+  /** The limits in force, every one a sum or none. A limit that the owner gave as a share of the account is the sum that it stands for right now. */
   limits: RiskLimits
   /** The money that is not in a trade. For real money it is what Kalshi says. */
   cash: Micros
@@ -776,6 +777,20 @@ export interface BotStatusDetails {
   turns?: BotTurn[]
   /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
   counts?: TurnReport
+  /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
+  shares?: boolean
+  /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
+  worth?: Micros
+  /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Null while the size in the rule counts. */
+  edge?: EdgeStatus | null
+}
+
+/** What the bot says about the edge following: `edge-track.ts`. */
+export interface EdgeStatus extends EdgeReading {
+  /** Whether the stakes follow the share right now: the owner's setting, and only for a stake by the edge. */
+  follows: boolean
+  /** What it does right now, in one sentence. */
+  sentence: string
 }
 
 /** One decision of the bot: what it saw at its turn, and what it made of it. */
@@ -815,6 +830,11 @@ export const knowsMoney = (
 export const knowsOpenEnds = (
   status: Pick<BotStatusDetails, "openEnds"> | null
 ): boolean => status === null || status.openEnds === true
+
+/** Whether a bot can read amounts that are shares of the account, and the setting for the edge following. */
+export const knowsShares = (
+  status: Pick<BotStatusDetails, "shares"> | null
+): boolean => status === null || status.shares === true
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({
