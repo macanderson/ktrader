@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { probeAnswers, ruleChecksum } from "../bot"
 import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
+import { IDEAS } from "../rules/ideas"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
 import {
@@ -83,6 +84,61 @@ const PINS: [id: string, checksum: string, hash: string][] = [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
     "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
+  ],
+  [
+    "late-favorite@1",
+    "r1-0e391680a74b6804e45949f76a50",
+    "32deeba2ab6f6892fd65a42269a230b2cb9a5b84d3b4d1a069836eececd96139",
+  ],
+  [
+    "first-to-30@1",
+    "r1-16e48b6300aacd1df10430bc0805",
+    "c55179a2291cd9577b53e33b9db84b0f73cf019e243c3c37650df41babc64221",
+  ],
+  [
+    "snap-back@1",
+    "r1-1ac2575be53b231f7cfc5e94799b",
+    "82cce8a01a4b464095e7800ad9232d4d54a0c3d9a5181e415e6369c9a3c99726",
+  ],
+  [
+    "follow-bitcoin@1",
+    "r1-0c6cef2a860f001a736d08106a76",
+    "0fc13085801064203379df2e056ba5165ddf87400033cb28535ff96956b10ab6",
+  ],
+  [
+    "after-a-big-window@1",
+    "r1-04b4475343f213068460ea33b76f",
+    "dd8cdd27c4f67f36263fcaeb331a96a80e82af6b8233943f1858f94804523022",
+  ],
+  [
+    "big-orders@1",
+    "r1-1ae6884b15a28e1beff8683b6177",
+    "91778bffeb3877b270242ae2f89e2558d8457b5fe9f246a31e47ac1b0613897d",
+  ],
+  [
+    "both-sides@1",
+    "r1-1612f488821250196b85176f1e9e",
+    "38d3bcdec896ff98b44a2016cdea81a37bd3c2c8fe3310ff718328adee2aedab",
+  ],
+  [
+    "early-dip@1",
+    "r1-05b8db8a8fe5191b6cf471e8ebe1",
+    "a10380544b317082209151f3e2f3761c24fd9888f2422962184d68a56fea666d",
+  ],
+  [
+    "early-drop@1",
+    "r1-009c9baa9b3ca704fbb35dee4fc3",
+    "b59734b8a597b815399862362d01e50881b9b87e93e0f65b3fee4fee14c742ac",
+  ],
+  [
+    "long-shot@1",
+    "r1-06fb55eea1e7c411073e1aa51c66",
+    "34edac70a148ce9c853128cec3f0d21b280021ae0adb121dfaa33d91f1ebb674",
+  ],
+  [
+    "hourly-learned-odds@1",
+    "r1-1fb78752153db517ddcd3a292d20",
+    "10bcf7141198078aafac20f1696847c1f05b18213299265df19fce92399913f8",
   ],
 ]
 
@@ -176,6 +232,17 @@ describe("the list of strategies", () => {
     }
   })
 
+  it("keeps the ideas that were once taken out, after the versions that came before them", () => {
+    expect(STRATEGIES.map(({ id }) => id)).toEqual([
+      "learned-odds",
+      "patient-favorite",
+      ...Object.keys(IDEAS).filter((id) => id !== "hourly-learned-odds"),
+      "hourly-learned-odds",
+    ])
+    for (const [id, rule] of Object.entries(IDEAS))
+      expect(findVersion(`${id}@1`)?.rule).toBe(rule)
+  })
+
   it("only pays 70¢ or more in the favorites version", () => {
     const { rule } = findVersion("learned-odds@4")!
     expect(rule).toEqual({
@@ -240,7 +307,7 @@ describe("the version of a rule", () => {
 
   it("is not found under a wrong id", () => {
     expect(findVersion("learned-odds@99")).toBeNull()
-    expect(findStrategy("late-favorite")).toBeNull()
+    expect(findStrategy("no-such-strategy")).toBeNull()
   })
 
   it("has a name that says which strategy it belongs to", () => {

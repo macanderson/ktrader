@@ -4,6 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -17,10 +18,12 @@ import {
   dayOfYear,
   eachDollars,
   perContract,
+  percent,
+  plainDollars,
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { OnCoin, StrategyRow } from "@/app/strategies/load"
+import type { OnCoin, StrategiesRead, StrategyRow } from "@/app/strategies/load"
 
 export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
@@ -29,6 +32,39 @@ export const BOT_NAMES: Record<BotSide, string> = {
 
 const counted = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+export const K_PROFIT = "K Profit Score"
+export const K_SAFETY = "K Safety Score"
+
+/** What the two scores of a test are read from, in one line each. */
+export function kScoreWords({
+  paths,
+  days,
+  start,
+  middle,
+  profitable,
+  dead,
+  fall,
+}: KScores): { profit: string; safety: string; warning: string | null } {
+  const of100 = (share: number): number => Math.round(share * 100)
+  return {
+    profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
+    safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
+    // One sentence at most: what speaks most against a low score.
+    warning:
+      profitable < 0.5
+        ? "Most replays lost money."
+        : fall > 0.5
+          ? `Big swings: half of the replays fell by more than ${percent(fall)} on the way.`
+          : null,
+  }
+}
+
+/** The scores of a strategy: those of its newest backtest. Null when that run worked none out. */
+export const scoresOf = ({
+  backtested,
+}: Pick<StrategyRow, "backtested">): KScores | null =>
+  backtested?.account?.kScores ?? null
 
 /** The numbers that a strategy's bots are measured against on one coin. */
 export interface TestOf {
@@ -317,3 +353,73 @@ export const testAddress = (ref: StrategyRow["ref"]): string | null =>
   /^(?:version|saved):/.test(ref)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
+
+/** One strategy in the table "Every strategy, best first". */
+export interface RankedLine {
+  ref: StrategyRow["ref"]
+  name: string
+  /** The coin of the backtest behind the scores. Null when there is none, or its data names none. */
+  coin: string | null
+  /** Null when nothing scored it. */
+  scored: { scores: KScores; became: string; days: number } | null
+  /** Why it has no scores, where it has none. */
+  unscored: string
+}
+
+/** What a backtest that has no scores lacks. */
+export const unscoredWords = (
+  backtested: StrategyRow["backtested"]
+): string => {
+  const account = backtested?.account
+  if (!account) return "Not tested yet"
+  return account.kScores === null ? "Too few days to score" : "Not scored yet"
+}
+
+function rankedLine(row: StrategyRow, name: string): RankedLine {
+  const scores = scoresOf(row)
+  return {
+    ref: row.ref,
+    name,
+    coin: row.backtested?.market ?? null,
+    scored:
+      scores === null
+        ? null
+        : {
+            scores,
+            became: became(scores.start, scores.middle),
+            days: Math.round(row.backtested?.account?.days ?? 0),
+          },
+    unscored: unscoredWords(row.backtested),
+  }
+}
+
+/** Every strategy of the page, whatever its tests say, in the order of the page. */
+export const rankedLines = ({
+  strategies,
+  own,
+}: Pick<StrategiesRead, "strategies" | "own">): RankedLine[] => [
+  ...strategies.flatMap(({ name, rows }) =>
+    rows.map((row, at) =>
+      rankedLine(row, `${name} ${at + 1}: ${row.name ?? ""}`)
+    )
+  ),
+  ...own.map((row) => rankedLine(row, row.name ?? "A rule that a bot traded")),
+]
+
+export type ScoreName = "profit" | "safety"
+
+/**
+ * The higher score first, and among equals the higher of the other one. Those
+ * without scores stand at the end, in the order of the page.
+ */
+export function bestFirst(
+  lines: readonly RankedLine[],
+  by: ScoreName
+): RankedLine[] {
+  const then: ScoreName = by === "profit" ? "safety" : "profit"
+  return [...lines].sort((a, b) => {
+    const [one, two] = [a.scored?.scores, b.scored?.scores]
+    if (!one || !two) return Number(!one) - Number(!two)
+    return two[by] - one[by] || two[then] - one[then]
+  })
+}

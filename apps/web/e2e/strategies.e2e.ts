@@ -120,6 +120,21 @@ test.describe("Strategies", () => {
     const own = card(main, "My patient one")
     await expect(own).toContainText("The newest of its 2 backtests")
     await expect(card(main, "A rule that a bot traded")).toHaveCount(1)
+    // Its newest backtest has scores: they stand with it, and first in the table.
+    await expect(own).toContainText("K Profit Score")
+    await expect(own).toContainText("$100 became $1,740 in 90 days")
+    const ranking = main.getByRole("group", {
+      name: "Every strategy, best first",
+    })
+    const first = ranking.getByRole("row").nth(1)
+    await expect(first).toContainText("My patient one")
+    await expect(first).toContainText("47%")
+    // Every strategy is in it, the ones that nothing has scored too.
+    await expect(ranking).toContainText("Not tested yet")
+    await ranking.getByRole("button", { name: "K Safety Score" }).click()
+    await expect(
+      ranking.getByRole("columnheader", { name: "K Safety Score" })
+    ).toHaveAttribute("aria-sort", "descending")
     await looksRight(page, "strategies")
   })
 

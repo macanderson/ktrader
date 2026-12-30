@@ -20,6 +20,8 @@ import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
 import { MoreLink } from "@/components/more-link"
 
+import { KScoresView } from "./k-scores"
+
 import {
   backtestWords,
   comparisons,
@@ -27,9 +29,11 @@ import {
   moneyWords,
   type ResultLine,
   resultLines,
+  scoresOf,
   testAddress,
   testWords,
   tradingWords,
+  unscoredWords,
 } from "./words"
 
 /** Money with its sign, its mark and its colour. */
@@ -121,6 +125,7 @@ export function StrategyResults({
   const backtests = backtestWords(row.backtested)
   const money = moneyWords(row.backtested)
   const followed = isFollowed(row)
+  const scores = scoresOf(row)
   // A table without a line says less than the sentence above it.
   const hasNumbers = lines.length > 0
   return (
@@ -142,6 +147,13 @@ export function StrategyResults({
             </p>
           )}
           <p>{testWords(row)}</p>
+          {scores !== null ? (
+            <KScoresView scores={scores} />
+          ) : (
+            <p className="text-ui text-muted-foreground">
+              K scores: {unscoredWords(row.backtested).toLowerCase()}.
+            </p>
+          )}
         </div>
         {hasNumbers && (
           <ScrollBox
