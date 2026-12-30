@@ -1,0 +1,293 @@
+import { daySignRunLength } from "@ktrader/core/watch/day-sign"
+import { gapSignRuleProblem } from "@ktrader/core/watch/gap-sign"
+import { memoryStore } from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import {
+  ALARMS_KEPT,
+  GAP_SIGNS,
+  gapSignsDocument,
+  LINES_KEPT,
+  readGapSigns,
+  startSavedGapSign,
+  takeGapDay,
+} from "./gap-signs"
+import { dayOfMarkets } from "./jobs/testing/scores"
+import * as scores from "./jobs/testing/scores"
+import {
+  BEGIN,
+  DAY,
+  dayOf,
+  MINUTE,
+  placeAt,
+  planOf,
+  signAfter,
+  steady,
+  still,
+} from "./testing/gap-days"
+import { windowAt } from "./testing/fake-past"
+
+describe("GAP_SIGNS", () => {
+  it("has a sign for the 15-minute series of four coins, Bitcoin's first", () => {
+    expect(GAP_SIGNS.map(({ dataset, coin }) => [dataset, coin])).toEqual([
+      ["btc-15m", "BTC"],
+      ["eth-15m", "ETH"],
+      ["sol-15m", "SOL"],
+      ["xrp-15m", "XRP"],
+    ])
+  })
+
+  it("sets every sign as it was written down before its first real day", () => {
+    // A change here is another sign: it needs a name of its own and a test of its own.
+    for (const { rule } of GAP_SIGNS) {
+      expect(gapSignRuleProblem(rule)).toBeNull()
+      expect(rule.leastGaps).toBe(20)
+      expect({ ...rule.sign, seed: 0 }).toEqual({
+        windowDays: 56,
+        gapDays: 0,
+        leastSame: 10,
+        fillDays: 56,
+        step: 0.001,
+        side: "down",
+        runLength: daySignRunLength(6, 1),
+        seed: 0,
+      })
+    }
+    expect(GAP_SIGNS.map(({ rule }) => rule.sign.seed)).toEqual([1, 2, 3, 4])
+  })
+
+  it("has not begun Bitcoin's, and begins the others on 30 December 2026", () => {
+    const [bitcoin, ...others] = GAP_SIGNS
+    expect(bitcoin?.rule.firstPlace).toBeNull()
+    expect(others.map(({ rule }) => (rule.firstPlace ?? 0) * DAY)).toEqual([
+      Date.UTC(2026, 11, 30),
+      Date.UTC(2026, 11, 30),
+      Date.UTC(2026, 11, 30),
+    ])
+  })
+})
+
+describe("takeGapDay", () => {
+  const plan = planOf("eth-15m")
+
+  it("writes down what the day measured and what the sign made of it", () => {
+    const after = takeGapDay(
+      plan,
+      startSavedGapSign(),
+      placeAt(0),
+      dayOf(0, 70)
+    )
+    expect(after?.lines).toHaveLength(1)
+    expect(after?.lines[0]).toMatchObject({
+      place: placeAt(0),
+      markets: 2,
+      gaps: 26,
+      move: 0.0015,
+      kind: null,
+      outcome: "filling",
+      high: null,
+      level: 0,
+      share: 0,
+      alarm: false,
+    })
+    expect(after?.lines[0]?.spread).toBeGreaterThan(0.4)
+    expect(after?.state.lastPlace).toBe(placeAt(0))
+    expect(after?.alarms).toEqual([])
+  })
+
+  it("says what kind of day it was once the kinds are fixed", () => {
+    const quiet = { expectedMove: 0.001 }
+    const wild = { expectedMove: 0.003 }
+    const after = signAfter(plan, [
+      dayOf(0, 70, quiet),
+      dayOf(1, 70),
+      dayOf(2, 70, wild),
+      dayOf(3, 71, quiet),
+      dayOf(4, 71, wild),
+    ])
+    expect(after.state.cuts).toEqual([0.0015, 0.003])
+    expect(after.lines.map(({ kind, outcome }) => [kind, outcome])).toEqual([
+      [null, "filling"],
+      [null, "filling"],
+      [null, "filling"],
+      ["quiet", "counted"],
+      ["wild", "counted"],
+    ])
+    expect(after.lines[3]?.high).toBeTypeOf("number")
+  })
+
+  it("reads a day as the history job saves it: every market that closes after its midnight and by the next", () => {
+    // 96 windows of 15 minutes, the last of which closes at the next midnight.
+    const markets = dayOfMarkets(0)
+    const place = scores.BEGIN / DAY
+    const after = takeGapDay(plan, startSavedGapSign(), place, markets)
+    expect(after?.lines[0]).toMatchObject({ place, markets: 96, gaps: 96 * 13 })
+  })
+
+  it("leaves out a market that opened on another day", () => {
+    const yesterday = still(BEGIN - 15 * MINUTE, 90)
+    const tomorrow = still(BEGIN + DAY, 90)
+    const alone = takeGapDay(
+      plan,
+      startSavedGapSign(),
+      placeAt(0),
+      dayOf(0, 70)
+    )
+    expect(
+      takeGapDay(plan, startSavedGapSign(), placeAt(0), [
+        yesterday,
+        ...dayOf(0, 70),
+        tomorrow,
+      ])
+    ).toEqual(alone)
+  })
+
+  it("reads the odds of the coin's fixed numbers, whatever the nightly numbers said", () => {
+    const closes = [1, 2].map((at) => BEGIN + at * 15 * MINUTE)
+    const plain = closes.map((ts) => windowAt(ts, ts === closes[0] ? 0.5 : 0.7))
+    const withNightly = closes.map((ts) =>
+      windowAt(ts, ts === closes[0] ? 0.5 : 0.7, 0.95)
+    )
+    const read = (markets: typeof plain) =>
+      takeGapDay(plan, startSavedGapSign(), placeAt(0), markets)
+    expect(read(plain)?.lines[0]?.gaps).toBe(26)
+    expect(read(withNightly)).toEqual(read(plain))
+  })
+
+  it("takes a day without a market as a day that measured nothing", () => {
+    const after = takeGapDay(plan, startSavedGapSign(), placeAt(0), [])
+    expect(after?.lines[0]).toMatchObject({
+      markets: 0,
+      gaps: 0,
+      spread: null,
+      move: null,
+      outcome: "filling",
+    })
+    expect(after?.state.fill).toEqual([])
+    expect(after?.state.lastPlace).toBe(placeAt(0))
+  })
+
+  it("takes no day twice, and none before its last one", () => {
+    const once = signAfter(plan, steady(3))
+    expect(takeGapDay(plan, once, placeAt(2), dayOf(2, 90))).toBeNull()
+    expect(takeGapDay(plan, once, placeAt(1), dayOf(1, 90))).toBeNull()
+    expect(takeGapDay(plan, once, placeAt(3), dayOf(3, 72))).not.toBeNull()
+  })
+
+  it("takes no day for a sign that has not begun, or with a rule that cannot be used", () => {
+    const fresh = startSavedGapSign()
+    expect(
+      takeGapDay(planOf("btc-15m", null), fresh, placeAt(0), dayOf(0, 70))
+    ).toBeNull()
+    expect(
+      takeGapDay(
+        planOf("eth-15m", 0, { fillDays: 2 }),
+        fresh,
+        placeAt(0),
+        dayOf(0, 70)
+      )
+    ).toBeNull()
+    // A time in place of a day.
+    expect(takeGapDay(plan, fresh, BEGIN, dayOf(0, 70))).toBeNull()
+    expect(fresh).toEqual(startSavedGapSign())
+  })
+
+  it("keeps the newest days for the page, and the sign itself whole", () => {
+    const days = steady(LINES_KEPT + 15)
+    const after = signAfter(plan, days)
+    expect(after.lines).toHaveLength(LINES_KEPT)
+    expect(after.lines[0]?.place).toBe(placeAt(15))
+    expect(after.lines.at(-1)?.place).toBe(placeAt(LINES_KEPT + 14))
+    expect(after.state.sign.readings).toBe(LINES_KEPT + 15)
+  })
+
+  it("writes down the days on which it rang, the newest of them", () => {
+    // A sign that rings as soon as it has any evidence against it, on days that spread less and less.
+    const jumpy = planOf("eth-15m", 0, { runLength: 1.01, windowDays: 3 })
+    const days = Array.from({ length: ALARMS_KEPT + 160 }, (_, at) =>
+      dayOf(at, 95 - 0.15 * at)
+    )
+    const after = signAfter(jumpy, days)
+    const rang = after.lines.filter(({ alarm }) => alarm)
+    expect(rang.length).toBeGreaterThan(10)
+    expect(after.state.sign.alarms).toBeGreaterThan(ALARMS_KEPT)
+    expect(after.alarms).toHaveLength(ALARMS_KEPT)
+    expect(after.alarms.at(-1)).toBe(after.state.sign.lastAlarmPlace)
+    expect(after.alarms.slice(-rang.length)).toEqual(
+      rang.map(({ place }) => place)
+    )
+  })
+
+  it("holds no number that a document cannot keep", async () => {
+    // Two moves that no day can measure: their mean has no end.
+    const broken = dayOf(1, 70, { expectedMove: 1.7e308 })
+    const after = signAfter(plan, [dayOf(0, 70), broken, dayOf(2, 71)])
+    expect(after.lines[1]).toMatchObject({ move: null, outcome: "filling" })
+    // The day has no reading, so it fills nothing.
+    expect(after.state.fill.map(({ place }) => place)).toEqual([
+      placeAt(0),
+      placeAt(2),
+    ])
+    const store = memoryStore()
+    await gapSignsDocument.save(store, { signs: { "eth-15m": after } })
+    expect((await readGapSigns(store))?.signs["eth-15m"]).toEqual(after)
+  })
+})
+
+describe("watch/gap-signs.json", () => {
+  const plan = planOf("eth-15m")
+
+  it("gives back a sign as it was saved, wherever it stood", async () => {
+    // While the past fills, on the first day that scores, and after it.
+    for (const days of [2, 4, 30]) {
+      const sign = signAfter(plan, steady(days))
+      const store = memoryStore()
+      await gapSignsDocument.save(store, { signs: { "eth-15m": sign } })
+      const read = (await readGapSigns(store))?.signs["eth-15m"]
+      expect(read).toEqual(sign)
+      // And the sign goes on from it as if it had never been stored.
+      const next = [placeAt(days), dayOf(days, 71)] as const
+      expect(read && takeGapDay(plan, read, ...next)).toEqual(
+        takeGapDay(plan, sign, ...next)
+      )
+    }
+  })
+
+  it("is null while there is none", async () => {
+    expect(await readGapSigns(memoryStore())).toBeNull()
+  })
+
+  it("does not pass for a good one when it is damaged", async () => {
+    const sign = signAfter(plan, steady(5))
+    const damaged: unknown[] = [
+      "not a document",
+      {},
+      { signs: { "eth-15m": {} } },
+      { signs: { "eth-15m": { ...sign, lines: undefined } } },
+      {
+        signs: { "eth-15m": { ...sign, state: { ...sign.state, cuts: [1] } } },
+      },
+      {
+        signs: {
+          "eth-15m": {
+            ...sign,
+            lines: [{ ...sign.lines[0], outcome: "not_begun" }],
+          },
+        },
+      },
+    ]
+    for (const one of damaged) {
+      const store = memoryStore()
+      await store.write("watch/gap-signs.json", JSON.stringify(one))
+      expect(await readGapSigns(store)).toBeNull()
+    }
+  })
+
+  it("refuses to save a sign that it could not read back", async () => {
+    const sign = signAfter(plan, steady(5))
+    const broken = { ...sign, state: { ...sign.state, lastPlace: 0.5 } }
+    await expect(
+      gapSignsDocument.save(memoryStore(), { signs: { "eth-15m": broken } })
+    ).rejects.toThrow(/refused to save/)
+  })
+})
