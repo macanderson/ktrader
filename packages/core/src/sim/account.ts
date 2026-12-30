@@ -16,6 +16,9 @@
  *   not cover is cut off, to the hundredth of a contract, and an order that cannot
  *   pay for a hundredth is not sent. The cash is counted as the bot's last check
  *   counts it, so both of them cut an order to the same size.
+ * - The Kelly stake follows the edge that the run's own trades brought in, when the
+ *   settings say so. The run keeps the tally that the bot keeps, by the same
+ *   functions: every market goes into it once it has its result.
  * - The data does not say how many contracts the best price offered. So no order
  *   is cut there, and the result counts the orders that were larger than the best
  *   price usually offers.
@@ -28,6 +31,7 @@
  * for one that cannot pay for a hundredth of a contract. So every order is written
  * down with the way its size answers to the size of the account, and a day that is
  * drawn again trades the sizes that the same settings give it there, to the hundredth.
+ * It keeps the share of the stake that the measured edge left it when it was traded.
  */
 import { USUAL_OFFER } from "../account"
 import type {
@@ -37,11 +41,20 @@ import type {
   AccountSettings,
 } from "../account"
 import type { BacktestTrade, MarketBars } from "../backtest"
+import {
+  addTrade,
+  expectedEdge,
+  NO_TALLY,
+  readEdge,
+  unboughtContract,
+  unboughtMade,
+} from "../edge-track"
+import type { SettledTrade, UnboughtContract } from "../edge-track"
 import { feePerContract, tradeFee } from "../fees"
 import type { FeeSchedule, Side } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
-import { DEFAULT_MONEY, moneySizer } from "../money"
+import { DEFAULT_MONEY, edgeFollowing, followsEdge, moneySizer } from "../money"
 import type { BotMoney } from "../money"
 import type { Order, OrderRequest, Position } from "../orders"
 import { flatPosition, ROUNDING } from "../risk/account"
@@ -241,21 +254,40 @@ const mostPriced = ({ multiplier }: FeeSchedule): Qty =>
 /** What became of an order that the money made smaller: cut to the largest order, or to the cash at hand. */
 type Cut = "capped" | "trimmed" | null
 
-/** What the account wrote down about an order that went out to open a position, for the moment it trades. */
+/** What the account wrote down about an order that went out to buy, for the moment it trades. */
 interface Sent {
   /** When it went out. */
   ts: number
-  sized: Sized
-  cut: Cut
-  /** Whether it is larger than the best price usually offers. */
-  isBeyond: boolean
+  qty: Qty
+  /** The edge that the rule expected of one contract. Null when it had no odds. */
+  edge: Micros | null
+  /** For the part of it that opens a position. Null when all of it sets off what is held. */
+  opens: {
+    sized: Sized
+    cut: Cut
+    /** Whether it is larger than the best price usually offers. */
+    isBeyond: boolean
+  } | null
 }
 
 /** What the sizer said the last time it was asked for one side. */
 interface Answer {
   qty: Qty
-  /** How that size grows with the account. Worked out when the first order goes out, and the same for every order after it. */
-  growth: () => Growth
+  /**
+   * How that size grows with the account, and the edge that the rule expects of a
+   * contract. Worked out when the first order goes out, by what the market shows
+   * then, and the same for every order after it.
+   */
+  terms: () => { growth: Growth; edge: Micros | null }
+  /** The signal as one contract, for when no order can go out. Null when nobody could say what an order would have made. */
+  unbought: () => UnboughtContract | null
+}
+
+/** What the rule expected of all that a market bought. */
+interface Expected {
+  orders: number
+  qty: Qty
+  edge: Micros
 }
 
 /** What one market adds to the account, as of its last step. */
@@ -276,6 +308,10 @@ interface Share {
   /** The orders that opened its positions, and when the first of them went out. */
   sized: Sized[]
   firstTs: number
+  /** Null once it bought without knowing the edge. Then nobody can tell which contracts made what, and the market is not measured. */
+  expected: Expected | null
+  /** Signals that no order went out for, because the cash did not pay for one. By turn, or by side for a rule that does not buy in turns. */
+  unbought: Map<string, UnboughtContract & { side: Side }>
 }
 
 const newShare = (ticker: string): Share => ({
@@ -289,6 +325,8 @@ const newShare = (ticker: string): Share => ({
   counted: 0,
   sized: [],
   firstTs: 0,
+  expected: { orders: 0, qty: 0, edge: 0 },
+  unbought: new Map(),
 })
 
 /** One market at the table. */
@@ -341,7 +379,12 @@ const byOpen = (a: MarketBars, b: MarketBars): number =>
 export function runAccount(input: AccountInput): AccountResult {
   const { fees, from, to } = input
   const { start, usualOffer = USUAL_OFFER } = input.settings
-  const settings: AccountSettings = { ...input.settings, usualOffer }
+  const edge = edgeFollowing(input.settings.money)
+  const settings: AccountSettings = {
+    ...input.settings,
+    money: { ...input.settings.money, edge },
+    usualOffer,
+  }
   const { sizing, minTrade, maxTrade } = settings.money
   // The size of the account is its own: the bot's starting money plays no part here.
   // The smallest and the largest trade are sums here, and none of the bot's shares of the account comes along.
@@ -350,6 +393,7 @@ export function runAccount(input: AccountInput): AccountResult {
     sizing,
     minTrade,
     maxTrade,
+    edge,
     bankroll: start,
     openedTs: 0,
   }
@@ -383,6 +427,20 @@ export function runAccount(input: AccountInput): AccountResult {
     else if (cut === "trimmed") trimmed += by
   }
 
+  /** What the trades of this run say so far of the edge that the rule expects. The bot keeps the same tally of its own trades. */
+  const follows = followsEdge(money)
+  let tally = NO_TALLY
+  let lowest = 1
+  let read = { tally, hour: 0, share: 1 }
+  /** The share of the Kelly stake that the tally leaves. Read at the full hour, as the bot does. */
+  const shareAt = (ts: number): number => {
+    if (!follows) return 1
+    const hour = ts - (ts % HOUR)
+    if (read.tally !== tally || read.hour !== hour)
+      read = { tally, hour, share: readEdge(tally, hour, edge).share }
+    return read.share
+  }
+
   const { kind } = money.sizing
   const isFixed = kind === "contracts" || kind === "dollars"
   const unbound: BotMoney = { ...money, minTrade: 0, maxTrade: null }
@@ -396,12 +454,13 @@ export function runAccount(input: AccountInput): AccountResult {
   const growthOf = (
     qty: Qty,
     now: Micros,
+    share: number,
     [rule, side, price, view]: Parameters<EntrySizer>
   ): Growth => {
     if (isFixed) return { raw: 0, least: qty, most: Infinity }
     const { position } = view
     const ask = (settings: BotMoney, times: number): Qty =>
-      moneySizer(settings, now * times)(rule, side, price, {
+      moneySizer(settings, now * times, { edge: share })(rule, side, price, {
         ...view,
         position: {
           ...position,
@@ -423,12 +482,21 @@ export function runAccount(input: AccountInput): AccountResult {
       // A rule that buys in turns asks once a turn, and every turn is a trade of its own.
       if (inTurns) share.isRefused = false
       const now = worth - share.worth + position.realized - position.fees
-      const sizer = moneySizer(money, now)
+      const arrived = shareAt(view.ts)
+      const sizer = moneySizer(money, now, { edge: arrived })
       const qty = sizer(rule, side, price, view)
       if (qty > 0) {
-        let known: Growth | null = null
-        const growth = (): Growth => (known ??= growthOf(qty, now, asked))
-        share.answers[side] = { qty, growth }
+        lowest = Math.min(lowest, arrived)
+        let known: ReturnType<Answer["terms"]> | null = null
+        share.answers[side] = {
+          qty,
+          terms: () =>
+            (known ??= {
+              growth: growthOf(qty, now, arrived, asked),
+              edge: follows ? expectedEdge(rule, side, view) : null,
+            }),
+          unbought: () => unboughtContract(rule, side, view),
+        }
         return qty
       }
       // When enough is held already, the size is at work, and no trade is left out.
@@ -441,14 +509,24 @@ export function runAccount(input: AccountInput): AccountResult {
       const closing = closingOf(order, held, entries)
       const freed = Math.min(closing, priced)
       const asked = order.qty - closing
-      if (asked <= 0) return freed
+      const name = order.clientId
+      // A rule that does not buy in turns only sells what it holds.
+      if (asked <= 0 && !inTurns) return freed
       const side = sideOf(order)
       const answer = share.answers[side] ?? {
         qty: order.qty,
-        growth: () => ({ raw: 0, least: order.qty, most: Infinity }),
+        terms: () => ({
+          growth: { raw: 0, least: order.qty, most: Infinity },
+          edge: null,
+        }),
+        unbought: () => null,
       }
       // Asked now, while the market looks as it did when the size was worked out.
-      const growth = answer.growth()
+      const { growth, edge: expects } = answer.terms()
+      if (asked <= 0) {
+        share.sent.set(name, { ts, qty: freed, edge: expects, opens: null })
+        return freed
+      }
       const bound = Math.min(most, priced - freed)
       const wanted = Math.min(asked, bound)
       const mine = held.realized - held.fees - held.cost
@@ -460,8 +538,12 @@ export function runAccount(input: AccountInput): AccountResult {
       if (bought <= 0) {
         // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
         if (order.qty < answer.qty) return freed
-        if (wanted > 0) leaveOut(share, "no cash")
-        else capped++
+        if (wanted > 0) {
+          leaveOut(share, "no cash")
+          const signal = follows ? answer.unbought() : null
+          if (signal !== null)
+            share.unbought.set(inTurns ? String(ts) : side, { ...signal, side })
+        } else capped++
         return freed
       }
       share.isRefused = false
@@ -484,11 +566,11 @@ export function runAccount(input: AccountInput): AccountResult {
         },
       }
       // Whether the order trades is not known yet. It is counted when it does.
-      share.sent.set(order.clientId, {
+      share.sent.set(name, {
         ts,
-        sized,
-        cut,
-        isBeyond: bought > offered,
+        qty: freed + bought,
+        edge: expects,
+        opens: { sized, cut, isBeyond: bought > offered },
       })
       return freed + bought
     },
@@ -503,14 +585,51 @@ export function runAccount(input: AccountInput): AccountResult {
     while (share.counted < traded.length) {
       const name = traded[share.counted++]
       const one = name === undefined ? undefined : share.sent.get(name)
-      // An order that only closed what was held has nothing written down.
+      // An order that sold what was held has nothing written down.
       if (name === undefined || one === undefined) continue
       share.sent.delete(name)
-      count(one.cut, 1)
-      if (one.isBeyond) beyond++
+      const { expected } = share
+      share.expected =
+        expected === null || one.edge === null
+          ? null
+          : {
+              orders: expected.orders + 1,
+              qty: expected.qty + one.qty,
+              edge: expected.edge + Math.round((one.edge * one.qty) / CONTRACT),
+            }
+      if (one.opens === null) continue
+      const { sized, cut, isBeyond } = one.opens
+      count(cut, 1)
+      if (isBeyond) beyond++
       if (share.sized.length === 0) share.firstTs = one.ts
-      share.sized.push(one.sized)
+      share.sized.push(sized)
     }
+  }
+
+  /** Takes a market that is over into the tally: what it made of the edge that the rule expected there. */
+  const measure = (
+    { expected, unbought, worth: made }: Share,
+    at: MarketBars
+  ): void => {
+    const add = (trade: Omit<SettledTrade, "ts">): void => {
+      tally = addTrade(tally, { ts: at.closeTs, ...trade }, edge.halfLifeDays)
+    }
+    if (expected !== null && expected.orders > 0)
+      add({
+        orders: expected.orders,
+        qty: expected.qty,
+        expected: expected.edge,
+        made,
+      })
+    // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
+    if (!inTurns && (expected === null || expected.orders > 0)) return
+    for (const { side, cost, expected: hoped } of unbought.values())
+      add({
+        orders: 1,
+        qty: CONTRACT,
+        expected: hoped,
+        made: unboughtMade({ cost }, side, at.result),
+      })
   }
 
   /** Counts what a market did in its last step, at the moment `ts`. */
@@ -563,6 +682,8 @@ export function runAccount(input: AccountInput): AccountResult {
     missed += done.missed
     const { sized, firstTs, worth: made } = first.share
     if (sized.length > 0) byDay.add(dayAt(starts, firstTs), made, sized)
+    const over = waiting[first.place]
+    if (follows && over) measure(first.share, over)
     const last = table.pop()
     if (last && last !== first) sink(table, last)
   }
@@ -590,6 +711,9 @@ export function runAccount(input: AccountInput): AccountResult {
     unstaked,
     ...(usualOffer === null ? {} : { beyondOffer: beyond }),
     missed,
+    ...(follows && {
+      edge: { lowest, reading: readEdge(tally, to - (to % HOUR), edge) },
+    }),
     fees: trades.reduce((sum, trade) => sum + trade.fees, 0),
     monthlyGrowth: days < 2 ? null : monthlyGrowth(start, path.end, days),
     byMonth: monthsOf(path.days, tradesOn),

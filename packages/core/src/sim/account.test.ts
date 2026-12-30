@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import { DEFAULT_ACCOUNT, USUAL_OFFER } from "../account"
 import type { AccountResult, AccountSettings } from "../account"
 import type { MarketBars } from "../backtest"
+import { DEFAULT_EDGE } from "../edge-track"
+import type { EdgeFollowing } from "../edge-track"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import { DEFAULT_MONEY, moneySizer, PAPER_LIMITS } from "../money"
@@ -136,8 +138,12 @@ describe("an account that trades a rule", () => {
   it("buys the same number of contracts every time", () => {
     const account = money({ kind: "contracts", contracts: 3 })
     expect(trade(BUY, [calm()], account)).toEqual({
-      // The settings as the run used them: what the best price offers is filled in.
-      settings: { ...account, usualOffer: USUAL_OFFER },
+      // The settings as the run used them: what the best price offers is filled in, and how a stake would follow the edge.
+      settings: {
+        ...account,
+        money: { ...account.money, edge: DEFAULT_EDGE },
+        usualOffer: USUAL_OFFER,
+      },
       end: 100 * DOLLAR + 3 * WIN,
       // The fee is gone the moment the contracts are bought. They count at what they cost until the result.
       lowest: 100 * DOLLAR - 3 * FEE,
@@ -252,6 +258,177 @@ describe("an account that trades a rule", () => {
       trades: 1,
       skipped: 0,
       trimmed: 0,
+    })
+  })
+
+  describe("whose stake follows the edge that its trades brought in", () => {
+    /** Half of the Kelly stake. The tests count as ten orders and no trade fades, unless told otherwise. */
+    const following = (
+      changes: Partial<EdgeFollowing> = {},
+      account: Partial<AccountSettings> = {}
+    ): AccountSettings =>
+      money(
+        { kind: "kelly", fraction: 0.5 },
+        {
+          money: {
+            sizing: { kind: "kelly", fraction: 0.5 },
+            minTrade: 0,
+            maxTrade: null,
+            edge: {
+              follows: true,
+              priorOrders: 10,
+              halfLifeDays: 0,
+              ...changes,
+            },
+          },
+          ...account,
+        }
+      )
+    /** One market a day with our odds at 60%, and these results. */
+    const days = (...results: ("yes" | "no")[]): MarketBars[] =>
+      results.map((result, day) =>
+        sixty({ ticker: `TEST-${day}`, openTs: OPEN + day * DAY, result })
+      )
+    /** What the rule expects of a contract that costs 51.75¢ and that our odds put at 60%. */
+    const EXPECTED = 82_500
+
+    it("sizes every trade by the share that arrived until then", () => {
+      // Ten orders of the tests stand for an edge of 82.5¢ that arrived. A trade that wins makes 48.25¢ a contract.
+      // Day 1: 8.549% of $100 buy 16.52 contracts, as without any trade. They lose 51.75¢ each.
+      // Day 2: (82.5 - 51.75) / (82.5 + 8.25) = 33.9% of 8.549% of $91.45 are $2.649: 5.11 contracts, and they win.
+      // Day 3: (82.5 - 3.5) / (82.5 + 16.5) = 79.8% of 8.549% of $93.92 are $6.407: 12.38 contracts, and they win.
+      // Day 4: more than the whole edge has arrived, and more than the whole stake is never bet: 16.50 contracts, and they lose.
+      const result = trade(BY_ODDS, days("no", "yes", "yes", "no"), following())
+      const made = won(5.11) + won(12.38) - paid(16.52) - paid(16.5)
+      expect(result.end).toBe(100 * DOLLAR + made)
+      expect(result.end).toBe(91_350_900)
+      const { lowest = NaN, reading } = result.edge ?? {}
+      expect(lowest).toBeCloseTo((82.5 - 51.75) / (82.5 + 8.25), 9)
+      expect(reading).toMatchObject({
+        orders: 4,
+        expected: Math.round(50.51 * EXPECTED),
+        made,
+      })
+      expect(reading?.contracts).toBeCloseTo(50.51, 9)
+      // A contract that wins makes a thousandth of a cent less than 48.25¢, because the balance is rounded down.
+      expect(reading?.measured).toBeCloseTo((82.5 - 7) / (82.5 + 33), 4)
+      expect(reading?.share).toBe(reading?.measured)
+    })
+
+    it("lets a trade count less as the days go by", () => {
+      // With a half-life of a day the loss counts for 50.4% by the full hour before the next trade, a quarter
+      // of an hour less than a day later. The share is 65.1% then, and buys 9.83 contracts instead of 5.11.
+      const account = following({ halfLifeDays: 1 })
+      expect(trade(BY_ODDS, days("no", "yes"), account).end).toBe(
+        100 * DOLLAR - paid(16.52) + won(9.83)
+      )
+    })
+
+    it("knows a result once the market is over, and not before", () => {
+      // Without the tests a single loss says that nothing of the edge arrives, and then a signal buys a hundredth of a contract.
+      const account = following({ priorOrders: 0 })
+      const [first, second, third] = [0, 0, 15].map((after, i) =>
+        sixty({
+          ticker: `TEST-${i}`,
+          openTs: OPEN + after * MINUTE,
+          result: i < 2 ? "no" : "yes",
+        })
+      ) as [MarketBars, MarketBars, MarketBars]
+      // The second one buys while the first is open: 16.52 contracts as well. The third one opens when both are over.
+      expect(trade(BY_ODDS, [first, second, third], account)).toMatchObject({
+        end: 100 * DOLLAR - 2 * paid(16.52) + won(0.01),
+        edge: { lowest: 0 },
+      })
+    })
+
+    it("measures all that a market bought, on both sides, against all that it made", () => {
+      const odds = new Uint16Array(15).fill(2_500)
+      odds[0] = 6_000
+      const turning = calm({ odds, result: "no" })
+      const twice = { ...EVERY_TURN, maxEntries: 2 }
+      // Minute 1: 16.52 YES at an edge of 8.25¢, with a fee of 28.91¢. Minute 2: NO costs 52¢ and a fee of
+      // 1.7472¢, and our odds put it at 75%, so its edge is 21.2528¢. Half of the Kelly stake on $99.71 is
+      // $22.908 and buys 42.62 of them, with a fee of 74.47¢. 16.52 set off what is held, and 26.10 are held to
+      // the result. So the 16.52 YES are sold for 2¢ less than they cost, and the 26.10 NO win 48¢ each.
+      const result = trade(twice, [turning], following())
+      const made = 26.1 * 480_000 - 16.52 * 20_000 - 289_100 - 744_700
+      expect(made).toBeCloseTo(11_163_800, 3)
+      expect(result.end).toBe(111_163_800)
+      expect(result.edge?.reading).toMatchObject({
+        orders: 2,
+        contracts: 59.14,
+        // 16.52 times 8.25¢ and 42.62 times 21.2528¢.
+        expected: 1_362_900 + 9_057_943,
+        made: 11_163_800,
+      })
+    })
+
+    it("counts a signal that the cash could not pay for as one contract, so that the measure goes on", () => {
+      // Half a cent does not pay for a hundredth of a contract: that takes 0.5175¢ and a hundredth of a cent for rounding.
+      const poor = following({}, { start: 5_000 })
+      // Every turn is a signal of its own.
+      expect(trade(EVERY_TURN, [sixty()], poor)).toMatchObject({
+        trades: 0,
+        skipped: 13,
+        edge: {
+          reading: {
+            orders: 13,
+            contracts: 13,
+            expected: 13 * EXPECTED,
+            made: 13 * WIN,
+          },
+        },
+      })
+      // A rule that asks again at every look has one signal.
+      expect(
+        trade(BY_ODDS, [sixty({ result: "no" })], poor).edge?.reading
+      ).toMatchObject({ orders: 1, expected: EXPECTED, made: LOSS })
+      // And none beside its order, when it can buy in the end: a hundredth at 40¢ takes 0.42¢ of the balance,
+      // and its edge is a hundredth of 60 less 41.68¢.
+      const cheaper = barsFrom(
+        Array.from({ length: 15 }, (_, bar): Row =>
+          bar < 7 ? [48, 50] : [38, 40]
+        ),
+        { odds: new Uint16Array(15).fill(6_000) }
+      )
+      expect(trade(BY_ODDS, [cheaper], poor)).toMatchObject({
+        end: 5_000 + 5_800,
+        trades: 1,
+        edge: {
+          reading: {
+            orders: 1,
+            contracts: 0.01,
+            expected: 1_832,
+            made: 5_800,
+          },
+        },
+      })
+    })
+
+    it("does so unless its owner turns it off, with the start values of the bot", () => {
+      const sizing = { kind: "kelly", fraction: 0.5 } as const
+      const unsaid = trade(BY_ODDS, days("no", "yes"), money(sizing))
+      expect(unsaid.settings.money.edge).toEqual(DEFAULT_EDGE)
+      expect(unsaid.edge?.reading.orders).toBeCloseTo(2, 1)
+      expect(unsaid).toEqual(
+        trade(BY_ODDS, days("no", "yes"), following(DEFAULT_EDGE))
+      )
+      const off = following({ follows: false })
+      const full = trade(BY_ODDS, days("no", "yes"), off)
+      // 8.549% of $91.45 buy 15.10 contracts.
+      expect(full.end).toBe(100 * DOLLAR - paid(16.52) + won(15.1))
+      expect(full).not.toHaveProperty("edge")
+    })
+
+    it("leaves every other size as its owner typed it", () => {
+      const sizing = { kind: "contracts", contracts: 3 } as const
+      const account = following()
+      const result = trade(BY_ODDS, days("no", "yes"), {
+        ...account,
+        money: { ...account.money, sizing },
+      })
+      expect(result.end).toBe(100 * DOLLAR + 3 * LOSS + 3 * WIN)
+      expect(result).not.toHaveProperty("edge")
     })
   })
 
@@ -1137,14 +1314,30 @@ describe("an account and the run it belongs to", () => {
     expect(ends).toEqual(ends.toSorted((a, b) => a - b))
   })
 
-  it("does not know what comes later", () => {
-    const account = money({ kind: "percent", percent: 50 })
-    const days = daily(10)
+  it.each<[string, AccountSettings]>([
+    ["a share of the account", money({ kind: "percent", percent: 50 })],
+    [
+      "a stake that follows the edge",
+      money(
+        { kind: "kelly", fraction: 1 },
+        {
+          money: {
+            sizing: { kind: "kelly", fraction: 1 },
+            minTrade: 0,
+            maxTrade: null,
+            edge: { ...DEFAULT_EDGE, priorOrders: 10 },
+          },
+        }
+      ),
+    ],
+  ])("does not know what comes later, with %s", (_what, account) => {
+    const odds = new Uint16Array(15).fill(6_500)
+    const days = daily(10).map((bars) => ({ ...bars, odds }))
     const sixth = OPEN + 5 * DAY + 15 * MINUTE
     /** The line of the account up to the result of the sixth day, without that result. */
     const before = ({ curve }: AccountResult): AccountResult["curve"] =>
       curve.filter(({ ts }) => ts < sixth)
-    const as = trade(BUY, days, account)
+    const as = trade(BY_ODDS, days, account)
     // The start, each of five days, and the purchase of the sixth.
     expect(before(as).length).toBeGreaterThanOrEqual(7)
 
@@ -1158,11 +1351,16 @@ describe("an account and the run it belongs to", () => {
         ? bars
         : barsFrom(
             Array.from({ length: 15 }, (): Row => [58, 60]),
-            { ticker: bars.ticker, openTs: bars.openTs, result: bars.result }
+            {
+              ticker: bars.ticker,
+              openTs: bars.openTs,
+              result: bars.result,
+              odds,
+            }
           )
     )
     for (const later of [turned, dearer]) {
-      const other = trade(BUY, later, account)
+      const other = trade(BY_ODDS, later, account)
       expect(before(other)).toEqual(before(as))
       expect(other.end).not.toBe(as.end)
     }

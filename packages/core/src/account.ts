@@ -5,6 +5,8 @@
  * an account starts with a sum, every trade is sized the way the bot sizes it,
  * and each result goes back into the account before the next trade is sized.
  */
+import { DEFAULT_EDGE } from "./edge-track"
+import type { EdgeReading } from "./edge-track"
 import type { BotMoney } from "./money"
 import { DOLLAR } from "./units"
 import type { Micros } from "./units"
@@ -12,8 +14,12 @@ import type { Micros } from "./units"
 export interface AccountSettings {
   /** What the account starts with. */
   start: Micros
-  /** How a trade is sized: the bot's own settings. */
-  money: Pick<BotMoney, "sizing" | "minTrade" | "maxTrade">
+  /**
+   * How a trade is sized: the bot's own settings. With `edge` left out the Kelly
+   * stake follows the edge that the trades of the run bring in, the way it does for
+   * a new account of the bot.
+   */
+  money: Pick<BotMoney, "sizing" | "minTrade" | "maxTrade" | "edge">
   /**
    * The most contracts one order buys: the bot's own largest order. Null for no
    * bound. Then the sizes follow the account however far it grows, and an order
@@ -35,7 +41,8 @@ export const USUAL_OFFER = 2_000
 
 /**
  * A hundred dollars, half of the Kelly stake, no smallest and no largest trade,
- * and no largest order: the sizes follow the account as it grows, as the bot's do.
+ * and no largest order: the sizes follow the account as it grows and the edge that
+ * its trades bring in, as the bot's do.
  */
 export const DEFAULT_ACCOUNT: AccountSettings = {
   start: 100 * DOLLAR,
@@ -43,6 +50,7 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
     sizing: { kind: "kelly", fraction: 0.5 },
     minTrade: 0,
     maxTrade: null,
+    edge: DEFAULT_EDGE,
   },
   mostContracts: null,
 }
@@ -73,8 +81,19 @@ export interface AccountRange {
   profitable: number
 }
 
+/**
+ * How the stakes of a run followed the edge that its own trades brought in. The run
+ * keeps the same tally as the bot, and reads it at every full hour: `edge-track.ts`.
+ */
+export interface AccountEdge {
+  /** The smallest share of the full stake that a trade was sized by. 1 when it was never less. */
+  lowest: number
+  /** What the trades of the whole run say at its end. */
+  reading: EdgeReading
+}
+
 export interface AccountResult {
-  /** The settings as the run used them: `usualOffer` is filled in. */
+  /** The settings as the run used them: `usualOffer` and `money.edge` are filled in. */
   settings: AccountSettings
   /** What the account was worth at the end. `end - settings.start` is the profit. */
   end: Micros
@@ -127,6 +146,11 @@ export interface AccountResult {
    * in results from before it was counted.
    */
   missed?: number
+  /**
+   * Missing when the settings do not let the stakes follow the edge, and in results
+   * from before a run could: their stakes were the full ones all the way.
+   */
+  edge?: AccountEdge
   fees: Micros
   /** Growth in an average month of 30 days as a share: 0.25 is 25%. Null with fewer than two days. */
   monthlyGrowth: number | null
