@@ -161,7 +161,7 @@ describe("openHub", SLOW, () => {
       credentials: exchange.credentials,
       hosts: exchange.hosts,
       clock,
-      measure: { base, isKnown: () => ahead !== 0, set: (ms) => (ahead = ms) },
+      measure: { base, ahead: () => ahead || null, set: (ms) => (ahead = ms) },
     })
     cleanups.push(() => hub.stop())
     hub.start()

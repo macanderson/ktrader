@@ -730,7 +730,7 @@ describe("Connection, message by message", () => {
     const shown = (): number => clock.now() + (ahead ?? 0)
     const measure = {
       base: clock.now,
-      isKnown: () => ahead !== null,
+      ahead: () => ahead,
       set: (ms: number) => {
         ahead = ms
       },

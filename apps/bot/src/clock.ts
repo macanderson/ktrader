@@ -27,8 +27,12 @@ const SLEPT_MS = 2_000
 const STAND_MS = 2_000
 /** Two connections that differ by more than this do not say the same. */
 const APART_MS = 1_000
+/** The same for one that says Kalshi's clock is further back. As long as every message gets later, each new line would move the bot's time back by a little more. */
+const APART_BACK_MS = 250
 /** How long nobody may have said what counts so far, before the clock follows somebody who says something else. */
 const UNSAID_MS = 10_000
+/** The same for somebody who says that Kalshi's clock is further back. Messages that wait at Kalshi for some seconds look just like that, for as long as they do. */
+const UNSAID_BACK_MS = 600_000
 /** The computer's clock is worth a word when it differs from Kalshi's by this much. */
 export const CLOCK_GAP_MS = 500
 
@@ -85,6 +89,8 @@ export function kalshiClock(
   let last = -Infinity
   /** How far Kalshi's clock is ahead of `base`. Null until it was measured. */
   let ahead: number | null = null
+  /** How much larger than that the difference may be. */
+  let doubt = 0
   /** Since when somebody says something else, and nobody `ahead`. */
   let unsaidSince: number | null = null
   const waiting = new Set<() => void>()
@@ -110,17 +116,21 @@ export function kalshiClock(
    * the one that talks to a machine with a wrong clock would move the bot's time back and
    * forth with every message. Between two that differ, the one nearer to the computer's
    * clock counts, and the other one only when nobody has said the same as before for a while.
+   *
+   * One that says Kalshi's clock is further back has to agree with the computer's clock. It
+   * may as well be a line on which every message is late. The bot's time would then be late
+   * by as much, and every old price would look new.
    */
   function isCredible(ms: number): boolean {
+    if (ahead === null) return true
+    const isBack = ms < ahead
+    const apart = Math.abs(ms - ahead) - doubt
+    if (apart <= (isBack ? APART_BACK_MS : APART_MS)) return true
     const ts = base()
     const off = (gap: number): number => Math.abs(ts + gap - computer.now())
-    const isOther = ahead !== null && Math.abs(ms - ahead) > APART_MS
-    if (isOther && off(ms) >= off(ahead ?? 0)) {
-      unsaidSince ??= ts
-      if (ts - unsaidSince < UNSAID_MS) return false
-    }
-    unsaidSince = null
-    return true
+    if (off(ms) < off(ahead) && (!isBack || off(ms) <= APART_MS)) return true
+    unsaidSince ??= ts
+    return ts - unsaidSince >= (isBack ? UNSAID_BACK_MS : UNSAID_MS)
   }
 
   return {
@@ -128,10 +138,12 @@ export function kalshiClock(
     now,
     measure: {
       base,
-      isKnown: () => ahead !== null,
-      set(ms) {
+      ahead: () => ahead,
+      set(ms, doubtMs = 0) {
         if (!isCredible(ms)) return
+        unsaidSince = null
         ahead = Math.round(ms)
+        doubt = doubtMs
         for (const go of waiting) go()
       },
     },
