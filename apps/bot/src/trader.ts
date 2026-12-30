@@ -214,6 +214,7 @@ import {
 } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 
+import { bookLeft } from "./book-left"
 import {
   differences,
   flattenRequest,
@@ -273,6 +274,8 @@ export interface Venue {
   advance?(now: number): void
   /** For a gateway that goes by the live stream: since when it shows no prices. Null while it does. */
   quietSinceTs?(): number | null
+  /** For a gateway that fills on paper: a book without what the bot's orders took of it. A real book shows that by itself. */
+  left?(book: Book): Book
 }
 
 export interface TraderTiming {
@@ -3057,6 +3060,13 @@ export class Trader {
     }
   }
 
+  /** The book of a market as the next order of this look finds it. Null when there is none. */
+  private bookFor({ draft }: Look, view: MarketView): Book | null {
+    const book = this.books.get(view.spec.ticker) ?? null
+    const left = book === null ? null : (this.venue?.left?.(book) ?? book)
+    return bookLeft(view, left, openOrders(draft.ledger))
+  }
+
   private trade(look: Look): void {
     const { draft, now } = look
     const { run } = draft
@@ -3121,11 +3131,11 @@ export class Trader {
         byNone === null || byNone.qty === 0
           ? stake
           : sizedWith(stake, together(view.position, byNone))
-      // An order that buys at once asks for no more than the book offers at prices that the rule still buys at.
-      // A run that counts keeps the size in its rule.
+      // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
+      // without what the orders before it will take. A run that counts keeps the size in its rule.
       const sizer = run.counted
         ? wanted
-        : withinBook(wanted, this.books.get(ticker) ?? null)
+        : withinBook(wanted, this.bookFor(look, view))
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
         view.quoteAgeMs > look.limits.maxQuoteAgeMs

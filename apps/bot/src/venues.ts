@@ -57,6 +57,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
         return {
           gateway,
           quietSinceTs: () => gateway.quietSinceTs,
+          left: (book) => gateway.left(book),
           hear: (event, ts) => {
             gateway.hear(event, ts)
           },

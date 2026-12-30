@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { MarketSpec, Print, Side } from "../market"
+import type { Book, MarketSpec, Print, Side } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
@@ -155,6 +155,34 @@ describe("an order that trades at once", () => {
       qty: -700,
       cost: 3 * 520_000 + 4 * 530_000,
     })
+  })
+
+  it("says what it left of a book that goes on showing it, for as long as the price is there", () => {
+    const { paper, order } = open({ asks: [[49, 3], [50, 15]] }) // prettier-ignore
+    const shown: Book = {
+      ticker: "TEST-1",
+      ts: START,
+      bids: levels([[48, 20]]),
+      asks: levels([[49, 3], [50, 15]]), // prettier-ignore
+    }
+    // Nothing was taken yet, on this market or on one that nobody listed.
+    expect(paper.left(shown)).toBe(shown)
+    const other = { ...shown, ticker: "TEST-2" }
+    expect(paper.left(other)).toBe(other)
+    // Ten contracts: three at 49 cents, and seven of the fifteen at 50.
+    order({ price: 5_000 })
+    expect(paper.left(shown)).toEqual({
+      ...shown,
+      asks: levels([[49, 0], [50, 8]]), // prettier-ignore
+    })
+    // A later picture with fewer contracts than were taken there has none for us.
+    expect(paper.left({ ...shown, asks: levels([[50, 5]]) }).asks).toEqual(
+      levels([[50, 0]])
+    )
+    // Both prices were gone, so what comes back is new.
+    paper.push(bookAt(START + 500, [], [[51, 15]]), START + 500)
+    paper.push(bookAt(START + 600, [], [[49, 3], [50, 15]]), START + 600) // prettier-ignore
+    expect(paper.left(shown)).toBe(shown)
   })
 
   it("does not get the same contracts twice", () => {

@@ -255,6 +255,7 @@ export function bench(start = OPEN + 60_000): Bench {
     return {
       gateway,
       quietSinceTs: () => gateway.quietSinceTs,
+      left: (book) => gateway.left(book),
       hear: (event, ts) => {
         gateway.hear(event, ts)
       },
