@@ -8,7 +8,7 @@ import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { runChecks } from "@ktrader/core/sim/robust"
 import type { Checks } from "@ktrader/core/sim/robust"
-import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { OFFERED_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { DOLLAR } from "@ktrader/core/units"
 import {
@@ -46,7 +46,7 @@ import { accessibilityProblems, seen } from "./support"
 // One after the other: every test fills the storage of its worker's app anew.
 test.describe.configure({ mode: "default" })
 
-const [strategy] = STRATEGY_VERSIONS
+const [strategy] = OFFERED_VERSIONS
 if (!strategy) throw new Error("the strategies are gone")
 /** The rule the page opens with. */
 const opening = strategy.rule
@@ -297,7 +297,7 @@ test("tests a strategy on whole hours, one trade for all levels of an hour", asy
   page,
   sampleWithHours,
 }, testInfo) => {
-  const version = STRATEGY_VERSIONS.find(({ rule }) => isLadder(rule))
+  const version = OFFERED_VERSIONS.find(({ rule }) => isLadder(rule))
   if (!version) throw new Error("no strategy trades whole hours")
   // The link of the Strategies page. It names the strategy, and the page finds the data that goes with it.
   const link = `/backtest?rule=${encodeURIComponent(`version:${version.id}`)}`

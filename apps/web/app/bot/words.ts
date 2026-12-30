@@ -709,9 +709,9 @@ export function headline(reading: Reported, now: number): Headline {
 
   const stop = status.stopReason
   say(runningWords(reading))
-  // The bot says only which rule it trades, and the line before this says that better.
+  // The bot says only what it trades, and the line before this says that better.
   if (
-    !note.startsWith("Trading the rule ") &&
+    !/^Trading (the rule|\d+ strategies on) /.test(note) &&
     (stop === null || note !== STOP_WORDS[stop].detail)
   )
     say(note)

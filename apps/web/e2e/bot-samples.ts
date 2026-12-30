@@ -1042,7 +1042,14 @@ async function writeTrading(
   await writeTradingTests(store, viewer)
   const isReal = viewer.side === "real"
   await changeBotControl(store, viewer, RUN_START - 30 * SECOND, () =>
-    isReal ? REAL_SETTINGS : PAPER_SETTINGS
+    isReal
+      ? REAL_SETTINGS
+      : {
+          ...PAPER_SETTINGS,
+          enabled: true,
+          armedTs: RUN_START,
+          armedUntil: null,
+        }
   )
   await assignSet(
     store,
@@ -1059,6 +1066,7 @@ async function writeTrading(
     ...RUNNING,
     ...newest,
     note: `Trading ${TRADING_LEGS.length} strategies on paper money.`,
+    armedUntil: null,
     ...{ legs: TRADING_LEGS, turns: TRADING_TURNS },
     ...{ positions: TRADING_POSITIONS, openOrders: [TRADING_ORDER] },
     cash: PAPER_SETTINGS.money.bankroll + made - atRisk,
@@ -1456,6 +1464,9 @@ async function build(
       : sampleStore()
   const tools = toolsOn(name, viewer, store, db, clock)
   await writeScene(scene, tools, clock)
+  // The nights test for both bots, and the Strategies page reads that from the one on paper.
+  if (name.startsWith("bot-choose") && side === "paper")
+    await writeSetupTests(store, viewer)
   return tools
 }
 

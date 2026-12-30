@@ -27,7 +27,11 @@ export default function BotPage({ searchParams }: PageProps<"/bot">) {
     <>
       <BotHeader
         action={
-          <Suspense fallback={<Skeleton className="h-8 w-44 rounded-lg" />}>
+          <Suspense
+            fallback={
+              <Skeleton className="h-8 w-44 rounded-lg pointer-coarse:h-12" />
+            }
+          >
             <WhichBot searchParams={searchParams} />
           </Suspense>
         }

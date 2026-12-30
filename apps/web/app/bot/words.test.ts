@@ -304,12 +304,14 @@ describe("the headline", () => {
     ])
   })
 
-  it("does not repeat the checksum that the bot says it trades", () => {
-    expect(
-      said({ note: "Trading the rule r1-abc on paper money." }).lines
-    ).toEqual([
-      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
+  it("does not repeat what the bot says it trades", () => {
+    for (const note of [
+      "Trading the rule r1-abc on paper money.",
+      "Trading 5 strategies on paper money.",
     ])
+      expect(said({ note }).lines).toEqual([
+        "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
+      ])
   })
 
   it("calls a bot with real money what it calls one on paper", () => {

@@ -109,6 +109,7 @@ export function Traded({
                       (one) => one.side === side && one.of.id === of.id
                     ) ?? null
                   }
+                  isReading={trading === null}
                 />
                 <ul className="divide-y border-y">
                   {members.map((row) => (
@@ -144,20 +145,46 @@ export function Traded({
 const ClassHead = ({
   name,
   edge,
+  isReading,
 }: {
   name: string
   edge: ClassEdge | null
+  isReading: boolean
 }) => (
   <header className="grid gap-1 pb-2.5">
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+    <div className="flex items-center justify-between gap-x-4">
       <h3 className="text-lg font-semibold">{name}</h3>
-      {edge && <EdgeVerdict kind={edge.comparison.kind} />}
+      <Verdict kind={edge?.comparison.kind} isReading={isReading} />
     </div>
-    {edge && (
-      <p className="max-w-[75ch] text-ui text-soft">{togetherWords(edge)}</p>
-    )}
+    {/* Two lines of a phone are kept free, so that the rows stay where they are when it comes. */}
+    <p className="min-h-10 max-w-[110ch] text-ui text-soft md:min-h-5">
+      {edge
+        ? togetherWords(edge)
+        : !isReading &&
+          "How its trades compare with their tests is not known right now."}
+    </p>
   </header>
 )
+
+/** One verdict. It is as high while it is being read, so that nothing below it moves under a finger. */
+const Verdict = ({
+  kind,
+  words,
+  isReading,
+}: {
+  kind: Comparison["kind"] | undefined
+  words?: "short" | "whole"
+  isReading: boolean
+}) =>
+  isReading ? (
+    <Skeleton
+      className={cn("h-5 rounded-full", words === "short" ? "w-16" : "w-32")}
+    />
+  ) : kind ? (
+    <EdgeVerdict kind={kind} words={words} />
+  ) : (
+    <span className="h-5 text-ui text-muted-foreground">Not known</span>
+  )
 
 function TradedRow({
   row: { now, line },
@@ -178,7 +205,8 @@ function TradedRow({
   return (
     <li>
       <Collapsible open={isOpen} onOpenChange={onOpen}>
-        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-3 text-left hover:bg-muted/40 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_7.5rem]">
+        {/* The row takes the press, not what is in it: a browser drops one that began on a placeholder which is gone when the finger lifts. */}
+        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-3 text-left *:pointer-events-none hover:bg-muted/40 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.2fr)_7.5rem]">
           <span className="min-w-0">
             <span className="block font-semibold">
               {facts.asset.name}{" "}
@@ -191,11 +219,11 @@ function TradedRow({
             </span>
           </span>
           <span className="flex items-center gap-2 self-start lg:order-last lg:self-center lg:justify-self-end">
-            {isReading ? (
-              <Skeleton className="h-5 w-16 rounded-full" />
-            ) : (
-              line && <EdgeVerdict kind={line.comparison.kind} words="short" />
-            )}
+            <Verdict
+              kind={line?.comparison.kind}
+              words="short"
+              isReading={isReading}
+            />
             <ChevronDownIcon
               aria-hidden="true"
               className="size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
@@ -245,7 +273,7 @@ function Averages({
   range: readonly [number, number]
   isReading: boolean
 }) {
-  if (isReading) return <Skeleton className="block h-9 w-full" />
+  if (isReading) return <Skeleton className="block h-10 w-full" />
   const live = line?.live ?? null
   const test = line?.test?.stats ?? null
   return (
@@ -314,7 +342,7 @@ const Legend = () => (
   </ul>
 )
 
-/** For the card at the top: each asset class with its verdict, nothing else. */
+/** For the card at the top: each asset class that the bot trades with its verdict, nothing else. */
 export function ClassVerdicts({
   side,
   trading,
@@ -322,32 +350,31 @@ export function ClassVerdicts({
   side: BotSide
   trading: BotData["trading"]
 }) {
-  const classes = trading?.classes.filter((one) => one.side === side) ?? []
-  if (trading !== null && classes.length === 0) return null
+  // From the bot's settings, which are there before the verdicts are: the card keeps its height.
+  const classes = byClass(useLive().view.parts, ({ part }) =>
+    factsOf(part.series)
+  )
+  if (classes.length === 0) return null
   return (
-    <dl className="flex flex-wrap items-center gap-x-5 gap-y-2 text-ui">
-      {trading === null ? (
-        <Skeleton className="h-5 w-52 rounded-full" />
-      ) : (
-        classes.map(({ of, comparison }) => (
-          <OneVerdict key={of.id} name={of.name} kind={comparison.kind} />
-        ))
-      )}
+    <dl className="grid gap-x-6 gap-y-2 border-t pt-3.5 text-ui sm:flex sm:flex-wrap">
+      {classes.map(({ of }) => (
+        <div
+          key={of.id}
+          className="flex items-center justify-between gap-2 sm:justify-start"
+        >
+          <dt className="text-muted-foreground">{of.name}</dt>
+          <dd>
+            <Verdict
+              kind={
+                trading?.classes.find(
+                  (one) => one.side === side && one.of.id === of.id
+                )?.comparison.kind
+              }
+              isReading={trading === null}
+            />
+          </dd>
+        </div>
+      ))}
     </dl>
   )
 }
-
-const OneVerdict = ({
-  name,
-  kind,
-}: {
-  name: string
-  kind: Comparison["kind"]
-}) => (
-  <div className="flex items-center gap-2">
-    <dt className="text-muted-foreground">{name}</dt>
-    <dd>
-      <EdgeVerdict kind={kind} />
-    </dd>
-  </div>
-)

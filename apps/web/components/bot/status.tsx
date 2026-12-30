@@ -86,7 +86,8 @@ export function Status({
         trouble && "border-down-mark/50"
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      {/* A phone shows the open trades below this without scrolling, so it gets the numbers alone. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="grid min-w-0 gap-1.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <p className="flex items-center gap-2.5 text-2xl headline leading-none">
@@ -96,6 +97,8 @@ export function Status({
             <Badge
               variant="outline"
               className={cn(
+                // The switch right above says the same.
+                "max-sm:sr-only",
                 status.mode === "live" && "border-warn bg-warn-wash text-warn"
               )}
             >
@@ -116,37 +119,37 @@ export function Status({
           ))}
         </div>
       )}
-      <StatRow className="grid-cols-2 gap-y-4 border-t pt-4 sm:grid-cols-4">
+      <StatRow className="grid-cols-2 gap-y-3 border-t pt-3.5 sm:grid-cols-4">
         <StatTile
           label="Today"
           value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
           note={
             limits.maxDailyLoss !== null &&
-            `Stops at −${dollars(limits.maxDailyLoss)}`
+            aside(`Stops at −${dollars(limits.maxDailyLoss)}`)
           }
         />
         <StatTile
           label="This run"
           value={signedPaidDollars(runPnl(status))}
           direction={directionOf(runPnl(status))}
-          note={runFeesWords(status)}
+          note={aside(runFeesWords(status))}
         />
         <StatTile
           label="At risk"
           value={paidDollars(status.atRisk)}
           note={
             limits.maxOpenLoss !== null &&
-            `Of ${dollars(limits.maxOpenLoss)} allowed`
+            aside(`Of ${dollars(limits.maxOpenLoss)} allowed`)
           }
         />
         <StatTile
           label="Account"
           value={dollars(accountValue(status.cash, status.positions))}
-          note={`${dollars(status.cash)} in cash`}
+          note={aside(`${dollars(status.cash)} in cash`)}
         />
       </StatRow>
-      {edge && <div className="border-t pt-3.5">{edge}</div>}
+      {edge}
       {elsewhere !== null && (
         <p className="border-t pt-4 text-ui text-soft">
           {elsewhere}{" "}
@@ -164,6 +167,9 @@ export function Status({
     </section>
   )
 }
+
+/** What stands under a number where there is room. On a phone it is read out only: the settings and the history show it too. */
+const aside = (words: string) => <span className="max-sm:sr-only">{words}</span>
 
 /** Why there is no status to show. */
 function noStatusWords({ side, statusUnreachable }: BotReading): string {

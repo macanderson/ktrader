@@ -23,7 +23,7 @@ export function RecentEdges({ row }: { row: StrategyRow }) {
   if (groups.length === 0) return null
   return (
     <div className="grid gap-2">
-      <h4 className="font-medium">{TITLE}</h4>
+      <h3 className="font-medium">{TITLE}</h3>
       <p className="max-w-[80ch] text-ui text-muted-foreground">
         What one contract made after fees. Below each average is where the true
         average most likely lies.

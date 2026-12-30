@@ -18,19 +18,27 @@ export interface SampleDays {
   /** 15-minute markets on each day, 96 at most. */
   perDay: number
   seed?: number
-  /** With odds of our own that are better than the prices. Without any when it is left out. */
+  /** With odds of our own that are better than the prices, also by the numbers of each night. Without any when it is left out. */
   withOdds?: boolean
 }
+
+/** How far our odds lean from the price toward the result. */
+const LEAN = 0.2
+/** The same for the numbers of each night: ktrader's strategies buy favorites by them, and there is less left to lean. */
+const NIGHTLY_LEAN = 0.5
 
 /**
  * Made-up odds of ours that already know a little of the result. So a rule that learns
  * how far to trust them has something to learn and to trade.
  */
-const knowingOdds = ({ bid, ask, result }: MarketBars): Uint16Array => {
+const knowingOdds = (
+  { bid, ask, result }: MarketBars,
+  lean: number
+): Uint16Array => {
   const target = result === "yes" ? 9_900 : 100
   return bid.map((price, bar) => {
     const middle = (price + (ask[bar] ?? price)) / 2
-    return Math.round(middle + 0.2 * (target - middle))
+    return Math.round(middle + lean * (target - middle))
   })
 }
 
@@ -59,7 +67,14 @@ export function sampleDays({
         ...market,
         openTs: closeTs - LIFE,
         closeTs,
-        ...(withOdds && { odds: knowingOdds(market) }),
+        ...(withOdds && {
+          odds: knowingOdds(market, LEAN),
+          nightly: {
+            odds: knowingOdds(market, NIGHTLY_LEAN),
+            expectedMove: market.expectedMove,
+            lastWindowSd: market.lastWindowSd,
+          },
+        }),
       }
     })
   )
