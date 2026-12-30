@@ -431,6 +431,30 @@ export function behaviourChecksum(rule: Rule): string {
   return checksumLike("r2-", rule)
 }
 
+/* The third kind of name, r3- */
+
+/**
+ * Whether a rule's prices all lie where the markets of r1- and r2- offer nothing:
+ * between two whole cents, below 2 or above 98. It never orders on those markets, so
+ * neither name would notice a change in how it trades. A run of such a rule freezes
+ * `tenthsChecksum` too. Every other rule has the two names it always had.
+ */
+export function needsTenths({ filters: { price } }: Rule): boolean {
+  const { least, most } = WHOLE_CENTS
+  return (
+    Math.max(Math.ceil(price.min), least) >
+    Math.min(Math.floor(price.max), most)
+  )
+}
+
+/**
+ * Names what a rule decides on the markets of `behaviourChecksum`, offered at every
+ * tenth of a cent in its price range, with odds that go closer to certain.
+ */
+export function tenthsChecksum(rule: Rule): string {
+  return checksumLike("r3-", rule)
+}
+
 /**
  * What this code calls a rule whose frozen name is `frozen`, made in the same way
  * as that name was. So a rule that was frozen under r1- keeps its old markets.
@@ -443,21 +467,54 @@ export function checksumLike(
   rule: Rule,
   sizeOf?: EntrySizer
 ): string {
-  const [kind, answers] = frozen.startsWith("r2-")
-    ? ["r2-", ruleProbes(rule, sizeOf)]
-    : ["r1-", probeAnswers(rule, sizeOf)]
+  const [kind, answers] = frozen.startsWith("r3-")
+    ? ["r3-", ruleProbes(rule, sizeOf, TENTHS)]
+    : frozen.startsWith("r2-")
+      ? ["r2-", ruleProbes(rule, sizeOf)]
+      : ["r1-", probeAnswers(rule, sizeOf)]
   const text = JSON.stringify([sorted(rule), answers])
   return `${kind}${cyrb53(text, 1)}${cyrb53(text, 2)}`
+}
+
+/** Where a made-up market can stand. */
+interface Grid {
+  /** From one price to the next. */
+  step: Price
+  /** The lowest and the highest offer, in steps. */
+  least: number
+  most: number
+  /** The least and the most that our own odds say. */
+  odds: readonly [least: number, most: number]
+}
+
+/** The markets of r2-. Never change them: runs that are under way froze a name that was made on them. */
+const WHOLE_CENTS: Grid = {
+  step: CENT,
+  least: 2,
+  most: 98,
+  odds: [0.001, 0.999],
+}
+
+/** The markets of r3-: every price that Kalshi has. Never change them either. */
+export const TENTHS: Grid = {
+  step: CENT / 10,
+  least: 1,
+  most: 999,
+  odds: [0.000_01, 0.999_99],
 }
 
 /**
  * What the rule does on each of the markets made for it: with nothing open, with
  * its own order waiting, and with a position. Exported for tests.
  */
-export function ruleProbes(rule: Rule, sizeOf?: EntrySizer): unknown[][] {
+export function ruleProbes(
+  rule: Rule,
+  sizeOf?: EntrySizer,
+  grid: Grid = WHOLE_CENTS
+): unknown[][] {
   const next = sequence(20_270_107)
   return Array.from({ length: PROBES }, () => {
-    const probe = fittingProbe(rule, next)
+    const probe = fittingProbe(rule, next, grid)
     return [
       stepRule(rule, NEW_RULE_STATE, probe.view, sizeOf).intents,
       ...whileWaiting(rule, probe, next, sizeOf),
@@ -487,9 +544,14 @@ const within = (value: number, low: number, high: number): number =>
 const around = (next: () => number, amount: number): number =>
   ((Math.floor(next() * 41) - 20) / 10) * amount
 
-function fittingProbe(rule: Rule, next: () => number): FittingProbe {
+function fittingProbe(
+  rule: Rule,
+  next: () => number,
+  { step, least: lowest, most: highest, odds }: Grid
+): FittingProbe {
   const pick = (limit: number): number => Math.floor(next() * limit)
   const { entry, filters, order } = rule
+  const perCent = CENT / step
   // Some markets lie outside, so that the filters have something to turn down.
   const isInside = next() < 0.85
 
@@ -521,26 +583,22 @@ function fittingProbe(rule: Rule, next: () => number): FittingProbe {
 
   const side: Side = next() < 0.5 ? "yes" : "no"
   const range = isInside ? filters.price : { min: 1, max: 99 }
-  const cheapest = within(Math.ceil(range.min), 2, 98)
-  const dearest = within(Math.floor(range.max), cheapest, 98)
-  const offer = (cheapest + pick(dearest - cheapest + 1)) * CENT
+  const cheapest = within(Math.ceil(range.min * perCent), lowest, highest)
+  const dearest = within(Math.floor(range.max * perCent), cheapest, highest)
+  const offer = (cheapest + pick(dearest - cheapest + 1)) * step
   const spread = 1 + pick(within(Math.floor(filters.maxSpread), 1, 4))
   const isWide = next() < 0.05
   const bid = Math.max(
-    CENT,
-    offer - (isWide ? spread + Math.ceil(filters.maxSpread) : spread) * CENT
+    step,
+    offer - spread * step - (isWide ? Math.ceil(filters.maxSpread) * CENT : 0)
   )
   const [yesBid, yesAsk] =
     side === "yes" ? [bid, offer] : [PRICE_ONE - offer, PRICE_ONE - bid]
   const mid = (yesBid + yesAsk) / 2
 
-  const edge = entry.kind === "edge" ? entry.minEdge + 2 : 5
+  const edge = entry.kind === "edge" ? entry.minEdge + 2 / perCent : 5
   const oddsOfYes = (): number => {
-    const own = within(
-      offer / PRICE_ONE + around(next, edge) / 100,
-      0.001,
-      0.999
-    )
+    const own = within(offer / PRICE_ONE + around(next, edge) / 100, ...odds)
     return side === "yes" ? own : 1 - own
   }
   const model = oddsOfYes()
@@ -846,6 +904,8 @@ export interface BotStatusDetails {
   edge?: EdgeStatus | null
   /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
   sets?: boolean
+  /** True for a bot that can read `grows` on a market of a set (`PlanMarket`). An older one takes a plan with it for damaged and stays off. */
+  grows?: boolean
   /** The engine that it has: `ENGINE_VERSION` of its code. A bot that leaves this out has the first one. It refuses a rule that needs a newer one, so the web app asks `engineGap` first. */
   engine?: number
   /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
@@ -909,6 +969,11 @@ export const knowsMoney = (
 export const knowsSets = (
   status: Pick<BotStatusDetails, "sets"> | null
 ): boolean => status === null || status.sets === true
+
+/** Whether a bot can trade a part that grows. Nobody has to read one while no bot has reported. */
+export const knowsGrowth = (
+  status: Pick<BotStatusDetails, "grows"> | null
+): boolean => status === null || status.grows === true
 
 /** Whether a bot can read limits that are not set and a permission without an end. */
 export const knowsOpenEnds = (

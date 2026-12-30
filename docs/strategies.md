@@ -171,7 +171,13 @@ replays that lie far apart.
   middle replay fell from a high on the way.
 
 A run of the Backtest page with too few days to draw again has none, and neither has a run
-from before the scores. The pages show the scores of a strategy's newest backtest.
+from before the scores.
+
+Every strategy of the catalog is tested on every saved dataset without anybody asking
+(`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
+each strategy and coin from those tests, and a line without one shows the newest backtest
+of that coin. A strategy's own section and the Bot page show the newer of the two and say
+which it is.
 
 ## How a rule buys
 
@@ -208,6 +214,31 @@ A rule that bids first needs engine 3, and one that pays up to the edge needs en
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
 
+## Favorites above 98¢
+
+`above-98@1`, the rule in `packages/core/src/rules/above-98.ts`, for the 15-minute markets.
+
+- At the end of every minute, from 14 minutes left to 1, it looks at the side that costs more
+  than 98¢ and no more than 99.8¢.
+- It buys when ktrader's own odds, from the numbers that are learned again each night, beat
+  the price after the fee by the edge that the rule asks for. It does not use the blended odds.
+- It buys once in a window and holds to the result. The order pays up to the highest price
+  that still has that edge. At 99.8¢ the fee leaves too little, so it buys nothing there.
+- It needs no engine code of its own. An engine that knows the numbers of each night trades it.
+
+Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
+both as legs, the two never decide at the same price. A contract counts for the leg that sent
+the order, also when it filled below that leg's band.
+
+A strategy can name the share of the stake that the editor of a set starts it with
+(`startShare` in the catalog). It is only where the form starts. The share is the owner's
+setting.
+
+A share below the whole stake can also grow (`PlanMarket.grows`). Then it is where the stake
+starts, and the strategy's own trades take it up to a whole stake or down to nothing: see
+"Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
+(`BEST_SETUPS`) every part below a whole stake grows.
+
 ## The results of a strategy
 
 The Strategies, Bot and Backtest pages show one block for a strategy
@@ -227,7 +258,8 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
   side the page says that there are too few.
 - **Who trades it.** The bots whose run under way trades it, and the ones that will from
-  their next start on.
+  their next start on. For a part that grows, also where the bot says its stake is now
+  and where it began (`stakeWords`).
 
 `liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
 York day counts as one observation. `readStrategyResults` in

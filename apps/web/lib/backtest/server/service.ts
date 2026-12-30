@@ -46,6 +46,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { lockedFromAt } from "@ktrader/live/jobs/history"
+import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
 import type { DatasetReading } from "@ktrader/live/jobs/history"
 import { loadDatasets } from "@ktrader/live/jobs/readers"
 
@@ -67,9 +68,6 @@ import { missingIn } from "../calendar"
 import { missingEventsOf } from "../missing"
 import {
   isReaction,
-  isRunMoney,
-  isStats,
-  isVerdict,
   readRecord,
   recordEnd,
   recordName,

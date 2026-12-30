@@ -15,17 +15,19 @@ import {
 import type { BotRelease } from "@ktrader/core/release"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import {
-  bestFor,
-  STRATEGY_VERSIONS,
-  versionName,
+  BEST_SETUPS,
+  BEST_VERSIONS,
+  findVersion,
+  type StrategySetup,
 } from "@ktrader/core/strategy/catalog"
-import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading } from "./api"
 import { BestSetup, setupWords } from "./best-setup"
 import { readingOf } from "./reading"
+import { planOfSetup } from "./setups"
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 const MINUTE = 60_000
@@ -63,19 +65,36 @@ const STATUS: BotStatus & BotStatusDetails = {
   openEnds: true,
   shares: true,
   engine: ENGINE_VERSION,
+  sets: true,
+  grows: true,
   paperOpenedTs: OPENED,
 }
 
-const best = bestFor(STATUS)
-if (best === null) throw new Error("There is no best setup.")
+/** Of a bot from before several strategies and nightly numbers. */
+const BEFORE = { engine: undefined, sets: undefined }
 
-/** The commands as the button leaves them. */
+const planOf = (setup: StrategySetup, status = STATUS) => {
+  const found = planOfSetup(setup, status)
+  if (found === null) throw new Error(`Nobody can trade "${setup.name}".`)
+  return found.plan
+}
+const [FOUR_COINS, BOTH, ALONE] = BEST_SETUPS
+if (!FOUR_COINS || !BOTH || !ALONE) throw new Error("There are three setups.")
+
+/** One strategy on Bitcoin, whatever its version. */
+const only = (...versions: string[]): StrategySetup => ({
+  name: "Only one",
+  note: "One strategy.",
+  strategies: [{ versions, coin: "BTC", share: 1 }],
+})
+
+/** The commands as the first button leaves them. */
 const RUNS: BotControl = {
   revision: OPENED,
   updatedTs: OPENED,
   enabled: true,
   mode: "paper",
-  plan: planFor(best.version.rule),
+  plan: planOf(FOUR_COINS),
   limits: PAPER_LIMITS,
   money: { ...DEFAULT_MONEY, openedTs: OPENED },
   armedTs: OPENED,
@@ -118,12 +137,13 @@ const READY: BotRelease = {
   problem: null,
 }
 
-/** What the card reads out. Empty when there is none. */
-const card = (one: BotReading): string =>
+/** What the card reads out at a place of the page. Empty when there is none. */
+const card = (one: BotReading, place: "top" | "setup" = "top"): string =>
   renderToStaticMarkup(
     <BestSetup
       reading={one}
       now={NOW}
+      place={place}
       onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
     />
   )
@@ -134,11 +154,43 @@ const card = (one: BotReading): string =>
     .trim()
 
 describe("our best setup", () => {
-  it("is not offered while the bot is on with exactly that", () => {
-    expect(card(reading())).toBe("")
-    // What the account is worth changes with every trade, and what was put in does not matter.
-    const larger = { ...DEFAULT_MONEY, bankroll: 900_000_000, openedTs: OPENED }
-    expect(setupWords(reading({ money: larger }), NOW)).toBeNull()
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "makes room on top once the bot is on with %s, and offers the others under Setup",
+    (name, setup) => {
+      const on = reading({ plan: planOf(setup) })
+      expect(card(on)).toBe("")
+      const words = setupWords(on, NOW)
+      expect(
+        words?.choices.map((choice) => [choice.name, choice.isOn])
+      ).toEqual(BEST_SETUPS.map((one) => [one.name, one.name === name]))
+      const text = card(on, "setup")
+      expect(text).toContain("The bot is on with this.")
+      expect(text.split("Start over with $100")).toHaveLength(3)
+      // What the account is worth changes with every trade, and what was put in does not matter.
+      const larger = {
+        ...DEFAULT_MONEY,
+        bankroll: 900_000_000,
+        openedTs: OPENED,
+      }
+      expect(card(reading({ plan: planOf(setup), money: larger }))).toBe("")
+    }
+  )
+
+  it("knows a setup by what it trades, not by the names and the order of its strategies", () => {
+    const plan = planOf(BOTH)
+    if (plan.kind !== "set") throw new Error("This setup has two strategies.")
+    const legs = [...plan.legs]
+      .reverse()
+      .map((leg, at) => ({ ...leg, id: `mine${at}` }))
+    const isOn = (one: typeof legs) =>
+      setupWords(reading({ plan: { kind: "set", legs: one } }), NOW)
+        ?.choices.filter((choice) => choice.isOn)
+        .map(({ name }) => name)
+    expect(isOn(legs)).toEqual([BOTH.name])
+    const [first, ...rest] = legs
+    if (first === undefined) throw new Error("The set is empty.")
+    const markets = first.markets.map((market) => ({ ...market, share: 0.75 }))
+    expect(isOn([{ ...first, markets }, ...rest])).toEqual([])
   })
 
   it.each<[string, BotReading]>([
@@ -171,12 +223,13 @@ describe("our best setup", () => {
       reading({ enabled: false }, {}, { controlProblem: "damaged" }),
     ],
   ])("is offered when the paper bot %s", (_name, one) => {
-    expect(card(one)).toContain("Start over with $100 on this strategy")
+    expect(card(one).split("Start over with $100")).toHaveLength(4)
+    expect(card(one, "setup")).toBe("")
   })
 
   it("does not come back while the run before it makes room", () => {
     const before = { oldSizes: true, paperOpenedTs: OPENED - MINUTE }
-    expect(setupWords(reading({}, before), NOW)).toBeNull()
+    expect(card(reading({}, before))).toBe("")
   })
 
   it("is not offered with real money, away from paper, and while nobody can read the commands", () => {
@@ -192,7 +245,10 @@ describe("our best setup", () => {
     const text = card(reading({ enabled: false }))
     for (const part of [
       "Our best setup",
-      versionName(best.version),
+      ...BEST_SETUPS.flatMap(({ name, note }) => [name, note]),
+      "Bitcoin, 100% of the stake: Learned odds 10: favorites with nightly numbers",
+      "Bitcoin, 50% of the stake to start with: Favorites above 98¢ 1: once a window",
+      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10: ",
       "It opens a new paper account with $100.",
       "The edge picks the size of each trade, at 50% of the Kelly stake.",
       "The stake follows the edge that the bot's own trades bring in.",
@@ -217,14 +273,98 @@ describe("our best setup", () => {
     )
   })
 
+  it("sends the strategies that it shows, one alone by its name", () => {
+    const sent = setupWords(reading({ enabled: false }), NOW)?.choices.map(
+      ({ command }) => command
+    )
+    const learned = "version:learned-odds@10"
+    const bitcoin = [
+      {
+        id: "btc",
+        strategy: learned,
+        markets: [{ series: "KXBTC15M", share: 1 }],
+      },
+      {
+        id: "btc2",
+        strategy: "version:above-98@1",
+        markets: [{ series: "KXBTC15M", share: 0.5, grows: true }],
+      },
+    ]
+    const others = ["eth", "sol", "xrp"].map((id) => ({
+      id,
+      strategy: learned,
+      markets: [
+        { series: `KX${id.toUpperCase()}15M`, share: 0.25, grows: true },
+      ],
+    }))
+    expect(sent).toEqual([
+      { kind: "start_over", legs: [...bitcoin, ...others] },
+      { kind: "start_over", legs: bitcoin },
+      { kind: "start_over", strategy: learned },
+    ])
+  })
+
+  it("says which coins wait for their first nightly numbers", () => {
+    const waitsWith = (
+      nights?: Record<string, number | null>,
+      setups?: StrategySetup[]
+    ) =>
+      setupWords(
+        reading({ enabled: false }, { nights }),
+        NOW,
+        setups
+      )?.choices.map(({ waits }) => waits)
+    const all =
+      "It buys nothing until the first nightly numbers are there, and begins by itself then."
+    // Before the bot trades by such numbers it does not say which there are.
+    expect(waitsWith()).toEqual([all, all, all])
+    const bitcoin = { KXBTC15M: NOW - 60 * MINUTE }
+    expect(waitsWith(bitcoin)).toEqual([
+      "On Ethereum, Solana, and XRP it buys nothing until the first nightly numbers are there, and begins by itself then.",
+      null,
+      null,
+    ])
+    expect(
+      waitsWith({ ...bitcoin, KXETH15M: NOW, KXSOL15M: NOW, KXXRP15M: null })
+    ).toEqual([
+      "On XRP it buys nothing until the first nightly numbers are there, and begins by itself then.",
+      null,
+      null,
+    ])
+    // Other strategies do not go by them.
+    expect(waitsWith({}, [only("learned-odds@5")])).toEqual([null])
+  })
+
+  it("offers an older bot only what its engine can trade, and says what a newer one trades", () => {
+    const off = { enabled: false }
+    const words = setupWords(reading(off, BEFORE, { release: READY }), NOW)
+    expect(words?.choices).toMatchObject([
+      {
+        name: ALONE.name,
+        command: { kind: "start_over", strategy: "version:learned-odds@5" },
+      },
+    ])
+    expect(words?.newer).toBe(
+      'A newer version of the bot trades "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 10: favorites with nightly numbers, pays up to 10¢ more". Press "Move both bots" first, and start over after that.'
+    )
+    // An engine that is new enough for each rule, in a bot that trades one at a time.
+    const single = setupWords(reading(off, { sets: undefined }), NOW)
+    expect(single?.choices.map(({ name }) => name)).toEqual([ALONE.name])
+    expect(single?.newer).toContain(
+      '"Four coins, five strategies" and "Bitcoin, both'
+    )
+    const none = [only("above-98@1")]
+    expect(setupWords(reading(off, BEFORE), NOW, none)).toBeNull()
+  })
+
   it("asks to move an older bot first, and does not promise what that bot cannot do", () => {
-    const old = { shares: undefined, engine: undefined }
+    const old = { ...BEFORE, shares: undefined }
     // The same strategy for both, so this is about the bot alone.
-    const choice = bestFor({}, ["learned-odds@5"])
+    const setups = [only("learned-odds@5")]
     const words = setupWords(
       reading({ enabled: false }, old, { release: READY }),
       NOW,
-      choice
+      setups
     )
     expect(words?.lines.join(" ")).not.toContain("The stake follows")
     expect(words?.newer).toBe(
@@ -232,7 +372,7 @@ describe("our best setup", () => {
     )
     // The server has no newer version to move to yet.
     expect(
-      setupWords(reading({ enabled: false }, old), NOW, choice)?.newer
+      setupWords(reading({ enabled: false }, old), NOW, setups)?.newer
     ).toContain("It is not ready on your server yet.")
   })
 
@@ -250,14 +390,9 @@ describe("our best setup", () => {
     ).toContain('Press "Move both bots" first, and start over after that.')
   })
 
-  it("names a better strategy that only a newer bot can trade", () => {
-    const newer = STRATEGY_VERSIONS.find(({ rule }) => engineNeeded(rule) > 1)
-    if (newer === undefined) throw new Error("There is no such version.")
-    const off = reading({ enabled: false }, {}, { release: READY })
-    const choice = bestFor({ engine: 1 }, [newer.id, "learned-odds@5"])
-    const words = setupWords(off, NOW, choice)
-    expect(words?.version.id).toBe("learned-odds@5")
-    expect(words?.newer).toContain(`trades "Learned odds ${newer.n}: `)
-    expect(setupWords(off, NOW, null)).toBeNull()
+  it("trades the best version of the favorites alone, on the engine of today", () => {
+    expect(planOf(ALONE)).toEqual(
+      planFor(findVersion(BEST_VERSIONS[0] ?? "")?.rule ?? EVERY_MINUTE)
+    )
   })
 })

@@ -11,6 +11,7 @@ import type { NightsDid } from "@ktrader/live/jobs/nights"
 import { loadNews } from "@ktrader/live/jobs/readers"
 import type { JobReport } from "@ktrader/live/jobs/report"
 import type { RepairDid } from "@ktrader/live/jobs/repair"
+import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import type { Hub } from "@ktrader/live/hub"
 import { rememberNights } from "@ktrader/live/nights"
@@ -44,6 +45,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   history: () => import("./history/route"),
   nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
+  scores: () => import("./scores/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -240,6 +242,21 @@ describe("GET /api/cron/repair", () => {
   })
 })
 
+describe("GET /api/cron/scores", () => {
+  it("has nothing to test while no dataset has a day", async () => {
+    connect(blobLike())
+    const { status, report } = await call<ScoreStrategiesDid>("scores")
+    expect(status).toBe(200)
+    expect(report.did).toEqual({
+      state: "up_to_date",
+      tested: {},
+      problem: null,
+    })
+    expect(report.left).toBeNull()
+    expect(offline).not.toHaveBeenCalled()
+  })
+})
+
 describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => {
   it("leave the work for the next run when Kalshi cannot be reached", async () => {
     const store = blobLike()
@@ -296,8 +313,10 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
 
   it("do nothing without file storage", async () => {
     connect(memoryStore())
-    for (const job of ["history", "archive", "nights"]) {
-      const { report } = await call<HistoryDid | ArchiveDid | NightsDid>(job)
+    for (const job of ["history", "archive", "nights", "scores"]) {
+      const { report } = await call<
+        HistoryDid | ArchiveDid | NightsDid | ScoreStrategiesDid
+      >(job)
       expect(report.did.state).toBe("no_file_storage")
     }
     expect(offline).not.toHaveBeenCalled()

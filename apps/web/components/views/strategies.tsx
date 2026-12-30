@@ -42,6 +42,8 @@ export function StrategiesView({
   strategies,
   own,
   isPaperRun,
+  strategiesOn,
+  testedTs,
   problems,
 }: StrategiesRead) {
   return (
@@ -52,7 +54,10 @@ export function StrategiesView({
         to what your bots made with it, coin by coin. All profits are in
         dollars, after fees.
       </p>
-      <EveryStrategy lines={rankedLines({ strategies, own })} />
+      <EveryStrategy
+        lines={rankedLines({ strategies, own })}
+        testedTs={testedTs}
+      />
       {strategies.map(({ id, name, note, rows }) => (
         <Panel key={id} title={name} description={note}>
           <ul className="grid gap-5">
@@ -63,6 +68,7 @@ export function StrategiesView({
                 title={`${index + 1}. ${row.name ?? ""}`}
                 label={`${name} ${index + 1}`}
                 isPaperRun={isPaperRun}
+                strategiesOn={strategiesOn}
               />
             ))}
           </ul>
@@ -89,6 +95,7 @@ export function StrategiesView({
                   title={title}
                   label={title}
                   isPaperRun={isPaperRun}
+                  strategiesOn={strategiesOn}
                 />
               )
             })}
@@ -104,12 +111,12 @@ function Version({
   title,
   label,
   isPaperRun,
+  strategiesOn,
 }: {
   row: StrategyRow
   title: string
   label: string
-  isPaperRun: boolean
-}) {
+} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn">) {
   const { note, ref, rule, assigned } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
@@ -151,6 +158,7 @@ function Version({
         label={label}
         assigned={assigned satisfies readonly BotSide[]}
         isPaperRun={isPaperRun}
+        strategiesOn={strategiesOn}
       />
     </li>
   )

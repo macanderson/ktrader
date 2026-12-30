@@ -9,6 +9,7 @@
  * when they arrive. The run itself is over by then, so the next one may start.
  */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
+import { runMoneyOf } from "@ktrader/core/account"
 import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
@@ -280,12 +281,7 @@ export function createBench({
       stats: result.all,
       verdict: result.verdict,
       ...(result.account && {
-        account: {
-          start: result.account.settings.start,
-          end: result.account.end,
-          days: result.account.days,
-          kScores: result.account.kScores,
-        },
+        account: runMoneyOf(result.account),
       }),
     })
     // Another run may have finished since. Its result is not this one's to mark.

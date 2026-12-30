@@ -3,7 +3,12 @@
  * person who trades by hand, and a person who pays money in and takes it out.
  * Everything runs against the stand-in exchange on this computer.
  */
-import type { BotControl, BotMoney, RiskLimits } from "@ktrader/core"
+import type {
+  BotControl,
+  BotMoney,
+  MarketSpec,
+  RiskLimits,
+} from "@ktrader/core"
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
@@ -94,9 +99,13 @@ export async function running(desk: Desk): Promise<void> {
  * the turn, and the short one waits until the gateway has read the exchange's
  * records again.
  */
-export async function toTurn(desk: Desk, minutesLeft: number): Promise<void> {
+export async function toTurn(
+  desk: Desk,
+  minutesLeft: number,
+  { closeTs }: Pick<MarketSpec, "closeTs"> = first
+): Promise<void> {
   const { clock } = desk
-  const turnTs = first.closeTs - minutesLeft * 60_000
+  const turnTs = closeTs - minutesLeft * 60_000
   await jump(desk, turnTs - 3_000 - clock.now())
   clock.jump(turnTs + 200 - clock.now())
 }

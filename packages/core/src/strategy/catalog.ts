@@ -9,6 +9,7 @@
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
+import { ABOVE_98 } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
 import {
@@ -39,6 +40,15 @@ export interface CatalogStrategy {
   name: string
   /** What it bets on. */
   note: string
+  /** The share of the stake that the editor of a set starts this strategy with. Left out, 1. */
+  startShare?: number
+  /**
+   * Whether a turn of its rules may wait for the index reading that ends the minute
+   * (`waitForMinute` in `live/minute-wait.ts`). Left out, it may. `false`: a late order
+   * costs such a rule more than a late index, so it looks at once. The bot lets no rule
+   * wait yet. Code that adds the wait has to ask this first.
+   */
+  waitsForMinute?: boolean
   /** Oldest first. */
   versions: readonly CatalogVersion[]
 }
@@ -58,16 +68,14 @@ export const bodyHash = (rule: Rule): string =>
   contentHash(toBody(rule, CONTRACT_TYPES[rule.market]))
 
 const strategy = (
-  { id, name, note }: Pick<CatalogStrategy, "id" | "name" | "note">,
+  about: Omit<CatalogStrategy, "versions">,
   versions: Pick<CatalogVersion, "name" | "note" | "rule">[]
 ): CatalogStrategy => ({
-  id,
-  name,
-  note,
+  ...about,
   versions: versions.map((version, index) => ({
     ...version,
-    id: `${id}@${index + 1}`,
-    strategyId: id,
+    id: `${about.id}@${index + 1}`,
+    strategyId: about.id,
     n: index + 1,
     hash: bodyHash(version.rule),
   })),
@@ -335,6 +343,22 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       },
     ]
   ),
+  strategy(
+    {
+      id: "above-98",
+      name: "Favorites above 98¢",
+      startShare: 0.5,
+      waitsForMinute: false,
+      note: "Buys the side that already costs more than 98¢ when ktrader's own odds rate it above its price. It wins almost every time, a cent or less each time. One loss takes back about a hundred wins.",
+    },
+    [
+      {
+        name: "Once a window",
+        note: "Looks at the end of every minute, buys the first time the odds are good enough, and holds to the result. Pays more than the price it saw only while the edge is still there.",
+        rule: ABOVE_98,
+      },
+    ]
+  ),
 ]
 
 /** All versions of all strategies, in the order of the list. */
@@ -353,8 +377,8 @@ export function versionOf(rule: Rule): CatalogVersion | null {
 }
 
 /**
- * What the Bot page offers a paper bot as "Our best setup": ids of versions, best
- * first, by what the tests made after fees. A better version goes to the front.
+ * What a bot gets that trades one strategy: ids of versions, best first, by what the
+ * tests made after fees. A better version goes to the front.
  */
 export const BEST_VERSIONS: readonly string[] = [
   "learned-odds@10",
@@ -379,6 +403,57 @@ export function bestFor(
   if (best === undefined || version === undefined) return null
   return { version, better: version === best ? null : best }
 }
+
+/** One strategy of a setup. */
+export interface SetupStrategy {
+  /** Ids of versions, best first. A bot gets the first one that its engine can trade (`bestFor`). */
+  versions: readonly string[]
+  /** The symbol of the coin whose 15-minute contracts it trades. The web app finds the series (`app/bot/setups.ts`). */
+  coin: string
+  /** Its share of the stake. 1 is all of it. */
+  share: number
+  /** `share` is where its stake starts, and its own trades say where it goes (`PlanMarket.grows`). */
+  grows?: true
+}
+
+/** Strategies that start together in one new paper account. */
+export interface StrategySetup {
+  name: string
+  /** What sets it apart, in plain words. */
+  note: string
+  strategies: readonly SetupStrategy[]
+}
+
+/**
+ * What the Bot page offers a paper bot as "Our best setup", our best first. One press
+ * opens a new account on any of them. To offer another one, add it here.
+ */
+export const BEST_SETUPS: readonly StrategySetup[] = [
+  {
+    name: "Four coins, five strategies",
+    note: "Bitcoin with both rules, and Ethereum, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    strategies: [
+      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
+      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25, grows: true },
+      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25, grows: true },
+      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25, grows: true },
+    ],
+  },
+  {
+    name: "Bitcoin, both rules",
+    note: "The favorites with a whole stake, and the ones above 98¢ with half to start. That half grows or shrinks with what it earns.",
+    strategies: [
+      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
+    ],
+  },
+  {
+    name: "Bitcoin favorites only",
+    note: "One strategy with the whole stake.",
+    strategies: [{ versions: BEST_VERSIONS, coin: "BTC", share: 1 }],
+  },
+]
 
 /** Null for an id that is not in the list. */
 export const findStrategy = (id: string): CatalogStrategy | null =>

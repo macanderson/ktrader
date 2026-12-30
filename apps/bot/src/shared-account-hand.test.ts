@@ -171,6 +171,20 @@ describe("a person trades by hand", () => {
     await stillRunning(desk, runId)
   })
 
+  it("knows the cash in the same look in which it learns of the trade, also when money was paid in at the same time", async () => {
+    const { desk, trader } = await started(dollars(100), TEN)
+    const { floor } = desk.exchange
+    floor.deposit(dollars(50))
+    byHand(desk, "buys", 5)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(5 * CONTRACT)
+    })
+    // The exchange tells its cash to a hundredth of a cent.
+    expect(
+      Math.abs((trader.state?.account.cash ?? NaN) - floor.cash)
+    ).toBeLessThan(100)
+  })
+
   it("on a market that the bot does not follow: only the cash moves", async () => {
     const { desk, trader } = await started(dollars(100), TEN)
     const { floor } = desk.exchange

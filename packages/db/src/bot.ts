@@ -193,6 +193,8 @@ const isRulePlan = exactly<RulePlan>({
 export const isPlanMarket = exactly<PlanMarket>({
   series: isId,
   share: isNumber,
+  grows: (value): value is true | undefined =>
+    value === undefined || value === true,
 })
 
 /** The shape of a set. What makes no sense in it, such as a share of zero, is `planProblem`'s to say in words. */
@@ -639,16 +641,17 @@ export const startPaperRun = (
   }))
 
 /**
- * Starts the paper bot over on one rule, as one change: a new paper account with the
- * money and the limits of a first start, the rule on duty, and the switch on until the
- * owner stops it. A run that is under way ends, a paper run too. It sets everything that
- * a damaged document can lose, so it also starts a bot whose settings are gone.
+ * Starts the paper bot over on one strategy or on several, as one change: a new paper
+ * account with the money and the limits of a first start, the plan on duty, and the switch
+ * on until the owner stops it. A run that is under way ends, a paper run too. It sets
+ * everything that a damaged document can lose, so it also starts a bot whose settings are
+ * gone. Check the plan with `planProblem` first: this writes what it is given.
  */
 export const startOver = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  rule: Rule
+  plan: BotPlan
 ): Promise<void> =>
   changeBotControl(store, owner, now, () => ({
     enabled: true,
@@ -656,7 +659,7 @@ export const startOver = (
     armedUntil: null,
     flattenOnStop: false,
     mode: "paper",
-    plan: planFor(rule),
+    plan,
     limits: PAPER_LIMITS,
     money: { ...DEFAULT_MONEY, openedTs: now },
   }))
@@ -847,6 +850,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     worth,
     edge,
     sets,
+    grows,
     legs,
     nights,
     indexes,
@@ -863,6 +867,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(isInteger(worth) && { worth }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
+    ...(grows === true && { grows }),
     ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
     ...(recordOf(orNull(isMoment))(nights) && { nights }),
     ...(orNull(isText)(indexes) && { indexes }),

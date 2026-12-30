@@ -1,8 +1,9 @@
 "use client"
 
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { ScrollBox } from "@ktrader/ui/kit/scroll-box"
-import { percent } from "@ktrader/ui/lib/format"
+import { dayOfYear, percent, plainDollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import type { Route } from "next"
 import * as React from "react"
@@ -27,13 +28,22 @@ const SCORES: readonly [ScoreName, string][] = [
 const NAME_CELL = "sticky left-0 z-10 bg-background pr-3 text-left"
 const NUMBER_CELL = "pl-4 text-right whitespace-nowrap tabular-nums"
 
+const NIGHTLY = `ktrader tests every strategy again each night, with ${plainDollars(DEFAULT_ACCOUNT.start)} to start and the newest days.`
+
 /** All strategies in one table. A press on a score's name sorts by that score. */
-export function EveryStrategy({ lines }: { lines: readonly RankedLine[] }) {
+export function EveryStrategy({
+  lines,
+  testedTs,
+}: {
+  lines: readonly RankedLine[]
+  /** When the newest nightly test ran. Null while none has. */
+  testedTs: number | null
+}) {
   const [by, setBy] = React.useState<ScoreName>("profit")
   return (
     <Panel
       title="Every strategy, best first"
-      description="Both scores run from 1 to 100, higher is better. The K Profit Score says how much its test made of the money. The K Safety Score says how surely, and with how small a fall. Each comes from the newest backtest."
+      description={`Both scores run from 1 to 100, higher is better. The K Profit Score says how much its test made of the money. The K Safety Score says how surely, and with how small a fall. ${NIGHTLY} ${testedTs === null ? "No night has tested them yet." : `The newest of these tests ran on ${dayOfYear(testedTs)}.`}`}
     >
       <ScrollBox label="Every strategy, best first" className="border-y">
         <table className="w-full text-ui">
@@ -81,8 +91,12 @@ export function EveryStrategy({ lines }: { lines: readonly RankedLine[] }) {
             </tr>
           </thead>
           <tbody className="divide-y border-t">
-            {bestFirst(lines, by).map((line) => (
-              <Line key={line.ref} line={line} />
+            {bestFirst(lines, by).map((line, at, all) => (
+              <Line
+                key={line.key}
+                line={line}
+                isUnder={all[at - 1]?.ref === line.ref}
+              />
             ))}
           </tbody>
         </table>
@@ -92,26 +106,44 @@ export function EveryStrategy({ lines }: { lines: readonly RankedLine[] }) {
 }
 
 function Line({
-  line: { ref, name, coin, scored, unscored },
+  line: { ref, name, coin, scored, days, unscored, isBacktest },
+  isUnder,
 }: {
   line: RankedLine
+  /** Whether it stands under a better coin of the same strategy. */
+  isUnder: boolean
 }) {
   const address = testAddress(ref)
   return (
     <tr className="[&>*]:py-2">
-      <th scope="row" className={cn(NAME_CELL, "min-w-40 font-normal")}>
+      <th
+        scope="row"
+        className={cn(
+          NAME_CELL,
+          "min-w-40 font-normal",
+          isUnder && "text-muted-foreground"
+        )}
+      >
         {name}
       </th>
-      <td className="pl-4 whitespace-nowrap">{coin}</td>
+      <td className="pl-4 whitespace-nowrap">
+        {coin}
+        {isBacktest && (
+          <span className="block text-muted-foreground">your backtest</span>
+        )}
+      </td>
       {scored === null ? (
-        <td colSpan={5} className="pl-4 text-right text-muted-foreground">
-          <span className="inline-flex flex-wrap items-center justify-end gap-x-4">
-            {unscored}
-            {address !== null && (
-              <MoreLink href={address as Route}>Test it</MoreLink>
-            )}
-          </span>
-        </td>
+        <>
+          <td colSpan={4} className="pl-4 text-right text-muted-foreground">
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-4">
+              {unscored}
+              {address !== null && (
+                <MoreLink href={address as Route}>Test it</MoreLink>
+              )}
+            </span>
+          </td>
+          <td className={NUMBER_CELL}>{days}</td>
+        </>
       ) : (
         <>
           {SCORES.map(([score]) => (
@@ -121,7 +153,7 @@ function Line({
           ))}
           <td className={NUMBER_CELL}>{scored.became}</td>
           <td className={NUMBER_CELL}>{percent(scored.scores.fall)}</td>
-          <td className={NUMBER_CELL}>{scored.days}</td>
+          <td className={NUMBER_CELL}>{days}</td>
         </>
       )}
     </tr>

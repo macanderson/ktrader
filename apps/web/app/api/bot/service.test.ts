@@ -20,7 +20,11 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  BEST_SETUPS,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
@@ -46,8 +50,11 @@ import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
 import type { BotCommand, BotReading } from "../../bot/api"
+import { setupWords } from "../../bot/best-setup"
 import { LIMIT_FIELDS } from "../../bot/limits"
+import { keptRef, type SetLeg } from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"
+import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
 import {
   checkWords,
@@ -169,6 +176,19 @@ const OVER = {
   kind: "start_over",
   strategy: "version:learned-odds@5",
 } as const satisfies BotCommand
+/** Two strategies side by side that every engine can trade. */
+const TWO: SetLeg[] = [
+  {
+    id: "btc",
+    strategy: "version:learned-odds@5",
+    markets: [{ series: "KXBTC15M", share: 1 }],
+  },
+  {
+    id: "eth",
+    strategy: "version:learned-odds@5",
+    markets: [{ series: "KXETH15M", share: 0.25 }],
+  },
+]
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
@@ -1034,6 +1054,233 @@ describe("a command", () => {
     ).toBe(true)
   })
 
+  /** One strategy of a command, on one coin. */
+  const setLeg = (
+    id: string,
+    series: string,
+    share: number,
+    strategy: string = ASSIGN.strategy
+  ): SetLeg => ({ id, strategy, markets: [{ series, share }] })
+  /** A bot that can trade several strategies at once. */
+  const KNOWS_SETS = { ...TODAY, sets: true as const }
+
+  it("assigns several strategies, each on its coin with its share, and writes down what was sent", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    const legs = [
+      setLeg("btc", "KXBTC15M", 0.5),
+      setLeg("eth", "KXETH15M", 0.25),
+    ]
+    const { reading } = valueOf(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    )
+    expect(reading.control.plan).toEqual({
+      kind: "set",
+      legs: [
+        {
+          id: "btc",
+          rule: FAVORITES,
+          markets: [{ series: "KXBTC15M", share: 0.5 }],
+        },
+        {
+          id: "eth",
+          rule: FAVORITES,
+          markets: [{ series: "KXETH15M", share: 0.25 }],
+        },
+      ],
+    })
+    expect(reading.planProblem).toBe(null)
+    // The list of commands holds the names that were sent, never a rule.
+    expect((await entriesOf(tools)).at(-1)).toMatchObject({
+      command: { kind: "assign_set", legs },
+      outcome: { kind: "done" },
+    })
+    // Before any bot has reported there is nobody who could misread it.
+    const fresh = bench()
+    expect(
+      valueOf(await sendCommand(fresh, { kind: "assign_set", legs })).reading
+        .control.plan
+    ).toMatchObject({ kind: "set" })
+  })
+
+  it("assigns a part that grows only to a bot that knows the field", async () => {
+    const legs: SetLeg[] = [
+      {
+        ...setLeg("eth", "KXETH15M", 0.25),
+        markets: [{ series: "KXETH15M", share: 0.25, grows: true }],
+      },
+    ]
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    expect(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    ).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error: expect.stringContaining('Press "Move both bots"'),
+      },
+    })
+    await writeBotStatus(tools.store, owner, { ...KNOWS_SETS, grows: true })
+    const { reading } = valueOf(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    )
+    expect(reading.control.plan).toMatchObject({
+      kind: "set",
+      legs: [{ id: "eth", markets: legs[0]!.markets }],
+    })
+    // The list of commands keeps the field.
+    expect((await entriesOf(tools)).at(-1)).toMatchObject({
+      command: { kind: "assign_set", legs },
+    })
+  })
+
+  it("assigns one strategy with the whole stake on Bitcoin as a plan with one rule, which a bot of any age trades", async () => {
+    const tools = bench()
+    // This bot does not say that it can trade several strategies.
+    await writeBotStatus(tools.store, owner, TODAY)
+    const { reading } = valueOf(
+      await sendCommand(tools, {
+        kind: "assign_set",
+        legs: [setLeg("btc", "KXBTC15M", 1)],
+      })
+    )
+    expect(reading.control.plan).toEqual(planFor(FAVORITES))
+  })
+
+  it("refuses several strategies, a share, and another coin for a bot that trades one strategy only", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    for (const legs of [
+      [setLeg("btc", "KXBTC15M", 0.5), setLeg("eth", "KXETH15M", 0.5)],
+      [setLeg("btc", "KXBTC15M", 0.5)],
+      [setLeg("eth", "KXETH15M", 1)],
+    ]) {
+      const answer = await sendCommand(tools, { kind: "assign_set", legs })
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "old_bot" },
+      })
+      expect(answer.ok ? "" : answer.refusal.error).toContain(
+        "Update the bot on its server"
+      )
+    }
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("assigns no several strategies when the bot's engine cannot trade one of them", async () => {
+    const tools = bench()
+    const command = {
+      kind: "assign_set",
+      legs: [
+        setLeg("btc", "KXBTC15M", 0.5),
+        setLeg("eth", "KXETH15M", 0.5, "version:learned-odds@6"),
+      ],
+    }
+    await writeBotStatus(tools.store, owner, { ...KNOWS_SETS, engine: 2 })
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error: oldForStrategy({ needed: 3, has: 2 }),
+      },
+    })
+    // One strategy alone is asked the same question.
+    expect(
+      await sendCommand(tools, {
+        kind: "assign_set",
+        legs: [setLeg("btc", "KXBTC15M", 1, "version:learned-odds@6")],
+      })
+    ).toMatchObject({ ok: false, refusal: { reason: "old_bot" } })
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+    await writeBotStatus(tools.store, owner, {
+      ...KNOWS_SETS,
+      engine: ENGINE_VERSION,
+    })
+    expect(
+      valueOf(await sendCommand(tools, command)).reading.control.plan
+    ).toMatchObject({ kind: "set", legs: [{ id: "btc" }, { id: "eth" }] })
+  })
+
+  it("keeps a rule that the plan holds, and assigns nothing for a rule that the plan has lost", async () => {
+    const own = { ...LEARNED_ODDS, cooldown: 240 }
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "paper",
+      plan: planFor(own),
+      flattenOnStop: false,
+    })
+    const legs = [
+      setLeg("btc", "KXBTC15M", 0.5, keptRef(own)),
+      setLeg("eth", "KXETH15M", 0.5),
+    ]
+    const { reading } = valueOf(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    )
+    expect(reading.control.plan).toMatchObject({
+      kind: "set",
+      legs: [
+        { id: "btc", rule: own },
+        { id: "eth", rule: FAVORITES },
+      ],
+    })
+    // The plan holds no such rule: nothing is assigned on a guess.
+    const lost = { ...LEARNED_ODDS, cooldown: 300 }
+    for (const strategy of [keptRef(lost), "saved:gone", "nothing"])
+      expect(
+        await sendCommand(tools, {
+          kind: "assign_set",
+          legs: [setLeg("btc", "KXBTC15M", 0.5, strategy)],
+        })
+      ).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "no_such_strategy" },
+      })
+    expect((await readBotControl(tools.store, owner)).control.plan).toEqual(
+      reading.control.plan
+    )
+  })
+
+  it("says in the bot's own words what is wrong with several strategies", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    for (const [legs, problem] of [
+      [[], "The set has no strategy. Add one."],
+      [
+        [setLeg("btc", "KXBTC15M", 0.5), setLeg("btc", "KXETH15M", 0.5)],
+        'Two strategies of the set are both named "btc". Give each its own name.',
+      ],
+      [
+        [setLeg("btc", "KXBTC15M", 0)],
+        "Strategy 1 has no share above zero for KXBTC15M. Set one: 1 is the whole stake.",
+      ],
+      [
+        [setLeg("Bitcoin", "KXBTC15M", 0.5)],
+        "Strategy 1 has a name that does not fit into an order. Use 1 to 8 lower-case letters and digits.",
+      ],
+    ] as const)
+      expect(
+        await sendCommand(tools, { kind: "assign_set", legs })
+      ).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "bad_plan", error: problem },
+      })
+    // What is no list of strategies at all is not even written down.
+    const before = (await entriesOf(tools)).length
+    for (const legs of [undefined, "btc", [{}], [setLeg("", "KXBTC15M", 1)]])
+      expect(
+        await sendCommand(tools, { kind: "assign_set", legs })
+      ).toMatchObject({ ok: false, status: 400 })
+    expect(await entriesOf(tools)).toHaveLength(before)
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
   it("goes on with the paper run after a deep fall, and begins anew one with the lines of before", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
@@ -1110,6 +1357,47 @@ describe("a command", () => {
     ])
   })
 
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "starts over on %s with one command, in one new $100 account",
+    async (name, setup) => {
+      const tools = bench()
+      const newest = {
+        ...TODAY,
+        openEnds: true,
+        engine: ENGINE_VERSION,
+        sets: true,
+        grows: true,
+      }
+      await writeBotStatus(tools.store, owner, newest)
+      // What the card "Our best setup" sends for it.
+      const command = setupWords(
+        valueOf(await readBot(tools)),
+        NOW
+      )?.choices.find((choice) => choice.name === name)?.command
+      const plan = planOfSetup(setup, newest)?.plan
+      if (!command || !plan) throw new Error("The card does not offer it.")
+      const { reading, commands } = valueOf(await sendCommand(tools, command))
+      expect(reading.permission.ok).toBe(true)
+      expect(reading.control).toMatchObject({
+        enabled: true,
+        armedUntil: null,
+        mode: "paper",
+        plan,
+        limits: PAPER_LIMITS,
+        money: { ...DEFAULT_MONEY, bankroll: 100_000_000, openedTs: NOW },
+      })
+      // The list of commands keeps it and reads it again.
+      expect(commands).toMatchObject({
+        state: "ready",
+        entries: [{ command, outcome: { kind: "done" } }],
+      })
+      // It is on now, so there is nothing to start.
+      expect(
+        setupWords(reading, NOW)?.choices.find((choice) => choice.isOn)?.name
+      ).toBe(name)
+    }
+  )
+
   it("starts over with commands that were damaged, since it sets all of them", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
@@ -1138,6 +1426,42 @@ describe("a command", () => {
         { ...OVER, strategy: "version:gone@1" },
         "no_such_strategy",
         "not there any more",
+      ],
+      [
+        { ...TODAY, openEnds: true },
+        { kind: "start_over", legs: TWO },
+        "old_bot",
+        "trades one strategy on Bitcoin",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({
+            ...leg,
+            strategy: `version:${newer?.id}`,
+          })),
+        },
+        "old_bot",
+        "Update the bot first",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({ ...leg, strategy: "version:gone@1" })),
+        },
+        "no_such_strategy",
+        "not there any more",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({ ...leg, id: "same" })),
+        },
+        "bad_plan",
+        'both named "same"',
       ],
     ]
     for (const [status, command, reason, error] of cases) {
@@ -1170,8 +1494,17 @@ describe("a command", () => {
       ok: false,
       status: 400,
     })
+    for (const wrong of [
+      { strategy: "mine" },
+      { legs: [{ id: "btc" }] },
+      { legs: "all" },
+      {},
+    ])
+      expect(
+        await sendCommand(bench(), { kind: "start_over", ...wrong })
+      ).toMatchObject({ ok: false, status: 400 })
     expect(
-      await sendCommand(bench(), { kind: "start_over", strategy: "mine" })
+      await sendCommand(bench(REAL), { kind: "start_over", legs: TWO })
     ).toMatchObject({ ok: false, status: 400 })
   })
 

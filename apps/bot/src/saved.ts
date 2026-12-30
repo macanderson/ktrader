@@ -60,6 +60,8 @@ export interface TradedRun extends SavedRun {
   sizes?: SizeChoices
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
+  /** `tenthsChecksum` of the rule at the start. Only for a rule that `needsTenths`, and never from a bot before that name. */
+  tenths?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
   isReplaced?: boolean
   /** What each strategy of a run that trades several has made so far, after fees. By the strategy's id. */
