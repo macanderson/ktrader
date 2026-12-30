@@ -212,7 +212,8 @@ interface History {
       profitDollars: number
     }[]
   }
-  signals: { title: string }[]
+  signals: { title: string; line: number }[]
+  olderLine: number | null
   pricesYouNoted: { ticker: string }[]
 }
 
@@ -332,6 +333,17 @@ describe("a bot's trades for a choice of contracts", () => {
       { ts: NOW - HOUR, pnl: 0 },
       { ts: Date.UTC(2026, 11, 28, 18, 45), pnl: micros(profit) },
     ])
+  })
+
+  it("goes on to older lines of the log with the same choice", async () => {
+    // Lines 1 and 2 are the signals of Bitcoin and the euro, 3 and 4 the ends of their orders.
+    const linesOf = async (beforeLine?: number) => {
+      const asked = { asset: "BTC", beforeLine }
+      const { signals, olderLine } = await historyOf(asked)
+      return { lines: signals.map(({ line }) => line), olderLine }
+    }
+    expect(await linesOf()).toEqual({ lines: [3, 1], olderLine: null })
+    expect(await linesOf(3)).toEqual({ lines: [1], olderLine: null })
   })
 
   it("shows each run with its own profit, and draws only the run that is asked for", async () => {

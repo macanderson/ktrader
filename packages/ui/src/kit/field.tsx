@@ -64,7 +64,7 @@ export function Field({
   )
 }
 
-/** A line of text, or a day when `type` says so. */
+/** A line of text, or a day or a secret when `type` says so. */
 export function TextField({
   value,
   onChange,
@@ -78,7 +78,8 @@ export function TextField({
 }: FieldProps & {
   value: string
   onChange: (value: string) => void
-  type?: "text" | "date"
+  /** "password": it is not shown while it is typed, and the browser does not offer to keep it. */
+  type?: "text" | "date" | "password"
   /** The first and the last day to pick, as "2026-12-31". */
   min?: string
   max?: string
@@ -98,6 +99,12 @@ export function TextField({
           maxLength={maxLength}
           placeholder={placeholder}
           disabled={disabled}
+          {...(type === "password" && {
+            autoComplete: "off",
+            autoCapitalize: "none",
+            spellCheck: false,
+            "data-1p-ignore": true,
+          })}
           onChange={(event) => onChange(event.target.value)}
           className="touch-target"
         />
@@ -175,6 +182,75 @@ export interface Choice<T extends string> {
 /** One choice or more: something is always chosen. */
 export type Choices<T extends string> = readonly [Choice<T>, ...Choice<T>[]]
 
+function Options<T extends string>({
+  choices,
+}: {
+  choices: readonly Choice<T>[]
+}) {
+  const groups = [...new Set(choices.map(({ group }) => group))]
+  return groups.map((group) => {
+    const options = choices
+      .filter((choice) => choice.group === group)
+      .map(({ value, label }) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))
+    return group === undefined ? (
+      options
+    ) : (
+      <optgroup key={group} label={group}>
+        {options}
+      </optgroup>
+    )
+  })
+}
+
+/** What `event` picked, when it is one of the choices. */
+const pickedOf = <T extends string>(
+  choices: readonly Choice<T>[],
+  event: React.ChangeEvent<HTMLSelectElement>
+): T | undefined =>
+  choices.find(({ value }) => value === event.target.value)?.value
+
+/** A list inside another control, no wider than what is chosen. Its name is only read out. */
+export function InlineSelect<T extends string>({
+  label,
+  value,
+  onChange,
+  choices,
+  disabled,
+  className,
+}: {
+  label: string
+  value: T
+  onChange: (value: T) => void
+  choices: readonly Choice<T>[]
+  disabled?: boolean
+  className?: string
+}) {
+  return (
+    <span className={cn("relative inline-flex min-w-0", className)}>
+      <select
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => {
+          const picked = pickedOf(choices, event)
+          if (picked !== undefined) onChange(picked)
+        }}
+        className="[field-sizing:content] h-7 max-w-full min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pr-6 pl-2 text-base text-soft transition-colors outline-none touch-target hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-xs [&_option]:bg-background [&_option]:text-foreground"
+      >
+        <Options choices={choices} />
+      </select>
+      <ChevronDownIcon
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+      />
+    </span>
+  )
+}
+
 /** Pick one of many. The browser's own list, which is the best one on a phone. */
 export function SelectField<T extends string>({
   value,
@@ -188,12 +264,6 @@ export function SelectField<T extends string>({
   choices: readonly Choice<T>[]
   disabled?: boolean
 }) {
-  const groups = [...new Set(choices.map(({ group }) => group))]
-  const option = ({ value: name, label }: Choice<T>) => (
-    <option key={name} value={name}>
-      {label}
-    </option>
-  )
   return (
     <Field {...field}>
       {(control) => (
@@ -203,26 +273,12 @@ export function SelectField<T extends string>({
             value={value}
             disabled={disabled}
             onChange={(event) => {
-              const picked = choices.find(
-                (choice) => choice.value === event.target.value
-              )
-              if (picked) onChange(picked.value)
+              const picked = pickedOf(choices, event)
+              if (picked !== undefined) onChange(picked)
             }}
             className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent py-1 pr-8 pl-2.5 text-base transition-colors outline-none touch-target focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30"
           >
-            {groups.map((group) =>
-              group === undefined ? (
-                choices
-                  .filter((choice) => choice.group === undefined)
-                  .map(option)
-              ) : (
-                <optgroup key={group} label={group}>
-                  {choices
-                    .filter((choice) => choice.group === group)
-                    .map(option)}
-                </optgroup>
-              )
-            )}
+            <Options choices={choices} />
           </select>
           <ChevronDownIcon
             aria-hidden="true"

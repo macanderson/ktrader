@@ -1,6 +1,6 @@
 /**
- * Reads the whole signal log from its first line on and proves its chain, for the
- * paper bot and for the one with real money. The checks that run by themselves
+ * Reads the whole signal log from its first line on and proves its chain, for every bot
+ * of the list, also for one that was put away. The checks that run by themselves
  * begin at the newest checkpoint: this one trusts none. It only reads the log. When
  * all is well it writes new checkpoints.
  *
@@ -9,28 +9,25 @@
  */
 import process from "node:process"
 
-import type { BotSide } from "@ktrader/core"
+import { type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import {
   checkSignalLog,
   type DocumentStore,
   getViewer,
   openDocuments,
+  ownerOfBot,
+  readBotList,
   readBotStatus,
 } from "@ktrader/db"
 
 import { reasonOf } from "./log"
 
-const NAMES: Record<BotSide, string> = {
-  paper: "The paper bot",
-  real: "The bot with real money",
-}
-
 /** One paragraph about the log of one bot, and whether it adds up. */
 export async function checkWholeLog(
   store: DocumentStore,
-  side: BotSide
+  bot: ListedBot
 ): Promise<{ ok: boolean; words: string }> {
-  const owner = { ...(await getViewer()), side }
+  const owner = ownerOfBot(await getViewer(), bot)
   const expected = (await readBotStatus(store, owner))?.signals ?? null
   const { ok, count, head, problem, notes } = await checkSignalLog(
     store,
@@ -47,7 +44,7 @@ export async function checkWholeLog(
       : []
   return {
     ok,
-    words: [`${NAMES[side]}: ${result}`, ...end, ...notes].join(" "),
+    words: [`${bot.name}: ${result}`, ...end, ...notes].join(" "),
   }
 }
 
@@ -55,8 +52,11 @@ async function run(): Promise<void> {
   const store = openDocuments(process.env)
   if (store.kind === "memory")
     throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
-  for (const side of ["paper", "real"] as const) {
-    const { ok, words } = await checkWholeLog(store, side)
+  const list = await readBotList(store, await getViewer())
+  if (!list)
+    process.stdout.write("The list of bots is damaged. Two are checked.\n")
+  for (const bot of list?.bots ?? OLD_BOTS) {
+    const { ok, words } = await checkWholeLog(store, bot)
     process.stdout.write(`${words}\n`)
     if (!ok) process.exitCode = 1
   }

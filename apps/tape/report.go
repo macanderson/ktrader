@@ -72,14 +72,14 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 			heard = time.Unix(0, at)
 		}
 		r.QuietMs = time.Since(heard).Milliseconds()
-		if !r.Connected {
+		if !r.Connected && !onPerps(l.name) {
 			h.Problems = append(h.Problems, l.name+" is not connected")
 		}
 		r.ChannelRefused = s.channelsRefused.Load() > 0
 		l.mu.Lock()
 		refusals := l.patience.refusals
 		l.mu.Unlock()
-		if refusals > 0 {
+		if refusals > 0 && !onPerps(l.name) {
 			h.Problems = append(h.Problems, fmt.Sprintf("%s waits: Kalshi did not take %d commands in a row", l.name, refusals))
 		}
 		h.Markets += r.Have

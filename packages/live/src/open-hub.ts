@@ -35,9 +35,15 @@ const BUDGET = { capacity: 300, perSecond: 50 }
 /**
  * The allowance of requests for the hubs of one process. Give every hub the
  * same one, so that together they ask no more than one address may.
+ *
+ * @param threads How many threads of the process have hubs. Each has an allowance of its
+ * own, and together they go no faster than one. Only the start costs each its full price.
  */
-export const hubBudget = (now: () => number = Date.now): TokenBudget =>
-  createBudget({ ...BUDGET, now })
+export const hubBudget = (
+  now: () => number = Date.now,
+  threads = 1
+): TokenBudget =>
+  createBudget({ ...BUDGET, perSecond: BUDGET.perSecond / threads, now })
 
 export interface ReadKey {
   /** Null reads Kalshi's public endpoints every few seconds. */

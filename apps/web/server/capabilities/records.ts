@@ -25,6 +25,7 @@ import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
 import { missingSettings } from "../../lib/setup"
 
+import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
 import { plainMarkets } from "./bot-sets"
@@ -47,6 +48,7 @@ import {
   plainTrade,
 } from "./plain"
 import { readChanges } from "./store"
+import { plainSpeed, plainTiming, signalTiming } from "./timings"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
@@ -164,6 +166,7 @@ export const recordReaders: Pick<
   | "bot_history"
   | "bot_activity"
   | "settings_read"
+  | "agent_settings_read"
   | "system_health"
   | "kalshi_check"
   | "approvals_list"
@@ -270,7 +273,7 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ side, ...asked }, { tools }) {
+  async bot_status({ side, timings, ...asked }, { tools }) {
     const choice = askedContracts(asked)
     if (!choice.ok) return choice
     const bot = await tools.bot(side)
@@ -279,16 +282,31 @@ export const recordReaders: Pick<
       readSetupTests(bot),
       readRecord(bot, choice.value),
     ])
-    return answer.ok
-      ? yes(plainReading(answer.value, setupTests, record, choice.value))
-      : answer
+    if (!answer.ok) return answer
+    const { status } = answer.value
+    return yes({
+      ...plainReading(answer.value, setupTests, record, choice.value),
+      ...(timings && {
+        timings: {
+          speed: status?.speed ? plainSpeed(status.speed) : null,
+          decisions: status?.turns?.map(plainTiming) ?? null,
+        },
+      }),
+    })
   },
 
-  async bot_history({ side, run, before, check, ...asked }, { tools }) {
+  async bot_history(
+    { side, run, before, beforeLine, check, ...asked },
+    { tools }
+  ) {
     const choice = askedContracts(asked)
     if (!choice.ok) return choice
     const answer = await readHistory(await tools.bot(side), {
-      ...{ run, before, check },
+      run,
+      before,
+      beforeLine,
+      check,
+      most: MOST_LINES,
       choice: choice.value,
     })
     if (!answer.ok) return answer
@@ -309,8 +327,7 @@ export const recordReaders: Pick<
           ? {
               run: orders.runId,
               runs: orders.runs.map(plainRun),
-              orders: orders.orders.slice(0, MOST_LINES).map(plainOrder),
-              notShown: Math.max(0, orders.orders.length - MOST_LINES),
+              orders: orders.orders.map(plainOrder),
               older: orders.older,
               profitNowDollars: inDollars(orders.equity.at(-1)?.pnl ?? null),
             }
@@ -341,14 +358,17 @@ export const recordReaders: Pick<
           : record,
       signals:
         log.state === "ready"
-          ? log.entries.slice(0, MOST_LINES).map((entry) => ({
-              time: at(entry.line.ts),
-              ...logWords(
-                entry,
-                log.costs.find(({ seq }) => seq === entry.seq)
-              ),
-            }))
+          ? log.entries.map((entry) => {
+              const cost = log.costs.find(({ seq }) => seq === entry.seq)
+              return {
+                line: entry.seq,
+                time: at(entry.line.ts),
+                ...logWords(entry, cost),
+                ...signalTiming(entry, cost),
+              }
+            })
           : { state: log.state },
+      olderLine: log.state === "ready" ? (log.older ?? null) : null,
       commands:
         commands.state === "ready"
           ? commands.entries.map((entry) => ({
@@ -400,15 +420,47 @@ export const recordReaders: Pick<
     })
   },
 
-  async system_health(_, { tools: { checks, env } }) {
-    const [jobs, recorder] = await Promise.all([
+  async agent_settings_read(_, { viewer, tools }) {
+    const { used, providers, claudes, isLive, lacks } = await showAgent({
+      ...tools,
+      viewer,
+    })
+    return yes({
+      used,
+      providers: Object.fromEntries(
+        Object.entries(providers).map(([id, { key, ...provider }]) => [
+          id,
+          { ...provider, key: key.state },
+        ])
+      ),
+      anthropicModels: claudes.map(({ id, name, efforts }) => ({
+        id,
+        name,
+        efforts,
+      })),
+      modelsAreFrom: isLive ? "Anthropic" : "ktrader's own short list",
+      lacks,
+    })
+  },
+
+  async system_health(_, { viewer, tools }) {
+    const { checks, env } = tools
+    const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
+      readAgent({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
-      agentLacks: missingForAgent(env),
+      agentLacks: [
+        ...missingForAgent(env),
+        ...(agent.providers[agent.used].key === null
+          ? [
+              "A key for its model. The owner enters it in the settings, under Agent.",
+            ]
+          : []),
+      ],
       switchedOff: missingSettings(env).map(({ title, variables }) => ({
         title,
         variables,
