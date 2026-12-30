@@ -270,10 +270,11 @@ limits and the same check of the cash as a real order, and it names the limit th
 - **A run keeps the way in which it sizes.** The owner's start writes into the run how a
   stake becomes an order (`SizeChoices` in `packages/core/src/money.ts`): to the hundredth
   of a contract, by the measured edge, with the largest trade counted at the most that the
-  order may pay, and for no more than the book offers. A choice that is absent means that the
-  run does without it. So a run that an older bot started goes on with its old sizes when a
-  newer bot takes it over, and the status says `oldSizes` until the owner's next start. A new
-  way to size is a new field there. What a field means never changes.
+  order may pay, for no more than the book offers, and with one stake for all strategies of a
+  set on one market. A choice that is absent means that the run does without it. So a run that
+  an older bot started goes on with its old sizes when a newer bot takes it over, and the
+  status says `oldSizes` until the owner's next start. A new way to size is a new field there.
+  What a field means never changes.
 - **A new paper account** opens when the account value changes or when the owner asks
   to start over. The run ends, and a bot that is on goes on in the new account once
   everything the old one holds has its result. The trade record in the database stays.

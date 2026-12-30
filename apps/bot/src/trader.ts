@@ -3249,7 +3249,8 @@ export class Trader {
    * What a strategy may buy on a market: the owner's stake, times the share that it
    * gets there. One result pays or takes everything that the account holds on a
    * market. So the stake also counts what other strategies hold and have on order
-   * there, and what a person bought by hand.
+   * there, and what a person bought by hand. In a set that an older bot started
+   * without `oneStake`, it counts of these only what a person bought.
    *
    * @param tally What names the measured edge of the strategy.
    * @param view What the strategy sees: its own position.
@@ -3279,7 +3280,7 @@ export class Trader {
       from < 1
         ? { edge: 1, share: follows ? read : market.share }
         : { edge: read, share: market.share }
-    if (leg.id !== null) {
+    if (leg.id !== null && sizes.oneStake) {
       const others = openOrders(draft.ledger).filter(
         (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id
       )
@@ -3291,7 +3292,11 @@ export class Trader {
       )
     }
     const stake = moneySizer(money, worth, { edge, share }, sizes)
-    const byHand = unowned(held, draft.shares, ticker)
+    const byHand = unowned(
+      held,
+      leg.id === null ? draft.shares : draft.parts,
+      ticker
+    )
     return byHand.qty === 0
       ? stake
       : sizedWith(stake, together(view.position, byHand))
@@ -4664,7 +4669,9 @@ export class Trader {
       // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
         !(run.counted && run.rule.size.kind === "contracts") &&
-        hasOldSizes(sizesOf(run)) && { oldSizes: true }),
+        hasOldSizes(sizesOf(run), run.legs !== undefined) && {
+          oldSizes: true,
+        }),
       ...(nights && { nights }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.

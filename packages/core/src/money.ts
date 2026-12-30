@@ -498,6 +498,8 @@ export interface SizeChoices {
   boundAtLimit?: true
   /** An order that buys at once asks for no more than the book offers at prices that the rule still buys at. Absent: it asks for the whole stake. */
   withinBook?: true
+  /** The strategies of a set share one Kelly stake on a market: `held` of `StakeShares`. Absent: each has a stake of its own there. A run of one strategy sizes the same either way. */
+  oneStake?: true
 }
 
 /** The choices of a run that starts now. */
@@ -506,12 +508,19 @@ export const NEW_RUN_SIZES: Required<SizeChoices> = {
   followsEdge: true,
   boundAtLimit: true,
   withinBook: true,
+  oneStake: true,
 }
 
-/** Whether a run with these choices sizes in another way than one that starts now. */
-export const hasOldSizes = (sizes: SizeChoices): boolean =>
+/**
+ * Whether a run with these choices sizes in another way than one that starts now.
+ *
+ * @param isSet Whether the run trades a set of strategies. Without one, `oneStake` changes nothing and does not count.
+ */
+export const hasOldSizes = (sizes: SizeChoices, isSet: boolean): boolean =>
   Object.keys(NEW_RUN_SIZES).some(
-    (choice) => sizes[choice as keyof SizeChoices] !== true
+    (choice) =>
+      sizes[choice as keyof SizeChoices] !== true &&
+      (isSet || choice !== "oneStake")
   )
 
 /** The smallest part of an order that these choices know. */
