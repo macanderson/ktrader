@@ -2760,6 +2760,7 @@ export class Trader {
       key: tallyKey(run.mode, rule, leg ?? undefined),
       // Two strategies can come to the same market in the same turn.
       id: leg === null ? id : `${leg} ${id}`,
+      inTurns: every !== undefined,
       side,
       closeTs,
       ...contract,

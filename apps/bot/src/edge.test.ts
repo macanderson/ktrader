@@ -39,13 +39,20 @@ const settle = (
   result: "yes" | "no" | null = "yes"
 ) =>
   settleEdge(books, "TEST-1", positions, result, NOW, DEFAULT_EDGE.halfLifeDays)
-/** A signal for YES at 50 cents with a fee of 1.75, of which the rule expected 3 cents. */
 /** When the markets of the signals close. */
 const CLOSES = NOW + 60_000
 
-const unbought = (id: string, changes: Partial<UnboughtSignal> = {}) => ({
+/**
+ * A signal for YES at 50 cents with a fee of 1.75, of which the rule expected 3
+ * cents. It came in a turn of its rule, unless the test says otherwise.
+ */
+const unbought = (
+  id: string,
+  changes: Partial<UnboughtSignal> = {}
+): UnboughtSignal => ({
   key: KEY,
   id,
+  inTurns: true,
   side: "yes" as const,
   closeTs: CLOSES,
   expected: 3 * CENT,
@@ -264,19 +271,44 @@ describe("a signal that no order went out for", () => {
 
   it("gives way to the order, for a rule that asks until its order leaves", () => {
     // Without turns the signal is named by its side. The order that left later is the same signal.
-    let books = noteUnbought(NO_EDGE, "TEST-1", unbought("yes"))
+    const asked = unbought("yes", { inTurns: false })
+    let books = noteUnbought(NO_EDGE, "TEST-1", asked)
     books = noteOpening(books, "r1-a", KEY, 3 * CENT)
     books = noteBought(books, fill("r1-a", 10), false)
     const settled = settle(books, { r1: yes(10, 510, 20) })
     expect(settled.tallies[KEY]).toMatchObject({ orders: 1, made: 47 * CENT })
     // Another strategy's order on the same market changes nothing for it.
-    let other = noteUnbought(NO_EDGE, "TEST-1", unbought("yes"))
+    let other = noteUnbought(NO_EDGE, "TEST-1", asked)
     other = noteOpening(other, "r1-a", "b", 3 * CENT)
     other = noteBought(other, fill("r1-a", 10), false)
     expect(settle(other, { r1: yes(10, 510, 20) }).tallies[KEY]).toMatchObject({
       orders: 1,
       made: 48.25 * CENT,
     })
+  })
+
+  it("gives way to the order where a bot trades several strategies, and the signal carries its strategy's name", () => {
+    // The strategy "eth" of a set: its tally, its part of the run, and its name before the side.
+    const key = "paper:rule-a:eth"
+    const asked = unbought("eth yes", { key, inTurns: false })
+    let books = noteUnbought(NO_EDGE, "TEST-1", asked)
+    books = noteOpening(books, "r1-eth-a", key, 3 * CENT)
+    books = noteBought(books, fill("r1-eth-a", 10, "r1-eth"), false)
+    const settled = settle(books, { "r1-eth": yes(10, 510, 20) })
+    // One order of ten contracts that made $4.70, and not a second trade of one contract beside it.
+    expect(settled.tallies[key]).toMatchObject({
+      orders: 1,
+      contracts: 10,
+      made: 47 * CENT,
+    })
+    expect(settled.signals).toEqual({})
+    // A signal of the same strategy that came in a turn stays a trade of its own.
+    let turns = noteUnbought(NO_EDGE, "TEST-1", unbought("eth 1", { key }))
+    turns = noteOpening(turns, "r1-eth-a", key, 3 * CENT)
+    turns = noteBought(turns, fill("r1-eth-a", 10, "r1-eth"), false)
+    expect(
+      settle(turns, { "r1-eth": yes(10, 510, 20) }).tallies[key]
+    ).toMatchObject({ orders: 2, contracts: 11 })
   })
 
   it("is forgotten when its market goes without a result", () => {
@@ -378,5 +410,31 @@ describe("the saved edge books", () => {
     })
     // Books of a bot from before signals were counted have none.
     expect(edgeBooksOf({ tallies: {}, orders: {}, open: {} })).toEqual(NO_EDGE)
+  })
+
+  it("read a signal from before signals said whether their rule buys in turns by its name", () => {
+    // Such a signal was named by its side where the rule does not buy in turns, and by the start of its turn where it does.
+    const saved = (id: string): Partial<UnboughtSignal> => {
+      const signal: Partial<UnboughtSignal> = unbought(id)
+      delete signal.inTurns
+      return signal
+    }
+    const names = ["yes", "no", "eth yes", "1798761600000", "eth 1798761600000"]
+    const books = edgeBooksOf({
+      ...NO_EDGE,
+      signals: { "TEST-1": names.map(saved) },
+    })
+    expect(books.signals["TEST-1"]?.map(({ inTurns }) => inTurns)).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+    ])
+    // What it says itself is kept as it is.
+    const said = unbought("yes", { inTurns: true })
+    expect(
+      edgeBooksOf({ ...NO_EDGE, signals: { "TEST-1": [said] } }).signals
+    ).toEqual({ "TEST-1": [said] })
   })
 })
