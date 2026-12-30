@@ -94,6 +94,25 @@ export function replayRun(input: BacktestInput): BacktestRun {
   return { markets, trades, unfilled, missed, ignored }
 }
 
+/**
+ * What a run sets alike in the replay of every market: the rule, who places the
+ * orders and how long they are on their way, the fees and the steps of a price.
+ * It is said here once, so that a check which replays other markets trades them
+ * the way the run trades its own.
+ */
+export function runSettings(
+  input: BacktestInput
+): Pick<ReplaySettings, "rule" | "delayMs" | "byHand" | "fees" | "bands"> {
+  const { rule, reaction } = input
+  return {
+    rule,
+    delayMs: reaction.delayMs,
+    byHand: reaction.kind === "hand",
+    fees: input.fees ?? STANDARD_FEES,
+    bands: input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
+  }
+}
+
 interface Replayed extends BacktestRun {
   /** The markets in which the rule asked for a size at least once. In the others no size could change a thing. */
   wanted: MarketBars[]
@@ -126,16 +145,13 @@ function replayAll(input: BacktestInput): Replayed {
   const accountNights = accountBlends === usesBlend ? nights : learn(true)
   const eventsOf = newsOf(input.calendar ?? [])
   const news = rule.filters.skipNews ? markets.map(eventsOf) : []
+  const same = runSettings(input)
   const settingsOn =
     (trusted: typeof nights) =>
     (market: MarketBars): ReplaySettings => {
       const events = rule.filters.skipNews ? (eventsOf(market) ?? []) : []
       return {
-        rule,
-        delayMs: reaction.delayMs,
-        fees: input.fees ?? STANDARD_FEES,
-        bands:
-          input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
+        ...same,
         trust: trustOn(trusted, market.openTs),
         isQuiet: (ts) => isQuiet(events, ts),
       }

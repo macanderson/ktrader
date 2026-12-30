@@ -7,13 +7,20 @@
  * stop once a minute. What bars do not show is settled like this:
  *
  * - An order that trades at once gets the price of the moment it arrives, better or
- *   worse. That is at least a second later, taken on a straight line between two bars.
- *   If the price has passed its limit by then, nothing fills: an order at the price of
- *   the decision misses the signals whose price runs away, and one that may pay more
- *   gets them at the price that is there. Live an order that missed stays in the book
- *   until the rule looks again, and now and then somebody takes it. Across a bar of a
- *   minute the line moves little in a second, so an order misses less often here than
- *   at the exchange.
+ *   worse. That is at least a second later. Where a bar ends in that moment, the bars
+ *   show the price. If it has passed the order's limit, nothing fills: an order at the
+ *   price of the decision misses the signals whose price runs away, and one that may
+ *   pay more gets them at the price that is there. Live an order that missed stays in
+ *   the book until the rule looks again, and now and then somebody takes it.
+ * - Inside a bar nobody knows the price. It is taken on a straight line between two
+ *   bars, and an order pays no worse than its limit there. It does not miss by that
+ *   line. The line leans to where the bar ends, so the orders left would be just the
+ *   ones made before the price turned against them, and a market where every price is
+ *   fair would look like a losing one. So inside a bar no order misses for its price,
+ *   and an order at the price it saw looks better than it is. `gone` asks for the
+ *   other end: the hard case, in which every move away by the next bar came first.
+ * - A person makes an order when it gets there, at the price that is there by then
+ *   (`byHand`). A bot's order keeps the limit of the moment the rule decided.
  * - An entry with a target waiting right behind it gets nothing better than the last
  *   price before the bar. The line leans to where the bar ends, and so would the target.
  * - A waiting order fills at its price, and only when a trade went strictly through it.
@@ -43,6 +50,7 @@ import { onYesScale } from "../rules/side"
 import { snapDown, snapUp } from "../ticks"
 import { DOLLAR, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
+import { priceIsGone } from "./gone"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./rule-engine"
 import type { RuleState } from "./rule-engine"
 
@@ -60,6 +68,20 @@ export interface ReplaySettings {
   sizeOf?: EntrySizer
   /** For a run on an account: how much of each order the account takes. Left out, every order goes out whole. */
   fit?: Fit
+  /**
+   * Whether a person places the orders. A person makes an order when it gets there,
+   * at the price that is there by then. Left out, a bot places them: an order keeps
+   * the limit of the moment the rule decided.
+   */
+  byHand?: boolean
+  /**
+   * How hard the replay is on an order at the very price it saw. Left out, such an
+   * order finds its price gone only where the bars show the price of the moment it
+   * arrives. With "by the next bar" it also finds it gone wherever the next bar's
+   * price is worse at all (`priceIsGone`), as if every such move came before the
+   * order. That is the hard case, and the truth lies between the two.
+   */
+  gone?: "by the next bar"
 }
 
 /**
@@ -167,7 +189,18 @@ export function replayMarket(
 
 export function startReplay(
   bars: MarketBars,
-  { rule, delayMs, fees, bands, trust, isQuiet, sizeOf, fit }: ReplaySettings
+  {
+    rule,
+    delayMs,
+    fees,
+    bands,
+    trust,
+    isQuiet,
+    sizeOf,
+    fit,
+    byHand = false,
+    gone,
+  }: ReplaySettings
 ): ReplaySteps {
   const { ticker, openTs, closeTs, stepMs, result } = bars
   const { target, targetStyle } = rule.exit
@@ -205,6 +238,9 @@ export function startReplay(
 
   const endOf = (bar: number): number =>
     Math.min(closeTs, openTs + (bar + 1) * stepMs)
+  /** The last bar that has ended by a moment. That is `now.bar` when the moment comes. */
+  const barBy = (ts: number): number =>
+    Math.min(bars.ask.length, Math.floor((ts - openTs) / stepMs)) - 1
   /** Whether an order works against what is held. */
   const leaves = (book: BookSide): boolean =>
     book === "ask" ? run.position.qty > 0 : run.position.qty < 0
@@ -253,11 +289,18 @@ export function startReplay(
   }
 
   function send(
-    request: Omit<OrderRequest, "clientId">,
+    asked: Omit<OrderRequest, "clientId">,
     before: RuleState
   ): void {
     const at = now.ts + delayMs
     if (at >= closeTs) return
+    const pricedAt = Math.max(at, now.ts + LEAST_DELAY_MS)
+    // A person makes the order when it gets there, at the price that is there by then.
+    const there =
+      byHand && !asked.postOnly
+        ? priceThere(asked.book, pricedAt, barBy(at))
+        : null
+    const request = there === null ? asked : { ...asked, price: there.found }
     const clientId = String(sent + 1)
     const qty = fit
       ? fit({ ...request, clientId }, now.ts, run.position, entries(), false)
@@ -281,7 +324,6 @@ export function startReplay(
       error: null,
     }
     if (!request.postOnly) {
-      const pricedAt = Math.max(at, now.ts + LEAST_DELAY_MS)
       run.arriving = { order, at, pricedAt }
       return
     }
@@ -324,25 +366,50 @@ export function startReplay(
   }
 
   /**
-   * The price that an order finds at the moment `pricedAt`. Null when it trades
-   * nothing: nobody is there, or the price has passed its limit. An order never
-   * trades past its limit.
+   * The price that is there for an order on this side at the moment `pricedAt`,
+   * and whether the bars show it: they do where a bar ends in that moment, and
+   * inside a bar the price is a point on the line to where the bar ends. `bar` is
+   * the last one that has ended when the order arrives. Null when nobody is there.
    */
-  function priceFound(
-    { book, price: limit }: Order,
-    pricedAt: number
-  ): Price | null {
-    const passed = Math.min(1, (pricedAt - endOf(now.bar)) / stepMs)
-    const { last, price } = priceOnArrival(bars, book, now.bar, passed)
+  function priceThere(
+    book: BookSide,
+    pricedAt: number,
+    bar: number
+  ): { found: Price; last: Price; isKnown: boolean } | null {
+    const passed = Math.min(1, (pricedAt - endOf(bar)) / stepMs)
+    const { last, price } = priceOnArrival(bars, book, bar, passed)
     if (last === null) return null
     // Inside a bar the line points to where the price will end up. Were it to make
     // an entry cheaper, a target set from there would be hit too often.
     const isCheaper = book === "bid" ? price < last : price > last
     const isTooGood = isCheaper && targetWaits && !leaves(book)
     const found = nearest(isTooGood ? last : price, book, bands) ?? last
+    return { found, last, isKnown: passed <= 0 || passed >= 1 }
+  }
+
+  /**
+   * The price that an order pays or gets at the moment `pricedAt`. Null when it
+   * trades nothing: nobody is there, or the bars show that the price has passed
+   * its limit. An order never trades past its limit.
+   */
+  function priceFound(
+    { book, price: limit, reduceOnly }: Order,
+    pricedAt: number
+  ): Price | null {
+    const there = priceThere(book, pricedAt, now.bar)
+    if (there === null) return null
+    // A person made the order at the price that is there.
+    if (byHand) return limit
+    const { found, last, isKnown } = there
     const isPast = (one: Price): boolean =>
       book === "bid" ? one > limit : one < limit
-    return isPast(last) || isPast(found) ? null : found
+    // A bar that ended since the rule decided shows the price gone.
+    if (isPast(last) || (isKnown && isPast(found))) return null
+    // The hard case: a move away that the next bar shows came before the order.
+    const isHard = gone === "by the next bar" && !reduceOnly
+    if (isHard && priceIsGone(bars, book, limit, now.bar)) return null
+    // Inside a bar the line is a guess, and by that guess the order pays its limit at worst.
+    return isPast(found) ? limit : found
   }
 
   /** What happened to the waiting orders in the bar after the last finished one. */

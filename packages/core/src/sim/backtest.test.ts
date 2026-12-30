@@ -12,7 +12,7 @@ import type { Reaction, Rule } from "../rule"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
 import { WHOLE_CENTS } from "../ticks"
-import { backtestProblem, runBacktest } from "./backtest"
+import { backtestProblem, runBacktest, runSettings } from "./backtest"
 import type { BacktestInput } from "./backtest"
 import { barsFrom, fairMarkets, OPEN, ruleWith } from "./testing"
 import type { Row } from "./testing"
@@ -592,6 +592,47 @@ describe("a rule that goes by both odds combined", () => {
   })
 })
 
+describe("who places the orders", () => {
+  // YES costs 50¢ after the first minute and 90¢ after the second.
+  const away = barsFrom(
+    Array.from({ length: 15 }, (_, bar): Row =>
+      bar === 0 ? [48, 50] : [88, 90]
+    )
+  )
+  const input = (reaction: Reaction): BacktestInput => ({
+    rule: ruleWith(),
+    markets: [away],
+    reaction,
+    dataset: { id: "test", version: "1", lockedFrom: NEVER },
+    locked: false,
+    tried: 1,
+  })
+
+  it("is a bot or a person, as the reaction says", () => {
+    expect(runSettings(input(BOT_REACTION))).toMatchObject({
+      delayMs: 250,
+      byHand: false,
+    })
+    expect(runSettings(input(HAND_REACTION))).toMatchObject({
+      delayMs: 6_000,
+      byHand: true,
+    })
+  })
+
+  it("decides what an order pays when the price is on its way", () => {
+    const paid = (reaction: Reaction) =>
+      test(ruleWith(), [away], { reaction }).trades.map(
+        ({ entryPrice }) => entryPrice
+      )
+    // The bot's order keeps its limit of 50¢, and inside a bar of a minute it does not miss.
+    expect(paid(BOT_REACTION)).toEqual([5_000])
+    // A person gets there six seconds later and buys at what is there: a tenth of the way up.
+    expect(paid(HAND_REACTION)).toEqual([5_400])
+    // The same delay with a bot's order: the limit stays.
+    expect(paid({ kind: "bot", delayMs: 6_000 })).toEqual([5_000])
+  })
+})
+
 describe("in a market where every price is fair", () => {
   const markets = fairMarkets({
     seed: 11,
@@ -647,6 +688,34 @@ describe("in a market where every price is fair", () => {
       expect(byHand).toBeLessThan(0.2)
     }
   )
+
+  it("an order at the price it saw does no worse than one that may pay more, near the ends too", () => {
+    // Near 0¢ and 100¢ a price has steps of a tenth of a cent, and a minute often moves it by 30 of them.
+    // Were an order to miss whenever the price is on its way up in that minute, it would buy only before a
+    // fall, and a fair market would look like a losing one.
+    const made = (side: "yes" | "no", min: number, maxSlippage: number) => {
+      const rule = ruleWith({
+        entry: { kind: "always", side },
+        filters: { price: { min, max: min + 8 } },
+        order: { kind: "take", maxSlippage },
+      })
+      const { all, missed } = test(rule, markets)
+      const { pnl, fees, trades } = all
+      return { trades, missed, cents: (pnl + fees) / trades / 10_000 }
+    }
+    for (const side of ["yes", "no"] as const)
+      for (const min of [2, 90]) {
+        const exact = made(side, min, 0)
+        const room = made(side, min, 10)
+        expect(room.trades).toBeGreaterThan(500)
+        expect(room.missed).toBe(0)
+        expect(exact).toMatchObject({ trades: room.trades, missed: 0 })
+        // The order at the price it saw pays its limit at worst, where the other one pays a step more.
+        const gained = exact.cents - room.cents
+        expect(gained).toBeGreaterThanOrEqual(0)
+        expect(gained).toBeLessThan(0.1)
+      }
+  })
 
   it("nothing is gained by following Bitcoin or betting against it", () => {
     for (const rule of [follow, fade]) {

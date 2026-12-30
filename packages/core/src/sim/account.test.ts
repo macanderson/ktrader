@@ -7,7 +7,7 @@ import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import { DEFAULT_MONEY, moneySizer } from "../money"
 import type { MoneySizing } from "../money"
-import { BOT_REACTION } from "../rule"
+import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { SAMPLE_RULES } from "../testing/sample-rules"
@@ -383,27 +383,36 @@ describe("an account that trades a rule", () => {
     })
   })
 
+  /** Fifteen minutes in bars of a second. YES costs 48 to 50 cents in the first one, and then what is given. */
+  const secondsOf = (then: (bar: number) => Row): MarketBars =>
+    barsFrom(
+      Array.from({ length: 900 }, (_, bar): Row =>
+        bar === 0 ? [48, 50] : then(bar)
+      ),
+      { stepMs: 1_000 }
+    )
   /**
-   * Calm for a minute, then YES jumps to 88 to 90 cents. An order that is on its way
-   * finds 51 cents: a sixtieth of the way, at the closest price.
+   * Calm for a second, then YES jumps to 88 to 90 cents. The bars show what an order
+   * finds a second after the rule decided: 90 cents.
    */
-  const jumping = barsFrom(
+  const jumping = secondsOf(() => [88, 90])
+  /** The same, and after one second up there YES costs 8 to 10 cents. */
+  const back = secondsOf((bar) => (bar === 1 ? [88, 90] : [8, 10]))
+  /**
+   * The jump in bars of a minute. Nobody knows the price a second later there, so it
+   * is taken a sixtieth of the way up: 51 cents, at the closest price.
+   */
+  const drifting = barsFrom(
     Array.from({ length: 15 }, (_, bar): Row =>
       bar === 0 ? [48, 50] : [88, 90]
-    )
-  )
-  /** The same, and after one minute up there YES costs 8 to 10 cents. */
-  const back = barsFrom(
-    Array.from({ length: 15 }, (_, bar): Row =>
-      bar === 0 ? [48, 50] : bar === 1 ? [88, 90] : [8, 10]
     )
   )
   /** May pay up to 5 cents more than the price it saw. */
   const WITH_ROOM = ruleWith({ order: { kind: "take", maxSlippage: 5 } })
 
   it("does not count an order that went out and found its price gone", () => {
-    // 200 contracts are asked for. $100 pay for 193 at 50¢, and that order finds 51¢ and buys nothing.
-    // Two minutes later YES costs 10¢, and all 200 are bought for $20 and a fee of $1.26.
+    // 200 contracts are asked for. $100 pay for 193 at 50¢, and that order finds 90¢ and buys nothing.
+    // Three seconds later YES costs 10¢, and all 200 are bought for $20 and a fee of $1.26.
     const account = money({ kind: "contracts", contracts: 200 })
     expect(trade(BUY, [back], account)).toMatchObject({
       end: 100 * DOLLAR + 200 * 900_000 - 1_260_000,
@@ -418,7 +427,7 @@ describe("an account that trades a rule", () => {
   })
 
   it("counts the order that trades after one that found its price gone", () => {
-    // The first order finds 51¢ and buys nothing. At 90¢ a contract costs 90.63¢ with its fee, and $100 pay for 110.
+    // The first order finds 90¢ and buys nothing. At 90¢ a contract costs 90.63¢ with its fee, and $100 pay for 110.
     const account = money({ kind: "contracts", contracts: 200 })
     expect(trade(BUY, [jumping], account)).toMatchObject({
       end: 100 * DOLLAR + 110 * 100_000 - 693_000,
@@ -448,7 +457,7 @@ describe("an account that trades a rule", () => {
   })
 
   it("leaves a trade out when the price has run to more than the account has", () => {
-    // 52¢ pay for one contract at 50¢ with its fee of 1.75¢. That order finds 51¢ and buys nothing.
+    // 52¢ pay for one contract at 50¢ with its fee of 1.75¢. That order finds 90¢ and buys nothing.
     // The next one would cost 90.63¢.
     const account = money(
       { kind: "contracts", contracts: 2 },
@@ -470,12 +479,37 @@ describe("an account that trades a rule", () => {
     const account = money({ kind: "percent", percent: 100 })
     // They find 51¢: $89.76 and a fee of $3.078768, which the balance rounds up to $3.0788.
     const fees = 3_078_800
-    expect(trade(WITH_ROOM, [jumping], account)).toMatchObject({
+    expect(trade(WITH_ROOM, [drifting], account)).toMatchObject({
       end: 100 * DOLLAR + 176 * 490_000 - fees,
       lowest: 100 * DOLLAR - fees,
       fees,
       trades: 1,
       trimmed: 1,
+      missed: 0,
+    })
+  })
+
+  it("sets the cash aside for the price that a person finds, and pays that price", () => {
+    // All of $100 goes in: 193 contracts at the 50¢ that the rule saw. The person gets to it six seconds
+    // later, when YES costs 54¢: a tenth of the way up. A contract costs 55.7388¢ with its fee there,
+    // so the cash lets 179 of them go out.
+    const account = money({ kind: "percent", percent: 100 })
+    // $96.66 and a fee of $3.112452, which the balance rounds up to $3.1125.
+    const fees = 3_112_500
+    const byHand = { reaction: HAND_REACTION }
+    expect(trade(BUY, [drifting], account, byHand)).toMatchObject({
+      end: 100 * DOLLAR + 179 * 460_000 - fees,
+      lowest: 100 * DOLLAR - fees,
+      fees,
+      trades: 1,
+      trimmed: 1,
+      missed: 0,
+    })
+    // A bot's order keeps the 50¢, and inside a bar of a minute it does not miss.
+    expect(trade(BUY, [drifting], account)).toMatchObject({
+      end: 100 * DOLLAR + 193 * WIN,
+      trades: 1,
+      trimmed: 0,
       missed: 0,
     })
   })
@@ -530,7 +564,7 @@ describe("an account that trades a rule", () => {
     })
 
     it("counts it when it trades, and not when it found its price gone", () => {
-      // All of $100 goes in. The 193 contracts at 50¢ find 51¢ and buy nothing. At 90¢ the $100 buy 110.
+      // All of $100 goes in. The 193 contracts at 50¢ find 90¢ and buy nothing. At 90¢ the $100 buy 110.
       const account = (usualOffer: number): AccountSettings =>
         money({ kind: "percent", percent: 100 }, { usualOffer })
       expect(trade(BUY, [jumping], account(150))).toMatchObject({
@@ -545,12 +579,13 @@ describe("an account that trades a rule", () => {
     })
 
     it("does not count it when it buys nothing at all", () => {
-      // YES costs 1¢, and two contracts with their fee cost 2.14¢. The account has 2.15¢. On the way
-      // the price runs away, and the order buys nothing. After that one contract costs 99.07¢.
+      // YES costs 1¢, and two contracts with their fee cost 2.14¢. The account has 2.15¢. A second
+      // later the price has run away, and the order buys nothing. After that one contract costs 99.07¢.
       const cheap = barsFrom(
-        Array.from({ length: 15 }, (_, bar): Row =>
+        Array.from({ length: 900 }, (_, bar): Row =>
           bar === 0 ? [0.5, 1] : [97, 99]
-        )
+        ),
+        { stepMs: 1_000 }
       )
       const atAnyPrice = ruleWith({
         filters: { price: { min: 1, max: 99 }, maxSpread: 100 },
