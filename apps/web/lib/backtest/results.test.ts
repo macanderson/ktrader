@@ -151,6 +151,27 @@ describe("what the account could not buy", () => {
       "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
       "1 trade was left out, because the account did not have the money for a hundredth of a contract.",
     ])
+    // A largest order can be a part of a contract.
+    const small = { ...DEFAULT_ACCOUNT, mostContracts: 0.5 }
+    expect(limitsWords(account({ settings: small, capped: 2 }))).toEqual([
+      "2 of 900 trades were cut to 0.50 contracts, the largest order in the settings.",
+    ])
+  })
+
+  it("names the smallest trade where the settings have one", () => {
+    const { money } = DEFAULT_ACCOUNT
+    const settings = {
+      ...DEFAULT_ACCOUNT,
+      money: { ...money, minTrade: 5 * DOLLAR },
+    }
+    const words = (skipped: number) =>
+      limitsWords(account({ settings, skipped }))
+    expect(words(4)).toEqual([
+      "4 trades were left out, because what was left of them was less than the smallest trade in the settings.",
+    ])
+    expect(words(1)).toEqual([
+      "1 trade was left out, because what was left of it was less than the smallest trade in the settings.",
+    ])
   })
 
   it("names the trades that were larger than the best price usually offers", () => {

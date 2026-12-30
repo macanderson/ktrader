@@ -74,11 +74,28 @@ describe("the money of a run", () => {
     ).toBeNull()
   })
 
+  it("takes a largest order in hundredths of a contract", () => {
+    const largest = (mostContracts: number) =>
+      accountOf({ ...FIRST_ACCOUNT, mostContracts }).mostContracts
+    expect(largest(0.01)).toBe(0.01)
+    // 0.29 times 100 is a little less than 29 to a computer.
+    expect(largest(0.29)).toBe(0.29)
+    expect(largest(2.505)).toBe(2.51)
+    expect(largest(9_007_199_254.74)).toBe(9_007_199_254.74)
+    expect(problemsOf({ mostContracts: 0.004 })?.mostContracts).toBe(
+      "Enter at least 0.01."
+    )
+    // Where the dollars that it pays out can no longer be counted.
+    expect(problemsOf({ mostContracts: 9_007_199_254.75 })?.mostContracts).toBe(
+      "Enter at most 9,007,199,254.74."
+    )
+  })
+
   it("says what is wrong, field by field", () => {
-    expect(problemsOf({ start: null, mostContracts: 1.5 })).toEqual({
+    expect(problemsOf({ start: null, mostContracts: 0 })).toEqual({
       start: "Enter a number.",
       amount: null,
-      mostContracts: "Enter a whole number, 1 or more.",
+      mostContracts: "Enter at least 0.01.",
       priorOrders: null,
       halfLifeDays: null,
     })

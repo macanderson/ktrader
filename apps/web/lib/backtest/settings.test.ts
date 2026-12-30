@@ -280,7 +280,7 @@ describe("the request for a run", () => {
     })
     expect(
       problemOf({ account: { ...FIRST_ACCOUNT, mostContracts: 0 } })
-    ).toEqual({ field: "account", text: "Enter a whole number, 1 or more." })
+    ).toEqual({ field: "account", text: "Enter at least 0.01." })
     expect(
       problemOf({ account: { ...FIRST_ACCOUNT, priorOrders: 0.5 } })
     ).toEqual({ field: "account", text: "Enter a whole number, 0 or more." })

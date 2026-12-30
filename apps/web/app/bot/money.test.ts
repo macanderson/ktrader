@@ -155,7 +155,7 @@ describe("the trading settings as they are typed", () => {
     expect(most.ok && isMoney({ ...most.money, openedTs: 1 })).toBe(true)
   })
 
-  it.each([1, 100, 400_000, 500_000, 900_000_000])(
+  it.each([1, 100, 400_000, 500_000, 900_000_000, MOST_CASH / DOLLAR])(
     "can be saved as every preset fills them in for an account of $%d",
     (account) => {
       // A cap on the contracts in one order grows with the largest trade, where the bot reads sums only.

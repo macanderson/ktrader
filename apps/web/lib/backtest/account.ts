@@ -9,7 +9,14 @@ import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import { edgeFollowing, followsEdge } from "@ktrader/core/money"
 import type { MoneySizing } from "@ktrader/core/money"
-import { DOLLAR } from "@ktrader/core/units"
+import { contractsText } from "@ktrader/core/orders"
+import {
+  DOLLAR,
+  MOST_CASH,
+  MOST_QTY,
+  qtyFromContracts,
+  qtyToContracts,
+} from "@ktrader/core/units"
 import { dollars } from "@ktrader/ui/lib/format"
 
 export type SizingKind = MoneySizing["kind"]
@@ -21,7 +28,7 @@ export interface AccountDraft {
   sizing: SizingKind
   /** What was typed for each way to size, so that a look at another one loses nothing. */
   amounts: Record<SizingKind, number | null>
-  /** In contracts. Null for no bound. */
+  /** In contracts, to the hundredth. Null for no bound. */
   mostContracts: number | null
   /**
    * Whether a stake by the edge follows the edge that the trades of the run brought
@@ -33,12 +40,6 @@ export interface AccountDraft {
 }
 
 const A_CENT = DOLLAR / 100
-
-/**
- * The most whole cents that can still be counted in millionths of a dollar. It is
- * where exact numbers end, and no choice of how much an account may hold.
- */
-const MOST_COUNTED = Math.floor(Number.MAX_SAFE_INTEGER / A_CENT) * A_CENT
 
 /** What the fields say when another way to size is picked for the first time. */
 const FIRST_AMOUNTS: Record<SizingKind, number> = {
@@ -99,9 +100,17 @@ const NO_NUMBER = "Enter a number."
 function dollarsProblem(amount: number | null): string | null {
   if (amount === null) return NO_NUMBER
   if (inCents(amount) <= 0) return "Enter at least $0.01."
-  return inCents(amount) > MOST_COUNTED
-    ? `Enter at most ${dollars(MOST_COUNTED)}.`
+  return inCents(amount) > MOST_CASH
+    ? `Enter at most ${dollars(MOST_CASH)}.`
     : null
+}
+
+/** The largest order, to the hundredth of a contract. Empty is an answer here: no bound. */
+function largestProblem(contracts: number | null): string | null {
+  if (contracts === null) return null
+  const qty = qtyFromContracts(contracts)
+  if (!(qty >= 1)) return `Enter at least ${contractsText(1)}.`
+  return qty > MOST_QTY ? `Enter at most ${contractsText(MOST_QTY)}.` : null
 }
 
 const countProblem =
@@ -112,7 +121,6 @@ const countProblem =
       ? null
       : `Enter a whole number, ${least} or more.`
   }
-const contractsProblem = countProblem(1)
 
 /** A share of the Kelly stake: any share above nothing. More than 100% bets more than the whole stake. */
 function kellyProblem(amount: number | null): string | null {
@@ -135,7 +143,8 @@ const AMOUNT_PROBLEMS: Record<
   kelly: kellyProblem,
   percent: shareProblem,
   dollars: dollarsProblem,
-  contracts: contractsProblem,
+  // Whole ones: every bot reads this number with `isCount` (packages/db/src/check.ts).
+  contracts: countProblem(1),
 }
 
 export interface AccountProblems {
@@ -166,9 +175,7 @@ export function checkAccount({
   const problems: AccountProblems = {
     start: dollarsProblem(start),
     amount: AMOUNT_PROBLEMS[sizing](amount),
-    // Empty is an answer here: no bound.
-    mostContracts:
-      mostContracts === null ? null : contractsProblem(mostContracts),
+    mostContracts: largestProblem(mostContracts),
     priorOrders: isFollowing ? countProblem(0)(priorOrders) : null,
     halfLifeDays: isFollowing ? countProblem(1)(halfLifeDays) : null,
   }
@@ -191,7 +198,10 @@ export function checkAccount({
           halfLifeDays: halfLifeDays ?? DEFAULT_EDGE.halfLifeDays,
         },
       },
-      mostContracts,
+      mostContracts:
+        mostContracts === null
+          ? null
+          : qtyToContracts(qtyFromContracts(mostContracts)),
     },
   }
 }

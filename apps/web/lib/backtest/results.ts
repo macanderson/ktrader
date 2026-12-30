@@ -12,11 +12,13 @@ import type {
   Rule,
 } from "@ktrader/core"
 import { sharePercent } from "@ktrader/core/edge-track"
+import { contractsText } from "@ktrader/core/orders"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { CatalogVersion } from "@ktrader/core/strategy/catalog"
 import { findStrategy, versionOf } from "@ktrader/core/strategy/catalog"
 import type { TriesBar } from "@ktrader/core/tries"
+import { qtyFromContracts } from "@ktrader/core/units"
 import type { Micros } from "@ktrader/core/units"
 import {
   betweenDollars,
@@ -30,6 +32,10 @@ import type { SavedRuleView } from "./api"
 
 const counted = (count: number, one: string, many: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+/** "1 contract", "2,000 contracts", "0.50 contracts". */
+const contracts = (count: number): string =>
+  `${contractsText(qtyFromContracts(count))} ${count === 1 ? "contract" : "contracts"}`
 
 export interface StrategyName {
   /** "Learned odds, version 2", or the name of the owner's own rule. */
@@ -137,7 +143,7 @@ export function limitsWords({
   const words: string[] = []
   if (capped > 0 && mostContracts !== null)
     words.push(
-      `${ofAll(capped)} ${were(capped)} cut to ${counted(mostContracts, "contract", "contracts")}, the largest order in the settings.`
+      `${ofAll(capped)} ${were(capped)} cut to ${contracts(mostContracts)}, the largest order in the settings.`
     )
   if (trimmed > 0)
     words.push(
@@ -146,13 +152,15 @@ export function limitsWords({
   // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
   if (beyondOffer > 0 && typeof usualOffer === "number")
     words.push(
-      `${ofAll(beyondOffer)} (${partOf(beyondOffer, trades)}) ${were(beyondOffer)} larger than the ${counted(usualOffer, "contract", "contracts")} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`
+      `${ofAll(beyondOffer)} (${partOf(beyondOffer, trades)}) ${were(beyondOffer)} larger than the ${contracts(usualOffer)} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`
     )
   if (skipped > 0)
     words.push(
       leftOut(
         skipped,
-        "the account did not have the money for a hundredth of a contract"
+        money.minTrade > 0
+          ? `what was left of ${skipped === 1 ? "it" : "them"} was less than the smallest trade in the settings`
+          : "the account did not have the money for a hundredth of a contract"
       )
     )
   if (unstaked > 0)
@@ -224,7 +232,7 @@ export function sizingWords({ money: { sizing } }: AccountSettings): string {
     case "dollars":
       return plainDollars(sizing.dollars)
     case "contracts":
-      return counted(sizing.contracts, "contract", "contracts")
+      return contracts(sizing.contracts)
   }
 }
 
