@@ -87,6 +87,7 @@ import type { BotOwner, BotSide } from "../app/bot/side"
 import type { RunView } from "../lib/backtest/api"
 import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
+import { SET_LEGS, SET_SENT } from "./bot-set"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -130,6 +131,8 @@ export const BOT_SCENES = [
   "strategies",
   /** The same results, and a paper bot that traded two strategies at once: one on Bitcoin and one on Ethereum. */
   "several",
+  /** Trading two strategies on paper, each on its coin with half the stake, and what each made: see `bot-set.ts`. No database. */
+  "set",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -871,6 +874,39 @@ async function writeScene(
       pnlTotal: 600 * DOLLAR,
       feesTotal: 95 * DOLLAR,
       drawdown: 120 * DOLLAR,
+      openOrders: [],
+      positions: [],
+    })
+  }
+  if (scene === "set") {
+    // A bot that can trade several strategies was there first: the page asks before it assigns them.
+    await writeBotStatus(store, viewer, { ...RUNNING, revision, sets: true })
+    clock.now = RUN_START - 40 * SECOND
+    const assigned = await sendCommand(tools, {
+      kind: "assign_set",
+      legs: SET_SENT,
+    })
+    if (!assigned.ok) throw new Error(assigned.refusal.error)
+    clock.now = RUN_START - 20 * SECOND
+    const started = await sendCommand(tools, { kind: "arm", forMs: 24 * HOUR })
+    if (!started.ok) throw new Error(started.refusal.error)
+    clock.now = BOT_SAMPLE_NOW
+    const { control } = started.value.reading
+    const made = SET_LEGS.reduce((sum, { pnl }) => sum + pnl, 0)
+    return writeBotStatus(store, viewer, {
+      ...RUNNING,
+      revision: control.revision,
+      armedUntil: control.armedUntil,
+      note: `Trading ${SET_LEGS.length} strategies on paper money.`,
+      sets: true,
+      legs: SET_LEGS,
+      // What the two made is what the run made, and nothing is open.
+      cash: PAPER_SETTINGS.money.bankroll + made,
+      atRisk: 0,
+      pnlToday: made,
+      pnlTotal: made,
+      feesTotal: SET_LEGS.reduce((sum, { fees }) => sum + fees, 0),
+      drawdown: 1_100_000,
       openOrders: [],
       positions: [],
     })

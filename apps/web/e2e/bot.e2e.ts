@@ -4,6 +4,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test"
 
 import { openDesk } from "./bot-desk"
 import type { BotScene } from "./bot-samples"
+import { SET_LEGS } from "./bot-set"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { accessibilityProblems, seen, test } from "./support"
 
@@ -1325,5 +1326,119 @@ test.describe("Bot", () => {
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Stop")
+  })
+
+  test("shows what each of several strategies made, adds one on another coin, and goes back to one", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "set", true)
+    const main = await open(page)
+    const NAME = "Learned odds 5: favorites, pays up to 10¢ more"
+    await expect(panel(main, "Bot status")).toContainText(
+      "Trades 2 strategies with paper money"
+    )
+    await show(main, "Setup")
+    const strategies = panel(main, "Strategies")
+    const cards = strategies.getByRole("listitem")
+    await expect(cards).toHaveCount(2)
+    const [bitcoin, ethereum] = SET_LEGS
+    if (!bitcoin?.edge || !ethereum?.edge)
+      throw new Error("The scene has two strategies with a measured edge.")
+    // Each strategy by itself: its coin, its share, what it made in dollars, and its own edge.
+    await expect(cards.nth(0)).toContainText(NAME)
+    await expect(cards.nth(0)).toContainText("Bitcoin50% of the stake")
+    await expect(cards.nth(0)).toContainText(
+      "Since this run beganMade $3.20 after $0.42 in fees"
+    )
+    await expect(cards.nth(0)).toContainText(bitcoin.edge.sentence)
+    await expect(cards.nth(1)).toContainText("Ethereum50% of the stake")
+    await expect(cards.nth(1)).toContainText(
+      "Since this run beganLost $1.10 after $0.21 in fees"
+    )
+    await expect(cards.nth(1)).toContainText(ethereum.edge.sentence)
+    await expect(
+      strategies.getByRole("link", { name: "All strategies" })
+    ).toBeVisible()
+    await looksRight(page, "bot-set")
+
+    // Add a third on the next coin, with a share of its own.
+    await strategies.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    await expect(form).toContainText(
+      "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large."
+    )
+    await expect(form).toContainText(
+      "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result."
+    )
+    const rows = form.getByRole("listitem")
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0).getByLabel("Coin")).toHaveValue("KXBTC15M")
+    await expect(rows.nth(0).getByLabel("Share of the stake")).toHaveValue("50")
+    await expect(rows.nth(1).getByLabel("Coin")).toHaveValue("KXETH15M")
+    await form.getByRole("button", { name: "Add a strategy" }).click()
+    await expect(rows).toHaveCount(3)
+    const third = form.getByRole("listitem", { name: "Strategy 3" })
+    // The rule and the share of the one before, on a coin that it does not trade yet.
+    await expect(third.getByLabel("Coin")).toHaveValue("KXSOL15M")
+    const share = third.getByLabel("Share of the stake")
+    await expect(share).toHaveValue("50")
+    // Only the coins that a rule was tested on are offered.
+    await expect(third.getByLabel("Coin").getByRole("option")).toHaveText([
+      "Bitcoin",
+      "Ethereum",
+      "Solana",
+      "XRP",
+    ])
+    await share.fill("")
+    await form.getByRole("button", { name: "Assign these strategies" }).click()
+    await expect(form).toContainText(
+      "Enter a share above zero, in percent. 100 is the whole stake."
+    )
+    await expect(share).toHaveAttribute("aria-invalid", "true")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-change-strategies.png`,
+    })
+    await share.fill("25")
+    await form.getByRole("button", { name: "Assign these strategies" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(strategies).toContainText(
+      "3 strategies are assigned. The bot changes over within seconds."
+    )
+    await expect(cards).toHaveCount(3)
+    await expect(cards.nth(2)).toContainText("Solana25% of the stake")
+    // The bot has not read the command yet. What the two made stays with them, and the third has no result.
+    await expect(strategies).toContainText(
+      "The run under way still trades another one: 2 strategies. The bot changes over at its next look."
+    )
+    await expect(cards.nth(0)).toContainText("Made $3.20 after $0.42 in fees")
+    await expect(cards.nth(2)).not.toContainText("Since this run began")
+    await show(main, "History")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Assign 3 strategies on Bitcoin, Ethereum, and Solana")
+
+    // Back to one strategy with the whole stake on Bitcoin: a plan with one rule, as before there were several.
+    await show(main, "Setup")
+    await strategies.getByRole("button", { name: "Change strategies" }).click()
+    await form.getByRole("button", { name: "Remove strategy 3" }).click()
+    await form.getByRole("button", { name: "Remove strategy 2" }).click()
+    await expect(rows).toHaveCount(1)
+    await rows.nth(0).getByLabel("Share of the stake").fill("100")
+    await form.getByRole("button", { name: "Assign this strategy" }).click()
+    await expect(form).toHaveCount(0)
+    const strategy = panel(main, "Strategy")
+    await expect(strategy).toContainText(
+      `${NAME} is assigned. The bot changes over within seconds.`
+    )
+    await expect(strategy).toContainText(ruleChecksum(defaultPlan().rule))
+    await expect(strategy).toContainText(
+      "The run under way still trades another one: 2 strategies."
+    )
+    await expect(panel(main, "Strategies")).toHaveCount(0)
+    // What was assigned is still there after the page is loaded again.
+    const again = await openAt(page, "/bot?side=paper&tab=setup")
+    await expect(panel(again, "Strategy")).toContainText(NAME)
   })
 })
