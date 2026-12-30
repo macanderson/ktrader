@@ -1,0 +1,472 @@
+import { describe, expect, it } from "vitest"
+
+import type { MarketBars } from "../backtest"
+import { PARTS } from "../learning/trust"
+import type { Trust } from "../learning/trust"
+import type { Numbers } from "../pricing/nightly"
+import type { Rule } from "../rule"
+import { fairMarkets, OPEN, barsFrom, ruleWith } from "../sim/testing"
+import { playWindow } from "../strategy/window"
+import { SAMPLE_RULES } from "../testing/sample-rules"
+import { CENT } from "../units"
+import type { Price } from "../units"
+import { candidateWealth } from "./candidate"
+import { judgeDay, mostOrdersOf } from "./candidate-day"
+import type { CandidatePlan, SeriesDay } from "./candidate-day"
+import { judgeMoment, startJudgedCandidate } from "./candidate-judge"
+import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+
+const MINUTE = 60_000
+const WINDOW = 15 * MINUTE
+/** A UTC midnight. */
+const MIDNIGHT = Date.UTC(2027, 0, 4)
+const ACCEPTED = 0.1
+
+const opensAt = (window: number): number => MIDNIGHT + window * WINDOW
+const closesAt = (window: number): number => opensAt(window) + WINDOW
+
+/** The window with this number after midnight, in which YES costs `ask` cents all the time. */
+const market = (
+  window: number,
+  result: "yes" | "no",
+  ask = 50,
+  changes: Partial<MarketBars> = {}
+): MarketBars =>
+  barsFrom(
+    Array.from({ length: 15 }, () => [ask - 1, ask] as const),
+    {
+      ticker: `T-${window.toString()}-${ask.toString()}`,
+      openTs: opensAt(window),
+      result,
+      expectedMove: 0.002,
+      ...changes,
+    }
+  )
+
+const noTrust = (): Trust => []
+const FULL: Trust = PARTS.map(() => ({ share: 1, error: 0 }))
+
+const day = (
+  series: string,
+  markets: readonly MarketBars[],
+  trustIn: SeriesDay["trustIn"] = noTrust
+): SeriesDay => ({ series, markets, trustIn })
+
+/** Buys one YES contract at once and holds it to the result. */
+const ALWAYS = ruleWith()
+
+const plan = (
+  place: number,
+  changes: Partial<CandidatePlan> = {}
+): CandidatePlan => ({
+  place,
+  bodyHash: "always",
+  rule: ALWAYS,
+  series: ["ONE"],
+  line: 0,
+  ...changes,
+})
+
+const candidate = (place: number, ts = MIDNIGHT): JudgedCandidate =>
+  startJudgedCandidate({ place, hash: `hash-${place.toString()}`, ts }, null)
+
+/** What a rule trades in these markets, replayed by hand. */
+const tradesOf = (
+  rule: Rule,
+  markets: readonly MarketBars[],
+  trust: Trust = []
+): CandidateRound["trades"] =>
+  markets.flatMap(
+    (one) =>
+      playWindow(one, [{ id: "by-hand", rule }], () => trust).trades.get(
+        "by-hand"
+      ) ?? []
+  )
+
+/** The same candidates after these rounds, one close after the other, by the judge itself. */
+const byHand = (
+  judged: readonly JudgedCandidate[],
+  moments: readonly (readonly [close: number, rounds: CandidateRound[]])[]
+): JudgedCandidate[] =>
+  moments.reduce<JudgedCandidate[]>(
+    (so, [close, rounds]) => judgeMoment(so, rounds, close, ACCEPTED),
+    [...judged]
+  )
+
+const wealthOf = (one: JudgedCandidate | undefined): number =>
+  one ? candidateWealth(one.test) : Number.NaN
+
+describe("the most orders of a round", () => {
+  it("is the rule's most entries in one market of each of its series", () => {
+    expect(mostOrdersOf({ rule: ALWAYS, series: ["ONE"] })).toBe(1)
+    expect(
+      mostOrdersOf({
+        rule: ruleWith({ maxEntries: 3 }),
+        series: ["ONE", "TWO"],
+      })
+    ).toBe(6)
+  })
+})
+
+describe("one day of the judge", () => {
+  it("gives a candidate one round for each close, with every market of its series that closed then", () => {
+    const one = [market(0, "yes"), market(1, "no")]
+    const two = [market(0, "no", 30), market(1, "yes", 30)]
+    const both = plan(1, { series: ["ONE", "TWO"] })
+    const judged = judgeDay(
+      [candidate(1)],
+      [both],
+      [day("ONE", one), day("TWO", two)],
+      ACCEPTED
+    )
+    const round = (window: number): CandidateRound => ({
+      place: 1,
+      line: 0,
+      mostOrders: 2,
+      trades: tradesOf(
+        ALWAYS,
+        [one[window], two[window]].flatMap((m) => (m ? [m] : []))
+      ),
+    })
+    expect(round(0).trades).toHaveLength(2)
+    expect(judged).toEqual(
+      byHand(
+        [candidate(1)],
+        [
+          [closesAt(0), [round(0)]],
+          [closesAt(1), [round(1)]],
+        ]
+      )
+    )
+    expect(judged[0]?.test.seen).toBe(2)
+    expect(judged[0]?.last).toBe(closesAt(1))
+  })
+
+  it("leaves the markets of a series that a candidate does not name to the others", () => {
+    const [first, second] = judgeDay(
+      [candidate(1), candidate(2)],
+      [plan(1), plan(2, { series: ["TWO"] })],
+      [day("ONE", [market(0, "yes")]), day("TWO", [market(0, "no")])],
+      ACCEPTED
+    )
+    expect(wealthOf(first)).toBeGreaterThan(1)
+    expect(wealthOf(second)).toBeLessThan(1)
+    expect([first?.test.seen, second?.test.seen]).toEqual([1, 1])
+  })
+
+  it("takes the closes in the order of time, whatever the order of the markets and the series", () => {
+    // Forty wins in a row: the first candidate earns its place at one of these closes,
+    // and that lowers the bar of the second one from then on.
+    const wins = Array.from({ length: 40 }, (_, window) =>
+      market(window, "yes", 30)
+    )
+    const plans = [plan(1), plan(2, { series: ["TWO"] })]
+    const start = [candidate(1), candidate(2)]
+    const inOrder = byHand(
+      start,
+      wins.map((one) => [
+        one.closeTs,
+        [1, 2].map((place) => ({
+          place,
+          line: 0,
+          mostOrders: 1,
+          trades: tradesOf(ALWAYS, [one]),
+        })),
+      ])
+    )
+    expect(inOrder[0]?.earned?.ts).toBeGreaterThan(closesAt(0))
+    expect(inOrder[0]?.earned?.ts).toBeLessThan(closesAt(39))
+    expect(inOrder[1]?.earned?.found).toBe(1)
+
+    const backwards = [...wins].reverse()
+    const mixed = wins.map((_, at) => wins[(at * 7) % wins.length] ?? wins[0])
+    expect(
+      judgeDay(
+        start,
+        plans,
+        [
+          day(
+            "TWO",
+            mixed.flatMap((m) => (m ? [m] : []))
+          ),
+          day("ONE", backwards),
+        ],
+        ACCEPTED
+      )
+    ).toEqual(inOrder)
+  })
+
+  it("counts a market by its opening alone", () => {
+    // Written down five minutes into the second window: that one opened before the entry.
+    const entered = candidate(1, opensAt(1) + 5 * MINUTE)
+    const [judged] = judgeDay(
+      [entered],
+      [plan(1)],
+      [day("ONE", [market(0, "yes"), market(1, "yes"), market(2, "yes")])],
+      ACCEPTED
+    )
+    expect(judged?.test.seen).toBe(1)
+    expect(judged?.last).toBe(closesAt(2))
+
+    // A window that opens at the very moment of the entry counts.
+    const [sharp] = judgeDay(
+      [candidate(1, opensAt(1))],
+      [plan(1)],
+      [day("ONE", [market(0, "yes"), market(1, "yes")])],
+      ACCEPTED
+    )
+    expect(sharp?.test.seen).toBe(1)
+    expect(sharp?.last).toBe(closesAt(1))
+  })
+
+  it("leaves a series out for the rules that go by the numbers that it is left out for", () => {
+    const odds = new Uint16Array(15).fill(70 * CENT)
+    const quiet = market(0, "yes", 50, {
+      odds,
+      nightly: { odds, expectedMove: null, lastWindowSd: null },
+    })
+    const edge = { kind: "edge", minEdge: 5, odds: "blended" } as const
+    const plans = [
+      plan(1, { bodyHash: "fixed", rule: ruleWith({ entry: edge }) }),
+      plan(2, {
+        bodyHash: "nightly",
+        rule: ruleWith({ entry: { ...edge, numbers: "nightly" } }),
+      }),
+    ]
+    const start = [candidate(1), candidate(2)]
+    const without = (left: Numbers) =>
+      judgeDay(
+        start,
+        plans,
+        [day("ONE", [quiet], (numbers) => (numbers === left ? null : FULL))],
+        ACCEPTED
+      )
+    const [fixed, nightly] = without("nightly")
+    expect(fixed?.test.seen).toBe(1)
+    expect(wealthOf(fixed)).toBeGreaterThan(1)
+    expect(nightly).toBe(start[1])
+
+    const [fixedOut, nightlyIn] = without(undefined)
+    expect(fixedOut).toBe(start[0])
+    expect(nightlyIn?.test.seen).toBe(1)
+    expect(wealthOf(nightlyIn)).toBeGreaterThan(1)
+  })
+
+  it("replays a rule with the trust that its numbers had when the market opened", () => {
+    const odds = new Uint16Array(15).fill(70 * CENT)
+    const markets = [
+      market(0, "yes", 50, { odds }),
+      market(1, "yes", 50, { odds }),
+    ]
+    const rule = ruleWith({
+      entry: { kind: "edge", minEdge: 5, odds: "blended" },
+    })
+    const asked: [Numbers, number][] = []
+    /** Trusted in the first window, and not at all in the second. */
+    const trustIn: SeriesDay["trustIn"] = (numbers, openTs) => {
+      asked.push([numbers, openTs])
+      return openTs === opensAt(0) ? FULL : []
+    }
+    const start = [candidate(1)]
+    const plans = [plan(1, { bodyHash: "edge", rule })]
+    const [first] = judgeDay(
+      start,
+      plans,
+      [day("ONE", markets.slice(0, 1), trustIn)],
+      ACCEPTED
+    )
+    const [second] = judgeDay(
+      start,
+      plans,
+      [day("ONE", markets, trustIn)],
+      ACCEPTED
+    )
+    expect(tradesOf(rule, markets.slice(0, 1), FULL)).toHaveLength(1)
+    expect(wealthOf(first)).toBeGreaterThan(1)
+    // The second window is a round, and an even one: the rule sent no order in it.
+    expect(second?.test.seen).toBe(2)
+    expect(second?.test.parts).toEqual(first?.test.parts)
+    expect(asked).toEqual([
+      [undefined, opensAt(0)],
+      [undefined, opensAt(0)],
+      [undefined, opensAt(1)],
+    ])
+  })
+
+  it("replays a body once in each market, for every candidate that has it", () => {
+    const one = market(0, "yes")
+    const two = market(0, "no", 30)
+    const judged = judgeDay(
+      [candidate(1), candidate(2)],
+      [plan(1), plan(2, { series: ["ONE", "TWO"] })],
+      [day("ONE", [one]), day("TWO", [two])],
+      ACCEPTED
+    )
+    expect(judged).toEqual(
+      byHand(
+        [candidate(1), candidate(2)],
+        [
+          [
+            closesAt(0),
+            [
+              {
+                place: 1,
+                line: 0,
+                mostOrders: 1,
+                trades: tradesOf(ALWAYS, [one]),
+              },
+              {
+                place: 2,
+                line: 0,
+                mostOrders: 2,
+                trades: tradesOf(ALWAYS, [one, two]),
+              },
+            ],
+          ],
+        ]
+      )
+    )
+    expect(wealthOf(judged[0])).not.toBe(wealthOf(judged[1]))
+  })
+
+  it("counts the orders of every series of the entry, also when one has no market that day", () => {
+    const one = market(0, "yes")
+    const [judged] = judgeDay(
+      [candidate(1)],
+      [plan(1, { series: ["ONE", "TWO"] })],
+      [day("ONE", [one]), day("TWO", [])],
+      ACCEPTED
+    )
+    const round = (mostOrders: number): CandidateRound => ({
+      place: 1,
+      line: 0,
+      mostOrders,
+      trades: tradesOf(ALWAYS, [one]),
+    })
+    expect([judged]).toEqual(
+      byHand([candidate(1)], [[closesAt(0), [round(2)]]])
+    )
+    expect([judged]).not.toEqual(
+      byHand([candidate(1)], [[closesAt(0), [round(1)]]])
+    )
+  })
+
+  it("asks the line of the entry of every contract", () => {
+    const wealthWith = (line: Price): number =>
+      wealthOf(
+        judgeDay(
+          [candidate(1)],
+          [plan(1, { line })],
+          [day("ONE", [market(0, "yes")])],
+          ACCEPTED
+        )[0]
+      )
+    // The contract cost 50¢ and paid a dollar: it made a little less than 50¢ after the fee.
+    expect(wealthWith(0)).toBeGreaterThan(1)
+    expect(wealthWith(40 * CENT)).toBeGreaterThan(1)
+    expect(wealthWith(60 * CENT)).toBeLessThan(1)
+    expect(wealthWith(0)).toBeGreaterThan(wealthWith(40 * CENT))
+  })
+
+  it("takes no round without a plan, in a market of another kind, or once a test has ended", () => {
+    const ended: JudgedCandidate = {
+      ...candidate(3),
+      stopped: { ts: MIDNIGHT, why: "below_least" },
+    }
+    const start = [candidate(1), candidate(2), ended]
+    const judged = judgeDay(
+      start,
+      [plan(2), plan(3)],
+      [
+        day("ONE", [
+          market(0, "yes", 50, { kind: "above" }),
+          market(1, "yes", 50, { kind: "range" }),
+        ]),
+      ],
+      ACCEPTED
+    )
+    expect(judged).toEqual(start)
+    judged.forEach((one, at) => {
+      expect(one).toBe(start[at])
+    })
+    // The same day with a market of its kind: only the one with a plan and a running test takes it.
+    const taken = judgeDay(
+      start,
+      [plan(2), plan(3)],
+      [day("ONE", [market(0, "yes")])],
+      ACCEPTED
+    )
+    expect(taken.map(({ test }) => test.seen)).toEqual([0, 1, 0])
+  })
+
+  it("ends the test of a plan whose rule sends more contracts than its orders allow", () => {
+    const three = ruleWith({ size: { kind: "contracts", contracts: 3 } })
+    const [judged] = judgeDay(
+      [candidate(1)],
+      [plan(1, { bodyHash: "three", rule: three })],
+      [day("ONE", [market(0, "yes"), market(1, "yes")])],
+      ACCEPTED
+    )
+    expect(judged?.stopped).toEqual({ ts: closesAt(0), why: "more_contracts" })
+    expect(judged?.test.seen).toBe(0)
+    expect(judged?.last).toBe(closesAt(0))
+  })
+
+  it("comes to the same answer from the same day, and changes nothing it was given", () => {
+    const start = [candidate(1), candidate(2)]
+    const plans = [plan(1), plan(2, { series: ["ONE", "TWO"] })]
+    const days = [
+      day("ONE", [market(0, "yes"), market(1, "no")]),
+      day("TWO", [market(1, "yes", 30)]),
+    ]
+    const frozen = JSON.stringify([start, plans])
+    const once = judgeDay(start, plans, days, ACCEPTED)
+    expect(judgeDay(start, plans, days, ACCEPTED)).toEqual(once)
+    expect(JSON.stringify([start, plans])).toBe(frozen)
+    expect(JSON.parse(JSON.stringify(once))).toEqual(once)
+    expect(judgeDay(start, plans, [], ACCEPTED)).toEqual(start)
+  })
+})
+
+describe("the sample rules on fair markets, day by day", () => {
+  it("earn no place and break no limit", () => {
+    const markets = fairMarkets({
+      seed: 20270105,
+      count: 960,
+      bars: 15,
+      stepMs: MINUTE,
+    })
+    const rules = SAMPLE_RULES.filter(({ rule }) => rule.market === "updown")
+    const plans = rules.map(({ id, rule }, at): CandidatePlan => ({
+      place: at + 1,
+      bodyHash: id,
+      rule: { ...rule, size: { kind: "contracts", contracts: 1 } },
+      series: ["FAIR"],
+      line: 0,
+    }))
+    let judged = plans.map(({ place }) =>
+      startJudgedCandidate(
+        { place, hash: `fair-${place.toString()}`, ts: OPEN },
+        null
+      )
+    )
+    // Ten days of 96 windows each.
+    for (let from = 0; from < markets.length; from += 96)
+      judged = judgeDay(
+        judged,
+        plans,
+        [day("FAIR", markets.slice(from, from + 96))],
+        ACCEPTED
+      )
+    expect(rules.length).toBeGreaterThanOrEqual(5)
+    expect(judged.filter(({ stopped }) => stopped !== null)).toEqual([])
+    expect(judged.filter(({ earned }) => earned !== null)).toEqual([])
+    expect(judged.filter(({ test }) => test.seen === 960)).toHaveLength(
+      rules.length
+    )
+    // Some of them traded: a wealth that never moved would say nothing.
+    expect(
+      judged.filter((one) => wealthOf(one) !== 1).length
+    ).toBeGreaterThanOrEqual(5)
+  })
+})

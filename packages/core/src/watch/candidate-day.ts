@@ -1,0 +1,129 @@
+/**
+ * One UTC day of the judge: replays every candidate on the finished markets of its
+ * series, and hands its rounds to candidate-judge.ts in the order of their closes.
+ *
+ * A candidate is replayed as the bot would trade it (`playWindow`), at one contract an
+ * order, with the trust that our own odds had when the market opened.
+ *
+ * What counts is decided before a replay, and never by what a market did:
+ *  - A market counts by its opening alone (`countsInRound`).
+ *  - The markets of a series can be left out for the rules that go by one kind of
+ *    numbers: `SeriesDay.trustIn` then answers null. Whoever calls this decides that
+ *    from what the store holds, before it knows a trade, and writes it down.
+ *
+ * Nothing here reads a clock or a store.
+ */
+import type { BacktestTrade, MarketBars } from "../backtest"
+import type { Trust } from "../learning/trust"
+import { numbersOf } from "../pricing/nightly"
+import type { Numbers } from "../pricing/nightly"
+import type { Rule } from "../rule"
+import { playWindow } from "../strategy/window"
+import type { Price } from "../units"
+import { countsInRound, judgeMoment } from "./candidate-judge"
+import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+
+/** What the judge needs of one entry of the list to replay it. */
+export interface CandidatePlan {
+  /** `CandidateEntry.place`. */
+  place: number
+  /** `CandidateEntry.bodyHash`. Two candidates with one body trade the same, so they share a replay. */
+  bodyHash: string
+  /** The entry's rule at one contract an order. */
+  rule: Rule
+  /** `CandidateEntry.series`. */
+  series: readonly string[]
+  /** `CandidateEntry.line`. */
+  line: Price
+}
+
+/** The finished markets of one series that closed on one day. */
+export interface SeriesDay {
+  series: string
+  markets: readonly MarketBars[]
+  /**
+   * How far our own odds were trusted when a market opened at `openTs`, by the numbers
+   * behind them. Null when the markets of this series are left out on this day for the
+   * rules that go by these numbers.
+   */
+  trustIn: (numbers: Numbers, openTs: number) => Trust | null
+}
+
+/**
+ * The most orders that a round of a candidate can hold: `Rule.maxEntries` in one
+ * market of each of its series. It follows from the entry alone, so it is known before
+ * a round opens, and it is the same on a day on which a series has no market.
+ */
+export const mostOrdersOf = ({
+  rule,
+  series,
+}: Pick<CandidatePlan, "rule" | "series">): number =>
+  rule.maxEntries * series.length
+
+/**
+ * The candidates after the markets of one day.
+ *
+ * `judged` holds the candidates in the order of their places. One without a plan takes
+ * no round. Give every series its whole day at once: the closes are taken in the order
+ * of time, all series together, and a later call for an earlier close would let a
+ * candidate see the rounds of the others that came after it.
+ *
+ * @param accepted The share of all found candidates that may be false: the owner's number.
+ */
+export function judgeDay(
+  judged: readonly JudgedCandidate[],
+  plans: readonly CandidatePlan[],
+  days: readonly SeriesDay[],
+  accepted: number
+): JudgedCandidate[] {
+  const planOf = new Map(plans.map((plan) => [plan.place, plan]))
+  const closes = new Map<number, { day: SeriesDay; market: MarketBars }[]>()
+  for (const day of days)
+    for (const market of day.markets) {
+      const together = closes.get(market.closeTs)
+      if (together) together.push({ day, market })
+      else closes.set(market.closeTs, [{ day, market }])
+    }
+
+  let next = [...judged]
+  for (const closeTs of [...closes.keys()].sort((a, b) => a - b)) {
+    const together = closes.get(closeTs) ?? []
+    /** What a body traded in a market of this close, by the market's place in `together`. */
+    const replayed = new Map<string, readonly BacktestTrade[]>()
+    const rounds: CandidateRound[] = []
+    for (const one of next) {
+      const plan = planOf.get(one.place)
+      if (!plan) continue
+      const numbers = numbersOf(plan.rule)
+      const trades: BacktestTrade[] = []
+      let hasMarket = false
+      for (const [at, { day, market }] of together.entries()) {
+        if (market.kind !== plan.rule.market) continue
+        if (!plan.series.includes(day.series)) continue
+        if (!countsInRound(one, market.openTs)) continue
+        const trust = day.trustIn(numbers, market.openTs)
+        if (trust === null) continue
+        hasMarket = true
+        const key = `${at.toString()} ${plan.bodyHash}`
+        let made = replayed.get(key)
+        if (!made) {
+          const named = [{ id: plan.bodyHash, rule: plan.rule }]
+          made =
+            playWindow(market, named, () => trust).trades.get(plan.bodyHash) ??
+            []
+          replayed.set(key, made)
+        }
+        trades.push(...made)
+      }
+      if (hasMarket)
+        rounds.push({
+          place: one.place,
+          line: plan.line,
+          mostOrders: mostOrdersOf(plan),
+          trades,
+        })
+    }
+    next = judgeMoment(next, rounds, closeTs, accepted)
+  }
+  return next
+}
