@@ -141,8 +141,8 @@ sudo git -C /opt/ktrader checkout --detach <commit>
 sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
 ```
 
-This does not restart the recorder. Both use the folder `/opt/ktrader`, so do not
-update the two at the same time.
+This does not restart the recorder. Both use the folder `/opt/ktrader`, so only one of
+the two changes its version at a time, and the other one waits.
 
 ### The alarm
 
@@ -161,7 +161,8 @@ aws cloudformation create-change-set --profile ktrader --region us-east-2 \
   --parameters \
     ParameterKey=Commit,UsePreviousValue=true \
     ParameterKey=ImageId,UsePreviousValue=true \
-    ParameterKey=AlarmEmail,ParameterValue="you@example.com"
+    ParameterKey=AlarmEmail,ParameterValue="you@example.com" \
+    ParameterKey=AlarmCopyEmail,ParameterValue=""
 aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
   --stack-name ktrader-recorder --change-set-name bot-alarm \
   --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
@@ -171,8 +172,12 @@ It may add `Alarms` and `NoHeartbeat` and change `Role`, `Recordings` and
 `RecordingsPolicy`, each with `False`. If it lists `Server`, stop: the recorder
 and the bot run there.
 
+`AlarmCopyEmail` is a second address that gets the same messages, or empty. Each
+address opens a link of its own before anything arrives there.
+
 To try the alarm without stopping the bot, stop only the sign of life. The
-message comes after about five minutes, and another one after the second command:
+message comes after five to seven minutes, and another one after the second
+command:
 
 ```bash
 sudo systemctl stop ktrader-bot-heartbeat.timer
@@ -222,7 +227,8 @@ pnpm bot:update <commit>
 It finds the server and runs `sudo ktrader-bot update <commit>` there. It needs
 the AWS CLI with the profile `ktrader`, and the Session Manager plugin
 (`brew install --cask session-manager-plugin`). It is done when it says
-`ktrader-bot: updated.`
+`ktrader-bot: updated.` When both bots already trade that version, it says
+`ktrader-bot: nothing to do.` and moves nothing.
 
 When the bot is too old for the trading settings, the Bot page shows the command
 for the server, with the commit that the web app runs. That commit is the one to

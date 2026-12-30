@@ -17,7 +17,7 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 | `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it    |
 | `New dependencies`              | A pull request adds no package with a known serious hole                                 |
 | `No secrets`                    | The new commits hold no key                                                              |
-| `The recorder's image`          | The image builds, starts and refuses to run without a key                                |
+| `The recorder's image`          | The image builds, starts, refuses to run without a key, and is replaced when it fails    |
 | `The bot's image`               | The same for the bot, and its sign of life                                               |
 
 - **Require branches to be up to date before merging**. Two pull requests can each be green
@@ -27,8 +27,9 @@ Require `Browser tests` and not its parts: the number of parts can change. Do no
 the check of `infra.yml`. It only runs when `infra/` changes, and a required check that does
 not run blocks the merge for ever.
 
-Do not require `Hand the bot's image to its server` either. It runs after a merge, not in a
-pull request, and gives the bot's server the image of a commit that passed everything else.
+Do not require `Hand the bot's image to its server` or `Hand the recorder's image to its server`
+either. They run after a merge, not in a pull request, and give the server the image of a commit
+that passed everything else.
 
 A check can only be chosen after it has run once, so merge the pull request that adds it first.
 

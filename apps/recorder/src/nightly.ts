@@ -20,7 +20,7 @@ import { optional, readText, readTime } from "@ktrader/kalshi/wire"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { FileEntry, Manifest } from "./archive"
-import { INDEX_STREAM, SPOT_STREAM } from "./families"
+import { INDEX_STREAM, maintenanceBetween, SPOT_STREAM } from "./families"
 import {
   DAY,
   dayAt,
@@ -284,11 +284,13 @@ const outside = (span: Span, others: readonly Span[]): Span[] =>
  * The time a stream was not whole, cut to the day. A gap that several files
  * repeat counts once, and gaps that overlap count as one stretch. What was lost
  * during Kalshi's weekly maintenance is expected, whatever else went wrong then:
- * a gap with another cause counts only for the time outside it.
+ * a gap with another cause counts only for the time outside it. A maintenance gap
+ * lasts until the data is whole again, which can be hours after Kalshi came back,
+ * so it excuses other gaps only while the maintenance itself lasts.
  */
-function gapFindings(
+export function gapFindings(
   stream: string,
-  entries: readonly FileEntry[],
+  entries: readonly Pick<FileEntry, "hour" | "stats">[],
   from: number,
   to: number
 ): { finding: Finding | null; note: string | null } {
@@ -324,6 +326,14 @@ function gapFindings(
     }))
     .filter(({ start, end }) => end > start || (start >= from && start < to))
   const maintenance = stretches.filter(({ cause }) => cause === "maintenance")
+  const windows = maintenanceBetween(from, to)
+  const excused = maintenance.flatMap(({ scope, ...gap }) =>
+    windows.flatMap((window) => {
+      const start = Math.max(gap.start, window.start)
+      const end = Math.min(gap.end, window.end)
+      return end >= start ? [{ scope, start, end }] : []
+    })
+  )
   const sum = (parts: readonly (Span & { cause: GapCause })[]) => {
     let [count, ms, reach] = [0, 0, -Infinity]
     for (const { start, end } of parts.toSorted((a, b) => a.start - b.start)) {
@@ -340,7 +350,7 @@ function gapFindings(
         outside(
           span,
           // Maintenance of one part of the stream excuses nothing in the others.
-          maintenance.filter(
+          excused.filter(
             (one) => one.scope === undefined || one.scope === scope
           )
         ).map((piece) => ({ ...piece, cause }))

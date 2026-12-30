@@ -52,6 +52,21 @@ describe("createBudget", () => {
     expect(time.now()).toBe(10_000)
   })
 
+  it("takes the whole cost out of the savings, also when it is more than may go out at once", async () => {
+    const time = clock()
+    const budget = createBudget({
+      capacity: 600,
+      perSecond: 10,
+      burst: { capacity: 200, perSecond: 100 },
+      ...time,
+    })
+    await budget.take(500)
+    expect(time.now()).toBe(0)
+    // 100 are left of the savings, so 100 more have to come in at 10 a second.
+    await budget.take(200)
+    expect(time.now()).toBe(10_000)
+  })
+
   it("never saves up more than the bucket holds", async () => {
     const time = clock()
     const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
