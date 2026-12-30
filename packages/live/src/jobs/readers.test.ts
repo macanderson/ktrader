@@ -78,7 +78,8 @@ beforeAll(async () => {
   try {
     // Made after the clock: the made-up Kalshi keeps the clock it was born with.
     const market = fakeMarket()
-    const past = fakePast({ ours: 0.7 })
+    // A few nights before the sealed weeks and all of them since, for `loadWeights`.
+    const learned = fakePast({ ours: 0.7, since: Date.UTC(2026, 11, 1) })
     for (let at = START; at <= END; at += MINUTE) {
       vi.setSystemTime(at)
       const tools = { store, clock: systemClock, deadline: at + 800 * SECOND }
@@ -87,7 +88,7 @@ beforeAll(async () => {
           ...tools,
           openHub: market.openHub,
           rest: market.rest,
-          load: past.load,
+          load: learned.load,
           history: market.history,
           viewer,
           openDb: () => Promise.resolve(null),
@@ -105,7 +106,7 @@ beforeAll(async () => {
         loadCalendar: (options) => loadCalendar({ ...options, fetch: offline }),
       })
     )
-    await finish(runHistory({ ...tools, load: past.load }))
+    await finish(runHistory({ ...tools, load: fakePast({ ours: 0.7 }).load }))
   } finally {
     vi.useRealTimers()
   }
