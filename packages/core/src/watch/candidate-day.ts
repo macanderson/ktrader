@@ -7,15 +7,16 @@
  *
  * What counts is decided before a replay, and never by what a market did:
  *  - A market counts by its opening alone (`countsInRound`).
- *  - The markets of a series can be left out for the rules that go by one kind of
- *    numbers: `SeriesDay.trustIn` then answers null. Whoever calls this decides that
- *    from what the store holds, before it knows a trade, and writes it down.
+ *  - A day counts for a candidate only when every market of it can be replayed as the
+ *    rule would have traded it. Whoever calls this says for each series what is not at
+ *    hand (`SeriesDay.leftOut`), from what the store holds and before it knows a trade.
+ *    A candidate with one such series takes no round on that day, in none of its
+ *    series: a round without one of them would be a test of another set of markets.
  *
  * Nothing here reads a clock or a store.
  */
 import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
-import { numbersOf } from "../pricing/nightly"
 import type { Numbers } from "../pricing/nightly"
 import type { Rule, Sizing } from "../rule"
 import { toRule } from "../strategy/body"
@@ -68,16 +69,77 @@ export function candidatePlanOf({
   }
 }
 
-/** The finished markets of one series that closed on one day. */
+/**
+ * What a replay of a rule reads beside the prices of its market. It decides what has
+ * to be at hand before a day counts for the rule.
+ */
+export interface RuleNeeds {
+  /** The numbers behind the odds of ours that it reads: `numbersOf`. A rule that reads none asks for the fixed ones, which every saved market has. */
+  numbers: Numbers
+  /** Whether it reads how far those odds were trusted. */
+  trust: boolean
+}
+
+/**
+ * A kind of entry that is new does not compile here until somebody has said what it
+ * reads. Nothing else of a rule reads our odds at one contract an order: an exit on
+ * a reversal asks the entry's signal again.
+ */
+export function needsOf({ entry }: Pick<Rule, "entry">): RuleNeeds {
+  switch (entry.kind) {
+    case "edge":
+      // Only both odds together are moved by the trust (`combine`).
+      return { numbers: entry.numbers, trust: entry.odds === "blended" }
+    case "price_move":
+    case "bitcoin_move":
+    case "leader":
+    case "last_window":
+    case "big_orders":
+    case "always":
+      return { numbers: undefined, trust: false }
+  }
+}
+
+/**
+ * The rules that the markets of a series are left out for on one day:
+ *  - `every`: all of them.
+ *  - `nightly`: those that go by the nightly numbers.
+ *  - `fixed_trust`, `nightly_trust`: those that read the trust in the odds of the
+ *    fixed or of the nightly numbers.
+ */
+export type LeftOutFor = "every" | "nightly" | "fixed_trust" | "nightly_trust"
+
+export const isLeftOutFor = (
+  leftOut: readonly LeftOutFor[],
+  { numbers, trust }: RuleNeeds
+): boolean =>
+  leftOut.includes("every") ||
+  (numbers === "nightly" && leftOut.includes("nightly")) ||
+  (trust &&
+    leftOut.includes(numbers === "nightly" ? "nightly_trust" : "fixed_trust"))
+
+/** The finished markets of one series that closed on one day. Give one for a series at most. */
 export interface SeriesDay {
   series: string
   markets: readonly MarketBars[]
+  /** The rules that these markets are left out for on this day. Decided before a replay of the day. */
+  leftOut: readonly LeftOutFor[]
   /**
    * How far our own odds were trusted when a market opened at `openTs`, by the numbers
-   * behind them. Null when the markets of this series are left out on this day for the
-   * rules that go by these numbers.
+   * behind them. Asked only for a rule that reads it (`RuleNeeds.trust`).
    */
-  trustIn: (numbers: Numbers, openTs: number) => Trust | null
+  trustIn: (numbers: Numbers, openTs: number) => Trust
+}
+
+/** Whether a candidate takes no round on this day: one of its series is left out for its rule. */
+export const isLeftOutOn = (
+  { rule, series }: Pick<CandidatePlan, "rule" | "series">,
+  days: readonly Pick<SeriesDay, "series" | "leftOut">[]
+): boolean => {
+  const needs = needsOf(rule)
+  return days.some(
+    (day) => series.includes(day.series) && isLeftOutFor(day.leftOut, needs)
+  )
 }
 
 /**
@@ -95,9 +157,10 @@ export const mostOrdersOf = ({
  * The candidates after the markets of one day.
  *
  * `judged` holds the candidates in the order of their places. One without a plan takes
- * no round. Give every series its whole day at once: the closes are taken in the order
- * of time, all series together, and a later call for an earlier close would let a
- * candidate see the rounds of the others that came after it.
+ * no round, and so does one that is left out on this day (`isLeftOutOn`). Give every
+ * series its whole day at once: the closes are taken in the order of time, all series
+ * together, and a later call for an earlier close would let a candidate see the rounds
+ * of the others that came after it.
  *
  * @param accepted The share of all found candidates that may be false: the owner's number.
  */
@@ -107,7 +170,11 @@ export function judgeDay(
   days: readonly SeriesDay[],
   accepted: number
 ): JudgedCandidate[] {
-  const planOf = new Map(plans.map((plan) => [plan.place, plan]))
+  const planOf = new Map(
+    plans
+      .filter((plan) => !isLeftOutOn(plan, days))
+      .map((plan) => [plan.place, { ...plan, needs: needsOf(plan.rule) }])
+  )
   const closes = new Map<number, { day: SeriesDay; market: MarketBars }[]>()
   for (const day of days)
     for (const market of day.markets) {
@@ -125,19 +192,19 @@ export function judgeDay(
     for (const one of next) {
       const plan = planOf.get(one.place)
       if (!plan) continue
-      const numbers = numbersOf(plan.rule)
       const trades: BacktestTrade[] = []
       let hasMarket = false
       for (const [at, { day, market }] of together.entries()) {
         if (market.kind !== plan.rule.market) continue
         if (!plan.series.includes(day.series)) continue
         if (!countsInRound(one, market.openTs)) continue
-        const trust = day.trustIn(numbers, market.openTs)
-        if (trust === null) continue
         hasMarket = true
         const key = `${at.toString()} ${plan.bodyHash}`
         let made = replayed.get(key)
         if (!made) {
+          const trust = plan.needs.trust
+            ? day.trustIn(plan.needs.numbers, market.openTs)
+            : []
           const named = [{ id: plan.bodyHash, rule: plan.rule }]
           made =
             playWindow(market, named, () => trust).trades.get(plan.bodyHash) ??
