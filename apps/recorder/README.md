@@ -37,19 +37,19 @@ recorded, but not their index: Kalshi still hands out its past. The prices that
 metals, energy, currencies, stock indexes and yields settle on are not recorded.
 `RECORDER_FAMILIES` replaces the list.
 
-All but the coins rest: metals, energy and currencies for an hour or two each
-day and from early Saturday to late Sunday (UTC), stock indexes and yields at
-night too, and all of them on holidays. A family without an open market is no
-fault. Health names no problem, its file for the hour holds no market, a gap
-ends once Kalshi's list was read, and the nightly line says `Expected: no market
-all day in KXINX15M`.
+All but the coins rest: metals, energy and currencies from early Saturday to late
+Sunday (UTC), most of them for an hour each evening too, stock indexes and yields
+outside New York's day, and all of them on holidays. Such a family without an
+open market is no fault. Health names no problem, its file for the hour holds no
+market, a gap ends once Kalshi's list was read, and the nightly line says
+`Expected: no market all day in KXINX15M`. `rests` in `src/families.ts` tells
+them from the coins, where a day without a market is a fault.
 
 The last row are ladders: a new set of prices for every hour, most of which
 nobody trades. Of the coins and gold only the hourly contracts are recorded, not
-those of a day or a week that Kalshi lists under the same name. Hourly ladders
-that hardly trade, and `KXNASDAQ100U` with its thousands of open contracts, are
-left out, because the server is shared with the bots. `apps/tape` stores every
-market that Kalshi has, as raw frames.
+those of a day or a week that Kalshi lists under the same name. `FAMILIES` in
+`src/families.ts` says which hourly ladders are left out and why. `apps/tape`
+stores every market that Kalshi has, as raw frames.
 
 A recorder that runs in shifts on Vercel keeps to the first six families, because
 every stream costs there: see `docs/recorder-on-vercel.md`.

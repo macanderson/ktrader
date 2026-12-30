@@ -63,11 +63,14 @@ const RESTING = [
  * Kalshi, so only the coins below have theirs recorded. The prices behind the
  * resting families are not recorded.
  *
- * Left out, because this server is shared with the bots: hourly ladders that
- * hardly trade, such as those on yields, currencies, silver and oil, the hourly
- * ranges of a coin, whose rungs its ladder has already, and `KXNASDAQ100U`,
- * which has thousands of contracts open at once. `apps/tape` stores every
- * market. After a lost connection the lists are read in this order.
+ * Left out: hourly ladders that hardly trade, such as those on yields,
+ * currencies, silver and oil, the hourly ranges of a coin, whose rungs its
+ * ladder has already, and `KXNASDAQ100U`. At night that one has more contracts
+ * open than all of these together, and each book is read again in full every
+ * `RECORDER_VERIFY_SECONDS`, which would hold up Bitcoin's changes on the same
+ * connection. `apps/tape` stores every market.
+ *
+ * After a lost connection the lists are read in this order.
  */
 export const FAMILIES = [...ALWAYS_OPEN, ...RESTING] as const
 
@@ -142,13 +145,19 @@ export const isLadder = (family: string): boolean =>
 /** How far ahead a family's contracts are listed. The nightly check has to look as far as the recorder. */
 export const horizonOf = (family: string): number => LADDERS[family] ?? LONGEST
 
-/** Whether a contract trades longer than its family's are recorded. False while Kalshi has not said. */
+/**
+ * Whether a contract of a ladder trades longer than those that are recorded.
+ * False while Kalshi has not said, and in every family that is no ladder.
+ */
 export const isTooLong = (
   family: string,
   openTs: number | null,
   closeTs: number | null
 ): boolean =>
-  openTs !== null && closeTs !== null && closeTs - openTs > horizonOf(family)
+  isLadder(family) &&
+  openTs !== null &&
+  closeTs !== null &&
+  closeTs - openTs > horizonOf(family)
 
 /** Kalshi does not keep to the second. */
 const MAINTENANCE_SLACK = 5 * MINUTE

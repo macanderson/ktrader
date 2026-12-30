@@ -107,6 +107,7 @@ describe("how far ahead a family is listed", () => {
     expect(isTooLong("KXETHD", null, T)).toBe(false)
     expect(isTooLong("KXETHD", T, null)).toBe(false)
     expect(isTooLong("KXBTCD", T, T + 169 * HOUR)).toBe(false)
+    expect(isTooLong("KXBTCD", T, T + 720 * HOUR)).toBe(false)
     // Monday's contracts on a stock index open on Friday.
     expect(isTooLong("KXINXU", T, T + 87 * HOUR)).toBe(false)
   })
