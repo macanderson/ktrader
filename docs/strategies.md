@@ -153,9 +153,8 @@ pages and in the tests.
 
 - **A new idea is a new strategy version**, added at the end. Never change the rule of one
   that exists: its results would then belong to something else.
-- **What is in it** stays, whatever its tests say. Nothing is hidden, locked or asked twice
-  because of a result. The K scores below tell its owner how it did. A strategy version that
-  could not be tested yet says so.
+- **What is in it** stays, because runs, orders and tests name it. What is listed and can be
+  picked is less: see "The bar" below.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
 - **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
@@ -166,9 +165,35 @@ pages and in the tests.
 `packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
 says how.
 
+## The bar
+
+ktrader lists and offers only strategies that made something in their tests and come within a
+tenth of the best one for the same contracts (the owner's decision of 30 December 2026).
+`packages/core/src/strategy/proven.ts` holds the rule. A strategy version passes in one of two ways:
+
+- **Alone:** its K Profit Score is above 1 and at least nine tenths of the best one on the
+  same series.
+- **In a setup:** it is a part of a setup that passes against the other setups of its asset
+  class. A setup is tested as one account, so it is judged as one.
+
+Two things use the rule:
+
+- **`retired` in the catalog** marks a version that did not pass. `OFFERED_VERSIONS` leaves it
+  out, and every list and every form that offers a strategy reads that: the Strategies page, the
+  Backtest page, "Change strategies" and the proposals. A person or an agent sets the mark in a
+  pull request, after a look at the nightly scores. Nothing sets it by itself.
+- **`standingsFrom`** in `packages/live/src/standings.ts` says how each version stands by the
+  scores of last night. The Strategies page and `strategies_list` show it, so a version that has
+  fallen behind, or a retired one that would pass again, is seen the next morning.
+
+What the mark does not do: a bot that trades a retired version goes on with it, and an agent can
+still name it in a command. The Strategies page lists it while a bot trades it or will at its next
+start. The nights go on testing it. A setup marked `forOldBots` did not pass either. Only a bot
+whose engine is too old for every other setup is offered it (`offeredTo`).
+
 ## The K Profit Score and the K Safety Score
 
-Two numbers from 1 to 100 that inform and never decide. `packages/core/src/sim/k-scores.ts`
+Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades. `packages/core/src/sim/k-scores.ts`
 works them out, from the same test with an account as the rest of the result: 2,000
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
 replays that lie far apart.
@@ -361,7 +386,7 @@ York day counts as one observation. `readStrategyResults` in
 the rule with a `bodyHash`.
 
 `/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
-commands use: `version:learned-odds@2` or `saved:<id>`.
+commands use: `version:learned-odds@12` or `saved:<id>`. A retired version has no such link.
 
 ## What the last days propose
 

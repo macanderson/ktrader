@@ -70,21 +70,19 @@ function Setup({
 }
 
 /**
- * The card stands on top of the page while the bot has none of the setups. Once it has
- * one, the card stands under "Setup" instead, where the others stay in reach.
+ * It stands under "Settings", and marks the setup that the bot has. How each one did in
+ * its tests is told on the Strategies page.
  */
 export function BestSetup({
   reading,
   tests,
   now,
-  place,
   onCommand,
 }: {
   reading: BotReading
   /** Null when they could not be read. */
   tests: SetupTests | null
   now: number
-  place: "top" | "setup"
   onCommand: SendCommand
 }) {
   const [done, setDone] = React.useState<string | null>(null)
@@ -94,7 +92,6 @@ export function BestSetup({
   )
   const button = SETUP_BUTTONS[reading.side]
   const words = setupWords(reading, now, tests)
-  const hasOne = words?.choices.some(({ has }) => has !== null) ?? false
   return (
     <>
       <p
@@ -103,7 +100,7 @@ export function BestSetup({
       >
         {done}
       </p>
-      {words !== null && hasOne === (place === "setup") && (
+      {words !== null && (
         <Panel title="Our best setup" description={words.description}>
           <div className="grid gap-5 rounded-xl border bg-card p-5 md:p-7">
             <ul className="grid divide-y">

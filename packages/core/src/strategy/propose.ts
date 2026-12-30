@@ -50,6 +50,8 @@ export interface ProposalVersion {
   strategyId: string
   hash: string
   rule: Rule
+  /** Such a version can stand in a place, and is never proposed for one (`CatalogVersion.retired`). */
+  retired?: true
 }
 
 /**
@@ -167,6 +169,8 @@ export function proposeSwaps<Version extends ProposalVersion>({
     )
     let best: SwapProposal<Version> | null = null
     for (const to of catalog) {
+      // A place can hold a version that nobody can pick any more. None is proposed.
+      if (to.retired) continue
       if (to.strategyId !== from.strategyId || to.hash === from.hash) continue
       if (!isSameKind(from.rule, to.rule) || !canTrade(to.rule)) continue
       if (beside.some(({ rule }) => wantTheSame(rule, to.rule))) continue

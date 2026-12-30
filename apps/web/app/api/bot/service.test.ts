@@ -1498,11 +1498,9 @@ describe("a command", () => {
       }
       await writeBotStatus(tools.store, owner, newest)
       // What the card "Our best setup" sends for it.
-      const command = setupWords(
-        valueOf(await readBot(tools)),
-        NOW,
-        {}
-      )?.choices.find((choice) => choice.name === name)?.command
+      const command = setupWords(valueOf(await readBot(tools)), NOW, {}, [
+        setup,
+      ])?.choices.find((choice) => choice.name === name)?.command
       const plan = planOfSetup(setup, newest)?.plan
       if (!command || !plan) throw new Error("The card does not offer it.")
       const { reading, commands } = valueOf(await sendCommand(tools, command))
@@ -1522,8 +1520,9 @@ describe("a command", () => {
       })
       // It is on now, so there is nothing to start.
       expect(
-        setupWords(reading, NOW, {})?.choices.find(({ has }) => has !== null)
-          ?.name
+        setupWords(reading, NOW, {}, [setup])?.choices.find(
+          ({ has }) => has !== null
+        )?.name
       ).toBe(name)
     }
   )
@@ -1563,7 +1562,8 @@ describe("a command", () => {
         const command = setupWords(
           valueOf(await readBot(tools)),
           tools.clock.now,
-          {}
+          {},
+          [setup]
         )?.choices.find((choice) => choice.name === name)?.command
         const plan = planOfSetup(setup, newest)?.plan
         if (!command || !plan) throw new Error("The card does not offer it.")
@@ -1583,8 +1583,8 @@ describe("a command", () => {
           "missing"
         )
         expect(
-          setupWords(reading, now, {})?.choices.flatMap(({ has, name }) =>
-            has === null ? [] : [[name, has]]
+          setupWords(reading, now, {}, [setup])?.choices.flatMap(
+            ({ has, name }) => (has === null ? [] : [[name, has]])
           )
         ).toEqual([
           [

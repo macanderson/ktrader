@@ -45,6 +45,8 @@ const NEWEST = {
   sets: true,
   grows: true,
 }
+/** What such a bot is offered. The one for old bots is left out. */
+const OFFERED = BEST_SETUPS.filter(({ forOldBots }) => !forOldBots)
 const STRATEGY = "version:learned-odds@5"
 const SET = [
   { strategy: STRATEGY, markets: [{ series: "KXBTC15M" }] },
@@ -223,9 +225,9 @@ describe("several strategies", () => {
       }
     }
     expect(bestSetups.setups.map(({ name }) => name)).toEqual(
-      BEST_SETUPS.map(({ name }) => name)
+      OFFERED.map(({ name }) => name)
     )
-    for (const [index, setup] of BEST_SETUPS.entries()) {
+    for (const [index, setup] of OFFERED.entries()) {
       const { said, stored } = await card(
         "bot_start_over",
         bestSetups.setups[index]?.inputOfBotStartOver ?? {}
@@ -262,9 +264,9 @@ describe("several strategies", () => {
       }
     }
     expect(bestSetups.setups).toMatchObject(
-      BEST_SETUPS.map(({ name }) => ({ name, botHasIt: null }))
+      OFFERED.map(({ name }) => ({ name, botHasIt: null }))
     )
-    for (const [index, setup] of BEST_SETUPS.entries()) {
+    for (const [index, setup] of OFFERED.entries()) {
       const {
         inputOfBotAssignStrategy: one,
         inputOfBotAssignStrategies: several,
@@ -291,10 +293,10 @@ describe("several strategies", () => {
       }
       return bestSetups.setups.map(({ name, kScores }) => ({ name, kScores }))
     }
-    const [seven, five, both, alone] = BEST_SETUPS.map(({ name }) => name)
+    const [seven, five, both] = OFFERED.map(({ name }) => name)
     const none = { none: "K scores: not tested yet." }
     expect(await scoresOf()).toEqual(
-      [seven, five, both, alone].map((name) => ({ name, kScores: none }))
+      [seven, five, both].map((name) => ({ name, kScores: none }))
     )
     await writeSetupTests(tools.store, OWNER)
     const testedOn =
@@ -307,7 +309,6 @@ describe("several strategies", () => {
       { name: five, kScores: { ...scored(40, 60), testedOn: later } },
       { name: seven, kScores: { ...scored(35, 55), testedOn: later } },
       { name: both, kScores: { ...scored(30, 70), testedOn } },
-      { name: alone, kScores: { ...scored(20, 80), testedOn } },
     ])
   })
 

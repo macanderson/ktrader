@@ -12,7 +12,9 @@ import { PRICE_ONE } from "@ktrader/core/units"
 import {
   bodyHash,
   findVersion,
+  OFFERED_VERSIONS,
   STRATEGY_VERSIONS,
+  versionName,
 } from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
@@ -22,9 +24,11 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  publishDataset,
   recordTrial,
   saveBotHistory,
   saveRule,
+  saveShard,
   setBotMoney,
   startPaperRun,
   writeBotStatus,
@@ -36,6 +40,8 @@ import {
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, trial } from "@ktrader/db/testing/samples"
+import { windowAt } from "@ktrader/live/testing/fake-past"
+import { writeSampleScores } from "@ktrader/live/testing/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -132,7 +138,7 @@ const runOf = (id: string, mode: "paper" | "live", rule: Rule, ts = NOW) => ({
 })
 
 describe("the Strategies page", () => {
-  it("lists every version of the catalog, also before anything is known", async () => {
+  it("lists the versions that are offered, and one that is not while a bot trades it", async () => {
     const found = await readStrategiesPage(
       toolsFor("new", blobStore(), () => Promise.resolve(null))
     )
@@ -140,16 +146,60 @@ describe("the Strategies page", () => {
     expect(found.own).toEqual([])
     expect(found.paperRunEnds).toBeNull()
     const rows = found.strategies.flatMap((one) => one.rows)
-    expect(rows.map(({ ref }) => ref)).toEqual(
-      STRATEGY_VERSIONS.map(({ id }) => `version:${id}`)
-    )
+    // What a bot trades to which nothing was assigned.
+    const first = "version:learned-odds@5"
+    expect(rows.map(({ ref }) => ref)).toEqual([
+      first,
+      ...OFFERED_VERSIONS.map(({ id }) => `version:${id}`),
+    ])
     for (const row of rows)
       expect(row).toMatchObject({
         coins: [],
         backtested: null,
-        // What a bot trades to which nothing was assigned.
-        assigned: row.ref === "version:learned-odds@5" ? ["paper", "real"] : [],
+        isOffered: row.ref !== first,
+        assigned: row.ref === first ? ["paper", "real"] : [],
       })
+    // Both bots move on, so the version that is not offered is gone.
+    const store = blobStore()
+    const tools = toolsFor("moved", store, () => Promise.resolve(null))
+    const [offered] = OFFERED_VERSIONS
+    if (!offered) throw new Error("Nothing is offered.")
+    for (const { viewer } of [tools.paper, tools.real])
+      await assignRule(store, viewer, NOW, offered.rule)
+    const { strategies } = await readStrategiesPage(tools)
+    expect(
+      strategies.flatMap((one) => one.rows.map(({ title }) => title))
+    ).toEqual(OFFERED_VERSIONS.map(versionName))
+  })
+
+  it("says of each nightly test whether the strategy passes the bar there", async () => {
+    const who = { userId: "barred", role: "owner" } as const
+    const store = blobStore()
+    const tools = toolsFor("barred", store, () => Promise.resolve(null))
+    const [best, behind, untested] = OFFERED_VERSIONS.filter(
+      ({ rule }) => rule.market === "updown"
+    )
+    if (!best || !behind || !untested) throw new Error("Too few are offered.")
+    const id = "btc-15m"
+    await publishDataset(
+      store,
+      {
+        ...{ id, title: "Bitcoin, 15 minutes", kind: "updown", stepMs: 60_000 },
+        ...{ lockedFrom: NOW, source: "Made up for a test." },
+      },
+      [await saveShard(store, id, [windowAt(NOW - HOUR, 0.5)])]
+    )
+    const profits = { [best.hash]: 60, [behind.hash]: 53 }
+    await writeSampleScores(store, who, id, profits, NOW - HOUR)
+    const { strategies } = await readStrategiesPage(tools)
+    const standing = (id: string) =>
+      strategies
+        .flatMap(({ rows }) => rows)
+        .find(({ ref }) => ref === `version:${id}`)
+        ?.nightly.find(({ series }) => series === "KXBTC15M")?.standing
+    expect(standing(best.id)).toEqual({ kind: "alone", setups: [] })
+    expect(standing(behind.id)).toEqual({ kind: "behind", best: 60 })
+    expect(standing(untested.id)).toEqual({ kind: "no_score" })
   })
 
   it("puts results, backtests and runs with the strategy they belong to", async () => {
@@ -257,7 +307,8 @@ describe("the Strategies page", () => {
     expect(ether?.followed?.stats.net).toBeCloseTo(0.7 * PRICE_ONE - 6_100, 6)
     // One of four pays a dollar, and each cost 50 cents and one of fees.
     expect(xrp?.followed?.stats.net).toBeCloseTo(0.25 * PRICE_ONE - 5_100, 6)
-    expect(row("version:learned-odds@2")?.assigned).toEqual([])
+    // It is not offered, and no bot trades it.
+    expect(row("version:learned-odds@2")).toBeUndefined()
     expect(own.map(({ ref, name }) => [ref, name])).toEqual([
       ["saved:own", "Mine"],
       ["run:r1", null],
@@ -319,10 +370,10 @@ describe("the Strategies page", () => {
         },
       ],
     })
-    const { strategies } = await readStrategiesPage(tools)
-    const coins = strategies
-      .flatMap(({ rows }) => rows)
-      .find(({ ref }) => ref === "version:learned-odds@4")?.coins
+    const [favorites] = await readStrategyResults(tools, {
+      hash: bodyHash(FAVORITES),
+    })
+    const coins = favorites?.row.coins
     expect(coins).toMatchObject([
       {
         series: "KXBTC15M",
@@ -547,7 +598,7 @@ describe("the Strategies page", () => {
       toolsFor("away", store, away)
     )
     expect(strategies.flatMap((one) => one.rows)).toHaveLength(
-      STRATEGY_VERSIONS.length
+      OFFERED_VERSIONS.length
     )
     expect(strategies.flatMap((one) => one.rows)[0]?.assigned).toEqual([])
     expect(problems).toHaveLength(3)
@@ -597,12 +648,11 @@ describe("a bot that trades several strategies at once", () => {
         recordedTs: NOW,
       }))
     )
-  const coinsOf = async (tools: Record<BotSide, BotTools>, ref: string) => {
-    const { strategies, own, problems } = await readStrategiesPage(tools)
-    expect(problems).toEqual([])
-    return [...strategies.flatMap(({ rows }) => rows), ...own].find(
-      (row) => row.ref === ref
-    )?.coins
+  /** Found by its rule: neither is offered any more, and what it did is kept all the same. */
+  const coinsOf = async (tools: Record<BotSide, BotTools>, rule: Rule) => {
+    const [found] = await readStrategyResults(tools, { hash: bodyHash(rule) })
+    expect(found?.problems).toEqual([])
+    return found?.row.coins
   }
 
   it("shows each strategy with the trades that its own orders made, coin by coin", async () => {
@@ -624,7 +674,7 @@ describe("a bot that trades several strategies at once", () => {
       ...{ [ether[0]!]: "yes", [ether[1]!]: "yes" },
     })
     // Half of Bitcoin's four won, and each contract cost 56 cents.
-    expect(await coinsOf(tools, "version:learned-odds@4")).toMatchObject([
+    expect(await coinsOf(tools, FAVORITES)).toMatchObject([
       {
         series: "KXBTC15M",
         traded: {
@@ -637,7 +687,7 @@ describe("a bot that trades several strategies at once", () => {
       },
     ])
     // Both of Ethereum's won, for the strategy that bought them and no other.
-    expect(await coinsOf(tools, "version:learned-odds@2")).toMatchObject([
+    expect(await coinsOf(tools, EVERY_MINUTE)).toMatchObject([
       {
         series: "KXETH15M",
         traded: {
@@ -672,10 +722,10 @@ describe("a bot that trades several strategies at once", () => {
     await settle({ "KXBTC15M-STOP-1": "yes", [market]: "yes" })
     // Bought at 56 cents and sold at 50, so that it ended at yes brought nothing. The
     // six cents are for two contracts: a sale of YES counts as a purchase of NO.
-    expect(await coinsOf(tools, "version:learned-odds@2")).toMatchObject([
+    expect(await coinsOf(tools, EVERY_MINUTE)).toMatchObject([
       { traded: { paper: { each: { trades: 1, winRate: 0, net: -300 } } } },
     ])
-    expect(await coinsOf(tools, "version:learned-odds@4")).toMatchObject([
+    expect(await coinsOf(tools, FAVORITES)).toMatchObject([
       { traded: { paper: { each: { trades: 1, winRate: 1, net: 4_400 } } } },
     ])
   })
@@ -722,7 +772,7 @@ describe("a bot that trades several strategies at once", () => {
     })
     await settle({ [tickers[0]]: "yes", [tickers[1]]: "no" })
     // One trade in two days on each coin.
-    expect(await coinsOf(tools, "version:learned-odds@4")).toMatchObject([
+    expect(await coinsOf(tools, FAVORITES)).toMatchObject([
       { series: "KXBTC15M", traded: { paper: { tradesADay: 0.5 } } },
       { series: "KXETH15M", traded: { paper: { tradesADay: 0.5 } } },
     ])

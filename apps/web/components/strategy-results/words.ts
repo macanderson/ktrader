@@ -5,6 +5,7 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import { byKProfit, type KScores, type RunMoney } from "@ktrader/core/account"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -436,9 +437,13 @@ export function tradingWords({
   return `${now.charAt(0).toUpperCase()}${now.slice(1)} ${trading.length > 1 ? "trade" : "trades"} it now.${waiting.length > 0 ? ` It ${told}` : ""}`
 }
 
-/** The Backtest page with this rule loaded. Null for a rule that the page cannot find by a name. */
+const VERSION = "version:"
+
+/** The Backtest page with this rule loaded. Null for a rule that the page does not offer by a name. */
 export const testAddress = (ref: StrategyRow["ref"]): string | null =>
-  /^(?:version|saved):/.test(ref)
+  ref.startsWith("saved:") ||
+  (ref.startsWith(VERSION) &&
+    findVersion(ref.slice(VERSION.length))?.retired !== true)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 
@@ -537,8 +542,9 @@ function linesOfRow(row: StrategyRow, name: string): RankedLine[] {
   const own = mine(row.backtested)
   if (row.nightly.length === 0)
     return [lineOf(row, name, own?.market ?? null, own)]
-  return row.nightly.map(({ series, market, line }) => {
-    const [night] = nightTests([{ series, market, line }])
+  return row.nightly.map((test) => {
+    const { series, market, line } = test
+    const [night] = nightTests([test])
     return lineOf(
       row,
       name,
@@ -554,14 +560,10 @@ export const rankedLines = ({
   strategies,
   own,
 }: Pick<StrategiesRead, "strategies" | "own">): RankedLine[] => [
-  ...strategies.flatMap(({ name, rows }) =>
-    rows.flatMap((row, at) =>
-      linesOfRow(row, `${name} ${at + 1}: ${row.name ?? ""}`)
-    )
+  ...strategies.flatMap(({ rows }) =>
+    rows.flatMap((row) => linesOfRow(row, row.title))
   ),
-  ...own.flatMap((row) =>
-    linesOfRow(row, row.name ?? "A rule that a bot traded")
-  ),
+  ...own.flatMap((row) => linesOfRow(row, row.title)),
 ]
 
 export type ScoreName = "profit" | "safety"

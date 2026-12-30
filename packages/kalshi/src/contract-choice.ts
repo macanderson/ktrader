@@ -44,7 +44,10 @@ export const seriesChosen = (choice: ContractChoice): string[] => [
     isChosen(choice, series) ? [series] : []
   ),
   ...choice.asset.filter(
-    (id) => placeOf(id) === SERIES_FACTS.length && isChosen(choice, id)
+    (id) =>
+      !SERIES_FACTS.some(({ asset }) => asset.id === id) &&
+      placeOf(id) === SERIES_FACTS.length &&
+      isChosen(choice, id)
   ),
 ]
 

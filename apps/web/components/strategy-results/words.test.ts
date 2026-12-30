@@ -80,6 +80,8 @@ const hourly = (more: Partial<OnCoin> = {}): OnCoin =>
 
 const row = (more: Partial<StrategyRow> = {}): StrategyRow => ({
   ref: "version:learned-odds@2",
+  title: "Learned odds 2: every minute",
+  isOffered: true,
   name: "Every minute",
   note: null,
   rule: EVERY_MINUTE,
@@ -488,9 +490,11 @@ describe("who trades it", () => {
 })
 
 it("links to the Backtest page only with a rule that the page can find", () => {
-  expect(testAddress("version:learned-odds@2")).toBe(
-    "/backtest?rule=version%3Alearned-odds%402"
+  expect(testAddress("version:learned-odds@12")).toBe(
+    "/backtest?rule=version%3Alearned-odds%4012"
   )
+  // The form does not offer it any more.
+  expect(testAddress("version:learned-odds@2")).toBeNull()
   expect(testAddress("saved:one")).toBe("/backtest?rule=saved%3Aone")
   expect(testAddress("run:one")).toBeNull()
   expect(testAddress("trial:one")).toBeNull()
@@ -631,16 +635,19 @@ describe("the nightly tests", () => {
     series,
     market,
     line: { ts, stats: stats(), tradesADay: 4, account: account(middle) },
+    standing: { kind: "alone", setups: [] },
   })
   const problem: StrategyRow["nightly"][number] = {
     series: "KXSOL15M",
     market: "Solana",
     line: { ts: DEC_5, problem: "No day of this data has the odds." },
+    standing: { kind: "no_score" },
   }
   const untested: StrategyRow["nightly"][number] = {
     series: "KXXRP15M",
     market: "XRP",
     line: null,
+    standing: { kind: "no_score" },
   }
   const BTC = night("KXBTC15M", "Bitcoin")
   const ETH = night("KXETH15M", "Ethereum", DEC_5, 300)

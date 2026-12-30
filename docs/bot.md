@@ -148,7 +148,7 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                                                                                        |
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
-The card "Our best setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
+The card "Our best setup" under "Setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
 setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
 scores of its nightly test (`docs/jobs.md`, "The scores job") and the days of prices that they come
 from, and names a strategy that is in the test only from a later day on. A bot with an older engine
@@ -168,8 +168,8 @@ Each setup has one button, which sends the strategies that the card shows (`comm
   owner's settings are others.
 
 `planOfSetup` takes of each strategy the first version that the bot's engine can trade (`bestFor`).
-The card leaves out a setup that this bot cannot trade, and says that a newer bot trades it. Once the
-bot has one of the setups, the card is under the tab "Setup" and marks that one. To offer another
+The card leaves out a setup that this bot cannot trade, and says that a newer bot trades it. It marks
+the setup that the bot has. To offer another
 setup, add it to the list. To offer a better version, put its id first in the `versions` of its
 strategy.
 

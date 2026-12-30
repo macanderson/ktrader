@@ -3,6 +3,9 @@
  * Kalshi's prices, coin by coin, how its nightly tests and its backtests came out, what the two bots made
  * with it, and which bot it is assigned to. A store that is missing or does not
  * answer leaves its part out and says so in `problems`.
+ *
+ * The page lists the strategies that are offered (`OFFERED_VERSIONS`), and one that is
+ * not only while a bot trades it or will at its next start.
  */
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
@@ -12,11 +15,11 @@ import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
   bodyHash,
   type CatalogVersion,
-  findVersion,
   STRATEGIES,
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
+import type { Standing } from "@ktrader/core/strategy/proven"
 import {
   type RecentEdge,
   recentEdges,
@@ -41,7 +44,12 @@ import type { Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { DATASETS } from "@ktrader/live/jobs/history"
-import { readScores, type StrategyScore } from "@ktrader/live/scores"
+import {
+  readScores,
+  readSetScores,
+  type StrategyScore,
+} from "@ktrader/live/scores"
+import { standingsFrom } from "@ktrader/live/standings"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
@@ -92,6 +100,8 @@ export interface NightlyTest {
   market: string
   /** Null while no night has tested it. */
   line: NightlyLine | null
+  /** Whether it passes the bar there, against every other strategy that the nights tested. */
+  standing: Standing
 }
 
 export type NightlyLine = { ts: number } & (
@@ -128,6 +138,10 @@ export interface OnCoin {
 
 export interface StrategyRow {
   ref: StrategyRef
+  /** "Learned odds 2: every minute", or the name of a rule of your own. */
+  title: string
+  /** False for a version that nobody can pick any more. It is listed while a bot trades it. */
+  isOffered: boolean
   /** Null for a rule that was only ever traded and never given a name. */
   name: string | null
   note: string | null
@@ -376,21 +390,34 @@ interface NightlyDataset {
   lines: Record<string, StrategyScore>
 }
 
-/** In the order of `DATASETS`: Bitcoin's two first. */
+interface Nightly {
+  /** In the order of `DATASETS`: Bitcoin's two first. */
+  datasets: readonly NightlyDataset[]
+  standing: (hash: string, series: string) => Standing
+}
+const NO_NIGHTLY: Nightly = {
+  datasets: [],
+  standing: () => ({ kind: "no_score" }),
+}
+
 async function readNightly(
   { store }: Pick<BotTools, "store">,
   viewer: Viewer
-): Promise<NightlyDataset[]> {
-  const found = await Promise.all(
-    DATASETS.map(async ({ id, series }) => {
-      const [manifest, record] = await Promise.all([
-        loadDataset(store, id),
-        readScores(store, viewer, id),
-      ])
-      return manifest ? { series, lines: record?.strategies ?? {} } : null
-    })
-  )
-  return found.filter((one) => one !== null)
+): Promise<Nightly> {
+  const [found, sets] = await Promise.all([
+    Promise.all(
+      DATASETS.map(async ({ id, series }) => {
+        const [manifest, record] = await Promise.all([
+          loadDataset(store, id),
+          readScores(store, viewer, id),
+        ])
+        return manifest ? { series, lines: record?.strategies ?? {} } : null
+      })
+    ),
+    readSetScores(store, viewer),
+  ])
+  const datasets = found.filter((one) => one !== null)
+  return { datasets, standing: standingsFrom(datasets, sets) }
 }
 
 const nightlyLine = (score: StrategyScore | undefined): NightlyLine | null => {
@@ -408,7 +435,8 @@ const nightlyLine = (score: StrategyScore | undefined): NightlyLine | null => {
 
 const nightlyOf = (
   { hash, rule }: CatalogVersion,
-  datasets: readonly NightlyDataset[]
+  datasets: readonly NightlyDataset[],
+  standing: Nightly["standing"]
 ): NightlyTest[] =>
   datasets
     .filter(({ series }) => seriesOfMarket(rule.market).includes(series))
@@ -416,6 +444,7 @@ const nightlyOf = (
       series,
       market: marketName(series, rule),
       line: nightlyLine(lines[hash]),
+      standing: standing(hash, series),
     }))
 
 /** Bitcoin's series first, then the others in the order they are followed in. A series that is not followed comes last. */
@@ -503,13 +532,6 @@ interface Everything extends StrategiesRead {
   assigned: Record<BotSide, (string | null)[] | null>
 }
 
-const titleOf = ({ ref, name }: StrategyRow): string => {
-  const version = ref.startsWith("version:")
-    ? findVersion(ref.slice("version:".length))
-    : null
-  return version ? versionName(version) : (name ?? "A rule of your own")
-}
-
 export async function readStrategiesPage(
   bots: Record<BotSide, BotTools>
 ): Promise<StrategiesRead> {
@@ -552,7 +574,7 @@ export async function readStrategyResults(
     const row = hash === null ? undefined : byHash.get(hash)
     return row
       ? {
-          title: titleOf(row),
+          title: row.title,
           row,
           paperRunEnds,
           strategiesOn,
@@ -590,10 +612,10 @@ async function readEverything(
         )
       ),
       readNightly(bots.paper, bots.paper.viewer).catch(
-        missing<NightlyDataset[]>(
+        missing<Nightly>(
           STORAGE_PROBLEM,
           "reading the nightly tests of the strategies",
-          []
+          NO_NIGHTLY
         )
       ),
       readBot(bots.paper),
@@ -619,7 +641,8 @@ async function readEverything(
 
   const rowOf = (
     hash: string | null,
-    base: Pick<StrategyRow, "ref" | "name" | "note" | "rule">
+    base: Pick<StrategyRow, "ref" | "name" | "note" | "rule"> &
+      Partial<Pick<StrategyRow, "title" | "isOffered">>
   ): StrategyRow => {
     const tests =
       (hash !== null && followed.get(hash)) || new Map<string, Followed>()
@@ -631,6 +654,8 @@ async function readEverything(
         (side) => hash !== null && hashes[side]?.includes(hash)
       )
     return {
+      title: base.name ?? "A rule of your own",
+      isOffered: true,
       ...base,
       coins: inOrder([
         ...tests.keys(),
@@ -661,18 +686,26 @@ async function readEverything(
     id,
     name,
     note,
-    rows: versions.map((version: CatalogVersion) =>
-      listed(version.hash, {
-        ...rowOf(version.hash, {
-          ref: `version:${version.id}`,
-          name: version.name,
-          note: version.note,
-          rule: version.rule,
-        }),
-        nightly: nightlyOf(version, nightly),
-      })
-    ),
-  }))
+    // Every version has its row in `byHash`: a run of long ago finds its strategy there.
+    rows: versions
+      .map((version) =>
+        listed(version.hash, {
+          ...rowOf(version.hash, {
+            ref: `version:${version.id}`,
+            title: versionName(version),
+            isOffered: version.retired !== true,
+            name: version.name,
+            note: version.note,
+            rule: version.rule,
+          }),
+          nightly: nightlyOf(version, nightly.datasets, nightly.standing),
+        })
+      )
+      .filter(
+        ({ isOffered, assigned, trading }) =>
+          isOffered || assigned.length > 0 || trading.length > 0
+      ),
+  })).filter(({ rows }) => rows.length > 0)
   const own = found.saved.map(({ id, name, rule }) => {
     const hash = hashOf(rule)
     return listed(
@@ -706,7 +739,7 @@ async function readEverything(
       paper: canAddTo(readings.paper),
       real: canAddTo(readings.real),
     },
-    testedTs: nightly
+    testedTs: nightly.datasets
       .flatMap(({ lines }) => Object.values(lines))
       .reduce<number | null>(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),

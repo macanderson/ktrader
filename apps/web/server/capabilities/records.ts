@@ -1,5 +1,6 @@
 /** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import { isProven } from "@ktrader/core/strategy/proven"
 import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
@@ -21,6 +22,7 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
+import { standingWords } from "../../app/strategies/standing-words"
 import { missingSettings } from "../../lib/setup"
 
 import { missingForAgent } from "../agent/settings"
@@ -68,6 +70,7 @@ const plainStrategy = (row: StrategyRow) => ({
   name: row.name,
   note: row.note,
   rule: plainRule(row.rule),
+  isOffered: row.isOffered,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -84,9 +87,11 @@ const plainStrategy = (row: StrategyRow) => ({
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
   stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line }) => ({
+  nightlyTests: row.nightly.map(({ series, market, line, standing }) => ({
     series,
     coin: market,
+    passesTheBar: isProven(standing),
+    why: standingWords(standing),
     ...(line === null
       ? { none: "No night has tested it yet" }
       : {
