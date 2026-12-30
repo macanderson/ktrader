@@ -1,0 +1,120 @@
+import { assignSet, readBotControl, writeBotStatus } from "@ktrader/db"
+import { defaultPlan } from "@ktrader/core"
+import { DOLLAR } from "@ktrader/core/units"
+import { beforeEach, expect, it } from "vitest"
+
+import {
+  botStatus,
+  NOW,
+  OWNER,
+  type TestTools,
+  testTools,
+} from "../testing/tools"
+
+import { approve, listCards } from "./approve"
+import { type Asker, invoke } from "./invoke"
+
+const PAPER = { ...OWNER, side: "paper" } as const
+
+let tools: TestTools
+let asker: Asker
+beforeEach(async () => {
+  tools = testTools()
+  asker = { viewer: OWNER, tools, via: "app", conversation: "talk" }
+  await writeBotStatus(tools.store, PAPER, {
+    ...botStatus("paper"),
+    shares: true,
+    sets: true,
+  })
+})
+
+/** Asks, says yes and answers with what is stored then. */
+async function set(name: string, input: object) {
+  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  if (answer.value.kind !== "asked") throw new Error("It was not asked for.")
+  const done = await approve(answer.value.approval.id, "button", asker)
+  expect(done).toMatchObject({ value: { state: "done" } })
+  const { control } = await readBotControl(tools.store, PAPER)
+  return { card: answer.value.approval, control }
+}
+const refused = async (name: string, input: object): Promise<string> => {
+  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  return answer.ok ? "It was asked for." : answer.refusal.error
+}
+
+it("lets a share of the account and a sum take each other's place", async () => {
+  const share = await set("bot_set_limits", {
+    limits: { maxDailyLossPercent: 5 },
+  })
+  expect(share.control.money?.shares).toEqual({ maxDailyLoss: 0.05 })
+  expect(share.control.limits.maxDailyLoss).toBeNull()
+  expect(JSON.stringify(share.card.details)).toContain("5% of the account")
+
+  // What is not named stays, the share too.
+  const size = await set("bot_set_money", {
+    maxTradePercent: 10,
+    sizing: { kind: "kelly", fraction: 0.25 },
+  })
+  expect(size.control.money).toMatchObject({
+    shares: { maxDailyLoss: 0.05, maxTrade: 0.1 },
+    maxTrade: null,
+    sizing: { kind: "kelly", fraction: 0.25 },
+  })
+
+  const sum = await set("bot_set_money", {
+    maxTradeDollars: 20,
+    limits: { maxDailyLossDollars: 50 },
+  })
+  expect(sum.control.money?.shares).toBeUndefined()
+  expect(sum.control.money?.maxTrade).toBe(20 * DOLLAR)
+  expect(sum.control.limits.maxDailyLoss).toBe(50 * DOLLAR)
+})
+
+it("changes how the stakes follow the measured edge, one number at a time", async () => {
+  const { control, card } = await set("bot_set_money", {
+    followsEdge: { halfLifeDays: 60 },
+  })
+  expect(control.money?.edge).toEqual({
+    follows: true,
+    priorOrders: 1_000,
+    halfLifeDays: 60,
+  })
+  expect(JSON.stringify(card.details)).toContain("after 60 days")
+})
+
+it("refuses an amount that is given twice, and a share for a bot that reads sums", async () => {
+  expect(
+    await refused("bot_set_limits", {
+      limits: { maxDailyLossPercent: 5, maxDailyLossDollars: 5 },
+    })
+  ).toMatch(/not both/)
+  await writeBotStatus(tools.store, PAPER, botStatus("paper"))
+  expect(
+    await refused("bot_set_limits", { limits: { maxDailyLossPercent: 5 } })
+  ).toMatch(/older version/)
+})
+
+it("shows every strategy of a set, and where each one trades, before a start", async () => {
+  await assignSet(tools.store, PAPER, NOW, [
+    {
+      id: "a",
+      rule: defaultPlan().rule,
+      markets: [
+        { series: "KXBTC15M", share: 1 },
+        { series: "KXETH15M", share: 0.5 },
+      ],
+    },
+  ])
+  const answer = await invoke("bot_start", { side: "paper" }, asker)
+  expect(answer.ok, JSON.stringify(answer)).toBe(true)
+  const [card] = await listCards(asker)
+  expect(card?.details).toEqual(
+    expect.arrayContaining([
+      {
+        label: "Trades 1",
+        value: "Bitcoin: 100% of the stake, Ethereum: 50% of the stake",
+      },
+    ])
+  )
+})

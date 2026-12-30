@@ -33,6 +33,8 @@ export type RouteClass =
   | "cron"
   /** A report on health: a session or the jobs' secret. */
   | "health"
+  /** What the owner's own programs may ask, the CLI and other agents: a session or their token. */
+  | "program"
   /** Any other address under /api. */
   | "api"
   /** Everything else: the pages, the sample gallery, and what does not exist. */
@@ -40,6 +42,9 @@ export type RouteClass =
 
 /** One plain name after /api/cron/. Anything encoded or nested is not a job. */
 const CRON = /^\/api\/cron\/[a-z0-9-]+$/
+
+/** The capabilities, by HTTP and by MCP. Where an approval is given is not among them. */
+const PROGRAM = /^\/api\/(?:mcp|capabilities(?:\/[a-z0-9_]+)?)$/
 
 /** Which rule an address falls under. Only exact, plain addresses are ever let off. */
 export function routeClassOf(pathname: string): RouteClass {
@@ -49,6 +54,7 @@ export function routeClassOf(pathname: string): RouteClass {
   if (pathname === SESSION_PATH || pathname === SIGN_OUT_PATH) return "session"
   if (CRON.test(pathname)) return "cron"
   if (HEALTH_PATHS.has(pathname)) return "health"
+  if (PROGRAM.test(pathname)) return "program"
   if (pathname === "/api" || pathname.startsWith("/api/")) return "api"
   return "page"
 }
@@ -106,6 +112,8 @@ export interface Asked {
   hasSession: boolean
   /** Whether it carries the secret of the scheduled jobs. */
   hasJobSecret: boolean
+  /** Whether it carries the token of the owner's own programs. */
+  hasAgentToken: boolean
 }
 
 export type Decision =
@@ -123,6 +131,7 @@ export function decide({
   lock,
   hasSession,
   hasJobSecret,
+  hasAgentToken,
 }: Asked): Decision {
   const kind = routeClassOf(pathname)
   if (kind === "static" || kind === "session" || kind === "cron") return PASS
@@ -137,6 +146,7 @@ export function decide({
   }
   if (refusal === null) return PASS
   if (kind === "health" && hasJobSecret) return PASS
+  if (kind === "program" && hasAgentToken) return PASS
   if (kind === "page" && isReading)
     return { do: "go", to: signInPath(`${pathname}${search}`) }
   return { do: "refuse", status: 401, refusal }

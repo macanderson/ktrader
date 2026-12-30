@@ -153,3 +153,19 @@ export async function carriesJobSecret(
   if (!secret) return false
   return sameText(authorization ?? "", `Bearer ${secret}`)
 }
+
+/** A shorter one could be guessed. It then counts as none. */
+export const SHORTEST_TOKEN = 32
+
+/**
+ * Whether a request carries the token of the owner's own programs: the CLI, and other
+ * agents over MCP. It opens the capabilities and nothing else, and it never approves.
+ */
+export async function carriesAgentToken(
+  authorization: string | null,
+  settings: Readonly<Record<string, string | undefined>>
+): Promise<boolean> {
+  const token = settings.AGENT_ACCESS_TOKEN?.trim() ?? ""
+  if (token.length < SHORTEST_TOKEN) return false
+  return sameText(authorization ?? "", `Bearer ${token}`)
+}

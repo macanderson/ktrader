@@ -25,8 +25,11 @@ customers' bots.
 | `apps/bot`                      | The trading process: one bot with real money and one on paper. For customers: workers that each run many bots, one isolated trader per bot                                       |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
 | `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. Only reads. Outside the pnpm workspace                                                                          |
+| `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
+| `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The rules of an approval. `docs/agent.md`                                                      |
+| `packages/agent`                | One turn of the in-app agent: Stella, OpenRouter, the choice of model                                                                                                            |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
 | `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
@@ -193,6 +196,9 @@ cannot show it, do not merge.
   customer's start and an open bots gate. When the start, the access or the gate
   ends, it opens nothing new and may only close what the customer holds. Never place
   a real order in a test, a script or a check.
+- **Agent.** Whatever the backend can do has a capability in `packages/capabilities`, and
+  the agent, MCP and the CLI get it from there. A change to money or a bot only becomes a
+  request. Never give a model, a tool or a token a way to answer one (`docs/agent.md`).
 - **The owner's choices.** Never add a limit, a lock, a waiting time, a warning or a text whose purpose is to
   protect the owner from the owner's own choices, and remove one where you find it (the owner's decision of
   30 December 2026). Sizes and limits that the owner sets are the owner's settings, and they follow the account

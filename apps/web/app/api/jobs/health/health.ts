@@ -1,4 +1,4 @@
-import type { DocumentStore, Viewer } from "@ktrader/db"
+import { type DocumentStore, getDocuments, type Viewer } from "@ktrader/db"
 import { jobsHealth } from "@ktrader/live/jobs/health"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 
@@ -40,3 +40,14 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
     }
   }
 }
+
+/** The check of this deployment's own storage, for whoever asks. */
+export const deployedJobsHealth = (
+  viewer: HealthOptions["viewer"]
+): Promise<Response> =>
+  createHealth({
+    store: getDocuments,
+    viewer,
+    env: process.env,
+    now: () => Date.now(),
+  })()

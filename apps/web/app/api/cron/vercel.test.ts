@@ -29,6 +29,11 @@ const settings = JSON.parse(
 const LONGEST = 800
 
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
+  "app/api/agent/turn/route.ts": () => import("../agent/turn/route"),
+  "app/api/agent/approvals/route.ts": () => import("../agent/approvals/route"),
+  "app/api/capabilities/[name]/route.ts": () =>
+    import("../capabilities/[name]/route"),
+  "app/api/mcp/route.ts": () => import("../mcp/route"),
   "app/api/stream/route.ts": () => import("../stream/route"),
   "app/api/cron/minute/route.ts": () => import("./minute/route"),
   "app/api/cron/news/route.ts": () => import("./news/route"),
@@ -128,10 +133,14 @@ describe("vercel.json", () => {
     }
   })
 
-  it("lets the stream hear when its reader is gone, and only the stream", () => {
+  it("lets the stream and the agent hear when their reader is gone, and nothing that has to finish", () => {
     const cancellable = Object.entries(settings.functions)
       .filter(([, { supportsCancellation }]) => supportsCancellation)
       .map(([file]) => file)
-    expect(cancellable).toEqual(["app/api/stream/route.ts"])
+    // The agent stops paying for models then. What the owner approved goes on in `waitUntil`.
+    expect(cancellable.sort()).toEqual([
+      "app/api/agent/turn/route.ts",
+      "app/api/stream/route.ts",
+    ])
   })
 })

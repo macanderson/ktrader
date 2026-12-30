@@ -1,0 +1,192 @@
+/**
+ * What the owner has to say yes to about a bot. The commands are those of the Bot page,
+ * through the same service. `changes.ts` says how a change is made.
+ */
+import type { ChangeName } from "@ktrader/capabilities/registry"
+import { readingOf, send } from "./bot-command"
+import { botRuns } from "./bot-runs"
+import { knowsMoney, usesMoney } from "@ktrader/core"
+import { edgeFollowing } from "@ktrader/core/money"
+import { paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { dollars } from "@ktrader/ui/lib/format"
+import {
+  boundsSentence,
+  settingsNow,
+  sizingSentence,
+} from "../../app/bot/money"
+import { choosesSale, lostOrders } from "../../app/bot/reading"
+import {
+  OLD_BOT,
+  PAPER_RUN_LIMITS_FIXED,
+  positionWords,
+} from "../../app/bot/words"
+import { type Changes, no } from "./handler"
+import {
+  edgeWords,
+  limitChanges,
+  nextLimits,
+  nextMoney,
+  sharesOf,
+} from "./bot-money"
+import { BOT, detail, money, plan } from "./change-words"
+
+export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
+  ...botRuns,
+
+  bot_stop: {
+    async prepare({ side, sells }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const reading = read.value
+      if (sells !== undefined && !choosesSale(reading))
+        return no(
+          400,
+          "bad_request",
+          "Whether it sells what it holds can be chosen on paper only. Leave that out."
+        )
+      return plan(
+        `Stop ${BOT[side]}.`,
+        money(side),
+        detail(
+          "What it holds",
+          positionWords(sells ?? reading.control.flattenOnStop)
+        )
+      )
+    },
+    run: ({ side, sells }, context) =>
+      send(
+        side,
+        { kind: "stop", ...(sells !== undefined && { sells }) },
+        context,
+        `Stopped ${BOT[side]}.`
+      ),
+  },
+
+  bot_set_limits: {
+    async prepare({ side, limits }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      if (paperRunStart(read.value.control) !== null)
+        return no(409, "paper_run", PAPER_RUN_LIMITS_FIXED)
+      const now = settingsNow(read.value)
+      const next = nextLimits(side, limits, read.value)
+      if (!next.ok) return next
+      const changed = limitChanges(
+        { limits: now.limits, shares: now.money.shares },
+        { limits: next.value.limits, shares: sharesOf(next.value) }
+      )
+      return changed.length === 0
+        ? no(409, "no_change", "These limits are set like this already.")
+        : plan(`Change the limits of ${BOT[side]}.`, money(side), ...changed)
+    },
+    async run({ side, limits }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const next = nextLimits(side, limits, read.value)
+      return next.ok
+        ? send(side, next.value, context, `Changed the limits of ${BOT[side]}.`)
+        : next
+    },
+  },
+
+  bot_set_money: {
+    async prepare(input, context) {
+      const { side } = input
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      if (!usesMoney(read.value.control))
+        return no(
+          409,
+          "not_paper",
+          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
+        )
+      if (!knowsMoney(read.value.status)) return no(409, "old_bot", OLD_BOT)
+      const next = nextMoney(input, read.value)
+      if (!next.ok) return next
+      const now = settingsNow(read.value)
+      const { money: size, limits, newAccount } = next.value
+      const [before, after] = [boundsSentence(now.money), boundsSentence(size)]
+      const [edge, nextEdge] = [
+        edgeWords(edgeFollowing(now.money)),
+        edgeWords(edgeFollowing(size)),
+      ]
+      const changed = [
+        ...(JSON.stringify(now.money.sizing) === JSON.stringify(size.sizing)
+          ? []
+          : [
+              detail("Size now", sizingSentence(now.money.sizing)),
+              detail("Size from then on", sizingSentence(size.sizing)),
+            ]),
+        ...(before === after
+          ? []
+          : [
+              detail("Bounds of a trade now", before),
+              detail("Bounds from then on", after),
+            ]),
+        ...(edge === nextEdge
+          ? []
+          : [
+              detail("Measured edge now", edge),
+              detail("Measured edge from then on", nextEdge),
+            ]),
+        ...(newAccount
+          ? [
+              detail(
+                "New paper account",
+                `${dollars(size.bankroll)}. The old one ends.`
+              ),
+            ]
+          : []),
+        ...limitChanges(
+          { limits: now.limits, shares: now.money.shares },
+          { limits, shares: size.shares }
+        ),
+      ]
+      return changed.length === 0
+        ? no(409, "no_change", "These settings are like this already.")
+        : plan(
+            `Change the trade settings of ${BOT[side]}.`,
+            money(side),
+            ...changed
+          )
+    },
+    async run(input, context) {
+      const read = await readingOf(input.side, context)
+      if (!read.ok) return read
+      const next = nextMoney(input, read.value)
+      return next.ok
+        ? send(
+            input.side,
+            next.value,
+            context,
+            `Changed the trade settings of ${BOT[input.side]}.`
+          )
+        : next
+    },
+  },
+
+  bot_clear_order: {
+    async prepare({ side, clientId }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const order = lostOrders(read.value, read.value.now).find(
+        (one) => one.clientId === clientId
+      )
+      return order
+        ? plan(
+            `Give up an order of ${BOT[side]} that got no answer.`,
+            money(side),
+            detail("Contract", order.ticker),
+            detail("Order", clientId),
+            detail("Why it was sent", order.reason)
+          )
+        : no(
+            409,
+            "not_lost",
+            "This is no order that got lost, so there is nothing to give up."
+          )
+    },
+    run: ({ side, clientId }, context) =>
+      send(side, { kind: "clear", clientId }, context, "Gave up the order."),
+  },
+}

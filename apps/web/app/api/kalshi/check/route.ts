@@ -1,11 +1,9 @@
-import { environmentVault, getViewer } from "@ktrader/db/viewer"
-import { checkConnection } from "@ktrader/kalshi/check"
 import { connection } from "next/server"
 
 import { requireOwner } from "../../../owner"
 
 import { inRequest, whereOf } from "../../../../server/log"
-import { createCheck } from "./check"
+import { deployedCheck } from "./check"
 
 export const maxDuration = 45
 
@@ -14,14 +12,5 @@ export async function GET(request: Request): Promise<Response> {
   await connection()
   const stranger = await requireOwner()
   if (stranger) return stranger
-  const check = createCheck({
-    viewer: getViewer,
-    vault: environmentVault(),
-    connect: (credentials) => checkConnection(credentials),
-    where: {
-      region: process.env.VERCEL_REGION ?? "local",
-      environment: process.env.VERCEL_ENV ?? "local",
-    },
-  })
-  return inRequest(whereOf(request), check)
+  return inRequest(whereOf(request), deployedCheck)
 }

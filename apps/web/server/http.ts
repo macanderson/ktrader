@@ -16,7 +16,12 @@ import type { Viewer } from "@ktrader/db"
 import type { Check } from "@ktrader/db/check"
 import { connection } from "next/server"
 
-import { askingAccount, requireOwner, viewerWith } from "../app/owner"
+import {
+  askingAccount,
+  requireOwner,
+  requireOwnerOrProgram,
+  viewerWith,
+} from "../app/owner"
 import type { Access } from "../app/owner"
 import { senderOf } from "../lib/owner/sender"
 
@@ -96,6 +101,10 @@ export interface Checks<B> {
   feature: Access
   /** Whether the request changes something. Then it has a body, and its sender counts. */
   changes?: boolean
+  /** Whether the owner's own programs may ask too, with their token in place of a session. */
+  programs?: boolean
+  /** The most that this route takes. `MOST_BYTES` unless it needs more. */
+  mostBytes?: number
   /** The shape of the body. Without it the route gets whatever was sent. */
   body?: Check<B>
   /** How often one account, and one address, may ask. */
@@ -127,9 +136,9 @@ export type RouteHandler = (
   context?: { params: Promise<unknown> }
 ) => Promise<Response>
 
-/** What was sent, as text. Null as soon as it is more than `MOST_BYTES`. */
-async function textOf(request: Request): Promise<string | null> {
-  if (Number(request.headers.get("content-length")) > MOST_BYTES) return null
+/** What was sent, as text. Null as soon as it is more than `most` bytes. */
+async function textOf(request: Request, most: number): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > most) return null
   const reader = request.body?.getReader()
   if (!reader) return ""
   const decoder = new TextDecoder()
@@ -140,7 +149,7 @@ async function textOf(request: Request): Promise<string | null> {
     if (done) return text + decoder.decode()
     size += value.byteLength
     // The length is only what the sender claims. This is what arrived.
-    if (size > MOST_BYTES) {
+    if (size > most) {
       void reader.cancel().catch(() => undefined)
       return null
     }
@@ -151,11 +160,15 @@ async function textOf(request: Request): Promise<string | null> {
 /** The body as the route wants it, or the answer that says why not. */
 async function bodyOf<B>(
   request: Request,
-  { changes, body }: Pick<Checks<B>, "changes" | "body">
+  {
+    changes,
+    body,
+    mostBytes = MOST_BYTES,
+  }: Pick<Checks<B>, "changes" | "body" | "mostBytes">
 ): Promise<{ body: B } | Response> {
   let sent: unknown = null
   if (changes) {
-    const text = await textOf(request).catch(() => "")
+    const text = await textOf(request, mostBytes).catch(() => "")
     if (text === null) return refuse(413, TOO_LARGE)
     try {
       sent = JSON.parse(text)
@@ -201,7 +214,9 @@ export function route<B = unknown>(
   return async (request = new Request(NO_REQUEST), context) => {
     // Without this the build would answer once, for everybody.
     if (!checks.changes) await connection()
-    const stranger = await requireOwner()
+    const stranger = await (checks.programs
+      ? requireOwnerOrProgram()
+      : requireOwner())
     if (stranger) return stranger
     if (checks.changes && senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)
