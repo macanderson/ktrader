@@ -124,6 +124,9 @@ import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import { waitForMinute } from "@ktrader/core/live/minute-wait"
+import { NO_PEERS } from "@ktrader/core/bots/capital"
+import type { Allotment, CashPeers } from "@ktrader/core/bots/capital"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   growsFrom,
   legsKey,
@@ -355,6 +358,8 @@ export interface Venue {
 export interface TraderTiming {
   /** Between two reads of the commands. */
   controlMs: number
+  /** The same while the list of bots says that nothing changed: `hasNewCommands`. */
+  quietControlMs: number
   /** How long a look waits for the store to answer about the commands or the status. After that it goes on, and the answer counts when it comes. */
   storeWaitMs: number
   /** The state and the status are saved at least this often, as a sign of life. */
@@ -397,6 +402,7 @@ export interface TraderTiming {
 
 export const TIMING: TraderTiming = {
   controlMs: 5_000,
+  quietControlMs: 60_000,
   storeWaitMs: 250,
   heartbeatMs: 30_000,
   leaseMs: 90_000,
@@ -492,6 +498,12 @@ export interface TraderOptions {
   saveHistory?: (history: BotHistory) => Promise<void>
   /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
   indexes?: () => string | null
+  /** What this bot has of the account that it shares, for the status alone: `shareCapital` works it out. Null before the first look at the account. Left out for an account of its own. */
+  allotment?: () => Allotment | null
+  /** Where the other bots with real money on the same account trade, and which bot brings cash: `cashPeers`. Left out for an account of its own. */
+  cashPeers?: () => CashPeers
+  /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
+  hasNewCommands?: (revision: number) => boolean
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
   log?: Log
@@ -1497,11 +1509,12 @@ export class Trader {
 
   private async readControl(now: number): Promise<void> {
     // Without a first answer there is nothing to go by. After that a slow store must not cost a turn.
-    if (
-      this.controlRead !== null ||
-      now - this.controlAt < this.timing.controlMs
-    )
-      return
+    const { hasNewCommands } = this.options
+    const isQuiet =
+      this.reading !== null &&
+      hasNewCommands?.(this.reading.control.revision) === false
+    const every = isQuiet ? this.timing.quietControlMs : this.timing.controlMs
+    if (this.controlRead !== null || now - this.controlAt < every) return
     this.controlAt = now
     const read = this.askControl().finally(() => {
       this.controlRead = null
@@ -2784,8 +2797,11 @@ export class Trader {
       last.counted &&
       last.checksum === checksum
     const run: TradedRun = {
-      // The two bots can start in the same moment, and the history keeps the runs of both.
-      id: `${this.options.viewer.side === "real" ? "m" : "r"}${now.toString(36)}`,
+      id: newRunId(
+        this.options.viewer.side === "real",
+        now,
+        this.options.viewer.botId
+      ),
       mode: draft.mode,
       startedTs: now,
       endedTs: null,
@@ -3313,8 +3329,9 @@ export class Trader {
       before,
       shardOf(draft),
       now,
-      this.mayTrade(look) && this.whyCashStays === null,
-      randomUUID()
+      this.mayTrade(look) && this.isBringer,
+      randomUUID(),
+      this.peers.shards
     )
     if (canonicalJson(step.books) !== canonicalJson(before))
       draft.cashMoves = step.books
@@ -3360,16 +3377,55 @@ export class Trader {
       : null
   }
 
+  private get peers(): CashPeers {
+    return this.options.cashPeers?.() ?? NO_PEERS
+  }
+
+  /** Whether this bot is the one that brings cash. Of several on one account only one does: two would ask for the same cash, or take it from each other. */
+  private get isBringer(): boolean {
+    const { isUnclear, bringsTo } = this.peers
+    return this.whyCashStays === null && !isUnclear && bringsTo === null
+  }
+
+  /** What the other bots on the account need to know about this one's cash. Null before its books and its commands have been read. */
+  get cashPlace(): { shard: number; bringsCash: boolean } | null {
+    const { saved, reading } = this
+    if (saved === null || reading === null) return null
+    return {
+      shard: shardOf(saved),
+      bringsCash:
+        this.whyCashStays === null &&
+        this.mayTrade({ draft: saved, started: false, isMoving: false }),
+    }
+  }
+
   /** Why the cash on Kalshi's other exchanges stays there, for the page. */
   private cashStuck(saved: Books, now: number): string | null {
     if (this.whyCashStays !== null) return this.whyCashStays
-    return this.mayTrade({ draft: saved, started: false, isMoving: false })
-      ? this.moves.stuckWords(saved.cashMoves ?? NO_MOVES, shardOf(saved), now)
-      : "The bot moves it once it trades."
+    if (!this.mayTrade({ draft: saved, started: false, isMoving: false }))
+      return "The bot moves it once it trades."
+    const { isUnclear, bringsTo, shards } = this.peers
+    if (isUnclear)
+      return "The bot moves it once it knows where your other bots trade."
+    // The other one brings it to the exchange that both trade on.
+    if (bringsTo === shardOf(saved)) return null
+    if (bringsTo !== null)
+      return `Another of your bots brings cash that is free to ${exchangeName(bringsTo)}, where it trades.`
+    return this.moves.stuckWords(
+      saved.cashMoves ?? NO_MOVES,
+      shardOf(saved),
+      now,
+      shards
+    )
   }
 
-  /** The cash that the bot is bringing here and that no order can use yet. Nothing while something keeps it where it is: then nobody knows when it comes. */
+  /**
+   * The cash that the bot is bringing here and that no order can use yet. Nothing while
+   * something keeps it where it is: then nobody knows when it comes. Nothing either while
+   * another bot is on: only a part of it will be this one's, and that shows once it is here.
+   */
   private coming(books: Books, now: number): Micros {
+    if (this.peers.isSharing) return 0
     return this.venue?.gateway.cashMover && this.cashStuck(books, now) === null
       ? this.moves.coming(
           books.cashMoves ?? NO_MOVES,
@@ -5150,6 +5206,7 @@ export class Trader {
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
+    const allotment = this.options.allotment?.() ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
     const [first] = signals.outbox
@@ -5199,6 +5256,10 @@ export class Trader {
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)) + coming,
       ...this.elsewhereStatus(saved, now),
+      ...(allotment && {
+        capital: { all: allotment.capital, ...allotment.part },
+      }),
+      listed: true,
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),

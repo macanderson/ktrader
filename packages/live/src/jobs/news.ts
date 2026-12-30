@@ -2,35 +2,28 @@
  * Headlines and the calendar, read on a schedule and kept in one small document,
  * so that the News page and the minute job each get them with a single read.
  *
- * Two documents:
- * - "news/latest.json": what the page shows.
+ * Three kinds of documents:
+ * - "news/latest.json": what the page shows, and what a bot goes by.
  * - "jobs/news.json": what the reader remembers between two runs.
+ * - "news/days/<date>.json": what the calendar said on each day (`../news-days.ts`).
  */
-import type {
-  CalendarEvent,
-  Impact,
-  NewsItem,
-  NewsTopic,
-  SourceStatus,
-} from "@ktrader/core"
+import type { CalendarEvent, NewsItem, SourceStatus } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import { jsonDocument, recordMinute } from "@ktrader/db"
 import {
   isAmount,
-  isBoolean,
   isId,
   isMoment,
   isText,
   listOf,
-  oneOf,
   orNull,
   recordOf,
   shape,
 } from "@ktrader/db/check"
-import type { Check } from "@ktrader/db/check"
 import type { Calendar } from "@ktrader/feeds/calendar/load"
 import type { NewsPoll, NewsState } from "@ktrader/feeds/news/poll"
 
+import { isCalendarEvent, isImpact, isTopic, keepNewsDays } from "../news-days"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { reportOf } from "./report"
@@ -68,19 +61,6 @@ interface NewsMemory {
   calendar: Calendar
 }
 
-const isImpact: Check<Impact> = (value): value is Impact =>
-  value === 1 || value === 2 || value === 3
-const isTopic = oneOf<NewsTopic>({
-  rates: true,
-  inflation: true,
-  jobs: true,
-  regulation: true,
-  exchange: true,
-  network: true,
-  options: true,
-  politics: true,
-  market: true,
-})
 const isItem = shape<NewsItem>({
   id: isId,
   ts: isMoment,
@@ -91,18 +71,6 @@ const isItem = shape<NewsItem>({
   impact: isImpact,
   topics: listOf(isTopic),
 })
-const isEvent = shape<CalendarEvent>({
-  id: isId,
-  ts: isMoment,
-  title: isText,
-  source: isText,
-  url: orNull(isText),
-  impact: isImpact,
-  topic: isTopic,
-  quietFrom: isMoment,
-  quietTo: isMoment,
-  exact: isBoolean,
-})
 const isStatus = shape<SourceStatus>({
   id: isId,
   label: isText,
@@ -110,12 +78,12 @@ const isStatus = shape<SourceStatus>({
   error: orNull(isText),
 })
 const isCalendar = shape<Calendar>({
-  events: listOf(isEvent),
+  events: listOf(isCalendarEvent),
   statuses: listOf(isStatus),
 })
 const isDocument = shape<NewsDocument>({
   ts: isMoment,
-  events: listOf(isEvent),
+  events: listOf(isCalendarEvent),
   items: listOf(isItem),
   sources: listOf(isStatus),
 })
@@ -213,8 +181,16 @@ export async function runNews(
     const kept = isWhole ? CALENDAR_KEPT_MS : PARTIAL_CALENDAR_KEPT_MS
     if (calendarTs === null || now - calendarTs >= kept) {
       calendar = await request.loadCalendar({ now })
-      calendarTs = now
       did.calendarRead = true
+      try {
+        await keepNewsDays(store, now, calendar.events)
+        calendarTs = now
+      } catch (error) {
+        // A bot goes by "news/latest.json", so nothing here may hold that up. The memory
+        // keeps the moment of the time before, so the next run asks the offices again.
+        did.problem = sentenceOf(error)
+        failed = `What the calendar says of today and tomorrow was not kept. ${did.problem}`
+      }
     }
     // An event stays until its quiet time is over, as on the page.
     const events = calendar.events.filter(({ quietTo }) => quietTo > now)

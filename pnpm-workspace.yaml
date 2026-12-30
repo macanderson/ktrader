@@ -25,6 +25,9 @@ catalog:
   "@opentelemetry/api": 1.10.0
   "@opentelemetry/sdk-node": 0.303.0
 
+  # Exact as well: it is handed the key of the agent's model provider.
+  "@anthropic-ai/sdk": 1.25.0
+
 # Without this, a script such as `pnpm bot:update` first installs every package.
 verifyDepsBeforeRun: warn
 

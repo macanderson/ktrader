@@ -1,10 +1,11 @@
 # The bot
 
 The bot is the only part of ktrader that may place an order. It is a process of
-its own (`apps/bot`). It runs two bots for its owner side by side: one trades real
-money on Kalshi, the other trades on paper. Each trades the strategy its owner
-assigned to it, with sizes and limits of its own. The process can trade on Kalshi's
-demo exchange instead when its environment says so.
+its own (`apps/bot`). It runs any number of bots for its owner side by side: some trade
+real money on Kalshi, the others trade on paper. Each trades the strategy its owner
+assigned to it, with sizes and limits of its own, and has its own runs and its own
+profit. The process can trade on Kalshi's demo exchange instead when its environment
+says so.
 
 This page says how it works, what it writes down, how to read gate 4 from its
 log and what the tests prove.
@@ -12,11 +13,11 @@ log and what the tests prove.
 ## What it does
 
 The process joins the live stream (`packages/live`), runs the engine, and looks
-at everything four times a second, for each of the two bots. One look does this, in
-this order:
+at everything four times a second, for each bot. One look does this, in this order:
 
 1. Holds the lease, or waits for it. Exactly one process trades at a time.
-2. Reads the commands (`control.json`) every five seconds.
+2. Reads the commands (`control.json`) every five seconds. See "Many bots" for the
+   paper bots of the list.
 3. Takes in what the gateway reported: fills first, then the state of orders.
 4. Books results of markets, once no order of that market can still trade.
 5. Decides whether a run starts, goes on or ends.
@@ -91,11 +92,69 @@ To do what the bot does: look at the end of each minute, buy when it says so, at
 price or less, and hold to the result. A high chance alone is no reason to buy. A side
 that wins 9 times in 10 loses money at 92¢.
 
+## Many bots
+
+`bot/<user id>/bots.json` is the list of bots (`BotList` in
+`packages/core/src/bots/list.ts`, read and changed by `readBotList` and `changeBotList`
+of `@ktrader/db`). Without that document there are the two bots from before the list, with
+the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a9z1`.
+
+**Paper bots.** Each has an account of its own, and any of them may trade the same
+markets. They share the first thread of the process.
+
+**Bots with real money** share the account at Kalshi:
+
+- **A share of the capital.** The capital is the cash at Kalshi plus what the open
+  positions of these bots cost, read again before every turn. Each bot has a share of it on
+  the list, and the shares add up to 100 percent. A bot that is off leaves its share to
+  those that are on, in their proportions, so all of the capital is always in use
+  (`allotted` in `packages/core/src/bots/capital.ts`). A profit of one bot is capital for
+  all of them.
+- **In its books a bot has an account of its own.** `shareCapital` in
+  `apps/bot/src/shared-capital.ts` stands between the bot and the exchange: the bot sees
+  its part in place of the cash, and only the positions on its own series. Sizes, limits
+  and "Money in and out" work on that as they do for one bot alone. New shares are money that
+  moves: no profit, no loss, and no new run. The status has the capital and the part.
+- **One contract type each.** A bot with real money that is made for the list trades one
+  series. The bot `real` trades what its plan names and no other bot has. Two of them never
+  trade the same series (`seriesProblem`), because Kalshi adds YES and NO of one account
+  together, and then neither bot could tell what is its own. The bot refuses to open there too
+  (`Crew.seriesTaken`).
+- **A thread each** (`apps/bot/src/threads.ts`). A slow look or an error of one bot holds up
+  no other. A thread that dies starts again after five seconds and goes on with the books
+  of its bot. The threads tell each other over a channel which bot is on and what it trades
+  (`apps/bot/src/crew.ts`). A bot that has said nothing yet counts as on, so right after a start
+  a bot may use less than its part and never more.
+- The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
+  different exchanges of Kalshi each share the cash of their own.
+- **One bot brings the cash** from Kalshi's other exchanges to its own: the first one on the list
+  that is on and may do so (`cashPeers` in `packages/core/src/bots/capital.ts`). It never takes
+  any from an exchange where another bot that is on trades, and moves nothing before each of
+  those has said where it trades. A bot that is off keeps no cash there. While several are on, cash counts
+  for a stake once it has arrived.
+
+**The list is read every five seconds.** A bot that is added begins within seconds. One that
+is put away hands over and ends, and its documents stay. A list that cannot be read changes
+nothing. When a command of a listed bot is written, the list notes its revision, and a paper
+bot of the list reads its commands only then, and else once a minute. A bot with real money
+reads its own every five seconds, whatever the list says.
+
+**The id of a run ends with the id of its bot** (`newRunId`, `botOfRun` in
+`packages/core/src/bots/run-id.ts`), so a run, its orders at Kalshi and its rows in the
+database name their bot. The runs of `real` and `paper` have their ids as before.
+
+**The image runs one bundled file** (`apps/bot/deploy/bundle.mjs`), because each thread
+that reads the TypeScript files needs three times the memory.
+
+A process from before the list does not know it and runs the two old bots only. `listed` in
+the status says that a process reads it.
+
 ## The documents
 
-The paper bot's live under `bot/<user id>/` in the private store, and those of the bot
-with real money under `bot/<user id>/real/`. So the two never share a command, a book or
-a log. The owner's own prices are about contracts and not about a bot, so there is one
+The paper bot's live under `bot/<user id>/` in the private store, those of the bot
+with real money under `bot/<user id>/real/`, and those of every other bot under
+`bot/<user id>/bots/<bot id>/` (`botFolder` in `packages/db/src/bot-owner.ts`). So no two
+bots share a command, a book or a log. The owner's own prices are about contracts and not about a bot, so there is one
 list of them, beside the paper bot's documents. Shapes are in `packages/core/src/bot.ts`
 and `packages/db/src/bot*.ts`. In the database, runs with real money have the mode `live`.
 
@@ -109,6 +168,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
+| `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
@@ -129,8 +189,8 @@ run can start as well, because it brings settings of its own.
 ### Commands
 
 The Bot page and the Strategies page call these functions of `@ktrader/db`. Each one
-changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "real"` or
-`"paper"`) and raises its `revision`.
+changes `control.json` of the bot whose owner it gets (`BotOwner`, made with `ownerOfBot`)
+and raises its `revision`.
 
 | Function                                                       | What it does                                                                                                                                                                          |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -656,6 +716,12 @@ order are counted. A strategy of several is counted for itself. The counts are p
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
 
+An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
+each of `status.turns` the age of the price, how far the index was behind it, and their sum,
+the age of the index. `bot_history` has the same beside each signal, with the price it saw
+(`apps/web/server/capabilities/timings.ts`). `older` leads to older orders of
+the run and `olderLine` to older lines of the log, until both are null.
+
 **Prices of another contract are never mixed in.** Practice prices carry another
 ticker, so on `?practice` the Live tab says that it has no live prices.
 
@@ -1078,8 +1144,8 @@ exchange come from the stream only.
 
 ## Real money
 
-The real-money bot is a trader of its own in the same process, with the live gateway
-(`apps/bot/src/venues.ts`). It trades when its owner has pressed Start on the real-money
+A bot with real money is a trader of its own in a thread of the same process, with the live
+gateway (`apps/bot/src/venues.ts`). How several of them share the account is under "Many bots". It trades when its owner has pressed Start on the real-money
 side of the Bot page, and until the owner presses Stop.
 
 - **The start** needs a bot that is there. The web app refuses it when the real-money bot
@@ -1091,8 +1157,8 @@ side of the Bot page, and until the owner presses Stop.
   changes nothing there. So whether the key may trade shows only once the bot starts.
 - **Order groups.** From the first start on, the bot puts its opening orders into an order
   group at Kalshi, so that one call can cancel them all. It saves the ids of the groups it
-  made in its state, and it stops and deletes only those. The groups of other tools on the
-  same account, and orders placed by hand, stay as they are. A bot from before this did not
+  made in its state, and it stops and deletes only those. The groups of other bots and tools on
+  the same account, and orders placed by hand, stay as they are. A bot from before this did not
   save the ids. The next one recognizes such a group by the orders in it that had not ended.
   A group without one stays at Kalshi, also as the mark of a stop. So stop the bot before
   you update from such a version.

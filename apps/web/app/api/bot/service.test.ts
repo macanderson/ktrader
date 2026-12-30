@@ -52,7 +52,7 @@ import { copyPayouts } from "@ktrader/db/payouts"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
-import type { BotCommand, BotReading } from "../../bot/api"
+import type { BotCommand, BotHistory, BotReading } from "../../bot/api"
 import { setupWords } from "../../bot/setup-words"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { keptRef, planKey, type SetLeg } from "../../bot/plan-set"
@@ -2508,6 +2508,74 @@ describe("the history", () => {
     expect(log.entries).toHaveLength(LOG_LINES)
     expect(log.entries[0]?.seq).toBe(LOG_LINES + 130)
     expect(log.entries.at(-1)?.seq).toBe(131)
+  })
+
+  it("pages back to the first line of the log, each line once, with what its signal cost", async () => {
+    const tools = bench()
+    const entries: SignalEntry[] = []
+    let head = NO_SIGNALS
+    // Signal 65 is the newest line of the second page, and its fill stands in the first.
+    for (let n = 1; n <= 105; n++) {
+      const sent = signal(n)
+      if (sent.kind !== "signal") throw new Error("This is no signal.")
+      const clientId = `run-1-${String(n).padStart(4, "0")}`
+      const { ts } = sent
+      const order = {
+        clientId,
+        book: "bid" as const,
+        price: 5_500,
+        qty: 100,
+        expiresTs: null,
+      }
+      const line: SignalLine =
+        n === 66
+          ? {
+              kind: "fill",
+              ts,
+              signal: 65,
+              clientId: "run-1-0065",
+              price: 5_500,
+              qty: 100,
+              fee: 0,
+              maker: false,
+              fillTs: ts,
+            }
+          : { ...sent, order, refused: null }
+      const entry = chainSignal(head, line)
+      entries.push(entry)
+      head = { seq: entry.seq, hash: entry.hash }
+    }
+    await appendSignals(tools.store, owner, entries)
+    const walk = async () => {
+      const pages: number[][] = []
+      const paid: unknown[] = []
+      let beforeLine: number | null = null
+      do {
+        const history: BotHistory = valueOf(
+          await readHistory(tools, {
+            ...ask,
+            check: false,
+            beforeLine,
+            most: 40,
+          })
+        )
+        const { log } = history
+        if (log.state !== "ready") throw new Error("The log was not read.")
+        pages.push(log.entries.map(({ seq }) => seq))
+        paid.push(log.costs.find(({ seq }) => seq === 65)?.paid)
+        beforeLine = log.older ?? null
+      } while (beforeLine !== null)
+      return { pages, paid }
+    }
+    // Before the bot has said where its log ends, and after.
+    for (const said of [false, true]) {
+      if (said)
+        await writeBotStatus(tools.store, owner, { ...STATUS, signals: head })
+      const { pages, paid } = await walk()
+      expect(pages.map((page) => page.length)).toEqual([40, 40, 25])
+      expect(pages.flat()).toEqual(entries.map(({ seq }) => seq).reverse())
+      expect(paid[1]).toBe(5_500)
+    }
   })
 
   it("says that the orders need a database when there is none", async () => {

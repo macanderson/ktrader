@@ -9,7 +9,7 @@ money only our best strategies.
 flowchart LR
   panel["Panel in the web app"] -->|message| turn["/api/agent/turn"]
   turn <-->|"loop: what to do next"| stella["Stella server"]
-  turn -->|"cheapest model that fits"| router[OpenRouter]
+  turn -->|"one model, one effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
   turn --> invoke
   mcp["/api/mcp"] --> invoke
   http["/api/capabilities"] --> invoke
@@ -23,9 +23,9 @@ flowchart LR
 | Part                              | Its one job                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `packages/capabilities`           | The contracts: name, words, input, effect. The log of changes (`approval.ts`). No storage               |
-| `packages/agent`                  | One turn: Stella's protocol, OpenRouter, the choice of model. Knows nothing of trading or storage       |
+| `packages/agent`                  | One turn: Stella's protocol and the APIs of Anthropic and OpenAI. Knows nothing of trading or storage   |
 | `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`) |
-| `apps/web/server/agent`           | The prompt, the settings, and a turn put together                                                       |
+| `apps/web/server/agent`           | The prompt, the provider with its key, and a turn put together                                          |
 | `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                     |
 | `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                               |
 
@@ -57,11 +57,19 @@ a command of the bot or a scheduled job has no capability.
   an agent tries any strategy. The share of each strategy, the money and the limits are free.
 - Everything else happens at once, whoever asks. Do not add an approval, a mandate or a limit for
   agents: the owner had them and took them out.
+- **The guards bind a program that holds a token, and the agent of the panel.** Whoever uses a browser
+  that is signed in to ktrader is the owner for the server, and so is software that drives this
+  browser: `senderOf` in `apps/web/lib/owner/sender.ts` tells pages from programs, and no more. So give a
+  program the token and never that browser. With the lock open (`docs/architecture.md`, "The owner
+  lock") everybody who reaches the address is the owner.
 
 How a change is made:
 
 - `invoke()` writes every change down before it is made, and `carry()` makes it once and notes what came
-  of it. `approvals_list` reads the list. A change that cannot be written down is not made.
+  of it. A change that cannot be written down is not made. Two at the same moment both happen.
+- **Nothing that was written down is dropped.** The oldest entries move from the list into the record
+  beside it (`fileOld` in `store.ts`): pages that are written once and never changed. `approvals_list`
+  reads the list, then the record page by page.
 - `carry()` works the change out anew first. When anything it rests on has moved since it was written
   down, nothing happens and the caller asks again.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
@@ -77,11 +85,32 @@ How a change is made:
 
 ## Which model answers
 
-`packages/agent/src/models.ts` gives each model a grade from 1 to 3. A turn starts at the lowest
-grade that fits the message and takes the cheapest model of that grade, by the prices that
-OpenRouter lists at that hour. When a model misuses the tools or does not answer, the turn goes on with
-the next one. OpenRouter is told not to use a provider that keeps or trains on what it is sent.
-Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_USD`.
+One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
+it cannot answer, the panel says why. Until somebody changes it, that is the newest Opus at
+Anthropic with medium effort.
+
+| Provider   | API                                  | Model                                                                  | Effort               |
+| ---------- | ------------------------------------ | ---------------------------------------------------------------------- | -------------------- |
+| Anthropic  | Anthropic's, through its own SDK     | The newest of a family (`newest:opus`) or one version. Per message too | One the model takes  |
+| OpenRouter | OpenAI's (`openai.ts`)               | One name, as OpenRouter writes it                                      | One, or none is sent |
+| Another    | Either one, at an `https://` address | One name, as the provider writes it                                    | One, or none is sent |
+
+- **Where it is chosen.** Settings, Agent (`/settings/agent`), or the capability `agent_settings_save`.
+  `server/agent/provider.ts` keeps it in `agent/<account>/provider.json`.
+- **For each message.** At Anthropic, and only there, two lists below the message pick another model and
+  effort. They belong to the conversation. A new one starts with the settings.
+- **The newest version.** The list of models comes from Anthropic and is kept for an hour, so a new
+  version answers without a change here. `KNOWN_CLAUDES` in `claude.ts` stands in while there is no key.
+- **The key.** One saved in the app goes before one in the environment. It is locked with
+  `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
+  server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
+  the page of the owner can save one. It is no input of a capability, because the log of changes
+  writes inputs down, and no answer has it.
+- **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
+  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, which cannot count what
+  has no known price.
+- OpenRouter is told not to use a provider that keeps or trains on what it is sent.
+- **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
 
 ## Set it up
 
@@ -101,12 +130,15 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
 
    | Variable               | What it is                                                                      |
    | ---------------------- | ------------------------------------------------------------------------------- |
-   | `OPENROUTER_API_KEY`   | A key of OpenRouter. Give it a credit limit there                               |
    | `STELLA_URL`           | The address of the engine, with `https://`                                      |
    | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
+   | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
-   | `AGENT_MODELS`         | Optional. Other models with their grades: `maker/model:1, maker/other:2`        |
-   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 0.50 unless set                   |
+   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 2 unless set                      |
+
+   Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
+   word and says whether that worked.
 
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, with the header
    `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
@@ -120,7 +152,8 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    ```
 
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
-   was not done, and the command says why.
+   was not done, and the command says why, or that the connection broke before the answer: then
+   it says to look first, because the command may be done.
 
    `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
    in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
@@ -145,5 +178,9 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.
 
+What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
+`apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
+code reads one that nobody sorted.
+
 A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
-Blob store.
+Blob store, below `agent/<account>/`.

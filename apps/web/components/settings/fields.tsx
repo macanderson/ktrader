@@ -18,6 +18,7 @@ import { dollars } from "@ktrader/ui/lib/format"
 import { BellIcon, LockIcon, Volume2Icon } from "lucide-react"
 import * as React from "react"
 
+import { AgentProvider } from "@/components/settings/agent-provider"
 import { UserAvatar } from "@/components/shell/user-avatar"
 import { ThemeChoice } from "@/components/theme-switch"
 import {
@@ -260,6 +261,8 @@ function MostAtRisk() {
 }
 
 function CustomControl({ field, isLocked }: RendererProps<CustomField>) {
+  // A form of its own, with a label and a hint for each of its fields.
+  if (field.control === "agent_provider") return <AgentProvider />
   return (
     <Row field={field}>
       {field.control === "theme" ? (

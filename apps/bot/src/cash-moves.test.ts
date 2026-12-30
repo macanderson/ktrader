@@ -493,6 +493,20 @@ describe("what one process knows", () => {
     })
   })
 
+  it("leaves the cash on an exchange where another bot of the account trades", () => {
+    const moves = new CashMoves()
+    const elsewhere = [place(40, 3), place(25)]
+    hears(moves, NOW, elsewhere)
+    const { send } = moves.decide(NO_MOVES, HERE, NOW, true, uuid, [3])
+    expect(send).toMatchObject({ from: MAIN, amount: 25 * DOLLAR })
+    expect(moves.stuckWords(NO_MOVES, HERE, NOW, [3])).toBeNull()
+    expect(moves.stuckWords(NO_MOVES, HERE, NOW, [3, MAIN])).toBe(
+      "Another of your bots trades with it there."
+    )
+    const none = moves.decide(NO_MOVES, HERE, NOW, true, uuid, [3, MAIN])
+    expect(none.send).toBeNull()
+  })
+
   it("tells the page when somebody else moved everything there", () => {
     const moves = new CashMoves()
     hears(moves, NOW, [place(10)])

@@ -231,7 +231,12 @@ describe("learnEarlierDays", () => {
     const minutes = minutesOf(
       [FIRST - 2 * DAY, from, FIRST].map((to) => indexDayOf(to))
     )
-    const priced = withNightlyOdds(bars, minutes, asked.nights[0] ?? [])
+    const priced = withNightlyOdds(
+      bars,
+      minutes,
+      asked.nights[0] ?? [],
+      "always"
+    )
     expect(priced).toHaveLength(96)
     for (const { nightly } of priced)
       expect(Array.from(nightly?.odds ?? []).slice(0, 14)).not.toContain(0)

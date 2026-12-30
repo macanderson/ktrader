@@ -976,6 +976,10 @@ export interface BotStatusDetails {
   shares?: boolean
   /** What the account is worth right now: its cash, what is open at what it cost, and the cash that the bot is bringing from `cashElsewhere`. Stakes and shares of the account are worked out from it. */
   worth?: Micros
+  /** For real money: all of the capital that the bots with real money share, and the part `of / whole` of it that this one uses right now (`bots/capital.ts`). Left out before the first look at the account. */
+  capital?: { all: Micros; of: number; whole: number }
+  /** True for a bot whose process reads the list of bots (`bots/list.ts`). An older one runs the two old bots only, whatever is on the list. */
+  listed?: boolean
   /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it, or has it on its way from there. Left out while there is none or nobody could ask. */
   cashElsewhere?: Micros
   /** Whether the bot brings that cash to its own exchange during a run with real money. False for one that trades in a numbered subaccount: Kalshi lets a bot move cash in the main account only. Both can read `moveCash` in the money settings. An older one leaves this out, takes settings with it for damaged and stays off. */

@@ -69,6 +69,7 @@ import { readSpeedReport } from "@ktrader/core/records/speed"
 import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
+import { noteCommands } from "./bot-list"
 import { type BotOwner, botFolder } from "./bot-owner"
 import {
   type Check,
@@ -444,7 +445,9 @@ export async function changeBotControl(
     lost: readonly OwnChoice[]
   ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
 ): Promise<void> {
+  let written = -1
   await updateDocument(store, controlOf(owner), (saved, isDamaged) => {
+    written = -1
     const before: StoredControl = saved ?? off(owner)
     const { lost = isDamaged ? OWN_CHOICES : [], ...current } = before
     const changes = change(current, lost)
@@ -452,6 +455,7 @@ export async function changeBotControl(
     // Never repeats, not even after a damaged document made the count start over.
     const revision = Math.max(current.revision + 1, now)
     const missing = lost.filter((choice) => !(choice in changes))
+    written = revision
     return {
       ...current,
       ...changes,
@@ -460,6 +464,8 @@ export async function changeBotControl(
       ...(missing.length > 0 && { lost: missing }),
     }
   })
+  // The bot reads its commands from time to time in any case, so this only makes it quicker.
+  if (written >= 0) await noteCommands(store, owner, written).catch(() => null)
 }
 
 /* The commands. Each is one change of the control document, safe to send twice. */
@@ -890,6 +896,12 @@ const isTurn = shape<BotTurn>({
   minuteAgeMs: orMissing(isInteger),
 })
 
+const isCapital = shape<NonNullable<BotStatusDetails["capital"]>>({
+  all: isInteger,
+  of: isInteger,
+  whole: isInteger,
+})
+
 /**
  * The page draws the turns and their counts as they are, so ones that it cannot read are left out.
  * That is no reason to do without the rest of the status.
@@ -902,6 +914,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     speed,
     clockGapMs,
     worth,
+    capital,
+    listed,
     edge,
     sets,
     grows,
@@ -922,6 +936,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(measured && { speed: measured }),
     ...(isInteger(clockGapMs) && { clockGapMs }),
     ...(isInteger(worth) && { worth }),
+    ...(isCapital(capital) && { capital }),
+    ...(listed === true && { listed }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
     ...(grows === true && { grows }),

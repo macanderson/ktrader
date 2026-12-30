@@ -27,6 +27,8 @@ const ROOT = join(import.meta.dirname, "../..")
 /** The code of the watch, as paths from the top of the repository. */
 const WATCH = [
   /^packages\/core\/src\/watch\//,
+  /^packages\/live\/src\/candidate-door\.ts$/,
+  /^packages\/live\/src\/candidate-gaps\.ts$/,
   /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
   /^packages\/live\/src\/candidate-tests\.ts$/,
@@ -101,9 +103,17 @@ const inPackage = (name, rest) => {
 /** Nothing of ours: a package from outside, or a part of Node. */
 const OUTSIDE = null
 
+/** Files that only a build writes, each with the source that it is made from: the walk goes on there. */
+const BUILT_FROM = {
+  "apps/bot/bundle/process.mjs": "apps/bot/src/process.ts",
+}
+
 /** The file that `spec` means in `from`. Undefined when this check cannot tell. */
 const follow = (from, spec) => {
-  if (spec.startsWith(".")) return fileAt(join(dirname(from), spec))
+  if (spec.startsWith(".")) {
+    const path = join(dirname(from), spec)
+    return fileAt(BUILT_FROM[path] ?? path)
+  }
   const [, name, rest = ""] = /^@ktrader\/([^/]+)(?:\/(.+))?$/.exec(spec) ?? []
   if (name !== undefined) return inPackage(name, rest)
   // An alias of a tsconfig or of a package.json would lead to our own files unseen.
@@ -187,6 +197,20 @@ describe("what the bot loads", () => {
 })
 
 describe("the walk of this check", () => {
+  it("goes on where the bot's one file is made from", () => {
+    const build = read("apps/bot/deploy/bundle.mjs")
+    for (const [built, source] of Object.entries(BUILT_FROM)) {
+      const [out, entry] = [built, source].map((path) =>
+        relative("apps/bot", path)
+      )
+      assert.ok(
+        build.includes(`entryPoints: ["${entry}"]`) &&
+          build.includes(`outfile: "${out}"`),
+        `apps/bot/deploy/bundle.mjs no longer makes ${out} from ${entry} alone. Bring BUILT_FROM in .github/checks/bot-imports.test.mjs up to date.`
+      )
+    }
+  })
+
   it("finds the watch from the files of the web app that use it", () => {
     const { cameFrom } = loadedBy(USES_THE_WATCH)
     const reached = [...cameFrom.keys()]

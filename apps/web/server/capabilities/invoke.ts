@@ -18,13 +18,14 @@ import {
 } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
+import { logError } from "../log"
 
 import { mayUse } from "./access"
 import { carry } from "./carry"
 import { type Change, type Context, no, type Reader, yes } from "./handler"
 import { CHANGES, READERS } from "./handlers"
 import { agentProblem } from "./may-call"
-import { changeApprovals } from "./store"
+import { changeApprovals, fileOld } from "./store"
 
 export interface Asker extends Context {
   via: Approval["via"]
@@ -92,13 +93,19 @@ export async function invoke(
     })
   )
   const one = await carry(id, asker)
+  // The change is made, so nothing here may turn it into a failure. The next one files as well.
+  await fileOld(asker.tools.store, asker.viewer, asker.tools.now()).catch(
+    (error: unknown) => {
+      logError("filing the older changes by agents", error)
+    }
+  )
   const { state, outcome, summary, details } = one ?? {}
   if (!one || state !== "done")
     return no(
       409,
       "not_done",
       outcome ??
-        "A newer change of the same thing came in between, so this one was not made."
+        "This change was written down and then not made. Ask for it again."
     )
   return yes({
     kind: "done",

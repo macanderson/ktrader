@@ -186,13 +186,15 @@ export class CashMoves {
    * @param here The exchange of the bot's markets.
    * @param mayMove Whether a run is under way that may move cash.
    * @param uuid A random one, for the name of a new move.
+   * @param kept Exchanges where another bot of the account trades. The cash there is that one's.
    */
   decide(
     before: CashBooks,
     here: number,
     now: number,
     mayMove: boolean,
-    uuid: string
+    uuid: string,
+    kept: readonly number[] = []
   ): CashStep {
     const { lists, refusal } = this
     const { open } = before
@@ -215,7 +217,7 @@ export class CashMoves {
       step.books = { ...before, open: null }
       this.fail(step, refusal.move, refusal.why)
     }
-    if (lists !== null) this.takeLists(step, lists, here, now, uuid)
+    if (lists !== null) this.takeLists(step, lists, here, now, uuid, kept)
     const trouble = mayMove ? this.trouble(step.books, now, 0) : null
     if (trouble && step.problem === null && !this.told.has(trouble.name)) {
       step.problem = trouble.words
@@ -229,7 +231,8 @@ export class CashMoves {
     lists: CashLists,
     here: number,
     now: number,
-    uuid: string
+    uuid: string,
+    kept: readonly number[]
   ): void {
     const { books, ended, isClear } = hearLists(step.books, lists, here)
     step.books = books
@@ -237,7 +240,8 @@ export class CashMoves {
     else if (ended) this.fail(step, ended, "Kalshi did not carry the move out.")
     if (!isClear || !step.mayMove) return
     const { open } = books
-    const next = nextMove(books, lists, here, (from) =>
+    const places = lists.places.filter(({ shard }) => !kept.includes(shard))
+    const next = nextMove(books, { ...lists, places }, here, (from) =>
       // `failures` learns of this one when the books are saved, and its wait begins then.
       step.failed?.from === from ? Infinity : this.waits(from)
     )
@@ -326,13 +330,21 @@ export class CashMoves {
    * Why the cash on the other exchanges stays there, in a sentence or two for the page.
    * Null when nothing keeps the bot from bringing it.
    */
-  stuckWords(books: CashBooks, here: number, now: number): string | null {
+  stuckWords(
+    books: CashBooks,
+    here: number,
+    now: number,
+    kept: readonly number[] = []
+  ): string | null {
     const trouble = this.trouble(books, now, PATIENCE_MS)
     if (trouble) return trouble.words
     const left = this.leftNow(books, here)
-    const places = (this.split?.elsewhere ?? []).filter(
+    const all = (this.split?.elsewhere ?? []).filter(
       ({ cash }) => cash >= LEAST
     )
+    const places = all.filter(({ shard }) => !kept.includes(shard))
+    if (all.length > 0 && places.length === 0)
+      return "Another of your bots trades with it there."
     for (const { shard } of places) {
       const failure = this.failures.get(shard)
       if (failure)
