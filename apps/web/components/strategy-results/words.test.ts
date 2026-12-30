@@ -1,4 +1,5 @@
 import type { BacktestStats } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
@@ -12,7 +13,9 @@ import {
   comparisonOf,
   comparisons,
   isFollowed,
+  bestFirst,
   kScoreWords,
+  type RankedLine,
   moneyWords,
   resultLines,
   testAddress,
@@ -505,5 +508,39 @@ describe("the words of the K scores", () => {
     expect(kScoreWords({ ...scores, profitable: 0.2, fall: 0.9 }).warning).toBe(
       "Most replays lost money."
     )
+  })
+})
+
+describe("every strategy, best first", () => {
+  const line = (
+    name: string,
+    profit: number | null,
+    safety = 50
+  ): RankedLine => ({
+    ref: `saved:${name}`,
+    name,
+    coin: null,
+    scored:
+      profit === null
+        ? null
+        : {
+            scores: { profit, safety } as KScores,
+            became: "",
+            days: 30,
+          },
+    unscored: "Not tested yet",
+  })
+  const lines = [
+    line("none", null),
+    line("low", 3, 90),
+    line("high", 80, 10),
+    line("even", 80, 40),
+  ]
+  const names = (by: "profit" | "safety") =>
+    bestFirst(lines, by).map(({ name }) => name)
+
+  it("sorts by the score that was pressed, and puts the unscored last", () => {
+    expect(names("profit")).toEqual(["even", "high", "low", "none"])
+    expect(names("safety")).toEqual(["low", "even", "high", "none"])
   })
 })

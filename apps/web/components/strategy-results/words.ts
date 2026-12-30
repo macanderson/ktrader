@@ -23,7 +23,7 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { OnCoin, StrategyRow } from "@/app/strategies/load"
+import type { OnCoin, StrategiesRead, StrategyRow } from "@/app/strategies/load"
 
 export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
@@ -353,3 +353,71 @@ export const testAddress = (ref: StrategyRow["ref"]): string | null =>
   /^(?:version|saved):/.test(ref)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
+
+/** One strategy in the table "Every strategy, best first". */
+export interface RankedLine {
+  ref: StrategyRow["ref"]
+  name: string
+  /** The coin of the backtest behind the scores. Null when there is none, or its data names none. */
+  coin: string | null
+  /** Null when nothing scored it. */
+  scored: { scores: KScores; became: string; days: number } | null
+  /** Why it has no scores, where it has none. */
+  unscored: string
+}
+
+/** What a backtest that has no scores lacks. */
+const unscoredWords = (backtested: StrategyRow["backtested"]): string => {
+  const account = backtested?.account
+  if (!account) return "Not tested yet"
+  return account.kScores === null ? "Too few days to score" : "Not scored yet"
+}
+
+function rankedLine(row: StrategyRow, name: string): RankedLine {
+  const scores = scoresOf(row)
+  return {
+    ref: row.ref,
+    name,
+    coin: row.backtested?.market ?? null,
+    scored:
+      scores === null
+        ? null
+        : {
+            scores,
+            became: became(scores.start, scores.middle),
+            days: Math.round(row.backtested?.account?.days ?? 0),
+          },
+    unscored: unscoredWords(row.backtested),
+  }
+}
+
+/** Every strategy of the page, whatever its tests say, in the order of the page. */
+export const rankedLines = ({
+  strategies,
+  own,
+}: Pick<StrategiesRead, "strategies" | "own">): RankedLine[] => [
+  ...strategies.flatMap(({ name, rows }) =>
+    rows.map((row, at) =>
+      rankedLine(row, `${name} ${at + 1}: ${row.name ?? ""}`)
+    )
+  ),
+  ...own.map((row) => rankedLine(row, row.name ?? "A rule that a bot traded")),
+]
+
+export type ScoreName = "profit" | "safety"
+
+/**
+ * The higher score first, and among equals the higher of the other one. Those
+ * without scores stand at the end, in the order of the page.
+ */
+export function bestFirst(
+  lines: readonly RankedLine[],
+  by: ScoreName
+): RankedLine[] {
+  const then: ScoreName = by === "profit" ? "safety" : "profit"
+  return [...lines].sort((a, b) => {
+    const [one, two] = [a.scored?.scores, b.scored?.scores]
+    if (!one || !two) return Number(!one) - Number(!two)
+    return two[by] - one[by] || two[then] - one[then]
+  })
+}
