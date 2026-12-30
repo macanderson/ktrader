@@ -9,6 +9,7 @@
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
+import { ABOVE_98 } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
 import {
@@ -39,6 +40,8 @@ export interface CatalogStrategy {
   name: string
   /** What it bets on. */
   note: string
+  /** The share of the stake that the editor of a set starts this strategy with. Left out, 1. */
+  startShare?: number
   /** Oldest first. */
   versions: readonly CatalogVersion[]
 }
@@ -58,16 +61,14 @@ export const bodyHash = (rule: Rule): string =>
   contentHash(toBody(rule, CONTRACT_TYPES[rule.market]))
 
 const strategy = (
-  { id, name, note }: Pick<CatalogStrategy, "id" | "name" | "note">,
+  about: Omit<CatalogStrategy, "versions">,
   versions: Pick<CatalogVersion, "name" | "note" | "rule">[]
 ): CatalogStrategy => ({
-  id,
-  name,
-  note,
+  ...about,
   versions: versions.map((version, index) => ({
     ...version,
-    id: `${id}@${index + 1}`,
-    strategyId: id,
+    id: `${about.id}@${index + 1}`,
+    strategyId: about.id,
     n: index + 1,
     hash: bodyHash(version.rule),
   })),
@@ -332,6 +333,21 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys a level that looks 1¢ too cheap after the fee and holds it to the result.",
         rule: IDEAS["hourly-learned-odds"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "above-98",
+      name: "Favorites above 98¢",
+      startShare: 0.5,
+      note: "Buys the side that already costs more than 98¢ when ktrader's own odds rate it above its price. It wins almost every time, a cent or less each time. One loss takes back about a hundred wins.",
+    },
+    [
+      {
+        name: "Once a window",
+        note: "Looks at the end of every minute, buys the first time the odds are good enough, and holds to the result. Pays more than the price it saw only while the edge is still there.",
+        rule: ABOVE_98,
       },
     ]
   ),

@@ -1,0 +1,41 @@
+/**
+ * The favorites above 98¢ of the catalog (`strategy/catalog.ts`): ktrader's own
+ * odds, on the side that already costs more than 98¢.
+ *
+ * A published rule never changes. Another rule is another version in the catalog.
+ */
+import type { Rule } from "../rule"
+
+export const ABOVE_98: Rule = {
+  version: 1,
+  market: "updown",
+  // The model's odds and not the blended ones: the blend with the price is cut off
+  // before it gets this far from even. Only the numbers of each night.
+  entry: { kind: "edge", minEdge: 0.25, odds: "model", numbers: "nightly" },
+  filters: {
+    // 14 looks with `every`, counted back from the close. A turn is judged by its
+    // own time, so the look at 60 seconds left is inside.
+    secondsLeft: { min: 60, max: 840 },
+    // FAVORITES stops at 98.0, so the two never want the same price. At 99.8 the
+    // fee leaves less than `minEdge`, so it never buys there.
+    price: { min: 98.1, max: 99.8 },
+    // No limit: a spread is never wider than a dollar.
+    maxSpread: 100,
+    hours: null,
+    skipNews: false,
+  },
+  // Up to the edge: paying only the price seen misses a price that moved on the way.
+  order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+  exit: {
+    target: null,
+    stop: null,
+    after: null,
+    beforeClose: null,
+    onReversal: false,
+    targetStyle: "take",
+  },
+  size: { kind: "contracts", contracts: 1 },
+  maxEntries: 1,
+  cooldown: 60,
+  every: 60,
+}

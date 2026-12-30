@@ -140,6 +140,11 @@ const PINS: [id: string, checksum: string, hash: string][] = [
     "r1-1fb78752153db517ddcd3a292d20",
     "10bcf7141198078aafac20f1696847c1f05b18213299265df19fce92399913f8",
   ],
+  [
+    "above-98@1",
+    "r1-1430e72315b225048cfea8f10dc2",
+    "f5bf2b3ff1443d81738552a0f16a6c36f68de76c444f04876687318e67cafaab",
+  ],
 ]
 
 /** The versions that ask for the numbers of each night, by the one that is the same in all else. */
@@ -148,6 +153,8 @@ const TWINS: Record<string, string> = {
   "learned-odds@6": "learned-odds@11",
 }
 const twins = Object.values(TWINS)
+/** Versions that were only ever tested on the numbers of each night. No version has their rule with the fixed ones. */
+const NIGHTLY_ONLY = ["above-98@1"]
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -194,7 +201,11 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it.each(STRATEGY_VERSIONS.filter(({ id }) => !twins.includes(id)))(
+  it.each(
+    STRATEGY_VERSIONS.filter(
+      ({ id }) => ![...twins, ...NIGHTLY_ONLY].includes(id)
+    )
+  )(
     "names $id the same with the numbers behind its odds left out or not set",
     ({ id, rule, hash }) => {
       const { entry } = rule
@@ -212,9 +223,9 @@ describe("the list of strategies", () => {
     }
   )
 
-  it("has the numbers of each night in two versions, which are twins of older ones in all else", () => {
+  it("asks for the numbers of each night in the twins of two older versions, and in those that have no other", () => {
     const asking = STRATEGY_VERSIONS.filter(({ rule }) => numbersOf(rule))
-    expect(asking.map(({ id }) => id)).toEqual(twins)
+    expect(asking.map(({ id }) => id)).toEqual([...twins, ...NIGHTLY_ONLY])
     for (const [older, twin] of Object.entries(TWINS)) {
       const [{ rule: known }, { rule }] = [
         findVersion(older)!,
@@ -238,9 +249,18 @@ describe("the list of strategies", () => {
       "patient-favorite",
       ...Object.keys(IDEAS).filter((id) => id !== "hourly-learned-odds"),
       "hourly-learned-odds",
+      "above-98",
     ])
     for (const [id, rule] of Object.entries(IDEAS))
       expect(findVersion(`${id}@1`)?.rule).toBe(rule)
+  })
+
+  it("starts the favorites above 98¢ with half a stake in a set, and every other with a whole one", () => {
+    expect(
+      STRATEGIES.filter(({ startShare = 1 }) => startShare !== 1).map(
+        ({ id, startShare }) => [id, startShare]
+      )
+    ).toEqual([["above-98", 0.5]])
   })
 
   it("only pays 70¢ or more in the favorites version", () => {
@@ -271,6 +291,7 @@ describe("the list of strategies", () => {
       ["learned-odds@9", 3],
       ["learned-odds@10", 5],
       ["learned-odds@11", 5],
+      ["above-98@1", 5],
     ])
   })
 
