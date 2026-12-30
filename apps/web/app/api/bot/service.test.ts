@@ -952,6 +952,41 @@ describe("a command", () => {
     ).toEqual(planFor(bidsFirst))
   })
 
+  it("gives an older bot no rule with a size that it cannot read, and leaves its commands as they were", async () => {
+    const test = await openTestDatabase()
+    try {
+      await ensureSchema(test.db)
+      const rule: Rule = {
+        ...LEARNED_ODDS,
+        size: { kind: "contracts", contracts: 25_000 },
+      }
+      await saveRule(test.db, owner, { id: "large", name: "Large", rule }, NOW)
+      const tools = bench(owner, blobStore(), test.db)
+      const command = { kind: "assign", strategy: "saved:large" }
+      await writeBotStatus(tools.store, owner, { ...REPORT, engine: 3 })
+      await sendCommand(tools, ASSIGN)
+      const before = await readBotControl(tools.store, owner)
+      expect(before.control.plan).toEqual(planFor(FAVORITES))
+      expect(await sendCommand(tools, command)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason: "old_bot",
+          error:
+            'This strategy needs engine 4, and the bot on your server has engine 3. Update the bot first with "Move both bots" on the Bot page, then try again.',
+        },
+      })
+      // The bot still finds the commands that it can read, to the last field.
+      expect(await readBotControl(tools.store, owner)).toEqual(before)
+      await writeBotStatus(tools.store, owner, { ...REPORT, engine: 4 })
+      expect(
+        valueOf(await sendCommand(tools, command)).reading.control.plan
+      ).toEqual(planFor(rule))
+    } finally {
+      await test.close()
+    }
+  })
+
   it("assigns any strategy while no bot has reported", async () => {
     const tools = bench()
     const bidsFirst = findVersion("learned-odds@6")?.rule ?? LEARNED_ODDS

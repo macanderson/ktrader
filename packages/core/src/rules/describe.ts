@@ -167,13 +167,17 @@ function exitPart(exit: ExitPlan): string {
 function sizePart(size: Rule["size"]): string {
   switch (size.kind) {
     case "contracts":
-      return counted(size.contracts, "contract")
+      return size.contracts === 1
+        ? "1 contract"
+        : `${size.contracts.toLocaleString("en-US")} contracts`
     case "dollars":
       return dollars(size.dollars)
     case "kelly": {
       const { bankroll, cap } = kellyMoney(size)
       const most = cap === null ? "" : `, at most ${dollars(cap)} an order`
-      return `${size.fraction} of the Kelly stake for a bankroll of ${dollars(bankroll)}${most}`
+      const { fraction } = size
+      const share = `${fraction} ${fraction > 1 ? "times" : "of"} the Kelly stake`
+      return `${share} for a bankroll of ${dollars(bankroll)}${most}`
     }
   }
 }
@@ -284,7 +288,12 @@ const cents = (amount: number): string => counted(amount, "cent")
 const counted = (count: number, thing: string): string =>
   `${count} ${thing}${count === 1 ? "" : "s"}`
 
-const dollars = (amount: number): string => "$" + amount.toLocaleString("en-US")
+/** "$1,000", and with its cents when it is no whole sum: "$1,234.50". */
+const dollars = (amount: number): string =>
+  "$" +
+  amount.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+  })
 
 /** From hundredths of a percent, without the noise of binary fractions: 0.07%, not 0.07000000000000001%. */
 const percent = (bps: number): string => `${Number((bps / 100).toFixed(4))}%`
