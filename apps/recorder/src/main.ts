@@ -19,6 +19,11 @@ const log = consoleLog(Date.now)
 
 async function main(): Promise<number> {
   const config = readConfig(process.env)
+  // Before the server moves to this version it asks whether it starts with its settings.
+  if (process.argv.includes("--check")) {
+    log("info", "This version accepts the settings. Nothing was recorded.")
+    return 0
+  }
   const { credentials } = config
   const rest = new KalshiRest({
     // Reading only. This client is never given the right to write.

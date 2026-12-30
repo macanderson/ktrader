@@ -75,7 +75,6 @@ export function createBudget({
   const buckets = [{ capacity, perSecond }, ...(burst ? [burst] : [])].map(
     (pace) => ({ ...pace, tokens: pace.capacity })
   )
-  const most = Math.min(...buckets.map((bucket) => bucket.capacity))
   let countedTs = now()
   let line: Promise<unknown> = Promise.resolve()
 
@@ -90,14 +89,19 @@ export function createBudget({
     countedTs = ts
   }
 
-  /** How long until every bucket holds `cost`. Zero when they all do. */
+  /** What a request takes out of a bucket. More than it holds would wait for ever. */
+  const shareOf = (cost: number, bucket: Pace): number =>
+    Math.min(cost, bucket.capacity)
+
+  /** How long until every bucket holds its share of `cost`. Zero when they all do. */
   const msUntil = (cost: number): number =>
     Math.max(
-      ...buckets.map((bucket) =>
-        bucket.tokens >= cost
+      ...buckets.map((bucket) => {
+        const missing = shareOf(cost, bucket) - bucket.tokens
+        return missing <= 0
           ? 0
-          : Math.ceil(((cost - bucket.tokens) / bucket.perSecond) * 1_000)
-      )
+          : Math.ceil((missing / bucket.perSecond) * 1_000)
+      })
     )
 
   const serve = async (cost: number, signal?: AbortSignal): Promise<void> => {
@@ -107,13 +111,12 @@ export function createBudget({
       await sleep(ms, signal)
       refill()
     }
-    for (const bucket of buckets) bucket.tokens -= cost
+    for (const bucket of buckets) bucket.tokens -= shareOf(cost, bucket)
   }
 
   return {
     take(cost, signal) {
-      // More than a bucket holds would wait for ever.
-      const turn = line.then(() => serve(Math.min(cost, most), signal))
+      const turn = line.then(() => serve(cost, signal))
       // Someone giving up must not hold up those behind.
       line = turn.catch(() => undefined)
       return signal ? untilAborted(turn, signal) : turn

@@ -20,6 +20,16 @@ Parameters:
     Description: >-
       Where a message goes when a bot shows no sign of life, ends its run, or
       needs you for something else. AWS first sends a link to this address, and nothing arrives until somebody has opened it.
+  AlarmCopyEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "([^@\\s]+@[^@\\s]+\\.[^@\\s]+)?"
+    ConstraintDescription: must be one e-mail address, or empty
+    Description: >-
+      A second address that gets the same messages. It opens a link of its own.
+
+Conditions:
+  HasCopy: !Not [!Equals [!Ref AlarmCopyEmail, ""]]
 
 Resources:
   Role:
@@ -116,6 +126,11 @@ Resources:
       Subscription:
         - Protocol: email
           Endpoint: !Ref AlarmEmail
+        - !If
+          - HasCopy
+          - Protocol: email
+            Endpoint: !Ref AlarmCopyEmail
+          - !Ref AWS::NoValue
 
   # `ktrader-bot heartbeat` sends the metric once a minute, as long as both
   # bots write signs of life. Silence is the alarm, so it also goes off when
@@ -127,10 +142,22 @@ Resources:
         A ktrader bot, the one with real money or the one on paper, has shown no sign
         of life for five minutes. Nothing looks after its open positions until it is
         back. Look at the Bot page, or run "sudo ktrader-bot status" on the server.
-      Namespace: ktrader/bot
-      MetricName: Heartbeat
-      Statistic: Sum
-      Period: 60
+      # A missing minute counts as 0. Without this, CloudWatch looks further back
+      # for a minute that has a value, and an old sign of life keeps the alarm calm
+      # for longer than five minutes.
+      Metrics:
+        - Id: filled
+          Expression: FILL(beats, 0)
+          Label: Heartbeat
+          ReturnData: true
+        - Id: beats
+          MetricStat:
+            Metric:
+              Namespace: ktrader/bot
+              MetricName: Heartbeat
+            Period: 60
+            Stat: Sum
+          ReturnData: false
       EvaluationPeriods: 5
       DatapointsToAlarm: 5
       Threshold: 1

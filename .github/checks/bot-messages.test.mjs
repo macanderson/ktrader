@@ -426,7 +426,14 @@ describe("the folder that the bot and the recorder share", () => {
       read(`apps/${app}/deploy/aws/ktrader-${app}.sh`)
     )
     assert.equal(lock.exec(recorder)?.[1], lock.exec(bot)?.[1])
-    for (const script of [bot, recorder])
-      assert.match(script, /take_turn\n\s+git -C "\$CODE" checkout/)
+    for (const script of [bot, recorder]) {
+      const [update = ""] = /^update\)\n[^]*?^ {2};;$/m.exec(script) ?? []
+      const [turn, checkout] = [
+        "\n  take_turn\n",
+        '\n  git -C "$CODE" checkout',
+      ].map((step) => update.indexOf(step))
+      // The lock comes first, whatever is asked between the two.
+      assert.ok(turn > 0 && checkout > turn)
+    }
   })
 })
