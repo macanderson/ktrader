@@ -9,7 +9,7 @@ import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { expect } from "vitest"
 
-import type { Trader } from "../trader"
+import type { Trader, TraderOptions } from "../trader"
 import { CREATE, first, setUp } from "./exchange-desk"
 
 export type Desk = Awaited<ReturnType<typeof setUp>>
@@ -62,11 +62,12 @@ export const contracts = (n: number): BotMoney => ({
 export async function started(
   cash: number,
   changes: Partial<BotControl> = {},
-  elsewhere = 0
+  elsewhere = 0,
+  options: Partial<TraderOptions> = {}
 ): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp("real")
   desk.exchange.floor.open(cash, elsewhere)
-  const trader = desk.trader("a")
+  const trader = desk.trader("a", options)
   await desk.arm(FAVORITE, {
     limits: NO_LIMITS,
     armedUntil: null,
@@ -147,6 +148,15 @@ export const turnedDown = (desk: Desk): string[] =>
   desk.exchange.turnedDown
     .filter(({ call }) => call === CREATE)
     .map(({ code }) => code)
+
+/** Every order that the bot made, oldest first, also those that the exchange refused: contracts and what became of it. */
+export const tried = (
+  trader: Trader
+): { contracts: number; status: string }[] =>
+  Object.values(trader.state?.ledger ?? {}).map(({ order }) => ({
+    contracts: order.qty / CONTRACT,
+    status: order.status,
+  }))
 
 /** What the exchange holds and has, and nothing of the bot's is on its way. */
 export async function settled(desk: Desk, trader: Trader): Promise<void> {

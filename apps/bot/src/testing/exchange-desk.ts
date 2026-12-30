@@ -51,7 +51,7 @@ export const GATEWAY_TIMING = {
   routineMs: 200,
   stopMs: 2_000,
 }
-const TIMING: TraderOptions["timing"] = {
+export const TIMING: TraderOptions["timing"] = {
   controlMs: 20,
   heartbeatMs: 300,
   leaseMs: 1_200,
