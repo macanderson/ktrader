@@ -42,7 +42,7 @@ export function TestedStrategy({
             strategy={result.row.ref}
             label={result.title}
             assigned={result.row.assigned}
-            isPaperRun={result.isPaperRun}
+            paperRunEnds={result.paperRunEnds}
             strategiesOn={result.strategiesOn}
             canAdd={result.canAdd}
             onAssigned={again}

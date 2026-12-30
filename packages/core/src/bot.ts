@@ -12,6 +12,7 @@
  * signal cost).
  */
 import type { EdgeReading } from "./edge-track"
+import type { EndedPaperRun } from "./go-live/ended-paper-runs"
 import type { PaperRunSummary } from "./go-live/paper-record"
 import type { MarketView } from "./engine"
 import { combine } from "./learning/trust"
@@ -874,12 +875,16 @@ export interface BotStatusDetails {
   quietSinceTs?: number | null
   /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
   pnlRun?: Micros
+  /** The fees of the run alone. `feesTotal` also has those from before it, where the books of a paper run went on after a stop. */
+  feesRun?: Micros
   /** The settings that size its trades, null when the size in the rule does. A bot that leaves this out does not know these settings and cannot read commands that have them. */
   money?: BotMoney | null
   /** `openedTs` of the money settings that its paper account was opened with, 0 for an account that nobody asked for. */
   paperOpenedTs?: number
   /** The paper run as counted so far, with its verdicts. Null while the paper account is not one of a run. A bot that leaves this out cannot keep a run. */
   paperRecord?: PaperRunSummary | null
+  /** What the paper runs before had shown when another paper account took the place of theirs, oldest first. A bot that leaves this out forgets a run with its account. */
+  endedPaperRuns?: readonly EndedPaperRun[]
   /** Where the prices come from that it decides on and fills against. */
   prices?: BotPrices
   /** Of which coins Kalshi sends the official index to the bot's key, as one sentence. Null while Kalshi has not said. */

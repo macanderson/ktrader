@@ -39,7 +39,6 @@ import {
   type RunMode,
   signalCosts,
   type SignalHead,
-  usesMoney,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { rulesOf, setProblem, someGrow } from "@ktrader/core/plan-legs"
@@ -119,7 +118,6 @@ import {
   choosesSale,
   keepsPaperRun,
   lostOrders,
-  paperRunOf,
   readingOf,
 } from "../../bot/reading"
 import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
@@ -838,31 +836,25 @@ async function carryOut(
       await stopBot(store, viewer, now, sells)
       break
     }
-    case "limits":
-      if (
-        paperRunOf({
-          control: await controlNow(store, viewer),
-          status: null,
-        }) !== null
-      )
-        throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
+    case "limits": {
       await mustKnowOpenLimits(tools, command.limits)
-      await setBotLimits(store, viewer, now, command.limits)
+      const isSet = await setBotLimits(store, viewer, now, command.limits)
+      if (!isSet) throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
       break
+    }
     case "money": {
       const { money, limits, newAccount } = command
-      if (!usesMoney(await controlNow(store, viewer)))
-        throw new Refused(
-          "not_paper",
-          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
-        )
       const status = await readBotStatus(store, viewer)
       if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
       // A bot from before there were shares takes commands that name one for damaged, and stays off.
       if (needsShares(money) && !knowsShares(status))
         throw new Refused("old_bot", OLD_FOR_SHARES)
       await mustKnowOpenLimits(tools, limits)
-      await setBotMoney(store, viewer, now, money, limits, newAccount)
+      if (!(await setBotMoney(store, viewer, now, money, limits, newAccount)))
+        throw new Refused(
+          "not_paper",
+          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
+        )
       break
     }
     case "paper_run": {
