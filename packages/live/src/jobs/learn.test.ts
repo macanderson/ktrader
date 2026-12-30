@@ -110,7 +110,7 @@ describe("learn", () => {
     expect(asked.filter(({ series }) => series === "KXBTC15M")).toEqual([
       { series: "KXBTC15M", from: closeTs, to: closeTs },
     ])
-  }, 60_000)
+  })
 
   it("waits with the nightly odds of a day until its night is there", async () => {
     const store = blobLike()
@@ -142,7 +142,7 @@ describe("learn", () => {
       MIDNIGHT + 30 * MINUTE,
       MIDNIGHT + 30 * MINUTE,
     ])
-  }, 60_000)
+  })
 
   it("says how many markets were settled between yes and no", async () => {
     const past = fakePast(SHORT)

@@ -290,5 +290,5 @@ describe("the odds of the nightly numbers in saved days", () => {
     expect(firstOf(other)?.nightly?.expectedMove).toBe(
       firstOf(usual)?.nightly?.expectedMove
     )
-  }, 60_000)
+  })
 })
