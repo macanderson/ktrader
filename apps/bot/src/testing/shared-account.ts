@@ -87,17 +87,13 @@ export async function running(desk: Desk): Promise<void> {
 }
 
 /**
- * Moves the clock to the turn with so many minutes left and shows the prices
- * there. An answer that is on its way during a long jump looks as old as the
- * jump, and the gateway trusts nothing older than five seconds. So the long jump
- * ends three seconds before the turn, and the short one waits until the gateway
- * has read the exchange's records again.
+ * Moves the clock to the turn with so many minutes left. An answer that is on
+ * its way during a long jump looks as old as the jump, and the gateway trusts
+ * nothing older than five seconds. So the long jump ends three seconds before
+ * the turn, and the short one waits until the gateway has read the exchange's
+ * records again.
  */
-export async function turn(
-  desk: Desk,
-  minutesLeft: number,
-  ...prices: [bid: number, ask: number, contracts?: number]
-): Promise<void> {
+export async function toTurn(desk: Desk, minutesLeft: number): Promise<void> {
   const { clock, exchange } = desk
   const jumpTo = (ts: number) => clock.jump(ts - clock.now())
   const turnTs = first.closeTs - minutesLeft * 60_000
@@ -111,9 +107,21 @@ export async function turn(
     expect(readings()).toBeGreaterThanOrEqual(before + 2)
   })
   jumpTo(turnTs + 200)
-  const [bid, ask, offered = 400] = prices
-  desk.show(first.ticker, bid, ask, offered)
 }
+
+/** The turn with so many minutes left, with these prices in cents on the first market and plenty on offer. */
+export async function turn(
+  desk: Desk,
+  minutesLeft: number,
+  bid: number,
+  ask: number
+): Promise<void> {
+  await toTurn(desk, minutesLeft)
+  desk.show(first.ticker, bid, ask, PLENTY)
+}
+
+/** More contracts than any of these tests buys. */
+export const PLENTY = 400
 
 /** The orders that the bot sent to the exchange, oldest first: contracts and the worst price in cents. */
 export const sent = (desk: Desk): { contracts: number; cents: number }[] =>
