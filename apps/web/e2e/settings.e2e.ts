@@ -15,6 +15,7 @@ const PAGES = [
   { name: "Position size", path: "/settings/position-size" },
   { name: "Alerts", path: "/settings/alerts" },
   { name: "Profile", path: "/settings/profile" },
+  { name: "Agent", path: "/settings/agent" },
   { name: "Appearance", path: "/settings/appearance" },
 ] as const
 

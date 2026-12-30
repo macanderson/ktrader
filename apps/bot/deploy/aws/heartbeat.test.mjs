@@ -1,7 +1,9 @@
 import { DEFAULT_LIMITS, SIGNAL_GENESIS } from "@ktrader/core"
+import { addBot } from "@ktrader/core/bots/list"
 import {
   appendSignals,
   armBot,
+  changeBotList,
   chainSignal,
   getViewer,
   NO_SIGNALS,
@@ -13,7 +15,13 @@ import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { leaveLearning } from "../../src/testing/learning"
-import { clockGapOf, news, signOfLife, speedOf } from "./heartbeat.mjs"
+import {
+  clockGapOf,
+  news,
+  signOfLife,
+  speedOf,
+  watchedBots,
+} from "./heartbeat.mjs"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const SECOND = 1_000
@@ -82,6 +90,73 @@ describe("the sign of life", () => {
 
   it("is not there when no bot has ever run", () => {
     expect(signOfLife({ real: null, paper: null }, NOW).isAlive).toBe(false)
+  })
+})
+
+describe("a bot of the list with real money", () => {
+  const ETHER = {
+    id: "b00001",
+    name: "Ether",
+    side: "real",
+    series: "KXETH15M",
+    share: 4_000,
+    version: null,
+    createdTs: 1,
+  }
+  const withEther = async (store) => {
+    await changeBotList(store, await getViewer(), (bots) =>
+      addBot(
+        addBot(bots, ETHER),
+        // Nobody gets a message about one of the many paper bots.
+        { ...ETHER, id: "b00002", name: "Test", side: "paper", share: null }
+      )
+    )
+    return watchedBots(store)
+  }
+
+  it("is watched like the two that are always there", async () => {
+    const bots = await withEther(theStore())
+    expect(bots.map(({ id }) => id)).toEqual(["real", "b00001", "paper"])
+    const statuses = {
+      real: status(NOW),
+      paper: status(NOW),
+      b00001: status(NOW - 90 * SECOND),
+    }
+    expect(signOfLife(statuses, NOW, bots)).toMatchObject({
+      isAlive: false,
+      says: expect.stringContaining(
+        'The bot "Ether" showed its last sign of life 90 seconds ago.'
+      ),
+    })
+    // A version of the bot that does not know the list writes no status for it.
+    expect(signOfLife({ ...statuses, b00001: null }, NOW, bots).isAlive).toBe(
+      true
+    )
+  })
+
+  it("has messages under its own name", async () => {
+    const store = theStore()
+    const bots = await withEther(store)
+    const ended = status(NOW, {
+      runId: "m1b00001",
+      stopReason: "total_loss",
+      state: "halted",
+      note: "The loss is at its limit.",
+    })
+    const { messages, memory } = await news(
+      store,
+      { real: status(NOW), paper: status(NOW), b00001: ended },
+      JSON.stringify({ memory: "", server: null }),
+      NOW,
+      bots
+    )
+    expect(messages).toMatchObject([
+      {
+        id: "b00001-ended-m1b00001",
+        subject: 'ktrader: the bot "Ether" has ended its run',
+      },
+    ])
+    expect(memory.bots.b00001.endedRun).toBe("m1b00001")
   })
 })
 

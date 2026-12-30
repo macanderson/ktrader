@@ -1,6 +1,7 @@
 import type { Alert, Fill, Order, RunMode } from "@ktrader/core"
 import { legIdOf, orderPrefix } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
+import { botOfRun, newRunId } from "@ktrader/core/bots/run-id"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { is } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
@@ -783,6 +784,29 @@ describe("the bot's history", () => {
       ).map(({ id }) => id)
     expect(await idsOf(["live"])).toEqual(["run-3", "run-0"])
     expect(await idsOf(["paper", "demo"])).toEqual(["run-4", "run-2", "run-1"])
+  })
+
+  it("lists the runs of one bot only", async () => {
+    const bots = ["b00001", "b00002"].map((id, at) =>
+      newRunId(false, NOW + at, id)
+    )
+    const [one, two] = bots as [string, string]
+    // The time of this one ends like the first bot.
+    const old = "rmjb00001"
+    const real = newRunId(true, NOW)
+    for (const [at, id] of [old, one, two].entries())
+      await save({ run: run({ id, startedTs: NOW + at }) })
+    await save({ run: run({ id: real, mode: "live", startedTs: NOW + 9 }) })
+    const of = async (botId?: string) =>
+      (await personal.listRuns(db, first, { botId })).rows.map(({ id }) => id)
+    expect(await of()).toEqual([real, two, one, old])
+    expect(await of("b00001")).toEqual([one])
+    expect(await of("b00002")).toEqual([two])
+    expect(await of("b00003")).toEqual([])
+    expect(await of("paper")).toEqual([old])
+    expect(await of("real")).toEqual([real])
+    for (const row of (await personal.listRuns(db, first)).rows)
+      expect(await of(botOfRun(row))).toContain(row.id)
   })
 
   it("cannot be attached to somebody else's run, not even by hand", async () => {

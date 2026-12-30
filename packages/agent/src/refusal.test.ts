@@ -1,8 +1,9 @@
 import { expect, it } from "vitest"
 
-import { openRouter } from "./openrouter"
+import { askModel } from "./ask"
 import { saidWithout } from "./refusal"
 import { connectStella } from "./stella"
+import { AT_OPENROUTER } from "./testing/provider"
 
 // Made up for these tests. They open nothing.
 const KEY = "sk-made-up-key-0123456789"
@@ -12,8 +13,7 @@ const answers =
     Promise.resolve(answer())
 
 const ask = (answer: () => Response): Promise<unknown> =>
-  openRouter({ key: KEY, fetch: answers(answer) })(
-    "maker/small",
+  askModel({ provider: AT_OPENROUTER, key: KEY, fetch: answers(answer) })(
     { messages: [] },
     { text: () => undefined, signal: new AbortController().signal }
   )
@@ -29,13 +29,13 @@ it("keeps what was said when there is no key", () => {
   expect(saidWithout("", "Who are you?")).toBe("Who are you?")
 })
 
-it("does not repeat the key that OpenRouter refused, before the stream or in it", async () => {
+it("does not repeat the key that a provider refused, before the stream or in it", async () => {
   await expect(
     ask(() => new Response(`No such key: ${KEY}`, { status: 401 }))
-  ).rejects.toThrow(/^maker\/small answered 401: No such key: \[hidden\]$/)
+  ).rejects.toThrow(/^maker\/model answered 401: No such key: \[hidden\]$/)
   const broken = JSON.stringify({ error: { message: `Lost ${KEY}` } })
   await expect(ask(() => new Response(`data: ${broken}\n\n`))).rejects.toThrow(
-    /^maker\/small: Lost \[hidden\]$/
+    /^maker\/model: Lost \[hidden\]$/
   )
 })
 

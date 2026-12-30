@@ -28,6 +28,9 @@ const (
 	restURL    = "https://external-api-read.kalshi.com/trade-api/v2"
 	socketURL  = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
 	socketPath = "/trade-api/ws/v2"
+	// The perpetual futures are an exchange of their own. Kalshi calls it "margin".
+	perpsURL  = "wss://external-api-margin-ws.kalshi.com/trade-api/ws/v2/margin"
+	perpsPath = "/trade-api/ws/v2/margin"
 )
 
 type credentials struct {
@@ -143,6 +146,15 @@ func (r rest) listMarkets(ctx context.Context, mve string, each func([]market)) 
 		}
 		cursor = page.Cursor
 	}
+}
+
+// listPerps gives every perpetual future. Kalshi answers with all of them at once.
+func (r rest) listPerps(ctx context.Context) ([]market, error) {
+	var page struct {
+		Markets []market `json:"markets"`
+	}
+	err := r.getJSON(ctx, r.url+"/margin/markets", &page)
+	return page.Markets, err
 }
 
 func (r rest) getJSON(ctx context.Context, address string, into any) error {

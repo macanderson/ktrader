@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it } from "vitest"
 
-import type { Offer } from "./models"
-import { openRouter } from "./openrouter"
+import { askModel } from "./ask"
+import type { Provider } from "./provider"
 import { connectStella } from "./stella"
+import { type ClaudeSaid, fakeAnthropic } from "./testing/anthropic"
 import { type FakeEngine, fakeEngine } from "./testing/engine"
-import { fakeOpenRouter, type FakeOpenRouter } from "./testing/openrouter"
+import { fakeOpenAi, type FakeOpenAi } from "./testing/openai"
+import { AT_ANTHROPIC, AT_OPENROUTER } from "./testing/provider"
 import { runTurn, type TurnEvent, type TurnParts } from "./turn"
 
 let engine: FakeEngine
@@ -13,20 +15,11 @@ beforeEach(async () => {
 })
 afterEach(() => engine.close())
 
-const offers: Offer[] = (
-  [
-    ["cheap/one", 1],
-    ["better/two", 2],
-    ["best/three", 3],
-  ] as const
-).map(([id, grade]) => ({
-  id,
-  grade,
-  price: { input: grade * 1e-6, cached: grade * 1e-7, output: grade * 1e-6 },
-  context: 200_000,
-}))
-
-const turn = (router: FakeOpenRouter, over: Partial<TurnParts> = {}) => {
+const turn = (
+  { fetch }: Pick<FakeOpenAi, "fetch">,
+  over: Partial<TurnParts> = {},
+  provider: Provider = AT_OPENROUTER
+) => {
   const events: TurnEvent[] = []
   const called: [string, unknown][] = []
   return {
@@ -44,9 +37,8 @@ const turn = (router: FakeOpenRouter, over: Partial<TurnParts> = {}) => {
       ),
     end: runTurn({
       stella: connectStella(engine),
-      ask: openRouter({ key: "made-up", fetch: router.fetch }),
-      offers,
-      grade: 1,
+      ask: askModel({ provider, key: "made-up", fetch }),
+      provider,
       messages: [
         { role: "system", content: "Rules." },
         { role: "user", content: "Is the bot on?" },
@@ -75,7 +67,7 @@ const callsStatus = {
 }
 
 it("calls a tool, answers with what it said and adds up the cost", async () => {
-  const router = fakeOpenRouter((_, count) =>
+  const router = fakeOpenAi((_, count) =>
     count === 1 ? callsStatus : { text: "The bot is on." }
   )
   const run = turn(router)
@@ -83,7 +75,7 @@ it("calls a tool, answers with what it said and adds up the cost", async () => {
     ok: true,
     text: "The bot is on.",
     costUsd: 0.002,
-    models: ["cheap/one"],
+    models: ["maker/model"],
   })
   expect(run.called).toEqual([["bot_status", { side: "paper" }]])
   expect(run.text()).toBe("The bot is on.")
@@ -101,50 +93,44 @@ it("calls a tool, answers with what it said and adds up the cost", async () => {
 it("goes on after the stream broke, without doing anything twice", async () => {
   engine.dropAfter = 2
   const run = turn(
-    fakeOpenRouter((_, count) => (count === 1 ? callsStatus : { text: "On." }))
+    fakeOpenAi((_, count) => (count === 1 ? callsStatus : { text: "On." }))
   )
   expect(await run.end).toMatchObject({ ok: true, text: "On." })
   expect(run.called).toHaveLength(1)
 })
 
-it("takes the next model when one is down", async () => {
-  const router = fakeOpenRouter(({ model }) =>
-    model === "cheap/one" ? { status: 503 } : { text: "Yes." }
-  )
-  expect(await turn(router).end).toMatchObject({
-    ok: true,
-    models: ["better/two"],
-  })
-})
-
-it("takes a better model after broken calls or an empty answer", async () => {
-  const router = fakeOpenRouter(({ model }) =>
-    model === "cheap/one"
-      ? { calls: [{ name: "bot_status", input: '{"side": ' }], cost: 0.01 }
-      : model === "better/two"
-        ? { text: "  " }
+it("asks the same model again when it is down, broke off or said nothing", async () => {
+  const router = fakeOpenAi((_, count) =>
+    count === 1
+      ? { status: 503 }
+      : count === 2
+        ? { text: "  ", cost: 0.01 }
         : { text: "Yes." }
   )
   const run = turn(router)
-  expect(await run.end).toMatchObject({ ok: true, models: ["best/three"] })
-  expect((await run.end).costUsd).toBeCloseTo(0.012)
+  expect(await run.end).toMatchObject({ ok: true, models: ["maker/model"] })
+  expect((await run.end).costUsd).toBeCloseTo(0.011)
   expect(run.text()).toBe("Yes.")
+  expect(new Set(router.asked.map(({ model }) => model))).toEqual(
+    new Set(["maker/model"])
+  )
 })
 
-it("takes a better model once two calls had a wrong input", async () => {
-  const router = fakeOpenRouter((_, count) =>
-    count <= 2 ? callsStatus : { text: "Yes." }
-  )
-  const run = turn(router, {
-    callTool: () =>
-      Promise.resolve({ ok: false, text: "side: wrong", misused: true }),
-  })
-  expect(await run.end).toMatchObject({ models: ["cheap/one", "better/two"] })
+it("does not run a call that broke, and gives up after three tries", async () => {
+  const router = fakeOpenAi(() => ({
+    calls: [{ name: "bot_status", input: '{"side": ' }],
+  }))
+  const run = turn(router)
+  const end = await run.end
+  expect(end).toMatchObject({ ok: false, models: [] })
+  expect(end.text).toContain("could not be used")
+  expect(run.called).toEqual([])
+  expect(router.asked).toHaveLength(3)
 })
 
 it("does not run a tool that is not there", async () => {
   const run = turn(
-    fakeOpenRouter((_, count) =>
+    fakeOpenAi((_, count) =>
       count === 1
         ? { calls: [{ name: "approve", input: {} }] }
         : { text: "I cannot." }
@@ -156,7 +142,7 @@ it("does not run a tool that is not there", async () => {
 
 it("stops at the limit and says so", async () => {
   const run = turn(
-    fakeOpenRouter(() => ({ ...callsStatus, cost: 0.3 })),
+    fakeOpenAi(() => ({ ...callsStatus, cost: 0.3 })),
     { limitUsd: 0.5 }
   )
   const end = await run.end
@@ -164,17 +150,58 @@ it("stops at the limit and says so", async () => {
   expect(end.text).toContain("more than one message may cost")
 })
 
-it("says when the key is refused, and tries no other model", async () => {
-  const router = fakeOpenRouter(() => ({ status: 402 }))
+it("says when the key is refused, and does not try again", async () => {
+  const router = fakeOpenAi(() => ({ status: 402 }))
   const end = await turn(router).end
   expect(end.text).toContain("OpenRouter refused the key")
   expect(router.asked).toHaveLength(1)
 })
 
+it("passes on what the provider said about a request that it does not take", async () => {
+  const router = fakeOpenAi(() => ({
+    status: 404,
+    message: "maker/model does not exist.",
+  }))
+  const end = await turn(router).end
+  expect(end.text).toContain("maker/model does not exist.")
+  expect(router.asked).toHaveLength(1)
+})
+
+it("does not make up a cost that the provider does not say", async () => {
+  const run = turn(
+    fakeOpenAi((_, count) =>
+      count === 1 ? { ...callsStatus, cost: null } : { text: "On." }
+    )
+  )
+  expect(await run.end).toMatchObject({ ok: true, costUsd: null })
+})
+
+it("runs a whole turn with Anthropic, and tells Stella who answers", async () => {
+  const answers: ClaudeSaid[] = [
+    { thinking: "Look first.", ...callsStatus },
+    { text: "The bot is on." },
+  ]
+  const claude = fakeAnthropic((_, count) => answers[count - 1] ?? {})
+  const run = turn(claude, {}, AT_ANTHROPIC)
+  expect(await run.end).toMatchObject({
+    ok: true,
+    text: "The bot is on.",
+    models: ["claude-opus-5-6"],
+  })
+  // Twice 100 tokens read and 10 written.
+  expect((await run.end).costUsd).toBeCloseTo(0.0012, 10)
+  expect(run.called).toEqual([["bot_status", { side: "paper" }]])
+  expect(JSON.stringify(claude.asked[1]?.messages)).toContain("signed 1")
+  expect(engine.turns[0]).toMatchObject({
+    provider_id: "api.anthropic.com",
+    engine: { max_output_tokens: 16_000 },
+  })
+})
+
 it("cancels at Stella when the owner stops it", async () => {
   const stop = new AbortController()
   const run = turn(
-    fakeOpenRouter(() => callsStatus),
+    fakeOpenAi(() => callsStatus),
     {
       signal: stop.signal,
       callTool: () => {
@@ -187,38 +214,10 @@ it("cancels at Stella when the owner stops it", async () => {
   expect(engine.cancelled).toBe(1)
 })
 
-it("gives a model its own thoughts back, and no other model's", async () => {
-  const thought = { index: 0, type: "reasoning.text" }
-  const router = fakeOpenRouter(({ model }, count) =>
-    count === 1
-      ? {
-          ...callsStatus,
-          thoughts: [
-            { ...thought, text: "Let me " },
-            { ...thought, text: "look.", signature: "s" },
-          ],
-        }
-      : count === 2
-        ? callsStatus
-        : count === 3 && model === "cheap/one"
-          ? { status: 503 }
-          : { text: "On." }
-  )
-  await turn(router).end
-  const sent = (at: number) =>
-    router.asked[at]?.messages.find(({ role }) => role === "assistant")
-      ?.reasoning_details
-  expect(sent(1)).toEqual([
-    { ...thought, text: "Let me look.", signature: "s" },
-  ])
-  expect(router.asked[3]?.model).toBe("better/two")
-  expect(sent(3)).toBeUndefined()
-})
-
 it("keeps the token out of an error", async () => {
   await expect(
     turn(
-      fakeOpenRouter(() => ({ text: "x" })),
+      fakeOpenAi(() => ({ text: "x" })),
       {
         stella: connectStella({ url: engine.url, token: "wrong-secret" }),
       }

@@ -25,7 +25,8 @@ export {
   type StoredDocument,
 } from "./blob"
 export { packBars, unpackBars } from "./bars"
-export { type BotOwner, botFolder } from "./bot-owner"
+export { changeBotList, readBotList, type SavedBotList } from "./bot-list"
+export { botFolder, botIdOf, type BotOwner, ownerOfBot } from "./bot-owner"
 export {
   armBot,
   assignRule,

@@ -4,6 +4,7 @@ package main
 
 import (
 	"hash/fnv"
+	"maps"
 	"sort"
 )
 
@@ -54,6 +55,9 @@ func (s sequences) see(sid, seq int64) int64 {
 type books struct {
 	want map[string]struct{}
 	have map[string]struct{}
+	// Wanted, not confirmed and not turned down. Kept up to date with every change: to find
+	// them by a walk over `want` holds the lock so long that the news of combos comes late.
+	todo map[string]struct{}
 	// Markets that Kalshi turned down on their own. Tried again after a reconnect, and
 	// when the news says that they opened.
 	refused map[string]struct{}
@@ -65,7 +69,7 @@ type books struct {
 }
 
 func newBooks() *books {
-	return &books{want: map[string]struct{}{}, have: map[string]struct{}{},
+	return &books{want: map[string]struct{}{}, have: map[string]struct{}{}, todo: map[string]struct{}{},
 		refused: map[string]struct{}{},
 		revived: map[string]struct{}{}, ended: map[string]struct{}{}}
 }
@@ -73,6 +77,16 @@ func newBooks() *books {
 func (b *books) add(ticker string) {
 	b.want[ticker] = struct{}{}
 	delete(b.ended, ticker)
+	b.note(ticker)
+}
+
+// note brings `todo` up to date after a change of this market.
+func (b *books) note(ticker string) {
+	if b.isMissing(ticker) {
+		b.todo[ticker] = struct{}{}
+	} else {
+		delete(b.todo, ticker)
+	}
 }
 
 func (b *books) drop(ticker string) {
@@ -83,18 +97,21 @@ func (b *books) drop(ticker string) {
 	delete(b.have, ticker)
 	delete(b.refused, ticker)
 	delete(b.revived, ticker)
+	b.note(ticker)
 }
 
 func (b *books) refuse(ticker string) {
 	_, want := b.want[ticker]
 	if _, revived := b.revived[ticker]; want && !revived {
 		b.refused[ticker] = struct{}{}
+		b.note(ticker)
 	}
 }
 
 func (b *books) retry(ticker string) {
 	delete(b.refused, ticker)
 	b.revived[ticker] = struct{}{}
+	b.note(ticker)
 }
 
 // sent notes that these markets are being asked for now.
@@ -109,6 +126,7 @@ func (b *books) disconnected() {
 	clear(b.refused)
 	clear(b.revived)
 	clear(b.ended)
+	b.todo = maps.Clone(b.want)
 }
 
 func (b *books) isMissing(ticker string) bool {
@@ -120,14 +138,12 @@ func (b *books) isMissing(ticker string) bool {
 
 // missing is the next batch to ask for, at most `limit`.
 func (b *books) missing(limit int) []string {
-	batch := make([]string, 0, min(limit, len(b.want)))
-	for ticker := range b.want {
+	batch := make([]string, 0, min(limit, len(b.todo)))
+	for ticker := range b.todo {
 		if len(batch) == limit {
 			break
 		}
-		if b.isMissing(ticker) {
-			batch = append(batch, ticker)
-		}
+		batch = append(batch, ticker)
 	}
 	return batch
 }
@@ -163,6 +179,7 @@ func (b *books) confirmed(batch []string) {
 		} else {
 			b.ended[ticker] = struct{}{}
 		}
+		b.note(ticker)
 	}
 }
 

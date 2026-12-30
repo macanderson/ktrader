@@ -8,20 +8,33 @@ import type { LiveEvent } from "@ktrader/core/stream"
 import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { isTradingMinute, tradingSince } from "@ktrader/core/trading-hours"
 import { DOLLAR } from "@ktrader/core/units"
-import { listDatasets } from "@ktrader/db"
+import { listDatasets, loadDataset } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import type * as Rows from "@ktrader/kalshi/coin-rows"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
-import { pauseOf } from "@ktrader/kalshi/tickers"
+import { pauseOf, priceIsMade } from "@ktrader/kalshi/tickers"
 import { describe, expect, it, vi } from "vitest"
 
-import { createBarsLoader, eventsIn, nextBars } from "./bars"
-import type { BarsRest } from "./bars"
+import { createBarsLoader, eventsIn, isClosedDay, nextBars } from "./bars"
+import type { BarsLoader, BarsRest } from "./bars"
+import { readCandidateTests } from "./candidate-tests"
 import { systemClock } from "./clock"
+import { readGapSigns } from "./gap-signs"
+import { gapSignStandings } from "./gap-sign-standing"
 import { liveHealth } from "./health"
 import { createMinuteHistory } from "./history"
-import { DATASETS, readHistoryState, runHistory } from "./jobs/history"
+import { jobsHealth } from "./jobs/health"
+import {
+  DATASETS,
+  lockedFromAt,
+  readHistoryState,
+  runHistory,
+} from "./jobs/history"
+import { ALWAYS, judge, wish, writeDown } from "./jobs/testing/candidates"
 import { blobLike } from "./jobs/testing/market"
+import { clockAt, OWNER } from "./jobs/testing/scores"
+import { runWatch } from "./jobs/watch"
 import { eventsAround } from "./listing"
 import { createDesk } from "./live-desk"
 import { fakeCharts } from "./testing/fake-charts"
@@ -211,9 +224,14 @@ describe("the past", () => {
     // From 9:30 AM to 4 PM.
     expect(eventsIn(day(SATURDAY - DAY))).toBe(26)
     expect(eventsIn({ ...day(SATURDAY), series: "KXBTC15M" })).toBe(96)
+    // Told by the midnight that ends the day.
+    expect(isClosedDay(series, SATURDAY)).toBe(false)
+    expect(isClosedDay(series, SATURDAY + DAY)).toBe(true)
+    expect(isClosedDay("KXBTC15M", SATURDAY + DAY)).toBe(false)
+    expect(isClosedDay("KXBTCD", SATURDAY + DAY)).toBe(false)
   })
 
-  it("is saved without its weekends, which are neither waited for nor missing", async () => {
+  it("is saved with its weekends as days without markets, which are neither waited for nor missing", async () => {
     const store = blobLike()
     const { load, asked } = fakePast({ since: SATURDAY - 2 * DAY })
     const now = MORNING + 12 * HOUR
@@ -236,7 +254,104 @@ describe("the past", () => {
       ({ info }) => info.id === plan?.id
     )
     expect(saved?.shards.length).toBeGreaterThan(0)
-    expect(saved?.emptyDays ?? []).toEqual([])
+    expect(saved?.emptyDays).toEqual(
+      [SATURDAY, SATURDAY + DAY].map((from) => ({
+        from,
+        to: from + DAY,
+        missingEvents: 0,
+      }))
+    )
+  })
+})
+
+/**
+ * Every day at 4:30 AM UTC the history job runs, and after it the two jobs that read the
+ * days it saved: the judge of the candidates and the watch. Solana is made around the clock.
+ */
+describe("the jobs that read the saved days", () => {
+  const SOLANA = upDownOf("KXSOL15M") ?? BITCOIN_15M
+  const signOf = async (store: DocumentStore) =>
+    gapSignStandings(await readGapSigns(store), 7).find(
+      ({ series }) => series === ETHER.dataset
+    )
+  /** The first day with markets, a Thursday: 17 December 2026. Christmas is the Friday of the week after. */
+  const FIRST = Date.UTC(2026, 11, 17)
+  const past = fakePast({ since: FIRST + 1 })
+  /** Kalshi's past, which has no contract of a price that is not made. */
+  const load: BarsLoader = async (request) =>
+    (await past.load(request)).filter(({ closeTs }) =>
+      priceIsMade(closeTs, upDownOf(request.series) ?? BITCOIN_15M)
+    )
+
+  it("go through closed weekends and a long holiday without waiting, and find nothing missing", async () => {
+    const store = blobLike()
+    for (const { series } of [ETHER, SOLANA])
+      await writeDown(store, FIRST, wish(ALWAYS, { series: [series] }))
+
+    for (let day = 0; day < 12; day++) {
+      const dayEnd = FIRST + (day + 1) * DAY
+      const now = dayEnd + 4.5 * HOUR
+      const tools = { store, clock: clockAt(now), deadline: now + 800_000 }
+      const at = new Date(dayEnd - DAY).toISOString().slice(0, 10)
+
+      const history = await runHistory({ ...tools, load })
+      expect(history.did, at).toMatchObject({
+        state: "up_to_date",
+        problem: null,
+      })
+      // The new week locks the days of a closed Sunday too, on the Monday on which it begins.
+      const locks = (await listDatasets(store)).map(
+        ({ info }) => info.lockedFrom
+      )
+      expect(new Set(locks), at).toEqual(new Set([lockedFromAt(now)]))
+
+      expect((await judge(store, now)).did, at).toMatchObject({
+        state: "up_to_date",
+        days: 1,
+        leftOut: 0,
+        waitsFor: null,
+        problem: null,
+      })
+      expect((await runWatch(tools)).did.problem, at).toBeNull()
+
+      const health = await jobsHealth({
+        store,
+        now,
+        viewer: OWNER,
+        hasDatabase: false,
+      })
+      expect(health.incompleteDays, at).toEqual([])
+      expect(
+        health.problems.filter((one) => /judge of|signs of/.test(one)),
+        at
+      ).toEqual([])
+      expect((await signOf(store))?.unreadDays, at).toBe(0)
+    }
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([])
+    // Six whole days and the early close of 24 December, against twelve days around the clock.
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([
+      6 * 26 + 14,
+      12 * 96,
+    ])
+    expect((await signOf(store))?.days.map(({ markets }) => markets)).toEqual([
+      26, 26, 14, 0, 0, 0, 26,
+    ])
+    const saved = await loadDataset(store, ETHER.dataset)
+    expect(saved?.shards).toHaveLength(7)
+    expect(
+      saved?.emptyDays?.map(({ from, missingEvents }) => [
+        new Date(from).toISOString().slice(0, 10),
+        missingEvents,
+      ])
+    ).toEqual([
+      ["2026-12-19", 0],
+      ["2026-12-20", 0],
+      ["2026-12-25", 0],
+      ["2026-12-26", 0],
+      ["2026-12-27", 0],
+    ])
   })
 })
 
