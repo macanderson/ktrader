@@ -14,6 +14,7 @@ import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
 
 import type { Env } from "../config"
+import type { FiveTimes } from "../order-times"
 import { runBot } from "../start"
 import type { BotClients } from "../start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./bench"
@@ -56,6 +57,7 @@ interface Line {
   event: string
   botId: string | null
   message: string
+  times?: FiveTimes
 }
 
 /** A process on made-up time. Nothing it does leaves this computer. */
@@ -78,14 +80,15 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
   }
   const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
+  const shown = { bid: 4_800, ask: 5_000 }
   /** The official index of the other coins: whether it arrives, and what it says. */
   const index = { isAway: false, price: OTHER_PRICE }
 
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
     const ticker = tickerOf(series)
-    const bid = { price: 4_800, qty: 100 * CONTRACT }
-    const ask = { price: 5_000, qty: 100 * CONTRACT }
+    const bid = { price: shown.bid, qty: 100 * CONTRACT }
+    const ask = { price: shown.ask, qty: 100 * CONTRACT }
     const quote = {
       ticker,
       ts,
@@ -193,6 +196,18 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
       return code
     },
     now: step.now,
+    after: step.timers.after,
+    shown,
+    /** The prices come in now, and no time passes. */
+    tellPrices(series: string = BITCOIN): void {
+      for (const event of prices(series))
+        for (const listener of hubFor(series).listeners) listener(event)
+    },
+    /** Lets time pass without a word from the exchange. */
+    async wait(ms: number): Promise<void> {
+      step.runUntil(step.now() + ms)
+      await settle()
+    },
     events: () => lines.map(({ event }) => event),
     /** Lets time pass, with fresh prices at every step. */
     async run(ms: number): Promise<void> {

@@ -1,5 +1,8 @@
 /** The bot's process from its start to its end, with a made-up environment and stand-ins for everything outside it. */
 import { generateKeyPairSync } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
@@ -12,15 +15,18 @@ import {
   readBotStatus,
 } from "@ktrader/db"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Env } from "./config"
+import type { FiveTimes } from "./order-times"
 import { EXIT, findTradeKey } from "./start"
+import { Trader } from "./trader"
 import type { BotClients } from "./start"
 import { OWNER, ruleWith } from "./testing/bench"
 import {
   BITCOIN,
   ETHER,
+  LOOK_MS,
   onEther,
   processWith,
   TICKER,
@@ -61,6 +67,17 @@ async function expectCleanEnd(bot: Started): Promise<void> {
   expect(value?.lines.map(({ text }) => text)).toContain(
     "The lease is given up. This shift has ended."
   )
+}
+
+const until = async (
+  check: () => boolean,
+  meanwhile: () => Promise<void> = () => Promise.resolve()
+): Promise<void> => {
+  for (let i = 0; i < 4_000 && !check(); i++) {
+    await meanwhile()
+    await new Promise((done) => setTimeout(done, 1))
+  }
+  expect(check()).toBe(true)
 }
 
 describe("the start", () => {
@@ -194,6 +211,30 @@ describe("the start", () => {
     expect(openOrders(sold!.ledger)).toEqual([])
     // Nothing is held there any more and nothing waits, so nobody needs that coin's prices.
     expect(bot.followed()).toEqual([BITCOIN])
+  })
+
+  it("looks at once when a price arrives of what a stopped run still holds", async () => {
+    const looks = vi.spyOn(Trader.prototype, "look")
+    const plan = onEther(ruleWith())
+    const bot = processWith({})
+    await bot.arm({ plan })
+    await bot.run(10_000)
+    await bot.arm({ enabled: false, plan })
+    await bot.run(15_000)
+    const held = await bot.state()
+    expect(held?.run?.endedTs).not.toBeNull()
+    expect(openPositions(held!.account)).toMatchObject([
+      { ticker: tickerOf(ETHER) },
+    ])
+    // Between two looks, so that only the price can start the next one.
+    await bot.wait(100)
+    await new Promise((done) => setTimeout(done, 50))
+    const ts = bot.now()
+    const before = looks.mock.calls.length
+    bot.tellPrices(ETHER)
+    await until(() => looks.mock.calls.length > before)
+    expect(bot.now()).toBe(ts)
+    looks.mockRestore()
   })
 
   it("opens nothing on a coin whose official index is away, and still sells what it holds there", async () => {
@@ -510,5 +551,85 @@ describe("the shutdown", () => {
       expect.objectContaining({ level: "error", event: "unhandled" })
     )
     expect(bot.code).toBeNull()
+  })
+})
+
+describe("the way from a price to an order", () => {
+  const folders: string[] = []
+  afterEach(async () => {
+    for (const one of folders.splice(0))
+      await rm(one, { recursive: true, force: true })
+  })
+  const STORE_MS = 400
+
+  /** Waits for work on the real disk. The made-up time stands still, unless `meanwhile` moves it. */
+
+  /** On, with a price that is no good. From now on the shared store takes `STORE_MS` for every save. */
+  async function waitingForAPrice(env: Env): Promise<Started> {
+    const bot = processWith(env)
+    bot.shown.ask = 8_000
+    await bot.arm()
+    await until(
+      () => bot.events().includes("run_started"),
+      () => bot.run(LOOK_MS)
+    )
+    await bot.run(2_000)
+    await until(() => true)
+    expect(bot.events()).not.toContain("order_times")
+    const { store } = bot
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = async (name, body, expected) => {
+      await new Promise<void>((done) => bot.after(STORE_MS, done))
+      return swap(name, body, expected)
+    }
+    bot.shown.ask = 5_000
+    return bot
+  }
+  const timesOf = (bot: Started): FiveTimes | undefined =>
+    bot.lines.find(({ event }) => event === "order_times")?.times
+
+  it("takes no time at all with a journal, however slow the shared store is", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "bot-start-"))
+    folders.push(folder)
+    const bot = await waitingForAPrice({ BOT_JOURNAL_DIR: folder })
+    // Between two looks, so that only the price can start the next one.
+    await bot.wait(100)
+    await new Promise((done) => setTimeout(done, 50))
+    const ts = bot.now()
+    bot.tellPrices()
+    // The order leaves while the made-up time stands still.
+    await until(() =>
+      bot.lines.some(({ message }) => message.includes("Sent: buy"))
+    )
+    expect(bot.now()).toBe(ts)
+    // The paper exchange takes a moment to answer.
+    await until(
+      () => timesOf(bot) !== undefined,
+      () => bot.wait(10)
+    )
+    expect(timesOf(bot)).toMatchObject({
+      priceTs: ts,
+      decidedTs: ts,
+      savedTs: ts,
+      sentTs: ts,
+    })
+    expect(timesOf(bot)?.answeredTs).toBeLessThan(ts + STORE_MS)
+  })
+
+  it("waits for two saves in the shared store without one, and the log says so", async () => {
+    const bot = await waitingForAPrice({})
+    await bot.wait(100)
+    const ts = bot.now()
+    bot.tellPrices()
+    // The look that the price starts runs before any more time passes.
+    await bot.settle()
+    await until(
+      () => timesOf(bot) !== undefined,
+      () => bot.wait(10)
+    )
+    const times = timesOf(bot)
+    expect(times).toMatchObject({ priceTs: ts, decidedTs: ts })
+    expect(times?.savedTs).toBe(ts + STORE_MS)
+    expect(times?.sentTs).toBe(ts + 2 * STORE_MS)
   })
 })
