@@ -105,6 +105,11 @@ describe("exchangesFor", () => {
     expect(exchangesFor("BTC")).toBe(EXCHANGES)
   })
 
+  it("is empty for what has no pair with the dollar", () => {
+    expect(exchangesFor(null)).toEqual([])
+    expect(exchangesFor(null, ["kraken"])).toEqual([])
+  })
+
   it("leaves out an exchange that does not list the coin", () => {
     expect(exchangesFor("SOL", ["kraken"]).map(({ id }) => id)).toEqual([
       "kraken",

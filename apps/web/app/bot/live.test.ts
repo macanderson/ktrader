@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BotHistory, BotReading } from "./api"
 import { buysNow, createBuyWatch, livePartsOf, liveView, NO_PART } from "./live"
+import type { LiveView } from "./live"
 import {
   botWords,
   buyNews,
@@ -507,6 +508,46 @@ describe("a bot that trades several strategies", () => {
       calls: [],
       window: { market: TICKER },
     })
+  })
+
+  it("shows no contract for a series that nobody here knows, and not Bitcoin's", () => {
+    const strange = readingWith(
+      {},
+      {
+        plan: {
+          kind: "set",
+          legs: [
+            { id: "oil", rule, markets: [{ series: "KXOIL15M", share: 1 }] },
+          ],
+        },
+      }
+    )
+    const [part] = livePartsOf(strange)
+    const view = viewWith({ reading: strange, part })
+    expect(view).toMatchObject({
+      window: null,
+      pause: null,
+      readsPrices: false,
+      cells: [],
+    })
+    expect(windowWords(view)).toBe("ktrader does not know these contracts")
+    expect(botWords(view)).toBe("ktrader does not know these contracts.")
+  })
+
+  it("tells a price that is closed from Kalshi's weekly maintenance", () => {
+    // Thursday, 4 AM in New York.
+    const night = viewWith({ now: Date.parse("2026-12-10T09:00:00Z") })
+    expect(night).toMatchObject({ window: null, pause: { why: "maintenance" } })
+    expect(windowWords(night)).toBe("Kalshi is closed for maintenance")
+    expect(botWords(night)).toBe("Kalshi is closed for its weekly maintenance.")
+
+    const closed: LiveView = {
+      ...night,
+      part: { ...night.part, series: "KXETH15M" },
+      pause: { why: "closed", until: 0 },
+    }
+    expect(windowWords(closed)).toBe("Ethereum is closed now")
+    expect(botWords(closed)).toBe("Ethereum is closed now.")
   })
 
   it("says what each of them did on its own contract", () => {

@@ -7,7 +7,8 @@
  * index and writes volatility-coins.json.
  *
  * A coin without numbers has no odds of its own. Bitcoin's would be wrong for it.
- * `modelProblem` says so in words.
+ * `modelProblem` says so in words. A market whose price nobody here knows has no coin
+ * at all: `coinOf` gives null for it, and never Bitcoin.
  */
 import type { MarketSpec } from "../market"
 import fitted from "./volatility-coins.json" with { type: "json" }
@@ -37,7 +38,7 @@ export interface CoinModel {
   estimateError: number
 }
 
-/** A market that names no coin is a Bitcoin market. */
+/** A market of a known kind that names no coin is a Bitcoin market. See `coinOf` for one of an unknown kind. */
 export const BITCOIN = "BTC"
 
 /**
@@ -68,21 +69,38 @@ export const MODELLED_COINS: readonly string[] = [
 /**
  * The numbers of one coin, named as Kalshi names it in a series: "BTC", "ETH",
  * "SOL". Null for a coin that has none yet: fit it with
- * research/model/export_coins.py.
+ * research/model/export_coins.py. Null too for what `coinOf` does not know.
  */
-export const modelOf = (coin: string = BITCOIN): CoinModel | null =>
-  MODELS.get(coin) ?? null
+export const modelOf = (coin: string | null = BITCOIN): CoinModel | null =>
+  coin === null ? null : (MODELS.get(coin) ?? null)
+
+/** Why a market of an unknown kind gets neither odds nor an order. The order check and the pages say it too. */
+export const UNKNOWN_PRICE =
+  "ktrader does not know which price decides this contract, so it has no odds for it and buys nothing there."
 
 /**
  * Why a coin gets no odds of our own, in words for a person. Null when it has
  * numbers. Show it wherever a coin is chosen for the bot or for a test on the
- * past: without it such a coin only looks quiet.
+ * past: without it such a coin only looks quiet. Null for a coin is what `coinOf` says
+ * of a market whose price is not known.
  */
-export const modelProblem = (coin: string = BITCOIN): string | null =>
-  MODELS.has(coin)
-    ? null
-    : `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
+export const modelProblem = (coin: string | null = BITCOIN): string | null =>
+  coin === null
+    ? UNKNOWN_PRICE
+    : MODELS.has(coin)
+      ? null
+      : `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
 
-/** The coin a market is about. */
-export const coinOf = ({ coin }: Pick<MarketSpec, "coin">): string =>
-  coin ?? BITCOIN
+/**
+ * The coin a market is about, or null when nobody here knows it.
+ *
+ * Bitcoin's markets are saved without a coin, and so is a market of a series that this
+ * code has no row for. The kind tells them apart: only a series with a row has one
+ * (`specFrom` in packages/kalshi/src/normalize.ts). Taking the second for Bitcoin would
+ * give a contract on oil the odds of Bitcoin's price.
+ */
+export const coinOf = ({
+  coin,
+  kind,
+}: Pick<MarketSpec, "coin" | "kind">): string | null =>
+  coin ?? (kind === "other" ? null : BITCOIN)

@@ -804,6 +804,45 @@ export const CAPABILITIES = {
         "Give at least one setting."
       ),
   }),
+  agent_settings_read: capability({
+    title: "Read which model answers",
+    description:
+      "Which provider, model and effort answer for the agent, which providers have a key, and Anthropic's models with the efforts that each takes. Never a key.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  agent_settings_save: capability({
+    title: "Change which model answers",
+    description:
+      "Changes the provider, model or effort that answer for the agent, from the next message on. The provider needs a key already: the owner enters one in the settings, under Agent. Never ask for a key in a conversation.",
+    needs: "signed_in",
+    effect: "setting",
+    input: z
+      .strictObject({
+        provider: z
+          .enum(["anthropic", "openrouter", "other"])
+          .optional()
+          .describe("Left out: the one that answers now."),
+        model: z
+          .string()
+          .regex(/^[!-~]{1,200}$/)
+          .optional()
+          .describe(
+            'As the provider writes it. At Anthropic also "newest:opus", "newest:sonnet", "newest:haiku" or "newest:fable", which follow a new version by themselves.'
+          ),
+        effort: z
+          .enum(["low", "medium", "high", "xhigh", "max"])
+          .nullable()
+          .optional()
+          .describe("Null for a model that takes none."),
+      })
+      .refine(
+        ({ provider, model, effort }) =>
+          provider !== undefined || model !== undefined || effort !== undefined,
+        "Give at least one setting."
+      ),
+  }),
   system_health: capability({
     title: "Check that everything runs",
     description:

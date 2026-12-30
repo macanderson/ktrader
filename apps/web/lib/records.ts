@@ -103,23 +103,27 @@ export const predictedContract = (
     openTs: prediction.closeTs - QUARTER_HOUR,
   })
 
+/** What a ticker says, with its coin. Null for a series without a row: nobody knows what it is about, and it must not read as Bitcoin. */
+const readTicker = (ticker: string) => {
+  const [market, coin] = [parseMarket(ticker), coinOfTicker(ticker)]
+  return market && coin && { ...market, coin }
+}
+
 /**
  * A contract's name when only its ticker is known, as in the bot's records. One on
  * Bitcoin does not say so: the pages were made for it, and most of what they list is on it.
+ * One of a series that nobody here knows keeps its ticker.
  */
 export function tickerName(ticker: string): string {
-  const market = parseMarket(ticker)
+  const market = readTicker(ticker)
   if (!market) return ticker
-  const { closeTs, strike: named } = market
-  const coin = coinOfTicker(ticker)
+  const { closeTs, strike: named, coin } = market
   // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
-  const level = (value: number): string => strike(value, coin?.decimals)
+  const level = (value: number): string => strike(value, coin.decimals)
   switch (named.kind) {
     case "updown": {
       const window = timeRange(closeTs - QUARTER_HOUR, closeTs)
-      return coin === null || coin === BITCOIN
-        ? window
-        : `${coin.name}, ${window}`
+      return coin === BITCOIN ? window : `${coin.name}, ${window}`
     }
     case "above":
       return `${hourOfDay(closeTs)} above ${level(named.floor)}`
@@ -132,15 +136,15 @@ export function tickerName(ticker: string): string {
 
 /** The price that an hourly level asks about: "$50,300". Null for any other contract. */
 export function levelOf(ticker: string): string | null {
-  const named = parseMarket(ticker)?.strike
-  return named?.kind === "above"
-    ? strike(named.floor, coinOfTicker(ticker)?.decimals)
+  const market = readTicker(ticker)
+  return market?.strike.kind === "above"
+    ? strike(market.strike.floor, market.coin.decimals)
     : null
 }
 
 /** What a contract is a bet on, when only its ticker is known. */
 export function kindOf(ticker: string): MarketKind {
-  const kind = parseMarket(ticker)?.strike.kind
+  const kind = readTicker(ticker)?.strike.kind
   return kind === undefined || kind === "tail" ? "other" : kind
 }
 

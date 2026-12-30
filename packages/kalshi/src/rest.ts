@@ -524,7 +524,7 @@ export class KalshiRest {
     }
   }
 
-  /** Whether each shard of the exchange is trading. The Bitcoin markets are on shard 2. */
+  /** Whether each shard of the exchange is trading. `MarketSpec.shard` says which one a market is on. */
   async exchangeStatus(signal?: AbortSignal): Promise<ShardStatus[]> {
     const shards = await this.shards(signal)
     if (shards.every((shard) => shard.exchangeActive && shard.tradingActive))
