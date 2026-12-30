@@ -457,11 +457,7 @@ export const recordReaders: Pick<
         .slice(-20)
         .reverse()
         .map((one) => cardOf(one, now))
-        .map(({ askedTs, endsTs, ...card }) => ({
-          ...card,
-          asked: at(askedTs),
-          ends: at(endsTs),
-        })),
+        .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },
 }

@@ -1,0 +1,356 @@
+/**
+ * CI keeps turbo's results between runs: the steps "turbo-cache" in .github/workflows/ci.yml.
+ * Turbo runs a test again only when a file that it counts for the test has changed. It counts the
+ * package's own files, the files of the packages that package.json depends on, the "inputs" of the
+ * task in turbo.json, and "globalDependencies" there. A test that reads any other file would be
+ * called unchanged when it is not.
+ *
+ * So this looks in every package for a path that leads out of it, and asks turbo whether it counts
+ * what is there. It reads paths as they are written, which makes it a net and not a proof:
+ * - a path is a string that begins with "." and holds "..", or `"..", "..", "a"` as arguments.
+ *   It is read from the file's own folder. When it leads out of the package from there and
+ *   nothing is at that place, it is read from the folder of the package;
+ * - where such a path is a folder and the file also names what is below it ("apps/web/app" below
+ *   the repository), only those names count;
+ * - in a file that imports "node:fs", a string such as "apps/cli" is a path too, read from the
+ *   repository. So it does not matter in how many steps the code gets there;
+ * - a file that a test reaches by following imports, or that a program it starts reads, is not
+ *   seen. Name the folder that holds them all, as "recorder#test" does.
+ */
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, normalize } from "node:path"
+import { describe, it } from "node:test"
+
+const ROOT = join(import.meta.dirname, "../..")
+/** @param {string} command @param {string[]} args */
+const said = (command, args) =>
+  execFileSync(command, args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    maxBuffer: 2 ** 28,
+  })
+
+const tracked = said("git", ["ls-files", "-z"]).split("\0").filter(Boolean)
+/** Every file and folder of the repository. "." is the repository itself. */
+const there = new Set(["."])
+for (const file of tracked)
+  for (let path = file; path !== "."; path = dirname(path)) there.add(path)
+
+/** @param {string} path @param {string} folder */
+const isIn = (path, folder) =>
+  folder === "." || path === folder || path.startsWith(`${folder}/`)
+/** @param {string[]} parts */
+const pathOf = (...parts) => normalize(join(...parts)).replace(/\/$/, "")
+
+/**
+ * The paths outside its package that a file names.
+ * @param {string} file @param {string} code @param {string} folder The package.
+ * @param {Set<string>} [paths] What the repository has.
+ */
+function readsOutside(file, code, folder, paths = there) {
+  // Without the lines that are only a comment: a path in one is for the reader.
+  const text = code.replace(/^\s*(\/\/|\/?\*).*$/gm, "")
+  const outside = (/** @type {string} */ path) =>
+    !path.startsWith("..") && !isIn(path, folder) && paths.has(path)
+  // A template counts up to its first value: `../${name}` is "../".
+  const strings = [...text.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\n])*?)\1/g)]
+    .map(([, , string = ""]) => string.split("${")[0] ?? "")
+    .concat(
+      [...text.matchAll(/(["'])\.\.\1(?:\s*,\s*(["'])[^"'\\\n]*\2)+/g)].map(
+        ([run]) =>
+          run.replace(/["'](\s*,\s*)?/g, (_, comma) => (comma ? "/" : ""))
+      )
+    )
+  const names = strings.filter((string) => /^[^./]/.test(string))
+  const found = new Set()
+  for (const string of strings) {
+    if (!string.startsWith(".") || !string.split("/").includes("..")) continue
+    const fromFile = pathOf(dirname(file), string)
+    if (isIn(fromFile, folder)) continue
+    const target = [fromFile, pathOf(folder, string)].find(outside)
+    if (target === undefined) continue
+    const below = names
+      .map((name) => pathOf(target, name))
+      .filter((path) => path !== target && outside(path))
+    for (const path of below.length > 0 ? below : [target]) found.add(path)
+  }
+  if (/["']node:fs(\/promises)?["']/.test(text))
+    for (const name of names)
+      if (name.includes("/") && outside(pathOf(name))) found.add(pathOf(name))
+  return [...found].sort()
+}
+
+/** What turbo would run for the tests, and the files that it counts: for each task, and for all. */
+const { tasks, globalCacheInputs } = JSON.parse(
+  said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
+)
+const forAll = Object.keys(globalCacheInputs.files)
+
+/**
+ * Every path that a test reads and turbo does not count for it.
+ * @param {{ taskId: string, task: string, command: string, directory: string, dependencies: string[],
+ *   inputs: Record<string, string>, resolvedTaskDefinition: { cache: boolean } }[]} plan
+ */
+function problems(plan) {
+  const byId = new Map(plan.map((task) => [task.taskId, task]))
+  /** The files of a task and of everything it waits for. @param {string} id */
+  const counted = (id, files = new Set(), seen = new Set()) => {
+    const task = byId.get(id)
+    if (task === undefined || seen.has(id)) return files
+    seen.add(id)
+    for (const name of Object.keys(task.inputs))
+      files.add(pathOf(task.directory, name))
+    for (const next of task.dependencies) counted(next, files, seen)
+    return files
+  }
+  return plan
+    .filter(
+      ({ task, command, resolvedTaskDefinition }) =>
+        task === "test" &&
+        command !== "<NONEXISTENT>" &&
+        resolvedTaskDefinition.cache
+    )
+    .flatMap(({ taskId, directory }) => {
+      const files = counted(taskId, new Set(forAll))
+      return tracked
+        .filter((file) => isIn(file, directory) && /\.[cm]?[jt]sx?$/.test(file))
+        .flatMap((file) =>
+          readsOutside(file, readFileSync(join(ROOT, file), "utf8"), directory)
+            .filter((path) =>
+              tracked.some((one) => isIn(one, path) && !files.has(one))
+            )
+            .map((path) => ({ taskId, file, path }))
+        )
+    })
+}
+
+/** @param {{ taskId: string, file: string, path: string }} problem */
+const told = ({ taskId, file, path }) =>
+  path === "."
+    ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
+    : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
+
+const HOW =
+  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
+
+describe("a test that reads outside its package", () => {
+  it("names in turbo.json what it reads", () => {
+    assert.deepEqual(problems(tasks).map(told), [], HOW)
+  })
+
+  it("is found when turbo.json does not name it", () => {
+    // The same plan, as it would be without the names in turbo.json.
+    const without = tasks.map((task) => ({
+      ...task,
+      inputs: Object.fromEntries(
+        Object.entries(task.inputs).filter(([name]) => !name.startsWith("../"))
+      ),
+    }))
+    const found = problems(without)
+    assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
+      "apps/recorder/src/shift/reads-only.test.ts",
+      "apps/web/server/capabilities/boundary.test.ts",
+      "packages/db/src/migrate-live.test.ts",
+      "packages/ui/src/unused.test.ts",
+    ])
+    assert.deepEqual(
+      found.filter(({ taskId }) => taskId !== "recorder#test").map(told),
+      [
+        'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+        ...["app", "components", "lib", "worker"].map(
+          (name) =>
+            `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
+        ),
+        'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
+      ]
+    )
+  })
+
+  it("may read what counts for every task", () => {
+    // The lint rule "turbo/no-undeclared-env-vars" reads turbo.json, and tsx the root tsconfig.json.
+    assert.deepEqual(forAll.toSorted(), ["tsconfig.json", "turbo.json"])
+  })
+
+  it("keeps what every test has: what it waits for, and its settings", () => {
+    const all = JSON.parse(readFileSync(join(ROOT, "turbo.json"), "utf8")).tasks
+    const { dependsOn, env } = all.test
+    for (const [name, own] of Object.entries(all)) {
+      if (!name.endsWith("#test") || own.cache === false) continue
+      const where = `"${name}" in turbo.json replaces "test", so it has to repeat it.`
+      assert.deepEqual(
+        { dependsOn: own.dependsOn, env: own.env },
+        { dependsOn, env },
+        where
+      )
+      assert.ok(
+        own.inputs?.includes("$TURBO_DEFAULT$"),
+        `${where} Without "$TURBO_DEFAULT$" its own files do not count.`
+      )
+    }
+  })
+})
+
+describe("the paths that lead out of a package", () => {
+  const has = new Set([
+    ".",
+    "apps",
+    "apps/a",
+    "apps/a/x.json",
+    "apps/b",
+    "apps/b/src",
+    "apps/b/lib",
+    "apps/b/lib/y.ts",
+  ])
+  /** @param {string} text */
+  const read = (text) =>
+    readsOutside("apps/a/src/deep/one.test.ts", text, "apps/a", has)
+
+  it("are read from the folder of the file", () => {
+    assert.deepEqual(read('join(HERE, "../../../b/lib/y.ts")'), [
+      "apps/b/lib/y.ts",
+    ])
+    assert.deepEqual(read("new URL('../../../b', import.meta.url)"), ["apps/b"])
+  })
+
+  it("are read from the folder of the package when the file's own has no such path", () => {
+    const text = 'inPackage("../../apps/b/lib")'
+    assert.deepEqual(
+      readsOutside("apps/a/src/one.test.ts", text, "apps/a", has),
+      ["apps/b/lib"]
+    )
+  })
+
+  it("may be written as one argument for each folder", () => {
+    assert.deepEqual(
+      read('resolve(import.meta.dirname, "..", "..", "..", "b", "lib")'),
+      ["apps/b/lib"]
+    )
+  })
+
+  it("are only the folders below that the file names, when it names some", () => {
+    const text =
+      'const ROOT = join(HERE, "../../../..")\nfilesIn("apps/b/src", "apps/a/x.json", "utf8")'
+    assert.deepEqual(read(text), ["apps/b/src"])
+    assert.deepEqual(
+      read('const B = `../../../b/${"name"}`\n["lib", "nothing"]'),
+      ["apps/b/lib"]
+    )
+    assert.deepEqual(read('join(HERE, "../../../..")'), ["."])
+  })
+
+  it("are the repository's own paths in code that reads files, however it gets there", () => {
+    const text =
+      'const ROOT = resolve(A, "..")\nreadFileSync(join(ROOT, "apps/b/lib"))'
+    assert.deepEqual(read(text), [])
+    assert.deepEqual(read(`import { readFileSync } from "node:fs"\n${text}`), [
+      "apps/b/lib",
+    ])
+  })
+
+  it("are not the paths in a comment", () => {
+    const text =
+      '/**\n * See `../../../b/lib/y.ts`.\n */\n  // "../../../b/lib"\n'
+    assert.deepEqual(read(`import "node:fs"\n${text}`), [])
+  })
+
+  it("are not the paths that stay inside, or that the repository does not have", () => {
+    assert.deepEqual(
+      read('join(HERE, "../..", "x.json") + read("../other")'),
+      []
+    )
+    assert.deepEqual(read('import { b } from "../../../../../elsewhere/b"'), [])
+    // A line of code that a test hands to a rule, not a path that it opens.
+    assert.deepEqual(read(`'const b = await import("../../../b/lib/y")'`), [])
+  })
+})
+
+describe("the steps that keep turbo's results", () => {
+  const CI = ".github/workflows/ci.yml"
+  const steps = readFileSync(join(ROOT, CI), "utf8").split(/^ {6}- /m)
+  /** @param {string} name */
+  const step = (name) => {
+    const [found, ...more] = steps.filter((text) =>
+      text.startsWith(`name: turbo-cache, ${name}\n`)
+    )
+    assert.ok(
+      found && more.length === 0,
+      `${CI} needs one step "turbo-cache, ${name}".`
+    )
+    return found
+  }
+
+  it("write on main only, so that no branch hands its results to another", () => {
+    for (const name of ["keep only what this run used", "write"])
+      assert.match(step(name), /^ {8}if: github\.event_name == 'push'$/m)
+    assert.doesNotMatch(step("read"), /^ {8}if:/m)
+    // `actions/cache` itself writes at the end of every job, also on a branch.
+    assert.equal(steps.filter((text) => /actions\/cache@/.test(text)).length, 0)
+  })
+
+  it("read only what the same machine and the same Node made", () => {
+    assert.match(
+      step("the name of what is kept"),
+      /name=turbo-\$RUNNER_OS-\$RUNNER_ARCH-node-\$\(node --version\)-/
+    )
+    const name = "${{ steps.kept.outputs.name }}"
+    assert.ok(step("read").includes(`restore-keys: ${name}\n`))
+    for (const one of ["read", "write"])
+      assert.ok(step(one).includes(`key: ${name}\${{ github.sha }}\n`))
+  })
+
+  it("drop what the run did not use, and nothing when turbo does not answer", () => {
+    const [, script = ""] = step("keep only what this run used").split(
+      "run: |\n"
+    )
+    const folder = mkdtempSync(join(tmpdir(), "turbo-cache-"))
+    /** What is left of three results when the run used these. @param {string} answer */
+    const left = (answer) => {
+      const cache = join(folder, ".turbo/cache")
+      rmSync(cache, { recursive: true, force: true })
+      mkdirSync(cache, { recursive: true })
+      for (const hash of ["aaaa", "bbbb", "cccc"])
+        for (const end of ["-meta.json", ".tar.zst"])
+          writeFileSync(join(cache, hash + end), "")
+      const { status } = spawnSync(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          `pnpm() { ${answer}; }\n${script.replace(/\$\{\{.*?\}\}/g, "x")}`,
+        ],
+        { cwd: folder, env: { ...process.env, RUNNER_TEMP: folder } }
+      )
+      return { status, left: readdirSync(cache).sort().join(" ") }
+    }
+    const all =
+      "aaaa-meta.json aaaa.tar.zst bbbb-meta.json bbbb.tar.zst cccc-meta.json cccc.tar.zst"
+    try {
+      assert.deepEqual(
+        left(`echo '{"tasks":[{"hash":"aaaa"},{"hash":"cccc"}]}'`),
+        {
+          status: 0,
+          left: "aaaa-meta.json aaaa.tar.zst cccc-meta.json cccc.tar.zst",
+        }
+      )
+      for (const answer of ["false", `echo '{"tasks":[]}'`]) {
+        const result = left(answer)
+        assert.notEqual(result.status, 0)
+        assert.equal(result.left, all)
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})

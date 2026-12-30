@@ -14,7 +14,6 @@ import {
 import { z } from "zod"
 
 import {
-  asksFirst,
   capability,
   type CapabilityContract,
   changes,
@@ -34,7 +33,7 @@ const strategy = z
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
-/** How many strategies one request may name. An approval holds the lines of so many (`approval.ts`). */
+/** How many strategies one request may name. The log of changes holds the lines of so many (`approval.ts`). */
 export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
 const strategies = z
@@ -383,10 +382,9 @@ export const CAPABILITIES = {
   backtest_look: capability({
     title: "Use the one look at the locked weeks",
     description:
-      "Runs a committed rule on the locked weeks. A rule gets this once, ever. The owner has to approve it.",
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["run"],
     input: z.strictObject({
       ...testDays,
       ruleId: z
@@ -398,10 +396,9 @@ export const CAPABILITIES = {
   rule_commit: capability({
     title: "Save a rule and make it final",
     description:
-      "Saves a rule under a name and makes it final: it can never be changed after that. The owner has to approve it. Give either strategy or rule.",
+      "Saves a rule under a name and makes it final: it can never be changed after that. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["commit"],
     input: z.strictObject({
       name: z.string().trim().min(1).max(80),
       strategy: strategy.optional(),
@@ -411,10 +408,9 @@ export const CAPABILITIES = {
   rule_delete: capability({
     title: "Delete a saved rule",
     description:
-      "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on. The owner has to approve it.",
+      "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["remove"],
     input: z.strictObject({
       ruleId: z.string().min(1).max(200),
     }),
@@ -438,7 +434,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -622,7 +618,7 @@ export const CAPABILITIES = {
   bot_assign_strategy: capability({
     title: "Assign a strategy",
     description:
-      "Puts a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
+      "Puts a strategy on duty for a bot. With real money only one of our best, which bot_status lists under bestSetups. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ side, strategy, onPlan }),
@@ -630,7 +626,7 @@ export const CAPABILITIES = {
   bot_assign_strategies: capability({
     title: "Assign several strategies",
     description:
-      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
+      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. With real money only our best strategies: bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ side, strategies, onPlan }),
@@ -655,10 +651,9 @@ export const CAPABILITIES = {
   bot_clear_order: capability({
     title: "Give up a lost order",
     description:
-      "Asks the owner to give up an order that nobody can find, so that its market can trade again.",
+      "Gives up an order that nobody can find, so that its market can trade again.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["clear"],
     input: z.strictObject({
       side,
       clientId: z
@@ -682,25 +677,28 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe("Strategy version for paper from then on. Null keeps it."),
-      real: z.string().max(200).nullable().default(null),
+      real: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe("The same for real money: only one of our best."),
     }),
   }),
   bot_run_delete: capability({
     title: "Delete a paper run",
     description:
-      "Asks the owner to delete one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
+      "Deletes one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["delete"],
     input: z.strictObject({ runId: z.string().min(1).max(200) }),
   }),
   own_price_save: capability({
     title: "Note your own price",
     description:
-      "Asks the owner to note, or to remove, what they paid for a contract they bought by hand. No order is placed.",
+      "Notes, or removes, what the owner paid for a contract bought by hand. No order is placed.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["save"],
     input: z.strictObject({
       ticker,
       contract: z.enum(["yes", "no"]),
@@ -758,10 +756,9 @@ export const CAPABILITIES = {
   job_run: capability({
     title: "Run a scheduled job now",
     description:
-      "Asks the owner to start one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
+      "Starts one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
     needs: "signed_in",
     effect: "record",
-    saidAs: ["start"],
     input: z.strictObject({
       job: z.enum([
         "minute",
@@ -781,8 +778,7 @@ export const CAPABILITIES = {
   }),
   approvals_list: capability({
     title: "List the changes by agents",
-    description:
-      "The changes that agents made or asked for lately, and what came of each. Only the owner can approve one that waits, in the web app.",
+    description: "The changes that agents made lately, and what came of each.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -806,10 +802,6 @@ export type ReaderName = Exclude<CapabilityName, ChangeName>
 
 export const isChange = (name: CapabilityName): name is ChangeName =>
   changes(CAPABILITIES[name].effect)
-
-/** Whether an agent can only ask for it, and the owner decides. */
-export const needsYes = (name: CapabilityName): boolean =>
-  asksFirst(CAPABILITIES[name].effect)
 
 export const isCapabilityName = (name: string): name is CapabilityName =>
   Object.hasOwn(CAPABILITIES, name)
