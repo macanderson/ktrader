@@ -261,6 +261,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(next.did.results).toMatchObject({ tapes: 1, waiting: 0 })
   })
 
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("learns alongside, and uses what it learned for the odds", async () => {
     const store = blobLike()
     const market = fakeMarket()
@@ -290,7 +291,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       between: 0,
       problem: null,
     })
-  })
+  }, 240_000)
 
   it("works without file storage and without a database, and says so", async () => {
     const store = memoryStore()
