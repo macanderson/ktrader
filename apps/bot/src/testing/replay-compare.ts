@@ -54,7 +54,8 @@ export async function runBoth(
   feed: FeedOptions = {},
   pace: Partial<BotRun> = {}
 ): Promise<Both> {
-  const backtest = ordersOfBacktest(days, rule, settings)
+  const gone = feed.between === "jump" ? "by the next bar" : undefined
+  const backtest = ordersOfBacktest(days, rule, settings, gone)
   const bot = await runBot({
     arrivals: feedOf(days.traded, feed),
     markets: days.traded,

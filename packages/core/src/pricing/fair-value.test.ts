@@ -129,6 +129,19 @@ describe("fairValue", () => {
     )
   })
 
+  it("gives an hourly level the odds of a 15-minute window with the same strike when it is asked for that one's tails", () => {
+    // Pays from 50,100.00 on, like "$50,100 or above".
+    const same = contract({ floorStrike: 50_100 })
+    const { yes: level = NaN } = fairValue(above, ending(50_220, 40), "window")!
+    expect(level).toBeCloseTo(odds(same, 50_220, 40), 12)
+    // Three standard deviations away, that is a surer thing than with the tails of an hourly level.
+    expect(level).toBeGreaterThan(odds(above, 50_220, 40))
+    // A window has these tails already.
+    expect(fairValue(window, ending(50_120, 40), "window")).toEqual(
+      fairValue(window, ending(50_120, 40))
+    )
+  })
+
   it("gives a range what lies between its two edges", () => {
     const upper = odds(above, 50_050, 80)
     const lower = odds({ ...above, floorStrike: 49_999.99 }, 50_050, 80)

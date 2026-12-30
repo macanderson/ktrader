@@ -1,10 +1,12 @@
 /** What each of several rules would have done in one finished window, or in one hour of price levels. */
 import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
-import { marketsWith, numbersOf } from "../pricing/nightly"
+import { numbersOf } from "../pricing/nightly"
 import type { Numbers } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, type Rule } from "../rule"
+import { isLadder } from "../rules/ladder"
+import { marketsFor } from "../sim/backtest"
 import { replayMarket } from "../sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 
@@ -23,15 +25,35 @@ export interface PastWindow {
   trades: ReadonlyMap<string, readonly BacktestTrade[]>
 }
 
+/** How far our own odds were trusted on that day, by the numbers behind them. */
+type TrustIn = (numbers: Numbers) => Trust
+
+/** What a rule does with the bot on the markets that it makes of these contracts. */
+const tradesOf = (
+  rule: Rule,
+  contracts: readonly MarketBars[],
+  trustIn: TrustIn
+): BacktestTrade[] =>
+  marketsFor(rule, contracts).flatMap(
+    (market) =>
+      replayMarket(market, {
+        rule,
+        delayMs: BOT_REACTION.delayMs,
+        fees: STANDARD_FEES,
+        bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
+        trust: trustIn(numbersOf(rule)),
+        isQuiet: () => false,
+      }).trades
+  )
+
 /**
- * The rules trade as they would with the bot.
- * Rules for another kind of market did nothing here.
+ * The rules trade as they would with the bot. Rules for another kind of market did
+ * nothing here, and a ladder rule needs the whole hour: `playEvent`.
  */
 export function playWindow(
   bars: MarketBars,
   rules: readonly NamedRule[],
-  /** How far our own odds were trusted on that day, by the numbers behind them. */
-  trustIn: (numbers: Numbers) => Trust
+  trustIn: TrustIn
 ): PastWindow {
   const { kind, openTs, closeTs, expectedMove } = bars
   return {
@@ -41,21 +63,7 @@ export function playWindow(
     trades: new Map(
       rules
         .filter(({ rule }) => rule.market === kind)
-        .map(({ id, rule }) => {
-          const numbers = numbersOf(rule)
-          const trades = marketsWith(numbers, [bars]).flatMap(
-            (market) =>
-              replayMarket(market, {
-                rule,
-                delayMs: BOT_REACTION.delayMs,
-                fees: STANDARD_FEES,
-                bands: kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
-                trust: trustIn(numbers),
-                isQuiet: () => false,
-              }).trades
-          )
-          return [id, trades]
-        })
+        .map(({ id, rule }) => [id, tradesOf(rule, [bars], trustIn)])
     ),
   }
 }
@@ -63,12 +71,13 @@ export function playWindow(
 /**
  * The same for everything that settles on one number: all price levels of an hour.
  * They win and lose together, so an hour is one result and not one for each level.
- * Null without a market.
+ * A ladder rule trades them as one market, once the levels know the strike of the
+ * 15-minute window that closes with them (`MarketBars.windowStrike`). Null without a market.
  */
 export function playEvent(
   markets: readonly MarketBars[],
   rules: readonly NamedRule[],
-  trustIn: (numbers: Numbers) => Trust
+  trustIn: TrustIn
 ): PastWindow | null {
   const [first, ...others] = markets.map((one) =>
     playWindow(one, rules, trustIn)
@@ -78,5 +87,7 @@ export function playEvent(
   for (const other of others)
     for (const [ruleId, made] of other.trades)
       trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
+  for (const { id, rule } of rules)
+    if (isLadder(rule)) trades.set(id, tradesOf(rule, markets, trustIn))
   return { ...first, trades }
 }

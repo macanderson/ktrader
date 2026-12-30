@@ -5,7 +5,7 @@ import { SIGNAL_GENESIS } from "../bot"
 import { CLOSE, OPEN, ruleWith, viewWith } from "../sim/testing"
 import { judgeTurn } from "../sim/rule-engine"
 import { turnReading } from "../sim/turn-reading"
-import { decisionsOf } from "./decisions"
+import { decisionsOf, isOfMarket } from "./decisions"
 
 const MINUTE = 60_000
 const RULE = ruleWith({
@@ -88,6 +88,46 @@ const over = (signalSeq: number, filledQty: number): SignalLine => ({
 })
 
 const NOTHING = { turns: [], log: [], everyMs: MINUTE, leg: null }
+
+describe("the bot's decisions on one hour", () => {
+  const HOUR = "KXBTCD-26DEC2815"
+  const [LOW, HIGH] = [`${HOUR}-T49999.99`, `${HOUR}-T50099.99`]
+
+  it("are those on every strike of it, from the status and from the log, and no others", () => {
+    const other = "KXBTCD-26DEC2816-T49999.99"
+    const turns = [
+      { ...turnAt(1, 0.52), ticker: LOW },
+      { ...turnAt(2, 0.9), ticker: HIGH },
+      { ...turnAt(3, 0.9), ticker: other },
+    ]
+    const log = logged([
+      signal(OPEN + 2 * MINUTE + 700, { ticker: HIGH }),
+      fill(1, 6_300, 1_000),
+      signal(OPEN + 4 * MINUTE + 700, { ticker: LOW }),
+      signal(OPEN + 5 * MINUTE + 700, { ticker: other }),
+    ])
+    expect(
+      decisionsOf(HOUR, { ...NOTHING, turns, log }).map(
+        ({ ticker, turn, filled }) => [ticker, (turn - OPEN) / MINUTE, filled]
+      )
+    ).toEqual([
+      [LOW, 1, null],
+      [HIGH, 2, 1_000],
+      [LOW, 4, null],
+    ])
+    // One strike alone, as a rule on single contracts asks.
+    expect(
+      decisionsOf(LOW, { ...NOTHING, turns, log }).map(({ ticker }) => ticker)
+    ).toEqual([LOW, LOW])
+  })
+
+  it("belong to an event only by its whole name", () => {
+    expect(isOfMarket(LOW, HOUR)).toBe(true)
+    expect(isOfMarket(LOW, LOW)).toBe(true)
+    expect(isOfMarket(LOW, "KXBTCD-26DEC28")).toBe(false)
+    expect(isOfMarket(HOUR, LOW)).toBe(false)
+  })
+})
 
 describe("the bot's decisions on one contract", () => {
   it("tells a buy from a turn without one and from one that a limit held back", () => {

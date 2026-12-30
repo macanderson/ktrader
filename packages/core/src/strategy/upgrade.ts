@@ -156,11 +156,12 @@ const shape = z.looseObject({
   schemaVersion: z.literal(SCHEMA_VERSION),
   contractTypeId: z.string(),
   version: z.literal(1),
-  market: z.enum(["updown", "above", "range"]),
+  market: z.enum(["updown", "above", "range", "ladder"]),
   entry: z.discriminatedUnion("kind", [
     z.looseObject({
       kind: z.literal("edge"),
       minEdge: number,
+      maxEdge: number.optional(),
       odds: z.enum(["blended", "model"]),
       numbers: z.literal("nightly").optional(),
     }),
@@ -205,6 +206,7 @@ const shape = z.looseObject({
       maxSlippage: number,
       upTo: z.literal("edge").optional(),
       bidFirst: number.optional(),
+      bidAt: z.literal("below_offer").optional(),
     }),
     z.looseObject({
       kind: z.literal("wait"),

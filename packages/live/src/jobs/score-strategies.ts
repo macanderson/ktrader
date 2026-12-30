@@ -12,7 +12,8 @@
  * its newest days are read, up to `MAX_MARKETS`. At that size a test of the hourly
  * levels takes about 1 GB at its peak (measured on made-up days of 50 levels an hour,
  * about 140 MB of saved days for 70,000 markets), in a function of 2 GB. It is some
- * 80 days of the hourly levels, and years of 15-minute contracts.
+ * 80 days of the hourly levels, and years of 15-minute contracts. A set has a bound of
+ * its own (`SET_DAYS`).
  *
  * All days count, also the four newest weeks. Those are locked for rules that somebody
  * is still shaping. A strategy of the catalog never changes, and `../strategies.ts`
@@ -50,6 +51,7 @@ import { abortAt, problemOf, reportOf } from "./report"
 import {
   isDue,
   marketsOf,
+  newestDays,
   SCORING,
   type SeenDataset,
   testable,
@@ -60,6 +62,7 @@ import {
   saveSet,
   SCORED_SETS,
   type ScoredSet,
+  SET_DAYS,
   testSet,
 } from "./score-sets"
 
@@ -81,7 +84,10 @@ export interface ScoreStrategiesRequest extends JobTools {
   catalog?: readonly ScoredStrategy[]
   datasets?: readonly ScoredDataset[]
   sets?: readonly ScoredSet[]
+  /** The most markets of a dataset that a strategy is tested on. */
   maxMarkets?: number
+  /** How many days a set is tested on at most. */
+  setDays?: number
 }
 
 export interface ScoreStrategiesDid {
@@ -114,6 +120,7 @@ export async function runScoreStrategies(
     datasets = DATASETS,
     sets = SCORED_SETS,
     maxMarkets = MAX_MARKETS,
+    setDays = SET_DAYS,
   } = request
   const startedTs = clock.now()
   const end = request.deadline - END_MARGIN_MS
@@ -179,7 +186,10 @@ export async function runScoreStrategies(
       }
       let markets: MarketBars[]
       try {
-        markets = await marketsOf(store, manifest, maxMarkets, signal)
+        markets = await marketsOf(
+          { store, manifest, signal },
+          newestDays(manifest, maxMarkets)
+        )
       } catch (error) {
         if (signal.aborted) throw error
         failed.set(plan.id, sentenceOf(error))
@@ -222,7 +232,7 @@ export async function runScoreStrategies(
       }
       const before = clock.now()
       try {
-        const score = await testSet(store, one, before, maxMarkets, signal)
+        const score = await testSet(store, one, before, setDays, signal)
         await saveSet(store, viewer, wantedSets, { [one.key]: score })
         did.tested.sets = (did.tested.sets ?? 0) + 1
         if ("problem" in score) failed.set(one.name, score.problem)

@@ -3,6 +3,7 @@ import type { MarketView, Rule } from "@ktrader/core"
 import { outcomeOf } from "@ktrader/core/records/turn-counts"
 import type { TurnOutcome, Undecided } from "@ktrader/core/records/turn-counts"
 import { turnPause } from "@ktrader/core/rule"
+import { marketKey } from "@ktrader/core/rules/ladder"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
@@ -36,6 +37,7 @@ const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
 
 export class TurnTracer {
+  /** By `marketKey`. */
   private readonly seen = new Map<string, Seen>()
 
   /** For a new run. */
@@ -43,9 +45,9 @@ export class TurnTracer {
     this.seen.clear()
   }
 
-  /** Whether this turn of a market was told, or is known to have been decided before. */
-  knows(ticker: string, turn: number): boolean {
-    const last = this.seen.get(ticker)
+  /** Whether this turn of a market was told, or is known to have been decided before. `market` is its `marketKey`. */
+  knows(market: string, turn: number): boolean {
+    const last = this.seen.get(market)
     return last?.turn === turn && last.isTold
   }
 
@@ -60,11 +62,12 @@ export class TurnTracer {
   ): ToldTurn | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
+    const market = marketKey(rule, spec)
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
     const turn = ts - late
     const note = (isTold: boolean, why: Undecided = "not_seen"): void => {
-      this.seen.delete(spec.ticker)
-      this.seen.set(spec.ticker, { turn, isTold, why })
+      this.seen.delete(market)
+      this.seen.set(market, { turn, isTold, why })
       const [oldest] = this.seen.keys()
       if (this.seen.size > MOST_MARKETS && oldest !== undefined)
         this.seen.delete(oldest)
@@ -79,7 +82,7 @@ export class TurnTracer {
         outcome: outcomeOf(reading),
       }
     }
-    const last = this.seen.get(spec.ticker)
+    const last = this.seen.get(market)
     if (last?.turn === turn && last.isTold) return null
     const pause = turnPause(rule.every, rule.cooldown) * 1_000
     // The turn that bought is `pause` before the end of it. Those after it are left out.

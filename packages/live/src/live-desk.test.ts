@@ -1,9 +1,10 @@
 import { DOLLAR } from "@ktrader/core"
-import type { LiveEvent, LiveEventOf } from "@ktrader/core"
+import type { LiveEvent, LiveEventOf, MarketSpec } from "@ktrader/core"
 import { learnedWith } from "@ktrader/core/learning/testing"
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { BITCOIN_MODEL, modelOf } from "@ktrader/core/pricing/volatility-coins"
 import type { CoinModel } from "@ktrader/core/pricing/volatility-coins"
+import { nearestStrikes, windowStrike } from "@ktrader/core/rules/ladder"
 import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
@@ -18,6 +19,7 @@ import { fakeKalshi } from "./testing/fake-kalshi"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
 /** A Monday in winter, noon in New York. */
 const NOON = Date.UTC(2026, 11, 28, 17)
 
@@ -48,6 +50,8 @@ interface Opened {
   /** Where this hub's live feed writes. Null for a hub that polls. */
   sink: Sink | null
   status: SocketStatus
+  /** The contracts that this hub's live feed is asked for right now. */
+  asked: readonly MarketSpec[]
   /** Where the prices of the exchanges go. */
   watched: WatchOptions | null
   isStopped: boolean
@@ -94,6 +98,7 @@ function setup(startTs: number, live: readonly string[] = []) {
         of,
         sink: null,
         status: LIVE,
+        asked: [],
         watched: null,
         isStopped: false,
       }
@@ -106,7 +111,9 @@ function setup(startTs: number, live: readonly string[] = []) {
           ? (sink) => {
               one.sink = sink
               return {
-                follow: () => undefined,
+                follow: (markets) => {
+                  one.asked = markets
+                },
                 status: () => one.status,
                 stop: () => undefined,
               }
@@ -222,6 +229,46 @@ describe("what the desk follows", SLOW, () => {
     expect(windows(events)).toEqual(BITCOIN)
     desk.stop()
     expect(opened.every(({ isStopped }) => isStopped)).toBe(true)
+  })
+})
+
+describe("a plan that names nothing but Bitcoin's hourly levels", SLOW, () => {
+  it("gets the 15-minute window and the levels around its strike, and lets go of every hour that is over", async () => {
+    const { desk, events, opened } = setup(NOON + 5 * MINUTE, ["KXBTC15M"])
+    expect(desk.follow(["KXBTCD"])).toEqual([])
+    expect(desk.problem("KXBTCD", Date.now())).toBeNull()
+    await pass(SECOND)
+    const [home, ...others] = opened
+    expect(others).toEqual([])
+    official(home, 50_010)
+
+    // The event at 5 PM in New York, the last one here, opened a day before and has wider steps.
+    const stepOf = (hour: number): number => (hour === 5 ? 250 : 100)
+    const sizes: number[] = []
+    for (let hour = 1; hour <= 5; hour++) {
+      const closeTs = NOON + hour * HOUR
+      // The last quarter of the hour has begun, and the next hour is not needed yet.
+      await pass(closeTs - 12 * MINUTE - Date.now())
+      const now = listed(events)
+      const event = now.filter(
+        (spec) => spec.seriesTicker === "KXBTCD" && spec.closeTs === closeTs
+      )
+      const strike = event[0] ? windowStrike(event[0], now) : null
+      expect(strike).toBe(50_000)
+      expect(
+        nearestStrikes(event, strike ?? 0).map(({ floorStrike }) => floorStrike)
+      ).toEqual([1, 0, -1, -2].map((n) => 49_999.99 - n * stepOf(hour)))
+      // The feed is asked for the same contracts, and for none of an hour before.
+      const asked = home?.asked ?? []
+      expect(asked.map(({ ticker }) => ticker)).toEqual(
+        now.map(({ ticker }) => ticker)
+      )
+      expect(asked.every((spec) => spec.closeTs >= closeTs - 15 * MINUTE)).toBe(
+        true
+      )
+      sizes.push(asked.length)
+    }
+    expect(new Set(sizes).size).toBe(1)
   })
 })
 

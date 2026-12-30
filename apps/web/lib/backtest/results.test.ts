@@ -371,6 +371,21 @@ describe("what became of the bids of a rule that bids first", () => {
     )
   })
 
+  it("says where a bid below the offer waits", () => {
+    const below = ruleWith({
+      order: {
+        kind: "take",
+        maxSlippage: 10,
+        bidFirst: 5,
+        bidAt: "below_offer",
+      },
+    })
+    const bids = { sent: 1_204, filled: 312, unseen: 0 }
+    expect(bidsWords({ rule: below, bids })).toBe(
+      "Each turn first waits one price step below the offer for 5 seconds, and then buys the rest at once. 312 of 1,204 bids filled."
+    )
+  })
+
   it("says so when the data shows none of them", () => {
     const bids = { sent: 1_204, filled: 0, unseen: 1_204 }
     expect(bidsWords({ rule, bids })).toBe(

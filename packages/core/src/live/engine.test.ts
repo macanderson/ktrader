@@ -1645,6 +1645,80 @@ describe("one contract for a trading rule", () => {
       )
     })
 
+    describe("and the tails of the window, for a level of the hour that closes with it", () => {
+      const hour = market({
+        ticker: "KXBTCD-26DEC2810-T50099.99",
+        seriesTicker: "KXBTCD",
+        kind: "above",
+        openTs: closeTs - HOUR,
+        floorStrike: 50_099.99,
+        floorInclusive: false,
+      })
+      const knowing = (known?: NightlyNumbers): Engine => {
+        const engine = following({ nightly: known })
+        play(engine, markets(window, hour))
+        play(engine, quote(200, 58, 59, { ticker: hour.ticker }))
+        return engine
+      }
+      const asked = (engine: Engine, ...how: ["nightly"?, "window"?]) => {
+        const view = engine.view(hour.ticker, at(200), ...how)
+        return {
+          model: view?.model,
+          blended: view?.blended,
+          nightTs: view?.nightTs,
+        }
+      }
+
+      it.each<[string, NightlyNumbers["learned"]]>([
+        ["about the 15-minute windows alone", nightly.learned],
+        ["at all", {}],
+      ])(
+        "needs only the nights: nothing has to be learned about the levels when something was learned %s",
+        (_what, learned) => {
+          const volatility = createVolatility(
+            history(),
+            modelOn(BITCOIN_MODEL, night)
+          )
+          const reading = {
+            ts: at(200),
+            value: 50_060,
+            source: "official",
+          } as const
+          const forecast =
+            volatility &&
+            forecastAverage(
+              addReading(createWindow(closeTs), reading),
+              volatility
+            )
+          const engine = knowing({ ...nightly, learned })
+          expect(asked(engine, "nightly", "window")).toEqual({
+            model: forecast && fairValue(hour, forecast, "window")?.yes,
+            blended: null,
+            nightTs: midnight,
+          })
+          // Whoever asks without the tails still waits until something was learned about the levels.
+          expect(asked(engine, "nightly").nightTs).toBeNull()
+        }
+      )
+
+      it("says that it stands on the fixed numbers while the coin has no night", () => {
+        for (const known of [undefined, { ...nightly, nights: {} }])
+          expect(asked(knowing(known), "nightly", "window")).toMatchObject({
+            nightTs: null,
+          })
+      })
+
+      it("changes nothing for anybody who does not ask for them", () => {
+        const engine = knowing(nightly)
+        const before = asked(engine)
+        expect(before.model).toBeGreaterThan(0)
+        const other = asked(engine, undefined, "window")
+        expect(other.model).not.toBe(before.model)
+        expect(asked(engine)).toEqual(before)
+        expect(engine.read(at(200))).toEqual(knowing(nightly).read(at(200)))
+      })
+    })
+
     it("takes up a new night while it runs", () => {
       const engine = following()
       engine.update({ nightly })

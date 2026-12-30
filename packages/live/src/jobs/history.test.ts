@@ -167,6 +167,7 @@ describe("runHistory", () => {
     expect(await readHistoryState(store)).toEqual({
       through: forEach(utc(11, 20)),
       lockedFrom: forEach(utc(10, 19)),
+      strikes: { "btc-hourly": utc(11, 20) },
     })
     // The same manifests, in the order of the job's list.
     expect(await readDatasets(store)).toEqual(

@@ -95,20 +95,21 @@ it(
   LONG
 )
 
+/** What was bought in each turn, by the bid and by the order after it together. */
+const boughtIn = (orders: readonly BuyOrder[]): Map<string, number> => {
+  const bought = new Map<string, number>()
+  for (const { ticker, ts, book, filledQty } of orders) {
+    const turn = `${ticker} ${Math.floor(ts / MINUTE)} ${book}`
+    bought.set(turn, (bought.get(turn) ?? 0) + filledQty)
+  }
+  return bought
+}
+
 describe.each([
   { id: "learned-odds@6", turns: 28, bidsFilled: 13 },
   { id: "learned-odds@9", turns: 38, bidsFilled: 15 },
+  { id: "learned-odds@12", turns: 31, bidsFilled: 10 },
 ])("with $id, which bids first", ({ id, turns, bidsFilled }) => {
-  /** What was bought in each turn, by the bid and by the order after it together. */
-  const boughtIn = (orders: readonly BuyOrder[]): Map<string, number> => {
-    const bought = new Map<string, number>()
-    for (const { ticker, ts, book, filledQty } of orders) {
-      const turn = `${ticker} ${Math.floor(ts / MINUTE)} ${book}`
-      bought.set(turn, (bought.get(turn) ?? 0) + filledQty)
-    }
-    return bought
-  }
-
   it(
     "buys the same in every turn, and part of it at the bid, which a backtest on bars of a minute never fills",
     async () => {
@@ -148,6 +149,26 @@ describe.each([
     LONG
   )
 })
+
+it(
+  "buys nothing in the turns whose price runs past its least edge while its bid waits, which a backtest on bars of a minute does not see",
+  async () => {
+    const { backtest, bot } = await runBoth(
+      quarterDay,
+      ruleOf("learned-odds@13"),
+      TEN_CONTRACTS,
+      { between: "line" }
+    )
+    const tested = boughtIn(backtest.orders)
+    const bought = boughtIn(bot.orders)
+    expect([...bought.keys()]).toEqual([...tested.keys()])
+    expect([...tested.values()]).toEqual(Array(9).fill(1_000))
+    const amounts = [...bought.values()]
+    expect(amounts.filter((qty) => qty === 0)).toHaveLength(2)
+    expect(amounts.filter((qty) => qty === 1_000)).toHaveLength(7)
+  },
+  LONG
+)
 
 describe("a rule that may buy at any moment", () => {
   const ONCE = ruleOf("learned-odds@1")

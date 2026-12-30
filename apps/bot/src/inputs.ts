@@ -2,6 +2,7 @@
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import type { Learning } from "@ktrader/live/trust"
 
@@ -11,20 +12,32 @@ const HOUR_MS = 3_600_000
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
 export const LEARNING_OLD_MS = 36 * HOUR_MS
 
+const seriesOf = (legs: readonly TradedLeg[]): string[] =>
+  legs.flatMap(({ markets }) => markets.map(({ series }) => series))
+
 /**
  * The series that these strategies trade by the same numbers behind their odds
  * (`numbersOf`), as far as something is learned about them, each once. Nothing is about
- * ranges.
+ * ranges. A ladder rule goes by our own odds alone and misses nothing that is learned.
  */
 export function seriesLearned(
   legs: readonly TradedLeg[],
   numbers?: Numbers
 ): string[] {
-  const traded = legs
-    .filter(({ rule }) => numbersOf(rule) === numbers)
-    .flatMap(({ markets }) => markets.map(({ series }) => series))
+  const traded = seriesOf(
+    legs.filter(({ rule }) => numbersOf(rule) === numbers && !isLadder(rule))
+  )
   return PAST_SERIES.filter((one) => traded.includes(one))
 }
+
+/** The series that ladder rules trade by the nightly numbers, each once. The night is all that they need: `nightsFor` in `live/engine.ts` of the core. */
+export const seriesOnNight = (legs: readonly TradedLeg[]): string[] => [
+  ...new Set(
+    seriesOf(
+      legs.filter(({ rule }) => numbersOf(rule) === "nightly" && isLadder(rule))
+    )
+  ),
+]
 
 const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`

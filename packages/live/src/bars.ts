@@ -354,10 +354,14 @@ export function eventsIn(request: BarsRequest): number {
   return Math.max(0, Math.floor(to / step) - Math.ceil(from / step) + 1)
 }
 
-/** How many of these markets were settled at a value between yes and no. */
+/** Whether a market was settled at a value between yes and no. */
+export const isBetween = ({ result }: Pick<MarketBars, "result">): boolean =>
+  typeof result === "number"
+
+/** How many of these markets were. */
 export const countBetween = (
   markets: readonly Pick<MarketBars, "result">[]
-): number => markets.filter(({ result }) => typeof result === "number").length
+): number => markets.filter(isBetween).length
 
 type Finished = Omit<MarketSpec, "floorStrike" | "result"> &
   Pick<MarketBars, "floorStrike" | "result">

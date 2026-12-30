@@ -18,6 +18,7 @@ import {
   ruleChecksum,
 } from "@ktrader/core"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
+import type { Tails } from "@ktrader/core/pricing/fair-value"
 import type { Account } from "@ktrader/core/risk/account"
 import { market, OPEN, ruleWith } from "@ktrader/core/sim/testing"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -54,6 +55,8 @@ type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs">
 export interface NightOdds {
   nightTs: number
   model: number
+  /** The tails that a rule has to ask for to see these odds (`tailsOf` in `rules/ladder.ts` of the core). Left out: it may ask for none. */
+  tails?: Tails
 }
 
 /**
@@ -88,11 +91,12 @@ export function plainEngine() {
           middles.set(quote.ticker, history)
         }
     },
-    view(ticker, now, numbers): LiveView | null {
+    view(ticker, now, numbers, tails): LiveView | null {
       const spec = specs.get(ticker)
       if (!spec) return null
       const quote = quotes.get(ticker)
-      const night = numbers === "nightly" ? nights.get(ticker) : undefined
+      const tonight = numbers === "nightly" ? nights.get(ticker) : undefined
+      const night = tonight?.tails === tails ? tonight : undefined
       // The usual odds stand in where there is no night, as in the real engine.
       const known = night
         ? { model: night.model, blended: night.model }

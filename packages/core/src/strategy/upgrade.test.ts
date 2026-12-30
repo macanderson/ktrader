@@ -49,6 +49,18 @@ describe("readBody", () => {
         order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
       },
     },
+    {
+      id: "bid-below-the-offer",
+      rule: {
+        ...EVERY_MINUTE,
+        order: {
+          kind: "take",
+          maxSlippage: 10,
+          bidFirst: 5,
+          bidAt: "below_offer",
+        },
+      },
+    },
   ] as const
 
   it.each([
@@ -87,6 +99,26 @@ describe("readBody", () => {
     expect(read.ok && contentHash(read.body)).toBe(contentHash(nightly))
   })
 
+  it("reads a body with a highest edge, keeps its hash, and rounds it as the engine does", () => {
+    const small = {
+      ...body,
+      entry: { kind: "edge", minEdge: 0.5, maxEdge: 1, odds: "model" },
+    }
+    const read = readBody(JSON.parse(JSON.stringify(small)))
+    expect(read).toEqual({ ok: true, body: small })
+    expect(read.ok && contentHash(read.body)).toBe(contentHash(small))
+    const of = (maxEdge?: number): string => {
+      const other = { ...small, entry: { ...small.entry, maxEdge } }
+      return contentHash(other)
+    }
+    expect(of(1.001)).toBe(of(1))
+    expect(of(1.01)).not.toBe(of(1))
+    // Not set is the same as left out.
+    const { maxEdge: _most, ...entry } = small.entry
+    const open = { ...small, entry }
+    expect(of(undefined)).toBe(contentHash(open))
+  })
+
   it("keeps a field that it does not know", () => {
     const newer = { ...body, later: 1 }
     expect(readBody(newer)).toEqual({ ok: true, body: newer })
@@ -112,9 +144,25 @@ describe("readBody", () => {
       "order.bidFirst",
     ],
     [
+      "a place for the bid that nobody knows",
+      {
+        ...body,
+        order: { kind: "take", maxSlippage: 0, bidFirst: 5, bidAt: "ask" },
+      },
+      "order.bidAt",
+    ],
+    [
       "a limit that nobody knows",
       { ...body, order: { kind: "take", maxSlippage: 0, upTo: "price" } },
       "order.upTo",
+    ],
+    [
+      "a word for the highest edge",
+      {
+        ...body,
+        entry: { kind: "edge", minEdge: 1, maxEdge: "2", odds: "model" },
+      },
+      "entry.maxEdge",
     ],
     [
       "numbers that nobody knows",

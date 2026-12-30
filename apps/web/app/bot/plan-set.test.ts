@@ -277,7 +277,10 @@ describe("the editor of a plan", () => {
       { value: "KXXRP15M", label: "XRP" },
     ])
     expect(coinChoices(HOURLY, null, "KXBTCD")).toEqual([
-      { value: "KXBTCD", label: "Bitcoin" },
+      { value: "KXBTCD", label: "Bitcoin, hourly levels" },
+    ])
+    expect(coinChoices("version:ladder-above-98@1", null, "KXBTCD")).toEqual([
+      { value: "KXBTCD", label: "Bitcoin, hourly levels, last 15 minutes" },
     ])
     // A series that nobody follows stays in the list while the plan names it.
     expect(coinChoices(HOURLY, null, "SOMETHING").at(-1)).toEqual({

@@ -26,6 +26,7 @@ import {
 import type { PlanLeg } from "./plan-legs"
 import { newClientId } from "./risk/order-machine"
 import type { Rule } from "./rule"
+import { LADDER_ABOVE_98 } from "./rules/ladder-above-98"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
 import { entrySize } from "./rules/signal"
 import { market, ruleWith, viewWith } from "./sim/testing"
@@ -118,6 +119,22 @@ describe("marketOf", () => {
       series: "BTC15",
       share: 1,
     })
+  })
+
+  it("gives a rule for the ladder of an hour the contracts of the hour, and nothing else", () => {
+    const [ladder] = legsOf(planFor(LADDER_ABOVE_98), {
+      ...DEFAULTS,
+      ladder: "BTCHOUR",
+    })
+    if (!ladder) throw new Error("The plan has a strategy.")
+    const hour = { series: "BTCHOUR", share: 1 }
+    expect(ladder.markets).toEqual([hour])
+    const of = (changes: Parameters<typeof market>[0]) =>
+      marketOf(ladder, market({ seriesTicker: "BTCHOUR", ...changes }))
+    expect(of({ kind: "above" })).toEqual(hour)
+    expect(of({ kind: "range" })).toBe(null)
+    expect(of({ kind: "updown" })).toBe(null)
+    expect(of({ kind: "above", seriesTicker: "BTC15" })).toBe(null)
   })
 
   it("takes every series for a single rule that names none", () => {

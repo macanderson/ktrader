@@ -3,9 +3,12 @@ import type { MarketBars } from "../backtest"
 import { PARTS } from "../learning/trust"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
+import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import { PATIENT_FAVORITE } from "../rules/learned-odds"
+import { withWindowStrikes } from "../sim/ladder-hour"
 import { summarize } from "../sim/stats"
 import { barsFrom, OPEN, ruleWith } from "../sim/testing"
+import { bitcoinDays } from "../testing/bitcoin-days"
 import { CENT } from "../units"
 import { type NamedRule, playEvent, playWindow } from "./window"
 
@@ -160,6 +163,31 @@ describe("playEvent", () => {
       closeTs: OPEN + 60 * MINUTE,
       expectedMove: 0.004,
     })
+  })
+
+  it("plays a ladder rule on the whole hour, once", () => {
+    const rules = [named("ladder", LADDER_ABOVE_98), ...patient]
+    const days = bitcoinDays({ seed: 3, days: 2, levels: 20 })
+    const played = days.flatMap(({ windows, hourly }) => {
+      const levels = withWindowStrikes(hourly, windows)
+      return Array.from({ length: 24 }, (_, hour) =>
+        levels.slice(hour * 20, (hour + 1) * 20)
+      )
+    })
+    const hours = played.map((levels) => playEvent(levels, rules, noTrust))
+    const made = hours.map((hour) => hour?.trades.get("ladder") ?? [])
+    // At most one purchase in each, and in some hours none.
+    expect(new Set(made.map(({ length }) => length))).toEqual(new Set([0, 1]))
+    // The levels one by one are no market for it, and neither is an hour whose window is not known.
+    const [levels = []] = played.filter((_, i) => made[i]?.length === 1)
+    for (const one of levels)
+      expect(playWindow(one, rules, noTrust).trades.has("ladder")).toBe(false)
+    const unknown = levels.map(({ windowStrike: _, ...level }) => level)
+    const blind = playEvent(unknown, rules, noTrust)
+    expect(blind?.trades.get("ladder")).toEqual([])
+    expect(blind?.trades.get("patient-favorite")).toEqual(
+      playEvent(levels, rules, noTrust)?.trades.get("patient-favorite")
+    )
   })
 
   it("does not fill a bid that was only touched, and has nothing to say without a market", () => {

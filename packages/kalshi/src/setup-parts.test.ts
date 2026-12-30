@@ -6,7 +6,7 @@ import {
 } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
-import { isOneStrategy, keyOfParts, partsOfSetup } from "./setup-parts"
+import { keyOfParts, partsOfSetup } from "./setup-parts"
 
 const LEARNED = "learned-odds@10"
 const OLDER = "learned-odds@5"
@@ -35,6 +35,20 @@ describe("the strategies of a setup", () => {
     ])
   })
 
+  it("trade the hourly levels when their rule is for them, which only Bitcoin has", () => {
+    const hourly: SetupStrategy = {
+      versions: ["ladder-above-98@1"],
+      coin: "BTC",
+      share: 0.25,
+      grows: true,
+    }
+    expect(partsOf([bitcoin, hourly])?.map(({ market }) => market)).toEqual([
+      { series: "KXBTC15M", share: 1 },
+      { series: "KXBTCD", share: 0.25, grows: true },
+    ])
+    expect(partsOf([bitcoin, { ...hourly, coin: "ETH" }])).toBeNull()
+  })
+
   it("are the newest that the engine of a bot can trade, and none when it can trade one of them not at all", () => {
     const both = { ...bitcoin, versions: [LEARNED, OLDER] }
     expect(partsOf([both])?.[0]).toMatchObject({
@@ -57,14 +71,6 @@ describe("the strategies of a setup", () => {
       setKey([{ hash: findVersion(id)!.hash, series: "KXBTC15M", share: 1 }])
     expect(keyFor(null)).toBe(named(LEARNED))
     expect(keyFor({})).toBe(named(OLDER))
-  })
-
-  it("are one strategy only with a whole stake", () => {
-    const isOne = (...strategies: SetupStrategy[]) =>
-      isOneStrategy(partsOf(strategies) ?? [])
-    expect(isOne(bitcoin)).toBe(true)
-    expect(isOne(quarter)).toBe(false)
-    expect(isOne(bitcoin, quarter)).toBe(false)
   })
 
   it("are all there for each of our setups", () => {

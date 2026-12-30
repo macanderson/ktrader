@@ -12,13 +12,22 @@
  */
 import { z } from "zod"
 
-import { CAPABILITIES, type CapabilityName, isCapabilityName } from "./registry"
+import {
+  CAPABILITIES,
+  type CapabilityName,
+  isCapabilityName,
+  MOST_STRATEGIES,
+} from "./registry"
 
 /** How long the owner has to answer. Prices and bots move on. */
 export const ANSWER_WITHIN_MS = 10 * 60_000
 const MOST_KEPT = 100
+/** A request about several strategies has four lines for each (`planDetails` in the web app), and some about the whole. */
+const MOST_DETAILS = 5 * MOST_STRATEGIES + 50
 
 const text = z.string().max(4_000)
+/** One line can name all strategies of a bot with all of their markets. */
+const value = z.string().max(100_000)
 const moment = z.int().min(0)
 
 const approval = z.strictObject({
@@ -29,7 +38,7 @@ const approval = z.strictObject({
   /** What will happen, in one sentence. */
   summary: text,
   /** What it rests on. When any of this has changed by the time of the yes, it is asked anew. */
-  details: z.array(z.strictObject({ label: text, value: text })).max(40),
+  details: z.array(z.strictObject({ label: text, value })).max(MOST_DETAILS),
   via: z.enum(["app", "mcp", "cli", "http"]),
   /** The conversation in the app that it came from. Null for the other ways. */
   conversation: z.string().max(100).nullable(),

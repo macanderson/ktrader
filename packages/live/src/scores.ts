@@ -85,19 +85,25 @@ interface SetScoreBase {
   testedTs: number
   /** `info.version` of each dataset that was tested, by its id. */
   versions: Record<string, string>
-  /** `SCORING` of the job at that time. */
+  /** `SET_SCORING` of the job at that time. */
   scoring: number
 }
 
-/** The test of several strategies in one account. */
+/** The test of one or several strategies in one account. */
 export type SetScore = SetScoreBase &
   (
     | {
-        /** The first open and the last close of the days that every strategy of the set has data for. Only those were tested. */
+        /** The first open and the last close of the days that were tested (`runSetBacktest`). */
         from: number
         through: number
         /** How many days (UTC) those are. */
         days: number
+        /**
+         * In the order of `parts`: since when a strategy is in the test whose data begins
+         * later. Null for the others. Missing in a line from before a strategy could join
+         * later: then all were in it from the start.
+         */
+        joined?: (number | null)[]
         account: RunMoney
       }
     /** Why this set cannot be tested, in plain words. */
@@ -172,6 +178,9 @@ const isTestedSet = shape<Extract<SetScore, { account: RunMoney }>>({
   from: isMoment,
   through: isMoment,
   days: isCount,
+  joined: orMissing(
+    listOf((value): value is number | null => value === null || isMoment(value))
+  ),
   account: isRunMoney,
 })
 const isUntestedSet = shape<Extract<SetScore, { problem: string }>>({

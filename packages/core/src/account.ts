@@ -108,6 +108,26 @@ export interface KScores {
   fall: number
 }
 
+/** Ten times the start is this many points of the K Profit Score, and a hundred times is twice as many. */
+const POINTS_FOR_TENFOLD = 50
+
+/** The K Profit Score of a middle replay before it is held between 1 and 100. */
+export const profitPoints = ({
+  start,
+  middle,
+}: Pick<KScores, "start" | "middle">): number =>
+  Math.round(POINTS_FOR_TENFOLD * Math.log10(middle / start))
+
+/**
+ * For a list with the higher K Profit Score first. The score says no more past its two
+ * ends, so among equals the points decide: of two with 100 the one that made more is
+ * first. With the same points the safer one is.
+ */
+export const byKProfit = (a: KScores, b: KScores): number =>
+  b.profit - a.profit ||
+  profitPoints(b) - profitPoints(a) ||
+  b.safety - a.safety
+
 /**
  * How the stakes of a run followed the edge that its own trades brought in. The run
  * keeps the same tally as the bot, and reads it at every full hour: `edge-track.ts`.

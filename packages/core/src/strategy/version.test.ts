@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Rule } from "../rule"
+import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import { ruleWith } from "../sim/testing"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
@@ -91,6 +92,60 @@ describe("the engine that a rule needs", () => {
       engineNeeded({ entry: { ...edge, numbers: undefined }, order: take })
     ).toBe(1)
   })
+
+  it("is the sixth one for all strikes of an hour as one market, whatever else it asks for", () => {
+    const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const of = (market: Rule["market"]) =>
+      engineNeeded({ market, entry: edge, order: take })
+    expect(of("ladder")).toBe(6)
+    // An older engine trades each of these as it always did.
+    for (const market of ["updown", "above", "range"] as const)
+      expect(of(market)).toBe(1)
+    expect(engineNeeded(LADDER_ABOVE_98)).toBe(6)
+    expect(engineGap({ engine: 5 }, LADDER_ABOVE_98)).toEqual({
+      needed: 6,
+      has: 5,
+    })
+    expect(engineGap({ engine: 6 }, LADDER_ABOVE_98)).toBeNull()
+  })
+
+  it("is the seventh one for a rule with a highest edge, whatever the order", () => {
+    const small = {
+      kind: "edge",
+      minEdge: 0.5,
+      maxEdge: 1,
+      odds: "blended",
+    } as const
+    const rule = { entry: small, order: take }
+    expect(engineNeeded(rule)).toBe(7)
+    expect(
+      engineNeeded({ entry: { ...small, maxEdge: undefined }, order: take })
+    ).toBe(1)
+    // An engine from before would buy the large edges too, or refuse all of its commands.
+    for (let engine = 1; engine < 7; engine++)
+      expect(engineGap({ engine }, rule)).toEqual({ needed: 7, has: engine })
+    expect(engineGap({ engine: 7 }, rule)).toBeNull()
+  })
+
+  it("is the seventh one for a first bid one step below the offer, whatever else it asks for", () => {
+    const below = { ...take, bidFirst: 5, bidAt: "below_offer" } as const
+    expect(needed(below)).toBe(7)
+    const nightly = {
+      kind: "edge",
+      minEdge: 1,
+      odds: "model",
+      numbers: "nightly",
+    } as const
+    expect(engineNeeded({ entry: nightly, order: below })).toBe(7)
+    // A field that is there and not set is a field that is left out.
+    expect(needed({ ...below, bidAt: undefined })).toBe(3)
+    // No engine from before reads it, or it would bid at the best bid as if nothing were said.
+    const rule = { entry: nightly, order: below }
+    for (let engine = 1; engine < 7; engine++)
+      expect(engineGap({ engine }, rule)).toEqual({ needed: 7, has: engine })
+    expect(engineGap({}, rule)).toEqual({ needed: 7, has: 1 })
+    expect(engineGap({ engine: 7 }, rule)).toBeNull()
+  })
 })
 
 describe("a bot's engine, against the rule that it is given", () => {
@@ -164,6 +219,7 @@ describe("the versions of a strategy", () => {
     expect(asks(take)).toBe(1)
     expect(asks({ ...take, upTo: "edge" })).toBe(2)
     expect(asks({ ...take, bidFirst: 5 })).toBe(3)
+    expect(asks({ ...take, bidFirst: 5, bidAt: "below_offer" })).toBe(7)
   })
 
   it("count up, and the next one is a draft again", () => {

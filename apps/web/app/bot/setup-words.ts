@@ -12,25 +12,29 @@ import {
   knowsShares,
   moneyOf,
   type RiskLimits,
+  type Rule,
 } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import { byKProfit, type KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import {
   BEST_SETUPS,
   bodyHash,
   type StrategySetup,
   versionName,
 } from "@ktrader/core/strategy/catalog"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { dollars } from "@ktrader/ui/lib/format"
+import { dayWithin, dollars } from "@ktrader/ui/lib/format"
 
 import {
   scoredFromWords,
   unscoredWords,
 } from "../../components/strategy-results/words"
-import type { BotReading, SetupTests } from "./api"
+import type { BotReading, SetupTest, SetupTests } from "./api"
 import {
   boundsSentence,
   followsSentence,
@@ -47,7 +51,7 @@ import {
 } from "./plan-words"
 import { isArmed } from "./reading"
 import { releaseNews } from "./release"
-import { commandOfSetup, planOfSetup } from "./setups"
+import { commandOfSetup, planOfSetup, type SetupPlan } from "./setups"
 import type { BotSide } from "./side"
 import { lossWords, NEW_ACCOUNT_OPENS } from "./words"
 
@@ -151,13 +155,30 @@ function strategyLines(legs: readonly PlanLeg[]): string[] {
   return [...alike.values()].map((group) => {
     const [first] = group
     if (first === undefined) return ""
-    const coins = coinsOf(group.flatMap(({ markets }) => markets))
+    const coins = coinsOf(group)
     const share = shareWords(first.markets[0]?.share ?? 1)
     const each = group.length > 1 ? " each" : ""
     const start = first.markets[0]?.grows ? " to start with" : ""
     return `${coins}, ${share} of the stake${each}${start}: ${legName(first.rule)}`
   })
 }
+
+/**
+ * Whether a bot with these nights has the one that a rule needs on a series. It names a
+ * night only with the series that it trades. A ladder rule needs the night of its coin
+ * alone (`nightsFor` in `live/engine.ts` of the core), whichever series names it.
+ */
+const hasNight = (
+  rule: Pick<Rule, "market">,
+  series: string,
+  nights: Record<string, number | null>
+): boolean =>
+  Object.entries(nights).some(
+    ([one, night]) =>
+      typeof night === "number" &&
+      (one === series ||
+        (isLadder(rule) && coinOfTicker(one)?.id === coinOfTicker(series)?.id))
+  )
 
 /**
  * What the strategies wait for that go by numbers of each night. Null once every coin of theirs has some.
@@ -170,24 +191,44 @@ function waitsFor(
   isOff: boolean
 ): string | null {
   const without = legs.filter(
-    ({ rule: { entry }, markets }) =>
-      entry.kind === "edge" &&
-      entry.numbers !== undefined &&
-      // A bot names only the series that it trades. Of any other it is not known.
-      markets.some(({ series }) => typeof nights[series] !== "number")
+    ({ rule, markets }) =>
+      numbersOf(rule) === "nightly" &&
+      markets.some(({ series }) => !hasNight(rule, series, nights))
   )
   if (without.length === 0) return null
   const where =
-    without.length === legs.length
-      ? "It"
-      : `On ${coinsOf(without.flatMap(({ markets }) => markets))} it`
+    without.length === legs.length ? "It" : `On ${coinsOf(without)} it`
   return `${where} buys nothing until the first nightly numbers are there${isOff ? "" : ", and begins by itself then"}.`
+}
+
+/** Which contracts of a setup are in its test from a later day on. Null when all are in it from the start. */
+function joinedWords(
+  legs: readonly PlanLeg[],
+  { from, through, joined = [] }: Extract<SetupTest, { days: number }>
+): string | null {
+  const dayOf = dayWithin(through - from)
+  const byDay = new Map<string, PlanLeg[]>()
+  for (const [at, leg] of legs.entries()) {
+    const since = joined[at] ?? null
+    if (since === null) continue
+    const day = dayOf(since)
+    byDay.set(day, [...(byDay.get(day) ?? []), leg])
+  }
+  if (byDay.size === 0) return null
+  const isOne = (some: readonly PlanLeg[]): boolean =>
+    new Set(some.map((leg) => coinsOf([leg]))).size === 1
+  const parts = [...byDay].map(
+    ([day, some], at) =>
+      `${coinsOf(some)}${at > 0 ? "" : isOne(some) ? " is in the test" : " are in the test"} only from ${day} on`
+  )
+  const data = isOne([...byDay.values()].flat()) ? "Its" : "Their"
+  return `${listed(parts)}. ${data} data begins there.`
 }
 
 /** The K scores of a setup and the days that they come from, or why it has none. */
 function scoresOfSetup(
   tests: SetupTests | null,
-  key: string
+  { key, legs }: Pick<SetupPlan, "key" | "legs">
 ): Pick<SetupChoice, "scores" | "scoresLine"> {
   if (tests === null)
     return {
@@ -201,25 +242,24 @@ function scoresOfSetup(
   if ("problem" in test)
     return { scores: null, scoresLine: unscoredWords(null, test.problem) }
   const scores = test.account.kScores ?? null
+  if (scores === null)
+    return { scores, scoresLine: unscoredWords(test.account) }
+  const joined = joinedWords(legs, test)
   return {
     scores,
-    scoresLine:
-      scores === null ? unscoredWords(test.account) : scoredFromWords(test),
+    scoresLine: `${scoredFromWords(test)}${joined === null ? "" : ` ${joined}`}`,
   }
 }
 
-/**
- * The setups by their K Profit Score, the highest first, and among equals by their K
- * Safety Score. Null while one of them has no scores: nobody knows its place then.
- */
+/** The setups by their K Profit Score (`byKProfit`). Null while one of them has no scores: nobody knows its place then. */
 function byScores(choices: readonly SetupChoice[]): SetupChoice[] | null {
   const scored = choices.flatMap((choice) =>
-    choice.scores === null ? [] : [{ choice, ...choice.scores }]
+    choice.scores === null ? [] : [{ choice, scores: choice.scores }]
   )
   return scored.length < choices.length
     ? null
     : scored
-        .sort((a, b) => b.profit - a.profit || b.safety - a.safety)
+        .sort((a, b) => byKProfit(a.scores, b.scores))
         .map(({ choice }) => choice)
 }
 
@@ -305,12 +345,12 @@ export function setupWords(
   }))
   const choices = plans.flatMap(({ setup: { name, note }, found }) => {
     if (found === null) return []
-    const { legs, plan, key } = found
+    const { legs, plan } = found
     return {
       name,
       note,
       strategies: strategyLines(legs),
-      ...scoresOfSetup(tests, key),
+      ...scoresOfSetup(tests, found),
       waits: waitsFor(
         legs,
         status ?? {},
@@ -322,9 +362,14 @@ export function setupWords(
   })
   if (choices.length === 0) return null
   const ranked = choices.length > 1 ? byScores(choices) : null
-  const trades = plans.flatMap(({ setup, found }) =>
-    found === null ? [setup.name] : found.better.map(versionName)
-  )
+  // Several setups hold the same strategy, and each would name its better version.
+  const trades = [
+    ...new Set(
+      plans.flatMap(({ setup, found }) =>
+        found === null ? [setup.name] : found.better.map(versionName)
+      )
+    ),
+  ]
   const gains = [
     ...(trades.length === 0
       ? []

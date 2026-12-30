@@ -8,15 +8,13 @@
  * gives replays that lie far apart, and a lower K Safety Score. A replay falls from day
  * to day: what an account lost and won back within one day does not show.
  */
-import type { KScores } from "../account"
+import { type KScores, profitPoints } from "../account"
 import { createRandom } from "../math/random"
 import type { Micros } from "../units"
 import { drawDays, PATHS } from "./account"
 import type { DayOutcome } from "./account"
 
 export const KSCORE_DAYS = 90
-/** Ten times the start is this many points, and a hundred times is twice as many. */
-const POINTS_FOR_TENFOLD = 50
 /** An account with one of this many parts of its start left is dead. */
 const DEAD_PART = 100
 /** Mixed into the run's seed, so that these draws move no number that the range draws. */
@@ -64,7 +62,7 @@ export function kScoresOf(
   const middle = at(ends, 0.5)
   const fall = at(falls, 0.5)
   return {
-    profit: score(POINTS_FOR_TENFOLD * Math.log10(middle / start)),
+    profit: score(profitPoints({ start, middle })),
     safety: score(100 * (profitable / paths) * (1 - fall)),
     days: KSCORE_DAYS,
     paths,

@@ -1,6 +1,7 @@
 /** What recovery puts into books that do not know an order: what counts, and what is not asked for. */
 import type { MarketSpec } from "@ktrader/core"
 import { CONTRACT, UNKNOWN_SHARD } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import type { BotSaved } from "@ktrader/db"
@@ -18,6 +19,7 @@ import { shardOf } from "./saved"
 import { market } from "./testing/bench"
 import { dollars } from "./testing/shared-account"
 import { A, setUp, stopAll, TAKE } from "./testing/exchange-desk"
+import { hourAt, QUARTER, strikeAt } from "./testing/ladder"
 
 afterEach(async () => {
   await stopAll()
@@ -87,6 +89,28 @@ describe("orders that the books do not know", () => {
     expect(others).toEqual([])
     expect(rule).toEqual({ ...NEW_RULE_STATE, entries: 1, sent: 5 })
     expect(Object.keys(whole.rules)).toEqual([ruleKey(null, A)])
+  })
+
+  it("count for the hour that a ladder rule trades, on whichever strike each of them was", async () => {
+    const { saved, runId } = await running()
+    const hour = hourAt()
+    const [low, high] = [strikeAt(49_900), strikeAt(50_100)]
+    const minute = (n: number) => ({ createdTs: QUARTER + n * 60_000 })
+    const { saved: whole, count } = await withLostOrders(
+      { ...saved, run: saved.run && { ...saved.run, rule: LADDER_ABOVE_98 } },
+      [
+        report(`${runId}-${low}-1`, { ticker: low, ...minute(3) }),
+        // It was given back after a refusal for want of money, and sent again in the same minute.
+        report(`${runId}-${low}-2`, { ticker: low, ...minute(3) }),
+        report(`${runId}-${high}-3`, { ticker: high, ...minute(5) }),
+      ],
+      (ticker) =>
+        Promise.resolve(hour.find((spec) => spec.ticker === ticker) ?? null)
+    )
+    expect(count).toBe(3)
+    expect(whole.rules).toEqual({
+      [ruleKey(null, "HOURLY-1")]: { ...NEW_RULE_STATE, entries: 2, sent: 3 },
+    })
   })
 
   it("take the books to the exchange that the newest of them went to", async () => {

@@ -50,6 +50,12 @@ export interface MarketBars {
   /** How far Bitcoin moved in the window before, in standard deviations. Null when unknown, and for the hourly markets. */
   lastWindowSd: number | null
   /**
+   * For an hourly level: the strike of the 15-minute window on the same coin that closes
+   * with it (`withWindowStrikes` in `sim/ladder-hour.ts`). A ladder rule picks its strikes
+   * around it, so its test needs no second dataset. Left out where that window is not known.
+   */
+  windowStrike?: number
+  /**
    * Where the numbers behind `odds`, `expectedMove` and `lastWindowSd` come from, as
    * `entry.numbers` of a rule says it. Left out, they are the coin's fixed ones.
    */
@@ -61,6 +67,27 @@ export interface MarketBars {
    */
   nightly?: Pick<MarketBars, "odds" | "expectedMove" | "lastWindowSd">
 }
+
+/**
+ * What a ladder rule trades as one market: the strikes that it looks at in one hour, in
+ * the last quarter of that hour. `sim/ladder-hour.ts` makes it out of the saved levels.
+ */
+export interface LadderHour extends Pick<
+  MarketBars,
+  "openTs" | "closeTs" | "stepMs" | "coin"
+> {
+  kind: "ladder"
+  /** The name of the hour, `hourName`. No contract has it. */
+  ticker: string
+  /**
+   * Lowest strike first (`nearestStrikes`). Their bars are those of the last quarter, and
+   * their odds have the tails of the 15-minute window (`tailsOf` in `rules/ladder.ts`).
+   */
+  strikes: readonly MarketBars[]
+}
+
+/** One market of a test: what a rule has one memory, one count of orders and one stake for. */
+export type TestMarket = MarketBars | LadderHour
 
 export interface DatasetInfo {
   id: string
@@ -99,6 +126,8 @@ export type ExitReason =
 
 export interface BacktestTrade {
   ticker: string
+  /** For a strike of an hour that a ladder rule traded: the name of the hour (`LadderHour.ticker`), which counts as one market. */
+  market?: string
   side: Side
   entryTs: number
   /** Price paid for that side, not the YES price. */

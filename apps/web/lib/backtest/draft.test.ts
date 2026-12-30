@@ -1,6 +1,7 @@
 import type { Entry, Rule } from "@ktrader/core"
 import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
-import { parseRule } from "@ktrader/core/rules/schema"
+import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { describe, expect, it } from "vitest"
 
@@ -16,6 +17,7 @@ import {
   periodOf,
   valueAt,
   withEntry,
+  withNumber,
   withOrder,
   withSize,
   withValue,
@@ -115,6 +117,27 @@ describe("a draft", () => {
     })
     expect(withOrder(typed, typed.order.kind)).toBe(typed)
     expect(withSize(typed, typed.size.kind)).toBe(typed)
+  })
+
+  it("keeps the highest edge of a rule, and can set it or leave it out", () => {
+    const small = findVersion("learned-odds@13")!.rule
+    const typed = withValue(small, "cooldown", 120)
+    expect(checkDraft(typed).rule?.entry).toEqual(small.entry)
+    const wider = withNumber(small, "entry.maxEdge", 2)
+    expect(checkDraft(wider).rule?.entry).toMatchObject({ maxEdge: 2 })
+    const low = checkDraft(withNumber(small, "entry.maxEdge", 0.5))
+    expect([...low.problems.keys()]).toEqual(["entry.maxEdge"])
+
+    // An empty field leaves it out, so the rule has the name it had without it.
+    const { rule } = checkDraft(withNumber(small, "entry.maxEdge", null))
+    if (!rule || small.entry.kind !== "edge") throw new Error("No edge rule.")
+    const { maxEdge: _most, ...entry } = small.entry
+    expect(ruleHash(rule)).toBe(ruleHash({ ...small, entry }))
+  })
+
+  it("takes an empty field for a number that is missing wherever the rule needs one", () => {
+    const { problems } = checkDraft(withNumber(RULE, "cooldown", null))
+    expect([...problems.keys()]).toEqual(["cooldown"])
   })
 
   it("takes every ready-made rule as it is", () => {
