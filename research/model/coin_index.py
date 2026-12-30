@@ -54,7 +54,8 @@ def index_of(coin: str, start: pd.Timestamp, until: pd.Timestamp) -> tuple[np.nd
 
 def minute_variance(index: np.ndarray) -> tuple[np.ndarray, float]:
     """Squared 15-second moves added up, by the boundary the minute ends at, and the share of minutes that had a
-    hole.  A hole gets the average of the hour before it, as in the coins' test (``coins_exam.py``)."""
+    hole.  A minute with a hole gets the average of the minutes without one among the 60 that end with it, and
+    the last such average when all 60 have one."""
     n = (len(index) - 1) // 60 + 1
     moves = np.diff(np.log(index[: (n - 1) * 60 + 1 : STEP])) ** 2
     own = pd.Series(np.r_[0.0, moves.reshape(n - 1, 60 // STEP).sum(axis=1)])

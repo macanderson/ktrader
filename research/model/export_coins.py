@@ -18,8 +18,15 @@ It writes
                                                            formulas answer for them, so that a test can hold
                                                            the app to it
 
+Both files go into a public repository.  They hold fitted numbers and made-up prices, and never a reading of the
+index: the made-up prices start at the power of ten nearest to the coin's price.
+
 A coin is fitted when its index covers the fitted weeks.  ``data/kalshi/index/<COIN>/`` holds it
 (``fetch/official_index.py``), and the older ``data/kalshi/coins/<COIN>_average.parquet``.
+
+The numbers are a picture of the fitted weeks.  The daily rhythm goes by the UTC hour, so it shifts when the United
+States change their clocks, and how lively a coin is changes over months.  Run this again, and ``export_params.py``
+for Bitcoin, when the fitted weeks are more than a few weeks old.
 
 Usage: uv run --with httpx --with pandas --with pyarrow --with scipy python research/model/export_coins.py
 Then:  pnpm exec prettier --write packages/core/src/pricing/volatility-*coins.json
@@ -42,7 +49,9 @@ BITCOIN_MOVE = 0.0018  # ``ordinaryMove`` of Bitcoin in the app
 BITCOIN_GAP = 15.0  # ``twinGap`` of Bitcoin in the app, dollars
 BITCOIN_ERROR = 0.7e-4  # ``estimateError`` of Bitcoin in the app
 MOST_HOLES = 0.02  # with more of its minutes missing, a coin is not fitted
-STRIKE_DIGITS = {"ETH": 2, "SOL": 4, "XRP": 4}  # decimals Kalshi rounds a result to; other coins: those of the index
+# Decimals Kalshi rounds a strike and a result to (``custom_strike.round_digits`` of a settled market).
+# A coin that is not listed here gets those of its index.
+STRIKE_DIGITS = {"ETH": 2, "BNB": 2, "SOL": 4, "XRP": 4, "HYPE": 4, "DOGE": 7}
 MAX_BYTES = 400_000
 
 
@@ -97,9 +106,11 @@ def main() -> None:
             "estimateError": rounded(BITCOIN_ERROR * livelier),
         }
 
-        # A Friday night running into Saturday at the coin's own price, in the steps of its own index.
+        # A Friday night running into Saturday, in the steps of the coin's own index.  The prices are made up:
+        # they start at the power of ten nearest to the coin's price, and nothing else of the index is in them.
         rng = np.random.default_rng(zlib.crc32(coin.encode()))
-        minutes = bitcoin.made_up(rng, np.full(c.DAY + 31, 4e-4 * livelier), repeat=0.02, price=rounded(price), digits=digits)
+        made_up_price = 10.0 ** round(np.log10(price))
+        minutes = bitcoin.made_up(rng, np.full(c.DAY + 31, 4e-4 * livelier), repeat=0.02, price=made_up_price, digits=digits)
         strikes = STRIKE_DIGITS.get(coin, digits)
         vector = bitcoin.golden(coin, "2026-12-03T23:30:00Z", minutes, (c.DAY, c.DAY + 1, c.DAY + 30), tables, weights, digits=strikes)
         vectors.append({"coin": vector.pop("name"), "decimals": strikes, **vector})

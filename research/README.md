@@ -38,3 +38,25 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
 - Batch candles reach back about 45 to 57 days. After that only the slower archive
   has them.
 - Kalshi does not publish past order books. Whatever is not recorded live is lost.
+
+## The price model's numbers
+
+The app turns a coin's price into odds with numbers that are fitted here: a daily rhythm,
+weights for the recent past, and three sizes (an ordinary move, the gap between two strikes
+that are the same bet, and the error of our own estimate of the index).
+
+- `model/export_params.py` fits Bitcoin and writes `packages/core/src/pricing/volatility-params.json`
+  and `volatility-golden.json`.
+- `model/export_coins.py` fits every other coin whose index is under `data/kalshi/` and writes
+  `volatility-coins.json` and `volatility-golden-coins.json`. A coin with more than 2% of its
+  minutes missing in the fitted weeks is left out, and the app then shows no odds of its own for it.
+- Run `pnpm exec prettier --write packages/core/src/pricing/volatility-*.json` afterwards. The
+  tests in `packages/core/src/pricing` hold the app to the golden files.
+
+The numbers are a picture of the six weeks before `HOLDOUT_15M`. They go stale: the rhythm
+goes by the UTC hour and shifts when the United States change their clocks, and how lively
+a coin is changes over months. Fit them again when the fitted weeks are more than a few
+weeks old.
+
+These files are in a public repository. They hold fitted numbers and made-up prices, and
+never a reading of the index.
