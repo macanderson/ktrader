@@ -123,6 +123,12 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 3 means that the
    change waits for a yes in the app.
 
+   `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
+   in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
+   the root, sets them on the project and deploys production again. Then:
+   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --side paper`. With `--new` it
+   replaces both. It cannot save the network secrets of a cloud environment, a person does that.
+
 5. **A cloud session** (Claude Code on the web). It uses the same command and never sees the
    token: the environment keeps it, and the network of the session adds it to each request.
    In the settings of the environment, save a network secret for `ktrader-alpha.vercel.app`, as a
