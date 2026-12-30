@@ -193,8 +193,8 @@ export async function advanceTrust(
   const { value, etag } = await document.load(store)
   if (numbers === "nightly" && !value) return false
   const reached = value?.through ?? null
-  const from = await goOnFrom(load, series, reached, now, signal)
-  const next = await nextBars(load, series, from, now, signal)
+  const from = await goOnFrom(load, series, reached, now, signal, numbers)
+  const next = await nextBars(load, series, from, now, signal, numbers)
   if (!next) return false
   const bars = withOddsOf(numbers, next.bars)
   // A market without those odds would teach nothing and never be asked for again.

@@ -137,6 +137,7 @@ export async function runNights(
       lease = await waitForLease({
         store,
         job: KALSHI_LEASE,
+        name: "nights",
         clock,
         until: end + LEASE_MARGIN_MS,
         signal,

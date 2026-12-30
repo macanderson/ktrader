@@ -384,11 +384,11 @@ describe("runHistory", () => {
     expect((await loadDataset(store, "btc-15m"))?.emptyDays).toEqual(emptyDays)
   })
 
-  it("starts another day only when there is time to finish it", async () => {
+  it("starts another day only when there is time for a part of it", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const { load, asked } = past(() => clock.pass(100 * SECOND))
-    const report = await run(store, load, clock, 500)
+    const report = await run(store, load, clock, 230)
     expect(report.did).toMatchObject({
       state: "behind",
       days: { "btc-15m": 1 },
@@ -398,7 +398,7 @@ describe("runHistory", () => {
     )
     expect(asked).toHaveLength(1)
     // The next run goes on where this one stopped.
-    await run(store, load, clock, 500)
+    await run(store, load, clock, 230)
     expect(asked[1]?.from).toBe(utc(10, 8) + MINUTE)
   })
 

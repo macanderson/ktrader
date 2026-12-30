@@ -188,9 +188,12 @@ bulk reading and 10 for quick reads. Together that is 38, below the 40 a second
 the project allows itself. A shift saves up 1,200 tokens for its start, but no more
 than two lists go out at once and then one a second. Kalshi takes 600 tokens from an
 address at once, so the other jobs still fit beside a start. Each process counts for
-itself: processes that start at the same moment can still ask too much together. If Kalshi answers "too many requests", the client waits as long as
-Kalshi says and tries again. If that shows up in the answers, record fewer
-families (`RECORDER_FAMILIES`).
+itself: processes that start at the same moment can still ask too much together. Kalshi
+counts by address, and strangers on Vercel share ours, so it refuses some requests however
+little we ask. If it answers "too many requests", the client waits as long as Kalshi says
+and tries again, which costs time and loses nothing (`docs/jobs.md`, "Strangers use the same
+allowance"). If a shift reports it as its problem, record fewer families
+(`RECORDER_FAMILIES`).
 
 **Time.** A function may run 800 seconds. A shift records 660 of them, then
 writes its last parts and answers. It stops recording 30 seconds before the
@@ -209,9 +212,11 @@ because Vercel runs overlapping shifts and other jobs in one process. A crash of
 one ends them all.
 
 **The nightly check** needs Kalshi's lists, minute prices and trades. It takes
-the same turn as the other bulk readers (`jobs/leases/kalshi.json`). When
-another job holds it, the check runs with the next pack job. It starts only
-with five minutes left and is stopped 20 seconds before the limit.
+the same turn as the other bulk readers (`jobs/leases/kalshi.json`) and stands
+in line for it, for five minutes at most ("Reading the past" in `docs/jobs.md`).
+When its turn does not come, the check runs with the next pack job, which keeps
+its place. It starts only with five minutes left and is stopped 20 seconds before
+the limit.
 
 **When the Blob store does not answer.** A shift keeps the lines in memory and
 puts them into its next part. It tries again until it has to end. What is

@@ -214,9 +214,8 @@ describe("the trust in the odds of the nightly numbers", () => {
     expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(false)
 
     expect(await go(NOW)).toBe(false)
-    expect(asked).toEqual([
-      { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE },
-    ])
+    const wanted = { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE }
+    expect(asked).toEqual([{ ...wanted, numbers: "nightly" }])
     expect(await nightly(store)).toEqual({
       through: CLOSE,
       ...learnFrom(null, windows(from, CLOSE, 0.7)),

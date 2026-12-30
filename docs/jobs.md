@@ -4,19 +4,19 @@ These jobs run on a timer. Vercel calls their addresses and sends a secret along
 The logic lives in `packages/live/src/jobs`. The routes in `apps/web/app/api/cron`
 only check the secret, call the job, log one line and answer with its report.
 
-| Address                | Runs (UTC)            | Limit | What it does                                             |
-| ---------------------- | --------------------- | ----- | -------------------------------------------------------- |
-| `/api/cron/minute`     | every minute          | 300 s | Learns, writes this minute's odds down, looks up results |
-| `/api/cron/news`       | every minute          | 60 s  | Headlines and scheduled dates for the News page          |
-| `/api/cron/history`    | at 7, 22, 37, 52 past | 800 s | Adds finished days to the data that backtests run on     |
-| `/api/cron/nights`     | at 2, 17, 32, 47 past | 800 s | Learns the numbers of the price model again every night  |
-| `/api/cron/archive`    | at 43 past every hour | 800 s | Saves finished days of all crypto markets, and tidies up |
-| `/api/cron/record`     | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
-| `/api/cron/pack`       | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
-| `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
-| `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
-| `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
-| `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
+| Address                | Runs (UTC)             | Limit | What it does                                             |
+| ---------------------- | ---------------------- | ----- | -------------------------------------------------------- |
+| `/api/cron/minute`     | every minute           | 300 s | Learns, writes this minute's odds down, looks up results |
+| `/api/cron/news`       | every minute           | 60 s  | Headlines and scheduled dates for the News page          |
+| `/api/cron/history`    | at 7, 22, 37, 52 past  | 800 s | Adds finished days to the data that backtests run on     |
+| `/api/cron/nights`     | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night  |
+| `/api/cron/archive`    | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up |
+| `/api/cron/record`     | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books     |
+| `/api/cron/pack`       | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores |
+| `/api/cron/repair`     | at 16 past every hour  | 120 s | Finds contracts that never got a result                  |
+| `/api/cron/scores`     | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
+| `/api/cron/watch`      | at 12 and 42 past      | 800 s | Gives the signs of the watch the days saved since        |
+| `/api/cron/candidates` | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -83,7 +83,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   only means the day is read again.
 - **Time.** A job gets a deadline: the function's limit. It stops starting new work
   well before it. A second step of learning only starts with 200
-  seconds left, a second day of the history or the archive with 400.
+  seconds left, a second day of the history or the archive with 120: a day that is cut
+  off goes on after its last part in the next run ("Reading the past" below).
 - **Secrets.** Every string in an answer or in the log passes through
   `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
   `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN`,
@@ -91,20 +92,21 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
-  the 40 a second the project allows itself. Learning, the datasets, the archive and
-  the nights share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. All but learning wait up to five minutes for their
-  turn, and say in the lease that somebody waits. Learning then starts no new step,
-  so they get in between two steps. A job whose turn did not come reports `busy` and
-  tries again on its next run. A lease runs out by itself soon after its job's time
-  is up. The days before learning began come last of all: they are read only while
-  nobody else wants to.
+  the 40 a second the project allows itself. Learning, the datasets, the archive, the nights
+  and the recorder's nightly check share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
+  bulk at a time. "Reading the past" says who is next.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
-  each address 600 tokens and 200 more a second, whoever asks. A list of markets wants 100 at
-  once and can be refused several times in a row, so bulk reading bears eight refusals
-  more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
-  that, so it has no more than the four. When a part of a day still fails, its other requests are
-  called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
+  each address 600 tokens and 200 more a second, whoever asks. So it refuses requests however
+  slowly the jobs ask, and nothing in this code can prevent that. A refusal costs time and
+  nothing else: the client waits as long as Kalshi says, a second at least and longer after
+  each one, and then asks again. Bulk reading bears forty refusals of one request more than
+  its four tries (`BULK_PATIENCE`), because it can be refused many times in a row while seven
+  of eight are. The end of a run cuts that off. An outage is no refusal, so it has no more than the
+  four. When a part of a day still fails, its other requests are called off
+  (`createBarsLoader`), so that the next one to read does not stand in line behind them.
+- **How often Kalshi refuses.** The line `job_run` in the log says it for each run, under
+  `kalshi`: how many requests went out in bulk and quickly, and how many of them were refused.
+  Runs that share a process at the same time count together.
 - **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, while Neon is still awake.
@@ -112,6 +114,43 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
   that is missing for another reason, such as having had no prices.
+
+## Reading the past
+
+Learning, the datasets and the archive read finished days from Kalshi, ten series and more.
+When Kalshi refuses most requests, each of them needs many runs. Five rules see to it that
+all of them get there, and what the bot trades by comes first. `jobs/catch-up.test.ts` runs
+them and the recorder's check together against a Kalshi that refuses seven of eight requests.
+
+- **Nothing is read twice.** The datasets hold the days that learning wants. It takes them
+  from there (`withSavedBars` in `jobs/saved-bars.ts`), needs no lease for that, and so gets
+  through weeks in minutes while another job reads from Kalshi. Only days that are in no dataset yet are read.
+  A series that was never learned begins with its first saved day, also where Kalshi has that day
+  in its archive only.
+- **A day is read in parts, and each part is saved.** Six hours of 15-minute windows, two hours
+  of price levels for learning and the datasets, three for the archive. They wait under
+  `jobs/parts/` until their day is saved, and a run that is cut off loses one part. What
+  learning has read the history job finds there, and the other way round. Two parts are read
+  again, because what they lack would be missing for good: one with an event that had no result
+  yet, until its day is due three hours after its end, and one from before the night of its
+  coin was there, for whoever wants the nightly odds.
+- **Turns.** Whoever wants the lease stands in line in its document, and the one who came first is
+  next (`jobs/lease.ts`). The history job and the archive hold it for two minutes at a time
+  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights and the
+  recorder's nightly check wait up to five minutes for a turn. A job whose turn did not come
+  reports `busy`, or `behind` when it had one, and its next run within two hours counts as having
+  waited since then. So the check, which asks once an hour, gets its turn after a few hours at
+  the latest. A lease runs out by itself soon after its job's time is up.
+- **Learning comes a little earlier.** It asks once a minute, keeps its place until the next
+  run, and stands before everybody who has waited for less than five minutes. The days
+  before learning began come last of all: they are read only while nobody else waits.
+- **Every series gets its turn at learning.** The one that was read longest ago is next
+  (`jobs/learn-turns.ts`), and the order of `PAST_SERIES` decides between equals. While a
+  series has days to catch up with, the ones that have none are read every three hours.
+  The bot trades by the trust in our own odds, and the trust of a day comes from what closed by
+  its midnight (UTC). So during the day this changes nothing for it. From midnight on every
+  series is due, and asked for again every ten minutes until all that closed by then is in.
+  Until its turn comes, its trust of the new day lacks up to three hours of evidence.
 
 ## The minute job
 
@@ -121,7 +160,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    for a series and `advanceStrategies` for its strategies, which use the prices that
    were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
    `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
-   coins (`packages/kalshi/src/series-rows.ts`). It goes round after round until
+    coins (`packages/kalshi/src/series-rows.ts`), in turns. It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
 
@@ -162,7 +201,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    counted from its first answer without a result. Time in which the job did not
    run, or Kalshi did not answer, does not count, so the results of an outage are
    looked up after it. The report counts the contracts that were given up as
-   `gaveUp`, and the repair job asks about them once more.
+   `gaveUp`, and the repair job asks about them once more. `tapesGivenUp` counts those
+   that have their result but not all of their trades. They never get order sizes.
 
    This step has 30 seconds, and stops then even in the middle of a request. Results
    come first. A busy contract has more trades than fit in one run, so what was read
@@ -500,6 +540,9 @@ that is added to the list is archived by itself.
   in it: strikes, result, the number it settled on, volume, and for every minute
   the best bid and ask and the lowest, highest and last trade. A market that
   traded for longer than a day is kept for its last day.
+- A day of price levels is read in parts of three hours, which wait under
+  `jobs/parts/archive/` until the day is whole. What a run that was cut off right then
+  leaves there goes with the parts of the next day.
 - It works on the oldest missing day first, whichever series it belongs to, and
   begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
 - A series that had no market on any day of a run is named in the report under
@@ -609,43 +652,47 @@ interface JobsHealth {
 
 Private Blob store. Every document is JSON unless said otherwise.
 
-| Name                                        | Written by        | Shape, and how fresh                                                                                                                 |
-| ------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `journal/<yyyy-mm-dd>/<hh-mm>.json`         | minute, news      | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours                                                                       |
-| `journal-archive/<day>/<hh>.json.gz`        | minute            | Every minute of one hour, gzip (`readArchivedHour`). Kept for good                                                                   |
-| `journal-progress.json`                     | minute            | Which minutes are in Neon, and how full it is (`readJournalState`)                                                                   |
-| `journal-payouts.json`                      | minute            | What markets paid that settled between yes and no, until Neon has it                                                                 |
-| `journal-damaged/<day>/<hh-mm>.json`        | minute            | Minutes that could not be copied. Removed after 30 days                                                                              |
-| `jobs/minute.json`                          | minute            | `ResultsState`: events waiting for a result, and order sizes by series                                                               |
-| `jobs/tapes/<ticker>/<to>-<from>.json`      | minute            | Trades of a contract that is not counted yet. Removed once it is                                                                     |
-| `trust/<series>.json`                       | minute            | `TrustState`: what was learned. Changes when a market finishes                                                                       |
-| `trust/earlier/<series>.json`               | by hand           | `Learned` of the days before learning began. Added once                                                                              |
-| `trust/nightly/<series>.json`               | history, minute   | `TrustState` of the odds of the nightly numbers. The nights job puts earlier days in front                                           |
-| `trust/nightly/earlier/<series>.json`       | nights            | The same as `trust/earlier/`, learned on the odds of the nightly numbers. Grows backwards                                            |
-| `strategies/<userId>/nightly/<series>.json` | minute            | What the versions made that go by the nightly numbers                                                                                |
-| `strategies/<userId>/<series>.json`         | minute            | What every strategy version made. Read it with `readStrategies`                                                                      |
-| `strategies/<userId>/scores/<id>.json`      | scores            | What each version made on the saved days of a dataset (`ScoresRecord`)                                                               |
-| `strategies/<userId>/scores/sets.json`      | scores            | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
-| `news/latest.json`                          | news              | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
-| `jobs/news.json`                            | news              | What the poller remembers between runs                                                                                               |
-| `news/days/<yyyy-mm-dd>.json`               | news              | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                          |
-| `datasets/manifests/<id>.json`              | history           | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                            |
-| `datasets/shards/<id>/<hash>.bin`           | history           | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                              |
-| `jobs/history.json`                         | history           | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                               |
-| `index/<coin>/<yyyy-mm-dd>.json`            | nights            | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                |
-| `model/nights/<coin>.json`                  | nights            | `CoinNights`: `{ through, nights }`. A night never changes                                                                           |
-| `jobs/nights.json`                          | nights            | `NightsState`: `{ nights, stuck }` by coin                                                                                           |
-| `jobs/earlier-days.json`                    | nights            | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                       |
-| `archive/<series>/<day>.json.gz`            | archive           | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                               |
-| `jobs/archive.json`                         | archive           | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                       |
-| `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                             |
-| `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                               |
-| `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                               |
-| `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
-| `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the gap signs right now                                                                         |
-| `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
-| `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |
-| `jobs/leases/candidates.json`               | candidates        | `{ holder, until }`: which run judges the candidates right now                                                                       |
+| Name                                        | Written by               | Shape, and how fresh                                                                                                                 |
+| ------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `journal/<yyyy-mm-dd>/<hh-mm>.json`         | minute, news             | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours                                                                       |
+| `journal-archive/<day>/<hh>.json.gz`        | minute                   | Every minute of one hour, gzip (`readArchivedHour`). Kept for good                                                                   |
+| `journal-progress.json`                     | minute                   | Which minutes are in Neon, and how full it is (`readJournalState`)                                                                   |
+| `journal-payouts.json`                      | minute                   | What markets paid that settled between yes and no, until Neon has it                                                                 |
+| `journal-damaged/<day>/<hh-mm>.json`        | minute                   | Minutes that could not be copied. Removed after 30 days                                                                              |
+| `jobs/minute.json`                          | minute                   | `ResultsState`: events waiting for a result, and order sizes by series                                                               |
+| `jobs/tapes/<ticker>/<to>-<from>.json`      | minute                   | Trades of a contract that is not counted yet. Removed once it is                                                                     |
+| `trust/<series>.json`                       | minute                   | `TrustState`: what was learned. Changes when a market finishes                                                                       |
+| `trust/earlier/<series>.json`               | by hand                  | `Learned` of the days before learning began. Added once                                                                              |
+| `trust/nightly/<series>.json`               | history, minute          | `TrustState` of the odds of the nightly numbers. The nights job puts earlier days in front                                           |
+| `trust/nightly/earlier/<series>.json`       | nights                   | The same as `trust/earlier/`, learned on the odds of the nightly numbers. Grows backwards                                            |
+| `strategies/<userId>/nightly/<series>.json` | minute                   | What the versions made that go by the nightly numbers                                                                                |
+| `strategies/<userId>/<series>.json`         | minute                   | What every strategy version made. Read it with `readStrategies`                                                                      |
+| `strategies/<userId>/scores/<id>.json`      | scores                   | What each version made on the saved days of a dataset (`ScoresRecord`)                                                               |
+| `strategies/<userId>/scores/sets.json`      | scores                   | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
+| `news/latest.json`                          | news                     | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
+| `jobs/news.json`                            | news                     | What the poller remembers between runs                                                                                               |
+| `news/days/<yyyy-mm-dd>.json`               | news                     | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                          |
+| `datasets/manifests/<id>.json`              | history                  | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                            |
+| `datasets/shards/<id>/<hash>.bin`           | history                  | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                              |
+| `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                               |
+| `index/<coin>/<yyyy-mm-dd>.json`            | nights                   | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                |
+| `model/nights/<coin>.json`                  | nights                   | `CoinNights`: `{ through, nights }`. A night never changes                                                                           |
+| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck }` by coin                                                                                           |
+| `jobs/earlier-days.json`                    | nights                   | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                       |
+| `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                               |
+| `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                       |
+| `jobs/repair.json`                          | repair                   | `{ through }`: how far it has looked for missing results                                                                             |
+| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                               |
+| `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                             |
+| `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                       |
+| `jobs/learning.json`                        | minute                   | By series: `{ ts, isBehind }`, when learning last read it from Kalshi                                                                |
+| `jobs/parts/<dataset>/<end>.json`           | minute, history          | `{ bars, waiting }`: a part of a day that is in no dataset yet. The history job removes it                                           |
+| `jobs/parts/archive/<series>/<end>.json.gz` | archive                  | `ArchiveDay` of the three hours until then, until the day is whole                                                                   |
+| `watch/gap-signs.json`                      | watch                    | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
+| `jobs/leases/watch.json`                    | watch                    | `{ holder, until }`: which run feeds the gap signs right now                                                                         |
+| `watch/candidates.json`                     | `candidate_write`        | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
+| `watch/candidate-tests.json`                | candidates               | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |
+| `jobs/leases/candidates.json`               | candidates               | `{ holder, until }`: which run judges the candidates right now                                                                       |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.

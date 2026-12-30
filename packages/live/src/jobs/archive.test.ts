@@ -99,15 +99,22 @@ function fakeArchive(cutoffTs: number, onRead: () => void = () => undefined) {
       asked.markets.push(filter)
       onRead()
       if (failure) return Promise.reject(failure)
-      const { seriesTicker, closesTo = 0 } = filter
-      if (seriesTicker === "KXBTC15M")
-        return Promise.resolve(
-          Array.from({ length: 96 }, (_, i) =>
-            row(windowSpec(closesTo - DAY + i * 15 * MINUTE))
-          )
+      const { seriesTicker, closesFrom = 0, closesTo = 0 } = filter
+      const dayEnd = Math.ceil(closesTo / DAY) * DAY
+      const windows = (): MarketSpec[] =>
+        Array.from({ length: 96 }, (_, i) =>
+          windowSpec(dayEnd - DAY + i * 15 * MINUTE)
         )
+      const specs =
+        seriesTicker === "KXBTC15M"
+          ? windows()
+          : seriesTicker === "KXBTCD"
+            ? levelsOn(dayEnd)
+            : []
       return Promise.resolve(
-        seriesTicker === "KXBTCD" ? levelsOn(closesTo).map(row) : []
+        specs
+          .filter(({ closeTs }) => closeTs >= closesFrom && closeTs <= closesTo)
+          .map(row)
       )
     },
     candles(tickers, { fromTs, toTs }) {
@@ -184,20 +191,25 @@ describe("runArchive", () => {
         seriesTicker,
         closesTo,
       ])
-    ).toEqual([
-      ["KXBTC15M", utc(11, 19)],
-      ["KXBTCD", utc(11, 19)],
-      ["KXNOPE15M", utc(11, 19)],
-      ["KXBTC15M", utc(11, 20)],
-      ["KXBTCD", utc(11, 20)],
-      ["KXNOPE15M", utc(11, 20)],
-    ])
+    ).toEqual(
+      [18, 19].flatMap((day) => [
+        ["KXBTC15M", utc(11, day + 1)],
+        // Price levels are far more markets. They come in parts of three hours.
+        ...[3, 6, 9, 12, 15, 18, 21, 24].map((hour) => [
+          "KXBTCD",
+          utc(11, day, hour),
+        ]),
+        ["KXNOPE15M", utc(11, day + 1)],
+      ])
+    )
     expect(asked.markets[0]?.closesFrom).toBe(utc(11, 18) + 1)
     // Never more than Kalshi answers at once.
     for (const { tickers, minutes } of asked.candles) {
       expect(tickers).toBeLessThanOrEqual(100)
       expect(tickers * (minutes + 1)).toBeLessThanOrEqual(10_000)
     }
+    // Nothing is left of the parts once their day is saved.
+    expect((await store.list("jobs/parts/")).documents).toEqual([])
     // 96 windows fit into four questions, not 96.
     expect(asked.candles.length).toBeLessThan(2 * (4 + 24 + 3))
 
@@ -301,19 +313,81 @@ describe("runArchive", () => {
     ).not.toBeNull()
   })
 
-  it("starts another day only when there is time to finish it", async () => {
+  it("goes on after the last part of a day that a run had no time for", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    // Kalshi is so slow that a run has time for three parts, and a day has eight.
+    const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR, () =>
+      clock.pass(100 * SECOND)
+    )
+    const slow: ArchiveRest = {
+      ...rest,
+      markets(filter, signal) {
+        if (clock.now() + 100 * SECOND > until)
+          return Promise.reject(new Error("The request was stopped."))
+        return rest.markets(filter, signal)
+      },
+    }
+    let until = 0
+    const next = () => {
+      until = clock.now() + 330 * SECOND
+      return run(store, slow, clock, 340, ["KXBTCD"])
+    }
+    expect((await next()).did.days).toEqual({})
+    expect((await next()).did.days).toEqual({})
+    expect((await next()).did).toMatchObject({
+      state: "up_to_date",
+      days: { KXBTCD: 1 },
+      markets: 74,
+    })
+    // Every part was read once.
+    expect(asked.markets.map(({ closesTo }) => closesTo)).toEqual(
+      [3, 6, 9, 12, 15, 18, 21, 24].map((hour) => utc(11, 19, hour))
+    )
+    const day = await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW)
+    expect(day?.markets.map(({ closeTs }) => closeTs)).toEqual(
+      day?.markets.map(({ closeTs }) => closeTs).toSorted((a, b) => a - b)
+    )
+    expect(day?.markets).toHaveLength(74)
+  })
+
+  it("removes the parts of a day that a run left behind", async () => {
+    const memory = blobLike()
+    let isCutOff = true
+    const store: DocumentStore = {
+      ...memory,
+      // The function ends after the day was saved, before its parts are gone.
+      remove: (names) =>
+        isCutOff && names.some((name) => name.startsWith("jobs/parts/"))
+          ? Promise.reject(new Error("The function was stopped."))
+          : memory.remove(names),
+    }
+    const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
+    await run(store, rest, clockAt(NOW), 800, ["KXBTCD"])
+    expect((await readArchiveState(store)).through.KXBTCD).toBe(utc(11, 20))
+    const parts = async () => (await store.list("jobs/parts/")).documents
+    expect(await parts()).toHaveLength(8)
+
+    isCutOff = false
+    asked.markets.length = 0
+    await run(store, rest, clockAt(utc(11, 21, 3)), 800, ["KXBTCD"])
+    expect(asked.markets).toHaveLength(8)
+    expect(await parts()).toEqual([])
+  })
+
+  it("starts another day only when there is time for a part of it", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const { rest, asked } = fakeArchive(NOW - 5 * DAY, () =>
       clock.pass(100 * SECOND)
     )
-    const report = await run(store, rest, clock, 500)
+    const report = await run(store, rest, clock, 230)
     expect(report.did).toMatchObject({ state: "behind", days: { KXBTC15M: 1 } })
     expect(report.left).toBe(
       "There are finished days left to save. The next run carries on."
     )
     expect(asked.markets).toHaveLength(1)
-    await run(store, rest, clock, 500)
+    await run(store, rest, clock, 230)
     expect(asked.markets[1]?.seriesTicker).toBe("KXBTCD")
   })
 
