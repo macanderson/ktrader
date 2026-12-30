@@ -9,7 +9,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test"
 import type { BotScene } from "./bot-samples"
 import { ask, looksRight, open, openReal, panel, show } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
-import { seen, test } from "./support"
+import { explained, seen, test } from "./support"
 
 const SEVEN = "Four coins, seven strategies"
 const FIVE = "Four coins, five strategies"
@@ -61,7 +61,7 @@ async function openSetup(setups: Locator, name: string): Promise<Locator> {
 /** The names of the setups in their order. */
 const order = (setups: Locator): Promise<string[]> =>
   setups
-    .getByRole("button", { expanded: false })
+    .getByRole("button", { name: /^(?!About )/, expanded: false })
     .evaluateAll((lines) =>
       lines.map((line) => line.querySelector("span span")?.textContent ?? "")
     )
@@ -80,10 +80,11 @@ test.describe("Setups", () => {
     )
     const seven = await openSetup(setups, SEVEN)
     await expect(seven.getByRole("group", { name: "K scores" })).toHaveCount(1)
-    await expect(seven).toContainText(
+    const button = await explained(seven, "What the button does")
+    expect(button).toContain(
       "The bot trades the setup with the trading settings of the Bot page, which stay as they are."
     )
-    await expect(seven).toContainText("It begins when you start the bot.")
+    expect(button).toContain("It begins when you start the bot.")
     await looksRight(page, "setups-real")
     await expectNoSidewaysScroll(page)
     const press = seven.getByRole("button", {
@@ -135,9 +136,10 @@ test.describe("Setups", () => {
       'A newer version of the bot trades "Four coins, seven strategies", "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 12'
     )
     const only = await openSetup(setups, "Bitcoin favorites only")
-    await expect(only).toContainText("It opens a new paper account with $100.")
-    await expect(only).toContainText("at 50% of the Kelly stake")
-    await expect(only).toContainText("There is no limit on a loss.")
+    const start = await explained(only, "What a start does")
+    expect(start).toContain("It opens a new paper account with $100.")
+    expect(start).toContain("at 50% of the Kelly stake")
+    expect(start).toContain("There is no limit on a loss.")
     await looksRight(page, "setups-older-bot")
     await only
       .getByRole("button", { name: /^Start over with \$100 on/ })
@@ -160,7 +162,9 @@ test.describe("Setups", () => {
     const setups = await openSetups(page, context, "set")
     // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
     expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH])
-    await expect(setups).toContainText("the highest K Profit Score first")
+    expect(await explained(setups, "Setups")).toContain(
+      "the highest K Profit Score first"
+    )
     const seven = await openSetup(setups, SEVEN)
     await expect(seven).toContainText(
       "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 12"

@@ -23,7 +23,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "ktrader",
     short_name: "ktrader",
     description:
-      "Live odds, edges after fees and order flow for Kalshi's Bitcoin contracts.",
+      "Live odds, edges after fees, order flow and trading bots for Kalshi's short contracts.",
     lang: "en",
     dir: "ltr",
     start_url: "/",

@@ -562,7 +562,7 @@ const OF_OTHER_COINS = ["ETH", "SOL", "XRP"].map((coin): SetupStrategy => ({
 }))
 
 /**
- * What the Bot page offers each bot as "Our best setup", our best first. One press opens a
+ * What the Strategies page offers each bot under "Setups", our best first. One press opens a
  * new paper account on any of them, or gives its strategies to the bot with real money. To
  * offer another one, add it here. All begin with the same strategy: a test is made on the
  * days of the first one (`runSetBacktest`), so their K scores can be compared.

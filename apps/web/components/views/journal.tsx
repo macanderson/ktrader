@@ -190,7 +190,7 @@ export function JournalView({
         <div className="grid min-w-0 content-start gap-10">
           <Panel
             title="Do the odds mean what they say?"
-            explain="Of the times ktrader said 70%, about 70% should happen. On the line, the odds are exactly right."
+            explain="Of the times ktrader said 70%, about 70% should happen. On the line, the odds are exactly right. Below it they are too confident of YES, above it not confident enough."
           >
             {bins.length > 0 ? (
               <CalibrationChart bins={bins} />

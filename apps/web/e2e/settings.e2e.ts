@@ -19,8 +19,10 @@ const PAGES = [
 ] as const
 
 const bankroll = (page: Page) => page.getByLabel("Bankroll", { exact: true })
-const share = (page: Page) => page.getByLabel("Share of the Kelly stake")
-const largest = (page: Page) => page.getByLabel("Largest trade")
+const share = (page: Page) =>
+  page.getByLabel("Share of the Kelly stake", { exact: true })
+const largest = (page: Page) =>
+  page.getByLabel("Largest trade", { exact: true })
 const atRisk = (page: Page) => page.locator("output")
 
 async function openPage(page: Page, path: string): Promise<void> {

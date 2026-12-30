@@ -5,6 +5,7 @@ import type { SeriesFacts } from "@ktrader/kalshi/contract-kinds"
 import { contractUrl, seriesUrl } from "@ktrader/kalshi/links"
 import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
 import { Countdown } from "@ktrader/ui/kit/countdown"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
 
 import { HourLive } from "@/components/contract/hour-live"
@@ -51,10 +52,13 @@ function OnKalshi({ series }: { series: string }) {
           </span>
         </p>
       )}
-      <p className="min-w-0 flex-1 basis-60 text-ui text-muted-foreground">
-        ktrader shows no live odds for these contracts yet. A bot that trades
-        them reads their prices by itself.
-      </p>
+      <div className="flex min-w-0 flex-1 items-center gap-1 text-ui text-muted-foreground">
+        <p>No live odds here yet</p>
+        <Explain about="live odds">
+          ktrader shows no odds of its own for these contracts yet. A bot that
+          trades them reads their prices by itself.
+        </Explain>
+      </div>
       <ContractButton
         className="w-auto"
         href={open ? contractUrl({ ticker: open.ticker }) : seriesUrl(series)}

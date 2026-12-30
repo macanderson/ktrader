@@ -112,7 +112,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context)
     const crypto = panel(main, "Crypto")
-    await expect(crypto).toContainText("7 strategies, best first")
+    await expect(crypto).toContainText("7 strategies, tested Dec 28")
     // The one that a night has scored stands first, with its scores.
     const [first, ...rest] = await order(main)
     expect(first).toBe(LEARNED_12)

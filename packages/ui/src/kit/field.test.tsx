@@ -57,7 +57,7 @@ describe("Field", () => {
     const input = tag(wrong, "input")
     const id = attribute(input, "id")
     expect(attribute(input, "aria-invalid")).toBe("true")
-    expect(attribute(input, "aria-describedby")).toBe(`${id}-note ${id}-hint`)
+    expect(attribute(input, "aria-describedby")).toBe(`${id}-note`)
   })
 
   it("points at no line when there is none", () => {

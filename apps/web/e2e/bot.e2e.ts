@@ -20,7 +20,13 @@ import {
   traded,
 } from "./bot.support"
 import { SAMPLE_COMMIT } from "./sample-commit"
-import { accessibilityProblems, seen, test } from "./support"
+import {
+  accessibilityProblems,
+  buttons,
+  explained,
+  seen,
+  test,
+} from "./support"
 
 /**
  * The Bot page on the documents a bot and its owner would have written. They
@@ -44,7 +50,7 @@ test.describe("Bot", () => {
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
     // Nothing to tell a bot. Only the switch between the two is there.
-    await expect(main.getByRole("button")).toHaveText(["Real money", "Paper"])
+    await expect(buttons(main)).toHaveText(["Real money", "Paper"])
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "bot-no-storage")
   })
@@ -144,7 +150,7 @@ test.describe("Bot", () => {
       trades.getByRole("listitem").nth(at)
     ) as [Locator, Locator]
     await expect(holding).toContainText("10 DOWNBitcoin, 2:15 – 2:30 PM")
-    await expect(holding).toContainText(
+    expect(await explained(holding, "this trade")).toContain(
       "Pays $1 a contract if Bitcoin ends below the target."
     )
     await expect(holding).toContainText("Paid37¢ each, $3.70 in all")
@@ -279,7 +285,7 @@ test.describe("Bot", () => {
   }) => {
     await ask(context, "running", true)
     const call = await openRow(await open(page))
-    const price = call.getByLabel("Your own price for DOWN")
+    const price = call.getByLabel("Your own price for DOWN", { exact: true })
     await call.getByRole("button", { name: "Save my price" }).click()
     await expect(call).toContainText("Enter the price of one contract.")
     await price.fill("38.5")
@@ -511,26 +517,32 @@ test.describe("Bot", () => {
     await expect(measured).toContainText(
       "The bot says what it measured once it trades a strategy."
     )
-    await expect(measured).toContainText(
+    expect(await explained(measured, "Measured edge")).toContain(
       "Only a size by the edge follows the measured edge. Your trades have the size you set."
     )
     await settings.getByRole("button", { name: "Change settings" }).click()
     const form = page.getByRole("dialog", { name: "Change trading settings" })
     await expect(form).toContainText("The account is the one at Kalshi.")
-    await expect(form.getByLabel("Account value")).toHaveCount(0)
-    const size = form.getByLabel("Contracts in each trade")
+    await expect(form.getByLabel("Account value", { exact: true })).toHaveCount(
+      0
+    )
+    const size = form.getByLabel("Contracts in each trade", { exact: true })
     await expect(size).toHaveValue("10")
     await size.fill("20")
     await expect(form).toContainText(
       "The limit for contracts per order is smaller than one trade."
     )
-    await form.getByLabel("Most contracts in one order").fill("20")
+    await form
+      .getByLabel("Most contracts in one order", { exact: true })
+      .fill("20")
 
     // An empty field is no limit.
     await expect(form).toContainText("Leave a limit empty for no limit.")
-    const daily = form.getByLabel("Loss in a day, in dollars")
+    const daily = form.getByLabel("Loss in a day, in dollars", { exact: true })
     await expect(daily).toHaveValue("60")
-    await expect(form.getByLabel("Loss in the whole run")).toHaveValue("")
+    await expect(
+      form.getByLabel("Loss in the whole run", { exact: true })
+    ).toHaveValue("")
     await daily.fill("")
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
@@ -551,7 +563,9 @@ test.describe("Bot", () => {
       "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
     // The paper run is on paper only.
-    await expect(start.getByLabel("What it trades")).toHaveCount(0)
+    await expect(
+      start.getByLabel("What it trades", { exact: true })
+    ).toHaveCount(0)
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-real-start.png`,
@@ -729,7 +743,9 @@ test.describe("Bot", () => {
       "The bot trades Learned odds 5: favorites, pays up to 10¢ more with paper money. No real money is involved."
     )
     expect(await accessibilityProblems(page)).toEqual([])
-    await start.getByLabel("How long it may trade").selectOption("12 hours")
+    await start
+      .getByLabel("How long it may trade", { exact: true })
+      .selectOption("12 hours")
     await start.getByRole("button", { name: "Start the bot" }).click()
     await expect(start).toHaveCount(0)
     await expect(status).toContainText(
@@ -752,7 +768,7 @@ test.describe("Bot", () => {
     await expect(form).toContainText(
       "New limits apply from the bot's next look, also to a run that is under way."
     )
-    const daily = form.getByLabel("Loss in a day, in dollars")
+    const daily = form.getByLabel("Loss in a day, in dollars", { exact: true })
     await expect(daily).toHaveValue("25")
     await daily.fill("")
     await form.getByRole("button", { name: "Save the limits" }).click()
@@ -836,7 +852,7 @@ test.describe("Bot", () => {
     await expect(measured).toContainText(
       "The trades and the rule's own estimate together come to 88% of the edge the rule expected, so stakes are at 88%."
     )
-    await expect(measured).toContainText(
+    expect(await explained(measured, "Measured edge")).toContain(
       "The strategy's own estimate counts for 1,000 settled orders, and a result counts half after 30 days."
     )
     // On paper the limits are part of the settings.
@@ -852,36 +868,48 @@ test.describe("Bot", () => {
       })
     ).toBeChecked()
     await expect(
-      form.getByLabel("Orders that the strategy's estimate counts for")
+      form.getByLabel("Orders that the strategy's estimate counts for", {
+        exact: true,
+      })
     ).toHaveValue("1000")
     await expect(
-      form.getByLabel("Days until a result counts half")
+      form.getByLabel("Days until a result counts half", { exact: true })
     ).toHaveValue("30")
     await expect(form).toContainText("The next trade with these settings")
     expect(await accessibilityProblems(page)).toEqual([])
-    await form.getByLabel("Account value, in dollars").fill("5000")
+    await form
+      .getByLabel("Account value, in dollars", { exact: true })
+      .fill("5000")
     // A preset fills in shares of the account, which grow and shrink with it.
     await form.getByRole("button", { name: "All in" }).click()
-    const largest = form.getByLabel("Largest trade, in dollars or percent")
+    const largest = form.getByLabel("Largest trade, in dollars or percent", {
+      exact: true,
+    })
     await expect(largest).toHaveValue("100%")
     await expect(
-      form.getByLabel("Loss in a day, in dollars or percent")
+      form.getByLabel("Loss in a day, in dollars or percent", { exact: true })
     ).toHaveValue("100%")
     await expect(form).toContainText("The new account, $5,000.00")
     await form
-      .getByLabel("How the bot picks the size")
+      .getByLabel("How the bot picks the size", { exact: true })
       .selectOption({ label: "The same money each time" })
-    await form.getByLabel("Money in each trade, in dollars").fill("250")
+    await form
+      .getByLabel("Money in each trade, in dollars", { exact: true })
+      .fill("250")
     // A sum is typed without a percent sign.
     await largest.fill("5000")
-    await form.getByLabel("Smallest trade, in dollars").fill("6000")
+    await form
+      .getByLabel("Smallest trade, in dollars", { exact: true })
+      .fill("6000")
     await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toContainText(
       "The largest trade is below the smallest one."
     )
     await expect(largest).toHaveAttribute("aria-invalid", "true")
     expect(await accessibilityProblems(page)).toEqual([])
-    await form.getByLabel("Smallest trade, in dollars").fill("1%")
+    await form
+      .getByLabel("Smallest trade, in dollars", { exact: true })
+      .fill("1%")
     await expect(form).toContainText("This opens a new account with $5000.")
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-settings.png`,
@@ -941,7 +969,7 @@ test.describe("Bot", () => {
     await expect(stop).toHaveCount(0)
     await main.getByRole("button", { name: "Start the bot" }).click()
     const start = page.getByRole("dialog", { name: "Start the bot" })
-    const choice = start.getByLabel("What it trades")
+    const choice = start.getByLabel("What it trades", { exact: true })
     // It trades the assigned strategy unless the owner picks the run.
     await expect(choice).toHaveValue("strategy")
     await choice.selectOption({ label: "The paper run" })
@@ -952,7 +980,9 @@ test.describe("Bot", () => {
       "judged after 1,000, 2,500 and 5,000 orders"
     )
     // The run has an end of its own.
-    await expect(start.getByLabel("How long it may trade")).toHaveCount(0)
+    await expect(
+      start.getByLabel("How long it may trade", { exact: true })
+    ).toHaveCount(0)
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-start-paper-run.png`,
@@ -964,7 +994,9 @@ test.describe("Bot", () => {
     )
     await show(main, "Settings")
     const run = panel(main, "Paper run")
-    await expect(run).toContainText("No verdict ends the run.")
+    expect(await explained(run, "Paper run")).toContain(
+      "No verdict ends the run."
+    )
     // Its limits and its size are fixed.
     await expect(panel(main, "Limits")).toBeVisible()
     await expect(
@@ -1002,7 +1034,7 @@ test.describe("Bot", () => {
       "1,000 orders on 100 days. +0.50¢ a contract"
     )
     // The page has one place to start and to stop.
-    await expect(run.getByRole("button")).toHaveCount(0)
+    await expect(buttons(run)).toHaveCount(0)
     await looksRight(page, "bot-paper-run")
     await run.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-paper-run-panel.png`,
@@ -1056,11 +1088,11 @@ test.describe("Bot", () => {
       window.getByRole("region", { name: "What is new" }).getByRole("listitem")
     ).toHaveText(["Read the index once a second", "Say why a turn was missed"])
     // Both bots keep what they trade unless the owner picks something else.
-    const paper = window.getByLabel("Strategy on paper")
+    const paper = window.getByLabel("Strategy on paper", { exact: true })
     await expect(paper).toHaveValue("keep")
-    await expect(window.getByLabel("Strategy with real money")).toHaveValue(
-      "keep"
-    )
+    await expect(
+      window.getByLabel("Strategy with real money", { exact: true })
+    ).toHaveValue("keep")
     await expect(window).not.toContainText("ends a paper run")
     await paper.selectOption({ index: 1 })
     await expect(window).toContainText("ends a paper run")
@@ -1301,7 +1333,10 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-hours")
     await strategies.getByRole("button", { name: "Change strategies" }).click()
     const form = page.getByRole("dialog", { name: "Change strategies" })
-    const coin = form.getByRole("listitem").nth(1).getByLabel("Coin")
+    const coin = form
+      .getByRole("listitem")
+      .nth(1)
+      .getByLabel("Coin", { exact: true })
     await expect(coin).toHaveValue("KXBTCD")
     await expect(coin.getByRole("option")).toHaveText([
       "Bitcoin, hourly levels, last 15 minutes",
@@ -1378,23 +1413,28 @@ test.describe("Bot", () => {
     )
     const rows = form.getByRole("listitem")
     await expect(rows).toHaveCount(2)
-    await expect(rows.nth(0).getByLabel("Coin")).toHaveValue("KXBTC15M")
-    await expect(rows.nth(0).getByLabel("Share of the stake")).toHaveValue("50")
-    await expect(rows.nth(1).getByLabel("Coin")).toHaveValue("KXETH15M")
+    await expect(rows.nth(0).getByLabel("Coin", { exact: true })).toHaveValue(
+      "KXBTC15M"
+    )
+    await expect(
+      rows.nth(0).getByLabel("Share of the stake", { exact: true })
+    ).toHaveValue("50")
+    await expect(rows.nth(1).getByLabel("Coin", { exact: true })).toHaveValue(
+      "KXETH15M"
+    )
     await form.getByRole("button", { name: "Add a strategy" }).click()
     await expect(rows).toHaveCount(3)
     const third = form.getByRole("listitem", { name: "Strategy 3" })
     // The rule and the share of the one before, on a coin that it does not trade yet.
-    await expect(third.getByLabel("Coin")).toHaveValue("KXSOL15M")
-    const share = third.getByLabel("Share of the stake")
+    await expect(third.getByLabel("Coin", { exact: true })).toHaveValue(
+      "KXSOL15M"
+    )
+    const share = third.getByLabel("Share of the stake", { exact: true })
     await expect(share).toHaveValue("50")
     // Only the coins that a rule was tested on are offered.
-    await expect(third.getByLabel("Coin").getByRole("option")).toHaveText([
-      "Bitcoin",
-      "Ethereum",
-      "Solana",
-      "XRP",
-    ])
+    await expect(
+      third.getByLabel("Coin", { exact: true }).getByRole("option")
+    ).toHaveText(["Bitcoin", "Ethereum", "Solana", "XRP"])
     await share.fill("")
     await form.getByRole("button", { name: "Assign these strategies" }).click()
     await expect(form).toContainText(
@@ -1430,7 +1470,10 @@ test.describe("Bot", () => {
     await form.getByRole("button", { name: "Remove strategy 3" }).click()
     await form.getByRole("button", { name: "Remove strategy 2" }).click()
     await expect(rows).toHaveCount(1)
-    await rows.nth(0).getByLabel("Share of the stake").fill("100")
+    await rows
+      .nth(0)
+      .getByLabel("Share of the stake", { exact: true })
+      .fill("100")
     await form.getByRole("button", { name: "Assign this strategy" }).click()
     await expect(form).toHaveCount(0)
     const strategy = panel(main, "Strategy")

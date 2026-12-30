@@ -59,6 +59,29 @@ export const test = base.extend<{ problems: string[] }>({
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
 
+/** Every button that does something. The icons of `Explain` only say what a name means. */
+export const buttons = (within: Locator): Locator =>
+  within.getByRole("button", { name: /^(?!About )/ })
+
+/**
+ * The words behind the icon beside a name (`Explain` in packages/ui/src/kit/explain.tsx).
+ * They are in no page until somebody opens it, so this opens it, reads and closes it again.
+ */
+export async function explained(
+  within: Locator,
+  about: string
+): Promise<string> {
+  await within
+    .getByRole("button", { name: `About ${about}`, exact: true })
+    .click()
+  const words = within.page().getByRole("dialog", { name: about, exact: true })
+  await expect(words).toBeVisible()
+  const text = await words.innerText()
+  await within.page().keyboard.press("Escape")
+  await expect(words).toHaveCount(0)
+  return text
+}
+
 /** The bar at the top of every page. */
 export const statusBar = (page: Page): Locator =>
   seen(page.getByRole("banner")).first()

@@ -754,21 +754,19 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
   )
 }
 
-/** The strategy by its name where the rule is one, and always what the rule does. */
+/** The strategy by its name where the rule is one. A rule without a name is told by the start of what it does. The icon has the whole rule. */
 function TriedName({ rule }: { rule: Rule }) {
   const { title, version } = strategyOf(rule)
+  const does = describeRule(rule)
   return (
-    <>
-      {version && <p className="text-ui font-medium">{title}</p>}
-      <p
-        className={cn(
-          "leading-snug",
-          version ? "text-xs text-muted-foreground" : "text-ui"
-        )}
-      >
-        {describeRule(rule)}
-      </p>
-    </>
+    <div className="flex items-start gap-1">
+      {version ? (
+        <p className="text-ui font-medium">{title}</p>
+      ) : (
+        <p className="line-clamp-2 min-w-0 text-ui leading-snug">{does}</p>
+      )}
+      <Explain about={version ? title : "this rule"}>{does}</Explain>
+    </div>
   )
 }
 

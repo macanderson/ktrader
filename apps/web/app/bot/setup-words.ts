@@ -1,5 +1,5 @@
 /**
- * What "Our best setup" is and does, in words: for its card on the Bot page
+ * What a setup is and does, in words: for its card on the Strategies page
  * (`best-setup.tsx`) and for the agent's `bot_status`. On paper a setup starts the bot
  * over. With real money it changes the bot's strategies and nothing else (`commandOfSetup`).
  */

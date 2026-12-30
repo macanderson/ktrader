@@ -205,7 +205,7 @@ export interface BotReading {
   release: BotRelease | null
 }
 
-/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+/** The newest nightly test of one of our setups: one new account that trades all of it. */
 export type SetupTest =
   | {
       /** How many days of prices it had, with the first open and the last close of them. */

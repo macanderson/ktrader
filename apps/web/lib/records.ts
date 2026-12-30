@@ -79,7 +79,7 @@ export function pickWords({
 }: Pick<PickLine, "contracts" | "days" | "hasEnough" | "buying">): string {
   const bar = `It takes ${MIN_TRADES} over ${MIN_DAYS} days`
   if (!hasEnough)
-    return `Too little to go on: ${contractsOver({ contracts, days })}. ${bar} before these numbers say how good a pick is.`
+    return `Too little to go on: ${contractsOver({ contracts, days })}. ${bar}.`
   const { made, margin } = buying
   if (!buying.hasEnough || made === null || margin === null)
     return `There is enough to say how often the picks were right, and too little to judge their prices: ${contractsOver({ contracts: buying.bought, days: buying.days })} could be bought. ${bar}.`
@@ -104,10 +104,27 @@ export const predictedContract = (
     openTs: prediction.closeTs - QUARTER_HOUR,
   })
 
+/** "KXINXU-26DEC09H1500-T6899.9999": an hourly level of something that is no coin. Kalshi writes the hour with an H. */
+const LEVEL_TICKER =
+  /-\d\d[A-Z]{3}\d\dH?([01]\d|2[0-3])(?:00)?-T(\d+(?:\.\d+)?)$/
+
+/** "3 PM above 6,900", for whoever follows a market that `parseMarket` does not read. */
+function levelMoment(ticker: string): string | null {
+  const [, hour, level] = LEVEL_TICKER.exec(ticker) ?? []
+  if (hour === undefined || level === undefined) return null
+  // An index has points, so there is no dollar sign. The strike lies a hair below the level it means.
+  const points = Number(Number(level).toFixed(2)).toLocaleString("en-US")
+  const clock = Number(hour)
+  return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${points}`
+}
+
 /** Which contract of its type a ticker is: "3:45 – 4:00 PM", "4 PM above $50,300". For a list of one type alone. */
 export function tickerMoment(ticker: string): string {
   const market = parseMarket(ticker)
-  if (!market) return ticker
+  if (!market)
+    return factsOf(seriesOf(ticker)).kind.id.startsWith("above")
+      ? (levelMoment(ticker) ?? ticker)
+      : ticker
   const { closeTs, strike: named } = market
   // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
   const level = (value: number): string =>

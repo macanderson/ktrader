@@ -174,7 +174,7 @@ const REAL_BOT = {
 /** A bot that says which paper account it trades with, as the paper run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0, paperRecord: null }
 const START: BotCommand = { kind: "paper_run", starts: true }
-/** The button of "Our best setup". */
+/** The button of a setup. */
 const OVER = {
   kind: "start_over",
   strategy: "version:learned-odds@5",
@@ -1497,7 +1497,7 @@ describe("a command", () => {
         grows: true,
       }
       await writeBotStatus(tools.store, owner, newest)
-      // What the card "Our best setup" sends for it.
+      // What the button of a setup sends for it.
       const command = setupWords(valueOf(await readBot(tools)), NOW, {}, [
         setup,
       ])?.choices.find((choice) => choice.name === name)?.command
@@ -1558,7 +1558,7 @@ describe("a command", () => {
         const { control: before } = await readBotControl(tools.store, REAL)
         expect(before.enabled).toBe(isOn)
         tools.clock.now += MINUTE
-        // What the card "Our best setup" sends for it.
+        // What the button of a setup sends for it.
         const command = setupWords(
           valueOf(await readBot(tools)),
           tools.clock.now,

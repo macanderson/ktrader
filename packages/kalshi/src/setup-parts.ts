@@ -1,7 +1,7 @@
 /**
  * The strategies of a setup (`BEST_SETUPS` of the catalog), each with the series that it
  * trades: the catalog names coins, and this finds the contracts that the rule is for. The
- * card "Our best setup" starts a bot with them and the scores job tests them, so both take
+ * Strategies page starts a bot with them and the scores job tests them, so both take
  * them from here. Safe in the browser.
  */
 import type { BotStatusDetails, RuleMarket } from "@ktrader/core"

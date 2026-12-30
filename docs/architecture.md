@@ -443,13 +443,13 @@ orders wait have fewer fills than the bot would get, and the page says so.
 A version for up-or-down contracts is followed on the series of every coin, each by
 itself, and the results of each series are a document of their own.
 
-The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next to the
-backtests and to what the two bots made, and assigns a version to a bot. It reads every
-series and shows the coins side by side: the test on a coin, then what each bot made on
-that coin's contracts, and every line names its coin. A bot's trades on a coin are held
-against the test on the same coin (`liveByPart` in
-`packages/core/src/strategy/compare.ts`), never against another coin's. A backtest counts
-for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
+`readStrategies` in `apps/web/app/strategies/load.ts` puts these results next to the
+backtests and to what the two bots made. A bot's trades on a series are held against the
+test on the same series (`liveByPart` in `packages/core/src/strategy/compare.ts`), never
+against another one's. A backtest counts for the coin whose prices it ran with. The
+Strategies page shows all of it and assigns a version to a bot, and `docs/bot.md` says what
+a bot then does. The pages about what the bots trade read the same results through
+`app/trading` ("Screens and their frames" below).
 
 ## The agent
 
@@ -608,9 +608,45 @@ live data running:
 | `app/sign-in/`       | None: one thing in the middle (`components/shell/stand-alone.tsx`)        |
 | `not-found`, `error` | None at the root. `(app)` and `settings` show an error in their own frame |
 
-The brackets keep `(app)` out of the address: `app/(app)/levels/page.tsx` is
-`/levels`. Only route files live there. What a page needs besides stays in
-`app/levels/` and the like.
+The brackets keep `(app)` out of the address: `app/(app)/bot/page.tsx` is
+`/bot`. Only route files live there. What a page needs besides stays in
+`app/bot/` and the like.
+
+### Asset classes and contract types
+
+The app is laid out by asset class (crypto, stock indexes), then by contract type (Bitcoin,
+15-minute up or down). `packages/kalshi/src/contract-kinds.ts` has the one list of them.
+A row there gives a contract type its place in every list and a page of its own. No page
+names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
+
+| Page                  | Answers                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `/`                   | What both accounts are worth and made, and every market that the bots are on               |
+| `/markets`            | Which contract types there are, and who trades each                                        |
+| `/markets/<contract>` | One contract type: both bots, the live odds, each strategy against its test, newest trades |
+| `/bot`                | One bot now: what it holds, and whether its edge is better or worse than its test promised |
+| `/strategies`         | What can be traded, best first in each asset class, and the record of paper and real money |
+
+`contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
+`/markets/btc-updown-15`. `/levels` leads to the page that took its place.
+
+`tradingOf` in `apps/web/app/trading/model.ts` joins what the bots trade with the tests,
+once, for all of these pages, and each shows another part. So two pages never disagree about
+a number, and none is a copy of another: before you put a block on a second page, link to the
+page that has it.
+
+### Explanations
+
+A page shows numbers, names, states and controls. What explains one of them stands behind the
+icon beside it: `Explain` in `packages/ui/src/kit/explain.tsx`. It opens a small panel when
+the pointer rests on it, on a press and from the keyboard. With more than about three
+sentences it opens a window (`isLong`). `Panel`, `PageHeader`, `Field` and `StatTile` take the
+words as `explain`, `details` or `hint`, and place the icon by themselves.
+
+In sight stay: what went wrong and what to do now, what a dialog is about to do, why a list
+is empty, and the notice of CFTC Rule 4.41 beside a performance number. A short live fact goes
+into `fact`. The words behind an icon are in no HTML until it opens, so a unit test that reads
+them draws the stand-in `@ktrader/ui/testing/explain`.
 
 The account menu (`components/shell/account.tsx`) sits at the end of the status
 bar and at the foot of the settings' sidebar. It shows the avatar and the name
@@ -618,10 +654,12 @@ from `getProfile()`, and leads to the settings.
 
 ### The status bar
 
-It is on every page of `app/(app)/`. Next to Bitcoin's price it shows the open
-15-minute contract and both accounts:
+It is on every page of `app/(app)/`. `barOf` in `components/shell/bar.ts` says what it shows
+on a page. Bitcoin's price is there on the pages with its live odds alone, and the call only
+on the page of its 15-minute contract and on Flow. The accounts are on every page but the
+dashboard and the Bot page, which show them larger themselves.
 
-- **The call:** the side that is more likely and its chance, as on the Now page.
+- **The call:** the side that is more likely and its chance.
   Kalshi's price stands in while ktrader has no odds of its own, and the bar says so.
 - **Buy or not:** what the bot's rule makes of the contract right now, with the
   side, the price and the expected profit per contract after the fee. It leads to

@@ -333,7 +333,7 @@ watched all along.
 `runScoreStrategies` in `jobs/score-strategies.ts`. It runs the Backtest page's own test
 for every strategy of the catalog on every dataset, with the account that the page opens
 with, so that each one has its numbers and its K scores. After them it tests every set of
-strategies that the card "Our best setup" starts in one account (`jobs/score-sets.ts`). It
+strategies that a setup of the Strategies page starts in one account (`jobs/score-sets.ts`). It
 asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.

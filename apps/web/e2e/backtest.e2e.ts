@@ -41,7 +41,7 @@ import {
   sampleMarkets,
   test,
 } from "./backtest-sample"
-import { accessibilityProblems, seen } from "./support"
+import { accessibilityProblems, buttons, explained, seen } from "./support"
 
 // One after the other: every test fills the storage of its worker's app anew.
 test.describe.configure({ mode: "default" })
@@ -135,7 +135,7 @@ test("says what is missing when there is no storage", async ({
   await expect(setup.getByText("File storage")).toBeVisible()
   await expect(setup.getByText("DATABASE_URL")).toBeVisible()
   // Nothing to run, and nothing that pretends to.
-  await expect(main(page).getByRole("button")).toHaveCount(0)
+  await expect(buttons(main(page))).toHaveCount(0)
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: testInfo.outputPath("no-storage.png"),
@@ -149,22 +149,34 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
 }, testInfo) => {
   await open(page, sample.origin)
   const form = settings(page)
-  await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
-  await expect(form.getByLabel("Rule")).toHaveValue(`version:${strategy.id}`)
-  await expect(form.getByLabel("Start with")).toHaveValue("100")
+  await expect(form.getByLabel("Data", { exact: true })).toHaveValue(
+    SAMPLE_DATASET
+  )
+  await expect(form.getByLabel("Rule", { exact: true })).toHaveValue(
+    `version:${strategy.id}`
+  )
+  await expect(form.getByLabel("Start with", { exact: true })).toHaveValue(
+    "100"
+  )
   // Empty when the account has no largest order.
-  await expect(form.getByLabel("Largest order")).toHaveValue(
+  await expect(form.getByLabel("Largest order", { exact: true })).toHaveValue(
     String(DEFAULT_ACCOUNT.mostContracts ?? "")
   )
   await expect(follows(page)).toBeChecked()
   await expect(
-    form.getByLabel("Orders that the strategy's estimate counts for")
+    form.getByLabel("Orders that the strategy's estimate counts for", {
+      exact: true,
+    })
   ).toHaveValue(String(DEFAULT_EDGE.priorOrders))
-  await expect(form.getByLabel("Days until a result counts half")).toHaveValue(
-    String(DEFAULT_EDGE.halfLifeDays)
+  await expect(
+    form.getByLabel("Days until a result counts half", { exact: true })
+  ).toHaveValue(String(DEFAULT_EDGE.halfLifeDays))
+  await expect(form.getByLabel("First day", { exact: true })).toHaveValue(
+    "2026-09-07"
   )
-  await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
-  await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
+  await expect(form.getByLabel("Last day", { exact: true })).toHaveValue(
+    "2026-10-11"
+  )
   await expect(
     form.getByText(`${OPEN_DAYS} open days, ${LOCKED_DAYS} locked`)
   ).toBeVisible()
@@ -172,10 +184,10 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     form.getByText(`${OPEN_DAYS} days, ${OPEN_DAYS * PER_DAY} contracts`, {
       exact: false,
     })
-  ).toContainText("This will be run number 1 on this data.")
+  ).toContainText("Run 1 on this data.")
   // A day with holes says so before the run, beside its result and in the list of runs.
   const holes = `${MISSING_EVENTS} events are missing from these days, because Kalshi gave no result or no prices for them in time: Sep 8, 2026 (${MISSING_EVENTS}).`
-  await expect(form).toContainText(holes)
+  expect(await explained(form, "the missing events")).toContain(holes)
   await expect(main(page).getByText("No test yet")).toBeVisible()
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
@@ -203,14 +215,15 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     })
   ).toBeVisible()
   await expect(verdict.getByText("Deepest fall")).toBeVisible()
-  await expect(verdict).toContainText("In 9 of 10 reshuffled histories")
+  await expect(verdict).toContainText("9 of 10 replays ended")
   const followed = edgeWords(money)
   if (followed === null) throw new Error("no stake followed the measured edge")
-  await expect(verdict).toContainText(followed)
-  await expect(verdict).toContainText(holes)
-  await expect(verdict).toContainText(
-    "The newest weeks are locked and not part of this."
-  )
+  const sure = await explained(verdict, "how sure the end is")
+  expect(sure).toContain("In 9 of 10 reshuffled histories")
+  expect(sure).toContain(followed)
+  const leftOut = await explained(verdict, "what this test leaves out")
+  expect(leftOut).toContain(holes)
+  expect(leftOut).toContain("The newest weeks are locked and not part of this.")
   // One contract at a time, for comparing rules.
   const each = oneContract(page)
   await expect(
@@ -222,8 +235,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(
     each.getByText(first.all.trades.toLocaleString("en-US"), { exact: true })
   ).toBeVisible()
-  await expect(each).toContainText("No run came before this one.")
-  await expect(each).toContainText(
+  const tries = await explained(each, "On one contract")
+  expect(tries).toContain("No run came before this one.")
+  expect(tries).toContain(
     `After 1 try, a result has to make ${perContract(bar.margin)} to be more than luck.`
   )
   await expect(main(page)).not.toContainText("±")
@@ -238,7 +252,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     const question = questions.nth(at)
     await expect(question).toContainText(name)
     await expect(question).toContainText(title)
-    await expect(question).toContainText(detail)
+    expect(await explained(question, `the question "${name}"`)).toContain(
+      detail
+    )
   }
 
   // What a contract made as the days went by, from the same checks.
@@ -261,16 +277,14 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   })
   await expect(months.getByRole("row")).toHaveCount(money.byMonth.length + 1)
   await expect(
-    main(page).getByText(
-      /^Sample contracts, Sep 7 to Oct 11, 2026\. The dashed/
-    )
+    main(page).getByText(/^Sample contracts, Sep 7 to Oct 11, 2026$/)
   ).toBeVisible()
 
   // It is counted, and the next one knows.
   const tried = main(page).getByRole("region", { name: "Rules tried" })
   await expect(tried.getByRole("listitem")).toHaveCount(1)
   await expect(tried).toContainText(`${MISSING_EVENTS} events missing`)
-  await expect(form).toContainText("This will be run number 2 on this data.")
+  await expect(form).toContainText("Run 2 on this data.")
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: testInfo.outputPath("result.png"),
@@ -279,8 +293,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
 
   await run(page)
   const again = triesBar(expected(2).all, 2)
-  await expect(each).toContainText("1 run came before this one.")
-  await expect(each).toContainText(
+  const later = await explained(each, "On one contract")
+  expect(later).toContain("1 run came before this one.")
+  expect(later).toContain(
     `After 2 tries, a result has to make ${perContract(again.margin ?? 0)} to be more than luck.`
   )
   await expect(tried.getByRole("listitem")).toHaveCount(2)
@@ -304,11 +319,17 @@ test("tests a strategy on whole hours, one trade for all levels of an hour", asy
   await page.goto(`${sampleWithHours.origin}${link}`)
   await expect(runButton(page)).toBeEnabled()
   const form = settings(page)
-  await expect(form.getByLabel("Data")).toHaveValue(HOURLY_SAMPLE)
-  await expect(form.getByLabel("Rule")).toHaveValue(`version:${version.id}`)
+  await expect(form.getByLabel("Data", { exact: true })).toHaveValue(
+    HOURLY_SAMPLE
+  )
+  await expect(form.getByLabel("Rule", { exact: true })).toHaveValue(
+    `version:${version.id}`
+  )
   await expect(form).toContainText(`${OPEN_DAYS} days`)
   await form.getByRole("button", { name: "Change the rule" }).click()
-  await expect(form.getByLabel("Times per hour")).toHaveValue("1")
+  await expect(form.getByLabel("Times per hour", { exact: true })).toHaveValue(
+    "1"
+  )
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: testInfo.outputPath("hours-rule.png"),
@@ -355,9 +376,11 @@ test("tests a strategy on whole hours, one trade for all levels of an hour", asy
   })
 
   // The other data goes with other rules, and the list of rules says which.
-  await form.getByLabel("Data").selectOption(SAMPLE_DATASET)
+  await form.getByLabel("Data", { exact: true }).selectOption(SAMPLE_DATASET)
   await expect(
-    form.getByLabel("Rule").getByRole("option", { name: /Hourly levels/ })
+    form
+      .getByLabel("Rule", { exact: true })
+      .getByRole("option", { name: /Hourly levels/ })
   ).toHaveCount(0)
 })
 
@@ -374,12 +397,12 @@ test("works the same result out for other money, and counts no new try", async (
   await run(page)
   await expect(again).toHaveCount(0)
 
-  await form.getByLabel("Start with").fill("0")
-  await expect(form.getByLabel("Start with")).toHaveAttribute(
+  await form.getByLabel("Start with", { exact: true }).fill("0")
+  await expect(form.getByLabel("Start with", { exact: true })).toHaveAttribute(
     "aria-invalid",
     "true"
   )
-  await form.getByLabel("Start with").fill("2500")
+  await form.getByLabel("Start with", { exact: true }).fill("2500")
   await again.click()
   const verdict = result(page)
   await expect(
@@ -391,7 +414,7 @@ test("works the same result out for other money, and counts no new try", async (
   await expect(
     verdict.getByText(plainDollars(end), { exact: true })
   ).toBeVisible()
-  await expect(form).toContainText("This will be run number 2 on this data.")
+  await expect(form).toContainText("Run 2 on this data.")
   await expect(
     main(page)
       .getByRole("region", { name: "Rules tried" })
@@ -401,17 +424,18 @@ test("works the same result out for other money, and counts no new try", async (
   await expect(trust(page)).toContainText(checksSummary(trustLines(1)))
 
   // With the measured edge off its two numbers go away, and the same result is worked out with full stakes.
-  await expect(verdict).toContainText("Stakes followed the measured edge")
+  const sure = () => explained(verdict, "how sure the end is")
+  expect(await sure()).toContain("Stakes followed the measured edge")
   await follows(page).click()
-  await expect(form.getByLabel("Days until a result counts half")).toHaveCount(
-    0
-  )
+  await expect(
+    form.getByLabel("Days until a result counts half", { exact: true })
+  ).toHaveCount(0)
   await again.click()
-  await expect(verdict).not.toContainText("Stakes followed the measured edge")
+  await expect.poll(sure).not.toContain("Stakes followed the measured edge")
   await expect(
     verdict.getByText("$2,500 became", { exact: true })
   ).toBeVisible()
-  await expect(form).toContainText("This will be run number 2 on this data.")
+  await expect(form).toContainText("Run 2 on this data.")
   await page.screenshot({
     path: testInfo.outputPath("other-money.png"),
     fullPage: true,
@@ -429,9 +453,7 @@ test("practices on made-up contracts without storage", async ({
     result(page).getByText("$100 became", { exact: true })
   ).toBeVisible()
   await expect(settings(page).getByRole("alert")).toHaveCount(0)
-  await expect(settings(page)).toContainText(
-    "This will be run number 2 on this data."
-  )
+  await expect(settings(page)).toContainText("Run 2 on this data.")
   // The practice has no worker: the page works the checks out itself, after the result.
   await expect(trust(page)).toContainText(/\d of \d checks hold/)
   expect(await accessibilityProblems(page)).toEqual([])
@@ -505,10 +527,10 @@ test("stays usable while a run is under way, and stops it", async ({
 
   // The page answers while the worker waits: the rule's settings open and take a number.
   await form.getByRole("button", { name: "Change the rule" }).click()
-  const least = form.getByLabel("Price, at least")
+  const least = form.getByLabel("Price, at least", { exact: true })
   await least.fill("75")
   await expect(least).toHaveValue("75")
-  await expect(form.getByLabel("Rule")).toHaveValue("changed")
+  await expect(form.getByLabel("Rule", { exact: true })).toHaveValue("changed")
   await expect(progress).toBeVisible()
 
   await form.getByRole("button", { name: "Stop" }).click()
@@ -519,7 +541,7 @@ test("stays usable while a run is under way, and stops it", async ({
   await expect(progress).toHaveCount(0)
   await expect(runButton(page)).toBeEnabled()
   // A run that showed no result is no try.
-  await expect(form).toContainText("This will be run number 1 on this data.")
+  await expect(form).toContainText("Run 1 on this data.")
   await expect(result(page)).toHaveCount(0)
   release()
 
@@ -539,7 +561,7 @@ test("checks the rule as it is typed, and passes on why a rule cannot run", asyn
   await open(page, sample.origin)
   const form = settings(page)
   await form.getByRole("button", { name: "Change the rule" }).click()
-  const least = form.getByLabel("Price, at least")
+  const least = form.getByLabel("Price, at least", { exact: true })
   await least.fill("98")
   await expect(least).toHaveAttribute("aria-invalid", "true")
   await expect(least).toHaveAccessibleDescription(
@@ -559,14 +581,14 @@ test("checks the rule as it is typed, and passes on why a rule cannot run", asyn
   await form
     .getByLabel("Signal", { exact: true })
     .selectOption({ label: "Bitcoin moved" })
-  await form.getByLabel("Within").fill("10")
+  await form.getByLabel("Within", { exact: true }).fill("10")
   await runButton(page).click()
   await expect(form.getByRole("alert")).toContainText(
     "This data has one price every 60 seconds, too few for this rule. Its signal looks back 10 seconds."
   )
   await expect(result(page)).toHaveCount(0)
   // It could not run, so it is no try either.
-  await expect(form).toContainText("This will be run number 1 on this data.")
+  await expect(form).toContainText("Run 1 on this data.")
 })
 
 test("counts the runs of a second tab", async ({ page, context, sample }) => {
@@ -575,19 +597,18 @@ test("counts the runs of a second tab", async ({ page, context, sample }) => {
   await open(second, sample.origin)
 
   await run(page)
-  await expect(oneContract(page)).toContainText("No run came before this one.")
-  // The second tab was opened before that run, and still its own run is the second.
-  await expect(settings(second)).toContainText(
-    "This will be run number 1 on this data."
+  expect(await explained(oneContract(page), "On one contract")).toContain(
+    "No run came before this one."
   )
+  // The second tab was opened before that run, and still its own run is the second.
+  await expect(settings(second)).toContainText("Run 1 on this data.")
   await run(second)
-  await expect(oneContract(second)).toContainText("1 run came before this one.")
-  await expect(oneContract(second)).toContainText("After 2 tries,")
+  const tries = await explained(oneContract(second), "On one contract")
+  expect(tries).toContain("1 run came before this one.")
+  expect(tries).toContain("After 2 tries,")
 
   await page.reload()
-  await expect(settings(page)).toContainText(
-    "This will be run number 3 on this data."
-  )
+  await expect(settings(page)).toContainText("Run 3 on this data.")
   await expect(
     main(page)
       .getByRole("region", { name: "Rules tried" })
@@ -608,29 +629,28 @@ test("keeps the locked weeks shut, whatever the browser's clock says", async ({
   await expect(lock).toContainText(
     `Oct 12 to Oct 15, 2026: ${LOCKED_DAYS} days, ${LOCKED_DAYS * PER_DAY} contracts`
   )
-  await expect(lock).toContainText("The oldest of them opens on Nov 16, 2026")
-  await expect(lock).toContainText(
+  const about = await explained(lock, "Locked weeks")
+  expect(about).toContain("The oldest of them opens on Nov 16, 2026")
+  expect(about).toContain(
     "The look is used up as soon as its run starts, even when you stop the run."
   )
   // Without a database no rule can be committed, so nothing opens them.
   await expect(lock).toContainText(
     "A committed rule is kept in the database, and there is none."
   )
-  await expect(lock.getByRole("button")).toHaveCount(0)
+  await expect(buttons(lock)).toHaveCount(0)
   await lock.scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath("locked-weeks.png") })
 
   // Asking for the locked days by date gets the open ones only.
   const form = settings(page)
-  await form.getByLabel("Last day").fill("2026-10-15")
+  await form.getByLabel("Last day", { exact: true }).fill("2026-10-15")
   await expect(form).toContainText(
     `${OPEN_DAYS} days, ${OPEN_DAYS * PER_DAY} contracts`
   )
   await run(page)
   await expect(
-    main(page).getByText(
-      /^Sample contracts, Sep 7 to Oct 11, 2026\. The dashed/
-    )
+    main(page).getByText(/^Sample contracts, Sep 7 to Oct 11, 2026$/)
   ).toBeVisible()
   await expect(
     oneContract(page).getByText(
@@ -712,21 +732,19 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
   const lock = main(page).getByRole("region", { name: "Locked weeks" })
   const look = lock.getByRole("button", { name: "Open the locked weeks" })
   await form.getByRole("button", { name: "Change the rule" }).click()
-  await form.getByLabel("Pause in between").fill(String(pause))
+  await form.getByLabel("Pause in between", { exact: true }).fill(String(pause))
 
   // Not tested and not committed: there is no way in yet.
-  await expect(lock).toContainText(
-    "This rule has no result on the open days yet."
-  )
+  await expect(lock).toContainText("Run it on the open days: not yet")
   await expect(look).toHaveCount(0)
   await run(page)
-  await expect(lock).toContainText("This rule has a result on the open days.")
+  await expect(lock).toContainText("Run it on the open days: done")
   await expect(look).toHaveCount(0)
 
   await lock.getByRole("button", { name: "Commit this rule" }).click()
   const commit = page.getByRole("dialog", { name: "Commit this rule" })
   await expect(commit).toContainText("A committed rule is final.")
-  await commit.getByLabel("Name").fill(name)
+  await commit.getByLabel("Name", { exact: true }).fill(name)
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({ path: testInfo.outputPath("commit.png") })
   await commit.getByRole("button", { name: "Commit the rule" }).click()
@@ -735,19 +753,19 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
   await expect(look).toBeVisible()
 
   // A changed rule is another rule: it has done neither step.
-  const pauseField = form.getByLabel("Pause in between")
+  const pauseField = form.getByLabel("Pause in between", { exact: true })
   await pauseField.fill(String(pause + 1))
   await expect(look).toHaveCount(0)
-  await expect(lock).toContainText(
-    "This rule has no result on the open days yet."
-  )
+  await expect(lock).toContainText("Run it on the open days: not yet")
   await pauseField.fill(String(pause))
   await expect(look).toBeVisible()
 
   // A second tab gets as far as the same button.
   const second = await context.newPage()
   await open(second, origin)
-  await settings(second).getByLabel("Rule").selectOption({ label: name })
+  await settings(second)
+    .getByLabel("Rule", { exact: true })
+    .selectOption({ label: name })
   const secondLock = main(second).getByRole("region", { name: "Locked weeks" })
   const secondLook = secondLock.getByRole("button", {
     name: "Open the locked weeks",
@@ -797,10 +815,12 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
       }
     )
   ).toBeVisible()
-  await expect(oneContract(page)).toContainText("1 run came before this one.")
+  expect(await explained(oneContract(page), "On one contract")).toContain(
+    "1 run came before this one."
+  )
   await expect(
     main(page).getByText(
-      /^Sample contracts, the locked weeks, Oct 12 to Oct 15, 2026\. The dashed/
+      /^Sample contracts, the locked weeks, Oct 12 to Oct 15, 2026$/
     )
   ).toBeVisible()
   await expect(lock).toContainText("This rule has no second look.")
@@ -850,7 +870,9 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
 
   // After a reload the page knows it too.
   await page.reload()
-  await settings(page).getByLabel("Rule").selectOption({ label: name })
+  await settings(page)
+    .getByLabel("Rule", { exact: true })
+    .selectOption({ label: name })
   await expect(lock).toContainText("This rule has no second look.")
   await expect(look).toHaveCount(0)
 })

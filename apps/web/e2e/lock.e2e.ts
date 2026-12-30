@@ -25,7 +25,7 @@ const SESSION = "ktrader-owner"
 const WRONG_KEY =
   "That is not the access key. Check it for a missing or extra character, then try again."
 
-const field = (page: Page) => page.getByLabel("Access key")
+const field = (page: Page) => page.getByLabel("Access key", { exact: true })
 const signInButton = (page: Page) =>
   page.getByRole("button", { name: "Sign in" })
 /** The menu with the owner's name, at the end of the status bar. */

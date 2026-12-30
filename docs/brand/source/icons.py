@@ -143,7 +143,7 @@ def manifest():
              "bot": ("Bot", "/bot", "What the bot is doing"), "journal": ("Journal", "/journal", "Every call and its result")}
     return {
         "id": "/", "name": "ktrader", "short_name": "ktrader",
-        "description": "Live odds, edges after fees and order flow for Kalshi's Bitcoin contracts.",
+        "description": "Live odds, edges after fees, order flow and trading bots for Kalshi's short contracts.",
         "lang": "en", "dir": "ltr", "start_url": "/", "scope": "/", "display": "standalone",
         "background_color": BLACK.lower(), "theme_color": BLACK.lower(), "categories": ["finance"], "icons": icons,
         "shortcuts": [

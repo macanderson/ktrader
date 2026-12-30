@@ -185,7 +185,9 @@ test.describe("What the bots do in every market", () => {
     const record = panel(main, "Live against the tests")
     // It opens on real money, which has traded one strategy.
     await expect(
-      record.getByLabel("Real money against the tests, one day at a time")
+      record.getByLabel("Real money against the tests, one day at a time", {
+        exact: true,
+      })
     ).toBeVisible()
     await expect(record.getByRole("listitem")).toHaveCount(1)
     await expect(record.getByRole("listitem")).toContainText(

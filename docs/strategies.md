@@ -221,16 +221,16 @@ A run of the Backtest page with too few days to draw again has none, and neither
 from before the scores.
 
 Every strategy of the catalog is tested on every saved dataset without anybody asking
-(`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
-each strategy and coin from those tests, and a line without one shows the newest backtest
-of that coin. Among equal K Profit Scores the one that made more stands first (`byKProfit`).
-A strategy's own section and the Bot page show the newer of the two and say which it is.
+(`docs/jobs.md`, "The scores job"). The Strategies page sorts by those scores inside each
+asset class (`shelvesOf` in `apps/web/components/strategies/shelf.ts`). Among equal K Profit
+Scores the one that made more stands first (`byKProfit`). An open row shows the newer of the
+nightly test and the last backtest, and says which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
 a set they share one cash balance and one stake on a market, and the stake of each follows
 the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
 them together on the days of the first one, and another one joins on the first day of its
-data. The scores job does this for the setups of the card "Our best setup", which shows the
+data. The scores job does this for `BEST_SETUPS`, and the list "Setups" shows the
 scores. `docs/bot.md` says how a bot trades a set, and `apps/bot/src/parity-set.test.ts` holds
 the orders of the two together.
 
@@ -304,7 +304,7 @@ setting.
 
 A share below the whole stake can also grow (`PlanMarket.grows`). Then it is where the stake
 starts, and the strategy's own trades take it up to a whole stake or down to nothing: see
-"Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
+"Size and limits" in `docs/bot.md`. In the setups of the Strategies page
 (`BEST_SETUPS`) every part below a whole stake grows.
 
 ## Small edges behind the main rule
@@ -404,9 +404,9 @@ commands use: `version:learned-odds@12` or `saved:<id>`. A retired version has n
 
 ## What the last days propose
 
-The Strategies page shows what one contract made in the last 7, 28 and 90 days, in the test
-of each strategy and in each bot's own purchases (`recentEdges` in
-`packages/core/src/strategy/recent.ts`). What those days propose stands at the top.
+An open row of the Strategies page shows what one contract made in the last 7, 28 and 90 days,
+in the test of the strategy and in each bot's own purchases (`recentEdges` in
+`packages/core/src/strategy/recent.ts`). What those days propose stands at the top of the page.
 
 **The test comes from the backtest engine, and no second one runs with the bot's code.** The
 followed days replay every market with one contract an order. The bot is held to that engine

@@ -60,7 +60,7 @@ describe("pickWords", () => {
 
   it("says plainly when there is too little, however good it looks", () => {
     expect(words(false, {}, 1)).toBe(
-      "Too little to go on: 1 contract over 1 day. It takes 100 over 20 days before these numbers say how good a pick is."
+      "Too little to go on: 1 contract over 1 day. It takes 100 over 20 days."
     )
     expect(words(true, { bought: 12, days: 3, hasEnough: false })).toContain(
       "too little to judge their prices: 12 contracts over 3 days could be bought"
@@ -156,8 +156,17 @@ describe("names of contracts", () => {
 
   it("leaves a ticker it cannot read as it is, behind the name of what it is about", () => {
     expect(tickerName("KXMADE-26DEC0915-T3000")).toBe("KXMADE-26DEC0915-T3000")
-    expect(tickerName("KXINXU-26DEC09H1500-T6900")).toBe(
-      "S&P 500, KXINXU-26DEC09H1500-T6900"
+    expect(tickerName("KXINXU-26DEC09-T6900")).toBe(
+      "S&P 500, KXINXU-26DEC09-T6900"
+    )
+  })
+
+  it("names an hourly level of an index in points", () => {
+    expect(tickerName("KXINXU-26DEC09H1500-T6899.9999")).toBe(
+      "S&P 500, 3 PM above 6,900"
+    )
+    expect(tickerMoment("KXINXU-26DEC09H1000-T6912.5")).toBe(
+      "10 AM above 6,912.5"
     )
   })
 

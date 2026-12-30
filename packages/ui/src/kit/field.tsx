@@ -39,14 +39,14 @@ const ReadHint = ({ id, hint }: { id: string; hint: React.ReactNode }) => (
   </span>
 )
 
-/** The ids of the lines that say more about a control. */
+/** The ids of the lines that say more about a control. While something is wrong with the value, only that counts. */
 const described = (
   id: string,
-  hint: React.ReactNode,
-  note: React.ReactNode
+  { hint, fact, error }: Pick<FieldProps, "hint" | "fact" | "error">
 ): string | undefined =>
-  [note && `${id}-note`, hint && `${id}-hint`].filter(Boolean).join(" ") ||
-  undefined
+  [(error ?? fact) && `${id}-note`, hint && !error && `${id}-hint`]
+    .filter(Boolean)
+    .join(" ") || undefined
 
 /** A label, a control and at most one line below: what follows from the value, or what is wrong. */
 export function Field({
@@ -69,7 +69,7 @@ export function Field({
       </div>
       {children({
         id,
-        "aria-describedby": described(id, hint, note),
+        "aria-describedby": described(id, { hint, fact, error }),
         "aria-invalid": error ? true : undefined,
       })}
       {hint && <ReadHint id={id} hint={hint} />}
@@ -290,7 +290,7 @@ export function SwitchField({
         onCheckedChange={onChange}
         // The id goes to a hidden checkbox, which a press on the label switches. The switch itself is named here.
         aria-labelledby={`${id}-label`}
-        aria-describedby={described(id, hint, note)}
+        aria-describedby={described(id, { hint, fact, error })}
         aria-invalid={error ? true : undefined}
         className="mt-0.5"
       />

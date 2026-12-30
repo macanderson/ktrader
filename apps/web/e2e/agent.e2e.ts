@@ -109,7 +109,7 @@ const end = (text: string): TurnSent => ({
   models: ["maker/small"],
 })
 const say = async (page: Page, text: string): Promise<void> => {
-  await page.getByLabel("Message to the agent").fill(text)
+  await page.getByLabel("Message to the agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
 const openAgent = (page: Page) =>

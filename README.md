@@ -18,7 +18,8 @@
 </p>
 
 ktrader watches Kalshi's Bitcoin contracts: the 15-minute up/down markets and
-the hourly price levels. It works out its own odds, compares them with Kalshi's
+the hourly price levels. Its bot also trades other coins and stock indexes.
+ktrader works out its own odds, compares them with Kalshi's
 price and takes off the costs. What's left is the edge. When there isn't enough
 left, ktrader says wait.
 

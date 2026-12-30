@@ -4,6 +4,7 @@ import {
   accessibilityProblems,
   bitcoin,
   expectLive,
+  explained,
   LEVELS,
   openPractice,
   openPracticeAt,
@@ -486,41 +487,21 @@ test("the gallery shows its own samples under a clock that stands still", async 
   expect(await sample.innerText()).toBe(words)
 })
 
-test("no sentence under a table of picks moves another one when it comes or goes", async ({
+test("the line under a table of picks says the same whatever the rows say, and its icon says how to read them", async ({
   page,
 }) => {
   await openPractice(page, LEVELS)
   const main = seen(page.getByRole("main"))
   await expect(main.locator("[data-reserved]").first()).toBeVisible()
-  // A copy is changed and measured, so that the page itself stays as it is.
-  const notes = await main.evaluate((main) =>
-    [...main.querySelectorAll("table:has([data-reserved])")].map((table) => {
-      const note = table.parentElement?.nextElementSibling
-      const copy = note?.cloneNode(true) as HTMLElement
-      note?.after(copy)
-      const sentences = [...copy.querySelectorAll<HTMLElement>("p[data-text]")]
-      const texts = sentences.map(({ dataset }) => dataset.text ?? "")
-      // Every mix of sentences that are there and sentences that are away.
-      const places = Array.from({ length: 2 ** texts.length }, (_, mix) => {
-        sentences.forEach((sentence, i) => {
-          sentence.textContent = (mix >> i) & 1 ? (texts[i] ?? "") : ""
-        })
-        const top = copy.getBoundingClientRect().top
-        return [...copy.children, copy]
-          .map((each) => each.getBoundingClientRect())
-          .map((box) => `${box.top - top} to ${box.bottom - top}`)
-          .join(", ")
-      })
-      copy.remove()
-      return { texts, places }
-    })
+  const line = main.getByText("Not proven", { exact: false }).last()
+  // One line, so that a price that comes or goes above it moves nothing below it.
+  expect((await line.boundingBox())?.height).toBeLessThanOrEqual(20)
+  const words = await explained(main, "how to read the picks")
+  expect(words).toContain("Buy at that price or less.")
+  expect(words).toContain("A word in place of a price says why to wait.")
+  expect(words).toContain(
+    "A star marks ktrader's own odds, which results do not back."
   )
-  expect(notes).toHaveLength(1)
-  for (const { texts, places } of notes) {
-    expect(texts).toHaveLength(2)
-    expect(places).toHaveLength(4)
-    expect(new Set(places).size, places.join("\n")).toBe(1)
-  }
 })
 
 test("the prices to buy and sell at fit on a small phone, also when Bitcoin has six digits", async ({

@@ -229,7 +229,7 @@ describe("the paper bot", () => {
       const { desk, trader } = await afterOneTurn(settings())
       const other = ruleWith({ every: 60, maxEntries: 2 })
       const openedTs = desk.now
-      // The one click on "Our best setup".
+      // The one click on a setup.
       await startOver(desk.store, OWNER, openedTs, planFor(other))
       await trade(desk, 10)
       expect(await desk.status()).toMatchObject({
