@@ -124,12 +124,13 @@ type rest struct {
 	pace   *pacer
 }
 
-// listMarkets hands every open market to `each`, a page at a time. `mve` is Kalshi's
-// `mve_filter`: "exclude" for regular markets, "only" for combos.
-func (r rest) listMarkets(ctx context.Context, mve string, each func([]market)) error {
+// listMarkets hands every market to `each`, a page at a time. `status` is "open", or
+// "unopened" for those that were made and do not trade yet: the news names a market only when
+// it is made. `mve` is Kalshi's `mve_filter`: "exclude" for regular markets, "only" for combos.
+func (r rest) listMarkets(ctx context.Context, status, mve string, each func([]market)) error {
 	cursor := ""
 	for {
-		q := url.Values{"status": {"open"}, "limit": {"1000"}, "mve_filter": {mve}}
+		q := url.Values{"status": {status}, "limit": {"1000"}, "mve_filter": {mve}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
