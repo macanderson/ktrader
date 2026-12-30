@@ -21,7 +21,7 @@ const ethers = traded.map((market): MarketBars => ({
 function oddsSeen(markets: readonly MarketBars[]): (number | null)[] {
   const [market] = markets
   if (!market) throw new Error("There is no market to replay.")
-  const engine = engineWithOdds(markets, [], market.openTs)
+  const engine = engineWithOdds(markets, () => [], market.openTs)
   const arrivals = feedOf(markets)
   let next = 0
   return Array.from({ length: 13 }, (_, i) => {

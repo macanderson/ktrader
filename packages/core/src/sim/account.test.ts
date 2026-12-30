@@ -16,7 +16,7 @@ import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { SAMPLE_RULES } from "../testing/sample-rules"
-import { CONTRACT, DOLLAR } from "../units"
+import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import {
   accountProblem,
   dayBook,
@@ -1020,7 +1020,11 @@ describe("the cash check of an account", () => {
     { start, minTrade = 0 }: { start: number; minTrade?: number },
     ...asked: Parameters<Fit>
   ): number {
+    const [, ts, held] = asked
+    const has = Math.abs(held.qty)
+    const each = has === 0 ? 0 : Math.floor(held.cost / has)
     let qty = -1
+    let isOver = false
     const sizing = { kind: "contracts", contracts: 1 } as const
     runAccount({
       rule: BUY,
@@ -1033,19 +1037,32 @@ describe("the cash check of an account", () => {
       }),
       fees: STANDARD_FEES,
       seed: 1,
-      // A market that is over at once: only the account is asked.
-      start: (_market, { fit }) => {
-        qty = fit(...asked)
-        return {
-          nextTs: () => null,
-          step: () => undefined,
-          position: () => flatPosition("TEST"),
-          entries: () => [],
-          traded: () => [],
-          rounding: () => 0,
-          result: () => ({ trades: [], unfilled: 0, missed: 0 }),
-        }
-      },
+      // A market with one step: only the account is asked. It knows what is held from the trade that paid for it.
+      start: (_market, { fit }) => ({
+        nextTs: () => (isOver ? null : ts),
+        step: () => {
+          qty = fit(...asked)
+          isOver = true
+        },
+        position: () => flatPosition("TEST"),
+        entries: () => [],
+        fills: () =>
+          has === 0
+            ? []
+            : [
+                {
+                  clientId: "held",
+                  book: held.qty > 0 ? "bid" : "ask",
+                  price: held.qty > 0 ? each : PRICE_ONE - each,
+                  qty: has,
+                  // What does not divide into whole prices, so that all of it is paid.
+                  fee: held.cost - each * has,
+                },
+              ],
+        traded: () => [],
+        rounding: () => 0,
+        result: () => ({ trades: [], unfilled: 0, missed: 0 }),
+      }),
     })
     return qty
   }

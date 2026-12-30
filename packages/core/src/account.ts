@@ -197,6 +197,24 @@ export interface AccountResult {
   kScores?: KScores | null
 }
 
+/** What one strategy of a set did in the account that all of them share. */
+export interface AccountPartResult {
+  /** What it made after fees. The parts add up to what the account made. */
+  made: Micros
+  fees: Micros
+  trades: number
+  /** The part of a whole stake that its next trade would get: its share in the set, and what its own trades say of its edge. */
+  lastShare: number
+  /** Missing when the settings do not let the stakes follow the edge. */
+  edge?: AccountEdge
+}
+
+/** What a set of strategies made of one account. Every count is one of all parts together, and a day counts when any part traded on it. */
+export interface SetAccountResult extends Omit<AccountResult, "edge"> {
+  /** In the order of the set. */
+  parts: AccountPartResult[]
+}
+
 /** The money of a run in short: what an account started with, what it ended with and over how many days. */
 export interface RunMoney {
   start: Micros
@@ -211,7 +229,7 @@ export const runMoneyOf = ({
   end,
   days,
   kScores,
-}: AccountResult): RunMoney => ({
+}: Omit<AccountResult, "edge">): RunMoney => ({
   start: settings.start,
   end,
   days,

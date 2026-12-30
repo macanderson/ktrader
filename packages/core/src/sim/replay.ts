@@ -44,7 +44,7 @@ import { combine } from "../learning/trust"
 import type { Trust } from "../learning/trust"
 import { impliedOdds, paidFor } from "../market"
 import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
-import type { BookSide, Order, OrderRequest, Position } from "../orders"
+import type { BookSide, Fill, Order, OrderRequest, Position } from "../orders"
 import {
   applyFill,
   feeOnFill,
@@ -119,6 +119,12 @@ export interface Replay {
   bids?: FirstBids
 }
 
+/** What one order traded. */
+export type ReplayFill = Pick<
+  Fill,
+  "clientId" | "book" | "price" | "qty" | "fee"
+>
+
 /** A replay that goes on one step at a time. */
 export interface ReplaySteps {
   /** When the next thing happens: an order arrives, the bid of a turn is over, a bar ends or the result comes. Null once the market is over. */
@@ -130,9 +136,11 @@ export interface ReplaySteps {
   /** The orders that are out and can still open a position: waiting, or on their way. */
   entries(): readonly Order[]
   /**
-   * The names of the orders that traded so far, the first one first. An order
-   * trades once and whole, and one that missed is never here.
+   * What traded so far, the first one first. An order trades once and whole, and
+   * one that missed is never here.
    */
+  fills(): readonly ReplayFill[]
+  /** The names of the orders in `fills`. */
   traded(): readonly string[]
   /** What rounding took from all fills so far, in micro-dollars and no whole number: `roundingIn`. */
   rounding(): number
@@ -225,7 +233,7 @@ export function startReplay(
   const { order: way } = rule
   const bidsFirst = inTurns && way.kind === "take" && way.bidFirst !== undefined
   const trades: BacktestTrade[] = []
-  const traded: string[] = []
+  const fills: ReplayFill[] = []
   const run: Run = {
     state: NEW_RULE_STATE,
     position: flatPosition(ticker),
@@ -462,9 +470,9 @@ export function startReplay(
    * the next. It is one fill with one fee, and each of the two trades gets its share.
    */
   function fill(order: Order, price: Price, qty: Qty, ts: number): void {
-    const { book, postOnly } = order
-    traded.push(order.clientId)
+    const { clientId, book, postOnly } = order
     const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
+    fills.push({ clientId, book, price, qty, fee })
     run.rounding += roundingIn({ price, qty, maker: postOnly, fee }, fees)
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
     const ending = held > 0 && held < qty ? held : qty
@@ -586,7 +594,8 @@ export function startReplay(
     },
     position: () => run.position,
     entries,
-    traded: () => traded,
+    fills: () => fills,
+    traded: () => fills.map(({ clientId }) => clientId),
     rounding: () => run.rounding,
     result: () => ({
       trades,

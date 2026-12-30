@@ -9,8 +9,9 @@
  */
 import { describe, expect, it } from "vitest"
 
-import { type BotMoney, DEFAULT_MONEY, moneySizer } from "./money"
-import { ruleWith, viewWith } from "./sim/testing"
+import { atStake, type BotMoney, DEFAULT_MONEY, moneySizer } from "./money"
+import { flatPosition } from "./risk/account"
+import { orderWith, ruleWith, viewWith } from "./sim/testing"
 import { CONTRACT, DOLLAR } from "./units"
 
 const HALF_KELLY: BotMoney = {
@@ -98,5 +99,48 @@ describe("the stake of a strategy where others hold the same side", () => {
       sizing: { kind: "dollars", dollars: 100 * DOLLAR },
     }
     expect(buys({ money: dollars as BotMoney, held: 90 })).toBe(193.23)
+  })
+})
+
+describe("what one result can take on each side", () => {
+  /** A bid for three contracts at 50 cents. */
+  const bid = orderWith({ qty: 3 * CONTRACT, price: 5_000 })
+  const holding = (contracts: number, dollars: number) => ({
+    ...flatPosition("TEST-1"),
+    qty: contracts * CONTRACT,
+    cost: dollars * DOLLAR,
+  })
+
+  it("is what the account holds, at cost, and nothing on the other side", () => {
+    expect(atStake(flatPosition("TEST-1"), [])).toEqual({ yes: null, no: null })
+    expect(atStake(holding(2, 1), [])).toEqual({ yes: DOLLAR, no: null })
+    expect(atStake(holding(-5, 2), [])).toEqual({ yes: null, no: 2 * DOLLAR })
+  })
+
+  it("has what the open orders can still buy, at their limits", () => {
+    // Three YES at 50 cents, of which one is filled and is in the account.
+    const filled = { ...bid, filledQty: CONTRACT }
+    expect(atStake(holding(1, 0.5), [filled])).toEqual({
+      yes: 1.5 * DOLLAR,
+      no: null,
+    })
+    // An order to sell YES at 60 cents buys NO at 40.
+    const ask = orderWith({ book: "ask", price: 6_000, qty: 2 * CONTRACT })
+    expect(atStake(flatPosition("TEST-1"), [filled, ask])).toEqual({
+      yes: DOLLAR,
+      no: 0.8 * DOLLAR,
+    })
+  })
+
+  it("has only what is left when an order first closes the other side", () => {
+    // Five of NO for $2. A bid for three closes three of them, and one for eight leaves three of YES at 50 cents.
+    expect(atStake(holding(-5, 2), [bid])).toEqual({
+      yes: null,
+      no: 2 * DOLLAR,
+    })
+    expect(atStake(holding(-5, 2), [{ ...bid, qty: 8 * CONTRACT }])).toEqual({
+      yes: 1.5 * DOLLAR,
+      no: 2 * DOLLAR,
+    })
   })
 })

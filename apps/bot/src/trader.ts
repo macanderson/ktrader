@@ -76,6 +76,7 @@ import {
   accountWorth,
   confirmedTs,
   asksNewAccount,
+  atStake,
   canonicalJson,
   checksumLike,
   COMES_BACK,
@@ -122,6 +123,7 @@ import {
   orderPrefix,
   ruleKey,
   shareSizer,
+  stakeShares,
   sizedWith,
   tickerOfRuleKey,
 } from "@ktrader/core/plan-legs"
@@ -265,7 +267,6 @@ import {
   settleEdge,
 } from "./edge"
 import {
-  atStake,
   heldByBot,
   heldByLeg,
   legOfOrder,
@@ -3273,13 +3274,11 @@ export class Trader {
     const { ticker } = held
     const worth = accountValue(draft.account.cash, openPositions(draft.account))
     const from = growsFrom(market)
-    const read = this.edgeOf(draft, tally, now, from).share
     const follows = followsEdge(money) && sizes.followsEdge === true
-    // What a part that grows reads is its share itself, so no edge comes off it a second time.
-    const { edge, share } =
-      from < 1
-        ? { edge: 1, share: follows ? read : market.share }
-        : { edge: read, share: market.share }
+    const { edge, share } = stakeShares(
+      market,
+      follows ? this.edgeOf(draft, tally, now, from).share : from
+    )
     if (leg.id !== null && sizes.oneStake) {
       const others = openOrders(draft.ledger).filter(
         (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id

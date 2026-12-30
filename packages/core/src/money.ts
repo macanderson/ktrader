@@ -15,9 +15,14 @@ import type { EdgeFollowing } from "./edge-track"
 import type { MarketView } from "./engine"
 import { feePerContract, tradeFee } from "./fees"
 import type { FeeSchedule, MarketSpec, Side } from "./market"
-import type { OrderRequest, Position, RiskLimits } from "./orders"
+import type { Order, OrderRequest, Position, RiskLimits } from "./orders"
 import type { Account } from "./risk/account"
-import { openAccount, openPositions, STANDARD_FEES } from "./risk/account"
+import {
+  applyFill,
+  openAccount,
+  openPositions,
+  STANDARD_FEES,
+} from "./risk/account"
 import { fitOrder } from "./risk/fit"
 import {
   bookedBase,
@@ -474,6 +479,32 @@ export interface StakeShares {
    * result pays or takes all of it. Left out, what the rule sees is all there is.
    */
   held?: Readonly<Record<Side, Micros | null>>
+}
+
+/**
+ * The most that one result can take on each side of a market, at cost: what the
+ * account holds there, and what orders on their way can still buy, at their
+ * limits. An order that first closes the other side counts with what is left of
+ * it. Null for a side where nothing is held and nothing is bought. It is the
+ * `held` of `StakeShares`, for the bot and for the test of a set (`sim/account.ts`).
+ *
+ * @param orders The open orders on this market that the asking strategy did not send. Its own are replaced by the one it asks for.
+ */
+export function atStake(
+  held: Position,
+  orders: readonly Pick<Order, "book" | "price" | "qty" | "filledQty">[]
+): Record<Side, Micros | null> {
+  const on = (side: Side): Micros | null => {
+    const { qty, cost } = orders
+      .filter(({ book }) => (book === "bid") === (side === "yes"))
+      .reduce(
+        (position, { book, price, qty, filledQty }) =>
+          applyFill(position, { book, price, qty: qty - filledQty, fee: 0 }),
+        held
+      )
+    return (side === "yes" ? qty > 0 : qty < 0) ? cost : null
+  }
+  return { yes: on("yes"), no: on("no") }
 }
 
 /**

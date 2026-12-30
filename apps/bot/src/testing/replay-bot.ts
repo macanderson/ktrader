@@ -5,6 +5,7 @@
  */
 import type {
   AccountSettings,
+  BotPlan,
   Fill,
   LiveEvent,
   MarketBars,
@@ -13,14 +14,15 @@ import type {
   RiskLimits,
   Rule,
 } from "@ktrader/core"
-import { DEFAULT_EDGE } from "@ktrader/core"
-import type { Night } from "@ktrader/core/learning/trust"
+import { edgeFollowing } from "@ktrader/core"
+import { rulesOf } from "@ktrader/core/plan-legs"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import { openAccount } from "@ktrader/core/risk/account"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore } from "@ktrader/db"
 
+import { legOfOrder } from "../legs"
 import { createPaperGateway } from "../paper-gateway"
 import { Trader } from "../trader"
 import type { TraderOptions } from "../trader"
@@ -29,6 +31,7 @@ import type { BuyOrder } from "./replay-backtest"
 import type { Arrival } from "./replay-feed"
 import { MINUTE, SECOND } from "./replay-markets"
 import { engineWithOdds } from "./replay-odds"
+import type { NightsOf } from "./replay-odds"
 
 /** As in `start.ts`. */
 const LOOK_EVERY_MS = 250
@@ -64,16 +67,13 @@ export interface BotRun {
   arrivals: readonly Arrival[]
   /** Where the odds come from. */
   markets: readonly MarketBars[]
-  nights: readonly Night[]
-  rule: Rule
+  nightsOf: NightsOf
+  plan: BotPlan
   settings: AccountSettings
   limits?: Partial<RiskLimits>
   /** How long after a full quarter of a second its looks come. A look never falls on the turn itself. */
   phaseMs?: number
-  /**
-   * Whether Kelly stakes follow the edge that the bot's own trades brought in. A new
-   * bot does that, and a backtest cannot. So it is off here unless a test asks for it.
-   */
+  /** Whether Kelly stakes follow the edge that the bot's own trades brought in. As in `settings` unless said otherwise. */
   followsEdge?: boolean
   /** From one look to the next. As in `start.ts` unless said otherwise. */
   everyMs?: number
@@ -125,12 +125,16 @@ const NO_LIMITS: RiskLimits = {
 /** Whether a look at this moment could decide something, or a restart is about to come. */
 function isWatching(
   ts: number,
-  { order }: Rule,
+  rules: readonly Rule[],
   restart: Restart | undefined
 ): boolean {
   const into = ts % MINUTE
   // A turn that waits at the bid first goes on when that is over.
-  const wait = order.kind === "take" ? (order.bidFirst ?? 0) * SECOND : 0
+  const wait = Math.max(
+    ...rules.map(({ order }) =>
+      order.kind === "take" ? (order.bidFirst ?? 0) * SECOND : 0
+    )
+  )
   const isNearTurn = into <= BUSY_AFTER + wait || into >= MINUTE - BUSY_BEFORE
   return isNearTurn || (restart !== undefined && restart.at - ts < MINUTE)
 }
@@ -138,7 +142,8 @@ function isWatching(
 const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 export async function runBot(run: BotRun): Promise<BotResult> {
-  const { arrivals, markets, nights, rule, settings, restart } = run
+  const { arrivals, markets, nightsOf, plan, settings, restart } = run
+  const rules = rulesOf(plan)
   const { phaseMs = 90, everyMs = LOOK_EVERY_MS } = run
   const { clockAheadMs = 0, passTime, withdrawal } = run
   const [first, last] = [arrivals[0], arrivals.at(-1)]
@@ -172,7 +177,10 @@ export async function runBot(run: BotRun): Promise<BotResult> {
         const market = markets.find(({ ticker }) => ticker === request.ticker)
         const decided = decidedAt(request.clientId) ?? clockAt(clock)
         const late = sinceTurn(MINUTE, market?.closeTs ?? 0, decided)
+        const traded = bot?.trader.state?.run
+        const leg = traded ? legOfOrder(traded, request) : null
         orders.set(request.clientId, {
+          ...(leg !== null && { leg }),
           clientId: request.clientId,
           ticker: request.ticker,
           ts: decided - late,
@@ -211,7 +219,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
 
   const start = () => {
     const holder = `process-${++processes}`
-    const engine = engineWithOdds(markets, nights, clock, run.oddsBetween)
+    const engine = engineWithOdds(markets, nightsOf, clock, run.oddsBetween)
     const trader = new Trader({
       store,
       viewer: OWNER,
@@ -244,13 +252,16 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   await changeBotControl(documents, OWNER, clockAt(clock), () => ({
     enabled: true,
     mode: withdrawal ? "live" : "paper",
-    plan: { kind: "rule", rule, counted: false, checksum: null },
+    plan,
     limits: { ...NO_LIMITS, ...run.limits },
     money: {
       ...settings.money,
       bankroll: settings.start,
       openedTs: 0,
-      edge: { ...DEFAULT_EDGE, follows: run.followsEdge ?? false },
+      edge: {
+        ...edgeFollowing(settings.money),
+        ...(run.followsEdge !== undefined && { follows: run.followsEdge }),
+      },
     },
     armedTs: clockAt(clock),
     armedUntil: null,
@@ -323,10 +334,10 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     }
     next = Math.max(clock, started + everyMs)
     // The looks it leaves out are the ones where nothing is near, never the first one that is.
-    if (bot && !isWatching(started, rule, waits))
+    if (bot && !isWatching(started, rules, waits))
       while (
         next + everyMs <= started + QUIET_LOOK_MS &&
-        !isWatching(next, rule, waits)
+        !isWatching(next, rules, waits)
       )
         next += everyMs
     if (passTime && clock < next) {

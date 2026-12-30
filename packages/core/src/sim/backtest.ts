@@ -3,8 +3,11 @@
  *
  * `replayMarket` trades one market. This file picks the markets, refuses rules
  * that the data cannot answer for, and breaks the result down.
+ *
+ * `runBacktest` tests one rule. `runSetBacktest` tests several in one account, with the
+ * same replay, fees and seed.
  */
-import type { AccountSettings } from "../account"
+import type { AccountSettings, SetAccountResult } from "../account"
 import type {
   BacktestResult,
   BacktestStats,
@@ -18,6 +21,7 @@ import { learnFrom, trustOn } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
 import type { FeeSchedule, PriceBand } from "../market"
 import type { CalendarEvent } from "../news"
+import type { PlanMarket } from "../plan-legs"
 import { marketsWith, numbersOf } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
 import type { Reaction, Rule } from "../rule"
@@ -26,7 +30,8 @@ import { entrySize } from "../rules/signal"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CENT } from "../units"
-import { accountProblem, runAccount } from "./account"
+import { accountProblem, runAccount, runSetAccount } from "./account"
+import type { AccountPart } from "./account"
 import { replayMarket, startReplay } from "./replay"
 import type { ReplaySettings } from "./replay"
 import { judge, neededT, summarize } from "./stats"
@@ -70,6 +75,7 @@ const MAX_EQUITY_POINTS = 400
 const MAX_TRADES = 200
 /** The seed for drawing an account's days again, when the run names none: the same run then shows the same range. */
 const FIRST_SEED = 1
+const DAY = 86_400_000
 
 /** What the replay of a run's markets gives, before anything is summed up. */
 export interface BacktestRun {
@@ -194,6 +200,12 @@ function replayAll(input: BacktestInput): Replayed {
   }
 }
 
+/** How a market of a run is replayed with the sizes that an account gives it. */
+const startIn =
+  ({ accountSettingsOf }: Replayed): AccountPart["start"] =>
+  (market, hooks) =>
+    startReplay(market, { ...accountSettingsOf(market), ...hooks })
+
 /** Throws in plain words when the rule cannot be tested on this data. */
 export function runBacktest(input: BacktestInput): BacktestResult {
   const { rule, reaction, dataset, locked, tried, account } = input
@@ -243,10 +255,89 @@ export function runBacktest(input: BacktestInput): BacktestResult {
         to: end,
         settings: account,
         fees: input.fees ?? STANDARD_FEES,
-        start: (market, hooks) =>
-          startReplay(market, { ...run.accountSettingsOf(market), ...hooks }),
+        start: startIn(run),
         seed: input.seed ?? FIRST_SEED,
       }),
+    }),
+  }
+}
+
+/** One strategy of a set on one series, with the data of that series. */
+export interface SetBacktestPart
+  extends
+    Pick<PlanMarket, "share" | "grows">,
+    Pick<
+      BacktestInput,
+      "rule" | "dataset" | "markets" | "calendar" | "fees" | "bands"
+    > {}
+
+export interface SetBacktestInput extends Pick<
+  BacktestInput,
+  "reaction" | "locked" | "seed"
+> {
+  /** In the order of the set. */
+  parts: readonly SetBacktestPart[]
+  account: AccountSettings
+}
+
+export interface SetBacktestResult {
+  /** The first open and the last close on the days that were tested. */
+  from: number
+  to: number
+  /** How many days (UTC, as the data is saved) were tested. */
+  days: number
+  account: SetAccountResult
+}
+
+/**
+ * Tests several strategies in one account, as a bot trades them. The head of
+ * `sim/account.ts` says what they share. Only days on which every one of them has a
+ * market are traded: on another day the set would stand for a strategy that nobody
+ * could test. What came before still teaches how far our own odds can be trusted, as in
+ * `runBacktest`. Throws in plain words when the set cannot be tested on this data.
+ */
+export function runSetBacktest({
+  parts,
+  account,
+  seed = FIRST_SEED,
+  ...rest
+}: SetBacktestInput): SetBacktestResult {
+  const runs = parts.map((part) => ({
+    part,
+    run: replayAll({ ...rest, ...part, account, tried: 1 }),
+  }))
+  const dayOf = ({ closeTs }: MarketBars): number => Math.ceil(closeTs / DAY)
+  const [first = new Set<number>(), ...others] = runs.map(
+    ({ run }) => new Set(run.markets.map(dayOf))
+  )
+  const days = new Set(
+    [...first].filter((day) => others.every((known) => known.has(day)))
+  )
+  if (days.size === 0)
+    throw new Error(
+      "There is no day for which every strategy of this set has data."
+    )
+  const isTested = (market: MarketBars): boolean => days.has(dayOf(market))
+  const tested = runs.flatMap(({ run }) => run.markets.filter(isTested))
+  const from = tested.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
+  const to = tested.reduce((ts, one) => Math.max(ts, one.closeTs), from)
+  return {
+    from,
+    to,
+    days: days.size,
+    account: runSetAccount({
+      parts: runs.map(({ part, run }) => ({
+        rule: part.rule,
+        share: part.share,
+        ...(part.grows && { grows: part.grows }),
+        markets: run.wanted.filter(isTested),
+        fees: part.fees ?? STANDARD_FEES,
+        start: startIn(run),
+      })),
+      from,
+      to,
+      settings: account,
+      seed,
     }),
   }
 }

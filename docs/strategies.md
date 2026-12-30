@@ -185,6 +185,12 @@ each strategy and coin from those tests, and a line without one shows the newest
 of that coin. A strategy's own section and the Bot page show the newer of the two and say
 which it is.
 
+**A set of strategies has scores of its own.** Those of its strategies do not tell them: in
+a set they share one cash balance and one stake on a market, and the stake of each follows
+the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
+them together, on the days for which every one of them has data. `docs/bot.md` says how a
+bot trades a set, and `apps/bot/src/parity-set.test.ts` holds the orders of the two together.
+
 ## How a rule buys
 
 The `order` of a rule says how it buys. A strategy version of the catalog that does not buy
