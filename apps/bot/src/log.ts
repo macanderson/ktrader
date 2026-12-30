@@ -56,6 +56,8 @@ export interface LogAbout {
   event: LogEvent
   /** Null when the line is not about a run. */
   runId?: string | null
+  /** More for whoever looks for the cause, such as where in the code it went wrong. Only in the log. */
+  detail?: string
 }
 
 export type Log = (level: Level, message: string, about: LogAbout) => void
@@ -71,7 +73,7 @@ export const jsonLog =
     botId: () => string | null,
     write: (line: string) => void = toStandardOutput
   ): Log =>
-  (level, message, { event, runId = null }) => {
+  (level, message, { event, runId = null, detail }) => {
     const ts = new Date(now()).toISOString()
     const line = {
       ts,
@@ -80,13 +82,14 @@ export const jsonLog =
       botId: botId(),
       runId,
       message: redact(message),
+      ...(detail !== undefined && { detail: redact(detail) }),
     }
     write(`${JSON.stringify(line)}\n`)
   }
 
-/** What went wrong, as one sentence without a key in it. */
+/** What went wrong, as one sentence without a key in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
-  redact(error instanceof Error ? error.message : String(error))
+  redact(error instanceof Error ? error.message || error.name : String(error))
 
 /** The same words, ending like a sentence. */
 export const sentence = (text: string): string =>

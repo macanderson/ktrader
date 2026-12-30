@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process"
+import { closeSync, openSync } from "node:fs"
+import { devNull } from "node:os"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
@@ -41,6 +43,27 @@ describe("keys in a text", () => {
   })
 })
 
+/** Runs a process that fails with nothing but `crash.ts` to say so. */
+function crashWith(fails: string, stdout: "pipe" | number = "pipe") {
+  const crash = new URL("./crash.ts", import.meta.url).href
+  return spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "--eval",
+      `await import(${JSON.stringify(crash)})
+       ${fails}`,
+    ],
+    {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      encoding: "utf8",
+      stdio: ["ignore", stdout, "pipe"],
+    }
+  )
+}
+
 describe("the output of the process", () => {
   it("hides the keys in every message", () => {
     const lines: string[] = []
@@ -57,22 +80,9 @@ describe("the output of the process", () => {
   it.each(["throw error", "await Promise.reject(error)"])(
     "ends with one clean line when nothing else can write it: %s",
     (fails) => {
-      const crash = new URL("./crash.ts", import.meta.url).href
-      const { status, stdout, stderr } = spawnSync(
-        process.execPath,
-        [
-          "--import",
-          "tsx",
-          "--input-type=module",
-          "--eval",
-          `await import(${JSON.stringify(crash)})
-           const error = new Error(${JSON.stringify(SECRETS)})
-           ${fails}`,
-        ],
-        {
-          cwd: fileURLToPath(new URL("..", import.meta.url)),
-          encoding: "utf8",
-        }
+      const { status, stdout, stderr } = crashWith(
+        `const error = new Error(${JSON.stringify(SECRETS)})
+         ${fails}`
       )
       expect(stdout + stderr).not.toMatch(HIDDEN)
       expect(JSON.parse(stdout)).toMatchObject({
@@ -83,4 +93,40 @@ describe("the output of the process", () => {
       expect(status).toBe(1)
     }
   )
+
+  it("says where it crashed, with the code and every error behind it, and no key", () => {
+    const { stdout } = crashWith(
+      `function placeOfTheFault() {
+         const cause = new Error(${JSON.stringify(SECRETS)})
+         return Object.assign(new Error("No answer", { cause }), {
+           code: "ECONNRESET",
+           request: "not for the log",
+         })
+       }
+       throw new AggregateError([placeOfTheFault()])`
+    )
+    const line = JSON.parse(stdout) as { message: string; detail: string }
+    // This error has no words of its own, so it gives its name.
+    expect(line.message).toBe("The bot crashed: AggregateError.")
+    expect(line.detail).toContain("One of several: Error: No answer")
+    expect(line.detail).toContain("at placeOfTheFault")
+    expect(line.detail).toContain("Code: ECONNRESET")
+    expect(line.detail).toContain("Caused by: Error: Could not reach")
+    expect(line.detail).not.toContain("not for the log")
+    expect(stdout).not.toMatch(HIDDEN)
+  })
+
+  it("uses the other output when the first takes nothing", () => {
+    const readOnly = openSync(devNull, "r")
+    try {
+      const { status, stderr } = crashWith(`throw new Error("Lost")`, readOnly)
+      expect(JSON.parse(stderr)).toMatchObject({
+        event: "crashed",
+        message: "The bot crashed: Lost.",
+      })
+      expect(status).toBe(1)
+    } finally {
+      closeSync(readOnly)
+    }
+  })
 })
