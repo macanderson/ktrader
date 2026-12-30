@@ -5,6 +5,7 @@ import type { AccountResult, AccountSettings } from "../account"
 import type { MarketBars } from "../backtest"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
+import { DEFAULT_MONEY, moneySizer } from "../money"
 import type { MoneySizing } from "../money"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
@@ -24,7 +25,7 @@ import {
 import type { DayOutcome, Scaling, Sized } from "./account"
 import { backtestProblem, replayRun, runBacktest } from "./backtest"
 import type { BacktestInput } from "./backtest"
-import { barsFrom, fairMarkets, OPEN, ruleWith } from "./testing"
+import { barsFrom, fairMarkets, OPEN, ruleWith, viewWith } from "./testing"
 import type { Row } from "./testing"
 
 const MINUTE = 60_000
@@ -574,6 +575,86 @@ describe("an account that trades a rule", () => {
         beyondOffer: 1,
       })
     })
+  })
+})
+
+describe("an account of one dollar", () => {
+  /** A favourite: YES costs 80¢ to buy, our own odds say 90%, and it wins unless told otherwise. */
+  const favourite = (changes: Partial<MarketBars> = {}): MarketBars =>
+    barsFrom(
+      Array.from({ length: 15 }, (): Row => [78, 80]),
+      { odds: new Uint16Array(15).fill(9_000), ...changes }
+    )
+  /** A contract at 80¢ costs a fee of 1.12¢: 81.12¢ in all. When it wins it makes 18.88¢. */
+  const COST = 811_200
+  const WON = 188_800
+  const one = (sizing: MoneySizing): AccountSettings =>
+    money(sizing, { start: DOLLAR })
+
+  it.each<[string, MoneySizing]>([
+    // Half of the Kelly stake is 23.5¢ here, a percent is 1¢, and 50¢ pay for no contract at 81.12¢.
+    ["half of the Kelly stake", DEFAULT_ACCOUNT.money.sizing],
+    ["a percent of the account", { kind: "percent", percent: 1 }],
+    ["one contract", { kind: "contracts", contracts: 1 }],
+  ])(
+    "buys one contract of a favourite with %s, as the bot does",
+    (_name, sizing) => {
+      const account = one(sizing)
+      // The bot's own sizer, asked about the same market with the same dollar.
+      const bot = moneySizer(
+        { ...DEFAULT_MONEY, ...account.money },
+        account.start
+      )
+      const seen = viewWith({ bid: 7_800, ask: 8_000, model: 0.9 })
+      expect(bot(BY_ODDS, "yes", 8_000, seen)).toBe(CONTRACT)
+
+      const result = trade(BY_ODDS, [favourite()], account)
+      expect(result).toMatchObject({
+        end: DOLLAR + WON,
+        lowest: DOLLAR - 11_200,
+        fees: 11_200,
+        trades: 1,
+        capped: 0,
+        trimmed: 0,
+        skipped: 0,
+        unstaked: 0,
+      })
+    }
+  )
+
+  it("buys nothing with a sum for a trade that pays for no contract, as the bot does", () => {
+    const account = one({ kind: "dollars", dollars: DOLLAR / 2 })
+    const bot = moneySizer(
+      { ...DEFAULT_MONEY, ...account.money },
+      account.start
+    )
+    const seen = viewWith({ bid: 7_800, ask: 8_000, model: 0.9 })
+    expect(bot(BY_ODDS, "yes", 8_000, seen)).toBe(0)
+    expect(trade(BY_ODDS, [favourite()], account)).toMatchObject({
+      end: DOLLAR,
+      trades: 0,
+      unstaked: 1,
+      skipped: 0,
+    })
+  })
+
+  it("goes on with one contract a day while the cash pays for one, and stays where it is after that", () => {
+    // It wins on the first day and loses on the second. What is left, 37.76¢, pays for no contract on the third.
+    const days = [
+      favourite({ ticker: "TEST-0" }),
+      favourite({ ticker: "TEST-1", openTs: OPEN + DAY, result: "no" }),
+      favourite({ ticker: "TEST-2", openTs: OPEN + 2 * DAY }),
+    ]
+    const result = trade(BY_ODDS, days, one(DEFAULT_ACCOUNT.money.sizing))
+    expect(result).toMatchObject({
+      end: DOLLAR + WON - COST,
+      lowest: DOLLAR + WON - COST,
+      highest: DOLLAR + WON,
+      trades: 2,
+      skipped: 1,
+      unstaked: 0,
+    })
+    expect(result.end).toBe(377_600)
   })
 })
 
