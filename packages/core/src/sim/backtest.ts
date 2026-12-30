@@ -4,6 +4,7 @@
  * `replayMarket` trades one market. This file picks the markets, refuses rules
  * that the data cannot answer for, and breaks the result down.
  */
+import type { AccountSettings } from "../account"
 import type {
   BacktestResult,
   BacktestStats,
@@ -48,6 +49,12 @@ export interface BacktestInput {
   /** What the series charges and which prices it takes, if not the usual. */
   fees?: FeeSchedule
   bands?: PriceBand[]
+  /**
+   * A sum of money to trade the rule with. The markets are then also replayed in
+   * the order they open, on one account, with every trade sized as the bot sizes
+   * it. The numbers per contract stay those of the rule's own size.
+   */
+  account?: AccountSettings
 }
 
 /** Bars longer than this many seconds often go through both of two quotes. */

@@ -1,4 +1,5 @@
 /** Historical data, runs and results. */
+import type { AccountResult } from "./account"
 import type { MarketKind, Side } from "./market"
 import type { CalendarEvent } from "./news"
 import type { Reaction, Rule } from "./rule"
@@ -144,6 +145,8 @@ export interface BacktestResult {
   neededT: number
   /** What the rule asks for and this run left out, because the data does not have it. The bot does not leave it out. */
   ignored?: readonly IgnoredInput[]
+  /** What the rule made of a sum of money, when the run was asked for one. */
+  account?: AccountResult
 }
 
 /** One line of the trial log. Every run counts, including the bad ones. */
