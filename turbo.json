@@ -70,12 +70,27 @@
     "recorder#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/**",
+        "!$TURBO_ROOT$/apps/web/**/node_modules/**",
+        "!$TURBO_ROOT$/apps/web/.turbo/**",
+        "!$TURBO_ROOT$/apps/web/**/.next/**",
+        "!$TURBO_ROOT$/apps/web/next-env.d.ts"
+      ]
     },
     "web#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/cli/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/cli/**",
+        "!$TURBO_ROOT$/apps/cli/node_modules/**",
+        "!$TURBO_ROOT$/apps/cli/.turbo/**",
+        "$TURBO_ROOT$/packages/**",
+        "!$TURBO_ROOT$/packages/*/node_modules/**",
+        "!$TURBO_ROOT$/packages/*/.turbo/**"
+      ]
     },
     "@ktrader/eslint-config#test": {
       "dependsOn": ["transit"],

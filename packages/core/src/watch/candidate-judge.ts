@@ -28,8 +28,13 @@
  * happen while every round closes at the same moments, and it would as soon as a
  * series of another length is kept (`UPDOWN_SERIES`). So a bar that falls between
  * two rounds of a candidate is met at the close of its next round, or not.
+ *
+ * A bar falls with every idea that has earned a place, and not with every candidate
+ * (`isSameIdea`). An agent writes candidates down without asking anybody, so it can
+ * enter a rule that earns ten times, each time a little changed.
  */
 import type { BacktestTrade } from "../backtest"
+import type { Entry } from "../rule"
 import { CENT, CONTRACT, PRICE_ONE } from "../units"
 import type { Micros, Price } from "../units"
 import {
@@ -42,7 +47,11 @@ import type { CandidateTest } from "./candidate"
 import type { CandidateEntry } from "./candidate-list"
 import { BET_PARTS, earnEvidence } from "./evidence"
 
-export const JUDGE_FORM = "j1"
+/**
+ * The first form was "j1". It counted every candidate that had earned its place in the
+ * bar of the others, and it replayed no filter for news.
+ */
+export const JUDGE_FORM = "j2"
 
 /**
  * Room for the fees of one contract, bought and sold: 7% of price × (1 − price) is
@@ -53,7 +62,9 @@ export const FEE_ROOM: Price = 5 * CENT
 
 /**
  * Why a test has ended. A round broke a limit that makes the test fair, so nothing it
- * said before can be trusted to be fair either.
+ * said before can be trusted to be fair either, a place that it had earned included.
+ * `earned` stays all the same: the bars of the others went by it, and the count of
+ * the ideas may not fall (candidate.ts). So whoever goes by a place asks for both.
  *  - `more_contracts`: the round held more contracts than `mostOrders` allows.
  *  - `below_least`: the round fell further below its line than `leastOfRound` allows.
  *  - `no_number`: a trade of the round had no number for what it made.
@@ -69,8 +80,10 @@ export interface CandidateStop {
 /** The moment at which a candidate earned its place, with the numbers that said so. */
 export interface CandidateEarned {
   ts: number
-  /** Candidates that had earned their place before it. */
+  /** The ideas that had earned a place before it, without the one that it repeats: `found` of its bar (`candidateBar`). */
   found: number
+  /** Whether it was the first of its idea (`isSameIdea`). Only such a one lowers the bar of the others. */
+  isNew: boolean
   wealth: number
   bar: number
 }
@@ -83,7 +96,7 @@ export interface JudgedCandidate {
   entry: string
   /**
    * A market counts when it opened at this moment or later: the time of the entry, or
-   * the moment up to which the judge had looked when it first met the entry.
+   * `notBefore` of `startJudgedCandidate` when that is later.
    */
   from: number
   /**
@@ -99,14 +112,19 @@ export interface JudgedCandidate {
   earned: CandidateEarned | null
 }
 
-/** A candidate as the judge first meets it. `through`: every market that closed by then has been judged, or null. */
+/**
+ * A candidate as the judge first meets it.
+ *
+ * @param notBefore No market that opened before this moment counts, however old the entry
+ *   is: the judge has gone past it, or it belongs to another test. Null when there is none.
+ */
 export const startJudgedCandidate = (
   { place, hash, ts }: Pick<CandidateEntry, "place" | "hash" | "ts">,
-  through: number | null
+  notBefore: number | null
 ): JudgedCandidate => ({
   place,
   entry: hash,
-  from: Math.max(ts, through ?? 0),
+  from: Math.max(ts, notBefore ?? 0),
   last: null,
   test: startCandidateTest(BET_PARTS),
   stopped: null,
@@ -120,8 +138,8 @@ export const startJudgedCandidate = (
  * met yet are no problem.
  */
 export function judgedListProblem(
-  entries: readonly Pick<CandidateEntry, "place" | "hash">[],
-  judged: readonly Pick<JudgedCandidate, "place" | "entry">[]
+  entries: readonly Pick<CandidateEntry, "place" | "hash" | "ts">[],
+  judged: readonly Pick<JudgedCandidate, "place" | "entry" | "from">[]
 ): string | null {
   for (const [at, one] of judged.entries()) {
     const entry = entries[at]
@@ -131,6 +149,8 @@ export function judgedListProblem(
       return `The list of candidates ends before place ${one.place.toString()}, and a test was kept for that place.`
     if (entry.place !== one.place || entry.hash !== one.entry)
       return `The entry at place ${one.place.toString()} is not the one that its test was kept for.`
+    if (one.from < entry.ts)
+      return `The test at place ${one.place.toString()} counts markets that opened before its entry was written down.`
   }
   return null
 }
@@ -148,8 +168,8 @@ export interface CandidateRound {
   /** `CandidateEntry.line`: what a contract has to make after fees. */
   line: Price
   /**
-   * The most orders that the round could hold, each of one contract: `Rule.maxEntries`
-   * for every market of it. Known when the round opens.
+   * The most orders that the round could hold, each of one contract: `mostOrdersOf` in
+   * candidate-day.ts. Known when the round opens.
    */
   mostOrders: number
   trades: readonly Pick<BacktestTrade, "pnl" | "qty">[]
@@ -193,10 +213,60 @@ export function evidenceOfRound({
   return earnEvidence(surplus, leastOfRound(line, mostOrders)) ?? "below_least"
 }
 
-/** Candidates that have earned their place so far. */
-export const foundAmong = (
-  judged: readonly Pick<JudgedCandidate, "earned">[]
-): number => judged.filter(({ earned }) => earned !== null).length
+/** What a candidate goes by, and where. Both stand in its entry, so they were there before its first round. */
+export interface CandidateIdea {
+  signal: Entry["kind"]
+  series: readonly string[]
+}
+
+/**
+ * Whether two candidates are one idea in other words: they go by the same kind of
+ * signal, and they share a series. Two that differ in more than that may still trade
+ * alike, but the kinds of signal and the series are few, and no agent can add one. Two
+ * that trade unlike each other may be one idea here: that only keeps a bar higher.
+ */
+export const isSameIdea = (one: CandidateIdea, other: CandidateIdea): boolean =>
+  one.signal === other.signal &&
+  one.series.some((series) => other.series.includes(series))
+
+/** Whether the candidates at these two places are one idea. */
+export type IsRepeat = (place: number, other: number) => boolean
+
+/** `isSameIdea` by place. Yes for a place that is not among them: nobody can say that it is a new idea. */
+export function repeatsAmong(
+  candidates: readonly (CandidateIdea & { place: number })[]
+): IsRepeat {
+  const at = new Map(candidates.map((one) => [one.place, one]))
+  return (place, other) => {
+    const one = at.get(place)
+    const two = at.get(other)
+    return !one || !two || isSameIdea(one, two)
+  }
+}
+
+/** A candidate that has earned its place, as the bars of the others see it. */
+export type CandidateFind = Pick<JudgedCandidate, "place"> &
+  Pick<CandidateEarned, "isNew">
+
+/** The candidates that have earned their place so far. */
+export const findsAmong = (
+  judged: readonly Pick<JudgedCandidate, "place" | "earned">[]
+): CandidateFind[] =>
+  judged.flatMap(({ place, earned }) =>
+    earned ? [{ place, isNew: earned.isNew }] : []
+  )
+
+/** What `finds` do to the bar of the candidate at `place`, which is none of them. */
+export function ideasFoundBefore(
+  place: number,
+  finds: readonly CandidateFind[],
+  isRepeat: IsRepeat
+): Pick<CandidateEarned, "found" | "isNew"> {
+  const ideas = finds.filter((find) => find.isNew).length
+  const isNew = !finds.some((find) => isRepeat(place, find.place))
+  // The first of its idea is among them, whichever it repeats.
+  return { isNew, found: isNew ? ideas : ideas - 1 }
+}
 
 /**
  * One moment of the judge: gives every candidate the round of it that closed at `ts`,
@@ -207,17 +277,18 @@ export const foundAmong = (
  * that close at once.
  *
  * Only a candidate whose round closed at this moment and counted is asked (the head
- * of this file says why). They are asked again until nobody is added: each one that
+ * of this file says why). They are asked again until nobody is added: a new idea that
  * is found lowers the bar of the others at that same moment. The lowest place is
  * asked first, so the same rounds always find the same candidates in the same order.
  *
- * @param accepted The share of all found candidates that may be false: the owner's number.
+ * @param accepted The share of all that is found that may be false: the owner's number.
  */
 export function judgeMoment(
   judged: readonly JudgedCandidate[],
   rounds: readonly CandidateRound[],
   ts: number,
-  accepted: number
+  accepted: number,
+  isRepeat: IsRepeat
 ): JudgedCandidate[] {
   const roundOf = new Map(rounds.map((round) => [round.place, round]))
   /** The places whose round closed at this moment and counted. */
@@ -233,16 +304,18 @@ export function judgeMoment(
     return { ...one, last: ts, test: addToCandidateTest(one.test, evidence) }
   })
 
-  let found = foundAmong(next)
+  const finds = findsAmong(next)
   for (let isAdded = true; isAdded;) {
     isAdded = false
     for (const [at, one] of next.entries()) {
       if (one.earned || !closed.has(one.place)) continue
+      const { place } = one
+      const { found, isNew } = ideasFoundBefore(place, finds, isRepeat)
       const wealth = candidateWealth(one.test)
-      const bar = candidateBar(one.place, found, accepted)
+      const bar = candidateBar(place, found, accepted)
       if (!(wealth >= bar)) continue
-      next[at] = { ...one, earned: { ts, found, wealth, bar } }
-      found += 1
+      next[at] = { ...one, earned: { ts, found, isNew, wealth, bar } }
+      finds.push({ place, isNew })
       isAdded = true
     }
   }
@@ -250,21 +323,27 @@ export function judgeMoment(
 }
 
 /**
- * How far a candidate is on its way to its place, from 0 to 1, while `found`
- * candidates have earned theirs. Evidence multiplies, so the way is measured in
+ * How far a candidate is on its way to its place, from 0 to 1, while `found` ideas
+ * stand before it (`ideasFoundBefore`). Evidence multiplies, so the way is measured in
  * doublings, as `alarmShare` in e-detector.ts measures a sign's: halfway means that
  * its wealth has to grow by as many doublings again. A wealth of 1 or less is no way
  * at all. 1 for a candidate that has earned its place, whatever its wealth is since.
  * 1 also for one that has not: its bar fell to its wealth after its last round, and it
- * is asked at the close of its next one (`judgeMoment`).
- * A test that has ended keeps its number, and can never earn its place.
+ * is asked at the close of its next one (`judgeMoment`). Null for a test that ended
+ * before it had earned its place: it never can.
  */
 export function wayToItsPlace(
-  { test, place, earned }: Pick<JudgedCandidate, "test" | "place" | "earned">,
+  {
+    test,
+    place,
+    earned,
+    stopped,
+  }: Pick<JudgedCandidate, "test" | "place" | "earned" | "stopped">,
   found: number,
   accepted: number
-): number {
+): number | null {
   if (earned) return 1
+  if (stopped) return null
   const wealth = candidateWealth(test)
   // Above 1 / accepted, or out of reach: `candidateBar`.
   const bar = candidateBar(place, found, accepted)

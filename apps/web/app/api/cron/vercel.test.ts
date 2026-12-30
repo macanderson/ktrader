@@ -176,6 +176,15 @@ describe("vercel.json", () => {
     }
   })
 
+  it("gives the two ways in that run a backtest as a job all the time there is", async () => {
+    // The job goes on in the function that answered. `cutOffTs` in `server/capabilities/tools.ts` counts on the same.
+    for (const route of [
+      "app/api/capabilities/[name]/route.ts",
+      "app/api/mcp/route.ts",
+    ])
+      expect((await LIMITS[route]?.())?.maxDuration, route).toBe(LONGEST)
+  })
+
   it("gives the jobs that read whole days the time a day takes", async () => {
     // A day of hourly contracts, the largest there is, in Kalshi's tokens.
     const seconds = 5_400 / BULK_PACE.perSecond

@@ -1,3 +1,4 @@
+import { FILED_AT_ONCE } from "@ktrader/capabilities/approval"
 import { chartInput } from "@ktrader/capabilities/chart"
 import {
   type CapabilityName,
@@ -7,7 +8,8 @@ import {
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
 import { saveBooksCheck } from "@ktrader/db/books-check"
-import { candidateSeriesOf } from "@ktrader/live/candidate-store"
+import { candidateSeriesOf } from "@ktrader/live/candidate-door"
+import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -36,6 +38,8 @@ beforeEach(async () => {
     ...botStatus("paper"),
     paperRecord: null,
   })
+  // A candidate can name a series once a day of it is saved.
+  await saveFirstDays(tools.store)
 })
 
 const isOn = async (): Promise<boolean> =>
@@ -178,6 +182,84 @@ it("says on the card what a change is about", async () => {
   )
 })
 
+describe("the list of changes", () => {
+  interface Page {
+    older: string | null
+    approvals: { id: string; state: string }[]
+  }
+  const readPage = async (before: string | null): Promise<Page> => {
+    const answer = await invoke("approvals_list", { before }, asker)
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    return answer.value.value as Page
+  }
+  const startAndStop = async (times: number): Promise<void> => {
+    for (let n = 0; n < times; n++) {
+      await invoke("bot_start", { side: "real", minutes: null }, asker)
+      await invoke("bot_stop", { side: "real" }, asker)
+    }
+  }
+
+  it("still has the first change after 150 more, and each one once", async () => {
+    let now = NOW
+    vi.spyOn(tools, "now").mockImplementation(() => ++now)
+    await invoke("own_price_save", NOTE, asker)
+    const [first] = await readApprovals(tools.store, OWNER)
+    await startAndStop(75)
+    const pages: Page[] = []
+    do pages.push(await readPage(pages.at(-1)?.older ?? null))
+    while (pages.at(-1)?.older)
+    const all = pages.flatMap(({ approvals }) => approvals)
+    expect(all).toHaveLength(151)
+    expect(new Set(all.map(({ id }) => id)).size).toBe(151)
+    expect(all.at(-1)).toMatchObject({ id: first?.id, state: "done" })
+    // Newest first, so nobody has to walk through the record for the last one.
+    const list = await readApprovals(tools.store, OWNER)
+    expect(all[0]?.id).toBe(list.at(-1)?.id)
+    expect(list.length).toBeLessThan(2 * FILED_AT_ONCE)
+  })
+
+  it("lets two changes at the same moment both happen", async () => {
+    const answers = await Promise.all(
+      [40, 41].map((cents) =>
+        invoke("own_price_save", { ...NOTE, cents }, asker)
+      )
+    )
+    expect(answers.map(({ ok }) => ok)).toEqual([true, true])
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { state: "done" },
+      { state: "done" },
+    ])
+  })
+
+  it("stops a bot although the record cannot be written, and says so in the log", async () => {
+    await startAndStop(FILED_AT_ONCE - 1)
+    await invoke("bot_start", { side: "real", minutes: null }, asker)
+    const loud = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const swap = tools.store.compareAndSwap.bind(tools.store)
+    const broken = vi
+      .spyOn(tools.store, "compareAndSwap")
+      .mockImplementation((...sent) =>
+        sent[0].includes("/changes/")
+          ? Promise.reject(new Error("no answer"))
+          : swap(...sent)
+      )
+    expect(await invoke("bot_stop", { side: "real" }, asker)).toMatchObject({
+      ok: true,
+    })
+    expect(await isOn()).toBe(false)
+    expect(loud.mock.calls.flat().join()).toContain("filing the older changes")
+    expect((await readPage(null)).approvals).toHaveLength(2 * FILED_AT_ONCE)
+    loud.mockRestore()
+    broken.mockRestore()
+  })
+
+  it("says so when there is no such page", async () => {
+    expect(
+      await invoke("approvals_list", { before: "../approvals" }, asker)
+    ).toMatchObject({ ok: false, status: 404 })
+  })
+})
+
 /** One request for each capability that changes something, that this bench can carry out or refuses in words. */
 const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   bot_start: [{ side: "paper", minutes: 30 }, null],
@@ -218,7 +300,9 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     {
       rule: defaultPlan().rule,
       // A series that a candidate can name. Not every kept one is: `CandidateSeries`.
-      series: candidateSeriesOf("updown", NOW).open.slice(0, 1),
+      series: candidateSeriesOf("updown", () => true)
+        .open.slice(0, 1)
+        .map(({ series }) => series),
       claim: "It earns more than it pays.",
     },
     null,
@@ -259,6 +343,7 @@ describe("every capability", () => {
       panes: [{ series: [{ data: "coin_price" }] }],
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
+    backtest_result: { run: "gone" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

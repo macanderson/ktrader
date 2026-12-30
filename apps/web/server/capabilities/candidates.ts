@@ -18,14 +18,19 @@ import type {
   CandidateEntry,
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
+import {
+  type CandidateSeries,
+  entryCountsFrom,
+  readCandidateDoor,
+  seriesCountsFrom,
+} from "@ktrader/live/candidate-door"
 import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
 import {
-  candidateSeriesOf,
   type CandidateWritten,
-  type WaitingSeries,
   wouldWriteCandidateDown,
   writeCandidateDown,
 } from "@ktrader/live/candidate-store"
+import { momentWords } from "@ktrader/live/candidate-tests"
 
 import type { Answer } from "../http"
 
@@ -73,19 +78,22 @@ function told(entry: CandidateEntry) {
   }
 }
 
-/**
- * The series that no candidate can name yet, each with the moment from which it can.
- * Null while that day is not set (`WATCH_WAITS` in `@ktrader/live/gap-signs`).
- */
-export const waitingTold = (waiting: readonly WaitingSeries[]) =>
-  waiting.map(({ series, until }) => ({
-    series,
-    openFrom: until !== null && Math.abs(until) <= LAST_DATE ? at(until) : null,
-  }))
+const openTold = ({ open }: CandidateSeries): string[] =>
+  open.map(({ series }) => series)
+
+/** The series that a candidate can name now and that count only from a later moment (`seriesCountsFrom`). */
+const laterTold = (door: CandidateSeries, now: number) =>
+  openTold(door)
+    .map((series) => ({ series, from: seriesCountsFrom(series) }))
+    .filter(({ from }) => from > now)
+    .map(({ series, from }) => ({ series, from: at(from) }))
 
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async ({ before, most }, { tools }) => {
-    const { list, tests, ...judged } = await readCandidatesStanding(tools.store)
+    const [{ list, tests, ...judged }, door] = await Promise.all([
+      readCandidatesStanding(tools.store),
+      readCandidateDoor(tools.store),
+    ])
     const { entries, problem } = list
     const upTo = Math.min(
       before === null ? Infinity : before - 1,
@@ -94,8 +102,7 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     // By where an entry stands and not by the place it holds: a list that was changed
     // by hand is shown with its problem, and its pages still come to an end.
     const from = Math.max(0, upTo - most)
-    const now = tools.now()
-    const upOrDown = candidateSeriesOf("updown", now)
+    const upOrDown = door("updown")
     // The candidates come last: a model is given the beginning of a long answer only
     // (`forModel`), and what is cut off is then the oldest of the page, never whether
     // the list goes on, its problem or where the judge stands.
@@ -107,11 +114,13 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
       judged,
       // Empty for a kind of market on which no candidate is judged yet.
       replayedOn: {
-        updown: upOrDown.open,
-        above: candidateSeriesOf("above", now).open,
-        range: candidateSeriesOf("range", now).open,
+        updown: openTold(upOrDown),
+        above: openTold(door("above")),
+        range: openTold(door("range")),
       },
-      waitingForATest: waitingTold(upOrDown.waiting),
+      // An entry counts from its own time everywhere else.
+      countsLater: laterTold(upOrDown, tools.now()),
+      withoutASavedDay: upOrDown.unsaved,
       candidates: entries
         .slice(from, upTo)
         // By where an entry stands, as its test is kept: `candidateTestsStanding`.
@@ -154,6 +163,12 @@ const lineProblem = ({ lineCents }: Asked): Answer<never> | null =>
         "The line is finer than a hundredth of a cent. Give it in cents with two decimals at most: 1.5 for a cent and a half."
       )
 
+/** The moment from which markets count for an entry. Null when that is the time of the entry itself. */
+const laterStart = (entry: CandidateEntry): string | null => {
+  const from = entryCountsFrom(entry)
+  return from > entry.ts ? momentWords(from) : null
+}
+
 const STATUS: Partial<
   Record<Extract<CandidateWritten, { ok: false }>["error"], number>
 > = { no_storage: 503, damaged_list: 503, listed: 409, bad_time: 409 }
@@ -169,7 +184,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       const meant = await ruleMeant(input, context)
       if (!meant.ok) return meant
       const { rule, name } = meant.value
-      // What cannot be written down is refused now, and not after the owner said yes.
+      // Refused here and not only by `run`: the log of changes then has no entry that failed.
       const badLine = lineProblem(input)
       if (badLine) return badLine
       const would = await wouldWriteCandidateDown(
@@ -181,7 +196,8 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       // The rule as the entry will hold it, which is how the engine rounds it.
       const held = ruleOf(would.entry.body) ?? rule
       const version = versionOf(held)
-      // Not its place: another candidate may get that one first, and the yes holds all the same.
+      // Not its place: when another candidate gets that one first, `carry` would find another
+      // plan than the one in the log and make no change.
       return plan(
         "Write a rule down as a candidate. The entry can never be changed or taken out. No later candidate has to show less because of it, and most have to show more.",
         // As `candidates_list` will name it: by the catalog's version when the rule is one.
@@ -189,6 +205,10 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
         detail("Rule", plainRule(held)),
         detail(HASH_LABEL, would.entry.bodyHash),
         detail("Replayed on", would.entry.series.join(", ")),
+        detail(
+          "Counts from",
+          laterStart(would.entry) ?? "The moment it is written down"
+        ),
         detail("Has to make", centsWords(priceToCents(would.entry.line))),
         detail("Claim", would.entry.claim)
       )
@@ -196,7 +216,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
     async run(input, context) {
       const meant = await ruleMeant(input, context)
       if (!meant.ok) return meant
-      // A line that is too fine was refused when the request was made (`prepare`).
+      // A line that is too fine was refused by `prepare`.
       const written = await writeCandidateDown(
         context.tools.store,
         wishOf(meant.value.rule, input, context),
@@ -204,7 +224,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       )
       return written.ok
         ? yes(
-            `Wrote the candidate down at place ${written.entry.place.toString()}. Markets that open from now on count for it.`
+            `Wrote the candidate down at place ${written.entry.place.toString()}. Markets that open from ${laterStart(written.entry) ?? "now"} on count for it.`
           )
         : refused(written)
     },

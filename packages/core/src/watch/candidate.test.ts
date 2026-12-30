@@ -6,13 +6,24 @@ import {
   candidateBar,
   candidateShare,
   candidateWealth,
-  hasEarnedItsPlace,
-  shareSpent,
   startCandidateTest,
 } from "./candidate"
 import type { CandidateTest } from "./candidate"
+import { ideasFoundBefore } from "./candidate-judge"
+import type { CandidateFind, IsRepeat } from "./candidate-judge"
 import { addEvidence, eDetectorLevel, startEDetector } from "./e-detector"
 import { BET_PARTS, earnEvidence, roundsToSee } from "./evidence"
+
+/** What the shares of the first `places` candidates sum to. It is below 1 for every list. */
+const shareSpent = (places: number): number =>
+  1 - Math.LN2 / Math.log(places + 2)
+
+const isAtItsBar = (
+  test: CandidateTest,
+  place: number,
+  found: number,
+  accepted: number
+): boolean => candidateWealth(test) >= candidateBar(place, found, accepted)
 
 describe("the share of the budget that a candidate gets", () => {
   it("falls from place to place and is never zero", () => {
@@ -23,7 +34,7 @@ describe("the share of the budget that a candidate gets", () => {
   })
 
   it.each([1, 2, 10, 100, 5_000])(
-    "sums to what `shareSpent` says over the first %i places",
+    "sums to 1 less log 2 over log (places + 2) over the first %i places",
     (places) => {
       let sum = 0
       for (let place = 1; place <= places; place++) sum += candidateShare(place)
@@ -53,7 +64,6 @@ describe("the share of the budget that a candidate gets", () => {
     "is nothing for the place %s, which is none",
     (place) => {
       expect(candidateShare(place)).toBe(0)
-      expect(shareSpent(place)).toBe(0)
     }
   )
 })
@@ -85,12 +95,12 @@ describe("the bar that a candidate has to reach", () => {
     const almost: CandidateTest = { parts: [9.99], seen: 40, refused: 0 }
     const there: CandidateTest = { parts: [10], seen: 40, refused: 0 }
     for (const found of [0, 30, 1e9]) {
-      expect(hasEarnedItsPlace(even, 1, found, 0.1)).toBe(false)
-      expect(hasEarnedItsPlace(against, 1, found, 0.1)).toBe(false)
-      expect(hasEarnedItsPlace(almost, 1, found, 0.1)).toBe(false)
+      expect(isAtItsBar(even, 1, found, 0.1)).toBe(false)
+      expect(isAtItsBar(against, 1, found, 0.1)).toBe(false)
+      expect(isAtItsBar(almost, 1, found, 0.1)).toBe(false)
     }
-    expect(hasEarnedItsPlace(there, 1, 0, 0.1)).toBe(false)
-    expect(hasEarnedItsPlace(there, 1, 2, 0.1)).toBe(true)
+    expect(isAtItsBar(there, 1, 0, 0.1)).toBe(false)
+    expect(isAtItsBar(there, 1, 2, 0.1)).toBe(true)
   })
 
   it("rises with the place, and costs the thousandth about four times the rounds of the first", () => {
@@ -116,7 +126,7 @@ describe("the bar that a candidate has to reach", () => {
       seen: 1,
       refused: 0,
     }
-    expect(hasEarnedItsPlace(rich, place, found, accepted)).toBe(false)
+    expect(isAtItsBar(rich, place, found, accepted)).toBe(false)
   })
 })
 
@@ -173,15 +183,17 @@ describe("the wealth of a candidate", () => {
  * One run of the rule on made-up rounds. `rounds[round][candidate]` is the evidence, and
  * the candidate at index i has place i + 1. A candidate stops collecting once it has
  * earned its place. Within a round the candidates are looked at again after each
- * finding, because a finding lowers the bar of the others.
+ * finding, because a new idea lowers the bar of the others.
  */
 function run(
   rounds: readonly (readonly (readonly number[])[])[],
-  accepted: number
+  accepted: number,
+  isRepeat: IsRepeat = () => false
 ): { found: number[]; wealthWhenFound: Map<number, number>; last: number[] } {
   const many = rounds[0]?.length ?? 0
   const parts = rounds[0]?.[0]?.length ?? 1
   const tests = Array.from({ length: many }, () => startCandidateTest(parts))
+  const finds: CandidateFind[] = []
   const found: number[] = []
   const wealthWhenFound = new Map<number, number>()
   for (const round of rounds) {
@@ -194,8 +206,11 @@ function run(
       again = false
       tests.forEach((test, index) => {
         if (found.includes(index)) return
-        if (!hasEarnedItsPlace(test, index + 1, found.length, accepted)) return
+        const place = index + 1
+        const before = ideasFoundBefore(place, finds, isRepeat)
+        if (!isAtItsBar(test, place, before.found, accepted)) return
         wealthWhenFound.set(index, candidateWealth(test))
+        finds.push({ place, isNew: before.isNew })
         found.push(index)
         again = true
       })
@@ -287,6 +302,51 @@ describe("the guarantee, counted on every path of a small world", () => {
       )
     }
   )
+
+  it("keeps it below what was accepted of the ideas, when a rule that earns is entered three times", () => {
+    // Candidates 1 to 3 are one rule with an edge. 4 and 5 have none.
+    const FALSE_ONES = [3, 4]
+    const ideaOf = (index: number): number => (index < 3 ? 0 : index)
+    const isRepeat: IsRepeat = (place, other) =>
+      ideaOf(place - 1) === ideaOf(other - 1)
+    let paths = 0
+    let falseShare = 0
+    let withFalse = 0
+    for (const path of everyPath(2, ROUNDS)) {
+      const { found, wealthWhenFound } = run(
+        path.map(([one = false, two = false]) => [
+          [2],
+          [2],
+          [2],
+          ALL_OR_NOTHING(one),
+          ALL_OR_NOTHING(two),
+        ]),
+        ACCEPTED,
+        isRepeat
+      )
+      const falseFound = found.filter((index) => FALSE_ONES.includes(index))
+      const share =
+        falseFound.length / Math.max(new Set(found.map(ideaOf)).size, 1)
+      const limit = falseFound.reduce(
+        (sum, index) =>
+          sum +
+          ACCEPTED *
+            candidateShare(index + 1) *
+            (wealthWhenFound.get(index) ?? 0),
+        0
+      )
+      // With each copy counted, the path on which candidate 4 wins every time breaks this.
+      expect(share).toBeLessThanOrEqual(limit + 1e-12)
+      expect(found).toEqual(expect.arrayContaining([0, 1, 2]))
+      paths++
+      falseShare += share
+      if (falseFound.length > 0) withFalse++
+    }
+    expect(withFalse).toBeGreaterThan(0)
+    expect(falseShare / paths).toBeLessThanOrEqual(
+      ACCEPTED * (candidateShare(4) + candidateShare(5))
+    )
+  })
 
   it("finds a false one on some path, so the count above is not empty", () => {
     const heads = Array.from({ length: ROUNDS }, () => [
