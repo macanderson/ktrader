@@ -16,7 +16,8 @@ import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import { detail, plan, ruleDetails } from "./change-words"
 
-export const changes: Changes = {
+/** Every change but that of the candidates, which `candidates.ts` holds beside its reader. */
+export const changes: Omit<Changes, "candidate_write"> = {
   ...botChanges,
 
   own_price_save: {

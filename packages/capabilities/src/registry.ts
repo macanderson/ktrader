@@ -7,6 +7,10 @@
  * route or reader it covers. Nothing else has to change.
  */
 import { ruleSchema } from "@ktrader/core/rules/schema"
+import {
+  MOST_CANDIDATE_SERIES,
+  MOST_CLAIM_LENGTH,
+} from "@ktrader/core/watch/candidate-list"
 import { z } from "zod"
 
 import {
@@ -402,6 +406,56 @@ export const CAPABILITIES = {
     saidAs: ["remove"],
     input: z.strictObject({
       ruleId: z.string().min(1).max(200),
+    }),
+  }),
+  candidates_list: capability({
+    title: "List candidate rules",
+    description:
+      "Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written down, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place has to show more before the rule is proposed. Also names the series that a candidate of each kind can name, and those that wait for a test and cannot be named yet, each with the time from which it can once that is set. Says so when the stored list cannot be trusted.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      before: z
+        .int()
+        .min(2)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(100).default(20),
+    }),
+  }),
+  candidate_write: capability({
+    title: "Write a candidate rule down",
+    description:
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out, and every later candidate has to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({
+      strategy: strategy.optional(),
+      rule: ruleSchema.optional().describe("A new rule, whole."),
+      series: z
+        .array(z.string().min(1).max(64))
+        .min(1)
+        .max(MOST_CANDIDATE_SERIES)
+        .describe(
+          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn".'
+        ),
+      claim: z
+        .string()
+        .trim()
+        .min(1)
+        .max(MOST_CLAIM_LENGTH)
+        .describe(
+          "What the rule claims and why it should earn, in a sentence or two."
+        ),
+      lineCents: z
+        .number()
+        .min(0)
+        .max(99.99)
+        .default(0)
+        .describe(
+          "What one contract has to make on average after fees before the rule counts as earning, in cents with two decimals at most: 1.5 for a cent and a half."
+        ),
     }),
   }),
 
