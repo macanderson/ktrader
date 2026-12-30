@@ -38,6 +38,7 @@ import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { addSignals, windowTicker } from "@ktrader/live/testing/bot-log"
 import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -363,6 +364,24 @@ describe("GET /api/cron/watch", () => {
     expect(Object.keys((await readGapSigns(store))?.signs ?? {})).toEqual([
       "eth-15m",
     ])
+    expect(offline).not.toHaveBeenCalled()
+  })
+
+  it("asks for the database only once a round of a bot has closed, and is well without one", async () => {
+    const store = blobLike()
+    const round = (closeTs: number) =>
+      addSignals(store, [
+        { ticker: windowTicker("KXETH15M", closeTs), closeTs },
+      ])
+    connect(store)
+    await round(NOW + 10 * 60 * SECOND)
+    expect((await call<WatchDid>("watch")).report.missing).toEqual([])
+    // The clock went on while the first call was answered.
+    vi.setSystemTime(NOW + 15 * 60 * SECOND)
+    const { status, report } = await call<WatchDid>("watch")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.left).toMatch(/no database/)
     expect(offline).not.toHaveBeenCalled()
   })
 })

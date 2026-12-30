@@ -1,10 +1,17 @@
 /**
  * The settings that follow the person: what their account holds, and one change
  * to it. Which settings there are, what each accepts and what it needs is in
- * `lib/settings/registry.ts`. Nothing here knows any of them by name.
+ * `lib/settings/registry.ts`. Nothing here knows any of them by name, but the two that
+ * the watch goes by: it reads them from a document, which has to follow at once.
  */
-import type { Db, Viewer } from "@ktrader/db"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+  watchChoiceOf,
+} from "@ktrader/core/watch/false-alarms"
+import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { readSettings, saveSetting } from "@ktrader/db"
+import { saveWatchChoice } from "@ktrader/live/watch-state"
 
 import { lockedSettings, mayUse } from "../../../lib/settings/access"
 import type { AccountReading, SettingsRefusal } from "../../../lib/settings/api"
@@ -15,9 +22,11 @@ import {
   findSetting,
   validSettings,
 } from "../../../lib/settings/values"
+import { logError } from "../../../server/log"
 
 export interface SettingsTools {
   viewer: Viewer
+  store: DocumentStore
   /** Null when no database is connected. */
   openDb(): Promise<Db | null>
   now(): number
@@ -37,7 +46,7 @@ const refuse = (
 export async function readAccount({
   viewer,
   openDb,
-}: SettingsTools): Promise<Answer> {
+}: Pick<SettingsTools, "viewer" | "openDb">): Promise<Answer> {
   const locked = lockedSettings(viewer)
   const db = await openDb()
   const account = viewer.userId
@@ -111,5 +120,22 @@ export async function saveAccount(
   const now = tools.now()
   for (const [key, value] of known)
     await saveSetting(db, tools.viewer, key, value, now)
+  if (
+    known.some(([key]) => key === FALSE_ALARMS_KEY || key === TELLS_DOUBT_KEY)
+  )
+    await tellWatch(tools, db)
   return readAccount({ ...tools, openDb: () => Promise.resolve(db) })
+}
+
+/** Has the watch go by what is saved now. The watch is the owner's, and only the owner has its settings (`needs`). */
+async function tellWatch(
+  { store, viewer }: SettingsTools,
+  db: Db
+): Promise<void> {
+  try {
+    await saveWatchChoice(store, watchChoiceOf(await readSettings(db, viewer)))
+  } catch (error) {
+    // It is saved all the same, and the watch job reads it there with the next round of a bot.
+    logError("telling the watch of a new setting", error)
+  }
 }

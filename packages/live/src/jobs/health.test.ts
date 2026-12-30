@@ -31,6 +31,7 @@ import { ONE } from "../testing/candidate-days"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
+import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
@@ -128,6 +129,23 @@ const look = (now = NOW, hasDatabase = true) =>
   jobsHealth({ store, now, viewer: OWNER, hasDatabase })
 
 describe("jobsHealth", () => {
+  it("passes on what the watch has to tell for a week, and calls it no fault", async () => {
+    const news = (id: string, ts: number) => ({
+      id,
+      ts,
+      title: "an edge may have faded",
+      text: "Test",
+    })
+    const [old, fresh] = [news("a", NOW - 7 * DAY), news("b", NOW - 6 * DAY)]
+    await watchStateDocument.save(store, {
+      falseAlarmsAYear: 1,
+      tellsDoubt: false,
+      resultDetectors: 0,
+      news: [old, fresh],
+    })
+    expect(await look()).toMatchObject({ ok: true, late: [], news: [fresh] })
+  })
+
   it("is well when every job did its work", async () => {
     const health = await look()
     expect(health).toMatchObject({
@@ -137,6 +155,7 @@ describe("jobsHealth", () => {
       problems: [],
       missing: [],
       incompleteDays: [],
+      news: [],
     })
     expect(health.jobs.minute).toEqual({
       lastTs: NOW - MINUTE,
