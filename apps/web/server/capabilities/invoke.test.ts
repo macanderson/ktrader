@@ -7,7 +7,8 @@ import {
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
-import { candidateSeriesOf } from "@ktrader/live/candidate-store"
+import { candidateSeriesOf } from "@ktrader/live/candidate-door"
+import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -36,6 +37,8 @@ beforeEach(async () => {
     ...botStatus("paper"),
     paperRecord: null,
   })
+  // A candidate can name a series once a day of it is saved.
+  await saveFirstDays(tools.store)
 })
 
 const isOn = async (): Promise<boolean> =>
@@ -296,7 +299,9 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     {
       rule: defaultPlan().rule,
       // A series that a candidate can name. Not every kept one is: `CandidateSeries`.
-      series: candidateSeriesOf("updown", NOW).open.slice(0, 1),
+      series: candidateSeriesOf("updown", () => true)
+        .open.slice(0, 1)
+        .map(({ series }) => series),
       claim: "It earns more than it pays.",
     },
     null,
@@ -337,6 +342,7 @@ describe("every capability", () => {
       panes: [{ series: [{ data: "coin_price" }] }],
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
+    backtest_result: { run: "gone" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

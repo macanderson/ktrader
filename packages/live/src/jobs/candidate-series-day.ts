@@ -4,44 +4,41 @@
  *
  * Everything here is decided before a market of the day is replayed, and from what the
  * store holds alone. What a series can lack on a day (`CandidateGapReason`):
- *  - the watch waits with it (`watchWaitsUntil`): nothing of it is read;
- *  - its saved day: the history job is not past it, or a listed shard cannot be read;
+ *  - a day that counts for no candidate (`seriesCountsFrom`): nothing of it is read;
+ *  - its saved day: the history job is not past it, or it is and the day is gone or
+ *    damaged (`seriesDayProblem`);
  *  - the odds of the nightly numbers, for a rule that goes by them;
+ *  - the times at which news was due, for a rule that stays out then;
  *  - the trust in our odds at the open of every market, for a rule that reads it.
  * Each comes with whether it can still come, which is what the judge waits on
  * (`candidateDayWaitsFor`).
  *
- * A day that the history job is past and that has no shard is a day without markets,
- * as for the watch job (`watch.ts`). A list of saved days that was lost reads the
- * same: that job tells of it for every series whose sign has begun.
+ * A day is one without markets only when the list of saved days says so
+ * (`DatasetManifest.emptyDays`). The history job writes that line once the list holds a
+ * day with markets, and no candidate can name a series before (`candidate-door.ts`).
+ * So a day that the job is past and that the list does not name is lost.
  */
 import type { MarketBars } from "@ktrader/core"
 import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { seriesDayProblem } from "@ktrader/core/watch/candidate-day"
 import type { LeftOutFor, SeriesDay } from "@ktrader/core/watch/candidate-day"
-import type { DatasetShard, DocumentStore } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, upDownOf } from "@ktrader/kalshi/coins"
 
-import type { CandidateGapReason, LackingPart } from "../candidate-tests"
-import { watchWaitsUntil } from "../gap-signs"
+import { seriesCountsFrom } from "../candidate-door"
+import type { CandidateGapReason, LackingPart } from "../candidate-gaps"
+import type { QuietTimes } from "../news-days"
 import { keptTrustOn, readTrust } from "../trust"
 import type { TrustState } from "../trust"
 import { DATASETS } from "./history"
 import type { HistoryState } from "./history"
+import { NIGHTLY_COINS } from "./nights"
+import { dayOfClose } from "./saved-days"
 
+const MINUTE = 60_000
 const DAY = 86_400_000
-
-/** The UTC day that a shard holds, in days since 1970: its markets close after that midnight and by the next. */
-const placeOf = ({ to }: Pick<DatasetShard, "to">): number =>
-  Math.ceil(to / DAY) - 1
-
-/** What other jobs have written that a day of the judge rests on. */
-export interface CandidateUpstream {
-  history: HistoryState
-  /** By `Coin.id`: `NightsState.nights`. A coin that is not in it has no nightly numbers. */
-  nights: Readonly<Record<string, number>>
-}
 
 /** What the candidates of one day read of one series. */
 export interface CandidateWants {
@@ -50,6 +47,11 @@ export interface CandidateWants {
   /** The trust in the odds of the fixed numbers, and in those of the nightly ones. */
   fixedTrust: boolean
   nightlyTrust: boolean
+  /**
+   * `readQuietTimes` of the day, when a rule stays out around news. It is the same for
+   * every series, so the judge reads it once. Not there when no rule asks for it.
+   */
+  quietTimes?: QuietTimes | null
 }
 
 export interface CandidateSeriesRead {
@@ -60,18 +62,18 @@ export interface CandidateSeriesRead {
 
 /**
  * The markets of one series that the history job saved for the UTC day `place`
- * (`placeOf`), and what of them is not at hand. Read the history state before this is
+ * (`dayOfClose`), and what of them is not at hand. Read the history state before this is
  * called: the list of saved days that is read here is then at least as far along.
  *
- * @param waitsUntil `watchWaitsUntil`, which is what runs. A test gives another.
+ * @param countsFrom `seriesCountsFrom`, which is what runs. A test gives another.
  */
 export async function readCandidateSeriesDay(
   store: DocumentStore,
-  { history, nights }: CandidateUpstream,
+  history: HistoryState,
   series: string,
   place: number,
   wants: CandidateWants,
-  waitsUntil: typeof watchWaitsUntil = watchWaitsUntil
+  countsFrom: typeof seriesCountsFrom = seriesCountsFrom
 ): Promise<CandidateSeriesRead> {
   const dayStart = place * DAY
   const dayEnd = dayStart + DAY
@@ -83,11 +85,14 @@ export async function readCandidateSeriesDay(
   ): void => {
     lacking.push({ series, who, why, canCome })
   }
+  // 0 for a series that nobody keeps any more: it has no market.
+  const lengthMs = (upDownOf(series)?.minutes ?? 0) * MINUTE
   const trusts = new Map<Numbers, TrustState>()
   const read = (markets: readonly MarketBars[]): CandidateSeriesRead => ({
     lacking,
     day: {
       series,
+      lengthMs,
       markets,
       leftOut: [...new Set(lacking.map(({ who }) => who))],
       trustIn(numbers, openTs) {
@@ -100,13 +105,21 @@ export async function readCandidateSeriesDay(
           )
         return kept
       },
+      isQuiet(ts) {
+        // The same.
+        if (!wants.quietTimes)
+          throw new Error(
+            "The judge of the candidates was asked for the news of a day that it had found missing."
+          )
+        return wants.quietTimes(ts)
+      },
     },
   })
 
-  const until = waitsUntil(series)
-  // Only a day that begins when the wait is over: nothing of a market from before is read.
-  if (until === null || dayStart < until) {
-    lack("every", "watch_waits", false)
+  // No entry counts before that moment (`entryCountsFrom`), so no run asks for such a day.
+  // This is the lock: whatever a stored test says, none of its markets is read.
+  if (dayStart < countsFrom(series)) {
+    lack("every", "set_aside", false)
     return read([])
   }
   const plan = DATASETS.find((one) => one.series === series)
@@ -120,27 +133,46 @@ export async function readCandidateSeriesDay(
     return read([])
   }
   const manifest = await loadDataset(store, plan.id)
+  const isOfTheDay = ({ to }: { to: number }): boolean =>
+    dayOfClose(to) === place
+  const shards = manifest?.shards.filter(isOfTheDay) ?? []
+  if (
+    !manifest ||
+    (shards.length === 0 && !manifest.emptyDays?.some(isOfTheDay))
+  ) {
+    lack("every", "lost_days", true)
+    return read([])
+  }
   const markets: MarketBars[] = []
-  for (const shard of manifest?.shards ?? []) {
-    if (placeOf(shard) !== place) continue
-    const packed = manifest && (await readShard(store, manifest, shard))
+  for (const shard of shards) {
+    const packed = await readShard(store, manifest, shard)
     if (!packed) {
       // Never a part of a day: a candidate would have a round of half its markets.
-      lack("every", "no_days", true)
+      lack("every", "lost_days", true)
       return read([])
     }
     markets.push(...unpackBars(packed))
   }
   if (markets.length === 0) return read(markets)
+  if (
+    seriesDayProblem({ lengthMs, markets }) !== null ||
+    markets.some(({ closeTs }) => dayOfClose(closeTs) !== place)
+  ) {
+    lack("every", "lost_days", true)
+    return read([])
+  }
 
-  // A coin gets nightly numbers only when the code gives it a model: none come by waiting.
-  const hasNights = nights[coinOfTicker(series)?.id ?? ""] !== undefined
+  // By the code, and not by "jobs/nights.json": without that document, or with one that
+  // cannot be read, every coin would look like one that never gets nightly numbers.
+  const coin = coinOfTicker(series)?.id
+  const hasNights = NIGHTLY_COINS.some(({ id }) => id === coin)
   if (wants.nightly && !markets.every(hasNightlyOdds))
     lack(
       "nightly",
       "no_nightly_odds",
       hasNights && (history.nightly?.[plan.id] ?? 0) < dayEnd
     )
+  if (wants.quietTimes === null) lack("skips_news", "no_calendar", false)
   const lastClose = markets.reduce(
     (last, { closeTs }) => Math.max(last, closeTs),
     -Infinity

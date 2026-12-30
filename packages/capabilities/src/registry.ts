@@ -6,7 +6,9 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
+import { MOST_QTY, qtyToContracts } from "@ktrader/core/units"
 import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
@@ -28,6 +30,12 @@ const side = z
   .describe("Which bot: the one with real money or the one on paper.")
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
+const day = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe(`${what} A day in UTC, as 2026-11-30.`)
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -160,6 +168,36 @@ const sizing = z.discriminatedUnion("kind", [
   }),
 ])
 
+/** How a Kelly stake follows the measured edge. What is left out stays, or is what a new account has. */
+const followsEdge = z.strictObject({
+  follows: z.boolean().optional(),
+  priorOrders: z
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .optional()
+    .describe(
+      "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
+    ),
+  halfLifeDays: z
+    .int()
+    .min(1)
+    .max(36_500)
+    .optional()
+    .describe("Days until a result counts half."),
+})
+
+/** How many of the newest open days `backtest_run` reads when nobody says which. */
+export const DAYS_OF_A_BACKTEST = 30
+
+const asJob = z
+  .boolean()
+  .default(false)
+  .describe(
+    "Answer at once with the id of the run and go on without anybody waiting. backtest_result has the result."
+  )
+
+/** The inputs of the Backtest page. What is left out is what the page opens with. */
 const testDays = {
   dataset: z
     .string()
@@ -169,8 +207,10 @@ const testDays = {
     .number()
     .min(0)
     .max(60)
-    .default(1)
-    .describe("Time between the signal and the order."),
+    .optional()
+    .describe(
+      `Time between the signal and the order. Left out: ${BOT_REACTION.delayMs / 1_000} for the bot, ${HAND_REACTION.delayMs / 1_000} by hand.`
+    ),
   by: z
     .enum(["bot", "hand"])
     .default("bot")
@@ -181,12 +221,33 @@ const testDays = {
     .strictObject({
       startDollars: z.number().min(0.01).max(1_000_000_000).default(100),
       sizing: sizing.default({ kind: "kelly", fraction: 0.5 }),
-      mostContracts: z
-        .int()
-        .min(1)
+      minTradeDollars: z
+        .number()
+        .min(0)
+        .max(1_000_000)
+        .default(0)
+        .describe("A smaller stake is raised to this. 0 for none."),
+      maxTradeDollars: z
+        .number()
+        .min(0.01)
+        .max(1_000_000)
         .nullable()
         .default(null)
-        .describe("Most contracts in one order. Null for no bound."),
+        .describe("A larger stake is cut to this. Null for no largest trade."),
+      mostContracts: z
+        .number()
+        .min(0.01)
+        .max(qtyToContracts(MOST_QTY))
+        .nullable()
+        .default(null)
+        .describe(
+          "Most contracts in one order, to the hundredth. Null for no bound."
+        ),
+      followsEdge: followsEdge
+        .prefault({})
+        .describe(
+          "Whether a Kelly stake follows the edge that the trades of the test bring in, as the bot's does. It does unless this says no."
+        ),
     })
     .prefault({})
     .describe("What the same trades make of a sum of money."),
@@ -364,29 +425,52 @@ export const CAPABILITIES = {
   backtest_run: capability({
     title: "Run a backtest",
     description:
-      "Replays a strategy or a new rule on the open days and answers with the result. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. Give either strategy or rule.",
+      "Replays a strategy or a new rule on the open days and answers with the result, the days it read, and what the runs so far ask of it. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. A run over many days, or on hourly levels, can take minutes: use asJob then. When the connection breaks before the answer, do not start it again: newestRuns in backtest_setup has its id for backtest_result. Give either strategy or rule.",
     needs: "backtest",
     effect: "study",
     input: z.strictObject({
       ...testDays,
       strategy: strategy.optional(),
       rule: ruleSchema.optional().describe("A new rule, whole."),
+      firstDay: day("The first day to test on."),
+      lastDay: day(
+        "The last day to test on. Left out: the newest open day. A locked day is refused."
+      ),
       lastDays: z
         .int()
         .min(1)
         .max(365)
-        .default(30)
-        .describe("How many of the newest open days."),
+        .optional()
+        .describe(
+          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
+        ),
+      asJob,
+    }),
+  }),
+  backtest_result: capability({
+    title: "Read the result of a backtest",
+    description:
+      "The answer of a run that backtest_run or backtest_look started, also when it runs as a job or when the connection broke before the answer came. Says so while the run is still at work. Reading is no new run and is not counted.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      run: z
+        .string()
+        .regex(/^[\w-]{1,100}$/)
+        .describe(
+          "The id of the run, from the capability that started it or from newestRuns in backtest_setup."
+        ),
     }),
   }),
   backtest_look: capability({
     title: "Use the one look at the locked weeks",
     description:
-      "Runs a committed rule on the locked weeks. A rule gets this once, ever.",
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever. It can take minutes: use asJob then. When the connection breaks before the answer, newestRuns in backtest_setup has the id of the run for backtest_result.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
       ...testDays,
+      asJob,
       ruleId: z
         .string()
         .max(200)
@@ -418,7 +502,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much before its rule is proposed, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also names the series a candidate can name, and those that wait for a test, each with the time it opens once that is set. system_health says whether the judge still runs.',
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much to be earned, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -445,7 +529,7 @@ export const CAPABILITIES = {
         .min(1)
         .max(MOST_CANDIDATE_SERIES)
         .describe(
-          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn".'
+          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn". Their contracts have to trade for the same time: write a candidate down for each length.'
         ),
       claim: z
         .string()
@@ -576,24 +660,7 @@ export const CAPABILITIES = {
         .describe("Null for no largest trade."),
       minTradePercent: percent,
       maxTradePercent: percent,
-      followsEdge: z
-        .strictObject({
-          follows: z.boolean().optional(),
-          priorOrders: z
-            .int()
-            .min(0)
-            .max(1_000_000)
-            .optional()
-            .describe(
-              "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
-            ),
-          halfLifeDays: z
-            .int()
-            .min(1)
-            .max(36_500)
-            .optional()
-            .describe("Days until a result counts half."),
-        })
+      followsEdge: followsEdge
         .optional()
         .describe(
           "Whether a Kelly stake follows the edge that the bot's own trades bring in."
