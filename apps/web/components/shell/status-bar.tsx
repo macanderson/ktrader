@@ -22,6 +22,7 @@ import { TimerIcon } from "lucide-react"
 import Link from "next/link"
 
 import type { Accounts } from "@/app/bot/api"
+import { AgentPanel } from "@/components/agent/panel"
 import { useClock } from "@/components/live-provider"
 import {
   CallAndTotals,
@@ -70,6 +71,7 @@ export function StatusBar({
         <div className="flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6 xl:ml-auto">
           <TimeLeftInWindow />
           <TimeOfDay />
+          <AgentPanel />
           {account}
         </div>
       </div>

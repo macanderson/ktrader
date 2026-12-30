@@ -39,6 +39,11 @@ ROLES = {
     "size-mid": (SKY["400"], "#3A8ACB", "Medium orders"),
     "size-whale": (SKY["300"], SKY["600"], "Large orders"),
     "size-mega": (SKY["200"], SKY["800"], "Very large orders"),
+    # Told apart by every kind of colour blindness. None is near mint or coral, which mean money.
+    "line-1": ("#338CED", "#257DE0", "The second line of a chart that was asked for"),
+    "line-2": ("#E76624", "#E0641F", "The third"),
+    "line-3": ("#9887EF", "#6A4CE2", "The fourth"),
+    "line-4": ("#E24D8B", "#D6478A", "The fifth"),
     "warn": (AMBER["400"], AMBER["700"], "Warnings, as text"),
     "warn-solid": (AMBER["400"], AMBER["400"], "Warning fills"),
 }
@@ -51,7 +56,7 @@ WASHES = {
 }
 PAIRS = [  # text or mark, ground, least contrast
     *[(t, g, 4.5) for t in ("foreground", "soft", "muted-foreground", "up", "down", "warn") for g in ("background", "card", "muted")],
-    *[(t, g, 3) for t in ("up-mark", "down-mark", "model-mark", "market", "input", "ring", "faint", "size-mid", "size-whale", "size-mega") for g in ("background", "card")],
+    *[(t, g, 3) for t in ("up-mark", "down-mark", "model-mark", "market", "input", "ring", "faint", "size-mid", "size-whale", "size-mega", "line-1", "line-2", "line-3", "line-4") for g in ("background", "card")],
     ("up-ink", "up-solid", 4.5),
     ("up-ink-soft", "up-solid", 4.5),
     ("down-ink", "down-solid", 4.5),
@@ -153,6 +158,7 @@ def shadcn():
             ("destructive", "var(--down)"), None,
             ("model-mark", v["model-mark"]), ("market", v["market"]), None,
             *[(k, v[k]) for k in ("size-retail", "size-mid", "size-whale", "size-mega")], None,
+            *[(k, v[k]) for k in ("line-1", "line-2", "line-3", "line-4")], None,
             *[(k, v[k]) for k in ("warn", "warn-solid", "warn-wash")], None,
             ("chart-1", "var(--model-mark)"), ("chart-2", "var(--market)"), ("chart-3", "var(--up-mark)"),
             ("chart-4", "var(--down-mark)"), ("chart-5", "var(--size-mid)"), None,

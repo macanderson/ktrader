@@ -13,6 +13,7 @@ import type { NextRequest } from "next/server"
 import { decide, routeClassOf } from "./lib/owner/gate"
 import { deploymentLock } from "./lib/owner/deployment"
 import {
+  carriesAgentToken,
   carriesJobSecret,
   needsSecureCookie,
   SESSION_COOKIE,
@@ -58,6 +59,12 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     hasJobSecret:
       lock.state !== "open" &&
       (await carriesJobSecret(
+        request.headers.get("authorization"),
+        process.env
+      )),
+    hasAgentToken:
+      lock.state !== "open" &&
+      (await carriesAgentToken(
         request.headers.get("authorization"),
         process.env
       )),

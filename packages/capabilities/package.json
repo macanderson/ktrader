@@ -1,0 +1,28 @@
+{
+  "name": "@ktrader/capabilities",
+  "version": "0.0.0",
+  "description": "Everything ktrader's backend can do, once: the contracts that the agent, MCP, the CLI and HTTP share, and the rules of an approval",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

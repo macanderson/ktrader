@@ -15,7 +15,8 @@ possible, and this document is the design that each of them is built against:
 | ------------------------------------------------------------- | ------------------------------------------ |
 | The rule for who may use a capability                         | `packages/core/src/platform/capability.ts` |
 | The alarm math, and the bar for a new rule                    | `packages/core/src/watch/`                 |
-| The list of capabilities, its runner, the doors, the trail    | no code yet                                |
+| The list of capabilities, its runner, and the doors           | `docs/agent.md`                            |
+| Mandates that a person gives, and the trail                   | no code yet                                |
 | The watch on a running bot, the research ledger, the shepherd | no code yet                                |
 
 This repository is public. A weakness that is still open, a result of a private test and a number worked out
@@ -56,7 +57,7 @@ Only the owner loosens one.
 
 ## 1. Capabilities
 
-A capability is one thing that can be done: `get_bot_status`, `set_bot_limits`, `run_backtest`, `propose_strategy`.
+A capability is one thing that can be done: `bot_status`, `bot_set_limits`, `backtest_run`.
 `Capability` in `capability.ts` is its declaration, and `callProblem` there is the only rule for who may use
 it. No other code decides that, and no prompt does: an agent that ignores its instructions gets the same
 refusal as one that follows them.
@@ -89,6 +90,9 @@ further down.
 | `record`     | Changes or removes what was recorded                                     | yes      | never                                          |
 
 ### Mandates
+
+Until a person can give one, every program that the owner connected has the same one: it may read and run
+backtests (`apps/web/server/capabilities/may-call.ts`). It may ask for any change, and the owner decides each.
 
 A `Mandate` is what a signed-in person lets one agent do for one account: capabilities and bots by their ids,
 a range for each number, a purpose, and an end or none. There is no pattern and no "all", so a mandate never

@@ -226,6 +226,15 @@ export const START_WAITS =
 export const NEW_ACCOUNT_OPENS =
   "The new account opens within seconds, or once everything the old one holds has its result."
 
+/** What a start on a strategy, or another strategy, does to a paper run. The agent's cards say it too. */
+export const ENDS_PAPER_RUN = `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
+
+/** What a new paper run does to the paper account there is. */
+export const OPENS_PAPER_RUN = `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one there is. The profit and your trading settings go with the old account. The trade record stays.`
+
+export const PAPER_RUN_LIMITS_FIXED =
+  "The limits of the paper run are fixed. They can be changed again once the bot is started on a strategy."
+
 /** A number of the Setup tab with its name and a line below it. */
 export interface Figure {
   label: string
@@ -667,7 +676,7 @@ export interface AssignedStrategy {
 const versionWith = (hash: string): CatalogVersion | undefined =>
   STRATEGY_VERSIONS.find((version) => version.hash === hash)
 
-const strategyName = (hash: string): string => {
+export const strategyName = (hash: string): string => {
   const version = versionWith(hash)
   return version ? versionName(version) : OWN_RULE
 }
@@ -977,9 +986,7 @@ export function actionWords(
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
           control.mode === "live" ? stakeWords(reading) : null,
-          paperRunStart(control) === null
-            ? null
-            : `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+          paperRunStart(control) === null ? null : ENDS_PAPER_RUN,
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null
             ? "Whether the key at Kalshi may trade shows only once the bot starts. If it may not, press Stop before you change the key."
@@ -994,7 +1001,7 @@ export function actionWords(
                 `The bot goes on with the paper run in the same paper account. ${nextWords(run)}.`,
               ]
             : [
-                `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one on this page. The profit and your trading settings go with the old account. The trade record stays.`,
+                OPENS_PAPER_RUN,
                 PAPER_RUN_TERMS,
                 "The rule and the trade size are fixed. No real money is involved.",
               ]),

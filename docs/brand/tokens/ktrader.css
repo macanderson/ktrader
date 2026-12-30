@@ -105,6 +105,10 @@
   --kt-size-mid: #54aef5;
   --kt-size-whale: #8ccbff;
   --kt-size-mega: #c9e8ff;
+  --kt-line-1: #338ced;
+  --kt-line-2: #e76624;
+  --kt-line-3: #9887ef;
+  --kt-line-4: #e24d8b;
   --kt-warn: #ffc857;
   --kt-warn-solid: #ffc857;
   --kt-border: rgb(241 247 247 / 0.1);
@@ -145,6 +149,10 @@
   --kt-size-mid: #3a8acb;
   --kt-size-whale: #1c74bd;
   --kt-size-mega: #0e4476;
+  --kt-line-1: #257de0;
+  --kt-line-2: #e0641f;
+  --kt-line-3: #6a4ce2;
+  --kt-line-4: #d6478a;
   --kt-warn: #8a5a00;
   --kt-warn-solid: #ffc857;
   --kt-border: rgb(5 8 11 / 0.12);

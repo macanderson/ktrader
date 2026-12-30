@@ -1,0 +1,395 @@
+/**
+ * The backend's own records in the units that a person says: dollars, cents, whole
+ * contracts and times as text. A model reads 5_250_000 micro-dollars wrong sooner or later.
+ */
+import type {
+  BacktestStats,
+  Micros,
+  Order,
+  RiskLimits,
+  Rule,
+} from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
+import type { MoneyShares } from "@ktrader/core/money"
+import type {
+  BotTrade,
+  OrderStats,
+  TradeStats,
+} from "@ktrader/core/records/bot-trades"
+import { ruleInWords } from "@ktrader/core/rules/describe"
+import { DOLLAR } from "@ktrader/core/units"
+import type { BotPlan, MarketKind } from "@ktrader/core"
+import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
+import { sumsOf } from "@ktrader/core/records/turn-counts"
+import type { Tally } from "@ktrader/core/records/turn-counts"
+import { COINS } from "@ktrader/kalshi/coins"
+import { contractName } from "@ktrader/ui/lib/words"
+
+import type { BotReading, RunView } from "../../app/bot/api"
+import {
+  isLossShare,
+  LIMIT_FIELDS,
+  limitWords,
+  shareWords as shareOfAccount,
+} from "../../app/bot/limits"
+import type { LimitField } from "../../app/bot/limits"
+import {
+  boundsSentence,
+  followsSentence,
+  settingsNow,
+  sizingSentence,
+} from "../../app/bot/money"
+import { percentOf, strategyOf } from "../../app/bot/plan-set"
+import { legName, seriesName, stakeWords } from "../../app/bot/plan-words"
+import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
+import { lostOrders } from "../../app/bot/reading"
+import { setupWords } from "../../app/bot/setup-words"
+import { speedWords } from "../../app/bot/speed-words"
+import { lookWords, orderWords } from "../../app/bot/turn-words"
+import { runningWords, strategyName, strategyNow } from "../../app/bot/words"
+import type { RunMoney } from "@ktrader/core/account"
+
+import { plainMarkets } from "./bot-sets"
+
+/** Cents, contracts and dollars all have two decimals in their stored units, or six. */
+const HUNDREDTHS = 100
+
+type Maybe<T> = T extends null ? null : number
+
+export const inDollars = <T extends Micros | null>(value: T): Maybe<T> =>
+  (value === null ? null : value / DOLLAR) as Maybe<T>
+/** A price of 1/10,000 dollar as cents. */
+export const inCents = <T extends number | null>(value: T): Maybe<T> =>
+  (value === null ? null : value / HUNDREDTHS) as Maybe<T>
+export const inContracts = (qty: number): number => qty / HUNDREDTHS
+/** Odds from 0 to 1 as percent, to a tenth. */
+export const inPercent = <T extends number | null>(value: T): Maybe<T> =>
+  (value === null ? null : Math.round(value * 1_000) / 10) as Maybe<T>
+export const at = <T extends number | null | undefined>(
+  ts: T
+): string | null => (ts == null ? null : new Date(ts).toISOString())
+
+const WINDOW_MS = 15 * 60_000
+
+/** "3 PM above $50,300", "2:15 – 2:30 PM": a contract as the pages name it. */
+export const contractWords = (market: {
+  kind: MarketKind
+  closeTs: number
+  floorStrike: number | null
+  capStrike: number | null
+  ticker: string
+}): string =>
+  contractName({
+    ...market,
+    openTs: market.closeTs - WINDOW_MS,
+    label: market.ticker,
+    title: market.ticker,
+  })
+
+/** A limit in words. A share of the account takes the place of the sum of the same name. */
+export function limitNow(
+  field: LimitField,
+  limits: RiskLimits,
+  shares: MoneyShares = {}
+): string {
+  const share = isLossShare(field.key) ? shares[field.key] : undefined
+  return share !== undefined && isLossShare(field.key)
+    ? shareOfAccount(field.key, share)
+    : limitWords(field, limits[field.key])
+}
+
+export const plainLimits = (
+  limits: RiskLimits,
+  shares?: MoneyShares
+): Record<string, string> =>
+  Object.fromEntries(
+    LIMIT_FIELDS.map((field) => [field.label, limitNow(field, limits, shares)])
+  )
+
+export const plainRule = (rule: Rule): string => ruleInWords(rule).sentence
+
+/** What a plan trades. A plan of one rule trades the series for its kind of contract. */
+export const plainPlan = (plan: BotPlan) =>
+  plan.kind === "set"
+    ? plan.legs.map((leg) => ({
+        id: leg.id,
+        ref: strategyOf(leg.rule),
+        strategy: legName(leg.rule),
+        on: legMarkets(leg),
+        markets: plainMarkets(leg.markets),
+        rule: plainRule(leg.rule),
+      }))
+    : [
+        {
+          ref: strategyOf(plan.rule),
+          strategy: legName(plan.rule),
+          rule: plainRule(plan.rule),
+        },
+      ]
+
+/** "Bitcoin: 100% of the stake, Ethereum: 25% of the stake to start, then up or down with what it earns". */
+export const legMarkets = ({ markets }: Pick<PlanLeg, "markets">): string =>
+  markets
+    .map(
+      (market) =>
+        `${seriesName(market.series)}: ${percentOf(market.share)}% of the stake${
+          growsFrom(market) < 1
+            ? " to start, then up or down with what it earns"
+            : ""
+        }`
+    )
+    .join(", ")
+
+export const NO_SUCH_COIN = `This coin is not followed. These are: ${COINS.map(({ id }) => id).join(", ")}.`
+
+export const plainOrder = (order: Order) => ({
+  clientId: order.clientId,
+  ticker: order.ticker,
+  does: order.book === "bid" ? "buys YES or sells NO" : "buys NO or sells YES",
+  yesPriceCents: inCents(order.price),
+  contracts: inContracts(order.qty),
+  filled: inContracts(order.filledQty),
+  averageYesPriceCents: inCents(order.avgPrice),
+  feesDollars: inDollars(order.fees),
+  status: order.status,
+  created: at(order.createdTs),
+  reason: order.reason,
+  error: order.error,
+})
+
+export const plainStats = (stats: BacktestStats) => ({
+  trades: stats.trades,
+  markets: stats.markets,
+  days: stats.days,
+  centsAContractAfterFees: inCents(stats.net),
+  plusOrMinusCents: inCents(stats.margin),
+  standardErrorsAboveZero: stats.t,
+  winPercent: inPercent(stats.winRate),
+  averagePaidCents: inCents(stats.avgPaid),
+  profitDollars: inDollars(stats.pnl),
+  feesDollars: inDollars(stats.fees),
+  largestFallDollars: inDollars(stats.maxDrawdown),
+  worstDayDollars: inDollars(stats.worstDay),
+  bestDayDollars: inDollars(stats.bestDay),
+})
+
+/** The K scores of a backtest, or why it has none. Null is too few days, missing is a run from before the scores. */
+const plainKScores = (scores: KScores | null | undefined) =>
+  scores
+    ? {
+        kProfitScore: scores.profit,
+        kSafetyScore: scores.safety,
+        outOf: 100,
+        replays: scores.paths,
+        daysOfEachReplay: scores.days,
+        startDollars: inDollars(scores.start),
+        worstTwentiethDollars: inDollars(scores.low),
+        middleDollars: inDollars(scores.middle),
+        bestTwentiethDollars: inDollars(scores.high),
+        endedAboveTheStartPercent: inPercent(scores.profitable),
+        lostNearlyEverythingPercent: inPercent(scores.dead),
+        typicalFallFromAHighPercent: inPercent(scores.fall),
+      }
+    : { none: scores === null ? "Too few days to score" : "Not scored yet" }
+
+/** What an account made of a run: the money at its start and at its end, and the K scores. */
+export const plainMoney = ({ start, end, days, kScores }: RunMoney) => ({
+  startDollars: inDollars(start),
+  endDollars: inDollars(end),
+  days,
+  kScores: plainKScores(kScores),
+})
+
+export const plainTrade = (trade: BotTrade) => ({
+  ticker: trade.ticker,
+  time: at(trade.ts),
+  side: trade.side,
+  contracts: inContracts(trade.qty),
+  paidDollars: inDollars(trade.paid),
+  averagePriceCents: inCents(trade.price),
+  feesDollars: inDollars(trade.fees),
+  result: trade.result,
+  profitDollars: inDollars(trade.pnl),
+})
+
+export const plainTradeStats = (stats: TradeStats) => ({
+  settled: stats.settled,
+  wins: stats.wins,
+  losses: stats.losses,
+  winPercent: inPercent(stats.winRate),
+  neededWinPercent: inPercent(stats.neededWinRate),
+  waitingForResult: stats.waiting,
+  profitDollars: inDollars(stats.net),
+  paidDollars: inDollars(stats.paid),
+  feesDollars: inDollars(stats.fees),
+  returnPercent: inPercent(stats.returnOnPaid),
+  averageWinDollars: inDollars(stats.averageWin),
+  averageLossDollars: inDollars(stats.averageLoss),
+  best: stats.best && plainTrade(stats.best),
+  worst: stats.worst && plainTrade(stats.worst),
+  streak: stats.streak,
+})
+
+export const plainOrderStats = (stats: OrderStats) => ({
+  sent: stats.sent,
+  filled: stats.filled,
+  partlyFilled: stats.partly,
+  unfilled: stats.unfilled,
+  waiting: stats.open,
+  filledPercent: inPercent(stats.fillRate),
+})
+
+export const plainRun = (run: RunView) => ({
+  id: run.id,
+  mode: run.mode,
+  trades: plainPlan(run.plan),
+  limitsAtTheStart: plainLimits(run.limits),
+  limitsChanged: run.limitChanges.map(({ ts, limits }) => ({
+    time: at(ts),
+    limits: plainLimits(limits),
+  })),
+  started: at(run.startedTs),
+  ended: at(run.endedTs),
+  stopReason: run.stopReason,
+  profitDollars: inDollars(run.pnl),
+  feesDollars: inDollars(run.fees),
+})
+
+const counted = (tally: Tally): string => {
+  const sums = sumsOf(tally)
+  return `${lookWords(sums)} ${orderWords(sums)}`
+}
+
+export function plainReading(reading: BotReading) {
+  const { control, permission, status, release } = reading
+  const { money, limits } = settingsNow(reading)
+  const lost = new Set(
+    lostOrders(reading, reading.now).map(({ clientId }) => clientId)
+  )
+  const best = setupWords(reading, reading.now)
+  return {
+    side: reading.side,
+    time: at(reading.now),
+    summary: runningWords(reading),
+    isAllowedToTrade: permission.ok,
+    whyNot: permission.ok ? null : permission.reason,
+    commandsProblem: reading.controlProblem,
+    settingsToSaveAgain: reading.lost ?? [],
+    planProblem: reading.planProblem,
+    storage: reading.storage,
+    strategy: strategyNow(reading),
+    trades: control.plan && plainPlan(control.plan),
+    until: permission.ok ? (at(control.armedUntil) ?? "stopped by you") : null,
+    size: sizingSentence(money.sizing),
+    bounds: boundsSentence(money),
+    followsItsEdge: followsSentence(money) || null,
+    paperAccountStartDollars:
+      reading.side === "paper" ? inDollars(money.bankroll) : null,
+    limits: plainLimits(limits, money.shares),
+    bestSetups: best && {
+      setups: best.choices.map(
+        ({ name, note, strategies, waits, isOn, command }) => ({
+          name,
+          note,
+          strategies,
+          waits,
+          isOn,
+          inputOfBotStartOver:
+            "legs" in command
+              ? {
+                  strategies: command.legs.map(({ id, strategy, markets }) => ({
+                    id,
+                    strategy,
+                    markets: plainMarkets(markets),
+                  })),
+                }
+              : { strategy: command.strategy },
+        })
+      ),
+      whatAStartDoes: best.lines,
+      newerBot: best.newer,
+      canStart: best.canStart,
+    },
+    sellsWhenStopped: control.flattenOnStop,
+    bot: status && {
+      state: status.state,
+      note: status.note,
+      problem: status.problem,
+      stopReason: status.stopReason,
+      lastSign: at(status.heartbeatTs),
+      isSilent:
+        reading.silentAfter !== null && reading.now > reading.silentAfter,
+      run: status.runId,
+      cashDollars: inDollars(status.cash),
+      worthDollars: inDollars(status.worth ?? null),
+      limitsInForce: plainLimits(status.limits),
+      profitOfTheRunDollars: inDollars(status.pnlRun ?? null),
+      cannotSell: status.unsold ?? null,
+      noPricesSince: at(status.quietSinceTs),
+      officialIndex: status.indexes ?? null,
+      measuredEdge: status.edge?.sentence ?? null,
+      nightlyNumbers: nightFacts(status, reading.now),
+      noNightlyNumbers: withoutNightWords(status),
+      strategies:
+        status.legs?.map((leg) => ({
+          strategy: strategyName(leg.strategy),
+          id: leg.id,
+          on: leg.markets
+            .map(
+              (market) =>
+                `${seriesName(market.series)}: ${stakeWords(market, leg)}`
+            )
+            .join(", "),
+          profitDollars: inDollars(leg.pnl),
+          feesDollars: inDollars(leg.fees),
+          measuredEdge: leg.edge?.sentence ?? null,
+        })) ?? null,
+      decidedToday: status.counts ? counted(status.counts.today) : null,
+      decidedInTheRun: status.counts ? counted(status.counts.run) : null,
+      speed: status.speed ? speedWords(status.speed) : null,
+      paperRun: status.paperRecord
+        ? {
+            since: at(status.paperRecord.openedTs),
+            totals: status.paperRecord.totals,
+            largestFallDollars: inDollars(status.paperRecord.fall),
+            nextVerdictAtOrders: status.paperRecord.nextLook,
+            verdicts: status.paperRecord.verdicts,
+          }
+        : null,
+      atRiskDollars: inDollars(status.atRisk),
+      profitTodayDollars: inDollars(status.pnlToday),
+      profitTotalDollars: inDollars(status.pnlTotal),
+      feesDollars: inDollars(status.feesTotal),
+      belowBestPointDollars: inDollars(status.drawdown),
+      positions: status.positions.map((one) => ({
+        ticker: one.ticker,
+        side: one.qty < 0 ? "no" : "yes",
+        contracts: Math.abs(inContracts(one.qty)),
+        costDollars: inDollars(one.cost),
+        realizedDollars: inDollars(one.realized),
+        feesDollars: inDollars(one.fees),
+      })),
+      openOrders: status.openOrders.map((one) => ({
+        ...plainOrder(one),
+        isLost: lost.has(one.clientId),
+      })),
+    },
+    statusUnreachable: reading.statusUnreachable,
+    leftUntilAStop:
+      reading.stops?.map(({ stop, limit, left }) => ({
+        stop,
+        limitDollars: inDollars(limit),
+        leftDollars: inDollars(left),
+      })) ?? null,
+    versions: release && {
+      trades: release.current.commit,
+      ready: release.ready && {
+        commit: release.ready.commit,
+        changes: release.ready.changes,
+      },
+      previous: release.previous?.commit ?? null,
+      strategies: release.strategies,
+      problem: release.problem,
+    },
+  }
+}

@@ -823,6 +823,26 @@ describe("finishRun", () => {
     expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({ account })
   })
 
+  it("keeps the K scores, and that there were too few days for them", async () => {
+    const money = { start: 100_000_000, end: 124_000_000, days: 5 }
+    const scores = {
+      ...{ profit: 62, safety: 48, days: 90, paths: 2_000 },
+      ...{ start: money.start, low: 0, middle: 1, high: 2 },
+      ...{ profitable: 0.91, dead: 0.01, fall: 0.47 },
+    }
+    for (const kScores of [scores, null]) {
+      const tools = await desk()
+      const { run } = ticketOf(await startRun(tools, openStart()))
+      const account = { ...money, kScores }
+      await finishRun(tools, run.id, {
+        datasetId: SAMPLE_DATASET,
+        end: { kind: "result", stats: STATS, verdict: "too_few", account },
+      })
+      const setup = await readSetup(tools)
+      expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({ account })
+    }
+  })
+
   it("copies a result into the trials, with the run's own settings", async () => {
     const tools = await desk()
     const ruleId = await committed(tools)

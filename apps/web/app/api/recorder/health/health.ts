@@ -1,13 +1,24 @@
-import type { DocumentStore, Viewer } from "@ktrader/db"
+import {
+  type DocumentStore,
+  getDocuments,
+  getViewer,
+  type Viewer,
+} from "@ktrader/db"
 import { recorderHealth } from "@ktrader/live/jobs/record/health"
 import type { HealthFacts } from "@ktrader/live/jobs/record/health"
 import { readShiftMinutes } from "@ktrader/live/jobs/record/plan"
 import { readSecondCopy } from "@ktrader/live/jobs/record/second"
 import { keyProblemOf } from "@ktrader/live/jobs/record/settings"
 import type { ReadKey } from "@ktrader/live/open-hub"
-import { INDEX_STREAM, readShiftSettings, SPOT_STREAM } from "recorder/shift"
+import {
+  INDEX_STREAM,
+  readHealth,
+  readShiftSettings,
+  SPOT_STREAM,
+} from "recorder/shift"
 
 import { withoutSecrets } from "../../../../server/secrets"
+import { readKey } from "../../cron/cron"
 
 const HEADERS = {
   "Cache-Control": "no-store",
@@ -77,3 +88,13 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
     )
   }
 }
+
+/** The one for this deployment's own storage. */
+export const deployedRecorderHealth = createHealth({
+  viewer: getViewer,
+  key: readKey,
+  store: getDocuments,
+  read: readHealth,
+  env: process.env,
+  now: () => Date.now(),
+})
