@@ -171,9 +171,10 @@ describe("an account with all its cash on another of Kalshi's exchanges", () => 
     await toTurn(desk, 14, next)
     await desk.until(() => {
       expect(shardOf(trader.state ?? {})).toBe(NEW)
+      // Until the bot has asked there, the books still have the cash of the old place.
+      expect(floor.cash).toBe(0)
       expect(trader.state?.account.cash).toBe(dollars(100))
     })
-    expect(floor.cash).toBe(0)
     await toTurn(desk, 13, next)
     desk.show(next.ticker, 86, 88, PLENTY)
     await desk.until(() => {
