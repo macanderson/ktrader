@@ -232,9 +232,11 @@ import {
   sharedMarkets,
   shareFill,
   shareResult,
+  unbookedPart,
   withCash,
   withoutHandProfit,
   withPosition,
+  withUnbooked,
 } from "./books"
 import { CashWatch } from "./cash"
 import type { RunGain } from "./books"
@@ -1689,7 +1691,8 @@ export class Trader {
    * after a person traded there by hand. The run goes on. What the run's own
    * orders bought stays the run's, at the prices they paid, and is judged by the
    * result: the trade by hand changes what the account holds and its cash, and
-   * nothing of the strategy's record.
+   * nothing of the strategy's record. Contracts that an order of the bot bought
+   * and no fill told of are the run's too.
    */
   private takeByHand(look: Look, theirs: Position): void {
     const { draft, now } = look
@@ -1697,8 +1700,22 @@ export class Trader {
     const spec = draft.markets[ticker] ?? this.specs.get(ticker)
     if (!spec) return
     const mine = draft.account.positions[ticker]?.qty ?? 0
+    const difference = theirs.qty - mine
+    const own = unbookedPart(
+      draft,
+      ticker,
+      difference,
+      new Set(this.control.clearedOrders)
+    )
     draft.account = withPosition(draft.account, theirs)
     draft.markets = { ...draft.markets, [ticker]: spec }
+    if (own !== null && draft.run) {
+      draft.shares = withUnbooked(draft.shares, draft.run.id, ticker, own)
+      // Nobody knows what these contracts were expected to make, so the market is not measured.
+      draft.edge = leaveOut(draft.edge, ticker)
+      // Nobody noted which strategy they are of. They count to the run as a whole.
+      draft.parts = without(draft.parts, new Set([ticker]))
+    }
     draft.byHand = {
       ...draft.byHand,
       [ticker]: theirs.qty - heldByBot(draft.shares, ticker).qty,
@@ -1707,7 +1724,13 @@ export class Trader {
     this.bookedAt = now
     this.cash.want(now)
     look.hasNews = true
-    const words = `On ${ticker} the account holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}: someone traded there by hand. The books now hold what the account holds, and the bot goes on.`
+    const why =
+      own === null
+        ? "someone traded there by hand"
+        : own.qty === difference
+          ? "an order of the bot traded more than the books knew"
+          : "an order of the bot traded more than the books knew, and someone traded there by hand"
+    const words = `On ${ticker} the account holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}: ${why}. The books now hold what the account holds, and the bot goes on.`
     this.trace(look, "order", ticker, words)
     look.after.push(() => {
       this.say("info", "hand_trade", words)
@@ -2769,7 +2792,11 @@ export class Trader {
           this.shownApart.set(ticker, { qty, cost, from: list.from })
         continue
       }
-      this.takePosition(look, run, theirs)
+      if (draft.mode === "paper") this.takePosition(look, run, theirs)
+      else this.takeByHand(look, theirs)
+      look.after.push(() => {
+        this.shownApart.delete(ticker)
+      })
     }
     return (
       !isApart &&
@@ -2808,7 +2835,7 @@ export class Trader {
     return { tickers, isAll }
   }
 
-  /** The books take what the exchange holds on one market, and say so. */
+  /** The books take what the exchange holds on one market, and say so. For paper: nobody but the bot trades there, so all of it is the run's. */
   private takePosition(look: Look, run: TradedRun, theirs: Position): void {
     const { draft, now } = look
     const { ticker } = theirs
@@ -2832,7 +2859,6 @@ export class Trader {
     const words = `On ${ticker} the exchange holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}. The books now hold what the exchange holds, at the cost the exchange names.`
     this.trace(look, "order", ticker, words, "warn", run.id)
     look.after.push(() => {
-      this.shownApart.delete(ticker)
       this.say("warn", "position_taken", words, run.id)
     })
   }
