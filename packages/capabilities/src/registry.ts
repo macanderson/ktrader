@@ -418,7 +418,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much before its rule is proposed, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also names the series a candidate can name, and those that wait for a test, each with the time it opens once that is set. system_health says whether the judge still runs.',
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much to be earned, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -445,7 +445,7 @@ export const CAPABILITIES = {
         .min(1)
         .max(MOST_CANDIDATE_SERIES)
         .describe(
-          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn".'
+          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn". Their contracts have to trade for the same time: write a candidate down for each length.'
         ),
       claim: z
         .string()
@@ -777,10 +777,18 @@ export const CAPABILITIES = {
   }),
   approvals_list: capability({
     title: "List the changes by agents",
-    description: "The changes that agents made lately, and what came of each.",
+    description:
+      "Every change that an agent made and what came of it, newest first. It answers with a page and with the name of the older one.",
     needs: "signed_in",
     effect: "read",
-    input: nothing,
+    input: z.strictObject({
+      before: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+    }),
   }),
 } as const satisfies Record<string, CapabilityContract>
 

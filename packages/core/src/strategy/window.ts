@@ -28,11 +28,17 @@ export interface PastWindow {
 /** How far our own odds were trusted on that day, by the numbers behind them. */
 type TrustIn = (numbers: Numbers) => Trust
 
+/** Whether a moment lay in the quiet time around scheduled news, as far as the bot knew then. */
+type IsQuiet = (ts: number) => boolean
+
+const NEVER_QUIET: IsQuiet = () => false
+
 /** What a rule does with the bot on the markets that it makes of these contracts. */
 const tradesOf = (
   rule: Rule,
   contracts: readonly MarketBars[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet: IsQuiet
 ): BacktestTrade[] =>
   marketsFor(rule, contracts).flatMap(
     (market) =>
@@ -42,18 +48,21 @@ const tradesOf = (
         fees: STANDARD_FEES,
         bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
         trust: trustIn(numbersOf(rule)),
-        isQuiet: () => false,
+        isQuiet,
       }).trades
   )
 
 /**
  * The rules trade as they would with the bot. Rules for another kind of market did
  * nothing here, and a ladder rule needs the whole hour: `playEvent`.
+ *
+ * @param isQuiet For a rule that stays out around news (`Filters.skipNews`). Without it such a rule trades straight through them, as in a backtest without a calendar.
  */
 export function playWindow(
   bars: MarketBars,
   rules: readonly NamedRule[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet: IsQuiet = NEVER_QUIET
 ): PastWindow {
   const { kind, openTs, closeTs, expectedMove } = bars
   return {
@@ -63,7 +72,7 @@ export function playWindow(
     trades: new Map(
       rules
         .filter(({ rule }) => rule.market === kind)
-        .map(({ id, rule }) => [id, tradesOf(rule, [bars], trustIn)])
+        .map(({ id, rule }) => [id, tradesOf(rule, [bars], trustIn, isQuiet)])
     ),
   }
 }
@@ -88,6 +97,7 @@ export function playEvent(
     for (const [ruleId, made] of other.trades)
       trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
   for (const { id, rule } of rules)
-    if (isLadder(rule)) trades.set(id, tradesOf(rule, markets, trustIn))
+    if (isLadder(rule))
+      trades.set(id, tradesOf(rule, markets, trustIn, NEVER_QUIET))
   return { ...first, trades }
 }
