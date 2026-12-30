@@ -17,6 +17,7 @@ import {
   seriesOfPlan,
   setProblem,
   shareSizer,
+  sizedWith,
   tickerOfRuleKey,
 } from "./plan-legs"
 import type { PlanLeg } from "./plan-legs"
@@ -286,6 +287,46 @@ describe("shareSizer", () => {
     expect(sizer(rule, "yes", 5_000, view)).toBe(8 * CONTRACT)
     expect(shareSizer(sizer, 0.25)?.(rule, "yes", 5_000, view)).toBe(
       2 * CONTRACT
+    )
+  })
+})
+
+describe("sizedWith", () => {
+  const view = viewWith()
+  const rule = ruleWith({ size: { kind: "contracts", contracts: 10 } })
+  /** One contract of YES, bought at 60 cents by somebody else. */
+  const held = {
+    ticker: view.spec.ticker,
+    qty: CONTRACT,
+    cost: 0.6 * DOLLAR,
+    realized: 0,
+    fees: 0,
+  }
+  /** Ten contracts, of which this part gets a twentieth: less than one. */
+  const sizer = moneySizer(
+    {
+      bankroll: 0,
+      openedTs: 0,
+      sizing: { kind: "contracts", contracts: 10 },
+      minTrade: 0,
+      maxTrade: null,
+    },
+    100 * DOLLAR,
+    { share: 0.05 }
+  )
+
+  it("counts what is held on the market as bought already, whoever bought it", () => {
+    // With nothing on that side an account is never too small for one contract.
+    expect(view.position.qty).toBe(0)
+    expect(sizer(rule, "yes", 5_000, view)).toBe(CONTRACT)
+    expect(sizedWith(sizer, held)(rule, "yes", 5_000, view)).toBe(0)
+    // What is held is on the YES side. A stake on NO does not count it.
+    expect(sizedWith(sizer, held)(rule, "no", 5_000, view)).toBe(CONTRACT)
+  })
+
+  it("asks the size in the rule where no sizer is given", () => {
+    expect(sizedWith(undefined, held)(rule, "yes", 5_000, view)).toBe(
+      entrySize(rule, "yes", 5_000, { ...view, position: held })
     )
   })
 })

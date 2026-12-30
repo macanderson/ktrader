@@ -7,6 +7,7 @@
  * market. So the trader keeps what each leg bought there by itself, as a part: a
  * rule may only see, and sell, what it bought.
  */
+import { PRICE_ONE } from "@ktrader/core"
 import type { Fill, Micros, Order, OrderRequest, Position } from "@ktrader/core"
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
@@ -16,7 +17,11 @@ import type { SavedRun } from "@ktrader/db"
 import { shareFill, shareResult } from "./books"
 import type { RunGain, Shares } from "./books"
 
-type LegRun = Pick<SavedRun, "id" | "legs">
+/** A run, as far as its strategies go. Without `legs` it trades one rule. */
+export interface LegRun {
+  id: string
+  legs?: readonly { id: string }[]
+}
 
 /** What a run trades: its strategies, or its one rule on the series that are named for it. */
 export const legsOfRun = (
@@ -24,6 +29,10 @@ export const legsOfRun = (
   defaults: DefaultSeries
 ): readonly TradedLeg[] =>
   legs ?? legsOf({ kind: "rule", rule, counted, checksum: null }, defaults)
+
+/** True for an order of this run: one of its rule or of a leg, or a sale that the run made after a stop. */
+export const isOrderOf = (runId: string, clientId: string): boolean =>
+  clientId.startsWith(`${runId}-`) || clientId.startsWith(`${runId}x-`)
 
 /** The leg of a run that sent an order. Null for a run of one rule, and for an order that no leg of the run sent. */
 export function legOfOrder(
@@ -46,13 +55,91 @@ export type Parts = Shares
 /** What a leg made, after fees, and the fees in that. By the leg's id. */
 export type LegGains = Readonly<Record<string, { pnl: Micros; fees: Micros }>>
 
-/** What one leg holds on a market. */
+/** What one leg of one run holds on a market. */
 export const partOf = (
   parts: Parts,
   runId: string,
   leg: string,
   ticker: string
 ): Position => parts[ticker]?.[orderPrefix(runId, leg)] ?? flatPosition(ticker)
+
+/** The leg in a key of the parts. A run's id has no dash, and neither has a leg's. */
+const legOfKey = (key: string): string => key.slice(key.lastIndexOf("-") + 1)
+
+/** What `part` of the contracts of a position cost, rounded down. In two steps, so that no number gets too large to be exact. */
+function costOf(part: number, { qty, cost }: Position): Micros {
+  const held = Math.abs(qty)
+  if (part === held) return cost
+  const each = Math.floor(cost / held)
+  return each * part + Math.floor(((cost - each * held) * part) / held)
+}
+
+/**
+ * Two positions on one market as the one that the exchange makes of them: a
+ * contract of YES and one of NO together pay a dollar, whatever the result. For
+ * what a rule sees and what a stake counts. Nothing is booked from it.
+ */
+export function together(a: Position, b: Position): Position {
+  const { ticker } = a
+  const realized = a.realized + b.realized
+  const fees = a.fees + b.fees
+  const qty = a.qty + b.qty
+  if (a.qty === 0 || b.qty === 0 || a.qty > 0 === b.qty > 0)
+    return { ticker, qty, cost: a.cost + b.cost, realized, fees }
+  const pairs = Math.min(Math.abs(a.qty), Math.abs(b.qty))
+  const paid = costOf(pairs, a) + costOf(pairs, b)
+  return {
+    ticker,
+    qty,
+    cost: a.cost + b.cost - paid,
+    realized: realized + pairs * PRICE_ONE - paid,
+    fees,
+  }
+}
+
+/**
+ * What a leg holds on a market: what its own orders bought there, in this run
+ * and in the runs before it. So a new run goes on with what the leg of the same
+ * name holds, the way a new run of one rule goes on with what the account holds.
+ */
+export const heldByLeg = (
+  parts: Parts,
+  leg: string,
+  ticker: string
+): Position =>
+  Object.entries(parts[ticker] ?? {})
+    .filter(([key]) => legOfKey(key) === leg)
+    .reduce((sum, [, part]) => together(sum, part), flatPosition(ticker))
+
+/**
+ * What the account holds on a market that no leg bought: a trade that a person
+ * made by hand, or what a run of one rule left there. It is in no leg's record,
+ * and it counts as already bought for every leg that sizes an order there.
+ *
+ * While all of it is on one side, its cost is what the account paid less what
+ * the legs paid. Where the legs hold the other side, the exchange has netted them
+ * away, and what is left is the account's position at the account's own price.
+ * When the account is flat there or holds the other side, the price is in
+ * nobody's books, and it counts at nothing.
+ *
+ * @param held The account's position on the market.
+ */
+export function unowned(
+  held: Position | undefined,
+  parts: Parts,
+  ticker: string
+): Position {
+  const flat = flatPosition(ticker)
+  const legs = Object.values(parts[ticker] ?? {}).reduce(together, flat)
+  const qty = (held?.qty ?? 0) - legs.qty
+  if (held === undefined || held.qty === 0 || held.qty > 0 !== qty > 0)
+    return { ...flat, qty }
+  const isSum = legs.qty === 0 || legs.qty > 0 === qty > 0
+  const cost = isSum
+    ? Math.max(0, held.cost - legs.cost)
+    : costOf(Math.abs(qty), held)
+  return { ...flat, qty, cost }
+}
 
 /** The gains with one more. */
 export function withGain(
@@ -77,6 +164,8 @@ export interface PartsBooked {
  * Counts a fill of a run that trades several strategies to the leg that sent
  * its order. A sale that the run made for all of them at once, after a stop, is
  * shared out among the legs that hold that side, in the order of the run's legs.
+ * A fill of any other order is no leg's: one of another run, or a trade that a
+ * person made by hand. It changes no part.
  *
  * @param result The market's, when that is booked already.
  */
@@ -87,7 +176,8 @@ export function partFill(
   result: "yes" | "no" | undefined
 ): PartsBooked {
   const { legs } = run
-  if (legs === undefined) return { parts, gains: [] }
+  if (legs === undefined || !isOrderOf(run.id, fill.clientId))
+    return { parts, gains: [] }
   const own = legOfOrder(run, fill)
   if (own !== null) {
     const { shares, gain } = shareFill(
@@ -141,9 +231,8 @@ export function partResult(
   return {
     parts: shares,
     gains: gains.map(({ runId: key, pnl, fees }) => {
-      // A run's id has no dash, and neither has a leg's.
-      const dash = key.lastIndexOf("-")
-      return { runId: key.slice(0, dash), leg: key.slice(dash + 1), pnl, fees }
+      const leg = legOfKey(key)
+      return { runId: key.slice(0, -leg.length - 1), leg, pnl, fees }
     }),
   }
 }

@@ -15,6 +15,7 @@
  */
 import type { BotPlan, EdgeStatus } from "./bot"
 import type { MarketSpec } from "./market"
+import type { Position } from "./orders"
 import type { Rule, RuleMarket } from "./rule"
 import { hashOf } from "./rules/hash"
 import { parseRule } from "./rules/schema"
@@ -204,6 +205,20 @@ export function shareSizer(
     Math.floor((whole(rule, side, price, view) * share) / CONTRACT + 1e-9) *
     CONTRACT
 }
+
+/**
+ * The same sizer, asked with another position. A leg's rule sees what the leg
+ * bought itself, because a rule sells what it finds. Its stake also counts what
+ * the account holds on the market and no leg bought: that is bought already,
+ * whoever bought it.
+ *
+ * @param sizeOf Left out, the size that is written in the rule.
+ * @param position What counts as already bought on the market.
+ */
+export const sizedWith =
+  (sizeOf: EntrySizer | undefined, position: Position): EntrySizer =>
+  (rule, side, price, view) =>
+    (sizeOf ?? entrySize)(rule, side, price, { ...view, position })
 
 /** Where the memory of a leg's rule on one market is kept. Without a leg it is the ticker, as it always was. */
 export const ruleKey = (legId: string | null, ticker: string): string =>

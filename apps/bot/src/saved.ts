@@ -19,7 +19,7 @@ import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
 import type { Shares } from "./books"
-import { gainsOf, partsOf } from "./legs"
+import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
 import type { EdgeBooks } from "./edge"
@@ -107,10 +107,7 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
 export const runIdOf = (
   clientId: string,
   runIds: readonly string[]
-): string | null =>
-  runIds.find(
-    (id) => clientId.startsWith(`${id}-`) || clientId.startsWith(`${id}x-`)
-  ) ?? null
+): string | null => runIds.find((id) => isOrderOf(id, clientId)) ?? null
 
 type Unread = Record<
   | "pastRuns"
