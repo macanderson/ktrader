@@ -162,6 +162,7 @@ import {
 import type { NewOrder } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
+import { withinBook } from "@ktrader/core/rules/within-book"
 import {
   NEW_RULE_STATE,
   sinceTurn,
@@ -2884,10 +2885,15 @@ export class Trader {
         leg.id === null
           ? null
           : unowned(draft.account.positions[ticker], draft.parts, ticker)
-      const sizer =
+      const wanted =
         byNone === null || byNone.qty === 0
           ? stake
           : sizedWith(stake, together(view.position, byNone))
+      // An order that buys at once asks for no more than the book offers at prices that the rule still buys at.
+      // A run that counts keeps the size in its rule.
+      const sizer = run.counted
+        ? wanted
+        : withinBook(wanted, this.books.get(ticker) ?? null)
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
         view.quoteAgeMs > look.limits.maxQuoteAgeMs

@@ -226,6 +226,11 @@ commands as damaged too. So going back, put the bot back first and the web app a
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
 pay up to that much more for each contract. The limits count the highest price.
 
+After the stake comes the book. An order that buys at once never asks for more contracts
+than the book offers at prices that the rule still buys at, so a large stake does not walk
+up the book. "Size and the book" in `docs/strategies.md` says how. A run that counts as
+proof keeps the size in its rule.
+
 A bot that reads a new account and a new start at once ends the run and does not start
 another, because a start has to be newer than the end of the last run. So while a run
 is on, the page starts the bot only after it has read the last command.
