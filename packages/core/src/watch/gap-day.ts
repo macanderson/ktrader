@@ -14,6 +14,15 @@
  * market, in log-odds, cut off, without the looks that have no price to learn from.
  * So the watch and the learner cannot come to read a market in two ways.
  *
+ * Whose odds. A finished market carries two sets of our odds: those of the coin's
+ * fixed numbers, and those of the numbers that are learned again each night
+ * (pricing/nightly.ts). They give two gaps and two expected moves, so two series, and
+ * a sign on one says nothing about a rule that trades on the other. Every function
+ * here that takes markets takes `numbers` too and puts those odds in place with
+ * `marketsWith`, as every test of a rule does. A market that lacks them gives no gap:
+ * a day gets its nightly odds only after it was saved, and a day that is asked for
+ * before that has no reading.
+ *
  * The kind of a day is its weather: how far the coin was expected to move, as the
  * mean of `expectedMove` over the day's markets. A wild day has wider gaps than a
  * quiet one for a reason that is no gain, and a day sign compares a day only with
@@ -24,7 +33,8 @@
  * In the order a job uses it: `gapDaysOf` measures the days, `gapDayCuts` fixes the
  * kinds once, `gapSignDays` gives the days that `addSignDay` takes.
  *
- * What the caller owes: the markets of one series, each one once, and whole days. The
+ * What the caller owes: the markets of one series, each one once, whole days, and one
+ * `numbers` for a sign from its first day to its last. The
  * gaps of half a day come from other hours than a whole day's, so its spread is no
  * fair draw among whole days. This series is not the one that the first rehearsal of
  * the sign read: that one came from research tables. A sign on this one is written
@@ -32,9 +42,15 @@
  */
 import type { MarketBars } from "../backtest"
 import { learningGaps } from "../learning/trust"
+import { marketsWith } from "../pricing/nightly"
+import type { Numbers } from "../pricing/nightly"
 import type { DayReading, SignDay } from "./day-sign"
 
 const DAY_MS = 86_400_000
+/** The last day that a date can hold. A place beyond it is a time passed by mistake. */
+const LAST_PLACE = 100_000_000
+/** More days than this are not measured in one call: about 2,700 years. */
+const MOST_DAYS = 1_000_000
 
 export type GapDayKind = "quiet" | "middle" | "wild"
 
@@ -94,6 +110,9 @@ export const gapDayKind = (
 export const gapDayPlace = ({ openTs }: Pick<MarketBars, "openTs">): number =>
   Math.floor(openTs / DAY_MS)
 
+const isPlace = (place: number): boolean =>
+  Number.isSafeInteger(place) && Math.abs(place) <= LAST_PLACE
+
 const meanOf = (values: readonly number[]): number =>
   values.reduce((sum, one) => sum + one, 0) / values.length
 
@@ -101,10 +120,14 @@ const meanOf = (values: readonly number[]): number =>
  * What the markets of one day measure.
  *
  * @param markets All markets of one series that opened on one UTC day, each one once. Their order does not matter.
+ * @param numbers Whose odds are read: "nightly", or undefined for the coin's fixed numbers.
  */
-export function gapDayOf(markets: readonly MarketBars[]): GapDay {
+export function gapDayOf(
+  markets: readonly MarketBars[],
+  numbers: Numbers
+): GapDay {
   // The same markets in another order give the same sums to the last digit.
-  const inOrder = [...markets].sort(
+  const inOrder = marketsWith(numbers, markets).sort(
     (a, b) =>
       a.openTs - b.openTs ||
       (a.ticker < b.ticker ? -1 : a.ticker > b.ticker ? 1 : 0)
@@ -182,15 +205,18 @@ export function gapDayCuts(
  * first. A day on which no market opened is there with no gaps.
  *
  * @param markets The markets of one series, each one once. Those that opened outside the days asked for are left out.
- * @returns Nothing when a place is no whole number.
+ * @param numbers Whose odds are read: "nightly", or undefined for the coin's fixed numbers.
+ * @returns Nothing when a place is no day that a date can hold, such as a time in
+ *   milliseconds or seconds, or when more than `MOST_DAYS` days are asked for.
  */
 export function gapDaysOf(
   markets: readonly MarketBars[],
+  numbers: Numbers,
   fromPlace: number,
   toPlace: number
 ): { place: number; day: GapDay }[] {
-  if (!Number.isSafeInteger(fromPlace) || !Number.isSafeInteger(toPlace))
-    return []
+  if (!isPlace(fromPlace) || !isPlace(toPlace)) return []
+  if (toPlace - fromPlace >= MOST_DAYS) return []
   const byPlace = new Map<number, MarketBars[]>()
   for (const market of markets) {
     const place = gapDayPlace(market)
@@ -200,7 +226,7 @@ export function gapDaysOf(
   }
   const days: { place: number; day: GapDay }[] = []
   for (let place = fromPlace; place <= toPlace; place++)
-    days.push({ place, day: gapDayOf(byPlace.get(place) ?? []) })
+    days.push({ place, day: gapDayOf(byPlace.get(place) ?? [], numbers) })
   return days
 }
 
@@ -211,11 +237,12 @@ export function gapDaysOf(
  */
 export const gapSignDays = (
   markets: readonly MarketBars[],
+  numbers: Numbers,
   rule: GapDayRule,
   fromPlace: number,
   toPlace: number
 ): SignDay[] =>
-  gapDaysOf(markets, fromPlace, toPlace).map(({ place, day }) => ({
+  gapDaysOf(markets, numbers, fromPlace, toPlace).map(({ place, day }) => ({
     place,
     reading: gapDayReading(day, rule),
   }))

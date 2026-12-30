@@ -3,7 +3,8 @@
  * Every market is made up.
  *
  *  1. the gaps of one market: every look that learning reads, cut off, and what is left out
- *  2. one day: its spread by hand, its move, and what it measures when little is there
+ *  2. one day: its spread by hand, its move, what it measures when little is there, and
+ *     whose odds it reads
  *  3. a day as a sign takes it: its kind, and the days that cannot be read
  *  4. the cut points: thirds of the days that can be read
  *  5. several days: which market belongs to which day, and days without markets
@@ -15,6 +16,8 @@ import { describe, expect, it } from "vitest"
 import type { MarketBars } from "../backtest"
 import { logit, sigmoid } from "../learning/odds"
 import { learningGaps } from "../learning/trust"
+import { marketsWith } from "../pricing/nightly"
+import type { Numbers } from "../pricing/nightly"
 import { barsFrom } from "../sim/testing"
 import type { Row } from "../sim/testing"
 import { createRandom } from "../testing/random"
@@ -39,6 +42,8 @@ const FIRST = Date.UTC(2031, 0, 6)
 const PLACE = FIRST / DAY
 
 const RULE: GapDayRule = { leastGaps: 20, cuts: [0.001, 0.002] }
+/** The odds of the coin's fixed numbers: what `MarketBars.odds` holds as it is loaded. */
+const FIXED: Numbers = undefined
 
 /**
  * A 15-minute window in which Kalshi bids half a cent below `mid` and asks half a
@@ -124,7 +129,7 @@ describe("one day", () => {
   const SECOND = FIRST + 15 * MINUTE
 
   it("is the standard deviation of the day's gaps: thirteen of 0 and thirteen of 1", () => {
-    const day = gapDayOf([still(FIRST, 50), still(SECOND, 73.11)])
+    const day = gapDayOf([still(FIRST, 50), still(SECOND, 73.11)], FIXED)
     expect(day).toMatchObject({ markets: 2, gaps: 26 })
     // Mean a half. Twenty-six squares of a half, over twenty-five.
     expect(day.spread).toBeCloseTo(ONE * Math.sqrt(26 / 100), 12)
@@ -135,7 +140,8 @@ describe("one day", () => {
       gapDayOf(
         moves.map((expectedMove, i) =>
           still(FIRST + i * 15 * MINUTE, 60, { expectedMove })
-        )
+        ),
+        FIXED
       ).move
     expect(moveOf(0.0004, 0.003)).toBeCloseTo(0.0017, 15)
     expect(moveOf(0.0004, null)).toBeCloseTo(0.0004, 15)
@@ -145,25 +151,57 @@ describe("one day", () => {
 
   it("measures what is there when that is little", () => {
     // Thirteen equal gaps do not spread.
-    const one = gapDayOf([still(FIRST, 60)])
+    const one = gapDayOf([still(FIRST, 60)], FIXED)
     expect(one).toMatchObject({ markets: 1, gaps: 13 })
     expect(one.spread).toBeCloseTo(0, 12)
 
     // One gap is no spread.
     const odds = new Uint16Array(15)
     odds[0] = 6000
-    expect(gapDayOf([still(FIRST, 0, { odds })])).toMatchObject({
+    expect(gapDayOf([still(FIRST, 0, { odds })], FIXED)).toMatchObject({
       markets: 1,
       gaps: 1,
       spread: null,
     })
 
-    expect(gapDayOf([])).toEqual({
+    expect(gapDayOf([], FIXED)).toEqual({
       markets: 0,
       gaps: 0,
       spread: null,
       move: null,
     })
+  })
+
+  it("reads the odds of the numbers that it is asked for, and no others", () => {
+    // By the fixed numbers we say 50% in both markets. By the nightly ones 73.11% in the first.
+    const night = (ours: number): Pick<MarketBars, "nightly"> => ({
+      nightly: {
+        odds: new Uint16Array(15).fill(Math.round(ours * 100)),
+        expectedMove: 0.003,
+        lastWindowSd: null,
+      },
+    })
+    const both = [still(FIRST, 50, night(73.11)), still(SECOND, 50, night(50))]
+
+    const fixed = gapDayOf(both, FIXED)
+    expect(fixed).toMatchObject({ markets: 2, gaps: 26 })
+    expect(fixed.spread).toBeCloseTo(0, 12)
+    expect(fixed.move).toBeCloseTo(0.0015, 12)
+
+    const nightly = gapDayOf(both, "nightly")
+    expect(nightly).toMatchObject({ markets: 2, gaps: 26 })
+    expect(nightly.spread).toBeCloseTo(ONE * Math.sqrt(26 / 100), 12)
+    expect(nightly.move).toBeCloseTo(0.003, 12)
+    // Putting them in place first changes nothing.
+    expect(gapDayOf(marketsWith("nightly", both), "nightly")).toEqual(nightly)
+
+    // A market that lacks the odds asked for gives no gap: it is never read with the others.
+    const none = { markets: 0, gaps: 0, spread: null, move: null }
+    expect(gapDayOf([still(FIRST, 60)], "nightly")).toEqual(none)
+    expect(gapDayOf(marketsWith("nightly", both), FIXED)).toEqual(none)
+    expect(
+      gapDaysOf(both, "nightly", PLACE, PLACE).map(({ day }) => day)
+    ).toEqual([nightly])
   })
 
   it("does not count a market that gave no gap", () => {
@@ -172,7 +210,7 @@ describe("one day", () => {
       still(SECOND, 60),
       still(SECOND + 15 * MINUTE, 70, { result: 0.4 }),
     ]
-    expect(gapDayOf(markets)).toMatchObject({ markets: 2, gaps: 26 })
+    expect(gapDayOf(markets, FIXED)).toMatchObject({ markets: 2, gaps: 26 })
   })
 
   it("reads the same markets in any order to the last digit", () => {
@@ -184,10 +222,10 @@ describe("one day", () => {
     )
     const turned = [...markets].reverse()
     const mixed = [...markets].sort((a, b) => (a.ticker < b.ticker ? -1 : 1))
-    const day = gapDayOf(markets)
+    const day = gapDayOf(markets, FIXED)
     expect(day.gaps).toBe(40 * 13)
     for (const other of [turned, mixed]) {
-      const again = gapDayOf(other)
+      const again = gapDayOf(other, FIXED)
       expect(Object.is(again.spread, day.spread)).toBe(true)
       expect(Object.is(again.move, day.move)).toBe(true)
     }
@@ -312,6 +350,19 @@ describe("several days", () => {
     ...dayOf(PLACE + 3, 60),
   ]
 
+  it("gives nothing when a time is passed for a place, or more days than a call measures", () => {
+    // Two midnights a day apart, in milliseconds and in seconds: no days.
+    expect(gapDaysOf(markets, FIXED, FIRST, FIRST + DAY)).toEqual([])
+    expect(
+      gapDaysOf(markets, FIXED, FIRST / 1000, (FIRST + DAY) / 1000)
+    ).toEqual([])
+    expect(gapSignDays(markets, FIXED, RULE, FIRST, FIRST + DAY)).toEqual([])
+    // A million days are the most.
+    expect(gapDaysOf([], FIXED, 0, 999_999)).toHaveLength(1_000_000)
+    expect(gapDaysOf([], FIXED, 0, 1_000_000)).toEqual([])
+    expect(gapDaysOf([], FIXED, -100_000_001, -100_000_000)).toEqual([])
+  })
+
   it("takes a market to the UTC day that it opened on", () => {
     expect(gapDayPlace({ openTs: FIRST })).toBe(PLACE)
     expect(gapDayPlace({ openTs: FIRST + DAY - 15 * MINUTE })).toBe(PLACE)
@@ -319,23 +370,23 @@ describe("several days", () => {
   })
 
   it("measures one day for each place asked for, oldest first, and none of the others", () => {
-    const days = gapDaysOf(markets, PLACE, PLACE + 2)
+    const days = gapDaysOf(markets, FIXED, PLACE, PLACE + 2)
     expect(days.map(({ place }) => place)).toEqual([
       PLACE,
       PLACE + 1,
       PLACE + 2,
     ])
-    expect(days[0]?.day).toEqual(gapDayOf(dayOf(PLACE, 60)))
+    expect(days[0]?.day).toEqual(gapDayOf(dayOf(PLACE, 60), FIXED))
     // No market opened on the second day.
-    expect(days[1]?.day).toEqual(gapDayOf([]))
-    expect(days[2]?.day).toEqual(gapDayOf(dayOf(PLACE + 2, 80)))
+    expect(days[1]?.day).toEqual(gapDayOf([], FIXED))
+    expect(days[2]?.day).toEqual(gapDayOf(dayOf(PLACE + 2, 80), FIXED))
     expect(days[2]?.day.spread).toBeGreaterThan(days[0]?.day.spread ?? 0)
   })
 
   it("gives each of those days as a sign takes it, without a reading where it cannot be read", () => {
-    const days = gapSignDays(markets, RULE, PLACE, PLACE + 2)
+    const days = gapSignDays(markets, FIXED, RULE, PLACE, PLACE + 2)
     expect(days).toEqual(
-      gapDaysOf(markets, PLACE, PLACE + 2).map(({ place, day }) => ({
+      gapDaysOf(markets, FIXED, PLACE, PLACE + 2).map(({ place, day }) => ({
         place,
         reading: gapDayReading(day, RULE),
       }))
@@ -348,10 +399,12 @@ describe("several days", () => {
   })
 
   it("gives nothing for a range that is none", () => {
-    expect(gapDaysOf(markets, PLACE + 1, PLACE)).toEqual([])
-    expect(gapDaysOf(markets, PLACE + 0.5, PLACE + 2)).toEqual([])
-    expect(gapDaysOf(markets, PLACE, Number.POSITIVE_INFINITY)).toEqual([])
-    expect(gapSignDays(markets, RULE, PLACE + 1, PLACE)).toEqual([])
+    expect(gapDaysOf(markets, FIXED, PLACE + 1, PLACE)).toEqual([])
+    expect(gapDaysOf(markets, FIXED, PLACE + 0.5, PLACE + 2)).toEqual([])
+    expect(gapDaysOf(markets, FIXED, PLACE, Number.POSITIVE_INFINITY)).toEqual(
+      []
+    )
+    expect(gapSignDays(markets, FIXED, RULE, PLACE + 1, PLACE)).toEqual([])
   })
 })
 
@@ -405,7 +458,7 @@ describe("with the day sign, as a job uses it", () => {
 
   /** The kinds of day, fixed once from the days that only fill the sign's past. */
   function cutsOf(markets: readonly MarketBars[]): GapDayCuts {
-    const fill = gapDaysOf(markets, PLACE, PLACE + SIGN.fillDays - 1)
+    const fill = gapDaysOf(markets, FIXED, PLACE, PLACE + SIGN.fillDays - 1)
     const cuts = gapDayCuts(
       fill.map(({ day }) => day),
       LEAST_GAPS
@@ -425,7 +478,13 @@ describe("with the day sign, as a job uses it", () => {
     let sign = from
     const levels: number[] = []
     const alarms: number[] = []
-    for (const day of gapSignDays(markets, rule, PLACE + first, PLACE + last)) {
+    for (const day of gapSignDays(
+      markets,
+      FIXED,
+      rule,
+      PLACE + first,
+      PLACE + last
+    )) {
       const step = addSignDay(SIGN, sign, day)
       sign = step.sign
       levels.push(step.level)
@@ -441,6 +500,7 @@ describe("with the day sign, as a job uses it", () => {
     const cuts = cutsOf(markets)
     const kinds = gapSignDays(
       markets,
+      FIXED,
       { leastGaps: LEAST_GAPS, cuts },
       PLACE,
       PLACE + SIGN.fillDays - 1

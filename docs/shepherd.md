@@ -173,10 +173,13 @@ Rules that every use of the watch keeps:
 - **The gap of a day is read from finished markets, by `gap-day.ts`.** `gapDaysOf` measures each UTC day of
   one series from the markets that `packages/live/src/bars.ts` loads: how far the gaps spread at the looks that
   learning reads (`learningGaps` in `packages/core/src/learning/trust.ts`), so the watch and the learner cannot
-  read a market in two ways. The kind of a day is how far the coin was expected to move. `gapDayCuts` fixes the
-  two cut points once, from the days that only fill the sign's past, and `gapSignDays` gives the days that
-  `addSignDay` takes. The bot's signal log is no source for the gap: it has a line only when the rule wants to
-  buy, so it can count the signals of a day and says nothing about the gap in every other minute.
+  read a market in two ways. A market carries the odds of the coin's fixed numbers and those of the nightly
+  ones: each of these functions takes `numbers` and reads only those, so a sign belongs to one of the two and
+  says nothing about a rule that trades on the other. The kind of a day is how far the coin was expected to
+  move. `gapDayCuts` fixes the two cut points once, from the days that only fill the sign's past, and
+  `gapSignDays` gives the days that `addSignDay` takes. The bot's signal log is no source for the gap: it has a
+  line only when the rule wants to buy, so it can count the signals of a day and says nothing about the gap in
+  every other minute.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
