@@ -146,6 +146,24 @@ describe("the engine that a rule needs", () => {
     expect(engineGap({}, rule)).toEqual({ needed: 7, has: 1 })
     expect(engineGap({ engine: 7 }, rule)).toBeNull()
   })
+
+  it("is the eighth one for a turn that waits for its minute, whatever else it asks for", () => {
+    const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const waits = { ...edge, waitsForMinute: true } as const
+    const below = { ...take, bidFirst: 5, bidAt: "below_offer" } as const
+    for (const order of [take, below])
+      expect(engineNeeded({ entry: waits, order })).toBe(8)
+    expect(
+      engineNeeded({
+        entry: { ...edge, waitsForMinute: undefined },
+        order: take,
+      })
+    ).toBe(1)
+    // An older engine would decide at once, or refuse all of its commands.
+    const rule = { entry: waits, order: take }
+    expect(engineGap({ engine: 7 }, rule)).toEqual({ needed: 8, has: 7 })
+    expect(engineGap({ engine: 8 }, rule)).toBeNull()
+  })
 })
 
 describe("a bot's engine, against the rule that it is given", () => {
