@@ -4513,6 +4513,7 @@ export class Trader {
         : this.reading?.problem === "damaged"
           ? `${UNREAD_COMMANDS} Until then it goes by the last commands it could read, and it still obeys a stop.`
           : null
+    const exchange = isActive ? (this.venue?.gateway.problem ?? null) : null
     const problem =
       this.blocked ??
       this.closingOnly ??
@@ -4522,7 +4523,7 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null) ??
+      exchange ??
       (nights && run
         ? nightsProblem(
             this.legsOf(run).map(({ rule }) => rule),
