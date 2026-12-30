@@ -62,6 +62,7 @@ import type {
   Permission,
   Position,
   Price,
+  Qty,
   Quote,
   RiskLimits,
   Rule,
@@ -81,6 +82,7 @@ import {
   canonicalJson,
   checksumLike,
   COMES_BACK,
+  CONTRACT,
   contractsText,
   DAY_PAUSE,
   DEFAULT_EDGE,
@@ -93,6 +95,7 @@ import {
   followsEdge,
   isOlder,
   isShortOfCash,
+  isWrongSize,
   limitsBeside,
   limitsInForce,
   lossesCounted,
@@ -193,6 +196,7 @@ import {
 import type { NewOrder } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
+import { inWholeContracts } from "@ktrader/core/rules/signal"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { withinBook } from "@ktrader/core/rules/within-book"
 import {
@@ -821,6 +825,8 @@ export class Trader {
   >()
   /** By the rule's memory: the last turn that was given back. It is decided twice and counted once. */
   private readonly againAt = new Map<string, number>()
+  /** The markets that refused a part of a contract. They get whole ones. */
+  private readonly wholeOnly = new Set<string>()
   /** By market: why the last sale of what is held did not go out. `key` is the reason without its numbers. */
   private readonly unsold = new Map<string, { key: string; words: string }>()
   private readonly checksums = new Map<string, string>()
@@ -2149,6 +2155,13 @@ export class Trader {
     this.countEnd(look, after)
     if (after.status === "rejected" && isShortOfCash(after.error))
       this.ranShort(look, after)
+    // A whole number of contracts is refused for something else, and sent again it would be refused again.
+    if (
+      after.status === "rejected" &&
+      isWrongSize(after.error) &&
+      after.qty % CONTRACT !== 0
+    )
+      this.takesWhole(look, after)
     look.after.push(() => this.tries.delete(after.clientId))
     if (after.filledQty < after.qty)
       this.trace(
@@ -2190,17 +2203,7 @@ export class Trader {
     const { draft, now } = look
     const fees = draft.markets[order.ticker]?.fees ?? STANDARD_FEES
     this.cash.refuse(now, stakeOf(order, fees))
-    const tried = this.tries.get(order.clientId)
-    const state = tried === undefined ? undefined : draft.rules[tried.memory]
-    if (tried !== undefined && state !== undefined) {
-      const { memory, before, turn } = tried
-      const { entries, pausedUntil, attempt } = before
-      draft.rules = {
-        ...draft.rules,
-        [memory]: { ...state, entries, pausedUntil, attempt },
-      }
-      look.after.push(() => this.againAt.set(memory, turn))
-    }
+    this.giveTurnBack(look, order)
     this.trace(
       look,
       "order",
@@ -2209,6 +2212,48 @@ export class Trader {
       "warn",
       this.runOf(draft, order.clientId)
     )
+  }
+
+  /**
+   * The exchange refused an order for its part of a contract: this market takes
+   * whole ones only. Nothing in the market itself says so. From now on every order
+   * there is rounded down to whole contracts, and the rule gets its turn back, so
+   * that it buys them while the turn is still open. It is not saved: after a
+   * restart one more order is refused.
+   */
+  private takesWhole(look: Look, order: Order): void {
+    const { ticker } = order
+    this.wholeOnly.add(ticker)
+    this.giveTurnBack(look, order)
+    this.trace(
+      look,
+      "order",
+      ticker,
+      "This market takes whole contracts only. The bot rounds the order down to them, and every other one there.",
+      "info",
+      this.runOf(look.draft, order.clientId)
+    )
+  }
+
+  /** The rule stands where it stood before this order, which bought nothing. A turn that is still open buys again. */
+  private giveTurnBack(look: Look, { clientId }: Order): void {
+    const { draft } = look
+    const tried = this.tries.get(clientId)
+    const state = tried === undefined ? undefined : draft.rules[tried.memory]
+    if (tried === undefined || state === undefined) return
+    const { memory, before, turn } = tried
+    const { entries, pausedUntil, attempt } = before
+    draft.rules = {
+      ...draft.rules,
+      [memory]: { ...state, entries, pausedUntil, attempt },
+    }
+    // Not after the save: the rule may buy again in this very look. A look that is done again writes the same.
+    this.againAt.set(memory, turn)
+  }
+
+  /** The smallest order on a market, and what a larger one is made smaller by: as the run began, and one contract where the market takes no parts. */
+  private stepOn(run: TradedRun | null, ticker: string): Qty {
+    return this.wholeOnly.has(ticker) ? CONTRACT : sizeStep(sizesOf(run))
   }
 
   /** Adds to the counts, for one market. In a run of several strategies `leg` names the one that the count is about. */
@@ -3494,10 +3539,14 @@ export class Trader {
       const wanted = this.stakeOf(look, run, { leg, market, tally }, view, held)
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
       // without what the orders before it will take. A run that counts keeps the size in its rule.
-      const sizer =
+      const bounded =
         run.counted || !sizes.withinBook
           ? wanted
           : withinBook(wanted, this.bookFor(look, view))
+      // A share of a stake or of a book can still end in a part of a contract.
+      const sizer = this.wholeOnly.has(ticker)
+        ? inWholeContracts(bounded)
+        : bounded
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
         view.quoteAgeMs > look.limits.maxQuoteAgeMs
@@ -3580,7 +3629,7 @@ export class Trader {
         // Before hundredths, an order that the cash did not cover was refused. A run from then goes on that way.
         const afforded =
           !opensNothing && isAlone && sizes.hundredths
-            ? this.afford(look, view, command)
+            ? this.afford(look, view, command, this.stepOn(run, ticker))
             : { command, short: null }
         const { request } = afforded.command
         const check = checkOrder(
@@ -3733,7 +3782,7 @@ export class Trader {
     const fitted = fitOrder(
       request,
       this.contextOf(look, spec, quoteAgeMs),
-      sizeStep(sizesOf(run))
+      this.stepOn(run, spec.ticker)
     )
     if (!fitted.ok || fitted.qty === request.qty) return command
     const smaller = { ...request, qty: fitted.qty }
@@ -3762,19 +3811,21 @@ export class Trader {
   }
 
   /**
-   * An order that opens, made to fit the cash that is there: fewer contracts, to
-   * the hundredth, at the same limit. Kalshi's documents do not say which price it
-   * holds back for an order, so the bot counts the order's own limit and the fee
-   * at that price.
+   * An order that opens, made to fit the cash that is there: fewer contracts at the
+   * same limit. Kalshi's documents do not say which price it holds back for an
+   * order, so the bot counts the order's own limit and the fee at that price.
    *
    * `short` says in dollars and cents why nothing can be bought, when the cash that
-   * is free does not pay for a hundredth of a contract. Orders that are open hold cash
-   * too, one of the same look as well.
+   * is free does not pay for the smallest order. Orders that are open hold cash too,
+   * one of the same look as well.
+   *
+   * @param step The smallest order there, and what a larger one is made smaller by: `stepOn`.
    */
   private afford(
     look: Look,
     { spec, quoteAgeMs }: MarketView,
-    command: NewOrder
+    command: NewOrder,
+    step: Qty
   ): { command: NewOrder; short: string | null } {
     const { request } = command
     const context = this.contextOf(look, spec, quoteAgeMs)
@@ -3784,7 +3835,7 @@ export class Trader {
     const rich = withCash(account, account.cash + request.qty * PRICE_ONE)
     if (!checkOrder(request, { ...context, account: rich }).ok)
       return { command, short: null }
-    const fitted = fitOrder(request, context)
+    const fitted = fitOrder(request, context, step)
     if (fitted.ok)
       return {
         command: { ...command, request: { ...request, qty: fitted.qty } },
@@ -3808,10 +3859,11 @@ export class Trader {
       free < cash
         ? `${down(free)} of the ${down(cash)} in cash is free. Open orders hold the rest.`
         : `${down(cash)} is there.`
-    const least = stakeOf({ ...request, qty: 1 }, spec.fees)
+    const least = stakeOf({ ...request, qty: step }, spec.fees)
+    const smallest = step === 1 ? "a hundredth of a contract" : "one contract"
     return {
       command,
-      short: `${there} The smallest order, a hundredth of a contract, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
+      short: `${there} The smallest order, ${smallest}, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
     }
   }
 
@@ -4498,7 +4550,7 @@ export class Trader {
         ...draft.signals,
         refused: without(draft.signals.refused, new Set(refused)),
       }
-    for (const seen of [this.quotes, this.books, this.unsold])
+    for (const seen of [this.quotes, this.books, this.unsold, this.wholeOnly])
       for (const ticker of seen.keys())
         if (isUnused(ticker)) seen.delete(ticker)
     for (const clientId of this.tries.keys())

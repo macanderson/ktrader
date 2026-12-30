@@ -101,7 +101,7 @@ describe("score", () => {
       // It has to keep 2¢, twice the standard error: 52¢ plus 1.75¢ leaves 2.25¢, 53¢ only 1.26¢.
       maxPrice: 5_200,
       // Kelly: (0.56 - 0.5175) / 0.4825 = 8.81%. A tenth of that is $88.08, at 51.75¢ each.
-      contracts: 170,
+      contracts: 170.2,
     })
   })
 
@@ -116,7 +116,7 @@ describe("score", () => {
       price: 4_000,
       maxPrice: 4_100,
       // (0.45 - 0.4168) / 0.5832 = 5.69%, a tenth of it is $56.93, at 41.68¢ each.
-      contracts: 136,
+      contracts: 136.58,
     })
   })
 
@@ -159,7 +159,8 @@ describe("reasons to wait", () => {
     ["no_quote", { quote: null }],
     ["no_quote", { quote: quoteOf(null, 5_000) }],
     ["no_quote", { quote: quoteOf(4_900, null) }],
-    ["no_quote", { quote: { ...quote, askQty: 99 } }],
+    ["no_quote", { quote: { ...quote, askQty: 0 } }],
+    ["no_quote", { quote: { ...quote, askQty: NaN } }],
     ["no_quote", { quote: { ...quote, bidQty: 0 } }],
     ["no_quote", { spec: { ...spec, status: "paused" } }],
     ["no_quote", { spec: { ...spec, status: "unopened" } }],
@@ -210,7 +211,8 @@ describe("reasons to wait", () => {
     expect(reason({ spec: { ...spec, openTs: NOW - 90_000 } })).toBe("trade")
     expect(reason({ spec: { ...spec, closeTs: NOW + 20_000 } })).toBe("trade")
     expect(reason({ quote: quoteOf(4_800, 5_000) })).toBe("trade")
-    expect(trade({ quote: { ...quote, askQty: 100 } }).contracts).toBe(1)
+    // The smallest order at Kalshi is a hundredth of a contract.
+    expect(trade({ quote: { ...quote, askQty: 1 } }).contracts).toBe(0.01)
     // The edge is 4.25¢: exactly twice this error.
     expect(reason({ oddsError: 0.02124 })).toBe("trade")
     expect(reason({ oddsError: 0.02126 })).toBe("unproven")
@@ -239,6 +241,9 @@ describe("what can never happen", () => {
   const pick = <T>(...options: T[]): T =>
     options[Math.floor(random.uniform() * options.length)] as T
   const maybe = (chance: number): boolean => random.uniform() < chance
+  /** Hundredths of a contract on offer, sometimes none. */
+  const offered = (): number =>
+    maybe(0.02) ? 0 : Math.ceil(200_000 * random.uniform())
 
   /** Mostly sound inputs with something out of line now and then. */
   function randomInputs(): ScoreInputs {
@@ -263,9 +268,9 @@ describe("what can never happen", () => {
             ticker: "WINDOW",
             ts: NOW - pick(0, 500, 1_900, 2_100),
             bid: maybe(0.95) ? bid : null,
-            bidQty: 100 * Math.floor(2_000 * random.uniform()),
+            bidQty: offered(),
             ask: maybe(0.95) ? bid + step : null,
-            askQty: 100 * Math.floor(2_000 * random.uniform()),
+            askQty: offered(),
             last: null,
           }
         : null,
@@ -276,7 +281,7 @@ describe("what can never happen", () => {
       modelWeight,
       oddsError: maybe(0.9) ? 0.02 * random.uniform() : null,
       newsWindow: maybe(0.05),
-      bankroll: microsFromDollars(pick(50, 1_000, 100_000)),
+      bankroll: microsFromDollars(pick(0.1, 1, 50, 1_000, 100_000)),
       atRisk: microsFromDollars(pick(0, 0, 5, 300)),
       kellyShare: pick(0.05, 0.1, 0.5, 1),
       maxTrade: pick(null, null, microsFromDollars(5), microsFromDollars(250)),
@@ -284,7 +289,7 @@ describe("what can never happen", () => {
   }
   const samples = Array.from({ length: 20_000 }, randomInputs)
 
-  it("trades exactly when every rule is met and there is room for a contract", () => {
+  it("trades exactly when every rule is met and there is room for a hundredth of a contract", () => {
     const allowed = ({ now, spec, quote, fair, ...rest }: ScoreInputs) => {
       const { blended, oddsError, modelWeight, newsWindow } = rest
       if (!quote?.bid || !quote.ask || !fair || blended === null) return false
@@ -300,8 +305,8 @@ describe("what can never happen", () => {
         now - quote.ts <= 2_000 &&
         now - fair.ts <= 2_000 &&
         quote.ask - quote.bid <= 200 &&
-        quote.bidQty >= 100 &&
-        quote.askQty >= 100 &&
+        quote.bidQty > 0 &&
+        quote.askQty > 0 &&
         !newsWindow &&
         modelWeight > 0 &&
         oddsError !== null &&
@@ -355,29 +360,36 @@ describe("what can never happen", () => {
     }
   })
 
-  it("suggests exactly what the bankroll, the person's size and the offer allow", () => {
+  it("suggests exactly what the bankroll, the person's size and the offer allow, to the hundredth of a contract", () => {
     let limited = 0
     for (const inputs of samples) {
       const { verdict } = score(inputs)
       if (verdict.kind !== "trade") continue
       const { side, price, contracts } = verdict
       const { bankroll, atRisk, quote, kellyShare = 1, maxTrade } = inputs
-      // Millionths of a dollar for one contract. Balances move in hundredths of a cent.
-      const fee = Math.ceil((0.07 * price * (10_000 - price)) / 10_000 - 1e-9)
-      const each = 100 * (price + fee)
+      /** Millionths of a dollar for so many hundredths, with the fee. Balances move in hundredths of a cent. */
+      const paid = (qty: number) =>
+        100 *
+        Math.ceil((qty * price * (1_000_000 + 7 * (10_000 - price))) / 1e8)
+      const each = price + (0.07 * price * (10_000 - price)) / 10_000
       const yes = inputs.blended ?? 0
       const chance = side === "yes" ? yes : 1 - yes
-      const kelly = (chance * 1e6 - each) / (1e6 - each)
+      const kelly = (chance * 10_000 - each) / (10_000 - each)
       const money = Math.min(
         kellyShare * kelly * bankroll,
         bankroll - atRisk,
         maxTrade ?? Infinity
       )
-      const offered = (side === "yes" ? quote?.askQty : quote?.bidQty) ?? 0
-      const affordable = Math.floor(money / each)
-      expect(contracts).toBeGreaterThan(0)
-      expect(contracts).toBe(Math.min(affordable, offered / 100))
-      if (contracts === affordable) limited++
+      const most = (side === "yes" ? quote?.askQty : quote?.bidQty) ?? 0
+      const qty = Math.round(contracts * 100)
+      expect(contracts).toBe(qty / 100)
+      expect(qty).toBeGreaterThan(0)
+      expect(qty).toBeLessThanOrEqual(most)
+      expect(paid(qty)).toBeLessThanOrEqual(money)
+      // One hundredth more is not on offer, or costs more than the money that is there.
+      if (qty === most) continue
+      expect(paid(qty + 1)).toBeGreaterThan(money)
+      limited++
     }
     expect(limited).toBeGreaterThan(200)
   })
@@ -410,7 +422,7 @@ describe("how much to buy", () => {
     const kelly = (0.56 - 0.5175) / (1 - 0.5175)
     for (const kellyShare of [0.0123, 0.1, 0.5, 0.75, 1, 1.5, 2.5])
       expect(trade({ ...all, kellyShare }).contracts, `${kellyShare}`).toBe(
-        Math.floor((kellyShare * kelly * 10_000) / 0.5175)
+        Math.floor((kellyShare * kelly * 1_000_000) / 0.5175) / 100
       )
     expect(trade({ ...all, kellyShare: undefined }).contracts).toBe(
       trade({ ...all, kellyShare: 1 }).contracts
@@ -419,7 +431,8 @@ describe("how much to buy", () => {
 
   it("spends all the money that is left when the share asks for more", () => {
     // Twenty times the Kelly stake of 8.81% is more than the bankroll of $10,000.
-    const most = Math.floor(10_000 / 0.5175)
+    // $10,000 at 51.75¢ each.
+    const most = 19_323.67
     expect(trade({ ...all, kellyShare: 20 }).contracts).toBe(most)
     expect(trade({ ...all, kellyShare: 1_000 }).contracts).toBe(most)
   })
@@ -430,10 +443,9 @@ describe("how much to buy", () => {
     const inputs = { quote: cheap, blended: 0.1, kellyShare: 1 }
     const paid = 0.05 + 0.07 * 0.05 * 0.95
     const kelly = (0.1 - paid) / (1 - paid)
-    const contracts = Math.floor((kelly * 10_000) / paid)
-    // The fee of a single contract is rounded up, so the last few can be missing.
-    expect(trade(inputs).contracts).toBeGreaterThan(contracts * 0.99)
-    expect(trade(inputs).contracts).toBeLessThanOrEqual(contracts)
+    expect(trade(inputs).contracts).toBe(
+      Math.floor((kelly * 1_000_000) / paid) / 100
+    )
     expect(
       trade({ ...inputs, spec: { ...spec, kind: "range" } }).contracts
     ).toBe(trade(inputs).contracts)
@@ -443,11 +455,13 @@ describe("how much to buy", () => {
     const whole = { ...all, kellyShare: 1 }
     const contracts = (maxTrade: number | null) =>
       trade({ ...whole, maxTrade }).contracts
-    expect(contracts(microsFromDollars(20))).toBe(38)
+    expect(contracts(microsFromDollars(20))).toBe(38.64)
     expect(contracts(microsFromDollars(5.175))).toBe(10)
+    expect(contracts(microsFromDollars(0.51))).toBe(0.98)
     expect(contracts(null)).toBe(trade(whole).contracts)
     expect(contracts(microsFromDollars(10_000))).toBe(trade(whole).contracts)
-    expect(reason({ ...whole, maxTrade: microsFromDollars(0.51) })).toBe(
+    // Half a cent is less than a hundredth of a contract costs: 0.5175¢.
+    expect(reason({ ...whole, maxTrade: microsFromDollars(0.005) })).toBe(
       "no_room"
     )
   })
@@ -456,7 +470,7 @@ describe("how much to buy", () => {
     // $20 of the $10,000 are left, at 51.75¢ each.
     const left = { ...all, kellyShare: 1 }
     expect(trade({ ...left, atRisk: microsFromDollars(9_980) }).contracts).toBe(
-      38
+      38.64
     )
     expect(trade({ atRisk: microsFromDollars(500) }).contracts).toBe(
       trade({}).contracts
@@ -471,13 +485,23 @@ describe("how much to buy", () => {
 
   it("never suggests more than is on offer", () => {
     const quote = { ...quoteOf(4_900, 5_000), askQty: 1_250 }
-    expect(trade({ quote }).contracts).toBe(12)
+    expect(trade({ quote }).contracts).toBe(12.5)
   })
 
-  it("is a trade only when there is money for one contract", () => {
+  it("is a part of a contract when the money does not pay for a whole one", () => {
     // A tenth of the Kelly bet is 0.88% of the bankroll, and a contract costs 51.75¢.
     expect(trade({ bankroll: microsFromDollars(59) }).contracts).toBe(1)
-    expect(reason({ bankroll: microsFromDollars(58) })).toBe("no_room")
+    expect(trade({ bankroll: microsFromDollars(58) }).contracts).toBe(0.98)
+    // Half of the bet on an account of one dollar is 4.4¢.
+    expect(
+      trade({ bankroll: microsFromDollars(1), kellyShare: 0.5 }).contracts
+    ).toBe(0.08)
+  })
+
+  it("is a trade only when there is money for a hundredth of a contract", () => {
+    // It costs 0.5175¢, and a balance moves in hundredths of a cent: 0.52¢. A tenth of the bet is 0.528¢, then 0.5197¢.
+    expect(trade({ bankroll: microsFromDollars(0.6) }).contracts).toBe(0.01)
+    expect(reason({ bankroll: microsFromDollars(0.59) })).toBe("no_room")
     expect(reason({ bankroll: 0 })).toBe("no_room")
     expect(reason({ bankroll: NaN })).toBe("no_room")
   })
