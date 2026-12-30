@@ -253,6 +253,14 @@ const testDays = {
     ),
 }
 
+const onPlan = z
+  .string()
+  .regex(/^[\w-]{1,100}$/)
+  .optional()
+  .describe(
+    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now. Left out, it replaces any plan."
+  )
+
 export const CAPABILITIES = {
   /* The market */
   markets_list: capability({
@@ -387,7 +395,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores.",
+      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores. Under recent stands what a contract made in the last 7, 28 and 90 days, in the test and with each bot. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. The owner decides on a proposal, so carry one out only when asked to.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -681,7 +689,7 @@ export const CAPABILITIES = {
       "Puts a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategy }),
+    input: z.strictObject({ side, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
     title: "Assign several strategies",
@@ -689,7 +697,7 @@ export const CAPABILITIES = {
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategies }),
+    input: z.strictObject({ side, strategies, onPlan }),
   }),
   bot_start_over: capability({
     title: "Start over on paper",
