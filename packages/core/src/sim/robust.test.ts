@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import type { BacktestTrade, CalendarDay, MarketBars } from "../backtest"
 import { logit, sigmoid } from "../learning/odds"
+import { createRandom } from "../math/random"
 import type { CalendarEvent } from "../news"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
-import { createRandom } from "../testing/random"
 import { WHOLE_CENTS } from "../ticks"
 import { CENT, CONTRACT } from "../units"
 import type { Micros } from "../units"
@@ -17,7 +17,7 @@ import {
   fadingOf,
   luckOf,
   readsSignals,
-  runBench,
+  runChecks,
   settledAgain,
   standingAmong,
   walkForward,
@@ -868,49 +868,47 @@ describe("withWorseFills", () => {
   })
 })
 
-describe("runBench", () => {
+describe("runChecks", () => {
   const input = inputOf(byBothOdds, informed)
-  const bench = runBench(input, { random: createRandom(1) })
+  const checks = runChecks(input, { seed: 1 })
   const trades = everyTrade(input)
 
   it("starts from the run itself", () => {
-    expect(bench.real).toEqual(runBacktest(input).all)
-    expect(bench.real.net).toBeGreaterThan(300)
+    expect(checks.real).toEqual(runBacktest(input).all)
+    expect(checks.real.net).toBeGreaterThan(300)
   })
 
   it("says that luck did not make it", () => {
-    expect(bench.luck).toEqual(luckOf(trades, createRandom(1)))
-    expect(bench.luck).toMatchObject({ runs: 1_000, rank: 1, beaten: 1 })
+    expect(checks.luck).toEqual(luckOf(trades, createRandom(1)))
+    expect(checks.luck).toMatchObject({ runs: 1_000, rank: 1, beaten: 1 })
   })
 
   it("says that the rule loses on signals that are a day old", () => {
-    const [old] = bench.oldSignals ?? []
-    expect(bench.oldSignals).toHaveLength(1)
+    const [old] = checks.oldSignals ?? []
+    expect(checks.oldSignals).toHaveLength(1)
     expect(old?.days).toBe(1)
     // It trades about as often, because the old signals disagree with the price as often.
-    expect(old?.stats.trades).toBeGreaterThan(bench.real.trades * 0.7)
-    expect(old?.stats.trades).toBeLessThan(bench.real.trades * 1.3)
+    expect(old?.stats.trades).toBeGreaterThan(checks.real.trades * 0.7)
+    expect(old?.stats.trades).toBeLessThan(checks.real.trades * 1.3)
     // And it loses what a trade costs: the fee and half the spread, 2.7¢ together.
     expect(old?.stats.net).toBeLessThan(0)
     expect(old?.stats.net).toBeGreaterThan(-600)
   })
 
   it("runs once for each age of the signals that is asked for", () => {
-    const more = runBench(input, {
-      random: createRandom(1),
+    const more = runChecks(input, {
       runs: 10,
       daysBack: [1, 2, 7],
     })
     expect(more.oldSignals?.map(({ days }) => days)).toEqual([1, 2, 7])
-    expect(more.oldSignals?.[0]).toEqual(bench.oldSignals?.[0])
+    expect(more.oldSignals?.[0]).toEqual(checks.oldSignals?.[0])
     for (const { stats } of more.oldSignals ?? [])
       expect(stats.net).toBeLessThan(0)
     expect(more.luck.runs).toBe(10)
   })
 
   it("has no old signals for a rule that reads only the price", () => {
-    const blind = runBench(inputOf(ruleWith(), daily), {
-      random: createRandom(1),
+    const blind = runChecks(inputOf(ruleWith(), daily), {
       runs: 10,
     })
     expect(blind.oldSignals).toBeNull()
@@ -919,22 +917,21 @@ describe("runBench", () => {
 
   it("goes through the months and the days", () => {
     const days = tallyDays(trades)
-    expect(bench.months).toEqual(walkForward(days))
-    expect(bench.months.blocks.map(({ from }) => from.slice(0, 7))).toEqual([
+    expect(checks.months).toEqual(walkForward(days))
+    expect(checks.months.blocks.map(({ from }) => from.slice(0, 7))).toEqual([
       "2027-01",
       "2027-02",
     ])
-    expect(bench.months.holds).toBe("yes")
-    expect(bench.edge).toEqual(edgeOverTime(days))
-    expect(bench.edge).toHaveLength(bench.real.days)
+    expect(checks.months.holds).toBe("yes")
+    expect(checks.edge).toEqual(edgeOverTime(days))
+    expect(checks.edge).toHaveLength(checks.real.days)
     // The last window closes on 15 February at 18:39 in New York.
-    expect(bench.fading).toEqual(fadingOf(days, 30, "2027-02-15"))
-    expect(bench.fading.answer).toBe("holding")
+    expect(checks.fading).toEqual(fadingOf(days, 30, "2027-02-15"))
+    expect(checks.fading.answer).toBe("holding")
   })
 
   it("follows the edge over the window it is given", () => {
-    const short = runBench(input, {
-      random: createRandom(1),
+    const short = runChecks(input, {
       runs: 10,
       window: 10,
     })
@@ -944,18 +941,17 @@ describe("runBench", () => {
   })
 
   it("says what later and worse fills leave of it", () => {
-    expect(bench.later).toEqual({
+    expect(checks.later).toEqual({
       ms: 1_000,
       stats: runBacktest(withLaterFills(input)).all,
     })
-    expect(bench.worse).toEqual({
+    expect(checks.worse).toEqual({
       by: CENT,
       stats: summarize(withWorseFills(trades)),
     })
     // Every trade here is one contract held to the result: a cent less each.
-    expect(bench.worse.stats.net).toBeCloseTo(bench.real.net - CENT, 6)
-    const harder = runBench(input, {
-      random: createRandom(1),
+    expect(checks.worse.stats.net).toBeCloseTo(checks.real.net - CENT, 6)
+    const harder = runChecks(input, {
       runs: 10,
       laterMs: 30_000,
       worseBy: 5 * CENT,
@@ -964,12 +960,13 @@ describe("runBench", () => {
       ms: 30_000,
       stats: runBacktest(withLaterFills(input, 30_000)).all,
     })
-    expect(harder.worse.stats.net).toBeCloseTo(bench.real.net - 5 * CENT, 6)
+    expect(harder.worse.stats.net).toBeCloseTo(checks.real.net - 5 * CENT, 6)
   })
 
   it("gives the same answers for the same seed, as plain data", () => {
-    expect(runBench(input, { random: createRandom(1) })).toEqual(bench)
-    expect(JSON.parse(JSON.stringify(bench))).toEqual(bench)
+    expect(runChecks(input)).toEqual(checks)
+    expect(runChecks(input, { seed: 2 }).luck).not.toEqual(checks.luck)
+    expect(JSON.parse(JSON.stringify(checks))).toEqual(checks)
   })
 
   it("stays on its side of the lock, also for the old signals", () => {
@@ -979,23 +976,19 @@ describe("runBench", () => {
       lockedFrom: MIDNIGHT + 40 * DAY,
     }
     const settings = { runs: 10, daysBack: [1] }
-    const open = runBench(inputOf(byBothOdds, informed, { dataset }), {
-      ...settings,
-      random: createRandom(1),
-    })
+    const open = runChecks(inputOf(byBothOdds, informed, { dataset }), settings)
     // What comes after the lock changes nothing before it.
     const cut = informed.filter(({ closeTs }) => closeTs <= dataset.lockedFrom)
     expect(open).toEqual(
-      runBench(inputOf(byBothOdds, cut), {
+      runChecks(inputOf(byBothOdds, cut), {
         ...settings,
-        random: createRandom(1),
       })
     )
-    const locked = runBench(
+    const locked = runChecks(
       inputOf(byBothOdds, informed, { dataset, locked: true }),
-      { ...settings, random: createRandom(1) }
+      settings
     )
-    expect(locked.real.trades).toBe(bench.real.trades - open.real.trades)
+    expect(locked.real.trades).toBe(checks.real.trades - open.real.trades)
     // The first locked day reads the signals of the last open one.
     expect(locked.oldSignals?.[0]?.stats.trades).toBeGreaterThan(
       locked.real.trades * 0.7
@@ -1003,8 +996,8 @@ describe("runBench", () => {
   })
 
   it("refuses a rule that the data cannot answer for", () => {
-    expect(() =>
-      runBench(inputOf(byBothOdds, daily), { random: createRandom(1) })
-    ).toThrow(/needs ktrader's own odds/)
+    expect(() => runChecks(inputOf(byBothOdds, daily), { seed: 1 })).toThrow(
+      /needs ktrader's own odds/
+    )
   })
 })

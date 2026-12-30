@@ -8,8 +8,8 @@
  * - Did it last? Month by month, and the newest days against all the days before.
  * - Does it need fast and cheap fills? The same run a moment later, and a cent worse.
  *
- * `runBench` asks all of them at once. Nothing here reads a clock or a random
- * source: whoever calls brings the numbers to draw from.
+ * `runChecks` asks all of them at once. Nothing here reads a clock or a random
+ * source: whoever calls brings a seed, or the numbers to draw from.
  */
 import type {
   BacktestStats,
@@ -23,6 +23,8 @@ import { learnFrom, trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
 import { impliedOdds } from "../market"
+import { createRandom } from "../math/random"
+import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import type { Rule } from "../rule"
@@ -39,10 +41,8 @@ import type { DayTally } from "./stats"
 
 const DAY = 86_400_000
 
-/** Numbers between 0 and 1. A seeded source gives the same ones every time, and so the same answers. */
-export interface Draws {
-  uniform(): number
-}
+/** Numbers between 0 and 1 to draw results from. `createRandom` gives the same ones for the same seed. */
+export type Draws = Pick<Random, "uniform">
 
 // ---------------------------------------------------------------------------
 // Every trade of a run
@@ -659,9 +659,9 @@ export function withWorseFills(
 // All of it
 // ---------------------------------------------------------------------------
 
-export interface BenchSettings {
-  /** Where the made-up results come from. */
-  random: Draws
+export interface CheckSettings {
+  /** Where the made-up results start from. The same seed gives the same checks. */
+  seed?: number
   /** How many times the trades are settled again. This costs next to nothing. */
   runs?: number
   /**
@@ -682,8 +682,8 @@ export interface OldSignals {
   stats: BacktestStats
 }
 
-/** Everything that says how far a backtest can be trusted. Plain data. */
-export interface Bench {
+/** Everything that says how far the result of a backtest can be trusted. Plain data. */
+export interface Checks {
   /** The run itself with every trade in it: what `runBacktest` says of all of them. */
   real: BacktestStats
   /** Whether luck alone could have made it. */
@@ -705,17 +705,17 @@ export interface Bench {
  * times if nothing else is said: as they are, a second later, and on signals a day
  * old. So it takes about three times as long as `runBacktest` on the same input.
  */
-export function runBench(
+export function runChecks(
   input: BacktestInput,
   {
-    random,
+    seed = 1,
     runs = 1_000,
     daysBack = [1],
     window = 30,
     laterMs = 1_000,
     worseBy = CENT,
-  }: BenchSettings
-): Bench {
+  }: CheckSettings = {}
+): Checks {
   const stage = stageOf(input)
   const { delayMs } = input.reaction
   const trades = play(stage, stage.markets, delayMs)
@@ -723,7 +723,7 @@ export function runBench(
   const end = stage.markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
   return {
     real: summarize(trades),
-    luck: luckOf(trades, random, runs),
+    luck: luckOf(trades, createRandom(seed), runs),
     oldSignals: readsSignals(input.rule)
       ? daysBack.map((back) => ({
           days: back,
