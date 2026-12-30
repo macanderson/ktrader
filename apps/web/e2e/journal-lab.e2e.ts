@@ -72,7 +72,7 @@ test.describe("Journal", () => {
     await expect(picks).toContainText(
       "Too little to go on: 49 contracts over 1 day."
     )
-    await expect(picks).toContainText("Nobody traded this.")
+    await expect(picks).toContainText("Nobody traded this")
     await expect(
       picks.getByRole("table", { name: "Picks by confidence" })
     ).toContainText("Not proven")

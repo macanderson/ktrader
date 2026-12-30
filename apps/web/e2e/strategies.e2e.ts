@@ -11,7 +11,7 @@ import {
   traded,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
-import { seen, test } from "./support"
+import { explained, seen, test } from "./support"
 
 /**
  * The Strategies page on made-up results: see `bot-samples.ts`. Every test that
@@ -143,8 +143,8 @@ test.describe("Strategies", () => {
     await expect(row(main, NEW_ONE)).toContainText(
       "This data does not say how large orders were."
     )
-    await expect(main).toContainText(
-      "Each night tests every strategy again with $100 and the newest days. The newest test ran on Dec 28."
+    expect(await explained(main, "Strategies")).toContain(
+      "Each night tests every strategy again with $100 and the newest days."
     )
     await looksRight(page, "strategies")
     await expectNoSidewaysScroll(page)

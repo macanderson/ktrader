@@ -59,25 +59,35 @@ export function Field({
 }: FieldProps & { children: (control: ControlProps) => React.ReactNode }) {
   const id = React.useId()
   const note = error ?? fact
+  // The icon stands beside the label and comes after the control, so that Tab gets to the control first.
   return (
-    <div className={cn("grid min-w-0 content-start gap-1.5", className)}>
-      <div className="flex items-center gap-1">
-        <Label htmlFor={id} className="text-ui text-soft">
-          {label}
-        </Label>
-        {hint && <Explain about={label}>{hint}</Explain>}
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,auto)_1fr] content-start gap-x-1 gap-y-1.5",
+        className
+      )}
+    >
+      <Label htmlFor={id} className="text-ui text-soft">
+        {label}
+      </Label>
+      <div className="col-span-2 row-start-2 min-w-0">
+        {children({
+          id,
+          "aria-describedby": described(id, { hint, fact, error }),
+          "aria-invalid": error ? true : undefined,
+        })}
       </div>
-      {children({
-        id,
-        "aria-describedby": described(id, { hint, fact, error }),
-        "aria-invalid": error ? true : undefined,
-      })}
-      {hint && <ReadHint id={id} hint={hint} />}
+      {hint && (
+        <div className="col-start-2 row-start-1 flex items-center">
+          <Explain about={label}>{hint}</Explain>
+          <ReadHint id={id} hint={hint} />
+        </div>
+      )}
       {note && (
         <p
           id={`${id}-note`}
           className={cn(
-            "text-xs",
+            "col-span-2 text-xs",
             error ? "font-medium text-destructive" : "text-muted-foreground"
           )}
         >

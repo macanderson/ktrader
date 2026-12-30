@@ -36,6 +36,8 @@ describe("Field", () => {
     expect(attribute(input, "aria-invalid")).toBeNull()
     // Nothing else takes room below the control.
     expect(markup).not.toMatch(/<p[ >]/)
+    // Tab gets to the control first, and then to the icon that explains it.
+    expect(markup.indexOf("<input")).toBeLessThan(markup.indexOf("<button"))
   })
 
   it("shows what is wrong in the place of what follows from the value, and marks the control", () => {
