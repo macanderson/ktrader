@@ -37,6 +37,7 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
+import type { BotRelease } from "@ktrader/core/release"
 import {
   bodyHash,
   findVersion,
@@ -46,6 +47,7 @@ import {
   activityOf,
   appendSignals,
   chainSignal,
+  changeBotRelease,
   type Db,
   type DocumentStore,
   folderStore,
@@ -101,6 +103,8 @@ export const BOT_SCENES = [
   "nokey",
   /** Real money: started until the owner stops it, and holding a contract. No database. */
   "live",
+  /** Trading on paper, and a new version of the bot is ready on its server. No database. */
+  "update",
   /** For the Strategies page: results of the strategies, a saved rule, backtests and runs of both bots. */
   "strategies",
 ] as const
@@ -621,6 +625,27 @@ const SAMPLE_ACTIVITY: ActivityLine[] = [
   },
 ].map((line, n) => ({ ...line, id: `sample-${n + 1}` }) as ActivityLine)
 
+/** A new version, two changes and one strategy version ahead of the one that trades. */
+function sampleRelease(): BotRelease {
+  const ids = STRATEGY_VERSIONS.map(({ id }) => id)
+  const current = { commit: "a".repeat(40), ts: BOT_SAMPLE_NOW - 26 * HOUR }
+  return {
+    checkedTs: BOT_SAMPLE_NOW - MINUTE,
+    current,
+    ready: {
+      commit: SAMPLE_COMMIT,
+      ts: BOT_SAMPLE_NOW - HOUR,
+      readyTs: BOT_SAMPLE_NOW - 40 * MINUTE,
+      changes: ["Read the index once a second", "Say why a turn was missed"],
+      count: 2,
+    },
+    previous: { commit: "b".repeat(40), ts: BOT_SAMPLE_NOW - 50 * HOUR },
+    strategies: { [current.commit]: ids.slice(0, -1), [SAMPLE_COMMIT]: ids },
+    move: null,
+    problem: null,
+  }
+}
+
 /** Writes what a scene's bot and its owner would have written by now. */
 async function writeScene(
   scene: BotScene,
@@ -722,6 +747,9 @@ async function writeScene(
   })
   switch (scene) {
     case "running":
+      return writeBotStatus(store, viewer, status)
+    case "update":
+      await changeBotRelease(store, viewer, sampleRelease)
       return writeBotStatus(store, viewer, status)
     case "silent":
       return writeBotStatus(store, viewer, {

@@ -605,18 +605,20 @@ describe("PickTable", () => {
     expect(words(table([row(likelyNo)]))).not.toContain("do not back")
   })
 
-  it("keeps room for every sentence under the table, whatever the rows say", () => {
-    const room = (plan: Plan, verdict?: Verdict) =>
-      plainText(
-        /data-text="([^"]+)"/.exec(
-          renderToStaticMarkup(table([row(plan, verdict)]))
-        )?.[1] ?? ""
-      )
-    const all = room(likelyNo)
-    expect(all).toContain("says why to wait")
-    expect(all).toContain("which results do not back")
-    expect(room(notProven(likelyNo))).toBe(all)
-    expect(room(likelyNo, { kind: "wait", reason: "closing" })).toBe(all)
+  it("keeps a place for every sentence under the table, whatever the rows say", () => {
+    const places = (plan: Plan, verdict?: Verdict) =>
+      [
+        ...renderToStaticMarkup(table([row(plan, verdict)])).matchAll(
+          /data-text="([^"]+)"/g
+        ),
+      ].map(([, text = ""]) => plainText(text))
+    const all = places(likelyNo)
+    expect(all).toEqual([
+      expect.stringContaining("says why to wait"),
+      expect.stringContaining("which results do not back"),
+    ])
+    expect(places(notProven(likelyNo))).toEqual(all)
+    expect(places(likelyNo, { kind: "wait", reason: "closing" })).toEqual(all)
   })
 
   it("gives the reason instead of a price to buy at while no trade is allowed", () => {

@@ -1132,6 +1132,14 @@ describe("a line of the list of commands", () => {
         )
       ).title
     ).toBe("Clear a lost order")
+    const move = {
+      kind: "move",
+      commit: "c0ffee0".padEnd(40, "0"),
+      strategies: { paper: null, real: null },
+    } as const
+    expect(commandWords(entry(move, null)).title).toBe(
+      "Move both bots to version c0ffee0"
+    )
     const assigned = (strategy: string) =>
       commandWords(entry({ kind: "assign", strategy }, null)).title
     expect(assigned("version:learned-odds@2")).toBe(

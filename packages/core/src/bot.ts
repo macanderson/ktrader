@@ -772,7 +772,7 @@ export interface BotStatusDetails {
   strategy?: string | null
   /** True for a bot that can read a limit that is not set and a permission without an end. An older one takes such commands for damaged and stays off. */
   openEnds?: boolean
-  /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process starts with none. A bot that leaves this out does not report them. */
+  /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process goes on with those of the one before. A bot that leaves this out does not report them. */
   turns?: BotTurn[]
   /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
   counts?: TurnReport

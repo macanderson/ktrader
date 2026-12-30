@@ -85,6 +85,50 @@ describe("the images of the servers", () => {
     })
 })
 
+describe("the bot's server", () => {
+  const read = (path) => readFileSync(join(ROOT, path), "utf8")
+
+  it("lets the timer end nothing that an update by hand is using", () => {
+    // systemd runs this line after every start, also one that finds the lock taken.
+    assert.doesNotMatch(
+      read("apps/bot/deploy/aws/ktrader-bot-releases.service"),
+      /^ExecStopPost=/m
+    )
+  })
+
+  it("says whether the bot trades with the numbers that the server reads", () => {
+    assert.match(
+      read("apps/bot/src/release.ts"),
+      /\{ yes: 0, no: 3, unknown: 1 \}/
+    )
+    assert.match(
+      read("apps/bot/deploy/aws/ktrader-bot.sh"),
+      /trades "\$1" \|\| code=\$\?\n.*code == 0.*return 0.*\n.*code != 3.*return 3/
+    )
+  })
+
+  it("takes a version for new when anything that the bot is built from has changed", () => {
+    const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
+    const [, list = ""] = /^PARTS=\(([^)]*)\)/m.exec(script) ?? []
+    const parts = list.split(/\s+/).filter(Boolean)
+    /** Every package of the workspace that `folder` needs to run. */
+    const needs = (folder, found = new Set()) => {
+      const { dependencies = {} } = JSON.parse(read(`${folder}/package.json`))
+      for (const name of Object.keys(dependencies)) {
+        const path = name.replace(/^@ktrader\//, "packages/")
+        if (path === name || found.has(path)) continue
+        found.add(path)
+        needs(path, found)
+      }
+      return found
+    }
+    assert.deepEqual(
+      parts.toSorted(),
+      ["apps/bot", ...needs("apps/bot"), "pnpm-lock.yaml"].toSorted()
+    )
+  })
+})
+
 describe("the build cache", () => {
   /** What turbo names the build of the web app in this environment. */
   const buildFor = (environment) => {

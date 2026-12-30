@@ -266,7 +266,8 @@ keep the bot's money apart from the rest.
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. That lets it run in two ways. As
 one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are: that is how it is
-meant to run (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
+meant to run (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. CI publishes each version that passed, the
+server fetches it by itself, and the bots move to it when the owner clicks on the Bot page. Or as shifts
 (`BOT_SHIFT_MINUTES`), each handing over to the next, in a Vercel project of its own and never inside the
 web app. `docs/bot.md` has the settings, the documents and the commands.
 

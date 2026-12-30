@@ -126,6 +126,23 @@ describe("the list of commands", () => {
     })
   })
 
+  it("keeps which version was asked for, and with which strategies", async () => {
+    const store = memoryStore()
+    const one: CommandEntry = {
+      ...entry("a", DECEMBER),
+      command: {
+        kind: "move",
+        commit: "c".repeat(40),
+        strategies: { paper: "learned-odds@4", real: null },
+      },
+    }
+    await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: [one],
+    })
+  })
+
   it("keeps whether the 90-day run was started or ended", async () => {
     const store = memoryStore()
     const both: CommandEntry[] = [

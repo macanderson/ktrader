@@ -128,6 +128,8 @@ export const doneWords = (
           : "The trading settings are saved. Start the bot to trade with them."
       case "clear":
         return "The bot is told to count the order as over."
+      case "move":
+        return "The server is asked to move both bots."
     }
   })()
   return logged

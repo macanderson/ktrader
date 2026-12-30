@@ -50,6 +50,7 @@ export {
   readBotActivity,
   type SavedActivity,
 } from "./bot-activity"
+export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
   chainSignal,

@@ -547,7 +547,9 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
 A run goes on across shifts: the same run id, the same books, the same log.
 
 An update on the server is such a handover too. The new version starts next to
-the old one and waits, and then the old one is told to stop.
+the old one and waits, and then the old one is told to stop. It takes over between
+two decisions of a minute, and goes on with the list of the newest decisions.
+The owner starts it on the Bot page: `docs/bot-on-aws.md`, "New versions".
 `src/handover.test.ts` plays days on which shifts start late, twice or not at
 all, and die: never two traders, no order lost or sent twice, one unbroken log.
 

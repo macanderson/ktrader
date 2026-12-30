@@ -1,0 +1,16 @@
+# Fetches the newest version of the bot that has passed all checks, and moves the bot
+# to it when its owner has asked for that on the Bot page. See docs/bot-on-aws.md.
+
+[Unit]
+Description=ktrader bot, new versions
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ktrader-bot releases
+# A download and a move take some minutes. The bot itself is another unit, so nothing here can end it.
+TimeoutStartSec=20min
+# Whoever trades comes first.
+Nice=10

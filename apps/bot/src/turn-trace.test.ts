@@ -173,6 +173,20 @@ describe("the bot's live log of its turns", () => {
     ).toEqual([60_000, 120_000])
   })
 
+  it("goes on with the turns of the process before", async () => {
+    const { desk, trader, pass } = told()
+    await desk.arm(TURNS)
+    await pass(100)
+    trader.leave()
+    await desk.run(2_000)
+    desk.trader("b")
+    desk.list(market())
+    await pass(60)
+    expect(
+      (await desk.status())?.turns?.map(({ turn }) => turn - OPEN)
+    ).toEqual([60_000, 120_000, 180_000])
+  })
+
   it("says in the status why the order of a turn was not sent", async () => {
     const { desk, pass } = told()
     await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
