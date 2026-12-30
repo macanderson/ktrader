@@ -89,6 +89,7 @@ import {
   sizingSentence,
   worthOf,
 } from "./money"
+import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
@@ -625,6 +626,8 @@ export function headline(reading: Reported, now: number): Headline {
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
+  // A problem holds up every strategy, so it says more than this.
+  if (problem === null) say(withoutNightWords(status))
   say(status.unsold ?? null)
   if (status.oldSizes) say(OLD_SIZES)
   if (!permission.ok) say(permission.reason)

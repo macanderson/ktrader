@@ -67,6 +67,7 @@ import {
 } from "@/app/bot/money"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
+import { nightFacts } from "@/app/bot/night-words"
 import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
@@ -375,6 +376,7 @@ function Status({
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
     priceWords(status, now),
+    ...nightFacts(status, now),
     run === null ? null : "On the paper run",
   ].filter((fact) => fact !== null)
   return (
