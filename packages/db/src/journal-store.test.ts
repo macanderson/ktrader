@@ -1,0 +1,702 @@
+/** The bot's books on the local disk: every place where a process can die, and every way to lose the lease. */
+import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import type { SignalEntry, SignalHead, SignalLine } from "@ktrader/core"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { type DocumentStore, memoryStore } from "./blob"
+import {
+  appendSignals,
+  chainSignal,
+  checkSignalLog,
+  type LogTail,
+  NO_SIGNALS,
+  readSignals,
+  SEGMENT,
+  SignalConflict,
+} from "./bot-signals"
+import { type JournalFiles, journalFiles } from "./journal-files"
+import {
+  type JournalOptions,
+  type JournalStore,
+  journalStore,
+  type LostJournal,
+  ROOM_MS,
+} from "./journal-store"
+import type { Viewer } from "./viewer"
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const STATE = "bot/owner/state.json"
+const LEASE_MS = 90_000
+
+let folder: string
+let now: number
+let remote: Remote
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "journal-"))
+  now = 1_800_000_000_000
+  remote = slowStore()
+})
+afterEach(() => rm(folder, { recursive: true, force: true }))
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const text = (body: Uint8Array): string => new TextDecoder().decode(body)
+
+/** The shared store, with a door that a test can close: then nothing is answered. */
+interface Remote {
+  store: DocumentStore
+  /** What reached it, in order. */
+  trail: string[]
+  /** Nothing is answered from now on, until the function that comes back is called. */
+  hold(): () => void
+  /** Every call fails, before or after it did its work. */
+  trouble: "none" | "before" | "after"
+}
+
+function slowStore(store: DocumentStore = memoryStore()): Remote {
+  let door = Promise.resolve()
+  const made: Remote = {
+    store,
+    trail: [],
+    trouble: "none",
+    hold() {
+      let open = (): void => undefined
+      door = new Promise((done) => {
+        open = done
+      })
+      return open
+    },
+  }
+  const swap = store.compareAndSwap.bind(store)
+  store.compareAndSwap = async (name, body, expected) => {
+    await door
+    if (made.trouble === "before") throw new Error("No answer.")
+    const etag = await swap(name, body, expected)
+    if (etag !== null) made.trail.push(name)
+    if (made.trouble === "after") throw new Error("The answer got lost.")
+    return etag
+  }
+  const read = store.read.bind(store)
+  store.read = async (name) => {
+    await door
+    if (made.trouble !== "none") throw new Error("No answer.")
+    return read(name)
+  }
+  return made
+}
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
+}
+
+const line = (n: number): SignalLine => ({
+  kind: "order",
+  ts: 1_800_000_000_000 + n,
+  signal: 1,
+  clientId: `r1-TEST-${n}`,
+  status: "filled",
+  filledQty: 100,
+  error: null,
+})
+
+/** What a trader does with the store, without the trading: it saves its books and adds the lines to the log. */
+class Process {
+  etag: string | null = null
+  tail: LogTail = { last: null }
+  head: SignalHead = NO_SIGNALS
+  outbox: SignalEntry[] = []
+  orders: string[] = []
+  run = "r1"
+  signalBreak: object | null = null
+
+  constructor(
+    readonly store: JournalStore,
+    readonly holder: string
+  ) {}
+
+  body(leaseUntil = now + LEASE_MS): string {
+    return JSON.stringify({
+      version: 1,
+      lease: { holder: this.holder, startedTs: 1, endsTs: null, leaseUntil },
+      mode: "live",
+      run: { id: this.run },
+      groups: ["g1"],
+      signalBreak: this.signalBreak,
+      signals: { head: this.head, outbox: this.outbox },
+      orders: this.orders,
+    })
+  }
+
+  /** Takes the lease as `takeBotLease` does. False while somebody else holds it. */
+  async take(): Promise<boolean> {
+    const found = await this.store.read(STATE)
+    if (found) {
+      const saved = JSON.parse(text(found.body)) as {
+        lease: { holder: string; leaseUntil: number }
+        signals: { head: SignalHead; outbox: SignalEntry[] }
+        orders: string[]
+        journal?: unknown
+      }
+      expect(saved.journal).toBeUndefined()
+      const { holder, leaseUntil } = saved.lease
+      if (holder !== this.holder && leaseUntil > now) return false
+      this.head = saved.signals.head
+      this.outbox = saved.signals.outbox
+      this.orders = saved.orders
+    }
+    this.etag = await this.store.compareAndSwap(
+      STATE,
+      this.body(),
+      found?.etag ?? null
+    )
+    return this.etag !== null
+  }
+
+  async save(leaseUntil?: number): Promise<boolean> {
+    const etag = await this.store.compareAndSwap(
+      STATE,
+      this.body(leaseUntil),
+      this.etag
+    )
+    if (etag !== null) this.etag = etag
+    return etag !== null
+  }
+
+  decide(n: number): void {
+    const entry = chainSignal(this.head, line(n))
+    this.head = { seq: entry.seq, hash: entry.hash }
+    this.outbox = [...this.outbox, entry]
+    this.orders = [...this.orders, `order-${n}`]
+  }
+
+  async log(): Promise<void> {
+    await appendSignals(this.store, owner, this.outbox, this.tail)
+    this.outbox = []
+  }
+
+  /** One whole decision: saved, then logged. After it the order may leave. */
+  async order(n: number): Promise<void> {
+    this.decide(n)
+    expect(await this.save()).toBe(true)
+    await this.log()
+  }
+}
+
+const start = (
+  holder: string,
+  options: Partial<JournalOptions> = {}
+): Process =>
+  new Process(
+    journalStore({
+      remote: remote.store,
+      folder,
+      now: () => now,
+      retryMs: 1,
+      ...options,
+    }),
+    holder
+  )
+
+const stored = async (): Promise<{
+  orders: string[]
+  lease: { holder: string; leaseUntil: number }
+  journal: { holder: string; seq: number }
+}> => {
+  const found = await remote.store.read(STATE)
+  if (!found) throw new Error("There are no books.")
+  return JSON.parse(text(found.body)) as Awaited<ReturnType<typeof stored>>
+}
+
+/** The disk, until the moment it stops working. */
+function failingFiles(): JournalFiles & { fails: "no" | "before" | "after" } {
+  const files = journalFiles(folder)
+  const made = {
+    ...files,
+    fails: "no" as "no" | "before" | "after",
+    async write(name: string, body: string) {
+      if (made.fails === "before") throw new Error("The disk is gone.")
+      await files.write(name, body)
+      if (made.fails === "after") throw new Error("The process died.")
+    },
+  }
+  return made
+}
+
+describe("a save", () => {
+  it("does not wait for the shared store, and the copy follows in order", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trail.length = 0
+    const open = remote.hold()
+    // Nothing is answered in the meantime, so this would never end if it waited.
+    await bot.order(1)
+    await bot.order(2)
+    expect(remote.trail).toEqual([])
+    open()
+    await settle()
+    const log = "bot/owner/signals/0000000001.jsonl"
+    expect(remote.trail[0]).toBe(STATE)
+    expect(remote.trail).toContain(log)
+    expect((await stored()).orders).toEqual(["order-1", "order-2"])
+    const lines = await readSignals(remote.store, owner)
+    expect(lines.map(({ seq }) => seq)).toEqual([1, 2])
+  })
+
+  it("leaves books in the shared store that anybody could go on with, after every single copy", async () => {
+    const bot = start("a")
+    await bot.take()
+    const swap = remote.store.compareAndSwap.bind(remote.store)
+    let copies = 0
+    remote.store.compareAndSwap = async (name, body, expected) => {
+      const etag = await swap(name, body, expected)
+      copies += 1
+      const { signals } = (await stored()) as unknown as {
+        signals: { head: SignalHead; outbox: SignalEntry[] }
+      }
+      const lines = await readSignals(remote.store, owner)
+      const last = lines.at(-1)?.seq ?? 0
+      // No line that the books do not know, and none that is in neither place.
+      expect(last).toBeLessThanOrEqual(signals.head.seq)
+      const first = signals.outbox[0]?.seq ?? signals.head.seq + 1
+      expect(first).toBeLessThanOrEqual(last + 1)
+      return etag
+    }
+    for (let n = 1; n <= 30; n++) {
+      await bot.order(n)
+      if (n % 3 === 0) await settle()
+    }
+    await settle()
+    expect(copies).toBeGreaterThan(10)
+    expect(await checkSignalLog(remote.store, owner, bot.head)).toMatchObject({
+      ok: true,
+    })
+  })
+
+  it("goes on in the next file of the log without asking the shared store", async () => {
+    const bot = start("a")
+    await bot.take()
+    for (let n = 1; n < SEGMENT; n++) bot.decide(n)
+    await bot.save()
+    await bot.log()
+    await settle()
+    const open = remote.hold()
+    await bot.order(SEGMENT)
+    await bot.order(SEGMENT + 1)
+    open()
+    await settle()
+    const lines = await readSignals(remote.store, owner)
+    expect(lines).toHaveLength(SEGMENT + 1)
+  })
+
+  it("waits for the shared store when the run changes", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    const open = remote.hold()
+    bot.run = "r2"
+    let isSaved = false
+    const saving = bot.save().then(() => (isSaved = true))
+    await settle()
+    expect(isSaved).toBe(false)
+    open()
+    await saving
+    expect(await stored()).toMatchObject({ run: { id: "r2" } })
+  })
+
+  it("passes everything else straight on", async () => {
+    const { store } = start("a")
+    await store.write("bot/owner/control.json", "{}")
+    expect(await remote.store.read("bot/owner/control.json")).not.toBeNull()
+    await remote.store.write("bot/owner/status.json", "{1}")
+    expect((await store.read("bot/owner/status.json"))?.body).toEqual(
+      bytes("{1}")
+    )
+    expect(store.kind).toBe(remote.store.kind)
+  })
+})
+
+describe("the lease", () => {
+  it("allows an order that opens a position only while enough of it is confirmed", async () => {
+    const bot = start("a")
+    expect(bot.store.mayOpen(owner)).toBe(false)
+    await bot.take()
+    expect(bot.store.mayOpen(owner)).toBe(true)
+    // The other bot of this owner has a lease of its own.
+    expect(bot.store.mayOpen({ ...owner, side: "real" })).toBe(false)
+    now += LEASE_MS - ROOM_MS
+    expect(bot.store.mayOpen(owner)).toBe(true)
+    now += 1
+    expect(bot.store.mayOpen(owner)).toBe(false)
+  })
+
+  it("renewed late: a save waits for the shared store, and fails with it", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "before"
+    // Enough is left at first.
+    await bot.order(1)
+    now += LEASE_MS - ROOM_MS + 1
+    bot.decide(2)
+    await expect(bot.save()).rejects.toThrow("No answer.")
+    expect(bot.store.mayOpen(owner)).toBe(false)
+    remote.trouble = "none"
+    await settle()
+    // What the trader does after a save without an answer: it looks what is there.
+    bot.etag = (await bot.store.read(STATE))?.etag ?? null
+    expect(await bot.save()).toBe(true)
+    expect(bot.store.mayOpen(owner)).toBe(true)
+    expect((await stored()).orders).toEqual(["order-1", "order-2"])
+  })
+
+  it("taken by somebody else: opens nothing at once, and never writes over the other's books", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    // Another machine has taken over, whatever this one believes.
+    const theirs = JSON.stringify({
+      ...(await stored()),
+      lease: { holder: "b", startedTs: 1, endsTs: null, leaseUntil: now + 1 },
+      orders: ["theirs"],
+    })
+    await remote.store.write(STATE, theirs)
+    await bot.order(1)
+    await settle()
+    expect(bot.store.mayOpen(owner)).toBe(false)
+    expect((await stored()).orders).toEqual(["theirs"])
+    expect(await readSignals(remote.store, owner)).toEqual([])
+    // Its next line goes nowhere, and its next save says that the lease is lost.
+    bot.decide(2)
+    await expect(bot.log()).rejects.toThrow("taken the lease")
+    expect(await bot.save()).toBe(false)
+    expect(await bot.save()).toBe(false)
+    expect((await stored()).orders).toEqual(["theirs"])
+  })
+
+  it("goes on when a copy arrived and its answer got lost", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "after"
+    await bot.order(1)
+    await settle()
+    remote.trouble = "none"
+    await new Promise((done) => setTimeout(done, 20))
+    await bot.order(2)
+    await settle()
+    expect(bot.store.mayOpen(owner)).toBe(true)
+    expect((await stored()).orders).toEqual(["order-1", "order-2"])
+    expect(await readSignals(remote.store, owner)).toHaveLength(2)
+  })
+
+  it("is given up only once the shared store has everything", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    const open = remote.hold()
+    await bot.order(1)
+    let isGone = false
+    const leaving = bot.save(0).then(() => (isGone = true))
+    await settle()
+    expect(isGone).toBe(false)
+    open()
+    await leaving
+    expect(bot.store.mayOpen(owner)).toBe(false)
+    expect(await stored()).toMatchObject({
+      orders: ["order-1"],
+      lease: { leaseUntil: 0 },
+    })
+    const next = start("b")
+    expect(await next.take()).toBe(true)
+    expect(next.orders).toEqual(["order-1"])
+  })
+
+  it("is not taken from a process that still holds it", async () => {
+    const bot = start("a")
+    await bot.take()
+    await bot.order(1)
+    const next = start("b")
+    expect(await next.take()).toBe(false)
+    now += LEASE_MS + 1
+    expect(await next.take()).toBe(true)
+    // The first one was only slow. It finds out before it sends anything.
+    bot.decide(2)
+    expect(await bot.save()).toBe(false)
+    expect((await stored()).lease.holder).toBe("b")
+  })
+})
+
+describe("the death of a process", () => {
+  /** The next process on the same disk, once the lease has run out. */
+  const nextOnThisDisk = async (): Promise<Process> => {
+    now += LEASE_MS + 1
+    const next = start("b", {
+      recover: () => Promise.reject(new Error("Nobody should ask.")),
+    })
+    expect(await next.take()).toBe(true)
+    return next
+  }
+
+  it("before the disk has the save: the order never counted", async () => {
+    const files = failingFiles()
+    const bot = start("a", { files })
+    await bot.take()
+    await bot.order(1)
+    await settle()
+    files.fails = "before"
+    bot.decide(2)
+    await expect(bot.save()).rejects.toThrow("The disk is gone.")
+    expect((await nextOnThisDisk()).orders).toEqual(["order-1"])
+  })
+
+  it("after the disk has the save, before anything else: the order is known", async () => {
+    const files = failingFiles()
+    const bot = start("a", { files })
+    await bot.take()
+    await settle()
+    files.fails = "after"
+    bot.decide(1)
+    await expect(bot.save()).rejects.toThrow("The process died.")
+    const next = await nextOnThisDisk()
+    expect(next.orders).toEqual(["order-1"])
+    // Its line is not in the log yet, and the next one adds it.
+    expect(next.outbox).toHaveLength(1)
+    await next.log()
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, next.head)).toMatchObject({
+      ok: true,
+      count: 1,
+    })
+  })
+
+  it("after the order left, before the copy arrived: the order and its line are known", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "before"
+    await bot.order(1)
+    await bot.order(2)
+    // Dead. The shared store never heard of either.
+    remote = slowStore(remote.store)
+    expect((await stored()).orders).toEqual([])
+    const next = await nextOnThisDisk()
+    expect(next.orders).toEqual(["order-1", "order-2"])
+    expect((await stored()).orders).toEqual(["order-1", "order-2"])
+    await next.order(3)
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, next.head)).toMatchObject({
+      ok: true,
+      count: 3,
+    })
+  })
+
+  it("between the copy of the books and the copy of the log: no line is missing or doubled", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    const swap = remote.store.compareAndSwap.bind(remote.store)
+    let isDead = false
+    remote.store.compareAndSwap = (name, body, expected) =>
+      isDead || name !== STATE
+        ? Promise.reject(new Error("No answer."))
+        : swap(name, body, expected)
+    await bot.order(1)
+    await settle()
+    expect((await stored()).orders).toEqual(["order-1"])
+    isDead = true
+    await settle()
+    remote.store.compareAndSwap = swap
+    const next = await nextOnThisDisk()
+    await next.log()
+    await next.order(2)
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, next.head)).toMatchObject({
+      ok: true,
+      count: 2,
+    })
+  })
+
+  it("while the next one takes the lease: the one after it finds the same books", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "before"
+    await bot.order(1)
+    now += LEASE_MS + 1
+    for (const trouble of ["before", "after"] as const) {
+      remote.trouble = "none"
+      const next = start(`b-${trouble}`)
+      const found = await next.store.read(STATE)
+      expect(text(found?.body ?? bytes(""))).toContain("order-1")
+      next.orders = ["order-1"]
+      const saved = JSON.parse(text(found?.body ?? bytes("{}"))) as {
+        signals: { head: SignalHead; outbox: SignalEntry[] }
+      }
+      next.head = saved.signals.head
+      next.outbox = saved.signals.outbox
+      remote.trouble = trouble
+      await expect(
+        next.store.compareAndSwap(STATE, next.body(), found?.etag ?? null)
+      ).rejects.toThrow()
+      now += LEASE_MS + 1
+    }
+    remote.trouble = "none"
+    const last = start("c")
+    expect(await last.take()).toBe(true)
+    expect(last.orders).toEqual(["order-1"])
+    expect(last.outbox).toHaveLength(1)
+  })
+
+  it("leaves one file on the disk, and the number only goes up", async () => {
+    const bot = start("a")
+    await bot.take()
+    await bot.order(1)
+    await settle()
+    const before = (await stored()).journal.seq
+    const next = await nextOnThisDisk()
+    await next.order(2)
+    await settle()
+    expect((await stored()).journal).toMatchObject({ holder: "b" })
+    expect((await stored()).journal.seq).toBeGreaterThan(before)
+    expect(await readdir(join(folder, "bot", "owner"))).toEqual([
+      "books.b.json",
+    ])
+  })
+})
+
+describe("a machine without the old disk", () => {
+  const elsewhere = async (
+    recover: JournalOptions["recover"]
+  ): Promise<Process> => {
+    const other = await mkdtemp(join(folder, "other-"))
+    return start("b", { folder: other, recover })
+  }
+
+  it("completes the books before it takes the lease", async () => {
+    const bot = start("a")
+    await bot.take()
+    const savedTs = now
+    await settle()
+    remote.trouble = "before"
+    now += 5
+    await bot.order(1)
+    remote = slowStore(remote.store)
+    now += LEASE_MS + 1
+    const asked: LostJournal[] = []
+    const next = await elsewhere((books, lost) => {
+      asked.push(lost)
+      const state = JSON.parse(books) as { orders: string[] }
+      return Promise.resolve(JSON.stringify({ ...state, orders: ["found"] }))
+    })
+    expect(await next.take()).toBe(true)
+    expect(next.orders).toEqual(["found"])
+    expect(asked).toEqual([{ owner, savedTs, leaseUntil: savedTs + LEASE_MS }])
+    expect((await stored()).orders).toEqual(["found"])
+  })
+
+  it("does not take the lease when nobody can complete the books", async () => {
+    const bot = start("a")
+    await bot.take()
+    now += LEASE_MS + 1
+    const next = await elsewhere(() =>
+      Promise.reject(new Error("The exchange does not answer."))
+    )
+    await expect(next.take()).rejects.toThrow("does not answer")
+    expect(next.store.mayOpen(owner)).toBe(false)
+    expect((await stored()).lease.holder).toBe("a")
+  })
+
+  it("asks nobody after a lease that was given up, or a bot without a journal", async () => {
+    const recover = (): Promise<string> =>
+      Promise.reject(new Error("Nobody should ask."))
+    const bot = start("a")
+    await bot.take()
+    await bot.order(1)
+    await bot.save(0)
+    const next = await elsewhere(recover)
+    expect(await next.take()).toBe(true)
+    // An older version of the bot takes over. It keeps what it does not know.
+    const old = { ...(await stored()), orders: ["order-1", "old"] }
+    old.lease = { ...old.lease, holder: "old", leaseUntil: now - 1 }
+    await remote.store.write(STATE, JSON.stringify(old))
+    const last = await elsewhere(recover)
+    expect(await last.take()).toBe(true)
+    expect(last.orders).toEqual(["order-1", "old"])
+  })
+
+  it("does not trust a file that is damaged or older than the copy", async () => {
+    const bot = start("a")
+    await bot.take()
+    const file = "bot/owner/books.a.json"
+    const files = journalFiles(folder)
+    const early = (await files.read(file)) ?? ""
+    await bot.order(1)
+    await settle()
+    now += LEASE_MS + 1
+    for (const [holder, content] of [
+      ["b", early],
+      ["c", early.slice(0, 50)],
+    ] as const) {
+      await files.write(file, content)
+      let asked = 0
+      const next = start(holder, {
+        recover: (books) => {
+          asked += 1
+          return Promise.resolve(books)
+        },
+      })
+      const found = await next.store.read(STATE)
+      expect(text(found?.body ?? bytes(""))).toContain("order-1")
+      expect(asked).toBe(1)
+    }
+  })
+})
+
+describe("the signal log in the shared store", () => {
+  it("that holds another line ends with the trader's own way out", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    // Somebody wrote a line by hand.
+    const foreign = chainSignal(NO_SIGNALS, line(99))
+    await appendSignals(remote.store, owner, [foreign])
+    await bot.order(1)
+    await settle()
+    bot.decide(2)
+    await bot.save()
+    await expect(bot.log()).rejects.toThrow(SignalConflict)
+    // The trader puts the old files aside and begins a new log.
+    bot.signalBreak = { ts: now, why: "Another line." }
+    await bot.save()
+    const old = await bot.store.list("bot/owner/signals/")
+    const names = old.documents.map(({ name }) => name)
+    const [name = ""] = names
+    expect(text((await bot.store.read(name))?.body ?? bytes(""))).toContain(
+      foreign.hash
+    )
+    await bot.store.remove(names)
+    bot.signalBreak = null
+    bot.head = NO_SIGNALS
+    bot.outbox = []
+    await bot.order(3)
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, bot.head)).toMatchObject({
+      ok: true,
+      count: 1,
+    })
+  })
+
+  it("is whole before its files are listed", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    const open = remote.hold()
+    await bot.order(1)
+    const listing = readSignals(bot.store, owner)
+    open()
+    expect(await listing).toHaveLength(1)
+  })
+})
