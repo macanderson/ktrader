@@ -1,5 +1,4 @@
-// Health: `GET 127.0.0.1:8788/health`, and each minute one line in the log and one sign
-// of life (watch.go).
+// Health: `GET 127.0.0.1:8788/health`, and one line in the log each minute.
 package main
 
 import (
@@ -59,12 +58,9 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		if n := s.lagCount.Load(); n > 0 {
 			r.LagMs = s.lagSum.Load() / n
 		}
-		// A line that never had a frame has been quiet since the start.
-		heard := started
-		if at := s.heard.Load(); at > 0 {
-			heard = time.Unix(0, at)
+		if heard := s.heard.Load(); heard > 0 {
+			r.QuietMs = time.Since(time.Unix(0, heard)).Milliseconds()
 		}
-		r.QuietMs = time.Since(heard).Milliseconds()
 		if !r.Connected {
 			h.Problems = append(h.Problems, l.name+" is not connected")
 		}
@@ -88,12 +84,11 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	h.HeapMB = memory.HeapAlloc >> 20
-	h.Problems = append(h.Problems, stalls(time.Now(), started, time.Unix(0, bucket.sentAt.Load()), h)...)
 	h.OK = len(h.Problems) == 0
 	return h
 }
 
-func report(ctx context.Context, set settings, lines []*line, bucket *store, to metrics) {
+func report(ctx context.Context, set settings, lines []*line, bucket *store) {
 	started := time.Now().UTC()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -115,8 +110,5 @@ func report(ctx context.Context, set settings, lines []*line, bucket *store, to 
 		h := look(set, started, lines, bucket)
 		log.Printf("ok=%t markets=%d/%d frames=%d bytes=%d missed=%d stored=%d waiting=%d free=%.0f%% heap=%dMB %v",
 			h.OK, h.Markets, h.Wanted, h.Frames, h.Bytes, h.Missed, h.Stored, h.Waiting, h.FreePct, h.HeapMB, h.Problems)
-		if err := beat(ctx, to, set.node, h.OK); err != nil && ctx.Err() == nil {
-			log.Printf("no sign of life was sent: %v", err)
-		}
 	}
 }
