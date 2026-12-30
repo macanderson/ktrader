@@ -193,7 +193,10 @@ Rules that every use of the watch keeps:
   it is. The job gives a sign the days that are saved for backtests, each once and in order, and stores what
   `addGapDay` returns. What is stored follows from the saved days, so a lost document is read again and comes
   out the same. A sign that is not fed is silent, and silence is not good news: `/api/jobs/health` names the
-  series of a sign that has saved days left (`docs/jobs.md`).
+  series of a sign that has saved days left (`docs/jobs.md`). Bitcoin's sign has no first day yet, so no day of
+  its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is run from 17 to
+  24 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
+  before it. The sign's first day is the day after that test: one line at `BEGINS` in `gap-signs.ts`.
 - **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
   setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
