@@ -79,8 +79,8 @@ func (l *line) follow(tickers ...string) {
 func (l *line) revive(ticker string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.books.retry(ticker)
 	l.books.add(ticker)
+	l.books.retry(ticker)
 }
 
 func (l *line) forget(ticker string) {
@@ -335,6 +335,7 @@ func (c *commander) add() (bool, error) {
 	if len(batch) == 0 {
 		batch = l.books.missing(batchSize)
 	}
+	l.books.sent(batch)
 	l.mu.Unlock()
 	if len(batch) == 0 {
 		return false, nil

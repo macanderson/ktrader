@@ -57,13 +57,17 @@ type books struct {
 	// Markets that Kalshi turned down on their own. Tried again after a reconnect, and
 	// when the news says that they opened.
 	refused map[string]struct{}
+	// Markets that the news named since they were last asked for. A refusal that is still
+	// on its way is older than that news.
+	revived map[string]struct{}
 	// Markets that ended and are still part of the subscription.
 	ended map[string]struct{}
 }
 
 func newBooks() *books {
 	return &books{want: map[string]struct{}{}, have: map[string]struct{}{},
-		refused: map[string]struct{}{}, ended: map[string]struct{}{}}
+		refused: map[string]struct{}{},
+		revived: map[string]struct{}{}, ended: map[string]struct{}{}}
 }
 
 func (b *books) add(ticker string) {
@@ -78,19 +82,32 @@ func (b *books) drop(ticker string) {
 	delete(b.want, ticker)
 	delete(b.have, ticker)
 	delete(b.refused, ticker)
+	delete(b.revived, ticker)
 }
 
 func (b *books) refuse(ticker string) {
-	if _, want := b.want[ticker]; want {
+	_, want := b.want[ticker]
+	if _, revived := b.revived[ticker]; want && !revived {
 		b.refused[ticker] = struct{}{}
 	}
 }
 
-func (b *books) retry(ticker string) { delete(b.refused, ticker) }
+func (b *books) retry(ticker string) {
+	delete(b.refused, ticker)
+	b.revived[ticker] = struct{}{}
+}
+
+// sent notes that these markets are being asked for now.
+func (b *books) sent(batch []string) {
+	for _, ticker := range batch {
+		delete(b.revived, ticker)
+	}
+}
 
 func (b *books) disconnected() {
 	clear(b.have)
 	clear(b.refused)
+	clear(b.revived)
 	clear(b.ended)
 }
 
