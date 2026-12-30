@@ -2,8 +2,8 @@
 // format, the settings and the limits.
 //
 // Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
-// connection and what it reads. commander.go what it asks for. segment.go files on disk.
-// store.go the bucket. report.go health. main.go joins them.
+// connection and what it reads. commander.go what it asks for. wait.go how long before the
+// next try. segment.go files on disk. store.go the bucket. report.go health. watch.go when it is not ok. main.go joins them.
 package main
 
 import (
@@ -59,7 +59,8 @@ func readSettings(env func(string) string) (settings, error) {
 	s := settings{
 		bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), node: need("TAPE_NODE"), dir: need("TAPE_DIR"),
 		books: number("TAPE_BOOK_CONNECTIONS", 16, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
-		combos: env("TAPE_COMBOS") != "false", pyth: env("TAPE_PYTH") != "false",
+		// The Pyth feed costs money, so nobody gets it by leaving the setting out.
+		combos: env("TAPE_COMBOS") != "false", pyth: env("TAPE_PYTH") == "true",
 	}
 	for _, id := range strings.Split(env("TAPE_INDEX_IDS"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -118,11 +119,8 @@ func record(set settings) error {
 
 	var running sync.WaitGroup
 	broken := make(chan error, len(lines))
-	for i, l := range lines {
-		running.Go(func() {
-			sleep(ctx, time.Duration(i)*200*time.Millisecond)
-			l.run(ctx)
-		})
+	for _, l := range lines {
+		running.Go(func() { l.run(ctx) })
 		running.Go(func() {
 			w := &tapeWriter{dir: set.dir, stream: l.name, closed: bucket.add}
 			if err := drain(l.frames, w); err != nil {
@@ -166,9 +164,10 @@ func record(set settings) error {
 // plan makes the connections: one for each busy channel, so that a burst in one delays no
 // other, and `set.books` that share the order books.
 func plan(set settings) (lines, books []*line) {
+	gate := &pacer{every: dialSpacing}
 	books = make([]*line, set.books)
 	for i := range books {
-		books[i] = newLine(fmt.Sprintf("books-%02d", i), set.creds)
+		books[i] = newLine(fmt.Sprintf("books-%02d", i), set.creds, gate)
 	}
 	life := func(e envelope) {
 		of := books[shardOf(e.Msg.Ticker, len(books))]
@@ -180,7 +179,7 @@ func plan(set settings) (lines, books []*line) {
 		}
 	}
 	single := func(name, channel string, params map[string]any) *line {
-		l := newLine(name, set.creds)
+		l := newLine(name, set.creds, gate)
 		if params == nil {
 			params = map[string]any{}
 		}

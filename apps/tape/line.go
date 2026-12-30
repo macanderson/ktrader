@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,22 +21,34 @@ const (
 	batchSize = 1000
 	// Kalshi turns down order book commands that come too fast (code 27).
 	commandSpacing = 250 * time.Millisecond
-	answerWithin   = 20 * time.Second
+	// Kalshi turns down connections that are opened too fast, and does not say how fast that is.
+	dialSpacing  = 200 * time.Millisecond
+	answerWithin = 20 * time.Second
 	// Kalshi pings after 10 quiet seconds.
 	silence = 25 * time.Second
 	// Frames that wait for the disk. When it is full reading stops, and Kalshi hangs up after 15 s.
 	queueLength = 1 << 16
-	// Kalshi's error codes that ask for the same command again.
-	tookTooLong = 18
-	tooFast     = 27
+	// Kalshi's error codes for a reason that passes: an error of Kalshi's own, a command that
+	// took too long, and commands that come too fast.
+	channelError = 10
+	tookTooLong  = 18
+	tooFast      = 27
 )
+
+// passes is true when the same command can work a little later.
+func passes(code int) bool { return code == channelError || code == tookTooLong || code == tooFast }
 
 type line struct {
 	name  string
 	creds credentials
 	url   string
+	// Every line of a machine opens its connections through this one gate.
+	gate *pacer
 	// The wait between two order book commands.
 	spacing time.Duration
+	// The wait after the first break or refusal in a row, and the random part of every wait.
+	pause time.Duration
+	part  func() float64
 	// Subscribed as they are, once per connection. Without one this line carries order books.
 	channels []map[string]any
 	// Called with every message of a market's life. May be nil.
@@ -46,12 +60,13 @@ type line struct {
 	// The id of the command that waits for its answer. 0 when none does.
 	awaiting atomic.Int64
 
-	mu    sync.Mutex
-	books *books
-	// Books to ask for in full again.
-	stale []string
-	// Requests for full books that Kalshi has not answered, by command id.
-	asked map[int64][]string
+	mu       sync.Mutex
+	books    *books
+	patience patience
+	// Books to ask for in full again, a batch at a time, the last one first.
+	stale [][]string
+	// Books that were asked for in full and have not come, by command id.
+	asked map[int64]map[string]struct{}
 }
 
 type lineStats struct {
@@ -61,9 +76,10 @@ type lineStats struct {
 	lagMax, lagCount, heard, full         atomic.Int64
 }
 
-func newLine(name string, creds credentials) *line {
-	return &line{name: name, creds: creds, url: socketURL, spacing: commandSpacing,
-		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64][]string{}}
+func newLine(name string, creds credentials, gate *pacer) *line {
+	return &line{name: name, creds: creds, url: socketURL, gate: gate, spacing: commandSpacing,
+		pause: time.Second, part: rand.Float64,
+		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}}
 }
 
 func (l *line) follow(tickers ...string) {
@@ -93,7 +109,8 @@ func (l *line) forget(ticker string) {
 func (l *line) refresh() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.stale = l.books.held()
+	l.stale = slices.Collect(slices.Chunk(l.books.held(), batchSize))
+	clear(l.asked)
 }
 
 func (l *line) note(event string, fields map[string]any) {
@@ -101,8 +118,7 @@ func (l *line) note(event string, fields map[string]any) {
 }
 
 func (l *line) run(ctx context.Context) {
-	pause := time.Second
-	for ctx.Err() == nil {
+	for failures := 1; l.gate.wait(ctx); failures++ {
 		began := time.Now()
 		err := l.connect(ctx)
 		l.stats.connected.Store(false)
@@ -110,13 +126,12 @@ func (l *line) run(ctx context.Context) {
 			break
 		}
 		l.stats.breaks.Add(1)
-		l.note("disconnected", map[string]any{"why": fmt.Sprint(err)})
 		if time.Since(began) > time.Minute {
-			pause = time.Second
+			failures = 1
 		}
-		// Not all lines at once: Kalshi also limits how fast connections are opened.
-		sleep(ctx, pause+time.Duration(rand.Int64N(int64(pause))))
-		pause = min(2*pause, 30*time.Second)
+		wait := waitAfter(failures, l.pause, l.part())
+		l.note("disconnected", map[string]any{"why": fmt.Sprint(err), "again_after_ms": wait.Milliseconds()})
+		sleep(ctx, wait)
 	}
 	l.note("stopped", nil)
 	close(l.frames)
@@ -157,6 +172,7 @@ func (l *line) connect(parent context.Context) error {
 
 	l.mu.Lock()
 	l.books.disconnected()
+	l.patience = patience{}
 	l.stale = nil
 	clear(l.asked)
 	l.mu.Unlock()
@@ -214,13 +230,11 @@ func (l *line) connect(parent context.Context) error {
 			if e.ID != 0 && l.awaiting.CompareAndSwap(e.ID, 0) {
 				answers <- e
 			} else if e.Type == "error" {
-				l.askAgain(e.ID, e.Msg.Code)
+				l.askAgain(e)
 			}
 		case "orderbook_snapshot":
 			if e.ID != 0 {
-				l.mu.Lock()
-				delete(l.asked, e.ID)
-				l.mu.Unlock()
+				l.arrived(e.ID, e.Msg.Ticker)
 			}
 		case "unsubscribed":
 			return fmt.Errorf("kalshi unsubscribed %d", e.SID)
@@ -232,14 +246,61 @@ func (l *line) connect(parent context.Context) error {
 	}
 }
 
-// askAgain puts back the books of a request that Kalshi could not take yet.
-func (l *line) askAgain(id int64, code int) {
+// arrived crosses off a book that was asked for in full.
+func (l *line) arrived(id int64, ticker string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if code == tooFast || code == tookTooLong {
-		l.stale = append(l.stale, l.asked[id]...)
+	l.patience.accepted()
+	delete(l.asked[id], ticker)
+	if len(l.asked[id]) == 0 {
+		delete(l.asked, id)
 	}
-	delete(l.asked, id)
+}
+
+// askAgain puts back what a refused request for full books still owes.
+func (l *line) askAgain(e envelope) {
+	l.mu.Lock()
+	batch := slices.Sorted(maps.Keys(l.asked[e.ID]))
+	delete(l.asked, e.ID)
+	l.mu.Unlock()
+	if len(batch) == 0 {
+		return
+	}
+	next := l.heed(e, "get_snapshot", batch)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stale = append(l.stale, next...)
+}
+
+// heed takes in the refusal of a command about these markets, and gives the batches to ask
+// for next: the same one when the reason passes, else its halves, until the market that
+// spoils it stands alone. For that one market there is none.
+func (l *line) heed(e envelope, action string, batch []string) [][]string {
+	said := map[string]any{"action": action, "markets": len(batch)}
+	if len(batch) == 1 {
+		said["market"] = batch[0]
+	}
+	if l.putOff(e, said) {
+		return [][]string{batch}
+	}
+	if half := len(batch) / 2; half > 0 {
+		return [][]string{batch[half:], batch[:half]}
+	}
+	return nil
+}
+
+// putOff writes a refusal on the tape. true: the reason passes, so the same command goes out
+// again, after a wait that holds for every command of this connection.
+func (l *line) putOff(e envelope, said map[string]any) bool {
+	said["code"], said["why"] = e.Msg.Code, e.Msg.Text
+	later := passes(e.Msg.Code)
+	if later {
+		l.mu.Lock()
+		said["again_after_ms"] = l.patience.refused(time.Now(), l.pause, l.part()).Milliseconds()
+		l.mu.Unlock()
+	}
+	l.note("refused", said)
+	return later
 }
 
 func (l *line) keep(f frame) {

@@ -305,12 +305,16 @@ jobs:
           go vet ./...
           go test -race ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
-      - name: Its Terraform is formatted and valid
+      - name: Its Terraform is formatted and valid, and plans what it should
         run: |
           tf() { docker run --rm -v "$PWD/terraform:/tf" -w "/tf/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
           tf . fmt -check -recursive -diff
           tf live/platform init -backend=false -input=false -lockfile=readonly
           tf live/platform validate
+          tf live/platform test
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh .github/checks/tape-*.sh
+      - name: The owner hears of a recorder that stops
+        run: bash .github/checks/tape-alarm.sh
 
   bot-image:
     name: The bot's image

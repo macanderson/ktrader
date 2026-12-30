@@ -2,13 +2,15 @@
 
 `terraform/run.sh plan`, then `terraform/run.sh apply`. It needs Terraform 1.17 and the AWS
 profile `ktrader`. State lives in a bucket of the account, with S3's own lock. GitHub has
-no access to AWS: CI only checks the format and the schema.
+no access to AWS: CI checks the format and the schema, and plans the files against a
+made-up AWS (`tests/`).
 
-| File          | Holds                                                                     |
-| ------------- | ------------------------------------------------------------------------- |
-| `network.tf`  | One VPC with a public subnet per zone. No NAT, no inbound rule            |
-| `tape.tf`     | The recorders of `apps/tape`: bucket, a role for each node, the machines  |
-| `tape.sh.tpl` | First boot of a recorder: builds the pinned commit and starts the service |
+| File                | Holds                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| `network.tf`        | One VPC with a public subnet per zone. No NAT, no inbound rule                       |
+| `tape.tf`           | The recorders of `apps/tape`: bucket, a role for each node, the machines, the alarms |
+| `tape.sh.tpl`       | First boot of a recorder: builds the pinned commit and starts the services           |
+| `tape-heartbeat.sh` | A recorder's sign of life, once a minute, while its health page is ok                |
 
 The server that runs the bot is still in CloudFormation (`apps/recorder/deploy/aws`,
 `apps/bot/deploy/aws`). Nothing here touches it.
@@ -16,12 +18,16 @@ The server that runs the bot is still in CloudFormation (`apps/recorder/deploy/a
 **Before the first apply:** the Kalshi key is in Parameter Store as
 `/ktrader/recorder/KALSHI_API_KEY_ID` and `/ktrader/recorder/KALSHI_PRIVATE_KEY`, which
 the recorder on the bot's server reads too. `run.sh` makes the state bucket on its first
-run, also when that run is a `plan`.
+run, also when that run is a `plan`. The alarms mail the owner through the topic of the
+bot's stack ("The alarm" in `docs/bot-on-aws.md`). `run.sh` looks it up, and says so when
+there is none: then there are no alarms either.
 
 **First apply:** create one node, watch it for an hour, then create the rest.
 
 ```bash
 terraform/run.sh apply -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
+  -target='aws_cloudwatch_metric_alarm.tape_silent["a"]' \
+  -target='aws_cloudwatch_metric_alarm.tape_incomplete["a"]' \
   -target=aws_s3_bucket_public_access_block.tape -target=aws_s3_bucket_versioning.tape \
   -target=aws_s3_bucket_lifecycle_configuration.tape
 aws ssm start-session --target <instance id>    # then: curl -s 127.0.0.1:8788/health
@@ -32,3 +38,44 @@ terraform/run.sh apply
 holds the `apps/tape` to run. A new `commit` or `type` replaces or restarts that machine,
 so apply one node at a time with `-target='aws_instance.tape["a"]'`, and wait until
 `/health` is ok before the next. The other one keeps recording meanwhile.
+
+## When a recorder is silent
+
+Each node has two alarms. `-silent` mails the owner when it was not well for five of the
+last ten minutes, and once more when it is back. The other node records meanwhile, so
+there is time, but no third one.
+
+1. Open a session as above. `curl -s 127.0.0.1:8788/health` names the `problems`. On a
+   Thursday morning in New York wait until after 5:00 AM: Kalshi works on its systems then.
+2. No answer: `systemctl status ktrader-tape` and `journalctl -u ktrader-tape -n 100`. Exit
+   code 78 is a wrong setting or key. Put it right, then `sudo systemctl restart ktrader-tape`.
+3. No session either: make the machine anew. What it had not sent yet is lost.
+
+   ```bash
+   terraform/run.sh apply -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
+   ```
+
+`-incomplete` means that Kalshi refuses a channel or many markets. The rest is recorded.
+`curl -s 127.0.0.1:8788/health` names them under `missing`. Switch a channel that this key
+may not read off in `tape.sh.tpl` (settings in `apps/tape/README.md`).
+
+To try an alarm, stop only the sign of life for seven minutes:
+`sudo systemctl stop ktrader-tape-heartbeat.timer`, and later the same with `start`.
+
+## What it costs
+
+Public prices for us-east-2 on 30 December 2026, for both recorders together. Check them on
+the day you start.
+
+| What                                | A month                         |
+| ----------------------------------- | ------------------------------- |
+| Two machines, `c8g.2xlarge`         | About $464                      |
+| Two disks, 100 GB `gp3` each        | About $16                       |
+| Two public IPv4 addresses           | About $7                        |
+| About 400,000 files, sent and moved | About $10                       |
+| Four alarms and what they read      | At most about $2                |
+| To keep a TB                        | $23 in its first month, then $4 |
+
+Reading a TB costs nothing in its first month and $30 after that, because it has moved to
+cheaper storage. Whatever leaves AWS costs up to $90 a TB on top, so a study that reads
+much runs on a machine in us-east-2. `bytesStored` on the health page shows how much comes in.

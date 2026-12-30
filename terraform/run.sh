@@ -17,5 +17,16 @@ if ! aws s3api head-bucket --bucket "$state" 2>/dev/null; then
     BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
   aws s3api put-bucket-versioning --bucket "$state" --versioning-configuration Status=Enabled
 fi
+
+# An alarm mails the owner through the topic of the bot's stack. Only that address is read:
+# the keys beside it would end up in the state. A name that is missing is no error to AWS.
+TF_VAR_alarm_topic=$(aws ssm get-parameters --output text \
+  --names /ktrader/recorder/ALARM_TOPIC /ktrader/bot/ALARM_TOPIC --query "Parameters[0].Value || ''")
+export TF_VAR_alarm_topic
+if [[ -z $TF_VAR_alarm_topic ]]; then
+  echo "Nobody will hear of a recorder that stops: the bot's stack has no address for alarms." \
+    "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
+fi
+
 terraform init -input=false -reconfigure -lockfile=readonly -backend-config="bucket=$state" >/dev/null
 exec terraform "$@"
