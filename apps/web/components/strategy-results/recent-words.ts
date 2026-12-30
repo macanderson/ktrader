@@ -104,6 +104,13 @@ export function recentGroups({
     .map(({ group }) => group)
 }
 
+/** How many strategies the table shows before someone asks for all of them. */
+const FIRST_GROUPS = 10
+
+/** What the table shows at first: the surest ones, and every one that a bot bought with. */
+export const firstGroups = (groups: readonly RecentGroup[]): RecentGroup[] =>
+  groups.filter((group, at) => at < FIRST_GROUPS || group.length > 1)
+
 /** Whose numbers a line holds. */
 export const whoseWords = (bot: BotSide | null): string =>
   bot === null ? "Test" : bot === "real" ? "Real money" : "Paper bot"

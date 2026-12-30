@@ -1,11 +1,16 @@
 /** The table "The last 7, 28, and 90 days": the test of each strategy on each coin, and under it what the bots bought. */
+"use client"
+
 import { edgeOf, RECENT_DAYS } from "@ktrader/core/strategy/recent"
+import { Button } from "@ktrader/ui/components/button"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { ScrollBox } from "@ktrader/ui/kit/scroll-box"
 import { cn } from "@ktrader/ui/lib/utils"
+import * as React from "react"
 
 import {
   edgeCell,
+  firstGroups,
   type RecentGroup,
   type RecentLine,
   whoseWords,
@@ -17,6 +22,9 @@ const NAME_CELL = "sticky left-0 z-10 bg-background pr-3 text-left"
 const NUMBER_CELL = "pl-4 text-right whitespace-nowrap tabular-nums"
 
 export function RecentEdges({ groups }: { groups: readonly RecentGroup[] }) {
+  const [isAll, setIsAll] = React.useState(false)
+  const first = firstGroups(groups)
+  const shown = isAll ? groups : first
   return (
     <Panel
       title={TITLE}
@@ -53,12 +61,24 @@ export function RecentEdges({ groups }: { groups: readonly RecentGroup[] }) {
               </tr>
             </thead>
             <tbody className="divide-y border-t">
-              {groups.flatMap((group) =>
+              {shown.flatMap((group) =>
                 group.map((line) => <Line key={line.key} line={line} />)
               )}
             </tbody>
           </table>
         </ScrollBox>
+      )}
+      {first.length < groups.length && (
+        <Button
+          variant="outline"
+          aria-expanded={isAll}
+          onClick={() => setIsAll(!isAll)}
+          className="mt-3 touch-target"
+        >
+          {isAll
+            ? `Show the first ${first.length}`
+            : `Show all ${groups.length}`}
+        </Button>
       )}
     </Panel>
   )

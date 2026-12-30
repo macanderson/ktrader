@@ -9,6 +9,7 @@ import type { Proposal } from "@/app/strategies/proposals"
 
 import {
   edgeCell,
+  firstGroups,
   moveWords,
   proposalTitle,
   proposalWords,
@@ -66,6 +67,24 @@ describe("the table of the last days", () => {
         ["many", "real"],
       ],
       [["few", null]],
+    ])
+  })
+
+  it("shows the ten surest at first, and every one that a bot bought with", () => {
+    const own = Array.from({ length: 14 }, (_, n) =>
+      // The later in the list, the less it made. A bot bought with the last one.
+      row(
+        `r${n}`,
+        test(28, 40, () => 36 - n),
+        n === 13 ? { paper: test(2, 3, () => 1) } : {}
+      )
+    )
+    const names = firstGroups(recentGroups({ strategies: [], own })).map(
+      ([line]) => line?.name
+    )
+    expect(names).toEqual([
+      ...Array.from({ length: 10 }, (_, n) => `r${n}`),
+      "r13",
     ])
   })
 

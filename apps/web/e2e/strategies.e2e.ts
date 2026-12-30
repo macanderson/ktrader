@@ -164,6 +164,11 @@ test.describe("Strategies", () => {
     await expect(
       recent.getByRole("row").filter({ hasText: "Paper bot" })
     ).not.toHaveCount(0)
+    const before = await recent.getByRole("row").count()
+    await main.getByRole("button", { name: /^Show all \d+$/ }).click()
+    expect(await recent.getByRole("row").count()).toBeGreaterThan(before)
+    await main.getByRole("button", { name: /^Show the first \d+$/ }).click()
+    await expect(recent.getByRole("row")).toHaveCount(before)
     const proposal = main
       .getByRole("listitem")
       .filter({ hasText: "For the paper bot" })

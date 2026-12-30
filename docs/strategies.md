@@ -367,7 +367,7 @@ commands use: `version:learned-odds@2` or `saved:<id>`.
 
 The Strategies page shows what one contract made in the last 7, 28 and 90 days, in the test
 of each strategy and in each bot's own purchases (`recentEdges` in
-`packages/core/src/strategy/recent.ts`). Under it stands what those days propose.
+`packages/core/src/strategy/recent.ts`). What those days propose stands at the top.
 
 **The test comes from the backtest engine, and no second one runs with the bot's code.** The
 followed days replay every market with one contract an order. The bot is held to that engine
