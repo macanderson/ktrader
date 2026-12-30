@@ -67,12 +67,15 @@ describe("the forecast over a closed weekend", () => {
     ).toEqual(next)
   })
 
-  it("counts what was measured inside the first minute", () => {
-    const moved = 9e-8
-    const next = need(addMinute(friday, monday(1, moved)))
-    expect(next.moves).toHaveLength(HISTORY_MINUTES)
-    expect(next.moves.slice(0, -1)).toEqual(friday.moves.slice(1))
-    expect(next.moves.at(-1)).toBeGreaterThan(0)
+  it("leaves the first minute out also when it was measured, and counts from the second one on", () => {
+    // The source had its old price until after the open, so the jump is in the measure too.
+    const next = need(addMinute(friday, monday(1, Math.log(JUMP) ** 2)))
+    expect(next.moves).toEqual(friday.moves)
+    expect(next.levels).toEqual(friday.levels)
+    const second = need(addMinute(next, monday(2, 9e-8)))
+    expect(second.moves).toHaveLength(HISTORY_MINUTES)
+    expect(second.moves.slice(0, -1)).toEqual(friday.moves.slice(1))
+    expect(second.moves.at(-1)).toBeGreaterThan(0)
   })
 
   it("would begin again if the price were made around the clock", () => {
@@ -128,6 +131,32 @@ describe("the live price over a closed weekend", () => {
     expect(said.moves.slice(0, -59)).toEqual(friday.moves.slice(59))
   })
 
+  it("does not take the jump at the open for a move when the source repeats its last price until then", () => {
+    const price = createCoinPrice(BITCOIN_MODEL, CLOSES_AT_NIGHT)
+    price.addHistory(until(EVENING))
+    const evening = closeAt(EVENING)
+    const morning = evening * JUMP
+    const minutes = 5
+    for (
+      let ts = MORNING - 2 * MINUTE;
+      ts <= MORNING + minutes * MINUTE;
+      ts += 1_000
+    ) {
+      const wave = Math.sin(ts / 9_000) * 1e-4
+      // At the opening second it still says what it said in the evening.
+      const value = ts <= MORNING ? evening : morning * (1 + wave)
+      price.add({ ts, value, source: "official" })
+    }
+    const said = need(price.volatility(MORNING + minutes * MINUTE))
+    expect(said.last.moved).toBeGreaterThan(0)
+    const added = minutes - 1
+    expect(said.moves.slice(0, -added)).toEqual(friday.moves.slice(added))
+    for (const move of said.moves.slice(-added)) expect(move).toBeLessThan(1e-6)
+    said.levels.forEach((level, i) =>
+      expect(level).toBeLessThan(2 * (friday.levels[i] ?? 0))
+    )
+  })
+
   it("adds a history that holds the closed minutes too", () => {
     const flat = Array.from({ length: 600 }, (_, i) => ({
       ts: EVENING + (i + 1) * MINUTE,
@@ -160,6 +189,40 @@ describe("past markets after a closed weekend", () => {
     )
     const [none] = pastForecasts([market], CLOSES)
     expect(none?.expectedMove).toBeNull()
+  })
+
+  it("know no window before the first one of the day, as live, also when the source repeats its price at night", () => {
+    const night = Array.from(
+      { length: (MORNING - EVENING) / MINUTE },
+      (_, i) => ({ ts: EVENING + (i + 1) * MINUTE, close: closeAt(EVENING) })
+    )
+    const minutes = [
+      ...until(EVENING),
+      ...night,
+      ...CLOSES.filter(({ ts }) => ts > MORNING),
+    ]
+    const price = createCoinPrice(BITCOIN_MODEL, CLOSES_AT_NIGHT)
+    price.addHistory(minutes)
+    const later = {
+      ...market,
+      openTs: MORNING + 30 * MINUTE,
+      closeTs: MORNING + 45 * MINUTE,
+    }
+    const [first, third] = pastForecasts(
+      [market, later],
+      minutes,
+      undefined,
+      CLOSES_AT_NIGHT
+    )
+    expect(first?.expectedMove).toBeGreaterThan(0)
+    expect(first?.lastWindowSd).toBeNull()
+    expect(price.windowBefore(market.openTs)).toBeNull()
+    // The third window has a whole one before it that traded from its first minute on.
+    expect(third?.lastWindowSd).not.toBeNull()
+    expect(third?.lastWindowSd).toBeCloseTo(
+      price.windowBefore(later.openTs) ?? NaN,
+      10
+    )
   })
 })
 

@@ -289,6 +289,11 @@ in `packages/core/src/pricing/nightly.ts`.
   without that source.
 - Every coin gets the day that has just ended before one that is new goes back in time. A
   coin that fails waits for the next run, and the others go on without it.
+- **A price that closes** (`tradingHours` of its row) gets a night after every day, also a
+  closed one. A day on which it is never made is saved with no move and no price, and
+  nobody is asked for it. A night is learned from the trading minutes alone, without the
+  first one after a closed night. Saved days get their odds from as many days of the index
+  as hold 30 hours of trading before them, a week or so instead of two days.
 - **What follows from a night.** Markets that are read from Kalshi get the odds of the
   nights beside the usual ones (`MarketBars.nightly`). Days that were saved before get them
   from the history job (`jobs/nightly-days.ts`), which reads nothing from Kalshi for it. It

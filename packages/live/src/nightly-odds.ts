@@ -20,7 +20,9 @@ export const midnightBefore = (closeTs: number): number =>
 
 /**
  * `minutes`, `nights` and `tradingHours` are those of the markets' coin, the first two
- * oldest first. The minutes begin at least a day of trading before the first market.
+ * oldest first. The minutes begin at least a day of trading before the first market
+ * (`TRADING_BEFORE_MS` in bars.ts). The hours have no default: with those of a coin, a
+ * price that closes at night gets odds of 0, and they are saved for good.
  *
  * A market that the nights do not cover from its open to its close stays as it is. An
  * older night would give it odds that go into datasets and lessons for good, although
@@ -30,7 +32,7 @@ export function withNightlyOdds(
   markets: readonly MarketBars[],
   minutes: readonly MinuteClose[],
   nights: readonly ModelNight[],
-  tradingHours: TradingHours = "always"
+  tradingHours: TradingHours
 ): MarketBars[] {
   const first = nights[0]?.ts ?? Infinity
   const last = nights.at(-1)?.ts ?? -Infinity

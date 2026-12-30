@@ -148,10 +148,12 @@ row whose settling price nobody here reads stays a row (`isFollowed` in `coins.t
 - **Hours.** `packages/core/src/trading-hours.ts` knows the days of the week, the hours
   and the holidays of a price, in New York time. `"always"` is a price that is made
   around the clock. A closed night is no gap: the forecast of the swing goes on in the
-  morning where it stopped, and the jump over the night is no move of a minute, so it is
-  left out (`pricing/volatility.ts`). The windows of `tickers.ts`, the listing, the past
-  that is loaded, the history job and the health notes ask the same hours, so nothing is
-  waited for, reported missing or called broken while a price is closed.
+  morning where it stopped. The jump over the night is no move of a minute, so the first
+  minute of the morning is left out, also when it was measured: a source can repeat its
+  old price past the open (`pricing/volatility.ts`). The windows of `tickers.ts`, the
+  listing, the charts of the index, the past that is loaded, the history and nights jobs
+  and the health states ask the same hours, so nothing is waited for, reported missing or
+  called broken while a price is closed.
 - **Kalshi's exchanges.** Which of them a bot has to be on comes from the market
   (`MarketSpec.shard`), never from its series or its coin.
 
