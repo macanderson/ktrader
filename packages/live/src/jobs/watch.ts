@@ -1,9 +1,15 @@
 /**
  * Feeds the watch: the signs that read the app's own data for a lost edge
- * (`docs/shepherd.md`, section 2). Today those are the gap signs of `../gap-signs.ts`,
- * one for each series there. Each takes one saved UTC day at a time.
+ * (`docs/shepherd.md`, section 2). Those that read a running bot after each round are in
+ * `watch-results.ts`, which this job calls. The gap signs of `../gap-signs.ts`, one for
+ * each series there, are fed here: each takes one saved UTC day at a time.
  *
- * It asks Kalshi for nothing. It reads the days that the history job saved, in their
+ * How often a sign may ring by mistake is the owner's one number, divided among all of
+ * them (`yearsForEach`). So the bots come first in a run: with them the job reads the
+ * number and counts the signs. While the database does not answer, the gap signs go on
+ * by what "watch/state.json" says.
+ *
+ * The gap signs ask Kalshi for nothing. They read the days that the history job saved, in their
  * order and each one once, from the first saved day of a series. A day is taken once
  * the history job is past it ("jobs/history.json"): its last market has closed, its
  * results are in, and the store holds its markets. A day without a market in the
@@ -20,15 +26,16 @@
  *
  * The signs are written every few days of a series, so a run that is cut off loses
  * little, and the next one carries on where the document stands. Nothing depends on
- * the moment of a run: the same saved days give the same document, also in two runs
- * at once.
+ * the moment of a run: the same saved days and the same number of false alarms give the
+ * same document, also in two runs at once.
  *
  * Every sign is what the job is there for. A run that could not feed one has failed,
  * also when it fed the others, so `jobs/health.ts` names the job once that has lasted.
  *
  * It tells and stops nothing, and it changes nothing that a bot reads. The record of
- * the alarms is `SavedGapSign.alarms` in the document: whoever tells the owner of one
- * reads it there, with a mark of its own for what it told.
+ * the alarms is `SavedGapSign.alarms` in the document, and `SavedResultStream.rang` for
+ * the bots. Every run works out from them what the owner has to hear of
+ * (`saveWatchState`).
  */
 import type { MarketBars } from "@ktrader/core"
 import type { DatasetManifest, DatasetShard } from "@ktrader/db"
@@ -38,16 +45,27 @@ import { gapSignRuleProblem } from "@ktrader/core/watch/gap-sign"
 import {
   GAP_SIGNS,
   gapSignsDocument,
+  gapSignsOf,
   readGapSigns,
   startSavedGapSign,
   takeGapDay,
+  watchWaitsUntil,
 } from "../gap-signs"
 import type { GapSignPlan, SavedGapSign } from "../gap-signs"
+import {
+  saveWatchState,
+  USUAL_WATCH_STATE,
+  watchStateDocument,
+  watchYears,
+} from "../watch-state"
+import type { WatchState } from "../watch-state"
 import { readHistoryState } from "./history"
 import { takeLease, type Lease } from "./lease"
 import { sentenceOf } from "./learn"
-import type { JobReport, JobTools } from "./report"
+import type { JobReport, JobTools, Missing } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { feedResults, readWatchChoice, surveyResults } from "./watch-results"
+import type { ResultsDid, ResultTools } from "./watch-results"
 
 export const WATCH_LEASE = "watch"
 
@@ -59,8 +77,10 @@ const LEASE_MARGIN_MS = 30 * SECOND
 export const SAVE_EVERY = 20
 
 export interface WatchRequest extends JobTools {
-  /** The gap signs to feed. Left out: `GAP_SIGNS`. */
+  /** The gap signs to feed, set as they are here. Left out: those that run, by the owner's number. */
   signs?: readonly GapSignPlan[]
+  /** What the signs that read the bots need. Without it they are not fed. */
+  results?: ResultTools
 }
 
 export interface WatchDid {
@@ -74,6 +94,8 @@ export interface WatchDid {
    * alarms named again when its days are read anew.
    */
   rang: { dataset: string; place: number }[]
+  /** What the signs that read the bots took. Left out when they took nothing. */
+  results?: ResultsDid
   /**
    * What went wrong. A series that could not be fed waits for the next run, and the
    * others go on without it: the sentence names its dataset. The run has failed then.
@@ -87,6 +109,11 @@ const LEFT: Record<WatchDid["state"], string | null> = {
   busy: "Another run is feeding the watch right now.",
   no_file_storage: "The watch needs file storage. Nothing was read.",
 }
+
+/** What the report calls the signs that read the bots. */
+const BOTS = "the bots' results"
+const NO_DATABASE =
+  "There is no database, so nobody knows what the bots trade. The signs that read them were not fed."
 
 /** For a sign that has taken days and finds no list of them any more. The history job writes a new list with the next day that it saves. */
 const NO_LIST =
@@ -133,7 +160,7 @@ export function gapDaysLeft(
 export async function runWatch(
   request: WatchRequest
 ): Promise<JobReport<WatchDid>> {
-  const { store, clock, signs = GAP_SIGNS } = request
+  const { store, clock, results } = request
   const startedTs = clock.now()
   const end = request.deadline - END_MARGIN_MS
   const did: WatchDid = {
@@ -142,11 +169,14 @@ export async function runWatch(
     rang: [],
     problem: null,
   }
-  const hasRead = (): boolean => Object.keys(did.days).length > 0
+  const missing: Missing[] = []
+  const hasRead = (): boolean =>
+    Object.keys(did.days).length > 0 || did.results !== undefined
   const done = () =>
     reportOf("watch", request, startedTs, {
       did,
-      left: LEFT[did.state],
+      left: LEFT[did.state] ?? (missing.length > 0 ? NO_DATABASE : null),
+      missing,
       failed:
         did.problem === null
           ? null
@@ -235,7 +265,9 @@ export async function runWatch(
    * What each sign has left to take, by the document as it stands now. A sign that
    * cannot be fed is in `failed` after it, with what is wrong.
    */
-  const survey = async (): Promise<{
+  const survey = async (
+    signs: readonly GapSignPlan[]
+  ): Promise<{
     work: Work[]
     startOf: (plan: GapSignPlan) => SavedGapSign
   }> => {
@@ -273,9 +305,53 @@ export async function runWatch(
     return { work, startOf }
   }
 
+  /**
+   * Feeds the signs that read the bots. Answers what the whole watch goes by from now on,
+   * and what kept these signs from being fed.
+   */
+  const feedBots = async (): Promise<{
+    goesBy: Omit<WatchState, "news">
+    problem: string | null
+  }> => {
+    const stored =
+      (await watchStateDocument.load(store)).value ?? USUAL_WATCH_STATE
+    if (!results) return { goesBy: stored, problem: null }
+    try {
+      const db = await results.openDb()
+      if (!db) {
+        missing.push("database")
+        return { goesBy: stored, problem: null }
+      }
+      const { viewer } = results
+      const now = clock.now()
+      const choice = await readWatchChoice(db, viewer)
+      const { did: fed, detectors } = await feedResults({
+        ...results,
+        store,
+        db,
+        choice,
+        survey: await surveyResults(store, viewer, now),
+        others: GAP_SIGNS.length,
+        now,
+        isOver,
+        signal,
+      })
+      if (fed.rounds > 0) did.results = fed
+      return { goesBy: { ...choice, detectors }, problem: null }
+    } catch (error) {
+      if (signal.aborted) throw error
+      return { goesBy: stored, problem: sentenceOf(error) }
+    }
+  }
+
   try {
+    let goesBy: Omit<WatchState, "news"> | null = null
     // Without the lease first: a run with nothing to read writes nothing at all.
-    if ((await survey()).work.length > 0) {
+    const hasDays = (await survey(request.signs ?? GAP_SIGNS)).work.length > 0
+    const hasRounds =
+      results !== undefined &&
+      (await surveyResults(store, results.viewer, startedTs)).hasWork
+    if (hasDays || hasRounds) {
       lease = await takeLease(
         store,
         WATCH_LEASE,
@@ -288,7 +364,12 @@ export async function runWatch(
       }
       // Whoever had the lease until now may have been another run of this job. What it
       // took is no longer left, and would be counted and named a second time.
-      const { work, startOf } = await survey()
+      const bots = await feedBots()
+      goesBy = bots.goesBy
+      const { work, startOf } = await survey(
+        request.signs ?? gapSignsOf(watchWaitsUntil, watchYears(goesBy))
+      )
+      if (bots.problem !== null) failed.set(BOTS, bots.problem)
       for (const one of work) {
         if (isOver()) {
           did.state = "behind"
@@ -302,6 +383,7 @@ export async function runWatch(
         }
       }
     }
+    await saveWatchState(store, goesBy)
   } catch (error) {
     did.state = "behind"
     if (!signal.aborted) did.problem = sentenceOf(error)

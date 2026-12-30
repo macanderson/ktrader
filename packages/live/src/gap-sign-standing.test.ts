@@ -234,7 +234,7 @@ describe("gapSignStandings", () => {
     ])
     expect(
       new Set(all.map(({ falseAlarmOnceInDays }) => falseAlarmOnceInDays))
-    ).toEqual(new Set([daySignRunLength(6, 1)]))
+    ).toEqual(new Set([daySignRunLength(4, 1)]))
   })
 
   it("reads each sign from the document by its series, and leaves out what is no sign of the watch", () => {

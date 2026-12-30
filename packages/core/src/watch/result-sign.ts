@@ -45,8 +45,8 @@ export const RESULT_SIGNS: readonly ResultSignName[] = ["results", "odds"]
 /** What the two signs read of a rule. */
 export interface ResultSignPlan {
   /**
-   * How many orders of a round count for `results`: the most that the rule buys on one
-   * market. Null for a rule that sells before the result: what its orders made is not
+   * How many orders of a round count for `results`: the most that the rule buys in one
+   * window, or in one hour of a ladder. Null for a rule that sells before the result: what its orders made is not
    * what the result paid, so it has no such sign.
    */
   orders: number | null
@@ -91,6 +91,9 @@ export interface RoundRead {
   measure: readonly [number, number] | null
 }
 
+/** By ticker, how a market ended. Null for one whose result is not known. */
+export type Endings = ReadonlyMap<string, Ending | null>
+
 /** The middle of bid and ask at the signal, as the chance of YES. Null when one side had no price. */
 const middleOf = ({ quote: { bid, ask } }: RoundSignal["line"]) =>
   bid === null || ask === null ? null : priceToProbability((bid + ask) / 2)
@@ -100,7 +103,7 @@ const mean = (values: readonly number[]): number =>
 
 function readResults(
   signals: readonly RoundSignal[],
-  endings: ReadonlyMap<string, Ending>,
+  endings: Endings,
   places: number
 ): RoundRead | null {
   // The first ones: which orders come first is known before the later ones, so the
@@ -114,8 +117,8 @@ function readResults(
     .slice(0, places)
   if (bought.length === 0) return null
   const entries = bought.map(({ line: { ticker, side }, paid, withFee }) => {
-    const ending = endings.get(ticker)
-    return ending === undefined
+    const ending = endings.get(ticker) ?? null
+    return ending === null
       ? null
       : shortfallEvidence(
           priceToProbability(paidFor(side, ending) - withFee),
@@ -147,7 +150,7 @@ function readResults(
 
 function readOdds(
   signals: readonly RoundSignal[],
-  endings: ReadonlyMap<string, Ending>,
+  endings: Endings,
   which: "model" | "blended"
 ): RoundRead {
   // One signal for the whole round: the later ones ask the same question again, and
@@ -173,14 +176,14 @@ function readOdds(
  * What a round gives a sign of a rule.
  *
  * @param signals The rule's signals on the markets of the round, in the order of the log. At least one.
- * @param endings How the markets ended. One that is missing has no result and never will.
+ * @param endings How the markets ended. One that is null or missing here counts as one without a result for good.
  * @returns Null when the round is none for this sign: the rule has no such sign, or no order bought anything.
  */
 export function readRound(
   sign: ResultSignName,
   plan: ResultSignPlan,
   signals: readonly RoundSignal[],
-  endings: ReadonlyMap<string, Ending>
+  endings: Endings
 ): RoundRead | null {
   if (sign === "results")
     return plan.orders === null
