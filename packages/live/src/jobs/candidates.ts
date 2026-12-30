@@ -285,15 +285,21 @@ export async function runCandidates(
         judged: judgeDay(record.judged, day.plans, day.days, record.accepted),
         gaps: addCandidateGaps(record.gaps, place, day.lacking),
       }
-      const etag = await candidateTestsDocument.replace(
+      let etag = await candidateTestsDocument.replace(
         store,
         next,
         standing.etag
       )
-      // Another run wrote in between, and its days are not this run's.
       if (etag === null) {
-        did.state = "busy"
-        break
+        // The answer to a write can get lost on the way (`DocumentStore.compareAndSwap`).
+        // The document then holds the day as this run judged it. The same list and the
+        // same saved days give the same text, so anything else is another run's.
+        const there = await readCandidateTests(store)
+        if (JSON.stringify(there.record) !== JSON.stringify(next)) {
+          did.state = "busy"
+          break
+        }
+        etag = there.etag
       }
       did.days += 1
       did.leftOut += day.lacking.length
