@@ -17,6 +17,7 @@ import type { MarketBars } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import { DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore } from "@ktrader/db"
@@ -80,6 +81,11 @@ const SETS: readonly ScoredSet[] = [
     ["patient-favorite@1", { series: HOURLY.series, share: 0.5, grows: true }],
     ["above-98@1", { series: BTC.series, share: 0.5 }]
   ),
+  // The window that closes with an hour and the levels of that hour: two stakes, one cash.
+  setOf(
+    ["above-98@1", { series: BTC.series, share: 1 }],
+    ["ladder-above-98@1", { series: HOURLY.series, share: 1 }]
+  ),
 ]
 
 async function publishDays(store: DocumentStore): Promise<void> {
@@ -101,7 +107,8 @@ async function publishDays(store: DocumentStore): Promise<void> {
       await publish(
         store,
         HOURLY,
-        days.map(({ hourly }) => hourly)
+        // As the history job saves them: a ladder rule goes by these strikes.
+        days.map((day) => withWindowStrikes(day.hourly, day.windows))
       )
   }
 }

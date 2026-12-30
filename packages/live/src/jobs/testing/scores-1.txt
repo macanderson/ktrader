@@ -22,7 +22,9 @@ above-98@1 on btc-15m: 36 days, 400 trades, 4.01 made, account 100.00 to 278.68,
 patient-favorite@1 on btc-hourly: 36 days, 5928 trades, 34.91 made, account 100.00 to 1313.43, K 100/49, c0597df543f6
 long-shot@1 on btc-hourly: 36 days, 5119 trades, -1985.62 made, account 100.00 to 96.72, K 1/17, 50a542c848fd
 hourly-learned-odds@1 on btc-hourly: 36 days, 1716 trades, 52.56 made, account 100.00 to 6681.26, K 100/88, c550fc09e9f0
+ladder-above-98@1 on btc-hourly: 36 days, 201 trades, 0.87 made, account 100.00 to 119.55, K 11/67, d3e8b9b61439
 Four coins, five strategies: 36 days, account 100.00 to 14462835.77, K 100/59, 12aae979a9fc
 Bitcoin, both rules: 36 days, account 100.00 to 396.13, K 74/54, e4ce3fdc86ef
 learned-odds@10 KXBTC15M 1 + learned-odds@7 KXBTC15M 0.5: 36 days, account 100.00 to 320.22, K 62/44, f5d252b89c9f
 hourly-learned-odds@1 KXBTCD 1 + patient-favorite@1 KXBTCD 0.5 + above-98@1 KXBTC15M 0.5: 36 days, account 100.00 to 10592.42, K 100/53, fc05b8f8c261
+above-98@1 KXBTC15M 1 + ladder-above-98@1 KXBTCD 1: 36 days, account 100.00 to 333.29, K 65/89, f048cacee8dc
