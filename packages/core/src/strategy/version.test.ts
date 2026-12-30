@@ -101,10 +101,24 @@ describe("the versions of a strategy", () => {
       schemaVersion: 1,
       contentHash: contentHash(body),
       contractTypeId: "btc-15m",
-      minEngineVersion: ENGINE_VERSION,
+      minEngineVersion: 1,
       publishedTs: null,
       withdrawnTs: null,
     })
+  })
+
+  it("ask for no newer engine than their body needs", () => {
+    const take = { kind: "take", maxSlippage: 0 } as const
+    const asks = (order: Parameters<typeof engineNeeded>[0]["order"]) => {
+      const next = nextVersion(
+        firstVersion("late", body),
+        toBody(ruleWith({ order, cooldown: 30, every: 60 }), "btc-15m")
+      )
+      return next.ok ? next.version.minEngineVersion : null
+    }
+    expect(asks(take)).toBe(1)
+    expect(asks({ ...take, upTo: "edge" })).toBe(2)
+    expect(asks({ ...take, bidFirst: 5 })).toBe(3)
   })
 
   it("count up, and the next one is a draft again", () => {
