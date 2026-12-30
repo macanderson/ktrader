@@ -180,6 +180,20 @@ fetches a new version by itself when a merge changes the recorder, and starts it
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.
+
+   **Numbers that are learned every night.** A rule can ask for odds from other numbers
+   than the fixed ones: `entry.numbers: "nightly"`. The formulas are the same.
+   `learnNights` (`pricing/nightly.ts`) learns the numbers of one day from the 77 days
+   before it, and nothing later. Trust belongs to the odds that it was learned on, so
+   these odds have a trust of their own for each series. The engine knows both kinds at
+   the same time, and `view` gives each rule the odds that it asks for (`numbersOf`).
+   Until a coin has a night, and its series a trust in the odds that it gives, the fixed
+   ones stand in, and `nightTs` of the view is null. A new night reaches the bot some
+   minutes after midnight UTC, and until then the one before holds. A past market carries
+   both kinds of odds (`MarketBars.nightly`), and whoever tests a rule takes the right
+   ones with `marketsWith`: there nothing stands in, so without a night such a rule buys
+   nothing.
+
 3. `decide.ts` subtracts the fee and the spread. The answer is `trade` only when
    the remaining edge is larger than its own uncertainty. Otherwise it is `wait`,
    with the reason.
