@@ -260,13 +260,13 @@ describe("what the account could not buy", () => {
       mostContracts: 9_000,
       usualOffer: 2_000,
     }
-    const turns = { settings, trades: 1_245, orders: 9_870 }
-    const counts = { capped: 40, trimmed: 7, beyondOffer: 6_648 }
+    const turns = { settings, trades: 1_200, orders: 9_600 }
+    const counts = { capped: 40, trimmed: 7, beyondOffer: 6_400 }
     expect(limitsWords(account({ ...turns, ...counts }))).toEqual([
-      "40 of 9,870 orders in 1,245 trades were cut to 9,000 contracts, the largest order in the settings.",
-      "7 of 9,870 orders in 1,245 trades were made smaller, because the account did not have the money for all of the stake.",
+      "40 of 9,600 orders in 1,200 trades were cut to 9,000 contracts, the largest order in the settings.",
+      "7 of 9,600 orders in 1,200 trades were made smaller, because the account did not have the money for all of the stake.",
       expect.stringMatching(
-        /^6,648 of 9,870 orders in 1,245 trades \(67%\) were larger than the 2,000 contracts that/
+        /^6,400 of 9,600 orders in 1,200 trades \(67%\) were larger than the 2,000 contracts that/
       ),
     ])
   })
