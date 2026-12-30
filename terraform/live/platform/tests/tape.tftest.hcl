@@ -65,6 +65,14 @@ run "a_machine_sends_its_sign_of_life_and_buys_nothing" {
     ])
     error_message = "Without this right no sign of life arrives."
   }
+  # Amazon Linux has a group called "tape" already, and the first boot stopped at it.
+  assert {
+    condition = alltrue([
+      for machine in aws_instance.tape :
+      strcontains(machine.user_data, "nologin ktrader-tape\n") && !strcontains(machine.user_data, "\nUser=tape\n")
+    ])
+    error_message = "The recorder needs a user of its own whose name Amazon Linux does not have."
+  }
   assert {
     condition     = alltrue([for machine in aws_instance.tape : strcontains(machine.user_data, "\nEnvironment=TAPE_PYTH=false\n")])
     error_message = "The Pyth feed costs $1,000 a month. Only the owner switches it on."

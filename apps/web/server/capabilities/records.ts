@@ -1,5 +1,6 @@
 /** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
@@ -27,10 +28,12 @@ import {
   readStrategiesPage,
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
+import type { Proposal } from "../../app/strategies/proposals"
 import { missingSettings } from "../../lib/setup"
 
 import { missingForAgent } from "../agent/settings"
 
+import { plainMarkets } from "./bot-sets"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -62,9 +65,10 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
-const plainTraded = ({ each, tradesADay }: Traded) => ({
+const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   tradesADay,
   ...plainStats(each),
+  recent: plainRecent(recent),
 })
 
 const plainStrategy = (row: StrategyRow) => ({
@@ -82,6 +86,7 @@ const plainStrategy = (row: StrategyRow) => ({
       through: at(followed.through),
       tradesADay: followed.tradesADay,
       ...plainStats(followed.stats),
+      recent: plainRecent(followed.recent),
     },
     tradedOnPaper: traded.paper && plainTraded(traded.paper),
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
@@ -137,6 +142,39 @@ const plainBooks = (
       }))
     )
     .slice(0, MOST_LINES),
+})
+
+const plainRecent = (recent: readonly RecentEdge[]) =>
+  recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
+
+/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
+const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
+  bot: side,
+  inPlaceOf: from,
+  trade: to,
+  coins: coins.map(({ name, from: now, to: then }) => ({
+    coin: name,
+    proposed: plainRecent(then),
+    onDuty: plainRecent(now),
+  })),
+  toCarryOut:
+    command.kind === "assign"
+      ? {
+          capability: "bot_assign_strategy",
+          input: { side, strategy: command.strategy, onPlan: command.onPlan },
+        }
+      : {
+          capability: "bot_assign_strategies",
+          input: {
+            side,
+            onPlan: command.onPlan,
+            strategies: command.legs.map(({ id, strategy, markets }) => ({
+              id,
+              strategy,
+              markets: plainMarkets(markets),
+            })),
+          },
+        },
 })
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
@@ -229,6 +267,7 @@ export const recordReaders: Pick<
         versions: rows.map(plainStrategy),
       })),
       yourOwn: read.own.map(plainStrategy),
+      proposals: read.proposals.map(plainProposal),
       newestNightlyTest: at(read.testedTs),
       strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.paperRunEnds !== null,
