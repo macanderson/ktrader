@@ -9,6 +9,12 @@
  */
 import { minutesFromReadings, readingsFromAverage } from "@ktrader/core"
 import type { IndexMinute } from "@ktrader/core"
+import {
+  isTrading,
+  isTradingMinute,
+  tradingMs,
+} from "@ktrader/core/trading-hours"
+import type { TradingHours } from "@ktrader/core/trading-hours"
 
 import { BITCOIN, upDownOf } from "./coins"
 import type { Coin } from "./coins"
@@ -114,21 +120,48 @@ function join(stretches: readonly Stretch[]): Stretch[] {
   return joined
 }
 
-/** When the events close whose charts together cover the `hours` before `now`. The first one is still open. */
+/**
+ * When the events close whose charts together cover the `hours` before `now`. The first
+ * one is still open.
+ *
+ * No event closes while the price is not made, and asking for one would look like a
+ * chart that did not load. So a closed night has no chart, an evening has that of its
+ * last event, and a morning that of the first event that shows `SHORTEST` of it.
+ */
 export function chartsFor(
   now: number,
   hours: number,
-  { span, step }: ChartPlan = HOURLY
+  { span, step }: ChartPlan = HOURLY,
+  tradingHours: TradingHours = "always"
 ): number[] {
-  const closes = [Math.floor(now / step) * step + step]
+  /** The last event that closes after `from` and by `to`. */
+  const lastIn = (from: number, to: number): number[] => {
+    let closeTs = to
+    while (closeTs > from && !isTradingMinute(tradingHours, closeTs))
+      closeTs -= step
+    return closeTs > from ? [closeTs] : []
+  }
+  /** The event itself, or the first one after it whose chart can be read. */
+  const readable = (closeTs: number): number => {
+    for (let ts = closeTs; ts < closeTs + span && ts <= now; ts += step) {
+      // The averages of the first minute after an opening are left out, so one minute more has to have traded.
+      const shown = tradingMs(tradingHours, ts - span - MINUTE, ts) - MINUTE
+      if (isTradingMinute(tradingHours, ts) && shown >= SHORTEST * SECOND)
+        return ts
+    }
+    return closeTs
+  }
   // Always the same hours of the day, so that a chart read once can be used for as long as it is needed.
-  let closeTs = Math.floor(now / span) * span
-  for (; closeTs > now - hours * HOUR; closeTs -= span) closes.push(closeTs)
-  return closes
+  let end = Math.floor(now / span) * span
+  const last = Math.floor(now / step) * step
+  const closes = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
+  for (; end > now - hours * HOUR; end -= span)
+    closes.push(...lastIn(end - span, end).map(readable))
+  return [...new Set(closes)]
 }
 
 export interface IndexHistory {
-  /** Oldest first. Minutes that Kalshi has no chart for are missing. */
+  /** Oldest first. Minutes that Kalshi has no chart for are missing, and so are most of those in which the price is not made. */
   minutes: IndexMinute[]
   /** How many of the charts could not be read. */
   failed: number
@@ -147,7 +180,7 @@ export function createIndexHistory(
 
   return async (now, hours) => {
     const charts = await Promise.all(
-      chartsFor(now, hours, plan).map(async (closeTs) => {
+      chartsFor(now, hours, plan, coin.tradingHours).map(async (closeTs) => {
         const event = formatEvent(coin.chart, closeTs)
         const known =
           finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)

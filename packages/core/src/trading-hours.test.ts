@@ -8,6 +8,7 @@ import {
   tradingHoursProblem,
   tradingMs,
   tradingSince,
+  tradingStretches,
 } from "./trading-hours"
 import type { Timetable } from "./trading-hours"
 
@@ -40,6 +41,8 @@ describe("around the clock", () => {
     expect(nextTradingTs("always", from)).toBe(from)
     expect(tradingSince("always", to, 7 * HOUR)).toBe(to - 7 * HOUR)
     expect(tradingHoursProblem("always")).toBeNull()
+    expect(tradingStretches("always", from, to)).toEqual([[from, to]])
+    expect(tradingStretches("always", to, to)).toEqual([])
   })
 })
 
@@ -107,6 +110,11 @@ describe("a market that trades through the nights of a week", () => {
     expect(tradesThrough(ALL_WEEK, sunday, friday)).toBe(true)
     expect(tradesThrough(ALL_WEEK, sunday - 1, friday)).toBe(false)
     expect(nextTradingTs(ALL_WEEK, friday)).toBe(friday + 2 * DAY)
+    const later = friday + 3 * DAY
+    expect(tradingStretches(ALL_WEEK, sunday - DAY, later)).toEqual([
+      [sunday, friday],
+      [friday + 2 * DAY, later],
+    ])
   })
 
   it.each([

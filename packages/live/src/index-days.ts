@@ -9,9 +9,14 @@
  * The readings come from Kalshi's chart of the index. Where the chart has a hole, the
  * moves are those of Bitstamp's minute prices, as in the study behind the model, and
  * the price stays unknown: contracts settle on the index and on nothing else.
+ *
+ * A minute in which the price is not made (`Coin.tradingHours`) is no hole. It has no
+ * move, and a price only where the chart repeats the last one. Whoever reads the days
+ * leaves these minutes out by the same hours.
  */
 import { minuteMoves } from "@ktrader/core/pricing/nightly"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import { isTradingMinute, tradingMs } from "@ktrader/core/trading-hours"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
 import { isAmount, isMoment, listOf, orNull, shape } from "@ktrader/db/check"
@@ -191,7 +196,8 @@ export const withoutUnknown = (
 
 /**
  * Reads a coin's index day by day. Keep the result while going back in time: a chart
- * that two days share is read once.
+ * that two days share is read once. For a day on which the price is never made nobody is
+ * asked.
  */
 export function createIndexDays(
   rest: Pick<KalshiRest, "read">,
@@ -199,8 +205,15 @@ export function createIndexDays(
   loadCandles = loadBitstampCandles
 ): ReadIndexDay {
   const readIndex = createIndexHistory(withoutUnknown(rest), coin)
+  const { tradingHours } = coin
   return async (to, now, isPatient) => {
     const from = to - DAY
+    if (tradingMs(tradingHours, from, to) === 0)
+      return {
+        to,
+        moved: new Array<number>(MINUTES_A_DAY).fill(0),
+        closes: new Array<null>(MINUTES_A_DAY).fill(null),
+      }
     // The first minute begins with the last reading of the day before, so that chart comes along.
     const { minutes, failed } = await readIndex(to - 1, DAY / HOUR)
     if (failed > 0 && isPatient)
@@ -211,7 +224,10 @@ export function createIndexDays(
       { length: MINUTES_A_DAY },
       (_, i) => from + (i + 1) * MINUTE
     )
-    const newest = ends.findLast((ts) => !known.has(ts))
+    /** The newest minute that is missing. One of a closed night is not. */
+    const newest = ends.findLast(
+      (ts) => !known.has(ts) && isTradingMinute(tradingHours, ts)
+    )
     if (newest !== undefined && now - newest < LATE_MS) return null
 
     const began = from - TRADE_BEFORE_MS

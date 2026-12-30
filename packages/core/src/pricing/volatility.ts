@@ -37,9 +37,10 @@ export interface MinuteClose {
 /**
  * Everything the forecast remembers. Plain data: replace it, never edit it.
  *
- * A closed night is no part of it. The memory goes on in the morning where it stopped,
- * and the jump from the last price of the evening to the first of the morning is left
- * out: it is no move of a minute, and it would make the whole next day look wild.
+ * A closed night is no part of it, and neither is the first minute after one. The memory
+ * goes on where it stopped with the second minute of the morning. The jump from the last
+ * price of the evening to the first of the morning is no move of a minute, and it would
+ * make the whole next day look wild.
  */
 export interface Volatility {
   /** The newest finished minute. */
@@ -88,7 +89,10 @@ export function rhythm(
   return size * size
 }
 
-/** Squared moves between two closes. A minute without a price counts as no move. Null when too many are missing. */
+/**
+ * Squared moves between two closes. A minute without a price counts as no move. None for
+ * the first minute after a closed night. Null when too many are missing.
+ */
 function movesBetween(
   model: CoinModel,
   from: MinuteClose,
@@ -102,11 +106,9 @@ function movesBetween(
       : Math.round(tradingMs(tradingHours, from.ts, to.ts) / MINUTE)
   const missing = traded - 1
   if (missing > LONGEST_GAP) return null
-  // It was closed in between, so the step from the last close holds the night. Only what was measured inside the minute counts.
-  if (traded < passed)
-    return to.moved === undefined
-      ? []
-      : [to.moved / rhythm(model, to.ts - MINUTE)]
+  // It was closed in between, and this minute holds the jump over the night. What was measured
+  // inside it does too: a source repeats its old price until some moment after it has opened.
+  if (traded < passed) return []
   // After a hole the step between the closes holds all that happened in it.
   const known = missing === 0 ? to.moved : undefined
   const moved = known ?? squaredMoves([from.close, to.close])

@@ -38,8 +38,8 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 /** What signals may look back on from the open. */
 const MINUTES_BEFORE = 30
-/** The forecast behind our odds needs a day of trading, and Kalshi's weekly maintenance leaves a hole of two hours. */
-const HOURS_BEFORE = 30
+/** The forecast behind our odds needs a day of trading before the first market, and Kalshi's weekly maintenance leaves a hole of two hours. Count it with `tradingSince`. */
+export const TRADING_BEFORE_MS = 30 * HOUR
 /** What Kalshi sends at a time. */
 const CANDLES_AT_ONCE = 10_000
 
@@ -178,7 +178,7 @@ export function createBarsLoader(
     const since = tradingSince(
       coin.tradingHours,
       first.openTs,
-      HOURS_BEFORE * HOUR
+      TRADING_BEFORE_MS
     )
     const hours = Math.ceil((last.closeTs - since) / HOUR)
     const marketsTs = await archiveEnd(signal)

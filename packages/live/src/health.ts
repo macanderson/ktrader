@@ -1,7 +1,7 @@
 /** How each source is doing, in words for the page. */
 import { newYork } from "@ktrader/core"
 import type { FeedHealth } from "@ktrader/core"
-import { nextTradingTs } from "@ktrader/core/trading-hours"
+import { nextTradingTs, tradingMs } from "@ktrader/core/trading-hours"
 import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
 import { BITCOIN, BITCOIN_15M, COINS } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
@@ -114,6 +114,10 @@ export function indexesSent(ids: readonly string[] | null): string | null {
 }
 
 /**
+ * How the official index does. While its price is not made on schedule nothing is
+ * missing, so it is as well as when it arrives: the state is "live", and the note says
+ * when the price comes back. A key that may not read it is a fault at night too.
+ *
  * @param index Null when there is no live feed, which is the only place it comes from.
  * @param coin The coin whose index it is.
  */
@@ -123,19 +127,25 @@ export function indexHealth(
   coin: Coin = BITCOIN
 ): FeedHealth {
   const { lastTs = null, delayMs = null, problem = null } = index ?? {}
-  const isFresh = lastTs !== null && now - lastTs < INDEX_SILENCE
-  const opensTs = nextTradingTs(coin.tradingHours, now)
-  const missing =
-    opensTs === null || opensTs === now
-      ? standIn(coin)
-      : `The price of ${coin.name} is not made now. It is made again ${dayWords(opensTs)}.`
+  const feed = { id: "index", label: "Official index", lastTs, delayMs }
+  const { tradingHours, name } = coin
+  if (lastTs !== null && now - lastTs < INDEX_SILENCE)
+    return { ...feed, state: "live", note: null }
+  const opensTs = nextTradingTs(tradingHours, now)
+  const isClosed = opensTs !== null && opensTs !== now
+  const missing = isClosed
+    ? `The price of ${name} is not made now. It is made again ${dayWords(opensTs)}.`
+    : standIn(coin)
+  // The feed counts plain time, so it calls every night a silence. What it says before anything arrived is no silence.
+  const isSilentOnly = problem === null || lastTs !== null
+  if (isClosed && isSilentOnly) return { ...feed, state: "live", note: missing }
+  // In the first seconds of a morning the evening's last reading is the newest there can be.
+  if (lastTs !== null && tradingMs(tradingHours, lastTs, now) < INDEX_SILENCE)
+    return { ...feed, state: "live", note: null }
   return {
-    id: "index",
-    label: "Official index",
-    state: isFresh ? "live" : index && !problem ? "connecting" : "down",
-    lastTs,
-    delayMs,
-    note: isFresh ? null : problem ? `${problem} ${missing}` : missing,
+    ...feed,
+    state: index && !problem ? "connecting" : "down",
+    note: problem ? `${problem} ${missing}` : missing,
   }
 }
 

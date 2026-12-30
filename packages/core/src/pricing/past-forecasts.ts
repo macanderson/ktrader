@@ -58,7 +58,8 @@ interface Moment {
  * With `nights` (oldest first) every moment is judged with the numbers of its own
  * night instead of the coin's fixed ones. Before the first of them there are none.
  *
- * `tradingHours` are the coin's: `minutes` that are no trading time are not looked at.
+ * `tradingHours` are the coin's: `minutes` that are no trading time are not looked at, as
+ * a live price never keeps them (`createCoinPrice`).
  */
 export function pastForecasts(
   markets: readonly PastMarket[],
@@ -75,13 +76,9 @@ export function pastForecasts(
   const coin = markets[0] && coinOf(markets[0])
   const model = coin === undefined ? null : modelOf(coin)
   if (!model) return forecasts
-  const volatilityAt = replayVolatility(
-    minutes.filter(({ ts }) => isTradingMinute(tradingHours, ts)),
-    model,
-    nights,
-    tradingHours
-  )
-  const closes = new Map(minutes.map(({ ts, close }) => [ts, close]))
+  const traded = minutes.filter(({ ts }) => isTradingMinute(tradingHours, ts))
+  const volatilityAt = replayVolatility(traded, model, nights, tradingHours)
+  const closes = new Map(traded.map(({ ts, close }) => [ts, close]))
   const closeAt = (ts: number): number | undefined => closes.get(ts)
 
   const moments = markets.flatMap(
