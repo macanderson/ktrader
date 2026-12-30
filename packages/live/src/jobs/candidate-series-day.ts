@@ -19,7 +19,7 @@ import type { MarketBars } from "@ktrader/core"
 import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import type { LeftOutFor, SeriesDay } from "@ktrader/core/watch/candidate-day"
-import type { DatasetShard, DocumentStore } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
@@ -29,12 +29,9 @@ import { keptTrustOn, readTrust } from "../trust"
 import type { TrustState } from "../trust"
 import { DATASETS } from "./history"
 import type { HistoryState } from "./history"
+import { dayOfClose } from "./saved-days"
 
 const DAY = 86_400_000
-
-/** The UTC day that a shard holds, in days since 1970: its markets close after that midnight and by the next. */
-const placeOf = ({ to }: Pick<DatasetShard, "to">): number =>
-  Math.ceil(to / DAY) - 1
 
 /** What other jobs have written that a day of the judge rests on. */
 export interface CandidateUpstream {
@@ -60,7 +57,7 @@ export interface CandidateSeriesRead {
 
 /**
  * The markets of one series that the history job saved for the UTC day `place`
- * (`placeOf`), and what of them is not at hand. Read the history state before this is
+ * (`dayOfClose`), and what of them is not at hand. Read the history state before this is
  * called: the list of saved days that is read here is then at least as far along.
  *
  * @param waitsUntil `watchWaitsUntil`, which is what runs. A test gives another.
@@ -122,7 +119,7 @@ export async function readCandidateSeriesDay(
   const manifest = await loadDataset(store, plan.id)
   const markets: MarketBars[] = []
   for (const shard of manifest?.shards ?? []) {
-    if (placeOf(shard) !== place) continue
+    if (dayOfClose(shard.to) !== place) continue
     const packed = manifest && (await readShard(store, manifest, shard))
     if (!packed) {
       // Never a part of a day: a candidate would have a round of half its markets.

@@ -43,6 +43,7 @@ import type {
   CandidateTestsRead,
   CandidateTestsRecord,
 } from "./candidate-tests"
+import { dayOfClose } from "./jobs/saved-days"
 
 const DAY = 86_400_000
 
@@ -165,9 +166,6 @@ function leftOutNow(
       inWords: GAP_IN_WORDS[why],
     }))
 }
-
-/** A day that a close at `ts` belongs to: the one that ends at or after it (`placeOf` in `jobs/candidate-series-day.ts`). */
-const dayOfClose = (ts: number): number => Math.ceil(ts / DAY) - 1
 
 /** The bar as a number that JSON holds. A place that is none has a bar out of reach. */
 const barOrNull = (bar: number): number | null =>

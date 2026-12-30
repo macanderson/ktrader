@@ -12,9 +12,16 @@ import type { Lessons } from "../trust"
 
 const DAY = 86_400_000
 
+/**
+ * The UTC day that a close at `ts` belongs to, in days since 1970. A saved day holds
+ * the markets that close after its midnight and by the next (`jobs/history.ts`), so a
+ * close at a midnight belongs to the day that ends there.
+ */
+export const dayOfClose = (ts: number): number => Math.ceil(ts / DAY) - 1
+
 /** The midnight at which the day of a shard ends. */
 export const endOf = ({ to }: Pick<DatasetShard, "to">): number =>
-  Math.ceil(to / DAY) * DAY
+  (dayOfClose(to) + 1) * DAY
 
 export interface ChangedDays {
   /** Every shard of the dataset, with the new ones in their places. */
