@@ -350,15 +350,17 @@ export class KalshiGateway implements OrderGateway {
     const { given, subaccount } = this
     const allowed = await this.portfolio.subaccounts()
     if (allowed.includes(subaccount)) return null
-    const [only] = allowed
     const isSet =
       given === null
         ? "KALSHI_TRADE_SUBACCOUNT is not set"
         : `KALSHI_TRADE_SUBACCOUNT is ${given}`
+    const ours =
+      subaccount === 0 ? "the main account" : `subaccount ${subaccount}`
+    const [only] = allowed
     // A key that is not locked is always shown the main account.
     if (only !== undefined && !allowed.includes(0))
-      return `The trading key is locked to subaccount ${only} at Kalshi, and ${isSet}. Set KALSHI_TRADE_SUBACCOUNT to ${only}, or use a key for subaccount ${subaccount}.`
-    return `The trading key cannot use subaccount ${subaccount}, and ${isSet}. Make that subaccount at Kalshi and a key that is locked to it, or leave KALSHI_TRADE_SUBACCOUNT out to trade in the main account.`
+      return `${isSet}, but the trading key is locked to subaccount ${only}: set it to ${only}, or use a key for ${ours}.`
+    return `${isSet}, but the trading key cannot use ${ours}: make that subaccount at Kalshi and a key that is locked to it, or leave the setting out to trade in the main account.`
   }
 
   /** Throws the error, in words that say what to change when it is about the subaccount. */

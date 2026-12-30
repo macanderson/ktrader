@@ -72,8 +72,6 @@ export interface MockOptions {
   booksOnAdd?: boolean
   /** Channels the key may not read. */
   notAllowed?: readonly string[]
-  /** The one subaccount that the key is locked to. Left out, it may use them all. */
-  lockedTo?: number
   /** How long the socket takes to answer a command. */
   answerDelayMs?: number
 }
@@ -156,6 +154,8 @@ export class MockExchange {
   silent = false
   /** Answer the next connection attempts with this status. */
   refuse: number | null = null
+  /** The one subaccount that the key is locked to. Null: it may use them all. */
+  lockedTo: number | null = null
   /** Channels whose messages all get lost. */
   readonly muted = new Set<string>()
   /** Whether socket messages say when they were sent. Kalshi calls that optional. */
@@ -474,8 +474,8 @@ export class MockExchange {
 
   /** The subaccount that a request is about. A locked key means its own, and Kalshi turns it away when it names another. */
   private subaccount(named: number | null): number | null {
-    const { lockedTo } = this.options
-    if (lockedTo === undefined) return named
+    const { lockedTo } = this
+    if (lockedTo === null) return named
     if (named !== null && named !== lockedTo)
       throw new Refusal(403, "subaccount_is_restricted_by_API_key")
     return lockedTo
@@ -549,7 +549,7 @@ export class MockExchange {
           balance_dollars: shown(here),
           updated_ts: Math.floor(ts / 1_000),
           // Every exchange, the empty ones too, and always over all subaccounts. So a locked key does not see it.
-          ...(this.options.lockedTo === undefined && {
+          ...(this.lockedTo === null && {
             balance_breakdown: [
               {
                 exchange_index: MAIN_EXCHANGE,
