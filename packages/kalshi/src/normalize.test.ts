@@ -190,8 +190,8 @@ describe("specFrom", () => {
   })
 
   it.each([
-    ["two steps of its last decimal off", 0.7516],
-    ["a cent off", 0.7614],
+    ["ten times too small", 0.07514],
+    ["two cents off", 0.7714],
     ["10,000 times too large", 7_514],
   ])("takes a cheap coin's strike in words when the number is %s", (_, n) => {
     const market = { ...cheap, floor_strike: n }
@@ -202,9 +202,134 @@ describe("specFrom", () => {
     ["is one step above the words", 0.7515, "Target Price: $0.7514"],
     ["is one step below the words", 0.7513, "Target Price: $0.7514"],
     ["has fewer digits than the words", 0.751, "Target Price: $0.7510"],
+    // Solana's words had four decimals and were a whole cent low in January 2026.
+    ["is a cent above low words", 0.7614, "Price to beat: $0.7514"],
+    // XRP's words had five decimals then, and were one step of the fifth low.
+    ["is a step above finer words", 0.7514, "Price to beat: $0.75139"],
   ])("keeps a cheap coin's number when it %s", (_, n, yes_sub_title) => {
     const market = { ...cheap, floor_strike: n, yes_sub_title }
     expect(specFrom(market, { fees }).floorStrike).toBe(n)
+  })
+
+  it("takes the words of a coin under three cents when the number has its digits moved", () => {
+    const tiny = {
+      ...cheap,
+      floor_strike: 0.001234,
+      yes_sub_title: "Target Price: $0.01234",
+    }
+    expect(specFrom(tiny, { fees }).floorStrike).toBe(0.01234)
+  })
+
+  /**
+   * Shaped like Kalshi's Dogecoin markets, with invented numbers: the number
+   * is cut to six decimals, and the strike in full has all seven.
+   */
+  const dogecoin = {
+    ...window,
+    ticker: "KXDOGE15M-27JAN051530-30",
+    event_ticker: "KXDOGE15M-27JAN051530",
+    title: "Dogecoin price up in next 15 mins?",
+    yes_sub_title: "Target Price: $0.0612349",
+    floor_strike: 0.061234,
+    custom_strike: {
+      floor_strike: "0.0612349",
+      round_digits: "7",
+      strike_type: "greater_or_equal",
+    },
+  }
+
+  it("takes the strike that a market gives in full, and the decimals it names", () => {
+    expect(specFrom(dogecoin, { fees })).toMatchObject({
+      floorStrike: 0.0612349,
+      floorInclusive: true,
+      decimals: 7,
+    })
+    // The full strike stands against the words too.
+    const low = { ...dogecoin, yes_sub_title: "Target Price: $0.0612348" }
+    expect(specFrom(low, { fees }).floorStrike).toBe(0.0612349)
+    // The decimals a market names stand against those of its coin.
+    const finer = { ...cheap, custom_strike: { round_digits: "5" } }
+    expect(specFrom(finer, { fees })).toMatchObject({
+      floorStrike: 0.7514,
+      decimals: 5,
+    })
+    // Two decimals are what a market without the field means, so Bitcoin's specs stay as they were stored.
+    const cents = { ...window, custom_strike: { round_digits: "2" } }
+    expect(specFrom(cents, { fees })).not.toHaveProperty("decimals")
+    expect(specFrom(cents, { fees }).floorStrike).toBe(61_234.5)
+  })
+
+  it("takes the words where a result has more decimals than the number holds", () => {
+    // An older market: seven decimals, and the strike not given in full.
+    const cut = {
+      ...cheap,
+      yes_sub_title: "Target Price: $0.0612349",
+      floor_strike: 0.061234,
+      custom_strike: { round_digits: "7" },
+    }
+    expect(specFrom(cut, { fees }).floorStrike).toBe(0.0612349)
+    // One step of the seventh decimal is enough: 0.0612340 is not 0.0612341.
+    const near = {
+      ...cut,
+      yes_sub_title: "Target Price: $0.0612341",
+      floor_strike: 0.061234,
+    }
+    expect(specFrom(near, { fees }).floorStrike).toBe(0.0612341)
+  })
+
+  it.each([
+    ["is no object", "0.0612349"],
+    ["is a list", ["0.0612349"]],
+    ["has a strike that is no amount", { floor_strike: "TBD" }],
+    ["has a strike of zero", { floor_strike: "0" }],
+    ["names decimals that are no count", { round_digits: "many" }],
+    ["names more decimals than any coin has", { round_digits: "40" }],
+  ])(
+    "goes by the number and the words when what a market gives in full %s",
+    (_, custom_strike) => {
+      const market = { ...cheap, custom_strike }
+      expect(specFrom(market, { fees })).toMatchObject({
+        floorStrike: 0.7514,
+        decimals: 4,
+      })
+    }
+  )
+
+  it("reads the strike of a ladder that gives it only in full", () => {
+    // Shaped like Kalshi's hourly Dogecoin ladder, with invented numbers.
+    const rung = {
+      ...bucket,
+      ticker: "KXDOGED-27JAN0516-T0.0563999",
+      event_ticker: "KXDOGED-27JAN0516",
+      yes_sub_title: "$0.0564 or above",
+      strike_type: "custom",
+      floor_strike: undefined,
+      cap_strike: undefined,
+      custom_strike: {
+        floor_strike: "0.0563999",
+        round_digits: "7",
+        strike_type: "greater",
+      },
+    }
+    expect(specFrom(rung, { fees })).toMatchObject({
+      floorStrike: 0.0563999,
+      capStrike: null,
+      floorInclusive: false,
+      decimals: 7,
+    })
+    const range = {
+      ...rung,
+      custom_strike: {
+        floor_strike: "0.056",
+        cap_strike: "0.0569999",
+        strike_type: "between",
+      },
+    }
+    expect(specFrom(range, { fees })).toMatchObject({
+      floorStrike: 0.056,
+      capStrike: 0.0569999,
+      floorInclusive: true,
+    })
   })
 
   it("keeps the number of a market whose words name a rung, not one strike", () => {

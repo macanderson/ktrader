@@ -1,6 +1,8 @@
 /** How each source is doing, in words for the page. */
 import { newYork } from "@ktrader/core"
 import type { FeedHealth } from "@ktrader/core"
+import { BITCOIN, BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
 import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
@@ -29,7 +31,12 @@ export interface PollStatus extends Reads {
   trades: Reads
 }
 
-export function liveHealth(feed: SocketStatus, now: number): FeedHealth {
+/** @param of The series the feed is for. Its timetable says when Kalshi is closed. */
+export function liveHealth(
+  feed: SocketStatus,
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
+): FeedHealth {
   const { isLive, lastTs, delayMs, clockGapMs, problem } = feed
   return {
     id: "kalshi",
@@ -38,7 +45,7 @@ export function liveHealth(feed: SocketStatus, now: number): FeedHealth {
     lastTs,
     delayMs,
     ...(clockGapMs !== null && { clockGapMs }),
-    note: maintenance(now) ?? (isLive ? null : problem),
+    note: maintenance(now, of) ?? (isLive ? null : problem),
   }
 }
 
@@ -46,7 +53,8 @@ export function liveHealth(feed: SocketStatus, now: number): FeedHealth {
 export function pollHealth(
   { okTs, problem, trades }: PollStatus,
   why: string,
-  now: number
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
 ): FeedHealth {
   const isFresh = (ts: number | null): boolean =>
     ts !== null && now - ts < POLL_SILENCE
@@ -65,19 +73,22 @@ export function pollHealth(
     state,
     lastTs: okTs,
     delayMs: null,
-    note: maintenance(now) ?? (state === "down" ? problem : news),
+    note: maintenance(now, of) ?? (state === "down" ? problem : news),
   }
 }
 
-/** @param index Null when there is no live feed, which is the only place it comes from. */
+/**
+ * @param index Null when there is no live feed, which is the only place it comes from.
+ * @param coin The coin whose index it is.
+ */
 export function indexHealth(
   index: SocketStatus["index"] | null,
-  now: number
+  now: number,
+  coin: Coin = BITCOIN
 ): FeedHealth {
   const { lastTs = null, delayMs = null, problem = null } = index ?? {}
   const isFresh = lastTs !== null && now - lastTs < INDEX_SILENCE
-  const missing =
-    "Without the official index, Bitcoin's price is an estimate from Kraken and Bitstamp."
+  const missing = `Without the official index, ${coin.name}'s price is an estimate from Kraken and Bitstamp.`
   return {
     id: "index",
     label: "Official index",
@@ -89,9 +100,9 @@ export function indexHealth(
 }
 
 /** Every Thursday night Kalshi closes for two hours. Without this the page would look broken. */
-function maintenance(now: number): string | null {
-  if (currentWindow(now)) return null
-  const { hour, minute } = newYork(nextWindow(now).openTs)
+function maintenance(now: number, of: UpDownSeries): string | null {
+  if (currentWindow(now, of)) return null
+  const { hour, minute } = newYork(nextWindow(now, of).openTs)
   const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`
   return `Kalshi is closed for its weekly maintenance. The next contract opens at ${time} New York time.`
 }

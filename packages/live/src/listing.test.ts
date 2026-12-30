@@ -1,5 +1,6 @@
 import { fromNewYork } from "@ktrader/core"
 import type { MarketSpec } from "@ktrader/core"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -15,6 +16,8 @@ const HOUR = 60 * MINUTE
 /** A Monday in winter, noon in New York. */
 const NOON = Date.UTC(2026, 11, 28, 17)
 const THURSDAY = fromNewYork(2026, 12, 31, 0) ?? 0
+/** Another coin's series, to show that nothing here is about Bitcoin alone. */
+const ETHER = upDownOf("KXETH15M") ?? BITCOIN_15M
 
 describe("eventsAround", () => {
   const names = (now: number) =>
@@ -45,6 +48,15 @@ describe("eventsAround", () => {
       "KXBTCD-26DEC2814",
       "KXBTC-26DEC2814",
     ])
+  })
+
+  it("names the windows of another coin's series, and none of Bitcoin's hours", () => {
+    const events = eventsAround(NOON + 35 * MINUTE, ETHER)
+    expect(events.map(({ eventTicker }) => eventTicker)).toEqual([
+      "KXETH15M-26DEC281245",
+      "KXETH15M-26DEC281300",
+    ])
+    expect(events.every(({ series }) => series === "KXETH15M")).toBe(true)
   })
 
   it("asks for nothing that the Thursday maintenance leaves out", () => {
@@ -138,6 +150,32 @@ describe("createListing", () => {
     expect(listing.specs.size).toBe(2 + 200)
     await run(2 * MINUTE)
     expect(kalshi.requests).toHaveLength(4)
+  })
+
+  it("reads the contracts of the series it is for, and of no other", async () => {
+    vi.setSystemTime(NOON + 20 * MINUTE)
+    const kalshi = fakeKalshi({ price: 3_000, below: 1 })
+    const listing = createListing({
+      rest: kalshi.rest,
+      clock: systemClock,
+      of: ETHER,
+      refreshEvery: () => 5 * MINUTE,
+      onRead: () => undefined,
+      onProblem: () => undefined,
+    })
+    const timer = setInterval(() => listing.check(), 100)
+    await vi.advanceTimersByTimeAsync(SECOND)
+    clearInterval(timer)
+    // This window and the next one. Bitcoin's hub asks for its two hourly ladders as well.
+    expect(kalshi.requests).toHaveLength(2)
+    expect([...listing.specs.keys()]).toEqual([
+      "KXETH15M-26DEC281230-30",
+      "KXETH15M-26DEC281245-45",
+    ])
+    expect(
+      [...listing.specs.values()].every(({ coin }) => coin === "ETH")
+    ).toBe(true)
+    listing.stop()
   })
 
   it("finds strikes and results when they appear", async () => {

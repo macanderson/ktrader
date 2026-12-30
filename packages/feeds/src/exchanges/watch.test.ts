@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { VenueQuote } from "./exchange"
+import type { Exchange, VenueQuote } from "./exchange"
 import { fakeSockets } from "./fake-socket"
-import { watchExchanges } from "./watch"
+import { EXCHANGES, exchangesFor, watchExchanges } from "./watch"
 
 const T = Date.UTC(2027, 0, 5, 14, 30)
 
@@ -54,12 +54,53 @@ const trade = (ts: number, price: number) => ({
   data: { microtimestamp: String(ts * 1_000), price },
 })
 
+describe("exchangesFor", () => {
+  const asked = (exchanges: readonly Exchange[]) =>
+    exchanges.map(({ id, subscribe }) => [id, subscribe.join(" ")])
+
+  it("names the dollar pair of a coin as each exchange names it", () => {
+    const ether = asked(exchangesFor("ETH"))
+    expect(ether.map(([id]) => id)).toEqual(["kraken", "bitstamp"])
+    expect(ether[0]?.[1]).toContain('"ETH/USD"')
+    expect(ether[1]?.[1]).toContain("order_book_ethusd")
+    expect(ether[1]?.[1]).toContain("live_trades_ethusd")
+    expect(ether.join(" ")).not.toMatch(/BTC|btc/)
+  })
+
+  it("is the list everyone had before for Bitcoin", () => {
+    expect(exchangesFor("BTC")).toBe(EXCHANGES)
+  })
+
+  it("leaves out an exchange that does not list the coin", () => {
+    expect(exchangesFor("SOL", ["kraken"]).map(({ id }) => id)).toEqual([
+      "kraken",
+    ])
+  })
+})
+
 describe("watchExchanges", () => {
   it("only connects to the exchanges this project may use", () => {
     expect(start().made.map((socket) => socket.url)).toEqual([
       "wss://ws.kraken.com/v2",
       "wss://ws.bitstamp.net",
     ])
+  })
+
+  it("watches the pair of the coin it is told, and no other", () => {
+    const { WebSocket, made } = fakeSockets()
+    const quotes: VenueQuote[] = []
+    const watch = watchExchanges({
+      WebSocket,
+      onQuote: (quote) => quotes.push(quote),
+      exchanges: exchangesFor("XRP"),
+    })
+    for (const socket of made) socket.emit("open")
+    const sent = JSON.stringify(made.flatMap((socket) => socket.sent))
+    expect(sent).toContain("XRP/USD")
+    expect(sent).toContain("order_book_xrpusd")
+    expect(sent).not.toMatch(/BTC|btcusd/)
+    expect(watch.health().map(({ id }) => id)).toEqual(["kraken", "bitstamp"])
+    watch.stop()
   })
 
   it("gives the same kind of quote for every exchange", () => {

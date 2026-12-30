@@ -4,16 +4,17 @@
  * changes sooner, but it never repeats what a dropped connection missed.
  */
 import type { MarketSpec, MarketStatus } from "@ktrader/core"
+import { BITCOIN_15M, seriesWith, upDownOf } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { statusAt } from "@ktrader/kalshi/normalize"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 import {
-  BITCOIN_SERIES,
+  isHourly,
   nextEvents,
   nextWindow,
   windowsAround,
 } from "@ktrader/kalshi/tickers"
-import type { BitcoinSeries } from "@ktrader/kalshi/tickers"
 
 import type { Clock } from "./clock"
 import { HOURLY_LEAD, RESULT_WAIT } from "./follow"
@@ -37,26 +38,36 @@ const CACHED = 6 * SECOND
 const FORGET_AFTER = 10 * MINUTE
 
 export interface ListedEvent {
-  series: BitcoinSeries
+  series: string
   eventTicker: string
   openTs: number
   closeTs: number
 }
 
-/** The events whose contracts can matter now: trading, about to, or waiting for results. */
-export function eventsAround(now: number): ListedEvent[] {
-  const windows = [...windowsAround(now, 0, RESULT_WAIT), nextWindow(now)].map(
-    (window) => ({ ...window, series: "KXBTC15M" }) as const
-  )
+/**
+ * The events whose contracts can matter now: trading, about to, or waiting for
+ * results. Those of one series of up-or-down contracts, Bitcoin's 15-minute one
+ * unless another is named, and of the hourly ladders that come with it.
+ */
+export function eventsAround(
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
+): ListedEvent[] {
+  const windows = [
+    ...windowsAround(now, 0, RESULT_WAIT, of),
+    nextWindow(now, of),
+  ].map((window) => ({ ...window, series: of.series }))
   const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR
   // A minute earlier than needed, so that they are here in time.
   const isLate = hourEnd - now <= HOURLY_LEAD + MINUTE
   const lastClose = isLate ? hourEnd + HOUR : hourEnd
-  const hourly = (["KXBTCD", "KXBTC"] as const).flatMap((series) =>
-    nextEvents(series, now - RESULT_WAIT, 3).filter(
-      ({ closeTs }) => closeTs <= lastClose
+  const hourly = seriesWith(of)
+    .filter(isHourly)
+    .flatMap((series) =>
+      nextEvents(series, now - RESULT_WAIT, 3).filter(
+        ({ closeTs }) => closeTs <= lastClose
+      )
     )
-  )
   return [...windows, ...hourly]
 }
 
@@ -77,7 +88,7 @@ export function nextRead(
     if (isSettled) return Infinity
     if (contracts.some(({ result }) => result !== null))
       return lastRead + AVERAGE_EVERY
-    return wait(series === "KXBTC15M" ? WINDOW_RESULT : HOURLY_RESULT, closeTs)
+    return wait(upDownOf(series) ? WINDOW_RESULT : HOURLY_RESULT, closeTs)
   }
   if (now < openTs) return Infinity
   const isMissingStrike = contracts.some(
@@ -89,8 +100,10 @@ export function nextRead(
 export interface ListingOptions {
   rest: Pick<KalshiRest, "event">
   clock: Clock
+  /** The series whose contracts are listed. Bitcoin's 15-minute contracts, with its hourly ladders, unless given. */
+  of?: UpDownSeries
   /** How often a trading event is read again, to notice a pause that nobody announced. */
-  refreshEvery(series: BitcoinSeries): number
+  refreshEvery(series: string): number
   /** After every successful read. */
   onRead(rows: MarketRow[]): void
   onProblem(message: string): void
@@ -109,7 +122,8 @@ export interface Listing {
 }
 
 export function createListing(options: ListingOptions): Listing {
-  const { rest, clock } = options
+  const { rest, clock, of = BITCOIN_15M } = options
+  const listed = seriesWith(of)
   const stopping = new AbortController()
   const { signal } = stopping
   const specs = new Map<string, MarketSpec>()
@@ -119,7 +133,7 @@ export function createListing(options: ListingOptions): Listing {
     string,
     { ts: number; change: Partial<MarketSpec> }
   >()
-  const busy = new Set<BitcoinSeries>()
+  const busy = new Set<string>()
   let cancelSecondLook: (() => void) | null = null
 
   const contractsOf = (eventTicker: string): MarketSpec[] =>
@@ -170,9 +184,9 @@ export function createListing(options: ListingOptions): Listing {
 
   function check(): void {
     const now = clock.now()
-    const around = eventsAround(now)
+    const around = eventsAround(now, of)
     // One read at a time per series: the first one also brings the fees the others need.
-    for (const series of BITCOIN_SERIES) {
+    for (const series of listed) {
       if (busy.has(series)) continue
       const event = around.find(
         (candidate) => candidate.series === series && isDue(candidate, now)

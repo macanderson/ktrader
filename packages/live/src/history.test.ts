@@ -1,4 +1,5 @@
 import type { MinuteHistory } from "@ktrader/feeds/history"
+import { coinOf } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import { createMinuteHistory } from "./history"
@@ -60,6 +61,49 @@ describe("createMinuteHistory", () => {
       okTs: NOW,
       error: expect.stringContaining("missing") as string,
     })
+  })
+
+  it("reads another coin from that coin's own index and its own pair on the exchanges", async () => {
+    const xrp = coinOf("XRP")
+    if (!xrp) throw new Error("XRP is not listed")
+    const asked: { symbol?: string }[] = []
+    const charts: string[] = []
+    const official = fakeCharts(NOW, () => 0.75141, undefined, 5)
+    const read = createMinuteHistory(
+      {
+        read: (path, options) => {
+          charts.push(options?.params?.event_ticker ?? "")
+          return official.read(path, options)
+        },
+      },
+      (options) => {
+        asked.push(options)
+        return Promise.resolve({
+          closes: exchanges.closes.map((one) => ({ ...one, close: 0.75 })),
+          statuses: exchanges.statuses,
+        })
+      },
+      xrp
+    )
+    const { closes } = await read(NOW)
+    expect(asked).toEqual([{ now: NOW, symbol: "XRP" }])
+    expect(charts.length).toBeGreaterThan(0)
+    expect(charts.every((event) => event.startsWith("KXXRPD-"))).toBe(true)
+    // The index has five decimals. Nothing of it is lost on the way.
+    expect(closes.at(-1)?.close).toBeCloseTo(0.75141, 7)
+    expect(closes[0]?.close).toBe(0.75)
+  })
+
+  it("asks the exchanges for Bitcoin as it always did", async () => {
+    const asked: object[] = []
+    await createMinuteHistory(
+      fakeCharts(NOW, () => 50_000),
+      (options) => {
+        asked.push(options)
+        return Promise.resolve(exchanges)
+      }
+    )(NOW)
+    expect(asked).toEqual([{ now: NOW }])
   })
 
   it("does without Kalshi", async () => {

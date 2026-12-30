@@ -36,6 +36,17 @@ export interface Coin {
    * shorter contracts one hour. Hourly is the cheaper one to read.
    */
   chart: string
+  /**
+   * The exchanges whose price of the coin in dollars stands in while the index
+   * is missing: "kraken", "bitstamp". Left out: both, which list every coin here.
+   */
+  exchanges?: readonly string[]
+  /**
+   * True when that stand-in was checked against what the coin's contracts
+   * settled on. Only then may it be traded on. Left out: not checked, so the
+   * coin is traded on the official index alone.
+   */
+  estimateChecked?: boolean
 }
 
 /** One series of contracts on whether a coin ends a window at or above where it began. */
@@ -59,6 +70,8 @@ export const COINS: readonly Coin[] = [
     indexDecimals: 2,
     decimals: 2,
     chart: "KXBTCD",
+    // On 91 settlements: see `index-estimate.ts` in the feeds package.
+    estimateChecked: true,
   },
   {
     id: "ETH",

@@ -14,6 +14,7 @@ import { THRESHOLDS } from "@ktrader/core/decide"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { VenueQuote } from "@ktrader/feeds/exchanges/exchange"
 import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -729,6 +730,112 @@ describe("with the exchanges", () => {
     )
     hub.stop()
     expect(exchanges.isStopped).toBe(true)
+  })
+})
+
+describe("a hub for another coin", SLOW, () => {
+  const ETHER = upDownOf("KXETH15M") ?? BITCOIN_15M
+  const XRP = upDownOf("KXXRP15M") ?? BITCOIN_15M
+  const indexHealth = (events: readonly LiveEvent[]) =>
+    only(events, "health")
+      .at(-1)
+      ?.feeds.find(({ id }) => id === "index")
+
+  it("lists that coin's windows and nothing of Bitcoin's", async () => {
+    const kalshi = fakeKalshi({ price: 3_000, below: 1 })
+    const { events } = start(NOON + 5 * MINUTE, { of: ETHER }, kalshi)
+    await pass(10 * SECOND)
+    const { markets, quotes } = picture(events)
+    expect(markets.map(({ ticker }) => ticker)).toEqual([
+      "KXETH15M-26DEC281215-15",
+      "KXETH15M-26DEC281230-30",
+    ])
+    expect(markets[0]).toMatchObject({
+      seriesTicker: "KXETH15M",
+      kind: "updown",
+      coin: "ETH",
+      floorStrike: 2_999,
+    })
+    expect(Object.keys(quotes)).toEqual([
+      "KXETH15M-26DEC281215-15",
+      "KXETH15M-26DEC281230-30",
+    ])
+    // Two events to read instead of Bitcoin's four: no hourly ladder comes with this series.
+    expect(kalshi.requests.filter(({ kind }) => kind === "event").length).toBe(
+      2
+    )
+  })
+
+  it("names the coin whose index is missing", async () => {
+    const { events } = start(NOON + 5 * MINUTE, { of: ETHER }, quietKalshi())
+    await pass(SECOND)
+    expect(indexHealth(events)?.note).toBe(
+      "Without the official index, Ethereum's price is an estimate from Kraken and Bitstamp."
+    )
+    const bitcoin = start(NOON + 5 * MINUTE, {}, quietKalshi())
+    await pass(SECOND)
+    expect(indexHealth(bitcoin.events)?.note).toBe(
+      "Without the official index, Bitcoin's price is an estimate from Kraken and Bitstamp."
+    )
+  })
+
+  it("goes from one window of its coin to the next, and keeps the result", async () => {
+    const kalshi = fakeKalshi({ price: 3_000, below: 1 })
+    const { events } = start(NOON + 14 * MINUTE, { of: ETHER }, kalshi)
+    await pass(MINUTE + 5 * SECOND)
+    expect(picture(events).markets).toMatchObject([
+      { ticker: "KXETH15M-26DEC281215-15", result: "yes", settledAt: 3_000 },
+      { ticker: "KXETH15M-26DEC281230-30", floorStrike: 2_999 },
+      { ticker: "KXETH15M-26DEC281245-45", status: "unopened" },
+    ])
+    await pass(10 * SECOND)
+    expect(picture(events).markets[0]?.ticker).toBe("KXETH15M-26DEC281230-30")
+  })
+
+  it("watches the coin's own pair on the exchanges, and estimates in the decimals of its index", async () => {
+    const watched: { options: WatchOptions | null } = { options: null }
+    const feed = fakeFeed()
+    feed.status = { ...feed.status, clockGapMs: 0 }
+    const { events } = start(
+      NOON + 5 * MINUTE,
+      {
+        of: XRP,
+        openFeed: feed.open,
+        watchExchanges: (options) => {
+          watched.options = options
+          return { health: () => [], stop: () => undefined }
+        },
+      },
+      fakeKalshi({ price: 0.7514, below: 0.0004 })
+    )
+    const asked = (watched.options?.exchanges ?? []).map(
+      ({ id, subscribe }) => `${id}: ${subscribe.join(" ")}`
+    )
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).toContain("XRP/USD")
+    expect(asked[1]).toContain("order_book_xrpusd")
+    expect(asked.join(" ")).not.toMatch(/BTC|btcusd/)
+
+    const say = (venue: string, middle: number): void => {
+      const now = Date.now()
+      const [bid, ask] = [middle - 0.00005, middle + 0.00005]
+      watched.options?.onQuote({
+        venue,
+        ts: now,
+        seenTs: now,
+        bid,
+        ask,
+        last: null,
+      })
+    }
+    say("kraken", 0.75141)
+    say("bitstamp", 0.75144)
+    await pass(2 * SECOND)
+    // Rounded to whole cents this would be 0.75, which is not a price of XRP's index.
+    expect(only(events, "index").at(-1)?.tick).toMatchObject({
+      source: "estimate",
+      value: 0.75143,
+    })
   })
 })
 
