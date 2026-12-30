@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "./bars"
 import { fakePast, windowAt } from "./testing/fake-past"
 import {
+  addEarlierDay,
   advanceTrust,
   beginNightlyTrust,
+  nightlyTrustFrom,
   readLearned,
   readLearning,
   readTrust,
@@ -281,6 +283,134 @@ describe("the trust in the odds of the nightly numbers", () => {
       await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
     expect(await doubtIn(early)).toBeLessThan(await doubtIn(without))
     expect(await doubtIn(late)).toBeCloseTo(await doubtIn(early), 12)
+  })
+})
+
+describe("a day from before the trust in the odds of the nightly numbers began", () => {
+  const NAME = `trust/nightly/${SERIES}.json`
+  const EARLIER = `trust/nightly/earlier/${SERIES}.json`
+  /** The first day that the app has by itself, and the end of the last one. */
+  const FIRST = Date.UTC(2026, 11, 8)
+  const LAST = Date.UTC(2026, 11, 28)
+
+  /** The windows of whole days with the odds of the nightly numbers, or with those in the place of the usual ones. */
+  const windows = (from: number, to: number, isInPlace = false) =>
+    Array.from({ length: (to - from) / WINDOW }, (_, i) => {
+      const closeTs = from + (i + 1) * WINDOW
+      return isInPlace ? windowAt(closeTs, 0.7) : windowAt(closeTs, 0.3, 0.7)
+    })
+  const dayBefore = (midnight: number) => windows(midnight - DAY, midnight)
+  async function* own(): AsyncGenerator<Lessons> {
+    yield await Promise.resolve({ bars: windows(FIRST, LAST), through: LAST })
+  }
+  async function begun(): Promise<Store> {
+    const store = memoryStore()
+    await beginNightlyTrust(store, SERIES, own())
+    return store
+  }
+  /** Without the last digits: the same numbers were added up in another order. */
+  const rounded = (learned: unknown): unknown =>
+    JSON.parse(
+      JSON.stringify(learned, (_, value: unknown) =>
+        typeof value === "number" ? Number(value.toPrecision(9)) : value
+      )
+    )
+  const known = async (store: Store) =>
+    rounded((await readTrust(store, SERIES, "nightly"))?.learned)
+  /** What is known when every day from `from` on was learned in a row. */
+  const inARow = (from: number, to = LAST) =>
+    rounded(learnFrom(null, windows(from, to, true)).learned)
+  const earlierIn = async (store: Store): Promise<unknown> => {
+    const body = (await store.read(EARLIER))?.body
+    return body && rounded(JSON.parse(new TextDecoder().decode(body)))
+  }
+
+  it("counts as if every day had been learned in a row", async () => {
+    const store = await begun()
+    const nights = (await readTrust(store, SERIES, "nightly"))?.nights
+    expect(await nightlyTrustFrom(store, SERIES)).toBe(FIRST)
+    for (const midnight of [FIRST, FIRST - DAY, FIRST - 2 * DAY]) {
+      expect(await addEarlierDay(store, SERIES, dayBefore(midnight))).toBe(true)
+      expect(await nightlyTrustFrom(store, SERIES)).toBe(midnight - DAY)
+      expect(await known(store)).toEqual(inARow(midnight - DAY))
+      expect(await earlierIn(store)).toEqual(inARow(midnight - DAY, FIRST))
+    }
+    // They say what was trusted at the time.
+    expect((await readTrust(store, SERIES, "nightly"))?.nights).toEqual(nights)
+
+    // Learning goes on, and the earlier document does not come in a second time.
+    const { load } = fakePast({ ours: 0.3, nightly: 0.7 })
+    await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
+    expect(await known(store)).toEqual(inARow(FIRST - 3 * DAY, CLOSE))
+  })
+
+  it("counts once, also when a run stopped between the two documents", async () => {
+    const midnights = [FIRST, FIRST - DAY]
+    const add = (store: Store, midnight: number) =>
+      addEarlierDay(store, SERIES, dayBefore(midnight))
+    const whole = await begun()
+    for (const midnight of midnights) await add(whole, midnight)
+
+    for (const stopsAt of midnights) {
+      const store = await begun()
+      for (const midnight of midnights) {
+        const before = await store.read(NAME)
+        await add(store, midnight)
+        if (midnight !== stopsAt || !before) continue
+        await store.write(NAME, before.body)
+        await add(store, midnight)
+      }
+      await add(store, FIRST)
+      expect(await known(store)).toEqual(await known(whole))
+      expect(await earlierIn(store)).toEqual(await earlierIn(whole))
+    }
+  })
+
+  it("goes in front of the days that somebody left, whenever that was", async () => {
+    const left = FIRST - 5 * DAY
+    const { learned } = learnFrom(null, windows(left, FIRST, true))
+    const leave = (store: Store) =>
+      store.write(EARLIER, JSON.stringify(learned))
+
+    // It is there before the trust has taken it in.
+    const early = await begun()
+    await leave(early)
+    expect(await nightlyTrustFrom(early, SERIES)).toBe(left)
+    await addEarlierDay(early, SERIES, dayBefore(left))
+    expect(await known(early)).toEqual(inARow(left - DAY))
+    expect(await earlierIn(early)).toEqual(inARow(left - DAY, FIRST))
+
+    // It comes when two of its days are in. The others follow one by one, and none counts twice.
+    const late = await begun()
+    for (const midnight of [FIRST, FIRST - DAY])
+      await addEarlierDay(late, SERIES, dayBefore(midnight))
+    await leave(late)
+    for (let day = 2; day <= 5; day++) {
+      expect(await nightlyTrustFrom(late, SERIES)).toBe(FIRST - day * DAY)
+      await addEarlierDay(late, SERIES, dayBefore(FIRST - day * DAY))
+    }
+    expect(await known(late)).toEqual(inARow(left - DAY))
+    expect(await earlierIn(late)).toEqual(inARow(left - DAY, FIRST))
+  })
+
+  it("changes nothing without a market that has such odds", async () => {
+    const store = await begun()
+    const usual = windows(FIRST - DAY, FIRST, true)
+    for (const bars of [[], usual])
+      expect(await addEarlierDay(store, SERIES, bars)).toBe(false)
+    expect(await known(store)).toEqual(inARow(FIRST))
+    expect(await earlierIn(store)).toBeUndefined()
+  })
+
+  it("has nothing to stand in front of until the trust itself has begun", async () => {
+    const store = memoryStore()
+    expect(await nightlyTrustFrom(store, SERIES)).toBeNull()
+    await addEarlierDay(store, SERIES, dayBefore(FIRST))
+    expect(await nightlyTrustFrom(store, SERIES)).toBeNull()
+    expect(await readTrust(store, SERIES, "nightly")).toBeNull()
+    // It is not lost: the trust takes it in when it begins.
+    await beginNightlyTrust(store, SERIES, own())
+    expect(await known(store)).toEqual(inARow(FIRST - DAY))
   })
 })
 

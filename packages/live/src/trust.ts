@@ -3,12 +3,13 @@
  *
  * All of it follows from finished markets. If the document is lost or damaged, the
  * last weeks are read again (`goOnFrom`). What the months before that taught comes from
- * a second document that never changes. Without it the trust starts near zero, and
- * hardly any contract looks cheap for months.
+ * a second document, `earlierOf`. Without it the trust starts near zero, and hardly any
+ * contract looks cheap for months.
  *
  * Weights belong to the odds they were learned on. So the odds of the nightly numbers
  * have weights of their own, in documents of their own under "trust/nightly/", and
- * neither side ever reads the other's.
+ * neither side ever reads the other's. What the months before taught about them is
+ * added day by day (`addEarlierDay`).
  */
 import type { MarketBars } from "@ktrader/core"
 import {
@@ -24,6 +25,7 @@ import {
   type DocumentStore,
   type JsonDocument,
   jsonDocument,
+  updateDocument,
 } from "@ktrader/db"
 import {
   type Check,
@@ -45,6 +47,7 @@ import {
   type PastSeries,
 } from "./bars"
 
+const DAY = 86_400_000
 /** Nights kept for the Lab page and for rules that are replayed: a month and a half is needed. */
 const NIGHTS = 100
 
@@ -98,7 +101,11 @@ const documentOf = (
     isState(saved) ? saved : null
   )
 
-/** What was learned from the time before the app began to watch. Worked out once, from stored history. */
+/**
+ * What was learned from the time before the app began to watch. For the usual odds it was
+ * worked out once, from stored history, and never changes. For the odds of the nightly
+ * numbers it grows backwards (`jobs/earlier-days.ts`), whether or not somebody left one.
+ */
 const earlierOf = (
   series: PastSeries,
   numbers?: Numbers
@@ -209,6 +216,58 @@ export async function beginNightlyTrust(
   return state !== null && (await document.replace(store, state, etag)) !== null
 }
 
+/**
+ * The midnight from which on the trust in the odds of the nightly numbers knows every
+ * day, with the days of the earlier document. Null until `beginNightlyTrust` has begun it.
+ */
+export async function nightlyTrustFrom(
+  store: DocumentStore,
+  series: PastSeries
+): Promise<number | null> {
+  const [state, earlier] = await Promise.all([
+    readTrust(store, series, "nightly"),
+    earlierOf(series, "nightly").load(store),
+  ])
+  return state?.learned
+    ? withDaysOf(earlier.value, state.learned).first * DAY
+    : null
+}
+
+/**
+ * Adds what the day before all of these taught about the odds of the nightly numbers.
+ * Says whether it taught anything: without a market that has such odds nothing changes.
+ *
+ * Both documents get it, because the trust takes in the earlier one only once. That one
+ * comes first: when a run stops between the two, the same day once more makes up for it,
+ * and a day that is in already never counts twice (`withEarlier`).
+ */
+export async function addEarlierDay(
+  store: DocumentStore,
+  series: PastSeries,
+  bars: readonly MarketBars[]
+): Promise<boolean> {
+  const { learned: day } = learnFrom(null, withOddsOf("nightly", bars))
+  if (!day) return false
+  const document = earlierOf(series, "nightly")
+  await updateDocument(store, document, (saved) =>
+    saved ? withEarlier(saved, day) : day
+  )
+  const { value: earlier } = await document.load(store)
+  await updateDocument(store, documentOf(series, "nightly"), (saved) =>
+    saved?.learned
+      ? {
+          ...saved,
+          learned: withEarlier(withDaysOf(earlier, saved.learned), day),
+        }
+      : null
+  )
+  return true
+}
+
+/** What is known, with the days of the earlier document in front unless they are in it already. */
+const withDaysOf = (earlier: Learned | null, known: Learned): Learned =>
+  earlier ? withEarlier(known, earlier) : known
+
 /** The markets that have the odds that these numbers give, with those in place. */
 const withOddsOf = (
   numbers: Numbers,
@@ -226,7 +285,7 @@ function learnMore(
 ): TrustState {
   const known = value?.learned ?? null
   const { learned, nights } = learnFrom(
-    known && earlier ? withEarlier(known, earlier) : (known ?? earlier),
+    known ? withDaysOf(earlier, known) : earlier,
     bars
   )
   return {
