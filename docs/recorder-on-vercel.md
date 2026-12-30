@@ -188,9 +188,12 @@ bulk reading and 10 for quick reads. Together that is 38, below the 40 a second
 the project allows itself. A shift saves up 1,200 tokens for its start, but no more
 than two lists go out at once and then one a second. Kalshi takes 600 tokens from an
 address at once, so the other jobs still fit beside a start. Each process counts for
-itself: processes that start at the same moment can still ask too much together. If Kalshi answers "too many requests", the client waits as long as
-Kalshi says and tries again. If that shows up in the answers, record fewer
-families (`RECORDER_FAMILIES`).
+itself: processes that start at the same moment can still ask too much together. Kalshi
+counts by address, and strangers on Vercel share ours, so it refuses some requests however
+little we ask. If it answers "too many requests", the client waits as long as Kalshi says
+and tries again, which costs time and loses nothing (`docs/jobs.md`, "Strangers use the same
+allowance"). If a shift reports it as its problem, record fewer families
+(`RECORDER_FAMILIES`).
 
 **Time.** A function may run 800 seconds. A shift records 660 of them, then
 writes its last parts and answers. It stops recording 30 seconds before the
