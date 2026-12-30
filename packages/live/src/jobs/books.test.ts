@@ -403,23 +403,32 @@ describe("the books of the bot with real money", () => {
     ])
   })
 
-  it("agree on the day of a close whose result ktrader learned two days later, and on the day it did", async () => {
-    const market = list()
-    now += MINUTE
-    await saveFills([fillOf(buy(market, "m1-A-1"))])
-    await settle(market, false)
-    now = AFTER
-    await books()
-    expect(await differences()).toMatchObject([{ kind: "payout" }])
-    now = AFTER + 2 * DAY
-    await note(market, now - 4 * HOUR)
-    await books()
-    now = AFTER + 3 * DAY
-    await books()
-    const { days = [] } = (await readBooksCheck(store, REAL)) ?? {}
-    expect(days).toHaveLength(4)
-    expect(days.filter((one) => one.differences.length > 0)).toEqual([])
-  })
+  // The day of the close is compared again for three days. After that nobody looks at it.
+  it.each([
+    { late: 2, differ: [] },
+    { late: 5, differ: [TODAY] },
+  ])(
+    "have no payout on the day on which ktrader learned a result $late days late",
+    async ({ late, differ }) => {
+      const market = list()
+      now += MINUTE
+      await saveFills([fillOf(buy(market, "m1-A-1"))])
+      await settle(market, false)
+      for (let days = 0; days <= late + 1; days++) {
+        now = AFTER + days * DAY
+        // In the evening before, so on the day that is compared now for the first time.
+        if (days === late) await note(market, now - 4 * HOUR)
+        await books()
+        if (days === 0)
+          expect(await differences()).toMatchObject([{ kind: "payout" }])
+      }
+      const { days = [] } = (await readBooksCheck(store, REAL)) ?? {}
+      expect(days).toHaveLength(late + 2)
+      expect(
+        days.filter((one) => one.differences.length > 0).map(({ day }) => day)
+      ).toEqual(differ)
+    }
+  )
 
   describe("on a contract whose result the journal does not follow", () => {
     /** The bot buys one, Kalshi settles it, and the bot books this profit for it. */
