@@ -2,8 +2,8 @@ locals {
   # Each node records everything, on 8 cores. Two zones, so that no single failure leaves
   # a gap. `commit` is the version of apps/tape that the machine builds.
   nodes = {
-    a = { zone = "a", type = "c8g.2xlarge", commit = "bf89ae47b9667a5c5b45752f4fb8970a123d5146" }
-    b = { zone = "b", type = "c8g.2xlarge", commit = "bf89ae47b9667a5c5b45752f4fb8970a123d5146" }
+    a = { zone = "a", type = "c8g.2xlarge", commit = "86eff1c22a5b6099663a2506c73d16ba9ab94848" }
+    b = { zone = "b", type = "c8g.2xlarge", commit = "86eff1c22a5b6099663a2506c73d16ba9ab94848" }
   }
 }
 
