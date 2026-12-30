@@ -8,6 +8,7 @@ import {
   COMPARE_DAYS,
   COMPARE_TRADES,
   compareWithTest,
+  liveByPart,
   liveByStrategy,
   liveStats,
 } from "./compare"
@@ -152,5 +153,67 @@ describe("the average of a bot's trades", () => {
       trades: 2,
       pnl: 0.17 * DOLLAR,
     })
+  })
+
+  it("is counted for each part of a strategy's markets by itself", () => {
+    const coinOf = (ticker: string): string => ticker.slice(0, 3)
+    const found = liveByPart(
+      [
+        { id: "a", rule: EVERY_MINUTE },
+        { id: "b", rule: EVERY_MINUTE },
+        { id: "c", rule: LEARNED_ODDS },
+        { id: "d", rule: { ...LEARNED_ODDS, maxEntries: -1 } },
+      ],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        // Two runs in one market are one trade.
+        { ...tally("BTC-1", "yes"), runId: "b" },
+        { ...tally("BTC-2", "no"), runId: "b" },
+        // No result yet: a market that was traded, and no trade in the averages.
+        { ...tally("BTC-3", null), runId: "b" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+        { ...tally("SOL-1", "yes"), runId: "c" },
+        { ...tally("ETH-9", "yes"), runId: "d" },
+        { ...tally("ETH-9", "yes"), runId: "unknown" },
+      ],
+      coinOf
+    )
+    const every = found.get(bodyHash(EVERY_MINUTE))
+    expect([...found.keys()]).toEqual([
+      bodyHash(EVERY_MINUTE),
+      bodyHash(LEARNED_ODDS),
+    ])
+    expect([...(every?.keys() ?? [])]).toEqual(["BTC", "ETH"])
+    expect(every?.get("BTC")).toMatchObject({
+      markets: 3,
+      each: { trades: 2, pnl: 0.17 * DOLLAR },
+    })
+    // One contract lost: 60 cents and one cent of fees.
+    expect(every?.get("ETH")).toMatchObject({
+      markets: 1,
+      each: { trades: 1, pnl: -0.61 * DOLLAR },
+    })
+    // The parts of a strategy add up to the whole of it.
+    const whole = liveByStrategy(
+      [{ id: "a", rule: EVERY_MINUTE }],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+      ]
+    ).get(bodyHash(EVERY_MINUTE))
+    const parts = liveByPart(
+      [{ id: "a", rule: EVERY_MINUTE }],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+      ],
+      coinOf
+    ).get(bodyHash(EVERY_MINUTE))
+    expect(
+      [...(parts?.values() ?? [])].reduce((sum, { each }) => sum + each.pnl, 0)
+    ).toBe(whole?.pnl)
+    expect([...(found.get(bodyHash(LEARNED_ODDS))?.keys() ?? [])]).toEqual([
+      "SOL",
+    ])
   })
 })

@@ -318,9 +318,16 @@ as last in line: it fills only when a trade goes through its price. It also look
 minute, where the bot would bid again within seconds. So the results of a strategy whose
 orders wait have fewer fills than the bot would get, and the page says so.
 
+A version for up-or-down contracts is followed on the series of every coin, each by
+itself, and the results of each series are a document of their own.
+
 The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next to the
-backtests and to what the two bots made, and assigns a version to a bot. `docs/bot.md` says
-what a bot then does.
+backtests and to what the two bots made, and assigns a version to a bot. It reads every
+series and shows the coins side by side: the test on a coin, then what each bot made on
+that coin's contracts, and every line names its coin. A bot's trades on a coin are held
+against the test on the same coin (`liveByPart` in
+`packages/core/src/strategy/compare.ts`), never against another coin's. A backtest counts
+for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
 ## Records and learning
 

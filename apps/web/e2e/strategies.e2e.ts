@@ -60,9 +60,16 @@ test.describe("Strategies", () => {
     await expect(every).toContainText("Assigned to the paper bot")
     await expect(every).toContainText("on each contract after fees")
     await expect(every).toContainText("1 trade on 1 day so far")
+    // Every line names its coin: the test on each one, and the bot where it traded.
+    for (const coin of ["Bitcoin", "Ethereum", "Solana", "XRP"])
+      await expect(
+        every.getByRole("rowheader", { name: `${coin} test`, exact: true })
+      ).toHaveCount(1)
     await expect(
-      every.getByRole("columnheader", { name: "Paper bot" })
+      every.getByRole("rowheader", { name: "Bitcoin paper bot" })
     ).toHaveCount(1)
+    await expect(every).toContainText("its test on Bitcoin made")
+    await expect(every).toContainText("Too few trades on Bitcoin to compare")
     // Money is in dollars, and a range is said in words.
     await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
@@ -119,7 +126,10 @@ test.describe("Strategies", () => {
     const strategy = seen(page.getByRole("main")).getByRole("region", {
       name: "Learned odds 2: every minute",
     })
-    await expect(strategy).toContainText("Too few trades to compare")
+    await expect(strategy).toContainText("Too few trades on Bitcoin to compare")
+    await expect(
+      strategy.getByRole("rowheader", { name: "Ethereum test", exact: true })
+    ).toHaveCount(1)
     await expect(
       strategy.getByRole("link", { name: "Test it" })
     ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%402")

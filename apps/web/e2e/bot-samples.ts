@@ -61,6 +61,7 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { outcomes } from "@ktrader/db/schema"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
@@ -781,7 +782,12 @@ async function writeScene(
   }
 }
 
-/** What every strategy version would have made. One of them is new, and nothing is known about it yet. */
+/**
+ * What every strategy version would have made on each coin. Bitcoin's contracts were
+ * followed for 45 days and the other coins' for 14, each coin with numbers of its own:
+ * the later a coin stands in the list, the fewer trades it has and the fewer of them won.
+ * One version is new, and nothing is known about it yet.
+ */
 async function writeResults(
   store: DocumentStore,
   viewer: Viewer
@@ -790,20 +796,23 @@ async function writeResults(
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
   )
-  await saveStrategies(store, viewer, "KXBTC15M", {
-    through,
-    versions: known.map(({ hash }, n) => ({
-      hash,
-      from: through - 45 * 24 * HOUR,
-      days: sampleDays(
-        BOT_SAMPLE_NOW,
-        45,
-        20 + 10 * n,
-        6_000,
-        (day) => 12 + 6 * n + (day % 4)
-      ),
-    })),
-  })
+  for (const [place, { series }] of UPDOWN_SERIES.entries()) {
+    const days = place === 0 ? 45 : 14
+    await saveStrategies(store, viewer, series, {
+      through,
+      versions: known.map(({ hash }, n) => ({
+        hash,
+        from: through - days * 24 * HOUR,
+        days: sampleDays(
+          BOT_SAMPLE_NOW,
+          days,
+          20 + 10 * n - 4 * place,
+          6_000,
+          (day) => 12 + 6 * n + (day % 4) - 3 * place
+        ),
+      })),
+    })
+  }
 }
 
 /** A saved rule with two backtests, and a run of each bot: one on a strategy version, one on a rule without a name. */

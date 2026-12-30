@@ -368,8 +368,8 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
 `apps/web/components/strategy-results` names the version that this bot trades and shows
-its test beside what the bots made with it, with links to its backtest and to the
-Strategies page. It asks `GET /api/strategies/results` again every five minutes.
+its test beside what the bots made with it, coin by coin, with links to its backtest and
+to the Strategies page. It asks `GET /api/strategies/results` again every five minutes.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second

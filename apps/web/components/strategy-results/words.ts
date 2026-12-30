@@ -1,6 +1,7 @@
 /**
  * What the results of a strategy say, in plain words and in dollars. The numbers come
- * from `@ktrader/core`: this only picks which ones to show and says them.
+ * from `@ktrader/core`: this only picks which ones to show and says them. A strategy is
+ * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
 import {
@@ -19,7 +20,7 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { StrategyRow } from "@/app/strategies/load"
+import type { OnCoin, StrategyRow } from "@/app/strategies/load"
 
 export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
@@ -29,7 +30,7 @@ export const BOT_NAMES: Record<BotSide, string> = {
 const counted = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
 
-/** The numbers that a strategy's bots are measured against. */
+/** The numbers that a strategy's bots are measured against on one coin. */
 export interface TestOf {
   /** Followed day by day on Kalshi's prices, or the newest run on the Backtest page. */
   kind: "followed" | "backtest"
@@ -37,24 +38,94 @@ export interface TestOf {
   tradesADay: number | null
 }
 
-/** The days that were followed count before a backtest: there are more of them, and nobody picked them. */
-export function testOf({
-  followed,
-  backtested,
-}: Pick<StrategyRow, "followed" | "backtested">): TestOf | null {
-  if (followed !== null && followed.stats.trades > 0)
+const hasTrades = <T extends { stats: BacktestStats }>(
+  test: T | null
+): test is T => test !== null && test.stats.trades > 0
+
+/**
+ * The test of a strategy on one coin. The days that were followed count before a
+ * backtest: there are more of them, and nobody picked them. A backtest counts for the
+ * coin whose prices it ran on, and for every coin when its data names none.
+ */
+export function testOf(
+  { series, followed }: Pick<OnCoin, "series" | "followed">,
+  backtested: StrategyRow["backtested"]
+): TestOf | null {
+  if (hasTrades(followed))
     return {
       kind: "followed",
       stats: followed.stats,
       tradesADay: followed.tradesADay,
     }
-  return backtested !== null && backtested.stats.trades > 0
+  return hasTrades(backtested) &&
+    (backtested.series === null || backtested.series === series)
     ? {
         kind: "backtest",
         stats: backtested.stats,
         tradesADay: backtested.tradesADay,
       }
     : null
+}
+
+/** Whether its test is the days that were followed on some coin. The newest backtest stands in while it is not. */
+export const isFollowed = ({ coins }: Pick<StrategyRow, "coins">): boolean =>
+  coins.some(({ followed }) => hasTrades(followed))
+
+/** One line of the table: a test or a bot on one coin. */
+export interface ResultLine {
+  /** Tells the line from the others of its strategy. */
+  key: string
+  /** "Bitcoin test", "Ethereum paper bot": every line says whose contracts it is about. */
+  name: string
+  stats: BacktestStats
+  tradesADay: number | null
+}
+
+const LINE_NAMES: Record<BotSide, string> = {
+  paper: "paper bot",
+  real: "real money",
+}
+
+/**
+ * The lines of the table, coin by coin: the test on a coin, then each bot that traded
+ * there. A strategy that nobody followed begins with its newest backtest. Only what has
+ * a trade with a result gets a line.
+ */
+export function resultLines({
+  coins,
+  backtested,
+}: Pick<StrategyRow, "coins" | "backtested">): ResultLine[] {
+  const lines: ResultLine[] = []
+  if (!isFollowed({ coins }) && hasTrades(backtested))
+    lines.push({
+      key: "backtest",
+      name:
+        backtested.market === null
+          ? "Backtest"
+          : `${backtested.market} backtest`,
+      stats: backtested.stats,
+      tradesADay: backtested.tradesADay,
+    })
+  for (const { series, name, followed, traded } of coins) {
+    if (hasTrades(followed))
+      lines.push({
+        key: `${series} test`,
+        name: `${name} test`,
+        stats: followed.stats,
+        tradesADay: followed.tradesADay,
+      })
+    for (const side of ["paper", "real"] as const) {
+      const bot = traded[side]
+      if (bot !== null && bot.each.trades > 0)
+        lines.push({
+          key: `${series} ${side}`,
+          name: `${name} ${LINE_NAMES[side]}`,
+          stats: bot.each,
+          tradesADay: bot.tradesADay,
+        })
+    }
+  }
+  return lines
 }
 
 /** Where the average can lie. Two days at least are needed to say that. */
@@ -68,28 +139,39 @@ const madeWords = (net: number): string =>
     ? `lost ${eachDollars(-net)} on each contract`
     : `made ${eachDollars(net)} on each contract`
 
-/** What the tests of a strategy say. */
-export function testWords(
-  row: Pick<StrategyRow, "ref" | "followed" | "backtested">
-): string {
-  const { followed, backtested, ref } = row
-  const test = testOf(row)
-  if (test === null) {
-    if (followed !== null)
-      return `No trade in its test since ${dayOfYear(followed.from)}.`
-    if (backtested !== null) return "Its newest backtest ended without a trade."
-    return ref.startsWith("version:")
-      ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
-      : "No saved test yet. Test it on the Backtest page."
+/** With whose prices a backtest ran, for the middle of a sentence. Nothing when its data names no coin. */
+const pricesOf = ({
+  market,
+}: Pick<NonNullable<StrategyRow["backtested"]>, "market">): string =>
+  market === null ? "" : ` with the prices of ${market}`
+
+/**
+ * What the tests of a strategy say, in one sentence about the first coin with a trade.
+ * The other coins stand in the table below it.
+ */
+export function testWords({
+  ref,
+  coins,
+  backtested,
+}: Pick<StrategyRow, "ref" | "coins" | "backtested">): string {
+  const tested = (stats: BacktestStats): string =>
+    `${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
+  for (const { name, followed } of coins)
+    if (hasTrades(followed))
+      return `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test on ${name} ${tested(followed.stats)}`
+  if (hasTrades(backtested)) {
+    const on = `on ${dayOfYear(backtested.ts)}${pricesOf(backtested)}`
+    return backtested.count > 1
+      ? `The newest of its ${backtested.count.toLocaleString("en-US")} backtests, ${on}, ${tested(backtested.stats)}`
+      : `Its backtest ${on} ${tested(backtested.stats)}`
   }
-  const { stats, kind } = test
-  const where =
-    kind === "followed" && followed !== null
-      ? `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test`
-      : backtested !== null && backtested.count > 1
-        ? `The newest of its ${backtested.count.toLocaleString("en-US")} backtests, on ${dayOfYear(backtested.ts)},`
-        : `Its backtest${backtested === null ? "" : ` on ${dayOfYear(backtested.ts)}`}`
-  return `${where} ${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
+  const since = coins.flatMap(({ followed }) => followed?.from ?? [])
+  if (since.length > 0)
+    return `No trade in its test since ${dayOfYear(Math.min(...since))}.`
+  if (backtested !== null) return "Its newest backtest ended without a trade."
+  return ref.startsWith("version:")
+    ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
+    : "No saved test yet. Test it on the Backtest page."
 }
 
 /** How its runs on the Backtest page came out. */
@@ -102,49 +184,102 @@ export function backtestWords(
     stats.trades === 0
       ? "no trades"
       : `${perContract(stats.net)} after fees, ${stats.days < 2 ? "from one day only" : betweenEach(stats.net, stats.margin)}`
-  return `${counted(count, "backtest")}, the newest on ${dayOfYear(ts)}: ${result}.`
+  return `${counted(count, "backtest")}, the newest on ${dayOfYear(ts)}${pricesOf(backtested)}: ${result}.`
 }
 
-/** What a sum of money became in the newest backtest. Null when that run did not work it out. */
+/** What a sum of money became in the newest backtest, and with whose prices. Null when that run did not work it out. */
 export function moneyWords(
   backtested: StrategyRow["backtested"]
-): string | null {
+): { became: string; where: string } | null {
   if (backtested === null || backtested.account === null) return null
   const { start, end, days } = backtested.account
-  return `${became(start, end)} in ${counted(Math.round(days), "day")}`
+  return {
+    became: `${became(start, end)} in ${counted(Math.round(days), "day")}`,
+    where: `in the newest backtest${pricesOf(backtested)}, with the trade size picked there`,
+  }
 }
 
-/** One bot against the test. */
-export const comparisonOf = (row: StrategyRow, side: BotSide): Comparison =>
-  compareWithTest(row.traded[side]?.each ?? null, testOf(row)?.stats ?? null)
+/** One bot against the test on one coin. */
+export const comparisonOf = (
+  { backtested }: Pick<StrategyRow, "backtested">,
+  coin: OnCoin,
+  side: BotSide
+): Comparison =>
+  compareWithTest(
+    coin.traded[side]?.each ?? null,
+    testOf(coin, backtested)?.stats ?? null
+  )
 
+const SIDES = ["real", "paper"] as const
 const SAYS_MUCH: readonly Comparison["kind"][] = ["behind", "in_line", "ahead"]
 
-/** The bot that the one sentence is about: real money first, unless only the paper bot has something to say. */
-export function comparedSide(row: StrategyRow): BotSide {
-  const sides = ["real", "paper"] as const
+/** The bot that the sentence about one coin is about: real money first, unless only the paper bot has something to say. */
+export function comparedSide(
+  row: Pick<StrategyRow, "backtested">,
+  coin: OnCoin
+): BotSide {
+  const kindOf = (side: BotSide) => comparisonOf(row, coin, side).kind
   return (
-    sides.find((side) => SAYS_MUCH.includes(comparisonOf(row, side).kind)) ??
-    sides.find((side) => comparisonOf(row, side).kind === "too_few") ??
+    SIDES.find((side) => SAYS_MUCH.includes(kindOf(side))) ??
+    SIDES.find((side) => kindOf(side) === "too_few") ??
+    SIDES.find((side) => coin.traded[side] !== null) ??
     "paper"
   )
 }
 
-/** Whether a bot makes what the test says, in one sentence. */
-export function compareWords(comparison: Comparison, side: BotSide): string {
-  const bot = `The ${BOT_NAMES[side]}`
+/**
+ * Whether the bots make what the test says: one sentence for every coin that a bot
+ * traded, each against the test on that coin, and one in all while no bot traded.
+ * `side` is the bot of the page, where the page is about one.
+ */
+export function comparisons(
+  row: Pick<StrategyRow, "coins" | "backtested">,
+  side?: BotSide
+): string[] {
+  const sides = side === undefined ? SIDES : [side]
+  const traded = row.coins.filter((coin) =>
+    sides.some((one) => coin.traded[one] !== null)
+  )
+  if (traded.length === 0) {
+    const hasTest =
+      hasTrades(row.backtested) ||
+      row.coins.some(({ followed }) => hasTrades(followed))
+    return [
+      compareWords(
+        { kind: hasTest ? "no_trades" : "no_test" },
+        side ?? "paper"
+      ),
+    ]
+  }
+  return traded.map((coin) => {
+    const about = side ?? comparedSide(row, coin)
+    return compareWords(comparisonOf(row, coin, about), about, coin.name)
+  })
+}
+
+/** Whether a bot makes what the test says, in one sentence. With `coin`, it is about that coin's contracts. */
+export function compareWords(
+  comparison: Comparison,
+  side: BotSide,
+  coin: string | null = null
+): string {
+  const name = BOT_NAMES[side]
+  const on = coin === null ? "" : ` on ${coin}`
+  const bot = coin === null ? `The ${name}` : `On ${coin} the ${name}`
   switch (comparison.kind) {
     case "no_test":
-      return "There is no test to hold the bots against yet."
+      return `There is no test${on} to hold the bots against yet.`
     case "no_trades":
-      return "No trade of a bot has a result yet, so there is nothing to compare with the test."
+      return coin === null
+        ? "No trade of a bot has a result yet, so there is nothing to compare with the test."
+        : `No trade of the ${name}${on} has a result yet, so there is nothing to compare with the test.`
     case "too_few": {
       const { trades, days } = comparison
       const has = `${counted(trades, "trade")} on ${counted(days, "day")}`
       const needs = `It takes ${COMPARE_TRADES} trades on ${COMPARE_DAYS} days.`
       return comparison.side === "live"
-        ? `Too few trades to compare the ${BOT_NAMES[side]} with the test: ${has} so far. ${needs}`
-        : `The test is too short to compare with: ${has}. ${needs}`
+        ? `Too few trades${on} to compare the ${name} with the test: ${has} so far. ${needs}`
+        : `The test${on} is too short to compare with: ${has}. ${needs}`
     }
     case "behind":
     case "ahead":

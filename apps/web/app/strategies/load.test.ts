@@ -138,9 +138,8 @@ describe("the Strategies page", () => {
     )
     for (const row of rows)
       expect(row).toMatchObject({
-        followed: null,
+        coins: [],
         backtested: null,
-        traded: { paper: null, real: null },
         // What a bot trades to which nothing was assigned.
         assigned: row.ref === "version:learned-odds@2" ? ["paper", "real"] : [],
       })
@@ -151,14 +150,32 @@ describe("the Strategies page", () => {
     const store = blobStore()
     const { db } = test
     const tools = toolsFor("busy", store, () => Promise.resolve(db))
+    const favorite = STRATEGY_VERSIONS.filter(
+      ({ id }) => id === "learned-odds@4"
+    )
     await saveStrategies(store, who, "KXBTC15M", {
       through: NOW,
-      versions: STRATEGY_VERSIONS.filter(
-        ({ id }) => id === "learned-odds@4"
-      ).map(({ hash }) => ({
+      versions: favorite.map(({ hash }) => ({
         hash,
         from: NOW - 10 * DAY,
         days: sampleDays(NOW, 10, 20, 7_000, () => 15),
+      })),
+    })
+    // The same version on two more coins, each with numbers of its own. XRP lost.
+    await saveStrategies(store, who, "KXETH15M", {
+      through: NOW,
+      versions: favorite.map(({ hash }) => ({
+        hash,
+        from: NOW - 4 * DAY,
+        days: sampleDays(NOW, 4, 10, 6_000, () => 7),
+      })),
+    })
+    await saveStrategies(store, who, "KXXRP15M", {
+      through: NOW - DAY,
+      versions: favorite.map(({ hash }) => ({
+        hash,
+        from: NOW - 3 * DAY,
+        days: sampleDays(NOW - DAY, 2, 8, 5_000, () => 2),
       })),
     })
     await saveRule(db, who, { id: "own", name: "Mine", rule: OWN }, NOW)
@@ -187,66 +204,151 @@ describe("the Strategies page", () => {
         (one) => one.ref === ref
       )
     const favorites = row("version:learned-odds@4")
+    // Bitcoin first, then the other coins in the order they are followed in. Solana has nothing yet.
     expect(favorites).toMatchObject({
-      followed: {
-        stats: { trades: 200, days: 10, winRate: 0.75 },
-        tradesADay: 20,
-      },
-      traded: { paper: null, real: { runs: 1 } },
+      coins: [
+        {
+          series: "KXBTC15M",
+          name: "Bitcoin",
+          followed: {
+            stats: { trades: 200, days: 10, winRate: 0.75 },
+            from: NOW - 10 * DAY,
+            through: NOW,
+            tradesADay: 20,
+          },
+          // Its run has no fill yet.
+          traded: { paper: null, real: null },
+        },
+        {
+          series: "KXETH15M",
+          name: "Ethereum",
+          followed: {
+            stats: { trades: 40, days: 4, winRate: 0.7 },
+            tradesADay: 10,
+          },
+          traded: { paper: null, real: null },
+        },
+        {
+          series: "KXXRP15M",
+          name: "XRP",
+          followed: {
+            stats: { trades: 16, days: 2, winRate: 0.25 },
+            through: NOW - DAY,
+            tradesADay: 8,
+          },
+        },
+      ],
       assigned: ["real"],
     })
+    expect(favorites?.coins).toHaveLength(3)
+    const [bitcoin, ether, xrp] = favorites?.coins ?? []
     // Three of four pay a dollar, and each cost 70 cents and one of fees.
-    expect(favorites?.followed?.stats.net).toBeCloseTo(
+    expect(bitcoin?.followed?.stats.net).toBeCloseTo(
       0.75 * PRICE_ONE - 7_100,
       6
     )
+    expect(ether?.followed?.stats.net).toBeCloseTo(0.7 * PRICE_ONE - 6_100, 6)
+    // One of four pays a dollar, and each cost 50 cents and one of fees.
+    expect(xrp?.followed?.stats.net).toBeCloseTo(0.25 * PRICE_ONE - 5_100, 6)
     expect(row("version:learned-odds@2")?.assigned).toEqual([])
     expect(own.map(({ ref, name }) => [ref, name])).toEqual([
       ["saved:own", "Mine"],
       ["run:r1", null],
     ])
     expect(row("saved:own")).toMatchObject({
-      followed: null,
+      // Nobody follows a rule that is not in the catalog, and its run has no fill.
+      coins: [],
       // Whatever its size was, it is the same strategy.
-      backtested: { count: 2, ts: NOW, stats: { net: 70 } },
-      traded: { paper: { runs: 1 }, real: null },
+      backtested: {
+        count: 2,
+        ts: NOW,
+        stats: { net: 70 },
+        // Its data is no series of Kalshi's.
+        series: null,
+        market: null,
+      },
       assigned: ["paper"],
     })
   })
 
-  it("counts how often a bot traded, and what one contract brought it", async () => {
+  it("counts for each coin how often a bot traded, and what one contract brought it", async () => {
     const who = { userId: "live", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("live", blobStore(), () => Promise.resolve(db))
+    const store = blobStore()
+    const tools = toolsFor("live", store, () => Promise.resolve(db))
     const history = runOf("two-days", "paper", FAVORITES, NOW - 2 * DAY)
+    // Four markets of Bitcoin's, two of Ethereum's and one that is no coin's.
+    const markets = [
+      ...[1, 2, 3, 4].map((n) => `KXBTC15M-LIVE-${n}`),
+      ...[5, 6].map((n) => `KXETH15M-LIVE-${n}`),
+      "LIVE-7",
+    ]
     await saveBotHistory(db, who, {
       ...history,
       run: { ...history.run, updatedTs: NOW },
-      fills: [1, 2, 3, 4].map((n) =>
+      fills: markets.map((ticker, n) =>
         fill({
           id: `live-${n}`,
-          ticker: `LIVE-${n}`,
-          ts: NOW - 2 * DAY + n * HOUR,
+          ticker,
+          ts: NOW - 2 * DAY + (n + 1) * HOUR,
         })
       ),
     })
-    // Two of the four won. Each cost 56 cents.
+    // Two of Bitcoin's four won, and nothing else. Each cost 56 cents.
     await db.insert(outcomes).values(
-      [1, 2, 3, 4].map((n) => ({
-        ...outcome({ ticker: `LIVE-${n}`, result: n < 3 ? "yes" : "no" }),
+      markets.map((ticker, n) => ({
+        ...outcome({ ticker, result: n < 2 ? "yes" : "no" }),
         recordedTs: NOW,
       }))
     )
-    const { strategies } = await readStrategiesPage(tools)
-    const paper = strategies
-      .flatMap(({ rows }) => rows)
-      .find(({ ref }) => ref === "version:learned-odds@4")?.traded.paper
-    expect(paper?.tradesADay).toBe(2)
-    expect(paper?.each).toMatchObject({
-      trades: 4,
-      winRate: 0.5,
-      net: -600,
+    // Ethereum's test is known, Bitcoin's is not: the bot's trades stand with their coin all the same.
+    await saveStrategies(store, who, "KXETH15M", {
+      through: NOW,
+      versions: [
+        {
+          hash: bodyHash(FAVORITES),
+          from: NOW - 4 * DAY,
+          days: sampleDays(NOW, 4, 10, 6_000, () => 7),
+        },
+      ],
     })
+    const { strategies } = await readStrategiesPage(tools)
+    const coins = strategies
+      .flatMap(({ rows }) => rows)
+      .find(({ ref }) => ref === "version:learned-odds@4")?.coins
+    expect(coins).toMatchObject([
+      {
+        series: "KXBTC15M",
+        name: "Bitcoin",
+        followed: null,
+        traded: {
+          paper: {
+            tradesADay: 2,
+            each: { trades: 4, winRate: 0.5, net: -600 },
+          },
+          real: null,
+        },
+      },
+      {
+        series: "KXETH15M",
+        name: "Ethereum",
+        followed: { stats: { trades: 40 } },
+        traded: {
+          paper: {
+            tradesADay: 1,
+            each: { trades: 2, winRate: 0, net: -5_600 },
+          },
+          real: null,
+        },
+      },
+      // A market that is no coin's keeps the name of its series, and comes last.
+      {
+        series: "LIVE",
+        name: "LIVE",
+        followed: null,
+        traded: { paper: { tradesADay: 0.5, each: { trades: 1 } }, real: null },
+      },
+    ])
   })
 
   it("tells the bot that trades a strategy from one that is only assigned to it", async () => {
@@ -326,6 +428,26 @@ describe("the Strategies page", () => {
       id: "money",
       account,
       tradesADay: stats.trades / 10,
+    })
+  })
+
+  it("says whose prices the newest backtest ran with", async () => {
+    const who = { userId: "ether", role: "owner" } as const
+    const { db } = test
+    const tools = toolsFor("ether", blobStore(), () => Promise.resolve(db))
+    for (const [id, datasetId, ts] of [
+      ["on-bitcoin", "btc-15m", NOW - DAY],
+      ["on-ether", "eth-15m", NOW],
+    ] as const)
+      await recordTrial(db, who, trial({ id, datasetId, ts, rule: UNNAMED }))
+    const which = { hash: bodyHash(UNNAMED) }
+    expect(
+      (await readStrategyResult(tools, which))?.row.backtested
+    ).toMatchObject({
+      count: 2,
+      id: "on-ether",
+      series: "KXETH15M",
+      market: "Ethereum",
     })
   })
 

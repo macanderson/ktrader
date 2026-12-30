@@ -106,11 +106,11 @@ export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
       .map(asTested)
   )
 
-/** `liveStats` for every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
-export function liveByStrategy(
+/** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
+function talliesByStrategy(
   runs: readonly { id: string; rule: Rule }[],
   tallies: readonly (TradeTally & { runId: string })[]
-): Map<string, BacktestStats> {
+): Map<string, TradeTally[]> {
   const hashes = new Map(
     runs.flatMap(({ id, rule }) =>
       parseRule(rule).ok ? [[id, bodyHash(rule)] as const] : []
@@ -122,7 +122,54 @@ export function liveByStrategy(
     if (hash !== undefined)
       groups.set(hash, [...(groups.get(hash) ?? []), tally])
   }
-  return new Map(
-    Array.from(groups, ([hash, group]) => [hash, liveStats(group)])
-  )
+  return groups
 }
+
+/** `liveStats` for every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
+export const liveByStrategy = (
+  runs: readonly { id: string; rule: Rule }[],
+  tallies: readonly (TradeTally & { runId: string })[]
+): Map<string, BacktestStats> =>
+  new Map(
+    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => [
+      hash,
+      liveStats(group),
+    ])
+  )
+
+/** What a bot did in one part of the markets that a strategy trades: the contracts of one coin, for example. */
+export interface LivePart {
+  /** `liveStats` of its trades there. */
+  each: BacktestStats
+  /** The markets it traded there, those without a result included. */
+  markets: number
+}
+
+/**
+ * `liveByStrategy` for every part of a strategy's markets by itself, so that the trades
+ * on one coin are held against the test on that coin. `partOf` names the part that a
+ * ticker belongs to. A part without a fill is not in the answer.
+ */
+export const liveByPart = (
+  runs: readonly { id: string; rule: Rule }[],
+  tallies: readonly (TradeTally & { runId: string })[],
+  partOf: (ticker: string) => string
+): Map<string, Map<string, LivePart>> =>
+  new Map(
+    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => {
+      const parts = new Map<string, TradeTally[]>()
+      for (const tally of group) {
+        const part = partOf(tally.ticker)
+        parts.set(part, [...(parts.get(part) ?? []), tally])
+      }
+      return [
+        hash,
+        new Map(
+          Array.from(parts, ([part, fills]): [string, LivePart] => [
+            part,
+            { each: liveStats(fills), markets: mergeTallies(fills).length },
+          ])
+        ),
+      ]
+    })
+  )

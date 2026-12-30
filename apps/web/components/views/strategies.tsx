@@ -47,11 +47,12 @@ export function StrategiesView({
       <Problems problems={problems} />
       <p className="max-w-[75ch] text-muted-foreground">
         Each strategy shows what its test made on Kalshi&apos;s real prices next
-        to what your bots made with it. All profits are in dollars, after fees.
+        to what your bots made with it, coin by coin. All profits are in
+        dollars, after fees.
       </p>
       {strategies.map(({ id, name, note, rows }) => (
         <Panel key={id} title={name} description={note}>
-          <ul className="grid gap-5 xl:grid-cols-2">
+          <ul className="grid gap-5">
             {rows.map((row, index) => (
               <Version
                 key={row.ref}
@@ -75,7 +76,7 @@ export function StrategiesView({
             description="Change a rule on the Backtest page, test it and commit it. It is then listed here, and a bot can trade it."
           />
         ) : (
-          <ul className="grid gap-5 xl:grid-cols-2">
+          <ul className="grid gap-5">
             {own.map((row) => {
               const title = row.name ?? "A rule that a bot traded"
               return (
@@ -109,7 +110,7 @@ function Version({
   const { note, ref, rule, assigned } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
-    <li className="grid min-w-0 content-start gap-5 rounded-xl border bg-card p-5 md:p-6">
+    <li className="grid min-w-0 content-start gap-5 rounded-xl border bg-card p-5 [--results-surface:var(--card)] md:p-6">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="text-lg headline">{title}</h3>

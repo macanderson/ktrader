@@ -1,8 +1,8 @@
 /**
  * Everything the Strategies page shows: what each strategy would have made on
- * Kalshi's prices, how its backtests came out, what the two bots made with it, and
- * which bot it is assigned to. A store that is missing or does not answer leaves its
- * part out and says so in `problems`.
+ * Kalshi's prices, coin by coin, how its backtests came out, what the two bots made
+ * with it, and which bot it is assigned to. A store that is missing or does not
+ * answer leaves its part out and says so in `problems`.
  */
 import type { BacktestStats, Rule } from "@ktrader/core"
 import { isBotSilent, ruleOf } from "@ktrader/core"
@@ -15,7 +15,7 @@ import {
   STRATEGIES,
   versionName,
 } from "@ktrader/core/strategy/catalog"
-import { liveByStrategy, liveStats } from "@ktrader/core/strategy/compare"
+import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
 import {
   runsByStrategy,
   type RunsOfStrategy,
@@ -23,6 +23,9 @@ import {
 } from "@ktrader/core/strategy/results"
 import { listRules, listRuns, listTradeTallies, listTrials } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
+import { seriesOf } from "@ktrader/kalshi/coins"
+import { PAST_SERIES } from "@ktrader/live/bars"
+import { DATASETS } from "@ktrader/live/jobs/history"
 import { readStrategies } from "@ktrader/live/strategies"
 
 import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
@@ -31,6 +34,7 @@ import type { BotReading } from "../bot/api"
 import type { RunMoney } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
+import { marketName } from "./markets"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
 
 /** What one contract at a time would have made on Kalshi's prices, followed day by day. */
@@ -47,6 +51,10 @@ export interface Backtested {
   /** The newest one. */
   id: string
   datasetId: string
+  /** The series that its data holds: "KXETH15M". Null for data that is no series of Kalshi's, made-up days for example. */
+  series: string | null
+  /** What a person calls that series: "Ethereum". */
+  market: string | null
   ts: number
   rule: Rule
   stats: BacktestStats
@@ -56,14 +64,23 @@ export interface Backtested {
   account: RunMoney | null
 }
 
-export interface Traded extends Pick<
-  RunsOfStrategy,
-  "runs" | "newestTs" | "stats"
-> {
-  /** The same trades in the numbers of a test: the average for one contract, and how far it can be off. */
+/** What a bot made with a strategy on the contracts of one coin. */
+export interface Traded {
+  /** Its trades in the numbers of a test: the average for one contract, and how far it can be off. */
   each: BacktestStats
-  /** How often it traded while its runs were on. Null before they add up to a day. */
+  /** How often it traded there while the runs with this strategy were on. Null before they add up to a day. */
   tradesADay: number | null
+}
+
+/** What a strategy did on the contracts of one coin: its test there, and each bot's trades. */
+export interface OnCoin {
+  /** Kalshi's ticker of the series: "KXETH15M". */
+  series: string
+  /** What a person calls it: "Ethereum". */
+  name: string
+  followed: Followed | null
+  /** Null for a bot that did not trade it there. */
+  traded: Record<BotSide, Traded | null>
 }
 
 export interface StrategyRow {
@@ -72,9 +89,9 @@ export interface StrategyRow {
   name: string | null
   note: string | null
   rule: Rule
-  followed: Followed | null
+  /** Coin by coin, Bitcoin first: every series that it was followed on or that a bot traded it on. */
+  coins: OnCoin[]
   backtested: Backtested | null
-  traded: Record<BotSide, Traded | null>
   /** The bots that trade it, or will from their next start on. */
   assigned: BotSide[]
   /** The bots whose run under way trades it. */
@@ -101,10 +118,15 @@ const COMMANDS_PROBLEM =
 const NEWEST = 500
 const DAY = 86_400_000
 
+/** The runs of a bot with one strategy, and what they made on each series. */
+interface Runs extends RunsOfStrategy {
+  traded: Map<string, Traded>
+}
+
 interface FromDatabase {
   saved: { id: string; name: string; rule: Rule }[]
   backtests: Map<string, Backtested>
-  runs: Record<BotSide, (RunsOfStrategy & Traded)[]>
+  runs: Record<BotSide, Runs[]>
 }
 
 const NOTHING: FromDatabase = {
@@ -119,9 +141,7 @@ async function readDatabase({
 }: Pick<BotTools, "viewer" | "openDb">): Promise<FromDatabase> {
   const db = await openDb()
   if (!db) return NOTHING
-  const runsOf = async (
-    side: BotSide
-  ): Promise<FromDatabase["runs"]["real"]> => {
+  const runsOf = async (side: BotSide): Promise<Runs[]> => {
     const modes = MODES_OF[side]
     const [{ rows }, tallies] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST, modes }),
@@ -134,7 +154,7 @@ async function readDatabase({
       ...run,
       rule: ruleOf({ plan }),
     }))
-    const each = liveByStrategy(runs, tallies.flat())
+    const parts = liveByPart(runs, tallies.flat(), seriesOf)
     return runsByStrategy(runs, tallies.flat()).map((one) => {
       const on = runs
         .filter(({ rule }) => hashOf(rule) === one.hash)
@@ -143,11 +163,16 @@ async function readDatabase({
             sum + Math.max(0, (endedTs ?? updatedTs) - startedTs),
           0
         )
-      const { settled, waiting } = one.stats
+      const traded = ([series, { each, markets }]: [string, LivePart]): [
+        string,
+        Traded,
+      ] => [
+        series,
+        { each, tradesADay: on < DAY ? null : tradesADay(markets, 0, on) },
+      ]
       return {
         ...one,
-        each: each.get(one.hash) ?? liveStats([]),
-        tradesADay: on < DAY ? null : tradesADay(settled + waiting, 0, on),
+        traded: new Map(Array.from(parts.get(one.hash) ?? [], traded)),
       }
     })
   }
@@ -171,6 +196,7 @@ async function readDatabase({
             count: 1,
             id,
             datasetId,
+            ...marketOf(datasetId),
             ts,
             rule,
             stats,
@@ -226,34 +252,50 @@ function hashOf(rule: Rule): string | null {
   }
 }
 
+/** The series whose past a dataset of the Backtest page holds, and its name. */
+function marketOf(datasetId: string): Pick<Backtested, "series" | "market"> {
+  const series = DATASETS.find(({ id }) => id === datasetId)?.series ?? null
+  return { series, market: series === null ? null : marketName(series) }
+}
+
+/** What every followed version made on each series, by `bodyHash` and then by series. */
+type FollowedBySeries = Map<string, Map<string, Followed>>
+
+/** Every series is asked, each by itself: a rule for up-or-down contracts is followed on those of every coin. */
 async function readFollowed(
   { store }: Pick<BotTools, "store">,
   viewer: Viewer
-): Promise<Map<string, Followed>> {
+): Promise<FollowedBySeries> {
   const records = await Promise.all(
-    (["KXBTC15M", "KXBTCD"] as const).map((series) =>
-      readStrategies(store, viewer, series)
-    )
+    PAST_SERIES.map(async (series) => ({
+      series,
+      record: await readStrategies(store, viewer, series),
+    }))
   )
-  return new Map(
-    records.flatMap((record) =>
-      record === null
-        ? []
-        : record.versions.map(({ hash, from, days }) => {
-            const stats = summarizeDays(days)
-            const { through } = record
-            return [
-              hash,
-              {
-                stats,
-                from,
-                through,
-                tradesADay: tradesADay(stats.trades, from, through),
-              },
-            ]
-          })
-    )
-  )
+  const found: FollowedBySeries = new Map()
+  for (const { series, record } of records)
+    for (const { hash, from, days } of record?.versions ?? []) {
+      const stats = summarizeDays(days)
+      const through = record?.through ?? from
+      const ofVersion = found.get(hash) ?? new Map<string, Followed>()
+      ofVersion.set(series, {
+        stats,
+        from,
+        through,
+        tradesADay: tradesADay(stats.trades, from, through),
+      })
+      found.set(hash, ofVersion)
+    }
+  return found
+}
+
+/** Bitcoin's series first, then the others in the order they are followed in. A series that is not followed comes last. */
+const inOrder = (series: readonly string[]): string[] => {
+  const place = (one: string): number => {
+    const at = PAST_SERIES.indexOf(one)
+    return at < 0 ? PAST_SERIES.length : at
+  }
+  return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
 /** What the next start of a bot trades, or the run it is on. Null while nobody can tell. */
@@ -342,10 +384,10 @@ async function readEverything(
       missing(DATABASE_PROBLEM, "reading what the strategies did", NOTHING)
     ),
     readFollowed(bots.paper, bots.paper.viewer).catch(
-      missing(
+      missing<FollowedBySeries>(
         STORAGE_PROBLEM,
         "reading the results of the strategies",
-        new Map<string, Followed>()
+        new Map()
       )
     ),
     readBot(bots.paper),
@@ -373,17 +415,31 @@ async function readEverything(
     hash: string | null,
     base: Pick<StrategyRow, "ref" | "name" | "note" | "rule">
   ): StrategyRow => {
-    const tradedBy = (side: BotSide): Traded | null =>
-      found.runs[side].find((one) => one.hash === hash) ?? null
+    const tests =
+      (hash !== null && followed.get(hash)) || new Map<string, Followed>()
+    const tradedBy = (side: BotSide): Map<string, Traded> =>
+      found.runs[side].find((one) => one.hash === hash)?.traded ?? new Map()
+    const trades = { paper: tradedBy("paper"), real: tradedBy("real") }
     const sidesOf = (hashes: Record<BotSide, string | null>): BotSide[] =>
       (["paper", "real"] as const).filter(
         (side) => hash !== null && hashes[side] === hash
       )
     return {
       ...base,
-      followed: (hash !== null && followed.get(hash)) || null,
+      coins: inOrder([
+        ...tests.keys(),
+        ...trades.paper.keys(),
+        ...trades.real.keys(),
+      ]).map((series) => ({
+        series,
+        name: marketName(series),
+        followed: tests.get(series) ?? null,
+        traded: {
+          paper: trades.paper.get(series) ?? null,
+          real: trades.real.get(series) ?? null,
+        },
+      })),
       backtested: (hash !== null && backtests.get(hash)) || null,
-      traded: { paper: tradedBy("paper"), real: tradedBy("real") },
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
     }
