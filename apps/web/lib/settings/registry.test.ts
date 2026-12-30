@@ -58,6 +58,12 @@ describe("the registry", () => {
     })
   })
 
+  it("says what the size is worked out from, and argues for no ceiling", () => {
+    const size = SETTING_FIELDS.find(({ key }) => key === "risk")
+    expect(size?.help).toContain("bankroll")
+    expect(size?.help).not.toMatch(/research|no larger|at most/i)
+  })
+
   it("keeps money with the person and alerts with the device", () => {
     expect(ACCOUNT_KEYS).toEqual(["bankroll", "risk"])
   })

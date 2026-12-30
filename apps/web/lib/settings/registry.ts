@@ -70,7 +70,7 @@ const LISTED = [
                 type: "choice",
                 key: "risk",
                 label: "Size",
-                help: "Standard is already the most that the research supports, so there is no larger choice.",
+                help: "How much of your bankroll the suggested sizes are worked out from.",
                 default: "standard",
                 options: [
                   {
