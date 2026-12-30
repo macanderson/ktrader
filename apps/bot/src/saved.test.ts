@@ -10,6 +10,7 @@ import {
   booksOf,
   nextSizes,
   runIdOf,
+  shardOf,
   sizesOf,
   usefulRuns,
 } from "./saved"
@@ -85,6 +86,17 @@ describe("the saved state", () => {
       signalBreak: null,
       groups: [],
     })
+  })
+
+  it("is about Kalshi's exchange for crypto until it names another one", () => {
+    const { books } = booksOf(old([]))
+    expect(shardOf(books)).toBe(2)
+    expect(books).not.toHaveProperty("shard")
+    const named = (shard: unknown) =>
+      shardOf(booksOf(Object.assign(old([]), { shard })).books)
+    expect(named(5)).toBe(5)
+    // What is no such number says nothing.
+    expect(["5", -1, 2.5, null].map(named)).toEqual([2, 2, 2, 2])
   })
 
   it("gives what is held to the last run when nobody noted who bought it, or the note does not fit", () => {

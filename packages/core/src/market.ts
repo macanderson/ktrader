@@ -39,6 +39,13 @@ export interface FeeSchedule {
 export type MarketStatus =
   "unopened" | "open" | "paused" | "closed" | "determined" | "settled"
 
+/**
+ * `MarketSpec.shard` of a market when Kalshi did not say where it is. Kalshi's own
+ * -1 means "find it by the ticker". A number and not null: the reader of the saved
+ * books in every bot wants one, and a bot does not trade on books it cannot read.
+ */
+export const UNKNOWN_SHARD = -1
+
 export interface MarketSpec {
   ticker: string
   eventTicker: string
@@ -70,7 +77,7 @@ export interface MarketSpec {
   coin?: string
   bands: PriceBand[]
   fees: FeeSchedule
-  /** Kalshi's exchange shard, needed to route an order. */
+  /** Which of Kalshi's exchanges lists it: Kalshi's `exchange_index`. A bot has to be on that one to trade it. `UNKNOWN_SHARD` when Kalshi did not say. */
   shard: number
   status: MarketStatus
   /** The side that won. Null while there is no result, and also for a market that was settled at a value in between: see `payout`. */

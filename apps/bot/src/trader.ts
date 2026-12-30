@@ -111,6 +111,7 @@ import {
   tallyKey,
   tradeBounds,
   unboughtContract,
+  UNKNOWN_SHARD,
   withTurn,
 } from "@ktrader/core"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
@@ -119,9 +120,11 @@ import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
   growsFrom,
   legsKey,
+  legsOf,
   marketOf,
   orderPrefix,
   ruleKey,
+  shardToTrade,
   shareSizer,
   stakeShares,
   sizedWith,
@@ -293,6 +296,7 @@ import {
   gainOfRun,
   nextSizes,
   runIdOf,
+  shardOf,
   sizesOf,
   usefulRuns,
 } from "./saved"
@@ -433,12 +437,13 @@ export interface TraderOptions {
    * Left out, a plan with one rule trades every market of its kind that it is shown.
    */
   series?: DefaultSeries
-  /** Opens the place to trade for a mode. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
+  /** Opens the place to trade for a mode, at Kalshi on the exchange `shard`. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
   open(
     mode: RunMode,
     account: Account,
     now: number,
-    ownGroups: Set<string>
+    ownGroups: Set<string>,
+    shard: number
   ): Venue
   /**
    * Looks up what one YES contract paid on a market that the stream no longer lists:
@@ -534,6 +539,8 @@ interface Look {
   halt: string | null
   /** True in the look that started a run: its first order waits for the next one. */
   started: boolean
+  /** True in the look that leaves for another of Kalshi's exchanges: see `followMarkets`. */
+  isMoving: boolean
   /** True when a fill, a result or the start or end of a run changed what the profit curve shows. */
   hasNews: boolean
   /** What the exchange showed when the gateway had started, to be compared once its answers are taken in. */
@@ -837,6 +844,8 @@ export class Trader {
   private blocked: string | null = null
   /** Why the run on duty may only get out of what it holds. */
   private closingOnly: string | null = null
+  /** True while Kalshi lists what comes next on another of its exchanges, and something of the bot's own is still left on this one. */
+  private isLeaving = false
   /** What went wrong at the last look, if anything. */
   private trouble: string | null = null
   /** Something that needs the owner: it stays until a new run starts. */
@@ -1100,6 +1109,7 @@ export class Trader {
       mismatch: null,
       halt: null,
       started: false,
+      isMoving: false,
       hasNews: false,
       shown: null,
       list: null,
@@ -1110,6 +1120,7 @@ export class Trader {
     this.clearLost(look)
     this.takeResults(look)
     this.decide(look)
+    this.followMarkets(look)
     if (this.mayTrade(look)) {
       this.trade(look)
       look.renews = ordersToRenew(look.draft.ledger, now).filter(({ order }) =>
@@ -1263,7 +1274,13 @@ export class Trader {
     if (!saved) return
     let venue: Venue
     try {
-      venue = this.options.open(saved.mode, saved.account, now, this.ownGroups)
+      venue = this.options.open(
+        saved.mode,
+        saved.account,
+        now,
+        this.ownGroups,
+        shardOf(saved)
+      )
     } catch (error) {
       const problem = sentence(reasonOf(error))
       if (problem !== this.venueProblem)
@@ -1341,6 +1358,8 @@ export class Trader {
     this.venue = null
     this.cash = new CashWatch()
     this.cashElsewhere = null
+    // The next place to trade is asked for it at once.
+    this.asked.delete("elsewhere")
     this.fresh = null
     this.venueState = "none"
     this.venueProblem = why
@@ -2987,6 +3006,83 @@ export class Trader {
     this.say("info", "mode_changed", `Changing to ${MODE_WORDS[next]}.`)
   }
 
+  /**
+   * Goes where Kalshi lists what the bot trades next. Kalshi runs several exchanges
+   * side by side and keeps the cash, orders and positions of an account apart on
+   * each, and it may list new markets on another one than before. A place to trade
+   * is on one of them for life. So the bot opens a new one on the other exchange,
+   * once nothing of its own is left on the old one. Until then it buys nothing more
+   * there: otherwise strategies whose markets stay could hold it back for ever.
+   *
+   * The run goes on. The books take the cash that lies on the other exchange, as
+   * after a payment. What a person holds by hand on the old one is out of their sight.
+   */
+  private followMarkets(look: Look): void {
+    const { draft, now } = look
+    const next = this.nextShard(draft, now)
+    this.isLeaving = next !== null && next !== shardOf(draft)
+    if (!this.isLeaving || next === null || this.phase !== "holding") return
+    const isDone =
+      openOrders(draft.ledger).length === 0 &&
+      look.held.length === 0 &&
+      sharedMarkets(draft.shares).length === 0
+    if (!isDone) return
+    for (const { ticker } of openPositions(draft.account))
+      draft.account = withPosition(draft.account, flatPosition(ticker))
+    draft.byHand = {}
+    draft.shard = next
+    this.isLeaving = false
+    look.isMoving = true
+    look.after.push(() => {
+      this.dropVenue(now, null)
+      // What the old exchange said since this look began about what the account holds there. The books are no longer about that.
+      this.inbox = this.inbox.filter(({ kind }) => kind !== "positions")
+      this.differedAt = null
+      this.startVenue(now)
+      this.say(
+        "info",
+        "exchange_changed",
+        `Kalshi lists the next contracts on its exchange number ${next}. The bot trades there from now on, with the cash that lies there.`
+      )
+    })
+  }
+
+  /** Where Kalshi lists what the run on duty, or else the chosen plan, trades next. Null on paper, and while nobody can say. */
+  private nextShard({ mode, run }: Books, now: number): number | null {
+    if (mode === "paper") return null
+    const { plan } = this.control
+    const legs =
+      run?.endedTs === null
+        ? this.legsOf(run)
+        : plan
+          ? legsOf(plan, this.options.series ?? {})
+          : []
+    return shardToTrade(legs, this.specs.values(), now)
+  }
+
+  /** Whether nothing can be bought on a market because of where Kalshi lists it: not where the bot is, or where it is about to leave. */
+  private isOutOfReach(books: Books, { shard }: MarketSpec): boolean {
+    if (books.mode === "paper") return false
+    return (
+      this.isLeaving || (shard !== UNKNOWN_SHARD && shard !== shardOf(books))
+    )
+  }
+
+  /** The same for the status, in words. Null while every strategy can buy. */
+  private reachWords(saved: Books, now: number): string | null {
+    const { run } = saved
+    if (saved.mode === "paper" || run?.endedTs !== null) return null
+    if (this.isLeaving)
+      return "Kalshi lists the next contracts in another part of your account. The bot goes there once the last results are in."
+    const isAway = this.legsOf(run).some((leg) => {
+      const shard = shardToTrade([leg], this.specs.values(), now)
+      return shard !== null && shard !== shardOf(saved)
+    })
+    return isAway
+      ? "Kalshi lists the contracts of some strategies in another part of your account. The bot trades in one part at a time, the one with the contracts of the first strategy."
+      : null
+  }
+
   /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
     const { draft } = look
@@ -3033,13 +3129,14 @@ export class Trader {
     })
   }
 
-  private mayTrade({ draft, started }: Look): boolean {
+  private mayTrade({ draft, started, isMoving }: Look): boolean {
     return (
       this.phase === "holding" &&
       draft.run?.endedTs === null &&
       this.venueState === "ready" &&
       !this.isResuming &&
       !started &&
+      !isMoving &&
       this.blocked === null
     )
   }
@@ -3336,14 +3433,18 @@ export class Trader {
       // The account holds one position on a market for all strategies together, and for a person who trades there by hand.
       const held = draft.account.positions[ticker] ?? flatPosition(ticker)
       const before = draft.rules[memory] ?? NEW_RULE_STATE
-      // Nobody vouches for the price of this coin right now. What is held there can still be sold.
-      const isBlind =
-        (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !== null
-      const mayOpen = this.closingOnly === null && !isBlind
+      // No order can go to that market, or nobody vouches for the price of its coin right now. What is held there can still be sold.
+      const hindrance = this.isOutOfReach(draft, spec)
+        ? "exchange"
+        : (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !==
+            null
+          ? "no_odds"
+          : null
+      const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
         this.cancelOpening(look, view, rule, held)
         // A rule that buys in turns never sells. Its turn stays open until it is too late for it.
-        if (isBlind && rule.every !== undefined) {
+        if (hindrance !== null && rule.every !== undefined) {
           const missed =
             this.closingOnly === null
               ? this.tracer(leg.id).look(
@@ -3352,7 +3453,7 @@ export class Trader {
                   before,
                   view,
                   undefined,
-                  "no_odds"
+                  hindrance
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
@@ -4649,6 +4750,7 @@ export class Trader {
       this.trouble ??
       commands ??
       exchange ??
+      this.reachWords(saved, now) ??
       (nights && run
         ? nightsProblem(
             this.legsOf(run).map(({ rule }) => rule),

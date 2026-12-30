@@ -14,6 +14,7 @@
  * which strategy made it.
  */
 import type { BotPlan, EdgeStatus } from "./bot"
+import { UNKNOWN_SHARD } from "./market"
 import type { MarketSpec } from "./market"
 import type { StakeShares } from "./money"
 import type { Position } from "./orders"
@@ -135,6 +136,36 @@ export const marketOf = (
         ({ series }) => series === EVERY_SERIES || series === seriesTicker
       ) ?? null)
     : null
+
+/**
+ * The exchange (`MarketSpec.shard`) that a bot has to be on to trade these legs:
+ * the one that lists the next market of the first leg. Kalshi runs several side by
+ * side, keeps the cash, orders and positions of an account apart on each, and may
+ * list new markets on another one than before. A bot is on one at a time, so the
+ * first leg decides, and legs whose markets are elsewhere wait.
+ *
+ * Null while no market of the first leg is listed, as for a moment between two
+ * windows, and when Kalshi does not say where it is. Then the bot stays where it
+ * is: what the other legs trade must not draw it away and back again at the end of
+ * every window.
+ */
+export function shardToTrade(
+  legs: readonly Pick<TradedLeg, "rule" | "markets">[],
+  specs: Iterable<MarketSpec>,
+  now: number
+): number | null {
+  const [first] = legs
+  if (!first) return null
+  let next: MarketSpec | null = null
+  for (const spec of specs)
+    if (
+      spec.closeTs > now &&
+      (next === null || spec.closeTs < next.closeTs) &&
+      marketOf(first, spec) !== null
+    )
+      next = spec
+  return next === null || next.shard === UNKNOWN_SHARD ? null : next.shard
+}
 
 const LEG_ID = /^[a-z0-9]{1,8}$/
 

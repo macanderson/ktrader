@@ -2,7 +2,7 @@
  * Turns Kalshi's payloads into the types the rest of ktrader uses: integer
  * units, YES prices, epoch milliseconds. Safe in the browser.
  */
-import { DOLLAR, PRICE_ONE, WHOLE_CENTS } from "@ktrader/core"
+import { DOLLAR, PRICE_ONE, UNKNOWN_SHARD, WHOLE_CENTS } from "@ktrader/core"
 import type {
   Book,
   FeeSchedule,
@@ -137,7 +137,7 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     floorInclusive: strikeTypeOf(row) !== "greater",
     bands: bandsFrom(row),
     fees: context.fees,
-    shard: optional(readNumber, row, "exchange_index") ?? 0,
+    shard: optional(readNumber, row, "exchange_index") ?? UNKNOWN_SHARD,
     // A status Kalshi has not told us about is not one to trade in.
     status: STATUSES[readText(row, "status")] ?? "paused",
     ...ending,

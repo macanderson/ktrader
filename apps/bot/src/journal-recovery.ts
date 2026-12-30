@@ -8,6 +8,7 @@
  * died. The start of the place to trade then finds out what it filled, and the
  * trader books that. So there is one way to take in a lost order, not two.
  */
+import { UNKNOWN_SHARD } from "@ktrader/core"
 import type { MarketSpec, OrderStatus } from "@ktrader/core"
 import type { TrackedOrder } from "@ktrader/core/risk/order-machine"
 import { NEW_RULE_STATE, sinceTurn } from "@ktrader/core/sim/rule-engine"
@@ -17,25 +18,24 @@ import { memoryStore, readBotState, replaceBotState } from "@ktrader/db"
 import type { KalshiHosts } from "@ktrader/kalshi/hosts"
 import { orderReportFrom } from "@ktrader/kalshi/order-wire"
 import type { OrderReport } from "@ktrader/kalshi/order-wire"
-import { Portfolio } from "@ktrader/kalshi/portfolio"
+import { CRYPTO_SHARD, Portfolio } from "@ktrader/kalshi/portfolio"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
 import { legOfOrder } from "./legs"
 import type { Log } from "./log"
-import { booksOf, runIdOf } from "./saved"
+import { booksOf, runIdOf, shardOf } from "./saved"
+import type { Books } from "./saved"
 
 /** Our clock and Kalshi's may differ by less than this. Orders that the books know are left out by their ids. */
 const EARLIER_MS = 60_000
 /** The last order of a holder has arrived this long before its lease ends, or never will: `ROOM_MS` less the 30 seconds that Kalshi takes a signature. */
 const ARRIVED_MS = 5_000
-/** The exchange that lists the markets the bot trades: the same as the gateway's. */
-const SHARD = 2
 
 /** What is asked of an exchange here. All of it only reads. */
 export interface OrderBookkeeper {
-  /** Every order on the account from `fromTs` on. Throws unless the list is complete up to `untilTs`. */
+  /** Every order on the account from `fromTs` on, on all of Kalshi's exchanges. Throws unless the list is complete up to `untilTs`. */
   orders(fromTs: number, untilTs: number): Promise<OrderReport[]>
   market(ticker: string): Promise<MarketSpec | null>
 }
@@ -59,14 +59,16 @@ export function kalshiBookkeeper(
     timeoutMs: 5_000,
     tries: 2,
   })
-  const portfolio = new Portfolio(rest, SHARD, subaccount ?? 0)
+  const portfolio = new Portfolio(rest, CRYPTO_SHARD, subaccount ?? 0)
   return {
     async orders(fromTs, untilTs) {
       // Read first: the list that comes after it is at least as new.
       const asOf = await portfolio.asOf()
       if (asOf < untilTs)
         throw new Error("Kalshi's list of our orders is not complete yet.")
-      return (await portfolio.orders({ fromTs })).map(orderReportFrom)
+      // The bot may have gone to another exchange since the last copy of its books.
+      const rows = await portfolio.orders({ fromTs, everywhere: true })
+      return rows.map(orderReportFrom)
     },
     async market(ticker) {
       const rows = await rest.markets({ tickers: [ticker] })
@@ -124,12 +126,16 @@ export function bookRecovery({ bookkeeper, log }: RecoveryOptions) {
   }
 }
 
-/** The books with every order in them that one of their runs sent and that they do not know. */
+/**
+ * The books with every order in them that one of their runs sent and that they do
+ * not know. They go on where the newest of these went: the bot is on one of
+ * Kalshi's exchanges at a time, and looks for its orders there.
+ */
 export async function withLostOrders(
-  saved: BotSaved,
+  saved: BotSaved & Pick<Books, "shard">,
   reports: readonly OrderReport[],
   market: (ticker: string) => Promise<MarketSpec | null>
-): Promise<{ saved: BotSaved; count: number }> {
+): Promise<{ saved: BotSaved & Pick<Books, "shard">; count: number }> {
   const { books } = booksOf(saved)
   const runIds = [
     ...(books.run ? [books.run.id] : []),
@@ -141,6 +147,7 @@ export async function withLostOrders(
   /** The turns that were counted, so that two orders of one turn count once. */
   const turns = new Set<string>()
   let count = 0
+  let newest: { ts: number; shard: number } | null = null
   for (const report of reports) {
     const { clientId, ticker } = report
     if (clientId === null || Object.hasOwn(ledger, clientId)) continue
@@ -158,6 +165,10 @@ export async function withLostOrders(
     const spec = markets[ticker] ?? (await market(ticker))
     if (spec === null)
       throw new Error(`Kalshi does not say what the market ${ticker} is.`)
+    const ts = report.createdTs ?? 0
+    const { shard } = spec
+    if (shard !== UNKNOWN_SHARD && (newest === null || ts > newest.ts))
+      newest = { ts, shard }
     if (isKept) {
       markets[ticker] = spec
       ledger[clientId] = trackedFrom(clientId, report, isSale)
@@ -182,7 +193,17 @@ export async function withLostOrders(
     }
     rules[key] = { ...before, entries, sent: Math.max(before.sent, number) }
   }
-  return { saved: { ...saved, ledger, markets, rules }, count }
+  const shard = newest?.shard ?? shardOf(books)
+  return {
+    saved: {
+      ...saved,
+      ledger,
+      markets,
+      rules,
+      ...(shard !== shardOf(books) && { shard }),
+    },
+    count,
+  }
 }
 
 function trackedFrom(

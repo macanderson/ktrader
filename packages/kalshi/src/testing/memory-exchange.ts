@@ -2,6 +2,9 @@
  * A small exchange in memory, for tests: order books, orders, fills, positions,
  * money and order groups, following Kalshi's documented rules. No network. Our
  * own orders stand last in the queue at their price, so tests never fill too easily.
+ *
+ * Kalshi runs several exchanges side by side. A market is on the one that its
+ * `shard` names, and an order there spends the money that lies there.
  */
 import { isValidPrice, paidFor, PRICE_ONE, tradeFee } from "@ktrader/core"
 import type {
@@ -51,6 +54,8 @@ export interface NewOrder {
 
 export interface MockOrder extends NewOrder {
   subaccount: number
+  /** The exchange of its market. */
+  shard: number
   orderId: string
   filled: Qty
   status: "resting" | "canceled" | "executed"
@@ -65,7 +70,7 @@ export interface MockFill {
   id: string
   order: Pick<
     MockOrder,
-    "orderId" | "clientId" | "ticker" | "book" | "subaccount"
+    "orderId" | "clientId" | "ticker" | "book" | "subaccount" | "shard"
   >
   price: Price
   qty: Qty
@@ -78,7 +83,7 @@ export interface MockFill {
 
 export interface MockGroup {
   id: string
-  /** Kalshi runs several exchanges side by side. The Bitcoin markets are on 2. */
+  /** It takes orders of this exchange only. */
   shard: number
   subaccount: number
   limit: Qty
@@ -103,13 +108,15 @@ export interface AccountView {
   orders: MockOrder[]
   fills: MockFill[]
   positions: Position[]
-  /** On the exchange of these markets. */
+  /** By exchange. */
+  money: Map<number, Micros>
+  /** The part of it on `CRYPTO_EXCHANGE`. */
   cash: Micros
-  /** On Kalshi's main exchange. */
+  /** The part of it on `MAIN_EXCHANGE`. */
   elsewhere: Micros
 }
 
-/** Kalshi's exchanges by number: the main one, and the one that the crypto markets trade on. */
+/** Kalshi's exchanges by number: the main one, and the one that lists the crypto markets. A test lists markets on another one by their `shard`. */
 export const MAIN_EXCHANGE = 0
 export const CRYPTO_EXCHANGE = 2
 /** The subaccount that every account has, and that Kalshi's app trades in. */
@@ -117,18 +124,14 @@ export const MAIN_ACCOUNT = 0
 
 /** What one subaccount has of its own. */
 interface Wallet {
-  cash: Micros
-  elsewhere: Micros
-  isFunded: boolean
+  /** By exchange. One that is missing never had any, and Kalshi refuses an order there with another code. */
+  money: Map<number, Micros>
   positions: Map<string, Position>
 }
 
 /** All subaccounts at one moment. */
 interface Past extends Pick<AccountView, "ts" | "orders" | "fills"> {
-  wallets: Map<
-    number,
-    Pick<AccountView, "cash" | "elsewhere"> & { positions: Position[] }
-  >
+  wallets: Map<number, Pick<AccountView, "money" | "positions">>
 }
 
 /** Money that moves from one of Kalshi's exchanges to another, inside one subaccount. */
@@ -182,28 +185,28 @@ export class MemoryExchange {
     this.remember()
   }
 
-  /** The main account's money on the exchange of these markets. Its orders spend this and nothing else. */
+  /** The main account's money on `CRYPTO_EXCHANGE`. An order there spends this and nothing else. */
   get cash(): Micros {
-    return this.wallet(MAIN_ACCOUNT).cash
+    return this.wallet(MAIN_ACCOUNT).money.get(CRYPTO_EXCHANGE) ?? 0
   }
   set cash(amount: Micros) {
-    this.wallet(MAIN_ACCOUNT).cash = amount
+    this.wallet(MAIN_ACCOUNT).money.set(CRYPTO_EXCHANGE, amount)
   }
 
-  /** The main account's money on Kalshi's main exchange. No order here can spend it. */
+  /** The main account's money on `MAIN_EXCHANGE`. */
   get elsewhere(): Micros {
-    return this.wallet(MAIN_ACCOUNT).elsewhere
+    return this.wallet(MAIN_ACCOUNT).money.get(MAIN_EXCHANGE) ?? 0
   }
   set elsewhere(amount: Micros) {
-    this.wallet(MAIN_ACCOUNT).elsewhere = amount
+    this.wallet(MAIN_ACCOUNT).money.set(MAIN_EXCHANGE, amount)
   }
 
-  /** False for an account that never had money on the exchange of these markets. Kalshi answers such an account in another way. */
-  get isFunded(): boolean {
-    return this.wallet(MAIN_ACCOUNT).isFunded
-  }
-  set isFunded(is: boolean) {
-    this.wallet(MAIN_ACCOUNT).isFunded = is
+  /** The exchanges that matter here, by number: the two named above, and every one that a market is on. */
+  exchanges(): number[] {
+    const shards = [...this.markets.values()].map(({ shard }) => shard)
+    return [...new Set([MAIN_EXCHANGE, CRYPTO_EXCHANGE, ...shards])].sort(
+      (a, b) => a - b
+    )
   }
 
   /** The owner makes a numbered subaccount and moves money into it. */
@@ -216,12 +219,9 @@ export class MemoryExchange {
     this.remember()
   }
 
-  /** Every subaccount and whether it has a place on the exchange of these markets, the main account first. */
-  subaccounts(): { subaccount: number; isFunded: boolean }[] {
-    return [...this.wallets].map(([subaccount, { isFunded }]) => ({
-      subaccount,
-      isFunded,
-    }))
+  /** The number of every subaccount, the main account first. */
+  subaccounts(): number[] {
+    return [...this.wallets.keys()]
   }
 
   private wallet(subaccount: number): Wallet {
@@ -281,6 +281,9 @@ export class MemoryExchange {
     const group = input.groupId === null ? null : this.group(input.groupId)
     if (group && group.subaccount !== subaccount)
       throw new Refusal(404, "not_found")
+    const { shard } = market
+    if (group && group.shard !== shard)
+      throw new Refusal(404, "order_group_not_found")
     if (group?.tripped)
       throw new Refusal(400, "exceeded_order_group_contracts_limit")
     const across = this.levels(ticker, other(book))[0]?.[0]
@@ -291,16 +294,18 @@ export class MemoryExchange {
     const qty = input.reduceOnly ? closing : input.qty
     const each = book === "bid" ? price : PRICE_ONE - price
     const opening = qty - closing
-    if (opening > 0 && !wallet.isFunded)
+    const cash = wallet.money.get(shard)
+    if (opening > 0 && cash === undefined)
       throw new Refusal(404, "insufficient_shard_balance")
     // Kalshi's documentation does not say what it holds back for an order. The harder case: the worst price and the fee at it.
     const held = each * opening + tradeFee(each, opening, market.fees, "taker")
-    if (opening > 0 && held > wallet.cash)
+    if (opening > 0 && held > (cash ?? 0))
       throw new Refusal(400, "insufficient_balance")
 
     const order: MockOrder = {
       ...input,
       subaccount,
+      shard,
       orderId: this.id("order"),
       filled: 0,
       status: "resting",
@@ -341,6 +346,11 @@ export class MemoryExchange {
     this.expire()
     if (this.paused === "exchange") throw new Refusal(409, "exchange_is_paused")
     return this.drop(this.waiting(orderId, subaccount))
+  }
+
+  /** The exchange that an order is on. Null for an order that nobody placed. */
+  shardOf(orderId: string): number | null {
+    return this.orders.get(orderId)?.shard ?? null
   }
 
   private waiting(orderId: string, subaccount?: number): MockOrder {
@@ -419,9 +429,9 @@ export class MemoryExchange {
     for (const wallet of this.wallets.values()) {
       const position = wallet.positions.get(ticker)
       if (!position) continue
-      wallet.cash +=
-        Math.abs(position.qty) *
-        paidFor(position.qty > 0 ? "yes" : "no", result)
+      const { qty } = position
+      const paid = Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result)
+      add(wallet, market.shard, paid)
       wallet.positions.delete(ticker)
       this.remember()
     }
@@ -489,19 +499,16 @@ export class MemoryExchange {
     }
   }
 
-  /** The account as a test wants it before anything happens: so much on the exchange of these markets, so much on the main one. */
+  /** The account as a test wants it before anything happens: so much on `CRYPTO_EXCHANGE`, so much on `MAIN_EXCHANGE`. */
   open(cash: Micros, elsewhere: Micros = 0): void {
     this.cash = cash
     this.elsewhere = elsewhere
     this.remember()
   }
 
-  /** Somebody pays money in, or takes some out when it is below zero. On the exchange of these markets, unless another one is named. */
+  /** Somebody pays money in, or takes some out when it is below zero. */
   deposit(amount: Micros, shard: number = CRYPTO_EXCHANGE): void {
-    if (shard === CRYPTO_EXCHANGE) {
-      this.cash += amount
-      if (amount > 0) this.isFunded = true
-    } else this.elsewhere += amount
+    add(this.wallet(MAIN_ACCOUNT), shard, amount)
     this.payments.push({
       id: this.id("payment"),
       kind: amount < 0 ? "withdrawal" : "deposit",
@@ -528,8 +535,8 @@ export class MemoryExchange {
   }
 
   /**
-   * Moves money between the main exchange and the exchange of these markets. A
-   * transfer that waits has left where it came from and has not arrived yet.
+   * Moves money from one exchange to another. A transfer that waits has left
+   * where it came from and has not arrived yet.
    */
   transfer(
     input: Pick<MockTransfer, "clientId" | "from" | "to" | "amount"> &
@@ -537,7 +544,7 @@ export class MemoryExchange {
   ): MockTransfer {
     const { clientId, from, to, amount, subaccount = MAIN_ACCOUNT } = input
     const wallet = this.wallet(subaccount)
-    const known = [MAIN_EXCHANGE, CRYPTO_EXCHANGE]
+    const known = this.exchanges()
     if (!known.includes(from) || !known.includes(to) || from === to)
       throw new Refusal(400, "invalid_parameters", "exchange shard")
     if (!Number.isSafeInteger(amount) || amount <= 0)
@@ -547,8 +554,8 @@ export class MemoryExchange {
         clientId !== null && one.clientId === clientId && one.from === from
     )
     if (isRepeat) throw new Refusal(409, "transfer_already_exists")
-    const there = from === CRYPTO_EXCHANGE ? wallet.cash : wallet.elsewhere
-    if (amount > there) throw new Refusal(400, "insufficient_balance")
+    if (amount > (wallet.money.get(from) ?? 0))
+      throw new Refusal(400, "insufficient_balance")
     const transfer: MockTransfer = {
       id: this.id("transfer"),
       subaccount,
@@ -589,14 +596,15 @@ export class MemoryExchange {
     const ts = this.now() - lagMs
     const past = this.history.filter((one) => one.ts <= ts).at(-1)
     const number = subaccount ?? MAIN_ACCOUNT
-    const { cash, elsewhere } = this.wallet(number)
+    const { money = new Map(this.wallet(number).money), positions = [] } =
+      past?.wallets.get(number) ?? {}
     const isAsked = (one: { subaccount: number }): boolean =>
       subaccount === null || one.subaccount === subaccount
     return {
-      positions: [],
-      cash,
-      elsewhere,
-      ...past?.wallets.get(number),
+      positions,
+      money,
+      cash: money.get(CRYPTO_EXCHANGE) ?? 0,
+      elsewhere: money.get(MAIN_EXCHANGE) ?? 0,
       ts,
       orders: past?.orders.filter(isAsked) ?? [],
       fills: past?.fills.filter(({ order }) => isAsked(order)) ?? [],
@@ -656,7 +664,7 @@ export class MemoryExchange {
       fees: 0,
     }
     wallet.positions.set(order.ticker, position)
-    wallet.cash += addTrade(position, order.book, price, qty) - fee
+    add(wallet, order.shard, addTrade(position, order.book, price, qty) - fee)
     position.fees += fee
     order.filled += qty
     order.fees[role] += fee
@@ -735,12 +743,8 @@ export class MemoryExchange {
     const { fills } = this
     const orders = [...this.orders.values()]
     const wallets: Past["wallets"] = new Map()
-    for (const [subaccount, { cash, elsewhere, positions }] of this.wallets)
-      wallets.set(subaccount, {
-        cash,
-        elsewhere,
-        positions: [...positions.values()],
-      })
+    for (const [subaccount, { money, positions }] of this.wallets)
+      wallets.set(subaccount, { money, positions: [...positions.values()] })
     const ts = this.now()
     this.history.push(structuredClone({ ts, orders, fills, wallets }))
     // Nobody asks for anything older than a few minutes.
@@ -753,17 +757,15 @@ export class MemoryExchange {
 }
 
 const walletWith = (cash: Micros, elsewhere: Micros): Wallet => ({
-  cash,
-  elsewhere,
-  isFunded: true,
+  money: new Map([
+    [MAIN_EXCHANGE, elsewhere],
+    [CRYPTO_EXCHANGE, cash],
+  ]),
   positions: new Map(),
 })
 
-function add(wallet: Wallet, shard: number, amount: Micros): void {
-  if (shard === CRYPTO_EXCHANGE) {
-    wallet.cash += amount
-    if (amount > 0) wallet.isFunded = true
-  } else wallet.elsewhere += amount
+function add({ money }: Wallet, shard: number, amount: Micros): void {
+  money.set(shard, (money.get(shard) ?? 0) + amount)
 }
 
 const other = (side: BookSide): BookSide => (side === "bid" ? "ask" : "bid")

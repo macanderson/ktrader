@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { defaultPlan, isCounted, planFor, planProblem, ruleOf } from "./bot"
 import type { BotPlan } from "./bot"
+import { UNKNOWN_SHARD } from "./market"
 import { moneySizer } from "./money"
 import {
   EVERY_SERIES,
@@ -17,6 +18,7 @@ import {
   rulesOf,
   seriesOfPlan,
   setProblem,
+  shardToTrade,
   shareSizer,
   sizedWith,
   tickerOfRuleKey,
@@ -421,5 +423,63 @@ describe("the leg in an order's id", () => {
     const first = newClientId(orderPrefix(run, "s1"), ticker, 1)
     const second = newClientId(orderPrefix(run, "s2"), ticker, 1)
     expect(first).not.toBe(second)
+  })
+})
+
+describe("shardToTrade", () => {
+  const NOW = 1_000_000
+  const btc = leg({ id: "btc", markets: [{ series: "BTC15", share: 1 }] })
+  const eth = leg({ id: "eth", markets: [{ series: "ETH15", share: 1 }] })
+  const listed = (seriesTicker: string, closeTs: number, shard: number) =>
+    market({
+      ticker: `${seriesTicker}-${closeTs}`,
+      seriesTicker,
+      closeTs,
+      shard,
+    })
+
+  it("stays with the exchange of the open window until it closes, and then follows the next one", () => {
+    const specs = [
+      listed("BTC15", NOW + 900_000, 5),
+      listed("BTC15", NOW + 60_000, 2),
+    ]
+    expect(shardToTrade([btc], specs, NOW)).toBe(2)
+    expect(shardToTrade([btc], specs, NOW + 59_999)).toBe(2)
+    expect(shardToTrade([btc], specs, NOW + 60_000)).toBe(5)
+  })
+
+  it("goes by the first strategy alone, also when its markets close later than those of the others", () => {
+    const specs = [
+      listed("ETH15", NOW + 60_000, 2),
+      listed("BTC15", NOW + 900_000, 5),
+    ]
+    expect(shardToTrade([btc, eth], specs, NOW)).toBe(5)
+    expect(shardToTrade([eth, btc], specs, NOW)).toBe(2)
+  })
+
+  it("says nothing while no market of the first strategy is listed, so that the others do not draw the bot away", () => {
+    const over = listed("BTC15", NOW, 5)
+    const other = listed("ETH15", NOW + 60_000, 2)
+    expect(shardToTrade([btc, eth], [over, other], NOW)).toBeNull()
+    expect(shardToTrade([btc], [], NOW)).toBeNull()
+    expect(shardToTrade([], [over, other], NOW)).toBeNull()
+  })
+
+  it("says nothing when Kalshi did not say where the next market is", () => {
+    const unsaid = listed("BTC15", NOW + 60_000, UNKNOWN_SHARD)
+    const later = listed("BTC15", NOW + 900_000, 5)
+    expect(shardToTrade([btc], [unsaid, later], NOW)).toBeNull()
+  })
+
+  it("looks only at markets of the kind that the rule is for", () => {
+    const hourly = market({
+      ticker: "BTC15-HOUR",
+      seriesTicker: "BTC15",
+      kind: "above",
+      closeTs: NOW + 60_000,
+      shard: 7,
+    })
+    const window = listed("BTC15", NOW + 900_000, 5)
+    expect(shardToTrade([btc], [hourly, window], NOW)).toBe(5)
   })
 })

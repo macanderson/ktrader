@@ -1078,10 +1078,35 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
 Kalshi keeps the cash of an account apart for each of its exchanges, and an order can use only
 what is on the exchange of its market. The bot counts the cash on that one. Once a minute it asks
 for the cash on the others, and the Bot page says how much that is and where a person moves it.
-The bot moves no money. Kalshi does not document on which exchange a deposit lands. A bid that waits in
+The bot moves no money. When all of it is on another exchange, the server sends a message
+(`docs/bot-on-aws.md`). Kalshi does not document on which exchange a deposit lands. A bid that waits in
 the book can hold cash back that the balance still shows. Kalshi does not document at which price.
 
 To keep the bot's money and trades apart from everything else, give it a subaccount.
+
+### When Kalshi lists the contracts on another exchange
+
+The crypto contracts are on exchange 2 (`CRYPTO_SHARD`). Kalshi says that it adds exchanges
+over time and that a listed market does not move, so one day the next contracts of a series
+can be on another one. The bot with real money follows them (`followMarkets` in the trader):
+
+- **It trades on one exchange at a time**, the one with the contract of the plan's first
+  strategy that closes next (`shardToTrade` in `packages/core/src/plan-legs.ts`). When Kalshi
+  does not say where a market is, the bot stays where it is.
+- **It goes there once nothing of its own is open** on the old one. Until then it buys
+  nothing, and its last results come in as always. Then it opens the new exchange like
+  after a start: it asks for the cash, the orders and the positions there, and makes an order
+  group of its own. The run, its record and its edge go on.
+- **What a person holds by hand on the old exchange** stays theirs, and leaves the books.
+- **The number is in `state.json`** as `shard`. It is missing until the bot has gone
+  somewhere for the first time, so an older version reads the same books. That version trades on
+  exchange 2 only.
+- **A set with contracts on two exchanges** trades the ones on the exchange of its first
+  strategy. The Bot page says so, and the count of turns has the others under `exchange`.
+- **After the loss of its disk** the bot asks Kalshi for its orders on all exchanges and goes on
+  where the newest one went.
+
+The cash stays where it was until a person moves it. The paper bot has no exchanges.
 
 ### A subaccount of its own
 
@@ -1157,7 +1182,9 @@ You make the subaccount yourself. Neither the bot nor the web app does any of th
 5. **Move the bot's money to the crypto exchange** inside the main account, on
    [Kalshi's page for it](https://kalshi.com/account/exchange-indexes). Kalshi runs several
    exchanges, and the Bitcoin markets are on number 2.
-6. **Make the subaccount** on exchange 2. The answer has its number. The steps below use 1.
+6. **Make the subaccount** on exchange 2, or on the one that the live log named last
+   ("When Kalshi lists the contracts on another exchange"). The answer has its number. The
+   steps below use 1.
 
    ```bash
    node kalshi.mjs POST /portfolio/subaccounts '{"exchange_index":2}'
@@ -1218,6 +1245,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, restarts, another tool's orders, a refused or missing key       |
 | `shared-account-*.test.ts`        | Real money while people take money out, pay money in, and trade by hand in the same market                        |
 | `cash.test.ts`                    | When the cash is read at the exchange, and what counts after a refusal for lack of money                          |
+| `another-exchange.test.ts`        | Kalshi lists the next contracts on another of its exchanges: the way there and back, and what stays behind        |
 | `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |

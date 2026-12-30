@@ -27,6 +27,9 @@ import {
 } from "./wire"
 import type { Row } from "./wire"
 
+/** The exchange that lists Kalshi's crypto markets, for whoever has not seen one yet. Afterwards `MarketSpec.shard` of the market counts. */
+export const CRYPTO_SHARD = 2
+
 export class Portfolio {
   /** Left out, Kalshi would mean exchange 0 when writing and all subaccounts when reading. */
   private readonly place: { exchange_index: number; subaccount: number }
@@ -71,12 +74,26 @@ export class Portfolio {
     })
   }
 
-  /** Orders from `fromTs` on, or those that wait in a book. The newest come first. */
-  orders(filter: { fromTs?: number; status?: "resting" }): Promise<Row[]> {
-    const { fromTs, status } = filter
+  /**
+   * Orders from `fromTs` on, or those that wait in a book. The newest come first.
+   * With `everywhere` those on Kalshi's other exchanges too, for whoever does not
+   * know where an order went.
+   */
+  orders(filter: {
+    fromTs?: number
+    status?: "resting"
+    everywhere?: boolean
+  }): Promise<Row[]> {
+    const { fromTs, status, everywhere } = filter
     const min_ts = fromTs === undefined ? null : Math.floor(fromTs / 1_000)
+    const { subaccount } = this
     return this.rest.list("/portfolio/orders", "orders", {
-      query: { ...this.place, limit: 1_000, min_ts, status },
+      query: {
+        ...(everywhere ? { subaccount } : this.place),
+        limit: 1_000,
+        min_ts,
+        status,
+      },
     })
   }
 
