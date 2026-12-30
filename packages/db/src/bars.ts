@@ -89,34 +89,32 @@ export function unpackBars(packed: Uint8Array): MarketBars[] {
   )
 
   let at = align(8 + length)
-  const markets = (JSON.parse(json) as Header[]).map(
-    (header): MarketBars => {
-      const { bars, before, nightly, ...rest } = header
-      let next = byteOffset + at
-      const from = (bytes: number): number => {
-        next += bytes
-        return next - bytes
-      }
-      at += sizeOf(header)
-      return {
-        ...rest,
-        index: new Float64Array(buffer, from(bars * 8), bars),
-        history: new Float64Array(buffer, from(before * 8), before),
-        bigNet: new Float32Array(buffer, from(bars * 4), bars),
-        bid: new Uint16Array(buffer, from(bars * 2), bars),
-        ask: new Uint16Array(buffer, from(bars * 2), bars),
-        low: new Uint16Array(buffer, from(bars * 2), bars),
-        high: new Uint16Array(buffer, from(bars * 2), bars),
-        odds: new Uint16Array(buffer, from(bars * 2), bars),
-        ...(nightly && {
-          nightly: {
-            ...nightly,
-            odds: new Uint16Array(buffer, from(bars * 2), bars),
-          },
-        }),
-      }
+  const markets = (JSON.parse(json) as Header[]).map((header): MarketBars => {
+    const { bars, before, nightly, ...rest } = header
+    let next = byteOffset + at
+    const from = (bytes: number): number => {
+      next += bytes
+      return next - bytes
     }
-  )
+    at += sizeOf(header)
+    return {
+      ...rest,
+      index: new Float64Array(buffer, from(bars * 8), bars),
+      history: new Float64Array(buffer, from(before * 8), before),
+      bigNet: new Float32Array(buffer, from(bars * 4), bars),
+      bid: new Uint16Array(buffer, from(bars * 2), bars),
+      ask: new Uint16Array(buffer, from(bars * 2), bars),
+      low: new Uint16Array(buffer, from(bars * 2), bars),
+      high: new Uint16Array(buffer, from(bars * 2), bars),
+      odds: new Uint16Array(buffer, from(bars * 2), bars),
+      ...(nightly && {
+        nightly: {
+          ...nightly,
+          odds: new Uint16Array(buffer, from(bars * 2), bars),
+        },
+      }),
+    }
+  })
   if (at !== byteLength) throw new Error("a file of bars has been cut short")
   return markets
 }

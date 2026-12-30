@@ -70,11 +70,17 @@ it("keeps the odds of the nightly numbers beside the others", () => {
   expect(unpackBars(packBars(nightly))).toEqual(nightly)
 })
 
+/** What these markets were packed into before there were nightly odds. */
+const AS_ALWAYS =
+  "742e7dc47b49d5079e7a6f047d6066697328124fbff1a8d3b21e94be10ed0483"
+
 it("packs markets without nightly odds as it always has", () => {
   const packed = packBars(markets)
   expect(new TextDecoder().decode(packed.subarray(0, 4))).toBe("KTB2")
   expect(createHash("sha256").update(packed).digest("hex")).toBe(AS_ALWAYS)
-  expect(new TextDecoder().decode(packBars(nightly).subarray(0, 4))).toBe("KTB3")
+  expect(new TextDecoder().decode(packBars(nightly).subarray(0, 4))).toBe(
+    "KTB3"
+  )
 })
 
 it("does not care where in memory the file landed", () => {
