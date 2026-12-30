@@ -137,10 +137,14 @@ describe("a look at an hour", () => {
       ...clear,
       isPartial: true,
     })
-    // The owner may set no limit on the age.
+    // The owner may set no limit on the age. A price that never came is missing all the same.
     expect(look(late(HOUR), { maxAge: null })).toMatchObject({
       strike: 50_000,
       isPartial: false,
+    })
+    expect(look(others, { maxAge: null })).toMatchObject({
+      strike: 49_900,
+      isPartial: true,
     })
   })
 
@@ -266,6 +270,23 @@ describe("what lies on an hour already", () => {
     expect(lyingOnHour(itsOwn, RUN, "hour", true, isOfHour).held).toEqual({
       yes: 9.9 * DOLLAR,
       no: null,
+    })
+  })
+
+  it("counts what the strategy bought where another one holds the other side and the account is flat", () => {
+    const books = {
+      ...empty,
+      account: accountWith(),
+      parts: {
+        [low]: {
+          [key("hour")]: held(low, 10, 9.9),
+          [key("other")]: held(low, -10, 0.1),
+        },
+      },
+    }
+    expect(lyingOnHour(books, RUN, "hour", true, isOfHour)).toEqual({
+      held: NOTHING,
+      own: { yes: 9.9 * DOLLAR, no: null },
     })
   })
 

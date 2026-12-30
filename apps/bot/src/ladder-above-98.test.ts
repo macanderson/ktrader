@@ -415,6 +415,15 @@ describe("an order that a limit of the owner's refuses", () => {
   })
 })
 
+it("remembers its purchase as long as the hour is on, however soon it forgets what is over", async () => {
+  const options = { timing: { retireMs: 1_000 } }
+  const { desk, trader } = await ladderBot({}, { options })
+  await until(desk, QUARTER + 70_000, TWO)
+  // Another strike: an order on the same one would have a name that was used before.
+  await until(desk, CLOSE - 1_000, ONE)
+  expect(sentBy(desk, trader)).toEqual([`${strikeAt(49_900)}-1`])
+})
+
 it("forgets the hours that are over, so that its books do not grow for ever", async () => {
   const { desk, trader } = await ladderBot()
   for (let n = 1; n <= 6; n += 1) {
