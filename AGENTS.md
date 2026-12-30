@@ -21,6 +21,7 @@ customers' bots.
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
 | `apps/bot`                      | The trading process: one bot with real money and one on paper. For customers: workers that each run many bots, one isolated trader per bot                                       |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
+| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. Only reads. Outside the pnpm workspace                                                                          |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
@@ -32,6 +33,7 @@ customers' bots.
 | `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |
 | `packages/platform-tests`       | Tests that need several parts of the platform at once                                                                                                                            |
 | `infra`                         | The AWS setup as code (AWS CDK). A project of its own, outside the pnpm workspace                                                                                                |
+| `terraform`                     | The machines, network and storage on AWS, as code (Terraform). It takes over from `infra`                                                                                        |
 | `handoff/`                      | Open work only. May be missing: see "Docs and handoff" below                                                                                                                     |
 | `research/`                     | Python: data download, studies, model fitting. `data/` is git-ignored                                                                                                            |
 | `macanderson/ktrader-contracts` | A private repository: ktrader's own contract types, models and strategies, published as a private package                                                                        |
