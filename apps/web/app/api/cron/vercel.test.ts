@@ -45,6 +45,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/repair/route.ts": () => import("./repair/route"),
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
+  "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
 }
 
 describe("vercel.json", () => {
@@ -84,6 +85,33 @@ describe("vercel.json", () => {
     // The day that the history job saves in one run is read in the next half hour at the latest.
     const watch = settings.crons.find(({ path }) => path.endsWith("/watch"))
     expect(watch?.schedule).toBe("12,42 * * * *")
+  })
+
+  it("judges the candidates twice an hour, on minutes that it shares with no job but the two that run every minute", () => {
+    // A day waits half a day for its data without a word, so the minute itself matters little.
+    const judge = settings.crons.find(({ path }) =>
+      path.endsWith("/candidates")
+    )
+    expect(judge?.schedule).toBe("19,49 * * * *")
+    const hour = Array.from({ length: 60 }, (_, minute) => minute)
+    /** The minutes of the hour on which a schedule starts. */
+    const minutesOf = (schedule: string): number[] =>
+      (schedule.split(" ")[0] ?? "").split(",").flatMap((part) => {
+        if (part === "*") return hour
+        const step = /^\*\/(\d+)$/.exec(part)
+        return step
+          ? hour.filter((minute) => minute % Number(step[1]) === 0)
+          : [Number(part)]
+      })
+    const others = settings.crons
+      .filter(({ path }) => !path.endsWith("/candidates"))
+      .map(({ schedule }) => minutesOf(schedule))
+      .filter((minutes) => minutes.length < hour.length)
+      .flat()
+    expect(others).toContain(7)
+    expect(others).toContain(55)
+    expect(minutesOf(judge?.schedule ?? "")).toEqual([19, 49])
+    for (const minute of [19, 49]) expect(others).not.toContain(minute)
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

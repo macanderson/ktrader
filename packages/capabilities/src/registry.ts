@@ -764,6 +764,7 @@ export const CAPABILITIES = {
         "repair",
         "scores",
         "watch",
+        "candidates",
       ]),
     }),
   }),
