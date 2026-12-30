@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
+import { expectNoSidewaysScroll } from "./news-flow.support"
 import { accessibilityProblems, seen, test } from "./support"
 
 /**
@@ -36,10 +37,40 @@ async function settled(page: Page): Promise<Locator> {
 }
 
 async function looksRight(page: Page, name: string): Promise<void> {
+  await expectNoSidewaysScroll(page)
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: `${SCREENS}/${test.info().project.name}/${name}.png`,
     fullPage: true,
+  })
+}
+
+/**
+ * The numbers of a strategy scroll sideways where the screen is narrow. While they
+ * do, the keyboard has to reach them: the box is a stop for the Tab key and the
+ * arrow keys move it. A box that shows everything is no stop.
+ */
+async function reachedByKeyboard(numbers: Locator): Promise<void> {
+  const scrolls = await numbers.evaluate(
+    (box) => box.scrollWidth > box.clientWidth
+  )
+  // Eight columns never fit on a phone.
+  if (test.info().project.name === "phone") expect(scrolls).toBe(true)
+  if (!scrolls) {
+    await expect(numbers).not.toHaveAttribute("tabindex")
+    return
+  }
+  await expect(numbers).toHaveAttribute("tabindex", "0")
+  await numbers.focus()
+  await expect(numbers).toBeFocused()
+  await numbers.page().keyboard.press("ArrowRight")
+  await expect
+    .poll(() => numbers.evaluate((box) => box.scrollLeft))
+    .toBeGreaterThan(0)
+  // Back to where a reader starts, for the picture.
+  await numbers.evaluate((box) => {
+    box.scrollLeft = 0
+    box.blur()
   })
 }
 
@@ -71,6 +102,9 @@ test.describe("Strategies", () => {
     ).toHaveCount(1)
     await expect(traded).toContainText("its test on Bitcoin made")
     await expect(traded).toContainText("Too few trades on Bitcoin to compare")
+    await reachedByKeyboard(
+      traded.getByRole("group", { name: "Results of Learned odds 5" })
+    )
     // Money is in dollars, and a range is said in words.
     await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
@@ -131,6 +165,11 @@ test.describe("Strategies", () => {
     await expect(
       strategy.getByRole("rowheader", { name: "Ethereum test", exact: true })
     ).toHaveCount(1)
+    await reachedByKeyboard(
+      strategy.getByRole("group", {
+        name: "Results of Learned odds 5: favorites, pays up to 10¢ more",
+      })
+    )
     await expect(
       strategy.getByRole("link", { name: "Test it" })
     ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%405")

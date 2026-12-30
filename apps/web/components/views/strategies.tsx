@@ -123,7 +123,7 @@ function Version({
           <TestLink strategy={ref} />
         </div>
       </div>
-      <StrategyResults row={row} />
+      <StrategyResults row={row} title={label} />
       {rule.order.kind === "wait" && (
         <p className="text-ui text-muted-foreground">
           Its orders wait, and a test cannot know whether they would have been

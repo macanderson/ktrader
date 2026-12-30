@@ -37,7 +37,7 @@ export function TestedStrategy({
     >
       {result !== null ? (
         <div className="grid gap-5">
-          <StrategyResults row={result.row} />
+          <StrategyResults row={result.row} title={result.title} />
           <AssignButtons
             strategy={result.row.ref}
             label={result.title}
