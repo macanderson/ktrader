@@ -164,6 +164,12 @@ describe("a result in dollars", () => {
     expect(f.betweenEach(1000, 500)).toBe("between $0.050 and $0.150")
   })
 
+  it("fits the same range into a column", () => {
+    expect(f.rangeEach(230, 110)).toBe("$0.012 to $0.034")
+    expect(f.rangeEach(125, 215)).toBe("\u2212$0.009 to $0.034")
+    expect(f.rangeEach(1000, 500)).toBe("$0.050 to $0.150")
+  })
+
   it("calls a loss a loss", () => {
     expect(f.betweenEach(125, 215)).toBe(
       "between a loss of $0.009 and a profit of $0.034"

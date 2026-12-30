@@ -161,6 +161,14 @@ export function betweenEach(average: number, margin: number): string {
   return `between ${named(low)} and ${named(high)}`
 }
 
+/** The same for a narrow column: "$0.012 to $0.034", "\u2212$0.009 to $0.034". */
+export function rangeEach(average: number, margin: number): string {
+  const low = average - margin
+  const high = average + margin
+  const decimals = Math.max(eachDecimals(low), eachDecimals(high))
+  return `${eachDollars(low, decimals)} to ${eachDollars(high, decimals)}`
+}
+
 /** Three significant digits: "980", "6.42K", "53.3K", "1.25M". */
 export function compact(value: number): string {
   const size = Math.abs(value)
