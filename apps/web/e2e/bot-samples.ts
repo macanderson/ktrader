@@ -70,16 +70,21 @@ import {
   getViewer,
   memoryStore,
   NO_SIGNALS,
+  publishDataset,
   readBotControl,
   recordTrial,
   saveBotHistory,
   saveRule,
+  saveShard,
+  updateDocument,
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
 import { outcomes } from "@ktrader/db/schema"
 import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
+import { scoresDocument } from "@ktrader/live/scores"
+import { windowAt } from "@ktrader/live/testing/fake-past"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
 import { sendCommand } from "../app/api/bot/service"
@@ -979,6 +984,7 @@ async function writeResults(
   viewer: Viewer
 ): Promise<void> {
   await writeScoredRun(store, viewer)
+  await writeNightlyTests(store, viewer)
   const through = BOT_SAMPLE_NOW - HOUR
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
@@ -1004,6 +1010,76 @@ async function writeResults(
 
 /** The owner's saved rule, "My patient one": the paper bot's rule with a longer wait. */
 const ownRule = (): Rule => ({ ...defaultPlan().rule, cooldown: 120 })
+
+/**
+ * What a night's test left on Bitcoin's 15-minute days: scores for one version of
+ * the catalog, lower than those of the saved rule, and words for one that could
+ * not be tested. The numbers are made up.
+ */
+async function writeNightlyTests(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<void> {
+  const shard = await saveShard(store, "btc-15m", [
+    windowAt(BOT_SAMPLE_NOW - HOUR, 0.5),
+  ])
+  await publishDataset(
+    store,
+    {
+      id: "btc-15m",
+      title: "Bitcoin, 15 minutes",
+      kind: "updown",
+      stepMs: MINUTE,
+      lockedFrom: BOT_SAMPLE_NOW,
+      source: "Made up for a test.",
+    },
+    [shard]
+  )
+  const about = (hash: string) => ({
+    parts: [{ hash, share: 1 }],
+    testedTs: BOT_SAMPLE_NOW - 2 * HOUR,
+    version: "1",
+    scoring: 1,
+    from: BOT_SAMPLE_NOW - 30 * 24 * HOUR,
+    through: BOT_SAMPLE_NOW - HOUR,
+  })
+  const tested = findVersion("learned-odds@4")
+  const untested = findVersion("learned-odds@3")
+  if (!tested || !untested) throw new Error("The catalog has changed.")
+  const start = 100 * DOLLAR
+  await updateDocument(store, scoresDocument(viewer, "btc-15m"), () => ({
+    strategies: {
+      [tested.hash]: {
+        ...about(tested.hash),
+        days: 30,
+        stats: trialStats(90),
+        verdict: "could_be_luck" as const,
+        account: {
+          start,
+          end: 120 * DOLLAR,
+          days: 30,
+          kScores: {
+            profit: 31,
+            safety: 27,
+            days: 90,
+            paths: 2_000,
+            start,
+            low: 40 * DOLLAR,
+            middle: 210 * DOLLAR,
+            high: 900 * DOLLAR,
+            profitable: 0.6,
+            dead: 0,
+            fall: 0.33,
+          },
+        },
+      },
+      [untested.hash]: {
+        ...about(untested.hash),
+        problem: "This data does not say how large orders were.",
+      },
+    },
+  }))
+}
 
 /** The newest backtest of the saved rule in the record of runs, with the money that it made and its K scores. */
 async function writeScoredRun(

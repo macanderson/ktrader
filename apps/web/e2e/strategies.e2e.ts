@@ -129,6 +129,14 @@ test.describe("Strategies", () => {
     const first = ranking.getByRole("row").nth(1)
     await expect(first).toContainText("My patient one")
     await expect(first).toContainText("47%")
+    // What the night tested stands there too, and what it could not test says why.
+    await expect(ranking).toContainText("$100 became $210")
+    await expect(ranking).toContainText(
+      "This data does not say how large orders were."
+    )
+    await expect(main).toContainText(
+      "ktrader tests every strategy again each night, with $100 to start and the newest days."
+    )
     // Every strategy is in it, the ones that nothing has scored too.
     await expect(ranking).toContainText("Not tested yet")
     await ranking.getByRole("button", { name: "K Safety Score" }).click()
