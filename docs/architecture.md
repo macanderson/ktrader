@@ -118,7 +118,9 @@ trades whatever series its owner's plan names. A row says nothing about what a r
 earns on a coin. A hub is about one series and its coin
 (`createHub({ of })`): the coin's own index, its own contracts, and its own estimate
 from the exchanges' price of that coin. Bitcoin's hub also carries Bitcoin's hourly
-contracts. Each series learns from its own results and keeps its own weights
+contracts. Whoever builds an engine for a hub takes the coin from the hub (`hub.of`),
+as the minute job does. A reading of the index names its coin, and one that names none
+is Bitcoin's. An engine drops the readings of every coin but its own. Each series learns from its own results and keeps its own weights
 (`trust/<series>.json`). A series without two weeks of results of its own has no
 weights. Its odds stay Kalshi's price, so a rule that buys on an edge of those
 odds buys nothing there. Nothing is borrowed from Bitcoin.

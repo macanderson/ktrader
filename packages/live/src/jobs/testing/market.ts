@@ -53,13 +53,15 @@ export function fakeMarket({
       venue,
       ts: Date.now(),
       seenTs: Date.now(),
-      bid: middle - 1,
-      ask: middle + 1,
+      bid: middle * 0.99998,
+      ask: middle * 1.00002,
       last: null,
     })
+    // As close to each other as they are on a quiet day, whatever the coin costs.
+    const apart = price * 0.0001
     const send = (): void => {
-      watch.onQuote(quote("kraken", price - 5))
-      watch.onQuote(quote("bitstamp", price + 5))
+      watch.onQuote(quote("kraken", price - apart))
+      watch.onQuote(quote("bitstamp", price + apart))
     }
     send()
     const timer = setInterval(send, SECOND)
