@@ -181,7 +181,9 @@ export async function advanceTrust(
 }
 
 /** Finished markets, and the moment until which they are all there are. */
-export type Lessons = Pick<NextBars, "bars" | "through">
+export interface Lessons extends Pick<NextBars, "through"> {
+  bars: readonly MarketBars[]
+}
 
 /**
  * Begins the trust in the odds of the nightly numbers with days that are saved, oldest
