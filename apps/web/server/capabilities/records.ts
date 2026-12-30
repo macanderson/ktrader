@@ -193,7 +193,7 @@ export const recordReaders: Pick<
       yourOwn: read.own.map(plainStrategy),
       newestNightlyTest: at(read.testedTs),
       strategiesOfEachBot: read.strategiesOn,
-      isPaperRunUnderWay: read.isPaperRun,
+      isPaperRunUnderWay: read.paperRunEnds !== null,
       problems: read.problems,
     })
   },

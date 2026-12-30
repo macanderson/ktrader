@@ -392,6 +392,14 @@ export function plainReading(
             verdicts: status.paperRecord.verdicts,
           }
         : null,
+      endedPaperRuns:
+        status.endedPaperRuns?.map((one) => ({
+          since: at(one.openedTs),
+          until: at(one.endedTs),
+          totals: one.totals,
+          largestFallDollars: inDollars(one.fall),
+          verdicts: one.verdicts,
+        })) ?? null,
       atRiskDollars: inDollars(status.atRisk),
       profitTodayDollars: inDollars(status.pnlToday),
       profitTotalDollars: inDollars(status.pnlTotal),

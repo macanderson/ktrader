@@ -683,8 +683,8 @@ describe("the paper run", () => {
     expect(startStrategyName(now)).toBe(
       "Learned odds 5: favorites, pays up to 10¢ more"
     )
-    expect(actionWords("arm", now, NOW)[1]).toBe(
-      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings. The trade record stays."
+    expect(actionWords("arm", now, NOW)[1]).toContain(
+      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings."
     )
     expect(actionWords("stop", now, NOW)).toContain(
       "The next start can go on with the paper run."

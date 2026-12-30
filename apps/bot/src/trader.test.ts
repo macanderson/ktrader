@@ -1344,6 +1344,44 @@ describe("the paper run", () => {
     })
   })
 
+  it("leaves what it has shown behind when a start on a strategy ends it", async () => {
+    const { desk, trader, trade, settle } = await begin()
+    await trade(100, 48, 50)
+    await settle("yes")
+    const last = (await desk.status())!
+    expect(last.endedPaperRuns).toEqual([])
+    const { openedTs, totals, fall, verdicts } = last.paperRecord!
+    expect(totals.orders).toBeGreaterThan(0)
+
+    const endedTs = desk.now
+    await armBot(desk.store, OWNER, endedTs, null)
+    await desk.run(8_000)
+    const next = (await desk.status())!
+    expect(next).toMatchObject({
+      state: "running",
+      paperOpenedTs: endedTs,
+      paperRecord: null,
+      endedPaperRuns: [{ openedTs, totals, fall, verdicts }],
+    })
+    expect(next.endedPaperRuns![0]!.endedTs).toBeGreaterThanOrEqual(endedTs)
+
+    // A later run without a result leaves nothing, and the first one stays, over a new process too.
+    await startPaperRun(desk.store, OWNER, desk.now, true)
+    await desk.run(8_000)
+    expect((await desk.status())?.paperRecord).toMatchObject({ verdicts: [] })
+    await armBot(desk.store, OWNER, desk.now, null)
+    await desk.run(8_000)
+    trader.leave()
+    await desk.run(2_000)
+    desk.trader("b")
+    await desk.run(8_000)
+    expect(await desk.status()).toMatchObject({
+      shift: { holder: "b" },
+      paperRecord: null,
+      endedPaperRuns: next.endedPaperRuns,
+    })
+  })
+
   it("has no end of its own", async () => {
     const { desk, trade } = await begin([TICKER], 200)
     await trade(40, 48, 50)

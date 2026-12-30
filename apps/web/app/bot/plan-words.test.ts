@@ -1,5 +1,16 @@
-import type { BotControl, BotPlan } from "@ktrader/core"
+import type {
+  BotControl,
+  BotPlan,
+  BotStatus,
+  BotStatusDetails,
+} from "@ktrader/core"
 import { DEFAULT_LIMITS, planFor } from "@ktrader/core"
+import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
+import {
+  countMarket,
+  openPaperRecord,
+  summaryOf,
+} from "@ktrader/core/go-live/paper-record"
 import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
@@ -19,7 +30,7 @@ import type { BotReading } from "./api"
 import type { SetLeg } from "./plan-set"
 import {
   coinsOf,
-  ENDS_PAPER_RUN,
+  endsPaperRunWords,
   legName,
   madeWords,
   OLD_FOR_SETS,
@@ -271,7 +282,7 @@ describe("what a change of the strategies will do", () => {
 
   it("says where the share is taken from, and when the bot changes over", () => {
     expect(
-      planEditWords({ sizedBy: "edge", trades: true, endsPaperRun: false })
+      planEditWords({ sizedBy: "edge", trades: true, paperRunEnds: null })
     ).toEqual([
       "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
       "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. The shares can add up to more or less than 100%.",
@@ -281,7 +292,7 @@ describe("what a change of the strategies will do", () => {
     const byRule = planEditWords({
       sizedBy: "rule",
       trades: false,
-      endsPaperRun: false,
+      paperRunEnds: null,
     })
     expect(byRule).toHaveLength(3)
     expect(byRule[1]).toContain(RULE_SIZE)
@@ -293,7 +304,7 @@ describe("what a change of the strategies will do", () => {
     const fixed = planEditWords({
       sizedBy: "settings",
       trades: true,
-      endsPaperRun: false,
+      paperRunEnds: null,
     }).join(" ")
     expect(fixed).toContain(SETTINGS)
     expect(fixed).not.toContain(ONE_STAKE)
@@ -338,19 +349,60 @@ describe("what a change of the strategies will do", () => {
       money: paperRunMoney(NOW - 86_400_000),
     })
     expect(run[1]).toContain(SETTINGS)
-    expect(run.at(-1)).toBe(ENDS_PAPER_RUN)
-  })
-
-  it("says that the paper run ends with it, and what the new account starts with", () => {
-    expect(
-      planEditWords({
-        sizedBy: "edge",
-        trades: true,
-        endsPaperRun: true,
-      }).at(-1)
-    ).toBe(
+    expect(run.at(-1)).toBe(
       "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings. The trade record stays."
     )
+  })
+})
+
+describe("what the end of the paper run leaves", () => {
+  const START = NOW - 86_400_000
+  /** The last sentence, for a bot that has reported this. Null for one that has not reported. */
+  const leaves = (status: Partial<BotStatus & BotStatusDetails> | null) => {
+    const { control } = reading(PAPER_RUN_PLAN, {})
+    const words = endsPaperRunWords({
+      control: { ...control, money: paperRunMoney(START) },
+      status: status && ({ mode: "paper", ...status } as BotStatus),
+    })
+    return words?.split("standard trading settings. ")[1]
+  }
+  const nothing = openPaperRecord(START)
+  const counted = countMarket(nothing, {
+    ts: NOW,
+    closeTs: NOW,
+    orders: 3,
+    qty: 30_000,
+    pnl: 1_250_000,
+  })
+  const of = (record: PaperRecord) => ({
+    paperOpenedTs: START,
+    paperRecord: summaryOf(record),
+  })
+
+  it("is its result too, where the bot keeps it", () => {
+    expect(leaves({ ...of(counted), endedPaperRuns: [] })).toBe(
+      "The result of the run and the trade record stay under History."
+    )
+  })
+
+  it("is the trade record alone where an older bot forgets what it counted", () => {
+    expect(leaves(of(counted))).toBe(
+      "The trade record stays. The count and the verdicts of the run go, because this version of the bot does not keep them."
+    )
+  })
+
+  it("is the trade record where nothing was counted yet or nobody knows", () => {
+    const record = "The trade record stays."
+    expect(leaves({ ...of(nothing), endedPaperRuns: [] })).toBe(record)
+    expect(leaves(of(nothing))).toBe(record)
+    // Its account is not open yet.
+    expect(leaves({ ...of(counted), paperOpenedTs: 0 })).toBe(record)
+    expect(leaves(null)).toBe(record)
+  })
+
+  it("is not asked while no paper run is on", () => {
+    const { control } = reading({ kind: "set", legs: [] }, {})
+    expect(endsPaperRunWords({ control, status: null })).toBeNull()
   })
 })
 

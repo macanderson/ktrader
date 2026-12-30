@@ -545,6 +545,9 @@ end of its own. The plan, the money and the limits are in
   Both open a normal paper account, and the page asks first.
 - **Its books go on** over every stop, start and new version of the bot. They are in the
   bot's state as `paperRecord`, and the status has a summary.
+- **After its end** the count and the verdicts stay, in the state and in the status as
+  `endedPaperRuns`: the newest ten runs that had a result. The page has them under
+  History. An older bot forgets them, and the page says so before it ends a run.
 - **A run with older lines** still has a limit for its fall. It is not counted. The next
   start of the paper run begins a new one in its place.
 - **While it is on**, the page changes neither the limits nor the trading settings.
@@ -561,7 +564,7 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 | Tab     | Holds                                                                                                                                                        |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                      |
-| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                                                            |
+| History | What is over: the trade record, every run, the paper runs that ended, profit, orders, the signal log, the live log, commands                                 |
 | Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in

@@ -29,6 +29,7 @@ import {
 } from "@ktrader/core"
 import { hasDefaultLimits, knowsShares } from "@ktrader/core/bot"
 import { sharePercent } from "@ktrader/core/edge-track"
+import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   lookAfter,
   PAPER_LINES,
@@ -60,6 +61,7 @@ import {
   decimal,
   dollars,
   signedCents,
+  signedDollars,
   timeOfDay,
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
@@ -96,7 +98,7 @@ import { withoutNightWords } from "./night-words"
 import { paidDollars, signedPaidDollars } from "./small-money"
 import {
   coinsOf,
-  ENDS_PAPER_RUN,
+  endsPaperRunWords,
   runsSet,
   sentName,
   setName,
@@ -447,16 +449,25 @@ export const eachWords = ({
     ? "No contract yet"
     : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
+const countedWords = (
+  counted: PaperTotals & Pick<PaperVerdict, "fall">
+): string =>
+  `${count(counted.orders)} orders on ${count(counted.days)} ${counted.days === 1 ? "day" : "days"}. ${eachWords(counted)}. Largest fall ${dollars(counted.fall, 0)}.`
+
+/** What a paper run that is over had shown. */
+export const endedRunWords = ({ totals, fall }: EndedPaperRun): string =>
+  `${signedDollars(totals.pnl)} after fees. ${countedWords({ ...totals, fall })}`
+
 /**
  * A verdict as it was given: what it saw, and what its newest orders say by themselves.
  * Their number is said against all orders and not against "the verdict before", because
  * that one can be a deep fall, and `since` does not begin there.
  */
 export function verdictWords(verdict: PaperVerdict): string[] {
-  const { orders, days, fall, since } = verdict
+  const { orders, since } = verdict
   const before = orders - since.orders
   return [
-    `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,
+    countedWords(verdict),
     ...(before === 0
       ? []
       : [
@@ -1060,7 +1071,7 @@ export function actionWords(
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
           control.mode === "live" ? stakeWords(reading) : null,
-          paperRunStart(control) === null ? null : ENDS_PAPER_RUN,
+          endsPaperRunWords(reading),
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null
             ? "Whether the key at Kalshi may trade shows only once the bot starts. If it may not, press Stop before you change the key."

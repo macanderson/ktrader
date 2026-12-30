@@ -115,6 +115,7 @@ import {
   UNKNOWN_SHARD,
   withTurn,
 } from "@ktrader/core"
+import { withEnded } from "@ktrader/core/go-live/ended-paper-runs"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
@@ -3121,12 +3122,17 @@ export class Trader {
 
   /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
-    const { draft } = look
+    const { draft, now } = look
     if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
       this.blocked = ACCOUNT_WAITS
       return
     }
     this.closeRun(look)
+    draft.endedPaperRuns = withEnded(
+      draft.endedPaperRuns,
+      draft.paperRecord,
+      now
+    )
     draft.paperOpenedTs = openedTs
     draft.paperRecord =
       paperRunStart(this.control) === openedTs
@@ -4859,6 +4865,7 @@ export class Trader {
       money: moneyOf(this.control),
       paperOpenedTs: saved.paperOpenedTs,
       paperRecord: saved.paperRecord && summaryOf(saved.paperRecord),
+      endedPaperRuns: saved.endedPaperRuns,
       prices: {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,

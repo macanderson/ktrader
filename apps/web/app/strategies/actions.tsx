@@ -19,7 +19,6 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
-import { ENDS_PAPER_RUN } from "@/app/bot/plan-words"
 import { type BotSide, sidePath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
 import { BOT_NAMES } from "@/components/strategy-results/words"
@@ -96,18 +95,18 @@ interface Asks {
 }
 
 /** What `asksFirst` goes by. */
-type Before = Pick<StrategiesRead, "isPaperRun" | "strategiesOn" | "canAdd">
+type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
 
 /** Null when nothing ends that somebody chose, and for an older bot that trades one strategy at a time. */
 function asksFirst(
   side: BotSide,
-  { isPaperRun, strategiesOn, canAdd }: Before
+  { paperRunEnds, strategiesOn, canAdd }: Before
 ): Asks | null {
-  if (side === "paper" && isPaperRun)
+  if (side === "paper" && paperRunEnds !== null)
     return {
       side,
       title: "End the paper run?",
-      text: `The paper bot is on the paper run, which trades one frozen rule. ${ENDS_PAPER_RUN}`,
+      text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
       yes: "End the run and assign",
       canAdd: false,
     }
@@ -134,7 +133,7 @@ export function AssignButtons({
   strategy,
   label,
   assigned,
-  isPaperRun,
+  paperRunEnds,
   strategiesOn,
   canAdd,
   onAssigned,
@@ -170,7 +169,7 @@ export function AssignButtons({
               onClick={() => {
                 forget()
                 const first = asksFirst(side, {
-                  isPaperRun,
+                  paperRunEnds,
                   strategiesOn,
                   canAdd,
                 })

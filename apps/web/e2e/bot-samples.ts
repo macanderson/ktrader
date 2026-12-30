@@ -37,6 +37,7 @@ import {
   type BacktestStats,
   type Rule,
 } from "@ktrader/core"
+import { withEnded } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   countMarket,
   openPaperRecord,
@@ -122,7 +123,7 @@ export const BOT_SCENES = [
   "new",
   /** File storage that does not answer. */
   "failed",
-  /** Four months into the paper run, with its first verdict. No database. */
+  /** Four months into the paper run, with its first verdict. Another one was over when it began. No database. */
   "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
@@ -628,6 +629,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
   money: PAPER_SETTINGS.money,
   paperOpenedTs: 0,
   paperRecord: null,
+  endedPaperRuns: [],
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
   positionsCheckedTs: BOT_SAMPLE_NOW - 9 * SECOND,
   quietSinceTs: null,
@@ -648,6 +650,7 @@ const {
   money: _money,
   paperOpenedTs: _openedTs,
   paperRecord: _record,
+  endedPaperRuns: _ended,
   strategy: _strategy,
   openEnds: _openEnds,
   shares: _shares,
@@ -896,6 +899,11 @@ async function writeScene(
       edge: null,
       paperOpenedTs: begun,
       paperRecord: summaryOf(sampleRecord(begun)),
+      endedPaperRuns: withEnded(
+        [],
+        sampleRecord(begun - 130 * 24 * HOUR),
+        begun
+      ),
       cash: PAPER_RUN.bankroll + 600 * DOLLAR,
       worth: PAPER_RUN.bankroll + 600 * DOLLAR,
       atRisk: 0,

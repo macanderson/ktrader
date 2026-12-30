@@ -50,6 +50,7 @@ import {
   type StopReason,
   usesMoney,
 } from "@ktrader/core"
+import { readEndedPaperRuns } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   hasOldLines,
   PAPER_RUN_LIMITS,
@@ -897,10 +898,12 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     nights,
     indexes,
     oldSizes,
+    endedPaperRuns,
     ...rest
   } = saved
   const report = readTurnReport(counts)
   const measured = readSpeedReport(speed)
+  const ended = readEndedPaperRuns(endedPaperRuns)
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
@@ -915,6 +918,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(recordOf(orNull(isMoment))(nights) && { nights }),
     ...(orNull(isText)(indexes) && { indexes }),
     ...(oldSizes === true && { oldSizes }),
+    ...(ended && { endedPaperRuns: ended }),
   }
 }
 

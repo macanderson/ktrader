@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
-import { ENDS_PAPER_RUN, OLD_FOR_SETS } from "../../app/bot/plan-words"
+import { OLD_FOR_SETS } from "../../app/bot/plan-words"
 import { planOfSetup } from "../../app/bot/setups"
 import { writeSetupTests } from "../../e2e/bot-setup-tests"
 import { OPENS_PAPER_RUN, PAPER_RUN_LIMITS_FIXED } from "../../app/bot/words"
@@ -102,12 +102,15 @@ function expectSame(
 }
 
 describe("while the bot is on the paper run", () => {
+  /** No order of it has a result yet. */
+  const ENDS =
+    "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings. The trade record stays."
   beforeEach(() => startPaperRun(tools.store, PAPER, NOW - 1_000, true))
 
   it("says that a start on a strategy ends the run, and what holds then", async () => {
     await stopBot(tools.store, PAPER, NOW - 500)
     const { said, yes } = await card("bot_start", { side: "paper" })
-    expect(said["Paper run"]).toBe(ENDS_PAPER_RUN)
+    expect(said["Paper run"]).toBe(ENDS)
     const after = await yes()
     expect(after.limits).toEqual(PAPER_LIMITS)
     expect(after.money?.bankroll).toBe(DEFAULT_MONEY.bankroll)
@@ -119,7 +122,7 @@ describe("while the bot is on the paper run", () => {
       side: "paper",
       strategy: STRATEGY,
     })
-    expect(said["Paper run"]).toBe(ENDS_PAPER_RUN)
+    expect(said["Paper run"]).toBe(ENDS)
     expect(said["Strategy now"]).not.toBe(said.Strategy)
     expectSame(said, await yes())
   })
@@ -156,7 +159,7 @@ describe("while the bot is on the paper run", () => {
 
   it("says that starting over ends the run", async () => {
     const { said, yes } = await card("bot_start_over", { strategy: STRATEGY })
-    expect(said["Paper account"]).toBe(ENDS_PAPER_RUN)
+    expect(said["Paper account"]).toBe(ENDS)
     expectSame(said, await yes())
   })
 
@@ -165,7 +168,7 @@ describe("while the bot is on the paper run", () => {
       side: "paper",
       strategies: SET,
     })
-    expect(said["Paper run"]).toBe(ENDS_PAPER_RUN)
+    expect(said["Paper run"]).toBe(ENDS)
     expectSame(said, await yes())
   })
 })
