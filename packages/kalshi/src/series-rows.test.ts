@@ -1,8 +1,9 @@
 /**
- * A new coin and a series of another length are one row each, and no code
- * changes. Here rows are added that are not in the list: Bitcoin's five-minute
- * series, a made-up coin whose index only its own 15-minute events draw, a price
- * that closes at night, and two that nothing here can follow yet.
+ * A new coin, a series of another length and a series of another asset are one row
+ * each, and no code changes. Here rows are added that are not in the list: Bitcoin's
+ * five-minute series, a made-up coin whose index only its own 15-minute events
+ * draw, a price that closes at night, two that nothing here can follow yet, and a
+ * made-up metal with daily ranges.
  */
 import {
   coinOf as priceCoinOf,
@@ -12,10 +13,12 @@ import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { describe, expect, it, vi } from "vitest"
 
 import { chartPlanOf, chartsFor } from "./chart"
-import type * as Rows from "./coin-rows"
 import { coinOf, coinOfTicker, COINS, UPDOWN_SERIES, upDownOf } from "./coins"
+import { isChosen, optionsAmong } from "./contract-choice"
+import { factsOf } from "./contract-kinds"
 import { contractUrl } from "./links"
 import { specFrom } from "./normalize"
+import type * as Rows from "./series-rows"
 import {
   currentWindow,
   formatMarket,
@@ -26,11 +29,12 @@ import {
   windowsAround,
 } from "./tickers"
 
-vi.mock("./coin-rows", async (original) => {
+vi.mock("./series-rows", async (original) => {
   const rows = await original<typeof Rows>()
   const abc: Rows.Coin = {
     id: "ABC",
     name: "Abc coin",
+    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -42,6 +46,7 @@ vi.mock("./coin-rows", async (original) => {
     pair: "ABC",
   }
   return {
+    ...rows,
     COINS: [
       ...rows.COINS,
       abc,
@@ -49,6 +54,7 @@ vi.mock("./coin-rows", async (original) => {
         ...abc,
         id: "IDX",
         name: "Abc 100",
+        class: "stock-indexes",
         unit: "points",
         index: "IDX",
         tradingHours: CLOSES_AT_NIGHT,
@@ -58,13 +64,33 @@ vi.mock("./coin-rows", async (original) => {
       { ...abc, id: "FAR", name: "Far", index: "FAR", source: "elsewhere" },
       { ...abc, id: "ONE", name: "One", index: "ONE", settlesOn: "reading" },
     ],
-    UPDOWN_SERIES: [
-      ...rows.UPDOWN_SERIES,
-      { series: "KXBTC5M", coin: "BTC", minutes: 5, title: "BTC 5 min" },
-      { series: "KXABC15M", coin: "ABC", minutes: 15, title: "Abc 15min" },
-      { series: "KXIDX15M", coin: "IDX", minutes: 15, title: "Abc 100 15min" },
-      { series: "KXFAR15M", coin: "FAR", minutes: 15, title: "Far 15min" },
-      { series: "KXONE15M", coin: "ONE", minutes: 15, title: "One 15min" },
+    ASSETS: [...rows.ASSETS, { id: "TIN", name: "Tin", class: "commodities" }],
+    KALSHI_SERIES: [
+      ...rows.KALSHI_SERIES,
+      {
+        ...{ series: "KXBTC5M", asset: "BTC", kind: "updown" },
+        ...{ minutes: 5, title: "BTC 5 min" },
+      },
+      {
+        ...{ series: "KXABC15M", asset: "ABC", kind: "updown" },
+        ...{ minutes: 15, title: "Abc 15min" },
+      },
+      {
+        ...{ series: "KXIDX15M", asset: "IDX", kind: "updown" },
+        ...{ minutes: 15, title: "Abc 100 15min" },
+      },
+      {
+        ...{ series: "KXFAR15M", asset: "FAR", kind: "updown" },
+        ...{ minutes: 15, title: "Far 15min" },
+      },
+      {
+        ...{ series: "KXONE15M", asset: "ONE", kind: "updown" },
+        ...{ minutes: 15, title: "One 15min" },
+      },
+      {
+        ...{ series: "KXTIN", asset: "TIN", kind: "range" },
+        ...{ minutes: 1440, title: "Tin price range" },
+      },
     ],
   }
 })
@@ -198,6 +224,32 @@ describe("a row for another coin", () => {
   })
 })
 
+describe("a row for a kind of contract of another asset", () => {
+  it("has its class, asset and kind, and can be chosen by each", () => {
+    expect(factsOf("KXTIN-27JAN0517-B31500")).toEqual({
+      series: "KXTIN",
+      class: { id: "commodities", name: "Commodities" },
+      asset: { id: "TIN", name: "Tin" },
+      kind: { id: "range-1440", name: "Daily ranges" },
+    })
+    const choice = { class: ["commodities"], asset: [], kind: ["range-1440"] }
+    expect(isChosen(choice, "KXTIN-27JAN0517-B31500")).toBe(true)
+    expect(isChosen(choice, "KXGOLD15M-27JAN051530-30")).toBe(false)
+    expect(
+      optionsAmong(["KXBTC15M", "KXTIN"], choice).asset.map(({ name }) => name)
+    ).toEqual(["Tin"])
+    expect(contractUrl({ ticker: "KXTIN-27JAN0517-B31500" })).toContain(
+      "/kxtin/tin-price-range/kxtin-27jan0517?"
+    )
+  })
+
+  it("is named and no more: nobody hears it, and it is no contract that a rule trades", () => {
+    expect(upDownOf("KXTIN")).toBeNull()
+    expect(coinOfTicker("KXTIN-27JAN0517-B31500")).toBeNull()
+    expect(parseMarket("KXTIN-27JAN0517-B31500")).toBeNull()
+  })
+})
+
 describe("a row whose price is not read here yet", () => {
   it.each([
     ["it is made by a source that nobody reads", "FAR"],
@@ -231,6 +283,14 @@ describe("a row whose price is not read here yet", () => {
 })
 
 describe("a row for a price that closes at night", () => {
+  it("has the class of its own row, although it is followed like a coin", () => {
+    expect(factsOf("KXIDX15M-27JAN080945-45")).toMatchObject({
+      class: { id: "stock-indexes", name: "Stock indexes" },
+      asset: { id: "IDX", name: "Abc 100" },
+      kind: { id: "updown-15" },
+    })
+  })
+
   const index = need("KXIDX15M")
   /** Friday, 8 January 2027, and the Monday after it. */
   const friday = (clock: string): number => at(`2027-01-08T${clock}:00-05:00`)

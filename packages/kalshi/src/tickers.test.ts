@@ -87,6 +87,8 @@ describe("reading and writing tickers", () => {
     ["another coin's time off the quarter hour", "KXSOL15M-27JAN051520-20"],
     ["another coin's contract without its minute", "KXETH15M-27JAN0515-00"],
     ["minutes on an hourly contract", "KXBTCD-27JAN051530-T50000"],
+    ["an H before the hour of Bitcoin's ladder", "KXBTCD-27JAN05H15-T50000"],
+    ["an H before the time of a window", "KXBTC15M-27JAN05H1530-30"],
     ["a missing strike", "KXBTCD-27JAN0515-T"],
     ["a bucket in the wrong series", "KXBTCD-27JAN0515-B50150"],
     ["a day that does not exist", "KXBTC-27FEB3015-B50150"],
@@ -174,6 +176,12 @@ describe("closeOf", () => {
       "2027-07-05T21:00:00Z",
     ],
     ["the second 1 AM", "KXDOGE15M-27NOV070130EST-30", "2027-11-07T06:30:00Z"],
+    [
+      "an H before the hour",
+      "KXINXU-27JAN05H1600-T6899.9999",
+      "2027-01-05T21:00:00Z",
+    ],
+    ["an event with that H", "KXINXU-27JUL06H1000", "2027-07-06T14:00:00Z"],
   ])("reads the close of %s off its ticker", (_, ticker, close) => {
     expect(closeOf(ticker)).toBe(at(close))
   })

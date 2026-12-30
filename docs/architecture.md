@@ -111,7 +111,7 @@ the recorder does, in the owner's private storage and for the owner's own resear
 recorded order books needs the index of the same second.
 
 **More coins.** The coins and their up-or-down series are data and nothing else: one
-row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+row for a coin and one for a series in `packages/kalshi/src/series-rows.ts` (nine
 coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
 Hyperliquid, BNB, Zcash, and NEAR). A row has the source and the id of the price that
 settles the coin's contracts, how many decimals a reading and a result have, and the
@@ -123,7 +123,18 @@ a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
 to trade. Every series is heard, kept, and learned from either way, and a bot trades
 whatever series its owner's plan names. A row says nothing about what a rule earns
-on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+on a coin.
+
+**Kinds of contract.** The same file says for every series what it is about: its asset, the
+class of that asset (crypto, currencies, stock indexes, commodities, interest rates), and
+what its contracts ask and for how long. A new kind is one row there. `contract-kinds.ts` beside it turns
+a market into those three facts, and `contract-choice.ts` is the one way to choose contracts by
+them: in the address of a page, in `GET /api/bot/history` and in the capabilities. Within a
+facet any of the chosen ids will do, and the facets narrow each other. A series without a row is
+"Unknown" and keeps its ticker as its asset, so it counts in the whole and never as Bitcoin. The row
+of a series whose asset is in `ASSETS` names contracts and does no more: nothing reads their prices.
+
+A hub is about one series and its coin (`createHub({ of })`): the coin's
 own index, its own contracts, and its own estimate from the exchanges' price of that
 coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
 engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
@@ -134,8 +145,8 @@ weeks of results of its own has no weights. Its odds stay Kalshi's price, so a r
 that buys on an edge of those odds buys nothing there. Nothing is borrowed from
 Bitcoin.
 
-**Prices that are no coin.** A row can also be a currency, a stock index, a yield, a
-metal or oil. It says what the price counts (`unit`), whether one reading or an average
+**Prices that are no coin.** A row of `COINS` can also be a currency, a stock index, a yield, a
+metal or oil. It says its class (`class`), what the price counts (`unit`), whether one reading or an average
 settles (`settlesOn`), what the exchanges call it or that they do not trade it
 (`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).

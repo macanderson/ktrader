@@ -49,6 +49,7 @@ import {
 import { planToStore } from "./bot"
 import type { Db } from "./client"
 import { isRule } from "./documents"
+import { seriesOfTicker } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -490,7 +491,14 @@ export async function listOrders(
   db: Db,
   { userId }: Viewer,
   runId: string,
-  { cursor, limit }: PageRequest = {}
+  {
+    cursor,
+    limit,
+    series,
+  }: PageRequest & {
+    /** Only orders on markets of these series. Left out: on every market. */
+    series?: readonly string[]
+  } = {}
 ): Promise<Page<Order>> {
   const size = pageSize(limit)
   const rows = await db
@@ -500,6 +508,7 @@ export async function listOrders(
       and(
         eq(botOrders.userId, userId),
         eq(botOrders.runId, runId),
+        series && inArray(seriesOfTicker(botOrders.ticker), [...series]),
         olderThan(botOrders.createdTs, botOrders.clientId, cursor)
       )
     )
@@ -602,13 +611,16 @@ async function withPayouts<T extends TradeTally>(
  * 5,000. Postgres adds the fills up, so that only one line a market is sent.
  * For a market that was settled between yes and no the result is what one YES
  * contract paid. `noted` are the payouts that are not in the database yet.
+ *
+ * @param only The id of the one run to read. Left out, every run in this mode.
  */
 export async function listTradeTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
   limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  noted: ReadonlyMap<string, Price> = new Map(),
+  only?: string
 ): Promise<RunTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -620,7 +632,13 @@ export async function listTradeTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        only === undefined ? undefined : eq(runId, only)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId))
     .limit(pageSize(limit, 5_000))
@@ -659,19 +677,21 @@ export async function listLegTallies(
   return withPayouts(db, tallies, noted)
 }
 
-/** What became of the orders of every run in this mode, a line for each run. */
+/** What became of the orders of every run in this mode, a line for each run and each series that it had orders on. */
 export function listOrderTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode
-): Promise<(OrderTally & { runId: string })[]> {
-  const { runId, status, qty, filledQty } = botOrders
+): Promise<(OrderTally & { runId: string; series: string })[]> {
+  const { runId, status, qty, filledQty, ticker } = botOrders
+  const series = seriesOfTicker(ticker)
   const isOpen = sql`${status} in ('pending', 'resting', 'unknown')`
   const count = (where: SQL) =>
     sql`count(*) filter (where ${where})`.mapWith(Number)
   return db
     .select({
       runId,
+      series: series.mapWith(String),
       sent: sql`count(*)`.mapWith(Number),
       filled: count(sql`not ${isOpen} and ${filledQty} = ${qty}`),
       partly: count(
@@ -688,7 +708,7 @@ export function listOrderTallies(
       and(eq(botRuns.userId, botOrders.userId), eq(botRuns.id, runId))
     )
     .where(and(eq(botOrders.userId, userId), eq(botRuns.mode, mode)))
-    .groupBy(runId)
+    .groupBy(runId, series)
 }
 
 /** The most points of one curve: more only repeat pixels of the chart. */
