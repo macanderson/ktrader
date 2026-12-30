@@ -138,7 +138,7 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                               |
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                          |
 
-After a stop the bot holds its positions to the result, unless `flattenOnStop` is set.
+After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
 
 Whether a stop also sells is chosen in the stop dialog of the Bot page. The
@@ -290,9 +290,13 @@ them. A new run starts its own count.
 | `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
 | `markets`                          | Markets with at least one order that filled. This is what the page calls a trade |
 
-`halted` means the bot stopped itself and wants the owner to look: a limit for the run,
-books that do not match the exchange, an order whose fate nobody can find out,
-a signal log that was changed, or saved books it cannot read.
+`halted` means the bot opens nothing new until something changes. After a limit for the
+run, that is a new start by the owner. After the loss limit of the day, it is the next day.
+When other books were asked for, it is the result of what the old ones still hold. With saved
+books that cannot be read, somebody has to look at them. After books that do not match the
+exchange, an order without an answer, a stop by the exchange or a signal log that was
+changed, the state is `starting` and not `halted`: the bot reads the exchange again and goes
+on by itself. See "After an error".
 
 ## Permission, runs and the frozen rule
 
@@ -301,10 +305,11 @@ force: `armedUntil` is null or ahead, `armedTs` is not in the future, and the pe
 newer than the end of the last run. The start on the Bot page gives it, and it lasts until
 the owner stops the bot. An older bot knows no permission without an end and gets 31 days.
 
-A run that ended by itself, at a loss limit for example, is never taken up again by the
+A run that ended at one of the owner's loss limits is never taken up again by the
 permission it ended under. The owner starts the bot again. When the owner's own change
 ended it, such as another strategy or a new paper account, the bot starts the next run by
-itself.
+itself. It does the same after an end over something it could not know, once its books and
+the exchange agree again. See "After an error".
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
@@ -506,22 +511,25 @@ than the best bid. Without it positions are held to the result.
   the log says so and the position stays until it does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
-  (`unknown_order`) and the status says `halted`. The order stays in the books
-  as open. A new start does not help while it is there: the new run ends at
-  once for the same reason. On paper, a restart of the process ends the order.
-  On an exchange the gateway keeps asking, and writes the order off once the
-  exchange's lists prove that it never arrived.
+  (`unknown_order`). The order stays in the books as open, and the bot stays
+  switched on. It opens its place to trade again, which asks what became of
+  every open order, and starts the next run once each has its answer. On paper
+  the order ended with the place that had it. On an exchange the gateway keeps
+  asking, and writes the order off once the exchange's lists prove that it
+  never arrived. The bot never ends an order by itself: a trade that did happen
+  would then be missing from the books.
 - The owner can also clear such an order on the Bot page ("Clear this order",
   below the waiting orders). Look at the exchange first. The page writes the
   order's id into `clearedOrders` in `control.json`. The bot then counts the
-  order as over, with a line in the signal log, and can be started again. It goes
+  order as over, with a line in the signal log, and goes on by itself. It goes
   by its own books: it clears only an order without an answer, two minutes after
   its last chance to trade, and only once the run has ended. It sends nothing to
   the exchange. The id stays used, and a trade that turns up later is still
   booked.
 - On an exchange, the books are compared with the exchange's positions every 30
   seconds. A difference that is still there at the next comparison ends the run
-  (`position_mismatch`).
+  (`position_mismatch`). The bot then reads the exchange again, takes what it
+  holds as the truth, and starts the next run by itself.
 
 **Saved books that cannot be read.** Books saved without `settled` or `peak`,
 or with an order without `booked` or `mayHaveClosed`, are refused. The bot does
@@ -845,9 +853,6 @@ only.
 - **Operations on the store.** A running bot saves about twice a minute when
   nothing happens, and once per look in which something does. Reading the
   commands every five seconds is about 17,000 reads a day.
-- **The status after a stop by the gateway.** If the gateway comes up already
-  halted, a run that is under way stays `running` with `problem` set, and no
-  new position is opened until the owner starts the bot again.
 - **Trades made by hand** on the same Kalshi account, in a market where the bot trades too,
   make its books differ from the exchange's positions. The bot then ends its run.
 - **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
@@ -855,3 +860,67 @@ only.
   function that runs for a set time. The bot is never part of the web app.
 - **A cleared order on the demo exchange.** The gateway keeps the market of a
   lost order closed for new orders until it has forgotten that order.
+
+## After an error
+
+The bot is made to be left on. An error ends at most the run that is under way, and the
+bot starts the next one by itself. Two things switch it off: the owner, and one of the
+owner's loss limits for the run.
+
+**Ends that the bot could not foresee.** Three reasons are about what the bot knows, not
+about money:
+
+| Reason              | What happened                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position_mismatch` | The exchange holds something else than the books, in two lists in a row                                                                                  |
+| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                |
+| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it |
+
+After one of these the bot stays switched on: `enabled` stays true in `control.json`. It
+tells its place to trade to stop and waits for that. Then it opens a new one, as a new
+process would. A place to trade that starts asks the exchange what became of every order
+without a final answer, and reads the positions and the cash. After that:
+
+- Where two lists in a row show the same difference from the books, the books take what
+  the exchange holds, at the cost the exchange names. No profit and no loss is booked for
+  the difference, and the market is left out of the measured edge.
+- An order stays open until the exchange has said what became of it. A start that fails,
+  or that says nothing about an order, is no answer. The bot never ends an order by itself.
+- When a list agrees with the books and no order is open, the next run starts in the same
+  look, with a new run id. The strategy, the money settings and the limits are the ones in
+  `control.json`.
+
+**The waits.** The first try comes 5 seconds after the end. Each try that does not get
+there doubles the wait, up to 5 minutes, and the tries go on for as long as it takes. A
+run that the bot started this way and that ends again within 5 minutes goes on counting.
+So a fault that stays costs one try every 5 minutes, not one every 5 seconds.
+
+**What the status says.** On its way back the bot has `state: "starting"`, the reason in
+`stopReason`, and a `note` like this one: `The last run ended: On <market> the
+exchange shows 0 contracts and the bot's books show 5. The bot reads its positions, its
+cash and its orders from the exchange again and goes on by itself. The 2nd try comes at
+14:05:10 UTC.` When the exchange cannot be read, or has not said yet what became of an
+order, the note says that as well. Every end and every new run has a line in the signal log
+(`stop` and `run`) and a row in the history. The live log has a line for each step:
+`run_ended`, `exchange_reread`, `position_taken` and `run_started`.
+
+**The owner's word comes first.** A stop is obeyed at once, also on the way back: nothing
+is tried while the bot is off, and the next start puts the books right before it trades. A
+permission that has run out stays run out, and the status says so. When the owner asks for
+another mode or a new paper account while something is still unknown, the bot reads the
+exchange again first.
+
+**Ends that follow the owner's money settings.** `total_loss` and `drawdown` do what the
+settings say: the bot switches itself off, and the owner starts it again. The loss limit
+of the day is a pause until midnight in New York.
+
+**A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
+then. That ends no run and counts as no error, and the bot trades again by itself when
+the pause is over.
+
+**A process that ends.** The mark of a bot on its way back is in `state.json`, so the next
+process goes on with it. A place to trade can also start with a stop at the exchange that
+the books know nothing of, when a process ended right after its run began. Then the run
+that was under way ends, and the next run lifts the stop.
+
+The tests for all of this are in `apps/bot/src/resilience.test.ts`.

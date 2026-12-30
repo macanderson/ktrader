@@ -234,6 +234,24 @@ describe("the headline", () => {
     ])
   })
 
+  it("says that a start is all it takes after an end the bot could not foresee", () => {
+    const note =
+      "On TEST-1 the exchange shows 0 contracts and the bot's books show 5. The bot is switched off."
+    const stopped = said({
+      state: "halted",
+      stopReason: "position_mismatch",
+      note,
+    })
+    expect(stopped).toMatchObject({
+      word: "Stopped itself",
+      stop: "position_mismatch",
+    })
+    expect(stopped.lines.slice(1)).toEqual([
+      note,
+      "It trades again after you start it. It then reads the exchange again and puts its books right by itself.",
+    ])
+  })
+
   it("calls a bot that waits for the next day paused, and not stopped", () => {
     const paused = said({
       state: "halted",
@@ -631,7 +649,7 @@ describe("what an action will do", () => {
     expect(actionWords("clear", reading(), NOW)).toEqual([
       "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
       "It was an order on paper, so no real money is in it.",
-      "If a trade turns up later all the same, the bot still books it. It trades again only after you start it again.",
+      "If a trade turns up later all the same, the bot still books it. Once no order is left without an answer, the bot goes on by itself.",
     ])
     // The order went where the bot trades, not where the next run will.
     expect(

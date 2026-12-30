@@ -118,17 +118,18 @@ export const STOP_WORDS: Record<StopReason, Words> = {
   },
   too_many_errors: {
     title: "Too many errors",
-    detail: "Several requests to Kalshi failed in a row.",
+    detail:
+      "Trading stopped at the exchange or on the way to it. The bot reads the exchange again and goes on by itself.",
   },
   unknown_order: {
     title: "An order is unaccounted for",
     detail:
-      "Kalshi has not confirmed whether an order arrived. Check your orders on Kalshi before you start again.",
+      "Kalshi has not confirmed whether an order arrived. The bot asks again until it knows, and then goes on by itself.",
   },
   position_mismatch: {
     title: "Positions do not match",
     detail:
-      "Kalshi shows different holdings than the bot recorded. Check your positions on Kalshi before you start again.",
+      "Kalshi shows different holdings than the bot recorded. The bot takes what Kalshi shows and goes on by itself.",
   },
   expired: {
     title: "Permission ran out",

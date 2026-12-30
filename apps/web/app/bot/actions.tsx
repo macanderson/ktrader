@@ -318,8 +318,9 @@ export function BotActions({
 }
 
 /**
- * One line and one button for every order that nobody can find. The bot stays
- * stopped until each of them is cleared, and only the owner can do that.
+ * One line and one button for every order that nobody can find. The bot asks the
+ * exchange about each of them again and again and goes on once it has the answers.
+ * Clearing one is the owner's way to end that wait.
  */
 export function ClearOrders({
   reading,

@@ -76,6 +76,7 @@ import {
   asksNewAccount,
   canonicalJson,
   checksumLike,
+  COMES_BACK,
   CONTRACT,
   DAY_PAUSE,
   DEFAULT_EDGE,
@@ -489,16 +490,6 @@ const HOUR_MS = 3_600_000
 /** How long the exchange may take to pay a result out. Until then it shows less cash than the books. */
 const PAYOUT_MS = 5 * 60_000
 const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]
-/**
- * Ends over something the bot could not know: not over money, and not by the
- * owner's word. After one of these the bot stays switched on, reads the exchange
- * again and starts the next run by itself.
- */
-const COMES_BACK: readonly StopReason[] = [
-  "position_mismatch",
-  "unknown_order",
-  "too_many_errors",
-]
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
   demo: "the demo exchange",

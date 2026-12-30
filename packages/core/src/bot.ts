@@ -703,7 +703,12 @@ export type BotState =
   | "running"
   /** Told to stop: canceling orders and, if asked, selling positions. */
   | "stopping"
-  /** Stopped itself. Needs the owner to look and start it again, unless its problem is `DAY_PAUSE`. */
+  /**
+   * Opens nothing new until something changes: a new start after one of the owner's
+   * limits for the run, the next day when its problem is `DAY_PAUSE`, a result when
+   * other books wait for the old ones. After an end over something it could not
+   * know the bot is `starting`, because it goes on by itself.
+   */
   | "halted"
 
 /** The problem of a bot that lost its limit for the day. That is no end: the run waits for the next day. */

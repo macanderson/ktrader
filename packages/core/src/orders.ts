@@ -123,6 +123,17 @@ export type StopReason =
   | "expired"
   | "shutdown"
 
+/**
+ * Ends over something the bot could not know: not over money, and not by the
+ * owner's word. After one of these the bot stays switched on, reads the exchange
+ * again and starts the next run by itself.
+ */
+export const COMES_BACK: readonly StopReason[] = [
+  "position_mismatch",
+  "unknown_order",
+  "too_many_errors",
+]
+
 /** What a trade was, in the words a person uses. */
 export interface TradeWords {
   verb: "Buy" | "Sell"

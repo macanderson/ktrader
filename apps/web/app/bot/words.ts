@@ -15,6 +15,7 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  COMES_BACK,
   DAY_PAUSE,
   isBotSilent,
   knowsMoney,
@@ -389,10 +390,13 @@ export function headline(reading: Reported, now: number): Headline {
     say(note)
   if (state === "halted" && !isPaused)
     say(
-      problem === null
-        ? "It trades again only after you have looked into this and started it again."
-        : // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
+      problem !== null
+        ? // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
           "It trades again only after you have looked into this and started it again. The numbers below are the last ones it knew."
+        : stop !== null && COMES_BACK.includes(stop)
+          ? // The run ended over something the bot could not know, and it would have gone on by itself. Only the start is missing.
+            "It trades again after you start it. It then reads the exchange again and puts its books right by itself."
+          : "It trades again only after you have looked into this and started it again."
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
@@ -694,7 +698,7 @@ export function actionWords(
           "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
           // The order was sent where the bot trades, whatever was chosen since.
           LOOK_FIRST[reading.status?.mode ?? control.mode],
-          "If a trade turns up later all the same, the bot still books it. It trades again only after you start it again.",
+          "If a trade turns up later all the same, the bot still books it. Once no order is left without an answer, the bot goes on by itself.",
           nobody,
         ]
     }
