@@ -140,7 +140,9 @@ series always, the series that the runs that are on name, and those where the bo
 still holds something or an order waits (`apps/bot/src/follow.ts`). So a coin's hub
 opens when a run trades it and closes when the run is over and nothing is left
 there. All hubs share one allowance of requests at Kalshi. A plan of one rule trades
-Bitcoin's series only, whatever else the desk follows.
+Bitcoin's series only, whatever else the desk follows. Bitcoin's hub brings the hourly
+levels and the 15-minute window whose strike a ladder rule goes by, also when the plan
+names the levels alone.
 
 Bitcoin's estimate from the exchanges was checked against what its contracts
 settled on, so Bitcoin is traded on it while the official index is away. No other
@@ -192,11 +194,12 @@ fetches a new version by itself when a merge changes the recorder, and starts it
    these odds have a trust of their own for each series. The engine knows both kinds at
    the same time, and `view` gives each rule the odds that it asks for (`numbersOf`).
    Until a coin has a night, and its series a trust in the odds that it gives, the fixed
-   ones stand in, and `nightTs` of the view is null. A new night reaches the bot some
-   minutes after midnight UTC, and until then the one before holds. A past market carries
-   both kinds of odds (`MarketBars.nightly`), and whoever tests a rule takes the right
-   ones with `marketsWith`: there nothing stands in, so without a night such a rule buys
-   nothing.
+   ones stand in, and `nightTs` of the view is null. A ladder rule also names the tails
+   of its odds (`tailsOf`). Such a view has our own odds alone and needs no trust. A new
+   night reaches the bot some minutes after midnight UTC, and until then the one before
+   holds. A past market carries both kinds of odds (`MarketBars.nightly`), and whoever
+   tests a rule takes the right ones with `marketsWith`: there nothing stands in, so
+   without a night such a rule buys nothing.
 
 3. `decide.ts` subtracts the fee and the spread. The answer is `trade` only when
    the remaining edge is larger than its own uncertainty. Otherwise it is `wait`,
@@ -228,7 +231,10 @@ A plan is for reading. The rules, the backtests and the bot do not use it.
 
 A `Rule` is plain data: when to enter, how to order, when to get out, how much.
 `stepRule(rule, state, view)` turns it into `Intent`s. The backtester, the paper
-account, the demo account and the real account all call that one function.
+account, the demo account and the real account all call that one function. A rule for the
+market `ladder` trades an hour of price levels as one market: `bestStrike` picks the level
+that a look is about, and `stepRule` goes on with it (`docs/strategies.md`, "Hourly levels
+above 98¢").
 
 **Backtests** run in a browser worker on datasets the deployment builds itself
 from Kalshi's public API and keeps in private storage. Two protections against
@@ -483,9 +489,9 @@ in `docs/jobs.md`), so the trust grows for some days after it has begun.
 trust through `createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
 `jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
 line names the night behind its odds (`nightTs`). Without a night, or without a trust in
-its odds, the fixed numbers would stand in, on which no such rule was tested. So the bot
-takes the odds away (`apps/bot/src/nights.ts`), and the rule buys nothing until they are
-there. With a night that is old the bot trades on.
+its odds where the rule needs one, the fixed numbers would stand in, on which no such rule
+was tested. So the bot takes the odds away (`apps/bot/src/nights.ts`), and the rule buys
+nothing until they are there. With a night that is old the bot trades on.
 
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
