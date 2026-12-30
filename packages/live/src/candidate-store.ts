@@ -160,7 +160,7 @@ type CandidateDoor = (market: RuleMarket, ts: number) => CandidateSeries
  * says it by its own time: the markets that open from that time on.
  *
  * What it costs: a rule for such a series gets its place when the wait has ended and
- * not before, and a later place has a higher bar.
+ * not before, and a later place never has a lower bar.
  *
  * @param waitsUntil Until when the watch waits with a series: `watchWaitsUntil`.
  */

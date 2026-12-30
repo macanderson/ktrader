@@ -11,13 +11,14 @@ possible, and this document is the design that each of them is built against:
 
 `docs/architecture.md` describes what runs today. Where this document differs, that part is not built yet.
 
-| Part                                                          | Lives in                                   |
-| ------------------------------------------------------------- | ------------------------------------------ |
-| The rule for who may use a capability                         | `packages/core/src/platform/capability.ts` |
-| The alarm math, and the bar for a new rule                    | `packages/core/src/watch/`                 |
-| The list of capabilities, its runner, and the doors           | `docs/agent.md`                            |
-| Mandates that a person gives, and the trail                   | no code yet                                |
-| The watch on a running bot, the research ledger, the shepherd | no code yet                                |
+| Part                                                      | Lives in                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| The rule for who may use a capability                     | `packages/core/src/platform/capability.ts`                                            |
+| The alarm math, and the bar for a new rule                | `packages/core/src/watch/`                                                            |
+| The list of capabilities, its runner, and the doors       | `docs/agent.md`                                                                       |
+| Mandates that a person gives, and the trail               | no code yet                                                                           |
+| The list of candidate rules, its judge and what they tell | `packages/live/src/candidate-store.ts`, `jobs/candidates.ts`, `candidate-standing.ts` |
+| The watch on a running bot, the shepherd                  | no code yet                                                                           |
 
 This repository is public. A weakness that is still open, a result of a private test and a number worked out
 from Kalshi's data do not belong in this file.
@@ -272,24 +273,52 @@ How a new rule earns its place:
    than the entry, would say which finished rounds an entry counts. The bar is fair only while that is fixed
    before the rounds. So every entry says it by its own time, the markets that open from then on, and a rule
    for such a series is written down when the wait has ended. It then gets a later place, and a later place
-   has a higher bar. The capability
+   never has a lower bar. The capability
    `candidates_list` reads the list, and names the series that wait with the day from which each can be named.
+   With each entry it tells how its test stands, as the judge last wrote it
+   (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
+   is on the way, when it earned its place or why its test ended, and the days on which it took no round.
    `candidate_write` writes an entry down, and it asks the owner each time like
    every capability that reaches something saved: an entry is never taken back, and every later candidate has
    to show more because of it.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
-   only a candidate. So every candidate gets a place in a list that never ends, and a bar that
-   rises with its place: `candidateBar` in `packages/core/src/watch/candidate.ts`. Of all candidates that
-   reach their bar, the share that are false stays below a number that the owner sets, whatever the
-   candidates have in common.
-3. **Replayed forward.** From its entry on, the candidate is replayed on every market that finishes, at one
-   contract, beside the versions in the catalog. No bot is started for it, so no person has to start one.
-   Its results are judged with the same kind of evidence, turned around: a bet that it earns more than its
-   line (`earnEvidence`). Only rounds after its entry count. Whatever replays it asks `watchWaitsUntil` first
-   and reads no market of a series from before the end of its wait, as the job of the gap signs does.
-4. **Proposed.** When its wealth reaches its bar, the shepherd proposes it with its numbers, and the notice of
-   CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
+   only a candidate. So every candidate gets a place in a list that never ends, and a bar for its place:
+   `candidateBar` in `packages/core/src/watch/candidate.ts`. The bar rises with the place and falls with every
+   candidate that earned its place before. Of all candidates that reach their bar, the share that are false
+   stays below a number that the owner sets, whatever the candidates have in common. The bar never falls
+   below what one test alone needs, which is one over that number. Without that floor a search that runs for
+   decades would in the end give a place to a candidate whose rounds speak against it. With it, each
+   candidate that in truth makes no more than its line gets a place with at most that probability, whatever
+   the others do. No setting holds the owner's number yet: `CANDIDATES_ACCEPTED` in
+   `packages/live/src/candidate-tests.ts` stands in for it, and the stored tests remember the number that they
+   were kept with.
+3. **Replayed forward.** From its entry on, the candidate is replayed on every finished market of its series,
+   at one contract an order, as the bot would trade it. No bot is started for it, so nobody has to start one.
+   `runCandidates` in `packages/live/src/jobs/candidates.ts` does it from the days that the history job saved,
+   one UTC day at a time for all candidates together, and keeps each one's test in one stored document
+   (`docs/jobs.md`, "The candidates job"). No bot loads the judge or names its documents
+   (`.github/checks/bot-imports.test.mjs`).
+   - **What counts** is decided by what was known when a market opened, never by how it ended: the market
+     opened at or after the entry (`countsInRound` in `packages/core/src/watch/candidate-judge.ts`). A round that
+     is left out for how it ended would take the bad rounds out of the test.
+   - **A round** of a candidate is everything of it that closes at one moment: one market of each of its
+     series. The coins move together, so a round is one bet on their sum and never one bet for each market
+     (`evidenceOfRound`). The evidence is the same kind as the watch's, turned around: a bet that the round
+     earns more than its line (`earnEvidence`). The wealth of a test is what a stake of 1 on that has become.
+   - **A day counts for a candidate** only when every market of it can be replayed as the rule would have
+     traded it: with the odds of the nightly numbers for a rule that goes by them, and with the trust that our
+     odds had when the market opened for a rule that reads it. What is not at hand is waited for. Then the day
+     is taken without the candidates that read it, and that is written down.
+   - **A test ends** when a round breaks what makes it fair: more contracts than the orders of the rule allow,
+     further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
+     candidate keeps its numbers and takes no round any more. One that had not earned its place can never earn
+     it. A place that was earned before stays, and `candidates_list` shows both.
+   - **The wait of the watch** holds here too: the judge asks `watchWaitsUntil` first and reads no market of a
+     series from before the end of its wait, as the job of the gap signs does.
+4. **Proposed.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
+   alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd proposes it with its numbers, and
+   the notice of CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.
