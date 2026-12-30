@@ -15,6 +15,19 @@
       "maxDuration": 800,
       "supportsCancellation": true
     },
+    "app/api/agent/approvals/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/capabilities/[name]/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/mcp/route.ts": {
+      "maxDuration": 300
+    },
+    "app/api/agent/turn/route.ts": {
+      "maxDuration": 300,
+      "supportsCancellation": true
+    },
     "app/api/cron/minute/route.ts": { "maxDuration": 300 },
     "app/api/cron/news/route.ts": { "maxDuration": 60 },
     "app/api/cron/history/route.ts": { "maxDuration": 800 },

@@ -1,0 +1,107 @@
+/** `Tools` for a test: storage in this process, a clock that stands and made-up prices. */
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  REAL_LIMITS,
+  ruleChecksum,
+} from "@ktrader/core"
+import {
+  type DocumentStore,
+  memoryStore,
+  NO_SIGNALS,
+  type Viewer,
+} from "@ktrader/db"
+
+import type { Tools } from "../capabilities/tools"
+
+export const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+export const OWNER: Viewer = { userId: "owner", role: "owner" }
+const MINUTE = 60_000
+
+export interface TestTools extends Tools {
+  clock: { now: number }
+}
+
+export function testTools(viewer: Viewer = OWNER): TestTools {
+  const clock = { now: NOW }
+  let ids = 0
+  const newId = (): string => `id-${++ids}`
+  const store: DocumentStore = { ...memoryStore(), kind: "blob" }
+  const openDb = () => Promise.resolve(null)
+  const now = (): number => clock.now
+  return {
+    clock,
+    store,
+    openDb,
+    now,
+    newId,
+    env: {},
+    bot: (side) =>
+      Promise.resolve({
+        sample: null,
+        viewer: { ...viewer, side },
+        store,
+        openDb,
+        commit: "a".repeat(40),
+        now,
+        newId,
+      }),
+    backtest: { store, database: openDb, viewer, now, newId },
+    rest: {
+      event: () =>
+        Promise.resolve({ ticker: "E", title: "Bitcoin", markets: [] }),
+      markets: () => Promise.resolve([]),
+      books: () => Promise.resolve(new Map()),
+      trades: () => Promise.resolve([]),
+      candles: () => Promise.resolve(new Map()),
+    } as unknown as Tools["rest"],
+    // A price that goes up a dollar each minute.
+    history: (ts) =>
+      Promise.resolve({
+        closes: Array.from({ length: 1_560 }, (_, index) => ({
+          ts: Math.floor(ts / MINUTE) * MINUTE - (1_559 - index) * MINUTE,
+          close: 90_000 + index,
+        })),
+        statuses: [],
+      }),
+    checks: {
+      jobs: () => Promise.resolve(Response.json({ ok: true })),
+      recorder: () => Promise.resolve(Response.json({ ok: true })),
+      kalshi: () => Promise.resolve(Response.json({ ok: true })),
+    },
+    startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
+  }
+}
+
+/** A bot that is there and waits for its start. */
+export const botStatus = (mode: BotStatus["mode"]) => ({
+  runId: null,
+  heartbeatTs: NOW - 3_000,
+  revision: 0,
+  mode,
+  state: "off" as const,
+  stopReason: null,
+  note: "Waiting.",
+  limits: mode === "live" ? REAL_LIMITS : DEFAULT_LIMITS,
+  cash: 100_000_000,
+  atRisk: 0,
+  pnlToday: 0,
+  pnlTotal: 0,
+  feesTotal: 0,
+  drawdown: 0,
+  openOrders: [],
+  positions: [],
+  armedUntil: 0,
+  rule: { checksum: ruleChecksum(defaultPlan().rule), counted: false },
+  shift: {
+    holder: "shift-1",
+    startedTs: NOW - 720_000,
+    endsTs: null,
+    leaseUntil: NOW + 87_000,
+  },
+  signals: NO_SIGNALS,
+  problem: null,
+  money: null,
+  openEnds: true,
+})

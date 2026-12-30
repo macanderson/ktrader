@@ -15,6 +15,8 @@ import { type StrategyRow, readStrategiesPage } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import { missingSettings } from "../../lib/setup"
 
+import { missingForAgent } from "../agent/settings"
+
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -308,6 +310,7 @@ export const recordReaders: Pick<
     return yes({
       jobs,
       recorder,
+      agentLacks: missingForAgent(env),
       switchedOff: missingSettings(env).map(({ title, variables }) => ({
         title,
         variables,

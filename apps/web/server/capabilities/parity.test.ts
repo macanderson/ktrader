@@ -1,0 +1,95 @@
+/**
+ * Whatever the app's own pages can read or do through an address, the agent, MCP and the
+ * CLI can too, by a capability. A new route fails here until it has one or a reason.
+ */
+import { readdirSync } from "node:fs"
+import path from "node:path"
+
+import {
+  type CapabilityName,
+  isCapabilityName,
+  NAMES,
+} from "@ktrader/capabilities/registry"
+import { expect, it } from "vitest"
+
+import type { BotCommand } from "../../app/bot/api"
+import { JOBS } from "@ktrader/live/jobs/runs"
+
+import { CHANGES, READERS } from "./handlers"
+
+const API = path.resolve(import.meta.dirname, "..", "..", "app", "api")
+
+const ROUTES: Record<string, CapabilityName[] | string> = {
+  "agent/approvals":
+    "Only the owner answers a request. approvals_list reads them.",
+  "agent/turn": "It is the agent.",
+  capabilities: "It is the list itself.",
+  "capabilities/[name]": "It is the way in to all of them.",
+  mcp: "It is the way in for other agents.",
+  backtest: ["backtest_setup"],
+  "backtest/rules": ["rule_commit"],
+  "backtest/runs": ["backtest_run", "backtest_look"],
+  "backtest/runs/[run]/result":
+    "The browser hands in a result it worked out. backtest_run works it out on the server.",
+  "backtest/shards/[dataset]/[shard]":
+    "Raw data for the browser's own simulator. backtest_run reads it on the server.",
+  bot: ["bot_status"],
+  "bot/accounts": ["accounts_read"],
+  "bot/activity": ["bot_activity"],
+  "bot/commands": ["bot_start", "bot_stop"],
+  "bot/history": ["bot_history"],
+  "bot/own-trades": ["own_price_save", "journal_read"],
+  "jobs/health": ["system_health"],
+  "kalshi/check": ["kalshi_check"],
+  "recorder/health": ["system_health"],
+  session: "Signing in takes the owner's key.",
+  "session/csp": "Browsers report blocked content here.",
+  "session/sign-out": "It ends a browser's session.",
+  settings: ["settings_read", "settings_save"],
+  start: ["markets_list", "signals_now", "bitcoin_history"],
+  "strategies/delete": ["rule_delete"],
+  stream: ["market_read", "signals_now"],
+}
+
+/** Every command that the Bot page can send. The type fails when one is missing. */
+const COMMANDS: Record<BotCommand["kind"], CapabilityName> = {
+  arm: "bot_start",
+  stop: "bot_stop",
+  limits: "bot_set_limits",
+  money: "bot_set_money",
+  paper_run: "bot_start_paper_run",
+  assign: "bot_assign_strategy",
+  clear: "bot_clear_order",
+  move: "bot_move",
+}
+
+const routes = readdirSync(API, { recursive: true, encoding: "utf8" })
+  .filter((file) => path.basename(file) === "route.ts")
+  .map((file) => path.dirname(file).split(path.sep).join("/"))
+
+it("has a capability for every address of the app", () => {
+  const found = routes.filter((route) => !route.startsWith("cron/")).sort()
+  expect(Object.keys(ROUTES).sort()).toEqual(found)
+  for (const [route, names] of Object.entries(ROUTES))
+    if (typeof names === "string") expect(names, route).toMatch(/\.$/)
+    else for (const name of names) expect(isCapabilityName(name)).toBe(true)
+})
+
+it("has one for every command of the bot, and each waits for a yes", () => {
+  for (const name of Object.values(COMMANDS))
+    expect(Object.hasOwn(CHANGES, name), name).toBe(true)
+})
+
+it("can run every scheduled job", () => {
+  const jobs = routes
+    .filter((route) => route.startsWith("cron/"))
+    .map((route) => route.slice("cron/".length))
+  expect([...JOBS].sort()).toEqual(jobs.sort())
+  expect(Object.hasOwn(CHANGES, "job_run")).toBe(true)
+})
+
+it("does each of them in one place", () => {
+  expect([...Object.keys(READERS), ...Object.keys(CHANGES)].sort()).toEqual(
+    [...NAMES].sort()
+  )
+})

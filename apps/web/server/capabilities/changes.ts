@@ -216,7 +216,9 @@ export const changes: Changes = {
       const reading = read.value
       const { lost = [], planProblem } = reading
       if (lost.length > 0) return no(409, "lost_settings", lostWords(lost))
-      if (planProblem !== null) return no(409, "bad_plan", planProblem)
+      // Without a plan the start puts the first strategy of the catalog on duty.
+      if (reading.control.plan !== null && planProblem !== null)
+        return no(409, "bad_plan", planProblem)
       const missing = noBotForReal(reading, reading.now)
       if (missing !== null) return no(409, "no_bot", missing)
       const { money: size, limits } = settingsNow(reading)

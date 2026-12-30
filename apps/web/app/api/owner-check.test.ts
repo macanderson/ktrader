@@ -193,6 +193,9 @@ describe("every route under /api", () => {
       if (file === "recorder/health/route.ts") return ["health"]
       // Shut either way. As "health" a monitor also gets through with the jobs' secret.
       if (file === "jobs/health/route.ts") return ["api", "health"]
+      // The owner's own programs get through with their token, and only here.
+      if (file.startsWith("capabilities/") || file === "mcp/route.ts")
+        return ["program"]
       return ["api"]
     }
     for (const file of files)
@@ -208,6 +211,7 @@ describe("every route under /api", () => {
         lock: { state: "locked" },
         hasSession: false,
         hasJobSecret: false,
+        hasAgentToken: false,
       })
       const isOpen = file.startsWith("cron/") || IN_AND_OUT.includes(file)
       expect(decision.do, name).toBe(isOpen ? "pass" : "refuse")
@@ -319,6 +323,8 @@ describe("every file that reads the owner's data on the server", () => {
     "app/api/stream/route.ts": "It asks can() itself.",
     "app/api/jobs/health/route.ts":
       "A monitor asks it with the jobs' secret. Lane 1C adds it.",
+    "server/capabilities/tools.ts":
+      "server/capabilities/invoke.ts asks for the feature of each capability.",
     "app/flow/kept.ts": "app/(app)/flow/page.tsx names the feature first.",
     "app/journal/sources.ts": "The Journal and the Lab ask can().",
     "app/settings/[page]/page.tsx": "It asks for each setting on its own.",
@@ -368,6 +374,12 @@ describe("every file that reads the owner's data on the server", () => {
       if (file === "app/owner.ts") continue
       if (ASKS_FEATURE.test(source)) continue
       expect(NO_FEATURE[file], `${file} names no feature`).toBeDefined()
+      // Takes the viewer from a route, and says so in its type.
+      if (file === "server/capabilities/tools.ts") {
+        expect(source).toMatch(/openTools\(viewer: Viewer\)/)
+        expect(source).not.toMatch(/getViewer/)
+        continue
+      }
       expect(source, file).toMatch(ASKS)
     }
     // The pages' readers that were there when the lock was built are all found.

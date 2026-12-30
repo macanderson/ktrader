@@ -47,6 +47,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/cron/pack",
   ],
   health: [HEALTH_PATH],
+  program: ["/api/mcp", "/api/capabilities", "/api/capabilities/bot_status"],
   api: [
     "/api/bot",
     "/api/bot/commands",
@@ -58,6 +59,10 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/backtest/runs/abc/result",
     "/api/backtest/shards/set/part",
     "/api/kalshi/check",
+    "/api/agent/turn",
+    "/api/agent/approvals",
+    "/api/capabilities/bot_start/more",
+    "/api/mcp/more",
     "/api/start",
     "/api/stream",
     "/api",
@@ -105,6 +110,7 @@ const ask = (
     lock: FACTS[lock],
     hasSession: false,
     hasJobSecret: false,
+    hasAgentToken: false,
     ...parts,
   })
 
@@ -271,6 +277,20 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
         ).not.toEqual(PASS)
   })
 
+  it("takes the programs' token for the capabilities, and nowhere an approval is given", () => {
+    for (const pathname of ADDRESSES.program) {
+      expect(ask(pathname, { lock }), pathname).toEqual(refused(lock))
+      expect(ask(pathname, { lock, hasAgentToken: true }), pathname).toEqual(
+        PASS
+      )
+    }
+    for (const kind of ["api", "page", "health", "cron"] as const)
+      for (const pathname of ADDRESSES[kind])
+        expect(ask(pathname, { lock, hasAgentToken: true }), pathname).toEqual(
+          ask(pathname, { lock })
+        )
+  })
+
   it("shows the recorder's health to the jobs' secret, and to nobody without", () => {
     for (const hasSession of sessions) {
       expect(ask(HEALTH_PATH, { lock, hasSession })).toEqual(refused(lock))
@@ -349,6 +369,7 @@ describe("decide: locked and nobody can sign in", () => {
         lock: { state: "no_key", onVercel: false },
         hasSession,
         hasJobSecret: false,
+        hasAgentToken: false,
       })
     for (const hasSession of [false, true]) {
       for (const pathname of [...ADDRESSES.api, HEALTH_PATH])
