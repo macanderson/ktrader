@@ -201,7 +201,9 @@ describe("datasets", () => {
     await expect(
       publishDataset(store, about, [shard, { ...shard, name: "gone.bin" }])
     ).rejects.toThrow("not in the store")
-    await expect(publishDataset(store, about, [])).rejects.toThrow("refused")
+    await expect(publishDataset(store, about, [])).rejects.toThrow(
+      "has no markets, so it was not published"
+    )
     expect(await loadDataset(store, "windows")).toBe(null)
   })
 
