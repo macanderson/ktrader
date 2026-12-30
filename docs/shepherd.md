@@ -14,7 +14,7 @@ possible, and this document is the design that each of them is built against:
 | Part                                                          | Lives in                                   |
 | ------------------------------------------------------------- | ------------------------------------------ |
 | The rule for who may use a capability                         | `packages/core/src/platform/capability.ts` |
-| The alarm math                                                | `packages/core/src/watch/`                 |
+| The alarm math, and the bar for a new rule                    | `packages/core/src/watch/`                 |
 | The list of capabilities, its runner, the doors, the trail    | no code yet                                |
 | The watch on a running bot, the research ledger, the shepherd | no code yet                                |
 
@@ -133,14 +133,14 @@ round into fair evidence, multiplies it up, and rings when the level reaches the
 comes at most once in a run length of rounds on average, whatever the distribution of the stream. The owner
 sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts or seconds.
 
-| Sign                 | Stream, one value a round or a day                                                | Evidence                          | What it shows, and how soon                                                  |
-| -------------------- | --------------------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------- |
-| Results              | What a contract made after fees, minus its line                                   | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge |
-| The price afterwards | The price some minutes after an order, minus what was paid                        | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner          |
-| Our odds             | Our odds and the market's price at each decision, with the result                 | `oddsEvidence`                    | The market forecasts better than the model, on every market, traded or not   |
-| Chances              | Signals a day, and the gap between our odds and the price                         | `rankAmong`, then `shiftEvidence` | The market has closed the gap. No result is needed, so days                  |
-| Orders               | Cost above the price seen, the share that fills, the age of the price at decision | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                   |
-| Inputs               | Gaps and delays of each price source and of Kalshi's stream                       | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                             |
+| Sign                 | Stream, one value a round or a day                                                | Evidence                          | What it shows, and how soon                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Results              | What a contract made after fees, minus its line                                   | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                   |
+| The price afterwards | The price some minutes after an order, minus what was paid                        | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close |
+| Our odds             | Our odds and the market's price at each decision, with the result                 | `oddsEvidence`                    | The market forecasts better than the model, on every market, traded or not                                                     |
+| Chances              | Signals a day, and the gap between our odds and the price                         | `rankAmong`, then `shiftEvidence` | The market has closed the gap. No result is needed, so days                                                                    |
+| Orders               | Cost above the price seen, the share that fills, the age of the price at decision | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                     |
+| Inputs               | Gaps and delays of each price source and of Kalshi's stream                       | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                               |
 
 Rules that every use of the watch keeps:
 
@@ -152,6 +152,9 @@ Rules that every use of the watch keeps:
   it bought, which the owner sets, or zero.
 - **A sign, its line and its run length are written down before the data is read.** Otherwise the choice of
   the sign is itself a look at the data, and the guarantee is gone.
+- **A rank compares a day only with days it could change places with.** `rankAmong` keeps its promise when
+  that holds, and a season breaks it: a busy autumn makes every quiet spring day look like a fall. So such a
+  sign ranks within days of the same kind, such as quiet, middle and wild, and the kinds are fixed first.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
 
@@ -177,14 +180,17 @@ How a new rule earns its place:
 
 1. **Written down first.** A candidate is a rule as data, in the form of a `StrategyPackage`, with what it
    claims and how it will be judged. The entry gets a time and a checksum before any test.
-2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted: a
-   hundred tries find a winner by luck. The ledger gives every candidate a share of the false discoveries
-   that the owner accepts over all candidates, ever.
+2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted: twenty
+   tries find a winner by luck. So every candidate gets a place in a list that never ends, and a bar that
+   rises with its place: `candidateBar` in `packages/core/src/watch/candidate.ts`. Of all candidates that
+   reach their bar, the share that are false stays below a number that the owner sets, whatever the
+   candidates have in common.
 3. **Replayed forward.** From its entry on, the candidate is replayed on every market that finishes, at one
    contract, beside the versions in the catalog. No bot is started for it, so no person has to start one.
-   Its results are judged with the same kind of evidence, turned around: a bet that it earns.
-4. **Proposed.** When the evidence reaches the candidate's share, the shepherd proposes it with its numbers,
-   and the notice of CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
+   Its results are judged with the same kind of evidence, turned around: a bet that it earns more than its
+   line (`earnEvidence`). Only rounds after its entry count.
+4. **Proposed.** When its wealth reaches its bar, the shepherd proposes it with its numbers, and the notice of
+   CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.

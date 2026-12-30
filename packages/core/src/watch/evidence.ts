@@ -1,6 +1,7 @@
 /**
  * Fair evidence for an e-detector (e-detector.ts) from two kinds of streams: a number
- * that has an upper limit, and odds beside a result.
+ * that has an upper limit, and odds beside a result. And the first kind turned around,
+ * for the test of a candidate (candidate.ts).
  *
  * Evidence is fair when it is zero or more and expected to be at most 1 while nothing
  * has changed. Both kinds here are bets: each part stakes a fraction of what it has on
@@ -50,6 +51,16 @@ export function shortfallEvidence(
   if (!Number.isFinite(surplus) || !(most > 0) || surplus > most) return null
   return BET_FRACTIONS.map((fraction) => 1 - (fraction * surplus) / most)
 }
+
+/**
+ * Evidence that a stream earns more than its line: `shortfallEvidence` turned around,
+ * for the test of a candidate (candidate.ts). `surplus` is the value of a round minus
+ * its line, and `least` says how far below its line a round can fall at most. Fair
+ * while the stream earns its line or less on average. Null for a round that fell
+ * further than `least`: then `least` was wrong, and the test would not be fair.
+ */
+export const earnEvidence = (surplus: number, least: number): number[] | null =>
+  shortfallEvidence(-surplus, least)
 
 /**
  * Evidence that other odds fit the results better than ours: the market's price

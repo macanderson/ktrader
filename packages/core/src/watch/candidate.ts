@@ -1,0 +1,132 @@
+/**
+ * The bar that a new rule has to reach before it is proposed, so that a long search
+ * finds no winner by luck.
+ *
+ * Twenty rules without an edge, each tested the usual way, give one "winner". An agent
+ * writes candidates at the speed of a machine, for years, and tests them all on the
+ * same market and the same days. So the bar has to rise with the number of candidates
+ * that were ever written down, and it has to hold whatever they have in common.
+ *
+ * The rule. A candidate gets a place when it is written down: 1, 2, 3 and so on, never
+ * a second time. With the place comes a share of a budget that never runs out
+ * (`candidateShare`). From then on it collects wealth: its evidence of every round,
+ * multiplied up from 1 (`CandidateTest`). It has earned its place when its wealth
+ * reaches `candidateBar`: 1 / (accepted × share × (found + 1)). `found` is the number
+ * of candidates that earned their place before, and `accepted` is the owner's number.
+ *
+ * The guarantee. Take all candidates that have earned their place by some day. The
+ * share of them that in truth earn no more than their line is expected to be at most
+ * `accepted`. It holds for every dependence between the candidates, and it holds when
+ * every candidate is looked at after every round. It needs three things:
+ *  - The evidence of a round is fair given everything before it, the rounds of the
+ *    other candidates included. evidence.ts makes such evidence: `earnEvidence`.
+ *  - Only rounds after the entry count. The rule was chosen with the earlier ones in
+ *    view, so they are no evidence.
+ *  - A candidate that is changed is a new candidate, with a new place. Otherwise the
+ *    search hides in the changes.
+ *
+ * Why it holds. A candidate without an edge that earns its place has, at that moment,
+ * 1 ≤ wealth × accepted × share × (found + 1), and at least found + 1 candidates have
+ * earned theirs by then. So the share of such candidates among all that earned their
+ * place is at most accepted × the sum of share × wealth over them. A fair wealth is 1
+ * on average, or less, at any moment that the past decides, and the shares sum to 1.
+ *
+ * The bar falls when another candidate is found. That is part of the rule: one more
+ * found candidate makes room for one more false one at the same share.
+ *
+ * Wealth is never set back, unlike the level of a detector (e-detector.ts). A test asks
+ * whether the rule has earned since its entry. A detector asks whether something
+ * changed since any day.
+ *
+ * How long a candidate needs: `roundsToSee(edge above its line, spread, its bar)` in
+ * evidence.ts. A candidate that is far past that without its bar can be dropped. That
+ * costs nothing: a test may stop at any time.
+ *
+ * Source: Xu and Ramdas, "Online multiple testing with e-values", 2023 (e-LOND).
+ */
+
+/** What a candidate has collected since its entry. Plain numbers, so it can be stored. */
+export interface CandidateTest {
+  /** The wealth of each part. Every part starts at 1. */
+  parts: readonly number[]
+  /** Rounds that counted. */
+  seen: number
+  /** Rounds that were no evidence. They changed nothing. A test that only refuses says nothing. */
+  refused: number
+}
+
+export const startCandidateTest = (parts: number): CandidateTest => ({
+  parts: Array.from({ length: parts }, () => 1),
+  seen: 0,
+  refused: 0,
+})
+
+const isEvidence = (one: number): boolean => Number.isFinite(one) && one >= 0
+
+/** Adds one round. Evidence that is null, of the wrong length or no number is refused. */
+export function addToCandidateTest(
+  test: CandidateTest,
+  evidence: readonly number[] | null
+): CandidateTest {
+  const { parts, seen, refused } = test
+  if (
+    evidence === null ||
+    evidence.length !== parts.length ||
+    !evidence.every(isEvidence)
+  )
+    return { parts, seen, refused: refused + 1 }
+  return {
+    parts: parts.map((wealth, part) =>
+      Math.min((evidence[part] ?? 1) * wealth, Number.MAX_VALUE)
+    ),
+    seen: seen + 1,
+    refused,
+  }
+}
+
+/** The wealth of the test: the average of its parts. */
+export const candidateWealth = ({ parts }: CandidateTest): number =>
+  parts.reduce((sum, wealth) => sum + wealth / parts.length, 0)
+
+/**
+ * The share of the budget that the candidate at this place gets. Places count from 1.
+ * The shares fall slowly, about as 1 / (place × ln² place), and sum to exactly 1 over
+ * all places, so the thousandth candidate still has a bar that it can reach. Written
+ * with `log1p`, because the plain difference of two reciprocals loses its digits at
+ * high places.
+ */
+export const candidateShare = (place: number): number =>
+  Number.isInteger(place) && place >= 1
+    ? (Math.LN2 * Math.log1p(1 / (place + 1))) /
+      (Math.log(place + 1) * Math.log(place + 2))
+    : 0
+
+/** The share of the budget that the first `places` candidates have used up together. */
+export const shareSpent = (places: number): number =>
+  Number.isInteger(places) && places >= 1
+    ? 1 - Math.LN2 / Math.log(places + 2)
+    : 0
+
+/**
+ * The wealth that the candidate at `place` needs, when `found` candidates have earned
+ * their place before it and the owner accepts that the share `accepted` of all found
+ * candidates is false. Infinite for a place that is none or a share outside 0 to 1:
+ * such a candidate never passes.
+ */
+export function candidateBar(
+  place: number,
+  found: number,
+  accepted: number
+): number {
+  const share = candidateShare(place)
+  if (!(share > 0) || !(accepted > 0 && accepted < 1) || !(found >= 0))
+    return Number.POSITIVE_INFINITY
+  return 1 / (accepted * share * (found + 1))
+}
+
+export const hasEarnedItsPlace = (
+  test: CandidateTest,
+  place: number,
+  found: number,
+  accepted: number
+): boolean => candidateWealth(test) >= candidateBar(place, found, accepted)

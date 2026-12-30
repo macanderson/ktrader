@@ -11,6 +11,7 @@ import {
 import {
   BET_FRACTIONS,
   BET_PARTS,
+  earnEvidence,
   oddsEvidence,
   roundsToSee,
   shortfallEvidence,
@@ -73,6 +74,43 @@ describe("evidence that a stream has fallen below its line", () => {
     ["no largest surplus", 0.5, 0],
   ])("is refused for %s", (_name, surplus, most) => {
     expect(shortfallEvidence(surplus, most)).toBeNull()
+  })
+})
+
+describe("evidence that a stream earns more than its line", () => {
+  // A contract bought for 81 cents with the fee: 19 cents above the line when it wins,
+  // 81 below when it loses.
+  const PAID = 0.81
+  const expectedAt = (chance: number): number[] =>
+    BET_FRACTIONS.map(
+      (_, part) =>
+        chance * (earnEvidence(1 - PAID, PAID)?.[part] ?? Number.NaN) +
+        (1 - chance) * (earnEvidence(-PAID, PAID)?.[part] ?? Number.NaN)
+    )
+
+  it("is the evidence of a shortfall, turned around", () => {
+    expect(earnEvidence(0.03, PAID)).toEqual(shortfallEvidence(-0.03, PAID))
+    expect(earnEvidence(0, PAID)).toEqual(BET_FRACTIONS.map(() => 1))
+  })
+
+  it("is fair on the line, speaks for the stream above it and against it below", () => {
+    for (const expected of expectedAt(PAID)) expect(expected).toBeCloseTo(1, 12)
+    for (const expected of expectedAt(0.86)) expect(expected).toBeGreaterThan(1)
+    for (const expected of expectedAt(0.76)) expect(expected).toBeLessThan(1)
+  })
+
+  it("keeps half of what it has in the worst round", () => {
+    expect(earnEvidence(-PAID, PAID)).toEqual(
+      BET_FRACTIONS.map((fraction) => 1 - fraction)
+    )
+  })
+
+  it.each([
+    ["a round that fell further than it can", -PAID - 0.01, PAID],
+    ["a limit of nothing", 0.1, 0],
+    ["a value that is no number", Number.NaN, PAID],
+  ])("is no evidence for %s", (_, surplus, least) => {
+    expect(earnEvidence(surplus, least)).toBeNull()
   })
 })
 
