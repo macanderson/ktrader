@@ -17,7 +17,7 @@ import type { Lessons } from "../trust"
 
 const DAY = 86_400_000
 /** The day itself and two before it: the forecast at the first open needs a whole day, and maintenance leaves a hole. */
-const INDEX_DAYS = 3
+export const INDEX_DAYS = 3
 
 /** The midnight at which the day of a shard ends. */
 const endOf = ({ to }: Pick<DatasetShard, "to">): number =>

@@ -1,0 +1,472 @@
+import type { MarketBars } from "@ktrader/core"
+import { DAYS_BEHIND_A_NIGHT } from "@ktrader/core/pricing/nightly"
+import type { DocumentStore } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db/viewer"
+import { BITCOIN } from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import type { BarsLoader } from "../bars"
+import type { Clock } from "../clock"
+import { systemClock } from "../clock"
+import { saveIndexDay } from "../index-days"
+import type { IndexDay } from "../index-days"
+import { addNights, readNightsState, rememberNights } from "../nights"
+import { fakePast, windowAt } from "../testing/fake-past"
+import { kalshiAnswers } from "../testing/kalshi-answers"
+import { indexDayOf, nightOf } from "../testing/nights"
+import { beginNightlyTrust, readTrust } from "../trust"
+import { readHistoryState, runHistory } from "./history"
+import { BULK_PACE } from "./kalshi"
+import { learn } from "./learn"
+import { KALSHI_LEASE, takeLease } from "./lease"
+import { runNights } from "./nights"
+import type { NightsRequest } from "./nights"
+import { runSelfLearning, selfLearningReaders } from "./self-learning"
+import type { SelfLearningOrder } from "./self-learning"
+import { blobLike } from "./testing/market"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+/** A Tuesday, four hours and a few minutes after midnight. */
+const MIDNIGHT = Date.UTC(2026, 11, 29)
+const NOW = MIDNIGHT + 4 * HOUR + 6 * MINUTE
+/** The jobs ended here, late in the evening before. */
+const STOPPED = MIDNIGHT - 30 * MINUTE
+const viewer: Viewer = { userId: "owner", role: "owner" }
+const LEASE = "jobs/leases/kalshi.json"
+const [WINDOWS, HOURS] = ["KXBTC15M", "KXBTCD"]
+
+const orderAt = (
+  now: number,
+  changes: Partial<SelfLearningOrder> = {}
+): SelfLearningOrder => ({
+  now,
+  until: now + 400 * SECOND,
+  usual: [WINDOWS],
+  nightly: [WINDOWS],
+  nights: ["BTC"],
+  ...changes,
+})
+
+function clockAt(start: number): Clock & { pass(ms: number): void } {
+  let now = start
+  return { ...systemClock, now: () => now, pass: (ms) => void (now += ms) }
+}
+
+/** Kalshi's index, a day at a time. */
+function index() {
+  const asked: string[] = []
+  const openIndex: NightsRequest["openIndex"] = (coin: Coin) => (to) => {
+    asked.push(coin.id)
+    return Promise.resolve(indexDayOf(to))
+  }
+  return { asked, openIndex }
+}
+
+const past = () => fakePast({ ours: 0.7, nightly: 0.6, since: STOPPED - DAY })
+
+const indexDays = new Map<number, IndexDay>()
+/** Bitcoin's made-up index at the end of a minute. */
+function indexAt(ts: number): number {
+  const to = Math.ceil(ts / DAY) * DAY
+  const day = indexDays.get(to) ?? indexDayOf(to)
+  indexDays.set(to, day)
+  return day.closes[(ts - (to - DAY)) / MINUTE - 1] ?? 0
+}
+
+/**
+ * Finished windows on that index, so that the nights say something about them. Only those
+ * of the last night have its odds from the start. Nothing came of the other series.
+ */
+const onIndex: BarsLoader = ({ series, from, to }) => {
+  const WINDOW = 15 * MINUTE
+  const bars: MarketBars[] = []
+  if (series !== WINDOWS) return Promise.resolve(bars)
+  for (
+    let closeTs = Math.ceil(from / WINDOW) * WINDOW;
+    closeTs <= to;
+    closeTs += WINDOW
+  ) {
+    const strike = indexAt(closeTs - WINDOW)
+    const minutes = Array.from({ length: 15 }, (_, i) =>
+      indexAt(closeTs - (14 - i) * MINUTE)
+    )
+    bars.push({
+      ...windowAt(closeTs, 0.5, closeTs > MIDNIGHT ? 0.6 : undefined),
+      floorStrike: strike,
+      index: Float64Array.from(minutes),
+      result: indexAt(closeTs) >= strike ? "yes" : "no",
+    })
+  }
+  return Promise.resolve(bars)
+}
+
+/**
+ * Every document of a store but the leases, whose holders have names of their own. With a
+ * character for each byte: the saved days are no text.
+ */
+async function textsIn(store: DocumentStore): Promise<Record<string, string>> {
+  const texts: Record<string, string> = {}
+  let next: string | null = null
+  do {
+    const page = await store.list("", next)
+    for (const { name } of page.documents)
+      if (!name.startsWith("jobs/leases/"))
+        texts[name] = Buffer.from(
+          (await store.read(name))?.body ?? []
+        ).toString("latin1")
+    next = page.next
+  } while (next !== null)
+  return texts
+}
+
+async function copyOf(store: DocumentStore): Promise<DocumentStore> {
+  const copy = blobLike()
+  for (const [name, text] of Object.entries(await textsIn(store)))
+    await copy.write(name, Buffer.from(text, "latin1"))
+  return copy
+}
+
+/** What the jobs have left: both kinds of trust until `STOPPED`, and Bitcoin's night of the day before. */
+async function left(): Promise<DocumentStore> {
+  const store = blobLike()
+  const newest = MIDNIGHT - DAY
+  for (let day = 0; day <= DAYS_BEHIND_A_NIGHT; day++)
+    await saveIndexDay(store, "BTC", indexDayOf(newest - day * DAY))
+  await addNights(store, "BTC", [nightOf(newest - DAY), nightOf(newest)])
+  await rememberNights(store, { nights: { BTC: newest } })
+  const begin = async function* () {
+    const through = STOPPED - HOUR
+    const bars = [windowAt(through, 0.7, 0.6)]
+    yield await Promise.resolve({ bars, through })
+  }
+  await beginNightlyTrust(store, WINDOWS, begin())
+  await learn({
+    store,
+    load: past().load,
+    clock: clockAt(STOPPED + MINUTE),
+    until: STOPPED + 10 * MINUTE,
+    trustOnly: { usual: [WINDOWS], nightly: [WINDOWS] },
+  })
+  return store
+}
+
+/** Both jobs of the web app, one after the other. */
+async function jobs(store: DocumentStore, now: number): Promise<void> {
+  const clock = clockAt(now)
+  const { openIndex } = index()
+  const deadline = now + 800 * SECOND
+  await runNights({ store, clock, openIndex, deadline, coins: [BITCOIN] })
+  const until = now + 280 * SECOND
+  await learn({ store, load: past().load, viewer, clock, until })
+}
+
+const throughOf = async (store: DocumentStore) => ({
+  usual: (await readTrust(store, WINDOWS))?.through,
+  nightly: (await readTrust(store, WINDOWS, "nightly"))?.through,
+  night: (await readNightsState(store)).nights.BTC,
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe("a turn of learning by the bot's server", () => {
+  it("makes up for both jobs, and writes what they would have written", async () => {
+    const store = await left()
+    const before = await textsIn(store)
+    const theirs = await copyOf(store)
+    expect(await throughOf(store)).toEqual({
+      usual: STOPPED,
+      nightly: STOPPED,
+      night: MIDNIGHT - DAY,
+    })
+
+    const { load, asked } = past()
+    const report = await runSelfLearning({
+      store,
+      clock: clockAt(NOW),
+      order: orderAt(NOW),
+      load,
+      openIndex: index().openIndex,
+    })
+    const newest = NOW - 6 * MINUTE
+    expect(report).toEqual({
+      state: "up_to_date",
+      problem: null,
+      moved: {
+        usual: { [WINDOWS]: newest },
+        nightly: { [WINDOWS]: newest },
+        nights: { BTC: MIDNIGHT },
+      },
+    })
+    // One look at Kalshi serves both kinds of trust, and no other series is read.
+    expect(asked).toEqual([
+      { series: WINDOWS, from: STOPPED + 15 * MINUTE, to: newest },
+    ])
+
+    await jobs(theirs, NOW)
+    const [ours, whole] = [await textsIn(store), await textsIn(theirs)]
+    const changed = Object.keys(ours).filter(
+      (name) => ours[name] !== before[name]
+    )
+    expect(changed.sort()).toEqual([
+      "index/BTC/2026-12-28.json",
+      "jobs/nights.json",
+      "model/nights/BTC.json",
+      `trust/${WINDOWS}.json`,
+      `trust/nightly/${WINDOWS}.json`,
+    ])
+    // To the letter, so a bot of any version that reads the one reads the other.
+    for (const name of changed) expect(ours[name]).toBe(whole[name])
+    // Nothing was lost on the way either: the job drops the days that nobody needs.
+    expect(Object.keys(before).filter((name) => !(name in ours))).toEqual(
+      Object.keys(before).filter((name) => !(name in whole))
+    )
+  })
+
+  it("meets the web app's jobs without counting anything twice, whoever comes first", async () => {
+    const start = await left()
+    const alone = await copyOf(start)
+    await jobs(alone, NOW)
+    const expected = await textsIn(alone)
+    for (const isFirst of [true, false]) {
+      const store = await copyOf(start)
+      const turn = () =>
+        runSelfLearning({
+          store,
+          clock: clockAt(NOW),
+          order: orderAt(NOW),
+          load: past().load,
+          openIndex: index().openIndex,
+        })
+      const job = () =>
+        learn({
+          store,
+          load: past().load,
+          viewer,
+          clock: clockAt(NOW),
+          until: NOW + 280 * SECOND,
+        })
+      const both = isFirst ? [turn(), job()] : [job(), turn()]
+      const states = (await Promise.all(both)).map(({ state }) => state)
+      expect(states).toContain("busy")
+      // Whoever was sent away comes back on its next run and finds what is left.
+      await turn()
+      await jobs(store, NOW)
+      const texts = await textsIn(store)
+      expect(texts).toEqual(expected)
+    }
+  })
+
+  it("asks Kalshi for nothing when the jobs have been faster", async () => {
+    const store = await left()
+    await jobs(store, NOW)
+    const before = await textsIn(store)
+    const { load, asked } = past()
+    const { openIndex, asked: days } = index()
+    const lease = (await store.read(LEASE))?.etag
+    const clock = clockAt(NOW + MINUTE)
+    const order = orderAt(NOW + MINUTE)
+    const report = await runSelfLearning({
+      store,
+      clock,
+      order,
+      load,
+      openIndex,
+    })
+    expect(report).toEqual({
+      state: "up_to_date",
+      problem: null,
+      moved: { usual: {}, nightly: {}, nights: {} },
+    })
+    expect([asked, days]).toEqual([[], []])
+    expect(await textsIn(store)).toEqual(before)
+    expect((await store.read(LEASE))?.etag).toBe(lease)
+  })
+
+  it("goes away when somebody else has the lease, and goes on when it has run out", async () => {
+    const store = await left()
+    const before = await textsIn(store)
+    const { load, asked } = past()
+    const { openIndex, asked: days } = index()
+    const clock = clockAt(NOW)
+    // A job that died has it until its time is over.
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 10 * MINUTE)
+    const turn = (changes?: Partial<SelfLearningOrder>) => {
+      const order = orderAt(clock.now(), changes)
+      return runSelfLearning({ store, clock, order, load, openIndex })
+    }
+    expect((await turn()).state).toBe("busy")
+    expect((await turn({ nights: [] })).state).toBe("busy")
+    expect([asked, days]).toEqual([[], []])
+    expect(await textsIn(store)).toEqual(before)
+    clock.pass(10 * MINUTE)
+    expect((await turn()).state).toBe("up_to_date")
+  })
+
+  it("learns the rest when one source fails, and says which one", async () => {
+    const store = await left()
+    const { load } = past()
+    const failing: BarsLoader = (request, signal) =>
+      request.series === HOURS
+        ? Promise.reject(new Error("Kalshi answered 503."))
+        : load(request, signal)
+    const clock = clockAt(NOW)
+    const order = orderAt(NOW, { usual: [WINDOWS, HOURS] })
+    const report = await runSelfLearning({
+      store,
+      clock,
+      order,
+      load: failing,
+      openIndex: () => () => Promise.reject(new Error("There is no chart.")),
+    })
+    expect(report.state).toBe("behind")
+    expect(report.problem).toContain("There is no chart.")
+    expect(report.problem).toContain("KXBTCD: Kalshi answered 503.")
+    // The nightly odds of a day wait for its night. The usual ones do not.
+    expect(report.moved).toEqual({
+      usual: { [WINDOWS]: NOW - 6 * MINUTE },
+      nightly: { [WINDOWS]: MIDNIGHT },
+      nights: {},
+    })
+  })
+
+  it("begins the trust in the nightly odds from the saved days, as the history job would have", async () => {
+    // The history job has saved its days before the coin had nights, and has given only some of them their odds since.
+    const start = blobLike()
+    const history = (
+      store: DocumentStore,
+      seconds: number,
+      clock = clockAt(NOW)
+    ) =>
+      runHistory({
+        store,
+        load: onIndex,
+        clock,
+        deadline: NOW + seconds * SECOND,
+      })
+    await history(start, 800)
+    const nights = []
+    for (let ts = MIDNIGHT - 50 * DAY; ts <= MIDNIGHT; ts += DAY) {
+      nights.push(nightOf(ts, 1.3))
+      await saveIndexDay(start, "BTC", indexDayOf(ts))
+    }
+    await addNights(start, "BTC", nights)
+    await rememberNights(start, { nights: { BTC: MIDNIGHT } })
+    const clock = clockAt(NOW)
+    let read = 0
+    const slow: DocumentStore = {
+      ...start,
+      read(name) {
+        if (name.startsWith("index/") && ++read === 60) clock.pass(10 * MINUTE)
+        return start.read(name)
+      },
+    }
+    await history(slow, 600, clock)
+    const done = (await readHistoryState(start)).nightly?.["btc-15m"] ?? 0
+    expect(done).toBeGreaterThan(MIDNIGHT - 45 * DAY)
+    expect(done).toBeLessThan(MIDNIGHT - 5 * DAY)
+    expect(await readTrust(start, WINDOWS, "nightly")).toBeNull()
+
+    const theirs = await copyOf(start)
+    await history(theirs, 800)
+    expect((await readTrust(theirs, WINDOWS, "nightly"))?.through).toBe(
+      MIDNIGHT
+    )
+    await learn({
+      store: theirs,
+      load: onIndex,
+      viewer,
+      clock: clockAt(NOW),
+      until: NOW + 280 * SECOND,
+    })
+
+    const before = await textsIn(start)
+    const turn = (until: number) =>
+      runSelfLearning({
+        store: start,
+        clock: clockAt(NOW),
+        order: orderAt(NOW, { usual: [], nights: [], until }),
+        load: onIndex,
+        openIndex: index().openIndex,
+      })
+    // Half of the days would be a trust that knows only those, so without the time for all of them there is none.
+    expect(await turn(NOW)).toMatchObject({
+      state: "behind",
+      problem: `There was no time to read all saved days of ${WINDOWS}, so its trust in the nightly numbers has not begun.`,
+    })
+    expect(await textsIn(start)).toEqual(before)
+    expect(await turn(NOW + 400 * SECOND)).toEqual({
+      state: "up_to_date",
+      problem: null,
+      moved: {
+        usual: {},
+        nightly: { [WINDOWS]: NOW - 6 * MINUTE },
+        nights: {},
+      },
+    })
+    const [ours, whole] = [await textsIn(start), await textsIn(theirs)]
+    const name = `trust/nightly/${WINDOWS}.json`
+    expect(ours[name]).toBe(whole[name])
+    // The dataset is the history job's to change.
+    expect({ ...ours, [name]: "" }).toEqual({ ...before, [name]: "" })
+  })
+
+  it("stops as soon as it is told to, and leaves the lease to the next one", async () => {
+    const store = await left()
+    const before = await textsIn(store)
+    const stop = new AbortController()
+    const { load } = past()
+    const report = await runSelfLearning({
+      store,
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { nights: [] }),
+      // The bot ends while Kalshi is being read.
+      load: (request, signal) => {
+        stop.abort()
+        signal?.throwIfAborted()
+        return load(request, signal)
+      },
+      openIndex: index().openIndex,
+      signal: stop.signal,
+    })
+    expect(report).toMatchObject({ state: "behind", problem: null })
+    expect(await textsIn(store)).toEqual(before)
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+  })
+
+  it("never asks Kalshi faster than the jobs do", async () => {
+    vi.useFakeTimers({ now: NOW })
+    const kalshi = kalshiAnswers()
+    vi.stubGlobal("fetch", kalshi.fetch)
+    const store = await left()
+    const ended = runSelfLearning({
+      store,
+      clock: systemClock,
+      order: orderAt(NOW, { usual: [WINDOWS, HOURS] }),
+      ...selfLearningReaders(store),
+    })
+    await vi.advanceTimersByTimeAsync(400 * SECOND)
+    expect((await ended).moved.usual[WINDOWS]).toBe(NOW - 6 * MINUTE)
+
+    const { asked } = kalshi
+    expect(new Set(asked.map(({ path }) => path.split("/")[1]))).toEqual(
+      new Set(["markets", "series", "historical", "live_data"])
+    )
+    // Between any two requests: what can be saved up, and what came in since the first of them.
+    const { capacity, perSecond } = BULK_PACE
+    asked.forEach(({ ts: from }, first) => {
+      let tokens = 0
+      for (const { ts, tokens: more } of asked.slice(first)) {
+        tokens += more
+        const most = capacity + (perSecond * (ts - from)) / SECOND
+        expect(tokens).toBeLessThanOrEqual(most + 1e-6)
+      }
+    })
+  })
+})

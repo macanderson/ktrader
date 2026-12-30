@@ -1,0 +1,247 @@
+/**
+ * One turn of learning for a bot whose web app does not learn any more.
+ *
+ * What a bot trades by comes from two jobs of the web app: how far to trust our own odds
+ * (`learn.ts`) and the nightly numbers (`nights.ts`). When nothing new has come for hours,
+ * the bot starts a small process that runs this, for what it trades and for nothing else.
+ * `apps/bot/src/self-learning.ts` says when.
+ *
+ * It is the jobs' own work with the jobs' own functions, into the same documents and under
+ * the same lease. So the jobs, two bots, and this can meet at any moment and count nothing
+ * twice, and a job that comes back goes on where this has stopped. What only the pages need
+ * is left to the jobs: the results of strategies, the datasets, and the archive.
+ */
+import type { DocumentStore } from "@ktrader/db"
+import { loadDataset } from "@ktrader/db"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
+
+import type { BarsLoader, PastSeries } from "../bars"
+import { createBarsLoader } from "../bars"
+import type { Clock } from "../clock"
+import { createIndexDays, minutesOf, readIndexDays } from "../index-days"
+import { withNightlyOdds } from "../nightly-odds"
+import { createNightsOf, readNights, readNightsState } from "../nights"
+import { beginNightlyTrust, readLearning, readTrust } from "../trust"
+import type { Lessons } from "../trust"
+import { DATASETS } from "./history"
+import { bulkRest } from "./kalshi"
+import { learn, sentenceOf } from "./learn"
+import { KALSHI_LEASE, takeLease } from "./lease"
+import { INDEX_DAYS, savedDays } from "./nightly-days"
+import { NIGHTLY_COINS, runNights } from "./nights"
+import type { NightsRequest } from "./nights"
+
+const SECOND = 1_000
+const DAY = 86_400_000
+/** For giving the lease back and for the report. */
+const END_MARGIN_MS = 15 * SECOND
+const LEASE_MARGIN_MS = 30 * SECOND
+
+/** What is late, and how much time there is for it. */
+export interface SelfLearningOrder {
+  /** Kalshi's time when the order was given. */
+  now: number
+  /** The turn has to have ended by then. */
+  until: number
+  /** The series whose trust in the usual odds is late. */
+  usual: readonly PastSeries[]
+  /** The same for the trust in the odds of the nightly numbers. */
+  nightly: readonly PastSeries[]
+  /** The coins whose newest night is late, by id. */
+  nights: readonly string[]
+}
+
+/** How far each has come: a moment by series, and the newest night by coin. */
+export type SelfLearningProgress = Record<
+  "usual" | "nightly" | "nights",
+  Record<string, number>
+>
+
+export interface SelfLearningReport {
+  state:
+    | "up_to_date"
+    /** There is more to learn than fits into one turn, or something failed. The next turn goes on. */
+    | "behind"
+    /** Another job reads Kalshi's past right now, or waits for its turn. */
+    | "busy"
+  /** What went wrong, in plain sentences. */
+  problem: string | null
+  /** Only what this turn has moved. */
+  moved: SelfLearningProgress
+}
+
+export interface SelfLearningRequest {
+  store: DocumentStore
+  clock: Clock
+  order: SelfLearningOrder
+  load: BarsLoader
+  openIndex: NightsRequest["openIndex"]
+  signal?: AbortSignal
+}
+
+/**
+ * What a turn reads with. One client for all of it, so that everything together stays at
+ * `BULK_PACE`: that is what the lease stands for.
+ */
+export function selfLearningReaders(
+  store: DocumentStore
+): Pick<SelfLearningRequest, "load" | "openIndex"> {
+  const rest = bulkRest()
+  const nightsOf = createNightsOf(() => store)
+  return {
+    load: createBarsLoader(rest, nightsOf),
+    openIndex: (coin) => createIndexDays(rest, coin),
+  }
+}
+
+export async function runSelfLearning(
+  request: SelfLearningRequest
+): Promise<SelfLearningReport> {
+  const { store, clock, order, load, openIndex, signal } = request
+  const { until, usual, nightly, nights } = order
+  const before = await progressOf(store, order)
+  const problems: string[] = []
+  const reportOf = async (
+    state: SelfLearningReport["state"]
+  ): Promise<SelfLearningReport> => ({
+    state,
+    problem: problems.length > 0 ? problems.join(" ") : null,
+    moved: movedSince(before, await progressOf(store, order)),
+  })
+
+  // The nights come first: a day without its night has no nightly odds to learn from.
+  let isBehind = false
+  if (nights.length > 0) {
+    const { did } = await runNights({
+      store,
+      clock,
+      openIndex,
+      signal,
+      coins: NIGHTLY_COINS.filter(({ id }) => nights.includes(id)),
+      deadline: until,
+      waitsForTurn: false,
+    })
+    if (did.state === "busy") return reportOf("busy")
+    if (did.state !== "up_to_date") isBehind = true
+    if (did.problem !== null) problems.push(did.problem)
+  }
+
+  try {
+    if ((await beginMissing(request)) === "busy") return await reportOf("busy")
+  } catch (error) {
+    problems.push(sentenceOf(error))
+  }
+
+  const { state, problem } = await learn({
+    store,
+    load,
+    clock,
+    until: until - END_MARGIN_MS,
+    signal,
+    trustOnly: { usual, nightly },
+  })
+  if (problem !== null) problems.push(problem)
+  if (state === "busy") return reportOf("busy")
+  if (state !== "up_to_date" || problems.length > 0) isBehind = true
+  return reportOf(isBehind ? "behind" : "up_to_date")
+}
+
+async function progressOf(
+  store: DocumentStore,
+  { usual, nightly, nights }: SelfLearningOrder
+): Promise<SelfLearningProgress> {
+  const [byUsual, byNightly, made] = await Promise.all([
+    readLearning(store, usual),
+    readLearning(store, nightly, "nightly"),
+    readNightsState(store),
+  ])
+  const isAsked = ([coin]: [string, number]): boolean => nights.includes(coin)
+  return {
+    usual: byUsual.through,
+    nightly: byNightly.through,
+    nights: Object.fromEntries(Object.entries(made.nights).filter(isAsked)),
+  }
+}
+
+function movedSince(
+  before: SelfLearningProgress,
+  now: SelfLearningProgress
+): SelfLearningProgress {
+  const moved = (side: keyof SelfLearningProgress): Record<string, number> =>
+    Object.fromEntries(
+      Object.entries(now[side]).filter(([key, ts]) => before[side][key] !== ts)
+    )
+  return {
+    usual: moved("usual"),
+    nightly: moved("nightly"),
+    nights: moved("nights"),
+  }
+}
+
+/**
+ * Begins the trust in the odds of the nightly numbers where there is none, from the days
+ * that the history job has saved. It takes the lease although it asks Kalshi for nothing:
+ * whoever holds it may replace the days that are read here, and one that is gone would be
+ * passed over in silence.
+ */
+async function beginMissing({
+  store,
+  clock,
+  order: { nightly, until },
+  signal,
+}: SelfLearningRequest): Promise<"done" | "busy"> {
+  const missing: PastSeries[] = []
+  for (const series of nightly)
+    if (!(await readTrust(store, series, "nightly"))) missing.push(series)
+  if (missing.length === 0) return "done"
+  const lease = await takeLease(
+    store,
+    KALSHI_LEASE,
+    clock.now(),
+    until + LEASE_MARGIN_MS
+  )
+  if (!lease) return "busy"
+  const isOver = (): boolean =>
+    signal?.aborted === true || clock.now() > until - END_MARGIN_MS
+  try {
+    for (const series of missing)
+      await beginNightlyTrust(store, series, daysOf(store, series, isOver))
+    return "done"
+  } finally {
+    await lease.release().catch(() => undefined)
+  }
+}
+
+/**
+ * The saved days of a series that its coin's nights cover, oldest first. A day that the
+ * history job has not given their odds yet gets them here, for this lesson only: the trust
+ * begins once, and a day that it lacks then stays out for good.
+ */
+async function* daysOf(
+  store: DocumentStore,
+  series: PastSeries,
+  isOver: () => boolean
+): AsyncGenerator<Lessons> {
+  const coin = coinOfTicker(series)?.id ?? ""
+  const plan = DATASETS.find((one) => one.series === series)
+  const manifest = plan && (await loadDataset(store, plan.id))
+  const known = await readNights(store, coin)
+  if (!manifest || !known) return
+  for await (const day of savedDays(store, manifest)) {
+    if (day.through > known.through) return
+    if (isOver())
+      throw new Error(
+        `There was no time to read all saved days of ${series}, so its trust in the nightly numbers has not begun.`
+      )
+    const from = day.through - INDEX_DAYS * DAY
+    const index = day.bars.every(({ nightly }) => nightly)
+      ? null
+      : await readIndexDays(store, coin, from, day.through)
+    yield index
+      ? {
+          ...day,
+          bars: withNightlyOdds(day.bars, minutesOf(index), known.nights),
+        }
+      : day
+  }
+}
