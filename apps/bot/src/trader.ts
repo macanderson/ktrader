@@ -88,6 +88,13 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
+import {
+  count,
+  countRun,
+  noCounts,
+  turnReport,
+} from "@ktrader/core/records/turn-counts"
+import type { CountKey, TurnOutcome } from "@ktrader/core/records/turn-counts"
 import type { Account } from "@ktrader/core/risk/account"
 import {
   drawdown,
@@ -125,7 +132,9 @@ import {
   NEW_RULE_STATE,
   sinceTurn,
   stepRule,
+  TURN_MS,
 } from "@ktrader/core/sim/rule-engine"
+import { turnsOf } from "@ktrader/core/sim/turn-reading"
 import {
   fillWords,
   heldOverWords,
@@ -194,6 +203,8 @@ export interface Venue {
 export interface TraderTiming {
   /** Between two reads of the commands. */
   controlMs: number
+  /** How long a look waits for the store to answer about the commands or the status. After that it goes on, and the answer counts when it comes. */
+  storeWaitMs: number
   /** The state and the status are saved at least this often, as a sign of life. */
   heartbeatMs: number
   /** How long the lease holds without a save. Longer than `heartbeatMs`, by a wide margin. */
@@ -230,6 +241,7 @@ export interface TraderTiming {
 
 export const TIMING: TraderTiming = {
   controlMs: 5_000,
+  storeWaitMs: 250,
   heartbeatMs: 30_000,
   leaseMs: 90_000,
   leaseRetryMs: 2_000,
@@ -251,6 +263,13 @@ export const TIMING: TraderTiming = {
 
 /** Why an order that needs the signal log is not even tried where something is held. */
 const NO_LOG = "The signal log cannot be written right now."
+
+/**
+ * What is in the way of an order can be gone a second later: a price that is too
+ * old, or an exchange that does not answer. So the bot lets the rule decide its
+ * turn only once nothing is in the way, or this long after the turn began.
+ */
+const LAST_TRY_MS = TURN_MS - 1_000
 
 /** Why something that is held cannot be sold when the other side of the market is empty. */
 const NOBODY_BIDS = "Nobody bids for it right now."
@@ -529,6 +548,10 @@ export class Trader {
 
   private reading: ControlReading | null = null
   private controlAt = -Infinity
+  /** The read of the commands that is under way. */
+  private controlRead: Promise<void> | null = null
+  /** The write of the status that is under way. */
+  private statusWrite: Promise<void> | null = null
   private leaseAt = -Infinity
   private leaseHolder: string | null = null
   private wantsToLeave = false
@@ -560,6 +583,10 @@ export class Trader {
   private readonly turns = new TurnTracer()
   /** The newest decisions, for the status. */
   private decided: BotTurn[] = []
+  /** Turns that came while the bot was not trading, by market. Counted once they are over. */
+  private readonly idle = new Map<string, number>()
+  /** Orders that were given up before they left. */
+  private readonly neverSent = new Set<string>()
   private hadMismatch = false
   /** Counts the questions for the positions. A question that has no answer when the next one is due was missed. */
   private positionAsk = 0
@@ -795,6 +822,7 @@ export class Trader {
         this.isDue(`renew:${order.clientId}`, now, AGAIN_MS)
       )
     } else this.windDown(look)
+    this.countIdle(look)
     this.drawPoint(look)
     this.watchSignals(look)
     this.retire(look)
@@ -819,7 +847,17 @@ export class Trader {
         "The lease is given up. This shift has ended."
       )
     } else if (isLogged) this.sendOpening(look)
-    await this.writeStatus(now)
+    if (isReleased) {
+      // The last word of this shift. Nothing comes after it that could be late.
+      await this.statusWrite?.catch(() => undefined)
+      await this.writeStatus(now)
+    } else if (this.statusWrite === null) {
+      const write = this.writeStatus(now).finally(() => {
+        this.statusWrite = null
+      })
+      this.statusWrite = write
+      await this.atMost(write)
+    }
     this.saveHistory(now)
   }
 
@@ -1014,8 +1052,43 @@ export class Trader {
   /* The commands */
 
   private async readControl(now: number): Promise<void> {
-    if (now - this.controlAt < this.timing.controlMs) return
+    // Without a first answer there is nothing to go by. After that a slow store must not cost a turn.
+    if (
+      this.controlRead !== null ||
+      now - this.controlAt < this.timing.controlMs
+    )
+      return
     this.controlAt = now
+    const read = this.askControl().finally(() => {
+      this.controlRead = null
+    })
+    if (this.reading === null) return read
+    this.controlRead = read
+    await this.atMost(read)
+  }
+
+  /** Waits for work with the store, but not for long. When it fails later, that is said in the log. */
+  private async atMost(work: Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let isLate = false
+    const wait = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        isLate = true
+        resolve()
+      }, this.timing.storeWaitMs)
+    })
+    const told = work.catch((error: unknown) => {
+      if (!isLate) throw error
+      this.say("error", "look_failed", sentence(reasonOf(error)))
+    })
+    try {
+      await Promise.race([told, wait])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async askControl(): Promise<void> {
     const { store, viewer } = this.options
     const reading = await readBotControl(store, viewer)
     // A store that does not answer says nothing about what the owner wants. The last word stands.
@@ -1383,6 +1456,7 @@ export class Trader {
     if (!after || JSON.stringify(before) === JSON.stringify(after)) return
     this.remember(look, after)
     if (!isOver(after) || (before && isOver(before))) return
+    this.countEnd(look, after)
     if (after.filledQty < after.qty)
       this.trace(
         look,
@@ -1410,6 +1484,76 @@ export class Trader {
         .map((one) => (one === watched ? { ...one, isOver: true } : one))
         .filter(isWatched),
     }
+  }
+
+  /** Adds to the counts, for one market. */
+  private count(
+    { draft, now }: Look,
+    spec: Pick<MarketSpec, "openTs" | "closeTs">,
+    ...keys: CountKey[]
+  ): void {
+    draft.counts = count(draft.counts ?? noCounts(now), now, spec, ...keys)
+  }
+
+  /** Counts how an order of the last run ended. One that only sells is no buy, so it is left out. */
+  private countEnd(look: Look, order: Order): void {
+    const { draft } = look
+    const { clientId, ticker, filledQty, expiresTs } = order
+    const spec = draft.markets[ticker]
+    if (!spec || order.reduceOnly) return
+    const runId = this.runOf(draft, clientId)
+    if (runId === null || runId !== draft.run?.id) return
+    if (filledQty > 0) {
+      const isFirst = !Object.values(draft.ledger).some(
+        ({ order: other }) =>
+          other.ticker === ticker &&
+          other.clientId !== clientId &&
+          other.filledQty > 0 &&
+          !other.reduceOnly &&
+          isOver(other) &&
+          this.runOf(draft, other.clientId) === runId
+      )
+      const filled = filledQty < order.qty ? "partly" : "filled"
+      this.count(look, spec, filled, ...(isFirst ? ["markets" as const] : []))
+      return
+    }
+    if (this.neverSent.has(clientId)) {
+      look.after.push(() => this.neverSent.delete(clientId))
+      this.count(look, spec, "not_sent")
+    } else if (order.status !== "rejected") this.count(look, spec, "unfilled")
+    else {
+      const isLate = expiresTs !== null && order.updatedTs >= expiresTs
+      this.count(look, spec, isLate ? "too_late" : "rejected")
+    }
+  }
+
+  /** Counts the turns that went by while the bot was not trading: off, starting, or only closing what it holds. */
+  private countIdle(look: Look): void {
+    const { draft, now } = look
+    const rule = draft.run?.rule
+    if (rule?.every === undefined) return
+    const isTrading = this.mayTrade(look) && this.closingOnly === null
+    for (const spec of this.specs.values()) {
+      if (spec.kind !== rule.market) continue
+      const { ticker, closeTs } = spec
+      const waiting = this.idle.get(ticker)
+      if (waiting !== undefined && this.turns.knows(ticker, waiting))
+        this.idle.delete(ticker)
+      else if (waiting !== undefined && now - waiting > TURN_MS) {
+        this.count(look, spec, "off")
+        look.after.push(() => this.idle.delete(ticker))
+      }
+      if (isTrading || now >= closeTs || spec.status !== "open") continue
+      const turn = now - sinceTurn(rule.every * 1_000, closeTs, now)
+      if (
+        now - turn <= TURN_MS &&
+        !this.turns.knows(ticker, turn) &&
+        turnsOf(rule, spec).includes(turn)
+      )
+        look.after.push(() => this.idle.set(ticker, turn))
+    }
+    for (const ticker of this.idle.keys())
+      if (!this.specs.has(ticker)) this.idle.delete(ticker)
   }
 
   /** An order may only change once all of its fills are in the account. */
@@ -1676,6 +1820,7 @@ export class Trader {
       behaviour,
     }
     draft.run = run
+    draft.counts = countRun(draft.counts ?? noCounts(now), run.id)
     if (!goesOn) draft.account = newRunAccount(account, now)
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
@@ -1919,12 +2064,34 @@ export class Trader {
               money,
               accountValue(draft.account.cash, openPositions(draft.account))
             )
-      const step = stepRule(run.rule, before, view, sizer)
+      const isOld =
+        look.limits.maxQuoteAgeMs !== null &&
+        view.quoteAgeMs > look.limits.maxQuoteAgeMs
+      const waitsFor = isOld
+        ? "old_price"
+        : (this.venue?.gateway.problem ?? this.positionsProblem) !== null
+          ? "exchange"
+          : null
+      const isWaiting =
+        waitsFor !== null &&
+        run.rule.every !== undefined &&
+        sinceTurn(run.rule.every * 1_000, spec.closeTs, now) < LAST_TRY_MS
+      // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go.
+      const seen = isWaiting ? { ...view, bid: null, ask: null } : view
+      const step = stepRule(run.rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told =
         this.closingOnly === null
-          ? this.turns.look(run.rule, before, step.state, view, sizer)
+          ? this.turns.look(
+              run.rule,
+              before,
+              step.state,
+              seen,
+              sizer,
+              isWaiting ? waitsFor : null
+            )
           : null
+      let outcome: TurnOutcome | null = told?.outcome ?? null
       if (told !== null) {
         this.trace(look, "minute", ticker, told.words)
         look.after.push(() => {
@@ -1961,7 +2128,10 @@ export class Trader {
           money !== null && isEntry && isAlone
             ? this.fit(look, view, planned, money)
             : planned
-        if (command === null) continue
+        if (command === null) {
+          if (outcome !== null) outcome = isOld ? "old_price" : "limit"
+          continue
+        }
         const { request } = command
         const check = checkOrder(
           request,
@@ -1977,6 +2147,8 @@ export class Trader {
         if (refusal !== null) {
           if (request.reduceOnly) this.keep(look, spec, refusal, request)
           else this.refuse(look, view, request, refusal)
+          if (outcome !== null)
+            outcome = isOld ? "old_price" : check.ok ? "exchange" : "limit"
           continue
         }
         // An id that was used before is never sent again, whatever asks for it.
@@ -1984,12 +2156,16 @@ export class Trader {
         if (ledger === null) continue
         draft.ledger = ledger
         draft.markets = { ...draft.markets, [ticker]: spec }
-        if (!request.reduceOnly) this.signal(look, view, request)
+        if (!request.reduceOnly) {
+          this.signal(look, view, request)
+          this.count(look, spec, "ordered")
+        }
         const order = ledger[request.clientId]?.order
         if (order) this.remember(look, order)
         if (request.reduceOnly) this.unsold.delete(ticker)
         look.sends.push(request)
       }
+      if (outcome !== null) this.count(look, spec, outcome)
     }
   }
 
@@ -2161,6 +2337,7 @@ export class Trader {
     now: number,
     error: string
   ): void {
+    this.neverSent.add(request.clientId)
     this.inbox.push({
       kind: "order",
       order: {
@@ -2833,6 +3010,7 @@ export class Trader {
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
       turns: this.decided,
+      ...(saved.counts && { counts: turnReport(saved.counts, now) }),
     }
   }
 

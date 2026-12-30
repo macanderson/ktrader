@@ -31,6 +31,7 @@ import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
+import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
 import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
@@ -773,6 +774,8 @@ export interface BotStatusDetails {
   openEnds?: boolean
   /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process starts with none. A bot that leaves this out does not report them. */
   turns?: BotTurn[]
+  /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
+  counts?: TurnReport
 }
 
 /** One decision of the bot: what it saw at its turn, and what it made of it. */

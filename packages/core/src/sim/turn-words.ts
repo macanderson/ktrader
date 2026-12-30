@@ -6,6 +6,7 @@
 import type { MarketView } from "../engine"
 import type { MarketSpec, Side } from "../market"
 import type { Fill, OrderRequest, Position } from "../orders"
+import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
 import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
@@ -103,19 +104,29 @@ export function turnWords(
   return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
 }
 
+const UNDECIDED: Record<Undecided, string> = {
+  open_order: "An earlier order was still open.",
+  most_buys: "The rule has bought as often as it may in this window.",
+  no_price: "There was no price.",
+  old_price: "The price was too old.",
+  no_odds: "There were no odds.",
+  not_seen: "The bot was not looking at that moment.",
+  exchange: "No order could go to the exchange at that moment.",
+}
+
+export const undecidedWords = (why: Undecided): string => UNDECIDED[why]
+
 /** Why a turn is not decided yet, going by one look at it. */
-export function undecidedWords(
+export function whyUndecided(
   { entry, maxEntries }: Rule,
   { entries }: RuleState,
   { orders, bid, ask, ...view }: MarketView
-): string {
-  if (orders.length > 0) return "An earlier order was still open."
-  if (entries >= maxEntries)
-    return "The rule has bought as often as it may in this window."
-  if (bid === null && ask === null) return "There was no price."
-  if (entry.kind === "edge" && view[entry.odds] === null)
-    return "There were no odds."
-  return "The bot was not looking at that moment."
+): Undecided {
+  if (orders.length > 0) return "open_order"
+  if (entries >= maxEntries) return "most_buys"
+  if (bid === null && ask === null) return "no_price"
+  if (entry.kind === "edge" && view[entry.odds] === null) return "no_odds"
+  return "not_seen"
 }
 
 /** A turn that is left out because the rule bought a short while ago. */

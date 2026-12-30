@@ -50,6 +50,7 @@ import {
   paperRunMoney,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
 import { type BotOwner, botFolder } from "./bot-owner"
@@ -601,15 +602,18 @@ const isTurn = shape<BotTurn>({
 })
 
 /**
- * The page draws the turns as they are, so ones that it cannot read are left out.
+ * The page draws the turns and their counts as they are, so ones that it cannot read are left out.
  * That is no reason to do without the rest of the status.
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, ...rest } = saved
-  return turns !== undefined && listOf(isTurn)(turns)
-    ? { ...rest, turns }
-    : rest
+  const { turns, counts, ...rest } = saved
+  const report = readTurnReport(counts)
+  return {
+    ...rest,
+    ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
+    ...(report && { counts: report }),
+  }
 }
 
 const statusOf = (

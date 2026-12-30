@@ -16,6 +16,7 @@ import {
   sideName,
   turnWords,
   undecidedWords,
+  whyUndecided,
 } from "./turn-words"
 
 /** With 14 minutes left. */
@@ -123,9 +124,11 @@ describe("a turn without a decision", () => {
   it("says what was missing", () => {
     const why = (changes: Partial<MarketView>, entries = 0) =>
       undecidedWords(
-        EDGE,
-        { ...NEW_RULE_STATE, entries },
-        viewWith({ model: 0.5, ...changes })
+        whyUndecided(
+          EDGE,
+          { ...NEW_RULE_STATE, entries },
+          viewWith({ model: 0.5, ...changes })
+        )
       )
     expect(why({ orders: [orderWith()] })).toContain("still open")
     expect(why({}, 13)).toContain("as often as it may")

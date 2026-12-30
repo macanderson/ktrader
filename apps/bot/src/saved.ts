@@ -13,6 +13,8 @@ import type {
   Order,
   RiskLimits,
 } from "@ktrader/core"
+import { readCounts } from "@ktrader/core/records/turn-counts"
+import type { TurnCounts } from "@ktrader/core/records/turn-counts"
 import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
@@ -67,6 +69,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   signalOf: Record<string, number>
   /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
   groups: string[]
+  /** How many turns were taken and what came of them. Null before the first one. */
+  counts: TurnCounts | null
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
@@ -85,7 +89,8 @@ type Unread = Record<
   | "paperOpenedTs"
   | "shares"
   | "signalOf"
-  | "groups",
+  | "groups"
+  | "counts",
   unknown
 >
 
@@ -206,6 +211,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       shares: sharesOf(saved, more.shares),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),
+      counts: readCounts(more.counts),
     },
     lost:
       orders.length +
