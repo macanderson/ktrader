@@ -397,7 +397,10 @@ still tested on the past, or after the nightly job has failed for days.
 - **What it never proposes:** a strategy that the bot does not trade, one less, another coin,
   or another share. Two strategies of a set stand side by side and do not replace each other.
   Nor is a version that could buy what another part of the set buys on the same coin
-  (`wantTheSame`): `learned-odds@13` stays behind the main rule.
+  (`wantTheSame`): `learned-odds@13` stays behind the main rule. Of two that share the edges
+  between them, one that waits for its minute (`entry.waitsForMinute`) and one that does not
+  can buy in the same turn, because they decide it by other odds. So such a pair is never
+  proposed.
 - **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made

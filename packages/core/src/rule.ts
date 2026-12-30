@@ -39,8 +39,11 @@ export type Entry =
    *
    * `maxEdge` is for a rule that leaves the larger edges to another one. It buys the
    * better side only while that side's edge is below so many cents, so a rule with
-   * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. Left out,
-   * there is no highest edge, and the field is not written either.
+   * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. That holds while
+   * both read the same odds at the same look: with other `odds` or `numbers`, or with
+   * `waitsForMinute` in only one of them, both can buy in one turn (`wantTheSame` in
+   * `strategy/propose.ts`). Left out, there is no highest edge, and the field is not
+   * written either.
    *
    * With `waitsForMinute` a turn that begins on the whole minute is decided once the odds
    * have the minute that ends there, one second later at most (`live/minute-wait.ts`).

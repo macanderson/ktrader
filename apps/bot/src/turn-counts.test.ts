@@ -212,6 +212,16 @@ describe("a turn and the reading of the index that ends its minute", () => {
     expect(desk.sends).toHaveLength(1)
   })
 
+  it("counts as not seen when the bot hangs while it waits, not as a market without a price", async () => {
+    const { desk, run } = await atTurn(WAITS, 0.6)
+    // Six seconds without a look. The turn is over by then, and goes by what the look before them noted.
+    desk.setBack(-6_000)
+    desk.quote(TICKER, 48, 50)
+    await desk.run(1_000)
+    expect(desk.sends).toHaveLength(0)
+    expect(await run()).toEqual({ not_seen: 1 })
+  })
+
   it("does not wait when the rule does not ask for it", async () => {
     expect((await atTurn(BY_EDGE, 0.6)).desk.sends).toHaveLength(1)
   })
