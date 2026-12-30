@@ -182,3 +182,10 @@ def test_two_strikes_on_each_side_of_the_15_minute_strike() -> None:
 
 def test_a_grid_can_be_for_one_hour_only() -> None:
     assert near_ladder.grids_of("5:0.01,10:0.01:9@17") == [(["5", "0.01"], ""), (["10", "0.01", "9"], "17")]
+
+
+def test_the_repeated_hour_of_the_clock_change_has_a_name_of_its_own() -> None:
+    first, second = pd.Timestamp("2026-11-01T05:00Z"), pd.Timestamp("2026-11-01T06:00Z")
+    assert [near_ladder.event_of("KXBTCD", x) for x in (first, second)] == ["KXBTCD-26NOV0101", "KXBTCD-26NOV0101EST"]
+    assert official_index.ticker("ETH", second) == "KXETHD-26NOV0101EST"
+    assert official_index.ticker("ZEC", second) == "KXZEC15M-26NOV010100EST"

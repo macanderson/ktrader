@@ -41,9 +41,10 @@ QUARTERS = {"ZEC", "NEAR"}  # coins without hourly events: their 15-minute event
 
 def ticker(coin: str, close: pd.Timestamp) -> str:
     local = close.tz_convert(EASTERN)
+    again = "EST" if local.fold else ""  # the hour that the clock change in autumn repeats
     if coin in QUARTERS:
-        return f"KX{coin}15M-{local.strftime('%y%b%d%H%M').upper()}"
-    return f"KX{coin}D-{local.strftime('%y%b%d%H').upper()}"
+        return f"KX{coin}15M-{local.strftime('%y%b%d%H%M').upper()}{again}"
+    return f"KX{coin}D-{local.strftime('%y%b%d%H').upper()}{again}"
 
 
 def points(answer: dict | None) -> np.ndarray:

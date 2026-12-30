@@ -47,7 +47,9 @@ def closes_with_strikes(file: Path, start: pd.Timestamp, end: pd.Timestamp) -> p
 
 
 def event_of(series: str, close: pd.Timestamp) -> str:
-    return f"{series}-{close.tz_convert(EASTERN).strftime('%y%b%d%H').upper()}"
+    local = close.tz_convert(EASTERN)
+    again = "EST" if local.fold else ""  # the hour that the clock change in autumn repeats
+    return f"{series}-{local.strftime('%y%b%d%H').upper()}{again}"
 
 
 def levels(strike: float, grids: list[list[str]], each_side: int) -> list[str]:
