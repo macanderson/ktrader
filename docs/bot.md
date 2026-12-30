@@ -226,7 +226,8 @@ minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
 over, also when the order did not fill or the limits refused it. While the price is older
 than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
-and tries again at every look, so a price that comes a second late still buys. A `cooldown` counts
+and tries again at every look, so a price that comes a second late still buys. An order that
+was not sent bought nothing: it is none of `maxEntries`, and no pause follows it. A `cooldown` counts
 from the turn that sent an order: the turns before its end are left out, and the live
 log says so. One no longer than `every` changes nothing. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window

@@ -19,7 +19,7 @@ const DAY = sumsOf({
 describe("the words for the bot's looks", () => {
   it("names the looks, the buys and the reasons that count most", () => {
     expect(lookWords(DAY)).toBe(
-      "1,248 looks, 37 buys. 1,102 times the price was fair. 61 times there were no odds, because the Bitcoin price was too old or missing. 40 times the gap between the two prices was too wide."
+      "1,248 looks, 37 buys. 1,102 times the price was fair. 61 times there were no odds, as when the price of the coin is too old or missing. 40 times the gap between the two prices was too wide."
     )
   })
 

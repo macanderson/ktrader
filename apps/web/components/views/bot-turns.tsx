@@ -27,7 +27,11 @@ function Sums({ sums }: { sums: TallySums }) {
         value={count(looks)}
         note="At one market, once a minute"
       />
-      <StatTile label="Buys" value={count(buys)} note="Looks that bought" />
+      <StatTile
+        label="Buys"
+        value={count(buys)}
+        note="Looks that led to an order"
+      />
       <StatTile label="Orders sent" value={count(sent)} />
       <StatTile label="Orders filled" value={count(filled)} />
       <StatTile label="Orders not filled" value={count(empty)} />

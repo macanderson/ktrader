@@ -22,7 +22,7 @@ const REASONS: Record<Reason, string> = {
   most_buys: "the rule had bought as often as it may in the window",
   size: "the order would have been too small or too late",
   no_odds:
-    "there were no odds, because the Bitcoin price was too old or missing",
+    "there were no odds, as when the price of the coin is too old or missing",
   no_price: "the contract had no price",
   old_price: "the contract's price was too old",
   open_order: "an earlier order was still open",
