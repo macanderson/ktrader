@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
 import type {
   BotHistory,
@@ -22,7 +23,7 @@ import type {
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { Coin } from "@ktrader/kalshi/coins"
-import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { IndexListOptions } from "@ktrader/kalshi/index-list"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
@@ -41,20 +42,33 @@ import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { seriesFollower, seriesNeeded, seriesTraded } from "./follow"
 import { inputNews, learnedNews, seriesLearned } from "./inputs"
-import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
+import { guarded, openJournal } from "./journal"
+import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { isOrderOf, legsOfRun } from "./legs"
+import {
+  calmly,
+  clockNews,
+  jsonLog,
+  priceNews,
+  reasonOf,
+  sentence,
+} from "./log"
 import type { Log } from "./log"
+import { FollowedMarkets, lookLoop } from "./look-loop"
+import { OrderTimes, timesWords } from "./order-times"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
 import { Trader } from "./trader"
-import type { TraceLine } from "./trader"
+import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
 import type { TradeKey } from "./venues"
 
-const LOOK_EVERY_MS = 250
 const MINUTE = 60_000
 /** A look that takes longer than this is worth a line: the store or the exchange is slow. */
 const SLOW_LOOK_MS = 5_000
 const LAST_LINES_MS = 5_000
+/** With a journal a look waits for nothing in the Blob store. What the store says later still counts. */
+const STORE_WAIT_MS = 1
 /** How long after the start Kalshi is asked which official indexes it sends. The prices get their lines first. */
 const ASK_INDEXES_MS = 10_000
 
@@ -170,13 +184,53 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
   const run = async (): Promise<number> => {
     const config = readConfig(env)
     const { switches } = config
-    const store = clients.openDocuments(env)
-    if (store.kind === "memory")
+    const shared = clients.openDocuments(env)
+    if (shared.kind === "memory")
       throw new ConfigError(
         "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
       )
     const viewer = await getViewer()
     botId = viewer.userId
+    const tradeKey = await findTradeKey(env, viewer)
+    const journal = await openJournal(env, {
+      remote: shared,
+      now: () => clock.now(),
+      log: toOutput,
+      recover: bookRecovery({
+        log: toOutput,
+        async bookkeeper(mode) {
+          const now = (): number => clock.now()
+          if (mode === "demo") {
+            const { credentials } = await findKey(env, viewer, "demo")
+            return credentials
+              ? kalshiBookkeeper(credentials, DEMO_HOSTS, now, undefined)
+              : "There is no key for the demo exchange."
+          }
+          return tradeKey.credentials
+            ? kalshiBookkeeper(
+                tradeKey.credentials,
+                LIVE_HOSTS,
+                now,
+                switches.tradeSubaccount
+              )
+            : tradeKey.why
+        },
+      }),
+    })
+    const orderTimes = new OrderTimes(
+      () => clock.now(),
+      (clientId, times) => {
+        const run = bots
+          .map(({ trader }) => trader.state?.run?.id)
+          .find((id) => id !== undefined && isOrderOf(id, clientId))
+        toOutput("info", timesWords(clientId, times), {
+          event: "order_times",
+          runId: run,
+          times,
+        })
+      }
+    )
+    const store = orderTimes.watch(journal ?? shared)
     const startedTs = clock.now()
     const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
     // Two bots trade next to each other, on one stream of prices. The demo exchange has other prices, so nothing real is traded there.
@@ -227,6 +281,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const tellOfInputs = {
       learned: inputNews(log, "What the app has learned"),
       news: inputNews(log, "The news calendar"),
+    }
+    /** The strategies of a trader's run, while it is on. */
+    const legsOn = (trader: Trader): readonly TradedLeg[] => {
+      const run = trader.state?.run
+      return run?.endedTs === null ? legsOfRun(run, DEFAULT_SERIES) : []
     }
     /** The books of both bots, as far as they have been read. */
     const books = (): Books[] =>
@@ -303,16 +362,37 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const findResult = resultFinder(clients.rest, (problem) =>
       log("warn", problem, { event: "result_without_value" })
     )
-    const tradeKey = await findTradeKey(env, viewer)
     const saveHistory = async (history: BotHistory): Promise<void> => {
       const db = await clients.getDb()
       if (db) await saveBotHistory(db, viewer, history)
     }
 
+    /** Every order is timed. With a journal the lease is looked at once more before it leaves. */
+    const openFor = (owner: BotOwner): TraderOptions["open"] => {
+      const open = venueOpener({
+        switches,
+        holder,
+        demoKey: switches.allowDemo ? key.credentials : null,
+        tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
+      })
+      return (...about) => {
+        const venue = open(...about)
+        const { gateway } = venue
+        const place = gateway.place.bind(gateway)
+        gateway.place = (request) => orderTimes.time(request, place)
+        return journal === null
+          ? venue
+          : guarded(venue, {
+              mayOpen: () => journal.mayOpen(owner),
+              now: () => clock.now(),
+            })
+      }
+    }
     const bots = desks.map(({ owner, page, prefix }) => ({
       page,
       trader: new Trader({
         store,
+        ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
         viewer: owner,
         holder,
         switches,
@@ -324,17 +404,12 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         seriesProblem: (series, now) => desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
-        open: venueOpener({
-          switches,
-          holder,
-          demoKey: switches.allowDemo ? key.credentials : null,
-          tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
-        }),
+        open: openFor(owner),
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
         indexes: () => indexes,
-        log: logTo([page], prefix),
+        log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
       }),
     }))
@@ -363,10 +438,54 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
 
     const tellOfPrices = priceNews(log)
     const tellOfClock = clockNews(log)
+    const followed = new FollowedMarkets()
+    /** One look. It never throws: what goes wrong is in the status. */
+    const look = async (
+      trader: Trader,
+      page: ActivityLog,
+      now: number
+    ): Promise<void> => {
+      await trader.look(now)
+      follow(books().flatMap(seriesNeeded))
+      followed.forget(now)
+      // Not waited for: the page's log must never hold up a trade.
+      void page.flush(now)
+      const took = clock.now() - now
+      if (took > SLOW_LOOK_MS)
+        logTo([page])(
+          "warn",
+          `One look took ${Math.round(took / 1_000)} seconds.`,
+          { event: "look_slow", runId: trader.state?.run?.id }
+        )
+    }
+    const loops = bots.map(({ trader, page }) => {
+      /** The series whose events are worth a look: see `seriesNeeded`. Worked out once a look, not once an event. */
+      let needed = new Set<string>()
+      const loop = lookLoop({
+        clock,
+        look: async (now) => {
+          await look(trader, page, now)
+          needed = new Set(trader.state ? seriesNeeded(trader.state) : [])
+        },
+        isOver: () => trader.isGone,
+        nextTurn: (ts) => followed.nextTurn(legsOn(trader), ts),
+      })
+      return {
+        trader,
+        loop,
+        isAbout: (event: LiveEvent) => followed.isAbout(event, needed),
+      }
+    })
     const hear = (event: LiveEvent): void => {
+      const now = clock.now()
       tellOfPrices(event)
       tellOfClock(event)
-      for (const { trader } of bots) trader.hear(event, clock.now())
+      followed.hear(event)
+      orderTimes.hear(event, now)
+      for (const { trader, loop, isAbout } of loops) {
+        trader.hear(event, now)
+        if (isAbout(event)) loop.wake()
+      }
     }
     desk.snapshot().forEach(hear)
     const leave = desk.on(hear)
@@ -378,27 +497,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     // The one place that tells the desk what to follow: the coins of the runs that are on, and of what is still held.
     const follow = seriesFollower(desk, log, () => void refresh())
 
-    /** One look after the other. A look never throws: what goes wrong is in the status. Neither bot waits for the other. */
-    const trade = async (trader: Trader, page: ActivityLog): Promise<void> => {
-      while (!trader.isGone) {
-        const started = clock.now()
-        await trader.look(started)
-        follow(books().flatMap(seriesNeeded))
-        // Not waited for: the page's log must never hold up a trade.
-        void page.flush(started)
-        const took = clock.now() - started
-        if (took > SLOW_LOOK_MS)
-          logTo([page])(
-            "warn",
-            `One look took ${Math.round(took / 1_000)} seconds.`,
-            { event: "look_slow", runId: trader.state?.run?.id }
-          )
-        await new Promise<void>((done) =>
-          clock.after(Math.max(0, LOOK_EVERY_MS - took), done)
-        )
-      }
-    }
-    await Promise.all(bots.map(({ trader, page }) => trade(trader, page)))
+    // One look after the other. Neither bot waits for the other.
+    await Promise.all(loops.map(({ loop }) => loop.run()))
     stopRefreshing()
     stopAsking()
     leave()

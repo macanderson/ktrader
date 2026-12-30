@@ -6,6 +6,7 @@
  */
 import type { LiveEvent } from "@ktrader/core"
 
+import type { FiveTimes } from "./order-times"
 import { redact } from "./redact"
 
 export type Level = "info" | "warn" | "error"
@@ -42,6 +43,7 @@ export type LogEvent =
   | "hand_trade"
   | "result_without_value"
   | "order_news"
+  | "order_times"
   | "rule_turn"
   | "look_failed"
   | "look_slow"
@@ -58,6 +60,11 @@ export type LogEvent =
   | "inputs_failed"
   | "inputs_read"
   | "settings"
+  | "books_copied"
+  | "books_not_copied"
+  | "books_recovered"
+  | "journal_disk_failed"
+  | "journal_disk_back"
   | "unhandled"
   | "crashed"
 
@@ -65,6 +72,8 @@ export interface LogAbout {
   event: LogEvent
   /** Null when the line is not about a run. */
   runId?: string | null
+  /** For `order_times`: the five moments of one order, in epoch milliseconds. */
+  times?: FiveTimes
   /** More for whoever looks for the cause, such as where in the code it went wrong. Only in the log. */
   detail?: string
 }
@@ -82,7 +91,7 @@ export const jsonLog =
     botId: () => string | null,
     write: (line: string) => void = toStandardOutput
   ): Log =>
-  (level, message, { event, runId = null, detail }) => {
+  (level, message, { event, runId = null, detail, times }) => {
     const ts = new Date(now()).toISOString()
     const line = {
       ts,
@@ -92,9 +101,26 @@ export const jsonLog =
       runId,
       message: redact(message),
       ...(detail !== undefined && { detail: redact(detail) }),
+      ...(times && { times }),
     }
     write(`${JSON.stringify(line)}\n`)
   }
+
+/** The same failure in a row is said this often. */
+const SAME_FAILURE_MS = 60_000
+
+/** A look comes many times a second. What fails in each of them is said once a minute. */
+export function calmly(log: Log, now: () => number): Log {
+  let last = { message: "", ts: -Infinity }
+  return (level, message, about) => {
+    if (about.event === "look_failed") {
+      const ts = now()
+      if (message === last.message && ts - last.ts < SAME_FAILURE_MS) return
+      last = { message, ts }
+    }
+    log(level, message, about)
+  }
+}
 
 /** What went wrong, as one sentence without a key in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
