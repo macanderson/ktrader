@@ -1,6 +1,8 @@
 "use client"
 
 import type { BacktestResult, Desk } from "@ktrader/core"
+import { BITCOIN_15M, BITCOIN_HOURLY } from "@ktrader/kalshi/coins"
+import { factsOf, SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
 import * as React from "react"
 
 import { BOT_SAMPLES, sampleCall } from "@/app/kit/bot-samples"
@@ -27,7 +29,11 @@ import {
   sampleTrials,
 } from "@/app/kit/samples"
 import type { SampleName } from "@/app/kit/sample-names"
+import { contractPath } from "@/app/trading/contracts"
+import { NOT_TRADED } from "@/app/trading/model"
 import { type Live, LiveProvider } from "@/components/live-provider"
+import { HourLive } from "@/components/contract/hour-live"
+import { UpDownLive } from "@/components/contract/up-down-live"
 import { StatusBar } from "@/components/shell/status-bar"
 import {
   BacktestHeader,
@@ -42,10 +48,8 @@ import {
   JournalView,
 } from "@/components/views/journal"
 import { LabHeader, LabSkeleton, LabView } from "@/components/views/lab"
-import { LevelsView } from "@/components/views/levels"
-import { MarketsView } from "@/components/views/markets"
+import { MarketList, MarketsSkeleton } from "@/components/views/markets"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
-import { NowView } from "@/components/views/now"
 
 const [blendedScore] = sampleScoreLines
 const DAY = 86_400_000
@@ -81,11 +85,11 @@ const news = (
 )
 
 const VIEWS: Record<SampleName, React.ReactNode> = {
-  now: <NowView />,
-  "now-closing": <NowView />,
-  "now-closed": <NowView />,
-  "now-practice": <NowView />,
-  levels: <LevelsView />,
+  "up-down": <UpDownLive />,
+  "up-down-closing": <UpDownLive />,
+  "up-down-closed": <UpDownLive />,
+  "up-down-practice": <UpDownLive />,
+  hour: <HourLive family="above" />,
   flow: (
     <FlowView
       history={
@@ -100,7 +104,11 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
       history={<FlowHistoryView reading={{ state: "unreachable" }} />}
     />
   ),
-  markets: <MarketsView />,
+  markets: (
+    <MarketList
+      contracts={SERIES_FACTS.map((facts) => ({ facts, ...NOT_TRADED }))}
+    />
+  ),
   backtest: backtest(sampleBacktest),
   "backtest-no-trades": backtest(quietBacktest),
   ...BOT_SAMPLES,
@@ -128,10 +136,10 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
   ),
   loading: (
     <div className="grid gap-16">
-      <NowView />
-      <LevelsView />
+      <UpDownLive />
+      <HourLive family="above" />
       <FlowView />
-      <MarketsView />
+      <MarketsSkeleton />
       <BacktestSkeleton />
       <BotSkeleton />
       <NewsSkeleton />
@@ -142,9 +150,9 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
 }
 
 const DESKS: Partial<Record<SampleName, Desk>> = {
-  "now-closing": closingDesk,
-  "now-closed": closedDesk,
-  "now-practice": { ...sampleDesk, feeds: [practiceFeed] },
+  "up-down-closing": closingDesk,
+  "up-down-closed": closedDesk,
+  "up-down-practice": { ...sampleDesk, feeds: [practiceFeed] },
   "flow-unknown": unknownFlowDesk,
   // Half a minute before the press conference, inside its quiet time.
   "news-quiet": closingDesk,
@@ -156,18 +164,26 @@ const live = (name: SampleName): Live =>
     : {
         state: "ready",
         desk: DESKS[name] ?? sampleDesk,
-        alerts: name === "now-closed" ? [] : sampleAlerts,
+        alerts: name === "up-down-closed" ? [] : sampleAlerts,
         // What was listed before Kalshi went quiet is not the whole list any more.
         orders: name === "flow-unknown" ? [] : sampleOrders,
         call: name in BOT_SAMPLES ? sampleCall : null,
       }
+
+/** The page that a sample shows, for what the bar at the top has on it. */
+const pathOf = (name: SampleName): string =>
+  name.startsWith("up-down")
+    ? contractPath(factsOf(BITCOIN_15M.series))
+    : name === "hour"
+      ? contractPath(factsOf(BITCOIN_HOURLY[0]))
+      : `/${name.split("-")[0]}`
 
 /** A whole page with sample data, for comparing it with the design. */
 export function SampleView({ name }: { name: SampleName }) {
   return (
     <LiveProvider live={live(name)} frozenAt={DESKS[name]?.ts ?? SAMPLE_NOW}>
       <div className="-mx-4 mb-4 md:-mx-6">
-        <StatusBar accounts={sampleAccounts} />
+        <StatusBar path={pathOf(name)} accounts={sampleAccounts} />
       </div>
       {VIEWS[name]}
     </LiveProvider>

@@ -453,7 +453,7 @@ plain.describe("without JavaScript", () => {
 test("the gallery shows its own samples under a clock that stands still", async ({
   page,
 }) => {
-  await openPractice(page, "/kit/now")
+  await openPractice(page, "/kit/up-down")
   // The sample has a status bar of its own, below the one of the made-up market.
   const sample = seen(page.getByRole("main"))
   const bar = sample.locator("header").first()

@@ -52,7 +52,7 @@ import {
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { KScoresView } from "@/components/strategy-results/k-scores"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
 import type { RunMoney } from "@ktrader/core/account"

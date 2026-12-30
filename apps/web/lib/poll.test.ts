@@ -67,4 +67,26 @@ describe("asking again and again", () => {
     await vi.advanceTimersByTimeAsync(EVERY_MS)
     expect(poll.get().problem).toBeNull()
   })
+
+  it("waits its turn when the page came with an answer, and asks at once when it is started again", async () => {
+    const ask = vi.fn<() => Promise<Reply<string>>>()
+    ask.mockResolvedValue({ ok: true, value: "newer" })
+    const poll = createPoll({
+      first: "from the page",
+      ask,
+      everyMs: EVERY_MS,
+      isSeen: () => true,
+      onSeen: () => () => undefined,
+    })
+    poll.subscribe(() => undefined)
+    const stop = poll.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(poll.get().value).toBe("from the page")
+    expect(ask).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(EVERY_MS)
+    expect(poll.get().value).toBe("newer")
+    stop()
+    poll.start()
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
 })

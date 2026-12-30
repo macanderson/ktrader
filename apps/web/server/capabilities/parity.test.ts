@@ -52,6 +52,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "strategies/results": ["strategies_list", "strategy_read"],
   "strategies/delete": ["rule_delete"],
   stream: ["market_read", "signals_now"],
+  trading: ["trading_overview"],
 }
 
 /** Every command that the Bot page can send. The type fails when one is missing. */

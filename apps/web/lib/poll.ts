@@ -16,11 +16,14 @@ export interface Poll<T> {
 }
 
 export function createPoll<T>({
+  first = null,
   ask,
   everyMs,
   isSeen,
   onSeen,
 }: {
+  /** What the page came with. The first question then waits its turn. */
+  first?: T | null
   /** Never rejects. */
   ask: () => Promise<Reply<T>>
   everyMs: number
@@ -29,7 +32,8 @@ export function createPoll<T>({
   /** Calls back whenever the page is shown again. Returns what ends it. */
   onSeen: (listener: () => void) => () => void
 }): Poll<T> {
-  let state: PollState<T> = { value: null, problem: null }
+  let state: PollState<T> = { value: first, problem: null }
+  let isFirst = first !== null
   let isAsking = false
   let isStopped = true
   const listeners = new Set<() => void>()
@@ -64,7 +68,8 @@ export function createPoll<T>({
     start() {
       isStopped = false
       const again = (): void => void read()
-      again()
+      if (!isFirst) again()
+      isFirst = false
       const timer = setInterval(again, everyMs)
       const forget = onSeen(again)
       return () => {

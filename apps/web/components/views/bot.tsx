@@ -115,7 +115,7 @@ import {
 } from "@/components/views/bot-live"
 import { BotRecord, Runs } from "@/components/views/bot-record"
 import type { DeleteRunHandler } from "@/components/views/delete-run"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { sideOn, tickerName, tradeWords } from "@/lib/records"
 
 export interface BotData {

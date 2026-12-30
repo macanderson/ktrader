@@ -151,7 +151,7 @@ test("a bot without a key has no total to show", async ({ page, context }) => {
 test("the bar holds everything without cutting any of it off", async ({
   page,
 }) => {
-  await openPractice(page, "/kit/now")
+  await openPractice(page, "/kit/up-down")
   const bar = seen(page.getByRole("main")).locator("header").first()
   await expect(bar).toContainText("$212.40")
   await expect(bar).toContainText("$1,036.72")

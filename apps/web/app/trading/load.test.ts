@@ -5,7 +5,9 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  publishDataset,
   saveBotHistory,
+  saveShard,
   writeBotStatus,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
@@ -16,11 +18,14 @@ import {
 } from "@ktrader/db/testing/database"
 import { fill, outcome } from "@ktrader/db/testing/samples"
 import { SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
+import { windowAt } from "@ktrader/live/testing/fake-past"
+import { writeSampleScores } from "@ktrader/live/testing/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { BotTools } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
+import { readOverview } from "../../server/capabilities/trading"
 import {
   contractId,
   contractName,
@@ -28,14 +33,23 @@ import {
   contractWith,
 } from "./contracts"
 import { readContract, readTrading } from "./load"
-import { activeContracts, type ContractTrading } from "./model"
+import {
+  activeContracts,
+  type ContractTrading,
+  loudest,
+  strategiesOn,
+} from "./model"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 /** Two in the afternoon in New York. */
 const NOW = Date.UTC(2025, 2, 14, 18)
-const RULE = findVersion("learned-odds@12")?.rule
-if (!RULE) throw new Error("The test needs learned-odds@12.")
+const ruleNamed = (id: string) => {
+  const found = findVersion(id)
+  if (!found) throw new Error(`The test needs ${id}.`)
+  return found.rule
+}
+const RULE = ruleNamed("learned-odds@12")
 const HASH = bodyHash(RULE)
 
 let test: TestDatabase
@@ -154,7 +168,9 @@ describe("what the bots trade", () => {
     expect(bots.real).toMatchObject({ word: "No bot yet", isTrading: false })
 
     const bitcoin = on(contracts, "KXBTC15M")
-    expect(bitcoin.sides.paper).toMatchObject({ duty: "running", open: 1 })
+    expect(bitcoin.sides.paper).toMatchObject({
+      ...{ duty: "running", open: 1, verdict: "too_few" },
+    })
     expect(bitcoin.sides.paper.returns.today).toMatchObject({
       trades: 6,
       wins: 3,
@@ -222,6 +238,97 @@ const factsNamed = (series: string) => {
   return facts
 }
 
+it("says of several strategies what asks most for a look", () => {
+  const of = (...kinds: Parameters<typeof loudest>[0][number]["kind"][]) =>
+    loudest(kinds.map((kind) => ({ kind })))
+  expect(of("in_line", "ahead", "behind")).toBe("behind")
+  expect(of("too_few", "ahead")).toBe("ahead")
+  expect(of("no_test", "too_few")).toBe("too_few")
+  expect(of()).toBeNull()
+})
+
+describe("the strategies on the page of a contract type", () => {
+  /** A bot trades one of three tested versions. The best two pass the bar. */
+  const scored = async () => {
+    const tools = toolsFor("proven", blobStore(), false)
+    const [best, close, far] = [
+      "learned-odds@13",
+      "learned-odds@12",
+      "above-98@1",
+    ].map((id) => bodyHash(ruleNamed(id)))
+    const id = "btc-15m"
+    await publishDataset(
+      tools.paper.store,
+      {
+        ...{ id, title: "Bitcoin, 15 minutes", kind: "updown", stepMs: 60_000 },
+        ...{ lockedFrom: NOW, source: "Made up for a test." },
+      },
+      [await saveShard(tools.paper.store, id, [windowAt(NOW - HOUR, 0.5)])]
+    )
+    await writeSampleScores(
+      tools.paper.store,
+      tools.paper.viewer,
+      id,
+      { [best ?? ""]: 60, [close ?? ""]: 55, [far ?? ""]: 20 },
+      NOW - HOUR
+    )
+    for (const { store, viewer } of [tools.paper, tools.real])
+      await assignRule(store, viewer, NOW, ruleNamed("above-98@1"))
+    return tools
+  }
+
+  it("are those of the bots first, and then what passes the bar there", async () => {
+    const found = await readContract(await scored(), factsNamed("KXBTC15M"))
+    if (!found) throw new Error("No page.")
+    expect(found.contract.proven.map(({ scores }) => scores?.profit)).toEqual([
+      60, 55,
+    ])
+    const rows = strategiesOn(found.contract)
+    expect(
+      rows.map(({ ref, proven, sides }) => [
+        ref,
+        proven?.scores?.profit ?? null,
+        sides.paper?.duty ?? null,
+      ])
+    ).toEqual([
+      ["version:above-98@1", null, "assigned"],
+      ["version:learned-odds@13", 60, null],
+      ["version:learned-odds@12", 55, null],
+    ])
+  })
+
+  it("read the same for an agent, by series or by address", async () => {
+    const tools = await scored()
+    for (const contract of ["KXBTC15M", "btc-updown-15"])
+      expect(await readOverview(tools, contract)).toMatchObject({
+        ok: true,
+        value: {
+          contract: "btc-updown-15",
+          assetClass: "Crypto",
+          bots: { paper: { duty: "assigned" } },
+          strategies: [
+            { passesTheBar: false },
+            { passesTheBar: true, kProfitScore: 60 },
+            { passesTheBar: true, kProfitScore: 55 },
+          ],
+        },
+      })
+    const all = await readOverview(tools, undefined)
+    expect(all).toMatchObject({
+      ok: true,
+      value: {
+        bots: { paper: { isTrading: false } },
+        // Only what a bot trades, is assigned or once traded.
+        contracts: [{ series: "KXBTC15M" }],
+      },
+    })
+    expect(await readOverview(tools, "tomorrow's weather")).toMatchObject({
+      ok: false,
+      status: 404,
+    })
+  })
+})
+
 describe("the address of a contract type", () => {
   it("is one of its own for every type of the list, and leads back to it", () => {
     const ids = SERIES_FACTS.map(contractId)
@@ -232,12 +339,13 @@ describe("the address of a contract type", () => {
     }
   })
 
-  it("finds a type that is in no list by its ticker, once a bot traded it", () => {
-    expect(contractWith("kxmade")).toBeNull()
-    const facts = contractWith("kxmade", ["KXMADE"])
+  it("finds a type that is in no list by its ticker, and nothing else", () => {
+    const facts = contractWith("kxmade")
     expect(facts?.series).toBe("KXMADE")
     expect(facts && contractPath(facts)).toBe("/markets/kxmade")
     expect(facts && contractName(facts)).toBe("KXMADE")
+    for (const wrong of ["", "bot", "KXMADE", "kx", "kx/../bot"])
+      expect(contractWith(wrong)).toBeNull()
   })
 
   it("is named by what it is about", () => {

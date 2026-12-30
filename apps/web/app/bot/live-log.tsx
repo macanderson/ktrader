@@ -9,7 +9,7 @@ import { Segmented } from "@ktrader/ui/kit/segmented"
 import { dayOfYear, timeWithSeconds } from "@ktrader/ui/lib/format"
 import * as React from "react"
 
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ownerFetch } from "@/lib/owner/leave"
 import { createPoll, pageSeen } from "@/lib/poll"
 import { tickerName } from "@/lib/records"

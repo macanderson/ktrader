@@ -57,24 +57,24 @@
   ],
   "shortcuts": [
     {
-      "name": "Now",
+      "name": "Home",
       "url": "/",
-      "description": "The call for this 15 minutes",
+      "description": "Your accounts and every market your bots trade",
       "icons": [
         {
-          "src": "/shortcut-now.png",
+          "src": "/shortcut-home.png",
           "sizes": "96x96",
           "type": "image/png"
         }
       ]
     },
     {
-      "name": "Levels",
-      "url": "/levels",
-      "description": "Hourly price levels",
+      "name": "Markets",
+      "url": "/markets",
+      "description": "Every contract type",
       "icons": [
         {
-          "src": "/shortcut-levels.png",
+          "src": "/shortcut-markets.png",
           "sizes": "96x96",
           "type": "image/png"
         }

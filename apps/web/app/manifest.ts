@@ -42,8 +42,8 @@ export default function manifest(): MetadataRoute.Manifest {
       { ...png("/icon-monochrome-512.png", 512), purpose: "monochrome" },
     ],
     shortcuts: [
-      shortcut("Now", "/", "The call for this 15 minutes"),
-      shortcut("Levels", "/levels", "Hourly price levels"),
+      shortcut("Home", "/", "Your accounts and every market your bots trade"),
+      shortcut("Markets", "/markets", "Every contract type"),
       shortcut("Bot", "/bot", "What the bot is doing"),
       shortcut("Journal", "/journal", "Every call and its result"),
     ],

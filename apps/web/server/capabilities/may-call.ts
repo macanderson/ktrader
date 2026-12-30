@@ -45,6 +45,7 @@ export const WITHOUT_ASKING: readonly (ReaderName | ChangeName)[] = [
   "backtest_setup",
   "backtest_run",
   "candidates_list",
+  "trading_overview",
   "accounts_read",
   "bot_status",
   "bot_history",

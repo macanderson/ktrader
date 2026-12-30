@@ -104,6 +104,15 @@ import {
 } from "./bot-hours"
 import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
 import { writeSetupTests } from "./bot-setup-tests"
+import {
+  TRADING_LEGS,
+  TRADING_ORDER,
+  TRADING_POSITIONS,
+  TRADING_TURNS,
+  tradingLegs,
+  writeTradingRecords,
+  writeTradingTests,
+} from "./bot-trading"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -153,6 +162,8 @@ export const BOT_SCENES = [
   "set",
   /** Two strategies on paper, the second one on whole hours of price levels, with its results for the Strategies page: see `bot-hours.ts`. It is 26 minutes later than in the others. No database. */
   "hours",
+  /** Both bots, over several contract types and asset classes, with the trades of two weeks and their tests: see `bot-trading.ts`. */
+  "trading",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -818,6 +829,7 @@ async function writeScene(
       await assignSet(store, viewer, BOT_SAMPLE_NOW - HOUR, SAMPLE_SET)
     return writeBotStatus(store, viewer, OFF)
   }
+  if (scene === "trading") return writeTrading(store, viewer)
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
   // The owner's settings are there from before. Writing them is not one of the commands on the page.
   const settings =
@@ -1021,6 +1033,43 @@ async function writeScene(
         openOrders: [LOST],
       })
   }
+}
+
+/** The bot on paper trades its five parts. The one with real money is off, with two parts assigned. */
+async function writeTrading(
+  store: DocumentStore,
+  viewer: BotOwner
+): Promise<void> {
+  await writeTradingTests(store, viewer)
+  const isReal = viewer.side === "real"
+  await changeBotControl(store, viewer, RUN_START - 30 * SECOND, () =>
+    isReal ? REAL_SETTINGS : PAPER_SETTINGS
+  )
+  await assignSet(
+    store,
+    viewer,
+    RUN_START - 20 * SECOND,
+    tradingLegs(viewer.side ?? "paper")
+  )
+  const { revision } = (await readBotControl(store, viewer)).control
+  const newest = {
+    ...{ engine: ENGINE_VERSION, sets: true, grows: true, revision },
+  }
+  if (isReal) return writeBotStatus(store, viewer, { ...REAL_OFF, ...newest })
+  const atRisk = TRADING_POSITIONS.reduce((sum, { cost }) => sum + cost, 0)
+  const made = TRADING_LEGS.reduce((sum, { pnl }) => sum + pnl, 0)
+  return writeBotStatus(store, viewer, {
+    ...RUNNING,
+    ...newest,
+    note: `Trading ${TRADING_LEGS.length} strategies on paper money.`,
+    ...{ legs: TRADING_LEGS, turns: TRADING_TURNS },
+    ...{ positions: TRADING_POSITIONS, openOrders: [TRADING_ORDER] },
+    cash: PAPER_SETTINGS.money.bankroll + made - atRisk,
+    worth: PAPER_SETTINGS.money.bankroll + made,
+    ...{ atRisk, pnlToday: 7_600_000, pnlTotal: made },
+    feesTotal: TRADING_LEGS.reduce((sum, { fees }) => sum + fees, 0),
+    drawdown: 21_300_000,
+  })
 }
 
 /** Backtests, a night's tests and the followed days: what the Strategies page shows. */
@@ -1373,7 +1422,9 @@ function recordsOf(name: string, viewer: Viewer): Promise<Db> {
   const known = (keptSamples().records ??= new Map())
   const write = name.startsWith("bot-several")
     ? writeSetRecords
-    : writeStrategyRecords
+    : name.startsWith("bot-trading")
+      ? writeTradingRecords
+      : writeStrategyRecords
   const found = known.get(name) ?? write(viewer)
   known.set(name, found)
   return found
@@ -1392,7 +1443,7 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
-  const db = /^bot-(?:strategies|several)/.test(name)
+  const db = /^bot-(?:strategies|several|trading)/.test(name)
     ? await recordsOf(name, viewer)
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))
@@ -1415,8 +1466,11 @@ export function sampleBotTools(name: string, side: BotSide): Promise<BotTools> {
   const key = `${side} ${name}`
   const found = samples.tools.get(key)
   if (found) return found
-  // File storage that is away is away for both of them.
-  const told = scene === "failed" || sideOfScene(scene) === side ? scene : "new"
+  // File storage that is away is away for both of them, and "trading" has something for each.
+  const told =
+    scene === "failed" || scene === "trading" || sideOfScene(scene) === side
+      ? scene
+      : "new"
   const built = build(name, told, side)
   samples.tools.set(key, built)
   const [oldest] = samples.tools.keys()

@@ -24,7 +24,7 @@ import {
 } from "@/app/news/schedule"
 import { useClock } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"

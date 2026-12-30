@@ -44,7 +44,7 @@ import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 import { DataTable } from "@/components/data-table"
 import { HeldBackNote, Problems } from "@/components/held-back"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
   type HeldBack,
   heldBackWords,

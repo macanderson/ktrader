@@ -80,7 +80,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/lab",
     "/strategies",
     "/kit",
-    "/kit/now",
+    "/kit/up-down",
     "/a-page-nobody-wrote",
   ],
 }
@@ -244,8 +244,8 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
       expect(ask("/kit", { lock, hasSession })).toEqual(
         toSignIn("/sign-in?next=%2Fkit")
       )
-      expect(ask("/kit/now", { lock, hasSession })).toEqual(
-        toSignIn("/sign-in?next=%2Fkit%2Fnow")
+      expect(ask("/kit/up-down", { lock, hasSession })).toEqual(
+        toSignIn("/sign-in?next=%2Fkit%2Fup-down")
       )
     }
   })
@@ -436,7 +436,7 @@ describe("nextPath", () => {
       "/bot",
       "/journal?day=2026-12-28",
       "/backtest?rule=a%20b&x=1#result",
-      "/kit/now",
+      "/kit/up-down",
       "/levels#top",
     ])
       expect(nextPath(path), path).toBe(path)

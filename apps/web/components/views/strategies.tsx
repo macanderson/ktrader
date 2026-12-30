@@ -22,7 +22,7 @@ import {
 } from "@/components/strategy-results/results"
 import { rankedLines } from "@/components/strategy-results/words"
 import { RuleSummary } from "@/components/views/backtest"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 
 export function StrategiesHeader() {
   return (

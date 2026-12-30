@@ -116,7 +116,7 @@ test.describe("locked with a key", () => {
       "/lab",
       "/strategies",
       "/kit",
-      "/kit/now",
+      "/kit/up-down",
       "/settings",
       "/settings/position-size",
       "/a-page-nobody-wrote",

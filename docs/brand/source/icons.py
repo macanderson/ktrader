@@ -75,7 +75,7 @@ def app_icon(size=512, height=270, bg=BLACK):
     return svg(size, size, rect(size, bg) + centered(size, height, ICE, MINT_MAIN))
 
 
-SHORTCUTS = ("now", "levels", "bot", "journal")
+SHORTCUTS = ("home", "markets", "bot", "journal")
 
 PHONES = [  # points wide, points high, pixel ratio
     (440, 956, 3), (430, 932, 3), (428, 926, 3), (420, 912, 3), (414, 896, 3), (414, 896, 2), (402, 874, 3),
@@ -139,7 +139,7 @@ def manifest():
     icons = [{"src": f"/icon-{s}.png", "sizes": f"{s}x{s}", "type": "image/png", "purpose": "any"} for s in (192, 256, 384, 512)]
     icons += [{"src": f"/icon-maskable-{s}.png", "sizes": f"{s}x{s}", "type": "image/png", "purpose": "maskable"} for s in (192, 512)]
     icons += [{"src": "/icon-monochrome-512.png", "sizes": "512x512", "type": "image/png", "purpose": "monochrome"}]
-    pages = {"now": ("Now", "/", "The call for this 15 minutes"), "levels": ("Levels", "/levels", "Hourly price levels"),
+    pages = {"home": ("Home", "/", "Your accounts and every market your bots trade"), "markets": ("Markets", "/markets", "Every contract type"),
              "bot": ("Bot", "/bot", "What the bot is doing"), "journal": ("Journal", "/journal", "Every call and its result")}
     return {
         "id": "/", "name": "ktrader", "short_name": "ktrader",
@@ -242,7 +242,8 @@ def slab(x, y, h, w=None):
 
 
 ICONS = {
-    # The nine pages
+    # The pages
+    "home": '<path d="M2.500 11.500 12 3.500l9.500 8M5 10v11h14V10"/>' + slab(8.6, 18.5, 6, 2.6),
     "now": '<circle cx="12" cy="12" r="9"/>' + slab(7.6, 16, 8, 2.8),
     "levels": '<path d="M3 5h18M3 19h18M3 12h3.500M17.500 12H21"/>' + slab(7.9, 15, 6, 3.4),
     "flow": '<path d="M3 8h15M14 3.500 18.500 8 14 12.500"/><path stroke="ACCENT" d="M21 17H6M10 12.500 5.500 17 10 21.500"/>',
