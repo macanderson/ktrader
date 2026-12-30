@@ -74,16 +74,26 @@ describe("sizeOrder", () => {
   })
 
   it("shrinks to a loss limit, to the cash and to what other orders leave", () => {
-    // One costs 50 cents and up to 1.75 cents in fees, and an order one cent for rounding.
+    // A hundredth costs half a cent and 0.0175 cents in fees, and an order one cent for rounding.
     const tight = limits({ maxMarketLoss: 1.5 * DOLLAR })
-    expect(buys(FIVE, accountWith(), tight)).toBe(2)
+    // $1.49 pays for 287.9 of them, and $1.09 for 210.6.
+    expect(buys(FIVE, accountWith(), tight)).toBe(2.87)
     const poor = accountWith({ account: openAccount(1.1 * DOLLAR) })
-    expect(buys(FIVE, poor, limits())).toBe(2)
+    expect(buys(FIVE, poor, limits())).toBe(2.1)
+    // The contract that waits takes 52.75 cents, so $0.9625 is left: 185.99 of them.
     const waiting = accountWith({ orders: [{ ...orderWith() }] })
-    expect(buys(FIVE, waiting, tight)).toBe(1)
+    expect(buys(FIVE, waiting, tight)).toBe(1.85)
   })
 
-  it("says why when not one contract fits", () => {
+  it("buys the part of a contract that a small stake pays for", () => {
+    // 51.75¢ each.
+    const half = { kind: "dollars", dollars: 0.5 } as const
+    expect(
+      sizeOrder(half, decisionOf(ruleWith()), accountWith(), limits())
+    ).toEqual({ qty: 96, reason: null })
+  })
+
+  it("says why when nothing fits", () => {
     const nothing = (
       sizing: Sizing,
       bounds: RiskLimits | null,
@@ -91,7 +101,7 @@ describe("sizeOrder", () => {
     ) => sizeOrder(sizing, decisionOf(ruleWith()), account, bounds)
     expect(nothing(FIVE, limits({ maxOrderContracts: 0 }))).toEqual({
       qty: 0,
-      reason: "The order is for 1 contracts. The limit is 0.",
+      reason: "The order is for 0.01 contracts. The limit is 0.",
     })
     expect(nothing(FIVE, limits({ maxMarketLoss: 1 })).reason).toMatch(
       /loss on this market/
@@ -100,9 +110,9 @@ describe("sizeOrder", () => {
       qty: 0,
       reason: "No limits are set.",
     })
-    expect(nothing({ kind: "dollars", dollars: 0.5 }, limits())).toEqual({
+    expect(nothing({ kind: "dollars", dollars: 0.005 }, limits())).toEqual({
       qty: 0,
-      reason: "The stake does not buy one contract.",
+      reason: "The stake does not buy a hundredth of a contract.",
     })
   })
 
@@ -143,7 +153,7 @@ describe("sizeOrder", () => {
       expect(passes(qty)).toBe(true)
       if (qty === wanted * CONTRACT) continue
       shrunk++
-      expect(passes(qty + CONTRACT)).toBe(false)
+      expect(passes(qty + 1)).toBe(false)
     }
     expect(shrunk).toBeGreaterThan(100)
   })

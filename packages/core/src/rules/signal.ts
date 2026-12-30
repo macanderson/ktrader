@@ -215,7 +215,7 @@ export function kellyShare(
   return Math.max(0, (odds * PRICE_ONE - each) / (PRICE_ONE - each))
 }
 
-/** How many contracts an entry buys. */
+/** How much an entry buys, in hundredths of a contract. */
 export type EntrySizer = (
   rule: Rule,
   side: Side,
@@ -223,7 +223,12 @@ export type EntrySizer = (
   view: MarketView
 ) => Qty
 
-/** The size that is written in the rule itself. Whole contracts, and none when the stake does not buy a single one. */
+/**
+ * The size that is written in the rule itself. A number of contracts is that number.
+ * A stake in money buys as many hundredths of a contract as it pays for, the fee
+ * included, because Kalshi takes orders down to one hundredth. So a small stake
+ * buys a part of a contract, and nothing only when it does not pay for a hundredth.
+ */
 export const entrySize: EntrySizer = (rule, side, price, view) => {
   const { size } = rule
   if (size.kind === "contracts") return size.contracts * CONTRACT
@@ -235,6 +240,7 @@ export const entrySize: EntrySizer = (rule, side, price, view) => {
     const stake = kellyShare(rule, side, price, view) * size.fraction * bankroll
     dollars = cap === null ? stake : Math.min(stake, cap)
   }
-  const contracts = Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9)
-  return contracts * CONTRACT
+  // What a contract costs in price units is what a hundredth of it costs in millionths of a dollar.
+  // A hair above, so that a stake that pays for exactly ten contracts does not buy 9.99.
+  return Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12))
 }

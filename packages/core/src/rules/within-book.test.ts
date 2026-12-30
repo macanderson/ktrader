@@ -157,20 +157,28 @@ describe("the size of an order that buys at once, against the book", () => {
     expect(asked(BY_EDGE, view, null)).toBe(50)
   })
 
-  it("asks for whole contracts only, and for none when less than one is offered", () => {
+  it("counts what is offered to the hundredth of a contract", () => {
     const half: Book = {
       ...THIN_THEN_DEEP,
       asks: [
-        { price: 6_200, qty: 5.5 * CONTRACT },
+        { price: 6_200, qty: 547 },
         { price: 6_300, qty: 100 * CONTRACT },
       ],
     }
-    expect(asked(BY_EDGE, seen(0.65), half)).toBe(5)
+    expect(asked(BY_EDGE, seen(0.65), half)).toBe(5.47)
+    // Less than one contract is worth buying too.
     const crumb: Book = {
       ...THIN_THEN_DEEP,
-      asks: [{ price: 6_200, qty: 0.5 * CONTRACT }],
+      asks: [{ price: 6_200, qty: 3 }],
     }
-    expect(asked(BY_EDGE, seen(0.65), crumb)).toBe(0)
+    expect(asked(BY_EDGE, seen(0.65), crumb)).toBe(0.03)
+    // The same from the quote, when there is no book.
+    expect(asked(BY_EDGE, seen(0.65, { askQty: 284 }), null)).toBe(2.84)
+  })
+
+  it("leaves a part of a contract as it is when the book offers more", () => {
+    const part = withinBook(() => 16, THIN_THEN_DEEP)
+    expect(part(BY_EDGE, "yes", 6_200, seen(0.65))).toBe(16)
   })
 
   it("never asks for more than the size wanted, and for nothing when nothing is wanted", () => {
