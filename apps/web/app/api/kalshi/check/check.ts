@@ -4,9 +4,9 @@
  * the vault for the length of the check. The answer holds facts about the
  * connection, never any part of the key.
  */
-import { can } from "@ktrader/db/viewer"
+import { can, environmentVault, getViewer } from "@ktrader/db/viewer"
 import type { CredentialVault, Viewer } from "@ktrader/db/viewer"
-import type { ConnectionReport } from "@ktrader/kalshi/check"
+import { checkConnection, type ConnectionReport } from "@ktrader/kalshi/check"
 import { CredentialError, credentialsFrom } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
@@ -69,3 +69,14 @@ export function createCheck({
     }
   }
 }
+
+/** The check with this deployment's own key. */
+export const deployedCheck = createCheck({
+  viewer: getViewer,
+  vault: environmentVault(),
+  connect: (credentials) => checkConnection(credentials),
+  where: {
+    region: process.env.VERCEL_REGION ?? "local",
+    environment: process.env.VERCEL_ENV ?? "local",
+  },
+})

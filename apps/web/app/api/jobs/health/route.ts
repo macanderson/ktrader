@@ -1,16 +1,9 @@
-import { getDocuments } from "@ktrader/db"
 import { connection } from "next/server"
 
 import { requireOwnerOrJob } from "../../../owner"
-import { createHealth } from "./health"
+import { deployedJobsHealth } from "./health"
 
 export const maxDuration = 30
-
-const health = createHealth({
-  store: getDocuments,
-  env: process.env,
-  now: () => Date.now(),
-})
 
 /**
  * Whether the scheduled jobs do their work, and which one is late. For the owner,
@@ -18,5 +11,5 @@ const health = createHealth({
  */
 export async function GET(): Promise<Response> {
   await connection()
-  return (await requireOwnerOrJob()) ?? health()
+  return (await requireOwnerOrJob()) ?? deployedJobsHealth()
 }

@@ -14,7 +14,9 @@
   },
   "dependencies": {
     "@better-auth/passkey": "catalog:",
+    "@ktrader/agent": "workspace:*",
     "@ktrader/billing": "workspace:*",
+    "@ktrader/capabilities": "workspace:*",
     "@ktrader/core": "workspace:*",
     "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",

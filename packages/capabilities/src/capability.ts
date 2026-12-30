@@ -19,13 +19,16 @@ export type Needs =
  */
 export type Effect = "read" | "run" | "approve"
 
-export interface Capability<Input extends z.ZodType = z.ZodType> {
+export interface Capability<
+  Input extends z.ZodType = z.ZodType,
+  Does extends Effect = Effect,
+> {
   /** A few words for a person: a line of what the agent did, or the title of what it asks. */
   title: string
   /** For the model and for `ktrader help`: what it answers, and when to use it. */
   description: string
   needs: Needs
-  effect: Effect
+  effect: Does
   input: Input
   /**
    * For `approve` only: words beside those of the title that the owner may use to say
@@ -34,9 +37,9 @@ export interface Capability<Input extends z.ZodType = z.ZodType> {
   saidAs?: readonly string[]
 }
 
-export const capability = <Input extends z.ZodType>(
-  one: Capability<Input>
-): Capability<Input> => one
+export const capability = <Input extends z.ZodType, Does extends Effect>(
+  one: Capability<Input, Does>
+): Capability<Input, Does> => one
 
 /** One capability as it is listed to a program: plain JSON. */
 export interface Listed {

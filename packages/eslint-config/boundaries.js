@@ -127,12 +127,6 @@ export const EXCEPTIONS = [
   },
   {
     workspace: "web",
-    file: "app/api/recorder/health/route.ts",
-    imports: ["recorder/shift"],
-    lane: "2D",
-  },
-  {
-    workspace: "web",
     file: "app/api/recorder/health/health.test.ts",
     imports: [
       "recorder/shift",

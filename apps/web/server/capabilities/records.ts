@@ -1,0 +1,335 @@
+/** The readers of what is written down: the journal, the lab, strategies, the bots and the app itself. */
+import { cardOf } from "@ktrader/capabilities/approval"
+
+import {
+  readAccounts,
+  readActivity,
+  readBot,
+  readHistory,
+} from "../../app/api/bot/service"
+import { readAccount } from "../../app/api/settings/service"
+import { commandWords, logWords } from "../../app/bot/words"
+import { readJournal } from "../../app/journal/load"
+import { readLab } from "../../app/lab/load"
+import { type StrategyRow, readStrategiesPage } from "../../app/strategies/load"
+import { ruleOf } from "../../app/strategies/names"
+import { missingSettings } from "../../lib/setup"
+
+import { type Context, no, type Readers, yes } from "./handler"
+import {
+  at,
+  contractWords,
+  inCents,
+  inDollars,
+  inPercent,
+  plainOrder,
+  plainOrderStats,
+  plainReading,
+  plainRule,
+  plainRun,
+  plainStats,
+  plainTrade,
+  plainTradeStats,
+} from "./plain"
+import { readApprovals } from "./store"
+
+/** Lines of the signal log and orders in one answer. The log itself keeps every one. */
+const MOST_LINES = 40
+
+const sourcesOf = ({ tools, viewer }: Context) => ({
+  sample: null,
+  now: tools.now(),
+  viewer,
+  store: tools.store,
+  openDb: tools.openDb,
+})
+
+const plainStrategy = (row: StrategyRow) => ({
+  ref: row.ref,
+  name: row.name,
+  note: row.note,
+  rule: plainRule(row.rule),
+  assignedTo: row.assigned,
+  followedOnKalshisPrices: row.followed && {
+    from: at(row.followed.from),
+    through: at(row.followed.through),
+    tradesADay: row.followed.tradesADay,
+    ...plainStats(row.followed.stats),
+  },
+  backtested: row.backtested && {
+    runs: row.backtested.count,
+    newest: at(row.backtested.ts),
+    ...plainStats(row.backtested.stats),
+  },
+  tradedOnPaper: row.traded.paper && {
+    runs: row.traded.paper.runs,
+    ...plainTradeStats(row.traded.paper.stats),
+  },
+  tradedWithRealMoney: row.traded.real && {
+    runs: row.traded.real.runs,
+    ...plainTradeStats(row.traded.real.stats),
+  },
+})
+
+/** What a check answered, whatever its status: one that found a problem is an answer too. */
+const found = async (check: () => Promise<Response>): Promise<unknown> => {
+  const response = await check()
+  return response.json().catch(() => ({ status: response.status }))
+}
+
+export const recordReaders: Pick<
+  Readers,
+  | "journal_read"
+  | "lab_read"
+  | "strategies_list"
+  | "strategy_read"
+  | "accounts_read"
+  | "bot_status"
+  | "bot_history"
+  | "bot_activity"
+  | "settings_read"
+  | "system_health"
+  | "kalshi_check"
+  | "approvals_list"
+> = {
+  async journal_read({ show, before, most }, context) {
+    const { data, held, problems, older, ts, from } = await readJournal(
+      sourcesOf(context),
+      { show, before }
+    )
+    const entries = data?.entries ?? []
+    return yes({
+      newest: at(ts),
+      readFrom: from,
+      problems,
+      sealedUntil: held && at(held.until),
+      score: data?.score ?? null,
+      calibration: data?.bins ?? [],
+      picks: data?.picks ?? null,
+      bySize: data?.tiers ?? [],
+      predictions: entries.slice(0, most).map(({ prediction, outcome }) => ({
+        ticker: prediction.ticker,
+        contract: contractWords(prediction),
+        time: at(prediction.ts),
+        closes: at(prediction.closeTs),
+        kalshiPercent: inPercent(prediction.market),
+        blendedPercent: inPercent(prediction.blended),
+        call:
+          prediction.verdict.kind === "trade"
+            ? `buy ${prediction.verdict.side} at ${inCents(prediction.verdict.price)}¢`
+            : `wait: ${prediction.verdict.reason}`,
+        result: outcome?.result ?? null,
+      })),
+      notShown: Math.max(0, entries.length - most),
+      older,
+    })
+  },
+
+  async lab_read(_, context) {
+    const { scores, weights, held, problems } = await readLab(
+      sourcesOf(context)
+    )
+    return yes({
+      scores,
+      howFarOurOddsAreTrusted: weights.map(({ series, nights }) => {
+        const newest = nights.at(-1)
+        return {
+          series,
+          nights: nights.length,
+          newest: newest && { day: at(newest.ts), parts: newest.trust },
+        }
+      }),
+      sealedUntil: held && at(held.until),
+      problems,
+    })
+  },
+
+  async strategies_list(_, { tools }) {
+    const [paper, real] = await Promise.all([
+      tools.bot("paper"),
+      tools.bot("real"),
+    ])
+    const read = await readStrategiesPage({ paper, real })
+    return yes({
+      strategies: read.strategies.map(({ name, note, rows }) => ({
+        name,
+        note,
+        versions: rows.map(plainStrategy),
+      })),
+      yourOwn: read.own.map(plainStrategy),
+      isPaperRunUnderWay: read.isPaperRun,
+      problems: read.problems,
+    })
+  },
+
+  async strategy_read({ strategy }, { tools }) {
+    const rule = await ruleOf(strategy, await tools.bot("paper"))
+    return rule === null
+      ? no(404, "no_such_strategy", "There is no strategy with this name.")
+      : yes({ ref: strategy, inWords: plainRule(rule), rule })
+  },
+
+  async accounts_read(_, { tools }) {
+    const answer = await readAccounts(
+      await tools.bot("real"),
+      await tools.bot("paper")
+    )
+    if (!answer.ok) return answer
+    const { real, paper, signal } = answer.value
+    const plain = ({ total, ts, isOld }: typeof real) => ({
+      dollars: inDollars(total),
+      time: at(ts),
+      isOld,
+    })
+    return yes({
+      real: plain(real),
+      paper: plain(paper),
+      buySignalGoesBy: { bot: signal.side, strategy: signal.name },
+    })
+  },
+
+  async bot_status({ side }, { tools }) {
+    const answer = await readBot(await tools.bot(side))
+    return answer.ok ? yes(plainReading(answer.value)) : answer
+  },
+
+  async bot_history({ side, run, before, check }, { tools }) {
+    const answer = await readHistory(await tools.bot(side), {
+      run,
+      before,
+      check,
+    })
+    if (!answer.ok) return answer
+    const {
+      now,
+      log,
+      orders,
+      record,
+      commands,
+      own,
+      check: proof,
+    } = answer.value
+    return yes({
+      time: at(now),
+      signalLogCheck: proof,
+      orders:
+        orders.state === "ready"
+          ? {
+              run: orders.runId,
+              runs: orders.runs.map(plainRun),
+              orders: orders.orders.slice(0, MOST_LINES).map(plainOrder),
+              notShown: Math.max(0, orders.orders.length - MOST_LINES),
+              older: orders.older,
+              profitNowDollars: inDollars(orders.equity.at(-1)?.pnl ?? null),
+            }
+          : { state: orders.state },
+      record:
+        record?.state === "ready"
+          ? {
+              mode: record.mode,
+              isCut: record.isCut,
+              allRuns: {
+                trades: plainTradeStats(record.all.trades),
+                orders: plainOrderStats(record.all.orders),
+                newest: record.all.recent.slice(0, MOST_LINES).map(plainTrade),
+              },
+              newestRun: record.run && {
+                trades: plainTradeStats(record.run.trades),
+                orders: plainOrderStats(record.run.orders),
+              },
+            }
+          : record,
+      signals:
+        log.state === "ready"
+          ? log.entries.slice(0, MOST_LINES).map((entry) => ({
+              time: at(entry.line.ts),
+              ...logWords(
+                entry,
+                log.costs.find(({ seq }) => seq === entry.seq)
+              ),
+            }))
+          : { state: log.state },
+      commands:
+        commands.state === "ready"
+          ? commands.entries.map((entry) => ({
+              time: at(entry.ts),
+              ...commandWords(entry),
+            }))
+          : commands,
+      pricesYouNoted:
+        own?.state === "ready"
+          ? own.trades.map(({ ticker, side: contract, price, ts }) => ({
+              ticker,
+              contract,
+              cents: inCents(price),
+              time: at(ts),
+            }))
+          : own,
+    })
+  },
+
+  async bot_activity({ side, most }, { tools }) {
+    const answer = await readActivity(await tools.bot(side))
+    if (!answer.ok) return answer
+    const { state, lines } = answer.value
+    return yes({
+      state,
+      lines: lines.slice(0, most).map(({ ts, level, ticker, text }) => ({
+        time: at(ts),
+        level,
+        ticker,
+        text,
+      })),
+    })
+  },
+
+  async settings_read(_, { viewer, tools }) {
+    const answer = await readAccount({ ...tools, viewer })
+    if (!answer.ok) return answer
+    const { storage, values } = answer.value
+    const { bankroll, ...others } = values
+    return yes({
+      storage,
+      saved: {
+        ...others,
+        ...(typeof bankroll === "number" && {
+          bankrollDollars: inDollars(bankroll),
+        }),
+      },
+      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes.",
+    })
+  },
+
+  async system_health(_, { tools: { checks, env } }) {
+    const [jobs, recorder] = await Promise.all([
+      found(checks.jobs),
+      found(checks.recorder),
+    ])
+    return yes({
+      jobs,
+      recorder,
+      switchedOff: missingSettings(env).map(({ title, variables }) => ({
+        title,
+        variables,
+      })),
+    })
+  },
+
+  kalshi_check: async (_, { tools }) => yes(await found(tools.checks.kalshi)),
+
+  async approvals_list(_, { viewer, tools }) {
+    const now = tools.now()
+    const approvals = await readApprovals(tools.store, viewer)
+    return yes({
+      approvals: approvals
+        .slice(-20)
+        .reverse()
+        .map((one) => cardOf(one, now))
+        .map(({ askedTs, endsTs, ...card }) => ({
+          ...card,
+          asked: at(askedTs),
+          ends: at(endsTs),
+        })),
+    })
+  },
+}
