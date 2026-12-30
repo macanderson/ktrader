@@ -467,7 +467,10 @@ how the readers join both. `did.packed` in the answer names the days that were m
 it cannot make room, the job has failed and says why.
 
 - **When to set it.** Neon does not get smaller, it only fills the space again. So set it
-  long before the 70%: with 32 the three tables stop growing after about a month.
+  long before the 70%: with 32 the three tables stop growing after about a month. Where it
+  came too late, the copying stays stopped although there is room. After the job has moved
+  the old days, `vacuum full` of the three tables, by hand as their owner, gives their space
+  back to Neon.
 - **What still grows:** `outcomes`, `news_items` and everything of the bots. The results
   stay because the bots' trades of all time are counted with them.
 - **How fast it fills** follows from the series that the minute job follows
