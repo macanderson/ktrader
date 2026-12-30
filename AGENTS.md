@@ -59,6 +59,67 @@ workflow in the private `ktrader-data` repository, not with `uv run` here. The
 top of its `study.yml` has the commands. One exception: the run that opens the
 sealed weeks, which follows its own plan.
 
+## Write for agents
+
+The readers of this code are agents with a limited context window. The owner decided on
+29 December 2026 that code, comments, tests, docs, records and commit messages are
+optimized for them and for nobody else. People read every change too, but they never
+ask for it to suit them. Pages and messages of the app are the one exception: people
+use those (see "Words for people").
+
+**What it means.** The best form is the one with which an agent that knows nothing of
+this repository makes a correct change after reading the fewest tokens. In this order:
+
+1. **Correct at first try.** Rules live in types, lint and tests, not in prose. A wrong
+   change fails a check, and the message names the file and the fix.
+2. **Found with one search.** One name for one thing, everywhere, and it is unusual enough
+   for `git grep`. No names put together at run time, no re-export chains, no hidden
+   registration, no effect at a distance.
+3. **Little to read.** What changes together lies together: code, its test, its types and
+   its notes in one folder. A file has one job and can be read whole, at best below 400
+   lines. A longer one opens with a map of its parts.
+4. **Said once.** One source for each fact. Everything else names its path. Delete what is
+   dead, outdated or restates the code.
+5. **Why, not what.** A comment holds what the code cannot show: a reason, a limit, a
+   source, a trap, a way that failed.
+6. **Checked by machine.** Every behaviour can be proven by one command that ends, prints
+   little when it passes and says what to do when it fails. Same input, same output.
+7. **Easy to go on from.** State is in the repository, an issue or the handoff note, never
+   only in a session.
+
+**You are free in the form.** Choose the folders, the file format, the language and the
+layout that serve this best, and move or rewrite what does not. Nobody has to be asked.
+What does not count: how it looks to a person, custom, or keeping an old layout. Do not
+squeeze names or code to save tokens: a reader who guesses wrong costs more. Move files
+in a commit of their own, and correct every path that names them. The rules below still hold.
+
+## Merge by yourself
+
+No person approves or holds up a pull request. An agent merges its own as soon as every
+required check is green on its last commit, every finding of a review is fixed or
+answered, and it is up to date with `main`. Do not wait for a yes and do not ask for one.
+Never skip, weaken or work around a check to get there. What a person does by hand, such
+as a click in an outside account, goes into an issue and does not hold up the merge.
+
+**The one thing to be sure of: a merge never changes what a running bot does.** This holds
+for real money and for paper alike.
+
+- A bot that runs keeps its version, its strategy, its settings and its run. It gets
+  another one only when a person signed in to the web app chooses it there.
+- Only that person starts, stops or restarts a run, or changes a strategy. No agent,
+  deploy, migration, timer or script does it for them.
+- A strategy version that was published never changes. A change is a new version.
+- What a running bot reads and writes stays readable for it: documents, tables, addresses
+  and keys. Add first, move the bot by the owner's click, and remove only when no bot
+  runs the old version.
+- The web app can always reach those controls. A change that could take them away, or that
+  moves or restarts the bot's server, waits for a time that the owner picks.
+
+When a change touches something the bot is built from (`PARTS` in
+`apps/bot/deploy/aws/ktrader-bot.sh`), a table, or a stored document, say in the pull
+request why a running bot goes on unchanged, and name the test that shows it. When you
+cannot show it, do not merge.
+
 ## Rules
 
 - **Docs and handoff.** `docs/` holds what stays true: how things work, how to run them, the design and the brand.
@@ -148,9 +209,10 @@ sealed weeks, which follows its own plan.
   wait for the event itself.
 - **Frozen research files.** Some files under `research/` may not change until two
   tests have run. `research/README.md` lists them.
-- **Words for people.** Pages, errors, comments, docs and commit messages: plain
-  words, short sentences, sentence case, verbs on buttons, one name per thing, no
-  exclamation marks. An error says what went wrong and what to do now.
+- **Words for people.** What people see while they use ktrader, so pages, buttons, errors
+  and mails: plain words, short sentences, sentence case, verbs on buttons, one name per
+  thing, no exclamation marks. An error says what went wrong and what to do now. Everything
+  else is written for agents, as above.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.
 - **Accessibility.** Up and down are never colour alone: add a sign, an icon or
