@@ -12,6 +12,7 @@ import type {
 } from "@ktrader/core/plan-legs"
 import { freeLegId, legsOf, rulesOf, setProblem } from "@ktrader/core/plan-legs"
 import {
+  findStrategy,
   findVersion,
   STRATEGIES,
   versionName,
@@ -162,6 +163,8 @@ export interface EditMarket {
   percent: number | null
   /** The share that the plan holds for this line. Null for a line that was added. */
   was: number | null
+  /** True for a share of an added line that is the owner's: another rule on the line does not change it. */
+  isOwn?: true
 }
 
 /** One strategy in the editor. */
@@ -303,10 +306,19 @@ export function addLeg(
   ]
 }
 
+/** The share that a rule's strategy starts with, in percent (`startShare` in the catalog). It is only where the form starts. */
+const startPercent = (rule: Rule | null): number => {
+  const version = rule === null ? null : versionOf(rule)
+  const strategy = version === null ? null : findStrategy(version.strategyId)
+  return percentOf(strategy?.startShare ?? 1)
+}
+
 /**
  * The strategy with another rule. Where the new rule cannot trade one of its
  * coins, the strategy moves to the first coin that the rule can trade, and
- * gets a new name there.
+ * gets a new name there. A line that was added takes the share that the new rule's
+ * strategy starts with, when the old one starts with another. A share that the plan
+ * holds or that the owner typed stays.
  */
 export function withStrategy(
   leg: EditLeg,
@@ -314,15 +326,29 @@ export function withStrategy(
   plan: BotPlan | null
 ): EditLeg {
   const rule = ruleNamed(strategy, plan)
+  const start = startPercent(rule)
+  const isOther = start !== startPercent(ruleNamed(leg.strategy, plan))
+  const markets = leg.markets.map((market) =>
+    isOther && market.was === null && !market.isOwn
+      ? { ...market, percent: start }
+      : market
+  )
   const fits = rule === null ? null : seriesFor(rule.market)
-  const [first] = leg.markets
-  if (fits === null || leg.markets.every(({ series }) => fits.includes(series)))
-    return { ...leg, strategy }
-  const series = fits[0] ?? first?.series ?? ""
+  if (fits === null || markets.every(({ series }) => fits.includes(series)))
+    return { ...leg, strategy, markets }
+  const [first] = markets
+  const isOwn = first !== undefined && (first.was !== null || first.isOwn)
   return {
     id: null,
     strategy,
-    markets: [{ series, percent: first?.percent ?? 100, was: null }],
+    markets: [
+      {
+        series: fits[0] ?? first?.series ?? "",
+        percent: first?.percent ?? start,
+        was: null,
+        ...(isOwn && { isOwn }),
+      },
+    ],
   }
 }
 
@@ -350,7 +376,9 @@ export const withPercent = (
 ): EditLeg => ({
   ...leg,
   markets: leg.markets.map((market, at) =>
-    at === line ? { ...market, percent } : market
+    at === line
+      ? { ...market, percent, ...(market.was === null && { isOwn: true }) }
+      : market
   ),
 })
 

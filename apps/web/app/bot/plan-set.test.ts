@@ -348,7 +348,51 @@ describe("the editor of a plan", () => {
     expect(withStrategy(btc, HOURLY, SET)).toEqual({
       id: null,
       strategy: HOURLY,
-      markets: [line("KXBTCD", 50, null)],
+      // The share is the owner's: it comes from the plan.
+      markets: [{ ...line("KXBTCD", 50, null), isOwn: true }],
+    })
+  })
+
+  describe("the share that a strategy starts with", () => {
+    const HIGH = "version:above-98@1"
+    const percentIn = ({ markets }: EditLeg): number | null | undefined =>
+      markets[0]?.percent
+    /** A strategy that was added after one with the whole stake. */
+    const added = (): EditLeg => {
+      const leg = addLeg(editOf(planFor(FAVORITES_PAY_MORE)), null).at(-1)
+      if (leg === undefined) throw new Error("Nothing was added.")
+      return leg
+    }
+
+    it("is half for the favorites above 98 cents, and whole again for the next choice", () => {
+      expect(percentIn(added())).toBe(100)
+      const high = withStrategy(added(), HIGH, null)
+      expect(percentIn(high)).toBe(50)
+      expect(percentIn(withStrategy(high, FAVORITE, null))).toBe(100)
+      expect(percentIn(withStrategy(high, HOURLY, null))).toBe(100)
+    })
+
+    it("does not change a share that the owner typed or that the plan holds", () => {
+      const typed = withPercent(added(), 0, 30)
+      expect(percentIn(withStrategy(typed, HIGH, null))).toBe(30)
+      const [kept] = editOf(planFor(FAVORITES_PAY_MORE))
+      if (kept === undefined) throw new Error("The plan has no strategy.")
+      expect(percentIn(withStrategy(kept, HIGH, null))).toBe(100)
+      // Also when the line moves to another kind of market and back.
+      const hourly = withStrategy(typed, HOURLY, null)
+      expect(percentIn(withStrategy(hourly, HIGH, null))).toBe(30)
+    })
+
+    it("is any that the owner wants, also twice the stake", () => {
+      const high = withPercent(withStrategy(added(), HIGH, null), 0, 200)
+      const all = [...editOf(planFor(FAVORITES_PAY_MORE)), high]
+      expect(parseEdit(all, null)).toMatchObject({
+        ok: true,
+        legs: [
+          { markets: [{ share: 1 }] },
+          { strategy: HIGH, markets: [{ share: 2 }] },
+        ],
+      })
     })
   })
 
