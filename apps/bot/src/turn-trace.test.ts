@@ -1,7 +1,12 @@
+import type { MarketView, Rule } from "@ktrader/core"
+import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
+import { orderWith, viewWith } from "@ktrader/core/sim/testing"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
 import type { TraceLine } from "./trader"
+import { TurnTracer } from "./turn-trace"
 
 const TICKER = "TEST-1"
 const TURNS = ruleWith({
@@ -32,6 +37,55 @@ function told(start = OPEN + 30_000) {
     lines.filter((line) => line.kind === kind).map(({ text }) => text)
   return { desk, trader, lines, runs, pass, of }
 }
+
+describe("a turn that got no look in time", () => {
+  const RULE = findVersion("learned-odds@12")!.rule
+
+  /** What is told of the turn that began nine seconds ago, when the look before it was half a minute earlier. */
+  function late(
+    secondsLeft: number,
+    {
+      rule = RULE,
+      entries = 0,
+      ...changes
+    }: Partial<MarketView> & { rule?: Rule; entries?: number } = {}
+  ) {
+    const tracer = new TurnTracer()
+    const state = { ...NEW_RULE_STATE, entries }
+    const turn = market().closeTs - secondsLeft * 1_000
+    const look = (ts: number) =>
+      tracer.look(rule, state, state, viewWith({ ts, ...changes }))
+    look(turn - 30_000)
+    return look(turn + 9_000)
+  }
+
+  it("was not seen, where the rule could have bought", () => {
+    expect(late(120)).toMatchObject({
+      words:
+        "2 min left. Turn missed. The bot could not see the market at that moment.",
+      reading: { why: "missed" },
+      outcome: "not_seen",
+    })
+    // What costs too much now, or is on order now, may not have been so then.
+    expect(late(120, { bid: 100, ask: 9_900 })?.outcome).toBe("not_seen")
+    expect(late(120, { orders: [orderWith()] })?.outcome).toBe("not_seen")
+  })
+
+  it("is no lost look where the time, the news, the hours or the purchases keep the rule out", () => {
+    expect(late(60)).toMatchObject({
+      words: "1 min left. No trade: it is too late in the window.",
+      reading: { why: "late", sides: [] },
+      outcome: "late",
+    })
+    expect(late(120, { newsWindow: true })?.outcome).toBe("news")
+    // It is 10 AM.
+    const hours = { from: 15, to: 17 }
+    const rule = { ...RULE, filters: { ...RULE.filters, hours } }
+    expect(late(120, { rule })?.outcome).toBe("hours")
+    const entries = RULE.maxEntries
+    expect(late(120, { entries })?.outcome).toBe("most_buys")
+  })
+})
 
 describe("the bot's live log of its turns", () => {
   it("tells of every turn once, and of what became of its order", async () => {

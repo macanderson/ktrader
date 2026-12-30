@@ -360,15 +360,28 @@ describe("several strategies", () => {
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
     const { bot } = read.value.value as { bot: Record<string, unknown> }
     const all = [
-      { why: "The price was fair", times: 70 },
+      { why: "The price was fair", times: 70, lostLook: false },
       {
         why: "There were no odds, as when the price of the coin is too old or missing",
         times: 12,
+        lostLook: true,
       },
-      { why: "It was too close to the end of the window", times: 9 },
-      { why: "The gap between the two prices was too wide", times: 8 },
-      { why: "The price was outside the rule's range", times: 7 },
-      { why: "The contract's price was too old", times: 1 },
+      {
+        why: "It was too close to the end of the window",
+        times: 9,
+        lostLook: false,
+      },
+      {
+        why: "The gap between the two prices was too wide",
+        times: 8,
+        lostLook: false,
+      },
+      {
+        why: "The price was outside the rule's range",
+        times: 7,
+        lostLook: false,
+      },
+      { why: "The contract's price was too old", times: 1, lostLook: true },
     ]
     expect(bot.whyNothingWasBoughtToday).toEqual(all)
     expect(bot.whyNothingWasBoughtInTheRun).toEqual(all)
@@ -379,8 +392,12 @@ describe("several strategies", () => {
           /^52 looks, 3 buys\. .* 3 orders sent, 3 filled\./
         ) as string,
         whyNothingWasBoughtInTheRun: [
-          { why: "The price was fair", times: 40 },
-          { why: "It was too close to the end of the window", times: 9 },
+          { why: "The price was fair", times: 40, lostLook: false },
+          {
+            why: "It was too close to the end of the window",
+            times: 9,
+            lostLook: false,
+          },
         ],
       },
       // Its bot did not count it apart.

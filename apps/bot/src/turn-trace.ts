@@ -6,13 +6,14 @@ import { turnPause } from "@ktrader/core/rule"
 import { marketKey } from "@ktrader/core/rules/ladder"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
-import type { KeptOut, RuleState } from "@ktrader/core/sim/rule-engine"
+import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
-import type { TurnReading } from "@ktrader/core/sim/turn-reading"
+import type { RuledOut, TurnReading } from "@ktrader/core/sim/turn-reading"
 import {
-  keptOutWords,
+  isRuledOut,
   missedWords,
   pausedWords,
+  ruledOutWords,
   turnWords,
   undecidedWords,
   whyUndecided,
@@ -22,7 +23,14 @@ interface Seen {
   turn: number
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
-  why: Undecided | KeptOut
+  why: Undecided | RuledOut
+}
+
+/** What the bot itself waited for at a look, so that the rule decided nothing. */
+export interface Waiting {
+  why: Undecided
+  /** What the bot knows of the market meanwhile. Prices that nobody can vouch for are left out: `withoutPrices`. */
+  view: MarketView
 }
 
 /** One turn, for the live log and for the status. */
@@ -37,12 +45,11 @@ export interface ToldTurn {
 const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
 
-const isKeptOut = (why: Undecided | KeptOut | null): why is KeptOut =>
-  why === "early" ||
-  why === "late" ||
-  why === "news" ||
-  why === "spread" ||
-  why === "hours"
+export const withoutPrices = (view: MarketView): MarketView => ({
+  ...view,
+  bid: null,
+  ask: null,
+})
 
 export class TurnTracer {
   /** By `marketKey`. */
@@ -59,14 +66,14 @@ export class TurnTracer {
     return last?.turn === turn && last.isTold
   }
 
-  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. `waitsFor` is what the bot itself waits for before it lets the rule decide. */
+  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. `view` is what the rule saw. */
   look(
     rule: Rule,
     before: RuleState,
     after: RuleState,
     view: MarketView,
     sizeOf?: EntrySizer,
-    waitsFor: Undecided | null = null
+    waiting: Waiting | null = null
   ): ToldTurn | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
@@ -108,25 +115,33 @@ export class TurnTracer {
       return null
     }
     if (late <= TURN_MS) {
-      note(false, whyUndecided(rule, after, view, turn, waitsFor))
+      const known = waiting?.view ?? view
+      note(false, whyUndecided(rule, after, known, turn, waiting?.why))
       return null
     }
     note(true)
-    const why = last?.turn === turn ? last.why : null
-    if (isKeptOut(why))
+    const wasSeen = last?.turn === turn
+    // Prices and orders of now say nothing about a turn that is over. The time, the news and the purchases still do.
+    const unseen = { ...withoutPrices(view), orders: [] }
+    const why = wasSeen
+      ? last.why
+      : whyUndecided(rule, after, unseen, turn, "not_seen")
+    if (isRuledOut(why)) {
+      const reading = emptyTurn(spec, turn, ts, why)
       return {
-        words: keptOutWords(spec, turn, why),
-        reading: emptyTurn(spec, turn, ts, why),
-        outcome: why,
+        words: ruledOutWords(spec, turn, why),
+        reading,
+        outcome: outcomeOf(reading),
       }
+    }
     return {
       words: missedWords(
         spec,
         turn,
-        why === null ? NOT_SEEN : undecidedWords(why)
+        !wasSeen && why === "not_seen" ? NOT_SEEN : undecidedWords(why)
       ),
       reading: emptyTurn(spec, turn, ts, "missed"),
-      outcome: why ?? "not_seen",
+      outcome: why,
     }
   }
 }

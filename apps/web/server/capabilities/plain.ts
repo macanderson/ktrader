@@ -20,7 +20,7 @@ import { ruleInWords } from "@ktrader/core/rules/describe"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
-import { sumsOf } from "@ktrader/core/records/turn-counts"
+import { isLostLook, sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import { COINS } from "@ktrader/kalshi/coins"
 import { contractName } from "@ktrader/ui/lib/words"
@@ -272,13 +272,14 @@ const counted = (tally: Tally): string => {
 
 /**
  * Every reason for buying nothing, the most frequent first. `counted` names three. The
- * rare ones are where a bot that buys less often than its rule was tested shows first:
- * an old price, no odds, a look that nobody took.
+ * rare ones are where a bot that buys less often than its rule was tested shows first,
+ * and `lostLook` marks them.
  */
 const plainReasons = (tally: Tally) =>
   sumsOf(tally).reasons.map(({ why, count }) => ({
     why: reasonTitle(why),
     times: count,
+    lostLook: isLostLook(why),
   }))
 
 /** What was decided in the run: by all of the bot, or by one strategy of several. A bot from before it was counted says nothing about that. */

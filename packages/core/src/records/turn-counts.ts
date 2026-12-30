@@ -25,6 +25,18 @@ export type Undecided =
   /** The exchange could take no order until the turn was over. */
   | "exchange"
 
+/** Whether the look was lost, for each of them. The rule itself is done once it has bought as often as it may. */
+const IS_LOST: Record<Undecided, boolean> = {
+  old_price: true,
+  no_price: true,
+  no_odds: true,
+  no_strike: true,
+  open_order: true,
+  most_buys: false,
+  not_seen: true,
+  exchange: true,
+}
+
 /** Why the order that the rule wanted was not sent. */
 export type HeldBack = "limit" | "exchange"
 
@@ -49,6 +61,17 @@ export type TurnOutcome =
   | HeldBack
   /** The bot was not trading: it was off, or on its way to start or stop. */
   | "off"
+
+/**
+ * Whether this reason stands for a look that the bot lost: the tested rule could have
+ * bought, and something that the bot needed was not there. Every other reason is the rule
+ * itself, the owner's money and limits, or a bot that was off. `whyUndecided`
+ * (`sim/turn-words.ts`) keeps the two apart.
+ */
+export function isLostLook(why: TurnOutcome): boolean {
+  const lost: Partial<Record<TurnOutcome, boolean>> = IS_LOST
+  return lost[why] === true
+}
 
 /** Every reason, in the order in which a page lists those with the same count. */
 export const TURN_OUTCOMES: readonly TurnOutcome[] = [

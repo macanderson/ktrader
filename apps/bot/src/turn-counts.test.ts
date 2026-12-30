@@ -94,6 +94,79 @@ describe("the counts of turns in the bot's status", () => {
     })
   })
 
+  /** A bot whose rule gets no look past its filters, or none past what the bot waits for. `quote` is told every second. */
+  async function without(
+    rule: Rule,
+    quote: { bid: number | null; ask: number | null },
+    options: Parameters<ReturnType<typeof bench>["trader"]>[1] = {}
+  ) {
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a", options)
+    desk.list(market())
+    await desk.arm(rule)
+    return async (seconds: number, isQuoted = true) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        const size = { bidQty: 10_000, askQty: 10_000, last: null }
+        const quotes = [{ ticker: TICKER, ts: desk.now, ...quote, ...size }]
+        if (isQuoted) desk.feed({ type: "quotes", quotes })
+        await desk.run(1_000)
+      }
+      return (await desk.status())?.counts?.run
+    }
+  }
+
+  it("counts no look as lost at a price that the rule does not buy at any odds", async () => {
+    const rule = {
+      ...BY_EDGE,
+      filters: {
+        ...BY_EDGE.filters,
+        price: { min: 70, max: 98 },
+        maxSpread: 3,
+      },
+    }
+    // Somebody bids 99.4 cents for UP and nobody offers it, so there is no blend. DOWN costs 0.6.
+    const oneSided = await without(rule, { bid: 9_940, ask: null })
+    expect(await oneSided(60)).toEqual({ price: 1 })
+    const even = await without(rule, { bid: 4_900, ask: 5_000 })
+    expect(await even(60)).toEqual({ price: 1 })
+    const dear = await without(rule, { bid: 9_000, ask: 9_100 })
+    expect(await dear(60)).toEqual({ no_odds: 1 })
+    // The same while nobody vouches for the price of the coin.
+    const options = { seriesProblem: () => "The index is away." }
+    const away = await without(rule, { bid: 4_900, ask: 5_000 }, options)
+    expect(await away(60)).toEqual({ price: 1 })
+    const missed = await without(rule, { bid: 9_000, ask: 9_100 }, options)
+    expect(await missed(60)).toEqual({ no_odds: 1 })
+  })
+
+  it("does not go by a price that is too old, and says that it was", async () => {
+    const rule = {
+      ...BY_EDGE,
+      filters: { ...BY_EDGE.filters, price: { min: 70, max: 98 } },
+    }
+    const options = { seriesProblem: () => "The index is away." }
+    for (const [given, reason] of [
+      [{}, "old_price"],
+      [options, "no_odds"],
+    ] as const) {
+      // The rule does not buy at 50 cents. Nobody knows whether it still costs that.
+      const pass = await without(rule, { bid: 4_900, ask: 5_000 }, given)
+      await pass(10)
+      expect(await pass(50, false)).toEqual({ [reason]: 1 })
+    }
+  })
+
+  it("counts no look as lost once the rule has bought as often as it may", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm({ ...TURNS, maxEntries: 1 })
+    await pass(60)
+    expect(await run()).toMatchObject({ bought: 1 })
+    // Three turns by a price that is too old.
+    await pass(180, false)
+    expect(await run()).toMatchObject({ bought: 1, most_buys: 3 })
+    expect(await run()).not.toHaveProperty("old_price")
+  })
+
   it("counts an order that a limit refused as no buy", async () => {
     const { desk, pass, run } = counted()
     await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })

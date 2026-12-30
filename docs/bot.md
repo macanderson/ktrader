@@ -631,11 +631,19 @@ one trade. An agent reads the same from `bot_status`, also for each strategy
 (`whyNothingWasBoughtInTheRun`).
 
 A look that nobody decided gets its reason from `whyUndecided`
-(`packages/core/src/sim/turn-words.ts`). A filter that keeps the rule out anyway goes first:
-with odds and a price it would have bought nothing either. So "no odds", "no price", "old
-price", "not seen" and "exchange" count only looks in which the tested rule could have
-bought. A bot that buys less often than its rule was tested shows up there. Everything else
-is the rule itself or the money settings.
+(`packages/core/src/sim/turn-words.ts`). What keeps the rule itself from buying goes first:
+the time, the news, the hours, the purchases it may make, the gap between the prices, and a
+price at which no odds would make it buy. With everything there it would have bought
+nothing either.
+
+What is left is a **lost look**: some odds would have made the tested rule buy, and something
+that the bot needed was missing. `isLostLook` (`packages/core/src/records/turn-counts.ts`)
+says which reasons those are: `no_odds`, `no_strike`, `no_price`, `old_price`, `open_order`,
+`not_seen` and `exchange`. `bot_status` marks each with `lostLook`. A bot that buys less often
+than its rule was tested shows up there. Every other reason is the rule itself, or the
+owner's money and limits. A price that is too old tells nothing about the rule, so that look
+counts as lost. The bot counts and the web app marks, so a bot that was built before
+`isLostLook` still has looks among them at a price that its rule never buys.
 
 **How fast it is** shows how late the bot's numbers were when it decided, from
 `status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the

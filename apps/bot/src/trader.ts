@@ -330,7 +330,7 @@ import {
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
-import { TurnTracer } from "./turn-trace"
+import { TurnTracer, withoutPrices } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */
@@ -3626,6 +3626,11 @@ export class Trader {
       const saved = draft.rules[memory] ?? NEW_RULE_STATE
       const before = withoutFuture(rule, saved, view)
       if (before !== saved) draft.rules = { ...draft.rules, [memory]: before }
+      const isOld =
+        look.limits.maxQuoteAgeMs !== null &&
+        view.quoteAgeMs > look.limits.maxQuoteAgeMs
+      // What the reason of a look without a decision may go by. Of an hour without known levels it is the view of any contract.
+      const known = isOld || isPartial || isBlind ? withoutPrices(view) : view
       // No order can go to that market, or nobody vouches for the price of its coin right now. What is held there can still be sold.
       const hindrance = this.isOutOfReach(draft, spec)
         ? "exchange"
@@ -3648,7 +3653,7 @@ export class Trader {
                   before,
                   view,
                   undefined,
-                  hindrance
+                  { why: hindrance, view: known }
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
@@ -3668,13 +3673,12 @@ export class Trader {
       const sizer = this.wholeOnly.has(ticker)
         ? inWholeContracts(bounded)
         : bounded
-      const isOld =
-        look.limits.maxQuoteAgeMs !== null &&
-        view.quoteAgeMs > look.limits.maxQuoteAgeMs
       // The strike of an hour that has no new price could be the one to buy. The look waits for it, and then goes by the others.
       const waitsFor =
         isOld || isPartial
-          ? "old_price"
+          ? view.bid === null && view.ask === null
+            ? "no_price"
+            : "old_price"
           : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
               // An order was refused for lack of money, and the balance that says what is there is on its way.
               this.cash.isShort
@@ -3700,7 +3704,7 @@ export class Trader {
         isMinuteDue ||
         (waitsFor !== null && turn !== null && now - turn < LAST_TRY_MS)
       // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go, or by odds without their newest minute.
-      const seen = isWaiting ? { ...view, bid: null, ask: null } : view
+      const seen = isWaiting ? withoutPrices(view) : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told = mayOpen
@@ -3710,7 +3714,10 @@ export class Trader {
             step.state,
             seen,
             sizer,
-            isWaiting ? (waitsFor ?? "not_seen") : null
+            // In the last second the rule goes by an old price. When it lacks its odds then, the price is still the reason.
+            isWaiting || isOld || isPartial
+              ? { why: waitsFor ?? "not_seen", view: known }
+              : null
           )
         : null
       let outcome = this.tell(look, view, leg, told)
