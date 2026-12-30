@@ -164,7 +164,7 @@ import {
   followMoney,
   newRunBase,
 } from "@ktrader/core/risk/loss-base"
-import type { LostSoFar } from "@ktrader/core/risk/loss-base"
+import type { LostSoFar, OwnChange } from "@ktrader/core/risk/loss-base"
 import {
   canSettle,
   commandsOf,
@@ -266,6 +266,7 @@ import {
   legOfOrder,
   legsOfRun,
   ordersOfLeg,
+  ownChange,
   partFill,
   partResult,
   roleOf,
@@ -1813,6 +1814,7 @@ export class Trader {
       const buyer = orderPrefix(runId, leg)
       const held = boughtOn(draft, ticker)
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
+      const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
       if (set !== null) {
         const booked = partFill(draft.parts, set, fill, result)
@@ -1832,7 +1834,7 @@ export class Trader {
           held,
           boughtOn(draft, ticker)
         )
-      this.credit(look, before, [gain])
+      this.credit(look, before, [gain], change)
     }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
@@ -1887,7 +1889,12 @@ export class Trader {
    * Shares out what the account has just booked. A run that has ended gets its part
    * in its row. For the run on duty it is noted how much of it is not its own.
    */
-  private credit(look: Look, before: Account, gains: readonly RunGain[]): void {
+  private credit(
+    look: Look,
+    before: Account,
+    gains: readonly RunGain[],
+    change?: OwnChange
+  ): void {
     const { draft, now } = look
     // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
     if (draft.mode !== "paper") {
@@ -1902,7 +1909,7 @@ export class Trader {
         )
     }
     const { run, account } = draft
-    draft.lossBase = followMoney(draft.lossBase, before, account, now)
+    draft.lossBase = followMoney(draft.lossBase, before, account, now, change)
     if (run && !isPast(draft, run)) {
       const own = gains.find(({ runId }) => runId === run.id)
       const pnl = totalPnl(account) - totalPnl(before) - (own?.pnl ?? 0)
@@ -2296,12 +2303,13 @@ export class Trader {
         this.following.halfLifeDays
       )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
+      const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
       draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
-      this.credit(look, before, gains)
+      this.credit(look, before, gains, change)
       this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true

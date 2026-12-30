@@ -23,7 +23,7 @@ import {
   bookedBase,
   bookedLosses,
   followMoney,
-  inMoneyOf,
+  inRealMoney,
 } from "./risk/loss-base"
 import type { LossBase, LostSoFar } from "./risk/loss-base"
 import type { Rule } from "./rule"
@@ -337,14 +337,14 @@ export function accountWorth(
   kept: LossBase | null = null
 ): AccountWorth {
   const worth = accountValue(account.cash, openPositions(account))
-  // What was booked since it was kept is counted in here, and so is a new day.
-  const { run, best, day, of } =
+  // The day may have changed since it was kept.
+  const base =
     followMoney(kept, account, account, now) ?? bookedBase(account, now)
   return {
     now: worth,
-    dayStart: inMoneyOf(worth, of, day.worth),
-    runStart: inMoneyOf(worth, of, run),
-    best: inMoneyOf(worth, of, best),
+    dayStart: inRealMoney(base, worth, base.day.worth),
+    runStart: inRealMoney(base, worth, base.run),
+    best: inRealMoney(base, worth, base.best),
   }
 }
 

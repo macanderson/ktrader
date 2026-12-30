@@ -9,40 +9,80 @@ import {
 } from "../money"
 import { createRandom } from "../testing/random"
 import { newYorkDay } from "../time"
-import { DOLLAR } from "../units"
-import { openAccount, totalPnl } from "./account"
+import { CONTRACT, DOLLAR } from "../units"
+import { flatPosition, openAccount, totalPnl } from "./account"
 import type { Account } from "./account"
+import { lossStop } from "./limits"
 import {
   bookedLosses,
   followMoney,
   type LossBase,
   newRunBase,
+  type OwnChange,
   readLossBase,
 } from "./loss-base"
-import { lossStop } from "./limits"
 
 const NOON = Date.UTC(2026, 11, 30, 17)
 const DAY = 24 * 3_600_000
 
-/** One thing that happens to the account: a profit or a loss in dollars, or money that a person moves. */
-type Step = { made: number; bookedTs?: number } | { moved: number }
+/**
+ * One thing that happens to the account, in dollars: a profit or a loss of a trade
+ * that is bought and settled at once, money that a person moves, contracts that the
+ * bot buys, or their result.
+ */
+type Step =
+  | { made: number; bookedTs?: number }
+  | { moved: number }
+  | { buys: number; on: string }
+  | { settles: string; made: number }
 
 interface Played {
   account: Account
   kept: LossBase | null
 }
 
-/** The books after one step. */
-function take(before: Account, step: Step, now: number): Account {
+/** The books after one step, and what it did to the contracts that the bot holds. */
+function take(
+  before: Account,
+  step: Step,
+  now: number
+): { account: Account; own?: OwnChange } {
+  const sum = (dollars: number): number => Math.round(dollars * DOLLAR)
   if ("moved" in step) {
-    const sum = Math.round(step.moved * DOLLAR)
-    return { ...before, start: before.start + sum, cash: before.cash + sum }
+    const { start, cash } = before
+    const moved = sum(step.moved)
+    return { account: { ...before, start: start + moved, cash: cash + moved } }
   }
-  const sum = Math.round(step.made * DOLLAR)
-  const day = newYorkDay(step.bookedTs ?? now)
-  const days = { ...before.days, [day]: (before.days[day] ?? 0) + sum }
-  const after = { ...before, cash: before.cash + sum, days }
-  return { ...after, peak: Math.max(before.peak, totalPnl(after)) }
+  if ("buys" in step) {
+    const held = before.positions[step.on] ?? flatPosition(step.on)
+    const cost = sum(step.buys)
+    // A contract costs a dollar here. Only the money counts.
+    const position = {
+      ...held,
+      qty: held.qty + Math.ceil(step.buys * CONTRACT),
+      cost: held.cost + cost,
+    }
+    const positions = { ...before.positions, [step.on]: position }
+    return {
+      account: { ...before, cash: before.cash - cost, positions },
+      own: { ticker: step.on, before: held, after: position },
+    }
+  }
+  const made = sum(step.made)
+  const day = newYorkDay(("bookedTs" in step && step.bookedTs) || now)
+  const days = { ...before.days, [day]: (before.days[day] ?? 0) + made }
+  const ticker = "settles" in step ? step.settles : ""
+  const held = before.positions[ticker] ?? flatPosition(ticker)
+  const after = {
+    ...before,
+    cash: before.cash + made + held.cost,
+    days,
+    positions: { ...before.positions, [ticker]: flatPosition(ticker) },
+  }
+  return {
+    account: { ...after, peak: Math.max(before.peak, totalPnl(after)) },
+    own: { ticker, before: held, after: flatPosition(ticker) },
+  }
 }
 
 /** Plays steps at one moment, and follows each one the way the trader does. */
@@ -53,8 +93,8 @@ const play = (
 ): Played =>
   steps.reduce<Played>(
     ({ account: before, kept }, step) => {
-      const account = take(before, step, now)
-      return { account, kept: followMoney(kept, before, account, now) }
+      const { account, own } = take(before, step, now)
+      return { account, kept: followMoney(kept, before, account, now, own) }
     },
     typeof from === "number"
       ? { account: openAccount(from * DOLLAR), kept: null }
@@ -177,43 +217,78 @@ describe("a loss limit that is a share, while money moves", () => {
     expect(newRunBase(kept, openAccount(account.cash), NOON + DAY)).toBeNull()
   })
 
-  it("says the same as a fund's return, whatever happens in whatever order", () => {
+  it("counts a trade that was open when money moved by the share it had", () => {
+    // $15 of $100 are at stake when $80 are taken out, and they are lost: 15%, and not three quarters of the $20 that were left.
+    const bought = play(100, [{ buys: 15, on: "A" }])
+    const lost = play(bought, [{ moved: -80 }, { settles: "A", made: -15 }])
+    const { lost: so, limit, stop } = measured(lost)
+    expect(stop).toBeNull()
+    // $5 are left, 85% of $5.88.
+    expect(so.total).toBeCloseTo(5 / 0.85 - 5, 5)
+    expect(limit.total).toBeCloseTo((5 / 0.85) * 0.2, 5)
+    // The other way round: $80 that are paid in do not make a loss of 15% smaller.
+    const paid = play(bought, [{ moved: 100 }, { settles: "A", made: -15 }])
+    expect(measured(paid).lost.total).toBeCloseTo(185 / 0.85 - 185, 5)
+  })
+
+  it("counts contracts that were bought before and after money moved by what was paid for each", () => {
+    // $10 of $100, then $10 of the $40 that are left: a tenth and a quarter of the account.
+    const { account, kept } = play(100, [
+      { buys: 10, on: "A" },
+      { moved: -60 },
+      { buys: 10, on: "A" },
+      { settles: "A", made: -20 },
+    ])
+    const { now, runStart } = accountWorth(account, NOON, kept)
+    expect(now / runStart).toBeCloseTo(1 - 0.1 - 0.25, 6)
+  })
+
+  it("says what an account would have lost in which nobody moves money, whatever happens in whatever order", () => {
     const random = createRandom(7)
+    const between = (low: number, high: number): number =>
+      low + random.uniform() * (high - low)
     for (let round = 0; round < 200; round++) {
       let now = NOON
       let played = play(100, [])
-      /** What a dollar that was in the account from the start on is worth now, its best, and what it was when the day began. */
-      let dollar = 1
-      let best = 1
-      let morning = 1
+      /** The other account, and its trades: what was paid for each in the real one, and how many of its dollars one of those is. */
+      let other = 100
+      let best = 100
+      let morning = 100
+      const open: Record<string, { cost: number; dollar: number }[]> = {}
       for (let step = 0; step < 60; step++) {
-        const worth = played.account.start + totalPnl(played.account)
+        const { account: before } = played
+        const cash = before.cash / DOLLAR
+        const worth = (before.start + totalPnl(before)) / DOLLAR
+        const on = `T${Math.floor(between(0, 3))}`
         const pick = random.uniform()
         if (pick < 0.1) {
           now += DAY
-          morning = dollar
+          morning = other
         } else if (pick < 0.4) {
-          // Money that comes in, or up to 95% that goes out.
+          // Up to $300 come in, or up to 95% of the cash goes out.
           const moved =
-            random.uniform() < 0.5
-              ? random.uniform() * 300
-              : -random.uniform() * 0.95 * (worth / DOLLAR)
+            random.uniform() < 0.5 ? between(0, 300) : -between(0, 0.95) * cash
           played = play(played, [{ moved }], now)
-        } else {
-          // A bet makes or loses up to a fifth.
-          const share = (random.uniform() - 0.5) * 0.4
-          const made = (worth / DOLLAR) * share
-          played = play(played, [{ made }], now)
-          dollar *= 1 + share
-          best = Math.max(best, dollar)
+        } else if (pick < 0.7) {
+          // A trade for up to a tenth of the account, as far as the cash goes.
+          const cost = Math.min(0.99 * cash, between(0.01, 0.1) * worth)
+          played = play(played, [{ buys: cost, on }], now)
+          open[on] = [...(open[on] ?? []), { cost, dollar: other / worth }]
+        } else if (open[on]) {
+          const lots = open[on]
+          const paid = lots.reduce((sum, { cost }) => sum + cost, 0)
+          const each = random.uniform() < 0.5 ? -1 : between(0, 1)
+          played = play(played, [{ settles: on, made: paid * each }], now)
+          for (const { cost, dollar } of lots) other += cost * each * dollar
+          best = Math.max(best, other)
+          delete open[on]
         }
         const { account, kept } = played
         const by = accountWorth(account, now, kept)
-        expect(by.now).toBe(account.cash)
-        expect(by.now / by.runStart).toBeCloseTo(dollar, 3)
-        expect(by.now / by.best).toBeCloseTo(dollar / best, 3)
-        expect(by.now / by.dayStart).toBeCloseTo(dollar / morning, 3)
-        // Books that are saved and read again go on with the same base.
+        expect(by.now / by.runStart).toBeCloseTo(other / 100, 3)
+        expect(by.now / by.best).toBeCloseTo(other / best, 3)
+        expect(by.now / by.dayStart).toBeCloseTo(other / morning, 3)
+        // Books that are saved and read again go on with the same one.
         const saved: unknown = JSON.parse(JSON.stringify(kept))
         expect(readLossBase(saved, account)).toEqual(kept)
       }
@@ -269,7 +344,17 @@ describe("a base that was saved", () => {
     const paid = play({ account, kept: null }, [{ moved: 1 }]).account
     for (const other of [lost, paid])
       expect(readLossBase(kept, other)).toBeNull()
-    for (const broken of [undefined, null, 5, "x", {}, { ...kept, run: "1" }])
-      expect(readLossBase(broken, account)).toBeNull()
+    const broken = [
+      undefined,
+      null,
+      5,
+      "x",
+      {},
+      { ...kept, run: "1" },
+      { ...kept, worth: 0 },
+      { ...kept, dollar: undefined },
+      { ...kept, dollar: { A: null } },
+    ]
+    for (const one of broken) expect(readLossBase(one, account)).toBeNull()
   })
 })
