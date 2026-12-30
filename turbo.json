@@ -72,6 +72,11 @@
       "env": ["SIM_SEEDS"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/**"]
     },
+    "web#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/cli/**"]
+    },
     "@ktrader/eslint-config#test": {
       "dependsOn": ["transit"],
       "cache": false

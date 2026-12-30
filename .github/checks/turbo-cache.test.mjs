@@ -12,6 +12,8 @@
  *   nothing is at that place, it is read from the folder of the package;
  * - where such a path is a folder and the file also names what is below it ("apps/web/app" below
  *   the repository), only those names count;
+ * - in a file that imports "node:fs", a string such as "apps/cli" is a path too, read from the
+ *   repository. So it does not matter in how many steps the code gets there;
  * - a file that a test reaches by following imports, or that a program it starts reads, is not
  *   seen. Name the folder that holds them all, as "recorder#test" does.
  */
@@ -53,10 +55,12 @@ const pathOf = (...parts) => normalize(join(...parts)).replace(/\/$/, "")
 
 /**
  * The paths outside its package that a file names.
- * @param {string} file @param {string} text @param {string} folder The package.
+ * @param {string} file @param {string} code @param {string} folder The package.
  * @param {Set<string>} [paths] What the repository has.
  */
-function readsOutside(file, text, folder, paths = there) {
+function readsOutside(file, code, folder, paths = there) {
+  // Without the lines that are only a comment: a path in one is for the reader.
+  const text = code.replace(/^\s*(\/\/|\/?\*).*$/gm, "")
   const outside = (/** @type {string} */ path) =>
     !path.startsWith("..") && !isIn(path, folder) && paths.has(path)
   // A template counts up to its first value: `../${name}` is "../".
@@ -81,6 +85,9 @@ function readsOutside(file, text, folder, paths = there) {
       .filter((path) => path !== target && outside(path))
     for (const path of below.length > 0 ? below : [target]) found.add(path)
   }
+  if (/["']node:fs(\/promises)?["']/.test(text))
+    for (const name of names)
+      if (name.includes("/") && outside(pathOf(name))) found.add(pathOf(name))
   return [...found].sort()
 }
 
@@ -153,6 +160,7 @@ describe("a test that reads outside its package", () => {
     const found = problems(without)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/recorder/src/shift/reads-only.test.ts",
+      "apps/web/server/capabilities/boundary.test.ts",
       "packages/db/src/migrate-live.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
@@ -164,6 +172,7 @@ describe("a test that reads outside its package", () => {
           (name) =>
             `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
         ),
+        'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
       ]
     )
   })
@@ -238,6 +247,21 @@ describe("the paths that lead out of a package", () => {
       ["apps/b/lib"]
     )
     assert.deepEqual(read('join(HERE, "../../../..")'), ["."])
+  })
+
+  it("are the repository's own paths in code that reads files, however it gets there", () => {
+    const text =
+      'const ROOT = resolve(A, "..")\nreadFileSync(join(ROOT, "apps/b/lib"))'
+    assert.deepEqual(read(text), [])
+    assert.deepEqual(read(`import { readFileSync } from "node:fs"\n${text}`), [
+      "apps/b/lib",
+    ])
+  })
+
+  it("are not the paths in a comment", () => {
+    const text =
+      '/**\n * See `../../../b/lib/y.ts`.\n */\n  // "../../../b/lib"\n'
+    assert.deepEqual(read(`import "node:fs"\n${text}`), [])
   })
 
   it("are not the paths that stay inside, or that the repository does not have", () => {
