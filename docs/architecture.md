@@ -164,6 +164,24 @@ result. When that report gets lost, the run counts, and the page says so. A look
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
 
+**In dollars.** The page asks for a sum to start with, the size of a trade and the largest
+order in contracts. The defaults are $100, half of the Kelly stake and 2,000 contracts.
+They go to the engine as `account` (`packages/core/src/account.ts`), and the result leads
+with what the sum became: the profit, an average month, the deepest fall, each month, and
+where the end can lie when the same days come in another order. What one contract made
+stands below it, because it does not depend on the money and so rules can be compared by it.
+
+- **Other money is no new try.** It changes no trade of the rule. The page replays the last
+  run's days with the new sum in a new worker, and the server hears nothing of it. A look
+  at the locked weeks cannot be replayed: its days are handed out once.
+- **A run keeps its money in short.** The record of runs holds what the account started
+  with, what it ended with and over how many days.
+- **A strategy by its name.** The rule of a run is matched with the catalog by `bodyHash`,
+  so the results say "Learned odds, version 2" and not only the rule's settings.
+  `/backtest?rule=version:<id>` and `/backtest?rule=saved:<id>` open the page with a rule.
+- **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
+  browser, without storage and without a server's record.
+
 `runBacktest` takes no period and reports no progress, on purpose:
 
 - **No period.** The server decides which days a run may load, and the run gets the

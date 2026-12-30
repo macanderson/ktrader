@@ -1,9 +1,18 @@
 import { BOT_REACTION } from "@ktrader/core"
 import type { BacktestResult } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import type { AccountResult, AccountSettings } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { triesBar } from "@ktrader/core/tries"
-import { cents, signedCentsValue } from "@ktrader/ui/lib/format"
+import { DOLLAR } from "@ktrader/core/units"
+import {
+  perContract,
+  plainDollars,
+  rangeEach,
+  signedEachDollars,
+  signedPlainDollars,
+} from "@ktrader/ui/lib/format"
 import { expect } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
@@ -31,7 +40,10 @@ if (!strategy) throw new Error("the strategies are gone")
 const opening = strategy.rule
 
 /** What the engine makes of that rule on the open days of the sample. */
-function expected(tried: number): BacktestResult {
+function expected(
+  tried: number,
+  account: AccountSettings = DEFAULT_ACCOUNT
+): BacktestResult {
   return runBacktest({
     rule: opening,
     reaction: BOT_REACTION,
@@ -39,7 +51,14 @@ function expected(tried: number): BacktestResult {
     markets: sampleMarkets().slice(0, OPEN_DAYS).flat(),
     locked: false,
     tried,
+    account,
   })
+}
+
+/** What the money became. The engine always says when it is given a sum. */
+function moneyOf({ account }: BacktestResult): AccountResult {
+  if (!account) throw new Error("the engine worked out no account")
+  return account
 }
 
 const main = (page: Page): Locator => seen(page.getByRole("main"))
@@ -47,6 +66,8 @@ const settings = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Test settings" })
 const result = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Result" })
+const oneContract = (page: Page): Locator =>
+  main(page).getByRole("region", { name: "On one contract" })
 const runButton = (page: Page): Locator =>
   settings(page).getByRole("button", { name: "Run the test" })
 
@@ -93,6 +114,8 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const form = settings(page)
   await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
   await expect(form.getByLabel("Rule")).toHaveValue("version:learned-odds@1")
+  await expect(form.getByLabel("Start with")).toHaveValue("100")
+  await expect(form.getByLabel("Largest order")).toHaveValue("2000")
   await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
   await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
   await expect(
@@ -119,38 +142,54 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   if (bar.margin === null) throw new Error("the sample has one day only")
   expect(first.all.trades).toBeGreaterThan(100)
   const verdict = result(page)
-  await expect(verdict.getByText("Made per contract, after fees")).toBeVisible()
+  const money = moneyOf(first)
   await expect(
-    verdict.getByText(`${signedCentsValue(first.all.net, 2)}¢`, { exact: true })
+    verdict.getByRole("heading", { name: "Learned odds, version 1" })
+  ).toBeVisible()
+  await expect(verdict.getByText("$100 became")).toBeVisible()
+  await expect(
+    verdict.getByText(plainDollars(money.end), { exact: true })
   ).toBeVisible()
   await expect(
-    verdict.getByText(
-      `Give or take ${cents(first.all.margin, 2)}, going by ${first.all.days} days`
-    )
+    verdict.getByText(signedPlainDollars(money.end - money.settings.start), {
+      exact: true,
+    })
   ).toBeVisible()
-  await expect(verdict).toContainText("No run came before this one.")
+  await expect(verdict.getByText("Deepest fall")).toBeVisible()
+  await expect(verdict).toContainText("In 9 of 10 reshuffled histories")
   await expect(verdict).toContainText(holes)
-  await expect(verdict).toContainText(
-    `After 1 try a result has to beat zero by 1.96 standard errors: ${cents(bar.margin, 2)} a contract here.`
-  )
   await expect(verdict).toContainText(
     "The newest weeks are locked and not part of this."
   )
+  // One contract at a time, for comparing rules.
+  const each = oneContract(page)
   await expect(
-    verdict.getByText(first.all.trades.toLocaleString("en-US"), { exact: true })
+    each.getByText(signedEachDollars(first.all.net), { exact: true })
   ).toBeVisible()
-  await expect(verdict.getByText("Worst drop")).toBeVisible()
+  await expect(each).toContainText(
+    `95% sure: ${rangeEach(first.all.net, first.all.margin)}`
+  )
+  await expect(
+    each.getByText(first.all.trades.toLocaleString("en-US"), { exact: true })
+  ).toBeVisible()
+  await expect(each).toContainText("No run came before this one.")
+  await expect(each).toContainText(
+    `After 1 try, a result has to make ${perContract(bar.margin)} to be more than luck.`
+  )
+  await expect(main(page)).not.toContainText("±")
 
   // The line of the chart, and the same points as a table next to it.
   await expect(
-    main(page).getByRole("slider", { name: /Profit after fees/ })
+    main(page).getByRole("slider", { name: /What the account was worth/ })
   ).toBeVisible()
-  const table = main(page).getByRole("table", {
-    name: "Profit after fees, point by point",
+  const months = main(page).getByRole("table", {
+    name: "The account month by month",
   })
-  await expect(table.getByRole("row")).toHaveCount(first.equity.length + 1)
+  await expect(months.getByRole("row")).toHaveCount(money.byMonth.length + 1)
   await expect(
-    main(page).getByText("Sample contracts, Sep 7 to Oct 11, 2026")
+    main(page).getByText(
+      /^Sample contracts, Sep 7 to Oct 11, 2026\. The dashed/
+    )
   ).toBeVisible()
 
   // It is counted, and the next one knows.
@@ -166,9 +205,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
 
   await run(page)
   const again = triesBar(expected(2).all, 2)
-  await expect(verdict).toContainText("1 run came before this one.")
-  await expect(verdict).toContainText(
-    `After 2 tries a result has to beat zero by 2.24 standard errors: ${cents(again.margin ?? 0, 2)} a contract here.`
+  await expect(each).toContainText("1 run came before this one.")
+  await expect(each).toContainText(
+    `After 2 tries, a result has to make ${perContract(again.margin ?? 0)} to be more than luck.`
   )
   await expect(tried.getByRole("listitem")).toHaveCount(2)
 
@@ -176,6 +215,65 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: testInfo.outputPath("result-dark.png"),
+    fullPage: true,
+  })
+})
+
+test("works the same result out for other money, and counts no new try", async ({
+  page,
+  sample,
+}, testInfo) => {
+  await open(page, sample.origin)
+  const form = settings(page)
+  const again = form.getByRole("button", {
+    name: "Use this money on the last result",
+  })
+  await expect(again).toHaveCount(0)
+  await run(page)
+  await expect(again).toHaveCount(0)
+
+  await form.getByLabel("Start with").fill("0")
+  await expect(form.getByLabel("Start with")).toHaveAttribute(
+    "aria-invalid",
+    "true"
+  )
+  await form.getByLabel("Start with").fill("2500")
+  await again.click()
+  const verdict = result(page)
+  await expect(verdict.getByText("$2,500 became")).toBeVisible()
+  const { end } = moneyOf(
+    expected(1, { ...DEFAULT_ACCOUNT, start: 2_500 * DOLLAR })
+  )
+  await expect(
+    verdict.getByText(plainDollars(end), { exact: true })
+  ).toBeVisible()
+  await expect(form).toContainText("This will be run number 2 on this data.")
+  await expect(
+    main(page)
+      .getByRole("region", { name: "Rules tried" })
+      .getByRole("listitem")
+  ).toHaveCount(1)
+  await page.screenshot({
+    path: testInfo.outputPath("other-money.png"),
+    fullPage: true,
+  })
+})
+
+test("practices on made-up contracts without storage", async ({
+  page,
+  bare,
+}, testInfo) => {
+  await page.goto(`${bare.origin}/backtest?practice`)
+  await expect(main(page).getByText(/are made up for a test/)).toBeVisible()
+  await runButton(page).click()
+  await expect(result(page).getByText("$100 became")).toBeVisible()
+  await expect(settings(page).getByRole("alert")).toHaveCount(0)
+  await expect(settings(page)).toContainText(
+    "This will be run number 2 on this data."
+  )
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("practice.png"),
     fullPage: true,
   })
 })
@@ -279,14 +377,14 @@ test("counts the runs of a second tab", async ({ page, context, sample }) => {
   await open(second, sample.origin)
 
   await run(page)
-  await expect(result(page)).toContainText("No run came before this one.")
+  await expect(oneContract(page)).toContainText("No run came before this one.")
   // The second tab was opened before that run, and still its own run is the second.
   await expect(settings(second)).toContainText(
     "This will be run number 1 on this data."
   )
   await run(second)
-  await expect(result(second)).toContainText("1 run came before this one.")
-  await expect(result(second)).toContainText("2.24 standard errors")
+  await expect(oneContract(second)).toContainText("1 run came before this one.")
+  await expect(oneContract(second)).toContainText("After 2 tries,")
 
   await page.reload()
   await expect(settings(page)).toContainText(
@@ -332,12 +430,17 @@ test("keeps the locked weeks shut, whatever the browser's clock says", async ({
   )
   await run(page)
   await expect(
-    main(page).getByText("Sample contracts, Sep 7 to Oct 11, 2026")
+    main(page).getByText(
+      /^Sample contracts, Sep 7 to Oct 11, 2026\. The dashed/
+    )
   ).toBeVisible()
   await expect(
-    result(page).getByText(expected(1).all.trades.toLocaleString("en-US"), {
-      exact: true,
-    })
+    oneContract(page).getByText(
+      expected(1).all.trades.toLocaleString("en-US"),
+      {
+        exact: true,
+      }
+    )
   ).toBeVisible()
 
   // Past the page, the server says the same.
@@ -475,22 +578,31 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
     markets: sampleMarkets().flat(),
     locked: true,
     tried: 2,
+    account: DEFAULT_ACCOUNT,
   })
   expect(expectedLook.all.trades).toBeGreaterThan(0)
   await expect(
-    result(page).getByText(`${signedCentsValue(expectedLook.all.net, 2)}¢`, {
+    result(page).getByText(plainDollars(moneyOf(expectedLook).end), {
       exact: true,
     })
   ).toBeVisible()
   await expect(
-    result(page).getByText(expectedLook.all.trades.toLocaleString("en-US"), {
+    oneContract(page).getByText(signedEachDollars(expectedLook.all.net), {
       exact: true,
     })
   ).toBeVisible()
-  await expect(result(page)).toContainText("1 run came before this one.")
+  await expect(
+    oneContract(page).getByText(
+      expectedLook.all.trades.toLocaleString("en-US"),
+      {
+        exact: true,
+      }
+    )
+  ).toBeVisible()
+  await expect(oneContract(page)).toContainText("1 run came before this one.")
   await expect(
     main(page).getByText(
-      "Sample contracts, the locked weeks, Oct 12 to Oct 15, 2026"
+      /^Sample contracts, the locked weeks, Oct 12 to Oct 15, 2026\. The dashed/
     )
   ).toBeVisible()
   await expect(lock).toContainText("This rule has no second look.")

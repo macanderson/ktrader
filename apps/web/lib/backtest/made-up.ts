@@ -5,7 +5,8 @@
  * and none of it is market data.
  */
 import type { MarketBars } from "@ktrader/core"
-import { normCdf, normInv } from "@ktrader/core/math/normal"
+import { normCdf } from "@ktrader/core/math/normal"
+import { createRandom } from "@ktrader/core/math/random"
 
 export const MINUTE = 60_000
 export const DAY = 24 * 60 * MINUTE
@@ -17,18 +18,6 @@ const CENT = 100
 const SD = 0.45 * Math.sqrt(MINUTE / (365 * DAY))
 /** Steps inside a minute, so that prices touch more than where the minutes end. */
 const STEPS = 12
-
-/** Numbers that look random and are the same for the same seed, as steps of a normal walk. */
-function walker(seed: number): () => number {
-  let state = seed >>> 0
-  return () => {
-    // mulberry32
-    state = (state + 0x6d2b79f5) >>> 0
-    let x = Math.imul(state ^ (state >>> 15), state | 1)
-    x ^= x + Math.imul(x ^ (x >>> 7), x | 61)
-    return normInv((((x ^ (x >>> 14)) >>> 0) + 0.5) / 4_294_967_296)
-  }
-}
 
 const cents = (price: number): number => Math.round(price / CENT) * CENT
 
@@ -116,7 +105,7 @@ export function madeUpDays({
   knowing: number
   seed?: number
 }): MarketBars[][] {
-  const next = walker(seed)
+  const next = createRandom(seed).normal
   let index = 50_000
   return Array.from({ length: days }, (_, day) =>
     Array.from({ length: perDay }, (_, slot) => {
