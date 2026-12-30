@@ -3,6 +3,7 @@ import { fakeOpenRouter } from "@ktrader/agent/testing/openrouter"
 import type { Said } from "@ktrader/agent/testing/openrouter"
 import { openRouter } from "@ktrader/agent/openrouter"
 import { connectStella } from "@ktrader/agent/stella"
+import { isCapabilityName } from "@ktrader/capabilities/registry"
 import { readBotControl, writeBotStatus } from "@ktrader/db"
 import {
   afterAll,
@@ -101,6 +102,14 @@ async function thought(
 const START_PAPER: Said = {
   calls: [{ name: "bot_start", input: { side: "paper", minutes: null } }],
 }
+
+describe("what it is told about its job", () => {
+  it("names only tools that it has", () => {
+    const named = INSTRUCTIONS.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
+    expect(named).toContain("backtest_run")
+    expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
+  })
+})
 
 describe("the message that wakes it", () => {
   it("says why, what time it is, how long it has and what the brief found", () => {
@@ -245,6 +254,23 @@ describe("a wake without a report", () => {
     expect(made).toMatchObject({
       ...NONE,
       problem: { text: expect.stringContaining("ran out of time") as string },
+    })
+  })
+
+  it("ends in time while a tool still works", async () => {
+    const gone = new AbortController()
+    tools.checks.jobs = () => {
+      gone.abort()
+      return new Promise(() => undefined)
+    }
+    const made = await thought(
+      [{ calls: [{ name: "system_health", input: {} }], cost: 0.1 }],
+      { signal: gone.signal }
+    )
+    expect(made).toMatchObject({
+      problem: { text: expect.stringContaining("ran out of time") as string },
+      asked: [{ capability: "system_health", ok: false }],
+      costUsd: 0.1,
     })
   })
 
