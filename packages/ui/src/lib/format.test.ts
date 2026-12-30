@@ -293,4 +293,10 @@ describe("New York time", () => {
     expect(f.fullDate(utc("2027-01-01T04:59:00Z"))).toBe("Dec 31, 2026")
     expect(f.fullDate(utc("2027-01-01T05:00:00Z"))).toBe("Jan 1, 2027")
   })
+
+  it("names a day with its year only where the data is long enough to have it twice", () => {
+    const day = utc("2026-12-27T19:15:00Z")
+    expect(f.dayWithin(70 * 86_400_000)(day)).toBe("Dec 27")
+    expect(f.dayWithin(365 * 86_400_000)(day)).toBe("Dec 27, 2026")
+  })
 })
