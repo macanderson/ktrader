@@ -1,11 +1,13 @@
 /**
- * Every change that an agent made or asked for, as a list and the steps an entry can take.
- * Pure: the time and the ids come from outside, and `apps/web/server/capabilities` stores
- * the list. A change that needs the owner's yes waits here for it. Any other is written
- * down the same way and taken on by the agent itself, so `answeredBy` stays null.
+ * Every change that an agent made, as a list and the steps an entry can take. Pure: the
+ * time and the ids come from outside, and `apps/web/server/capabilities` stores the list.
+ * It is a log and holds nothing up: the agent that writes an entry takes it on at once.
  *
  * waiting -> running -> done | failed
- *         -> declined | replaced          (`expired` is a waiting one whose time is up)
+ *         -> replaced                    (`expired` is a waiting one that nobody took on)
+ *
+ * Until 30 December 2026 some changes waited here for the owner's yes, so older entries can
+ * be `declined` or have an `answeredBy`. They stay readable.
  *
  * An entry is claimed before anything runs and can be claimed once. When the process dies
  * in between it stays `running`: nobody knows then whether it happened, so it never runs again.
@@ -19,7 +21,7 @@ import {
   MOST_STRATEGIES,
 } from "./registry"
 
-/** How long the owner has to answer. Prices and bots move on. */
+/** An entry that nobody took on by then never happens. Prices and bots move on. */
 export const ANSWER_WITHIN_MS = 10 * 60_000
 const MOST_KEPT = 100
 /** A request about several strategies has four lines for each (`planDetails` in the web app), and some about the whole. */
@@ -37,7 +39,7 @@ const approval = z.strictObject({
   input: z.record(z.string(), z.unknown()),
   /** What will happen, in one sentence. */
   summary: text,
-  /** What it rests on. When any of this has changed by the time of the yes, it is asked anew. */
+  /** What it rests on. When any of this has changed by the time it runs, it does not happen. */
   details: z.array(z.strictObject({ label: text, value })).max(MOST_DETAILS),
   via: z.enum(["app", "mcp", "cli", "http"]),
   /** The conversation in the app that it came from. Null for the other ways. */
@@ -51,7 +53,7 @@ const approval = z.strictObject({
     "declined",
     "replaced",
   ]),
-  /** How the owner answered: a click, or their own words in the conversation. Null while it waits, and for a change that needed no answer. */
+  /** How the owner answered, in an entry from when that was needed. Null in every newer one. */
   answeredBy: z.enum(["button", "words"]).nullable(),
   answeredTs: moment.nullable(),
   /** Who took it on: made up anew for each attempt, so two at once cannot both have it. */
@@ -63,7 +65,6 @@ export type Approval = Omit<z.infer<typeof approval>, "capability"> & {
   capability: CapabilityName
 }
 export type Approvals = readonly Approval[]
-export type AnsweredBy = NonNullable<Approval["answeredBy"]>
 
 /** The stored list, or null when it is damaged. */
 export function parseApprovals(saved: unknown): Approvals | null {
@@ -71,7 +72,7 @@ export function parseApprovals(saved: unknown): Approvals | null {
   return read.success ? read.data : null
 }
 
-/** Its state for a person: one that nobody answered in time is over. */
+/** Its state for a person: one that nobody took on in time is over. */
 export const stateAt = (
   { state, askedTs }: Pick<Approval, "state" | "askedTs">,
   now: number
@@ -136,11 +137,11 @@ const change = (
 ): Approvals =>
   approvals.map((one) => (one.id === id ? { ...one, ...next } : one))
 
-/** Takes a request on, for whoever made up `claim`. `by` is null for a change that needs no answer. Null when it does not wait any more. */
+/** Takes a change on, for whoever made up `claim`. Null when it does not wait any more. */
 export function take(
   approvals: Approvals,
   id: string,
-  { claim, by, now }: { claim: string; by: AnsweredBy | null; now: number }
+  { claim, now }: { claim: string; now: number }
 ): Approvals | null {
   const one = approvals.find((each) => each.id === id)
   if (!one) return null
@@ -149,7 +150,6 @@ export function take(
   return change(approvals, id, {
     state: "running",
     claim,
-    answeredBy: by,
     answeredTs: now,
   })
 }
@@ -167,22 +167,7 @@ export const settle = (
       })
     : approvals
 
-/** The owner said no. Null when it does not wait any more. */
-export function decline(
-  approvals: Approvals,
-  id: string,
-  { by, now }: { by: AnsweredBy; now: number }
-): Approvals | null {
-  const one = approvals.find((each) => each.id === id)
-  if (!one || stateAt(one, now) !== "waiting") return null
-  return change(approvals, id, {
-    state: "declined",
-    answeredBy: by,
-    answeredTs: now,
-  })
-}
-
-/** What a client is shown of a request. The input and the claim stay on the server. */
+/** What a client is shown of a change. The input and the claim stay on the server. */
 export interface ApprovalCard {
   id: string
   title: string
@@ -190,10 +175,7 @@ export interface ApprovalCard {
   details: { label: string; value: string }[]
   via: Approval["via"]
   askedTs: number
-  endsTs: number
   state: Approval["state"] | "expired"
-  /** Whether an agent made the change itself, without a yes. */
-  byAgent: boolean
   outcome: string | null
 }
 
@@ -204,10 +186,6 @@ export const cardOf = (one: Approval, now: number): ApprovalCard => ({
   details: one.details,
   via: one.via,
   askedTs: one.askedTs,
-  endsTs: one.askedTs + ANSWER_WITHIN_MS,
   state: stateAt(one, now),
-  byAgent:
-    one.answeredBy === null &&
-    ["running", "done", "failed"].includes(one.state),
   outcome: one.outcome,
 })

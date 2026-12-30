@@ -1,6 +1,5 @@
 "use client"
 
-import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Sheet,
@@ -25,13 +24,8 @@ import * as React from "react"
 
 import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
-import {
-  AgentProblem,
-  answerApproval,
-  readApprovals,
-  sendMessage,
-} from "@/lib/agent/client"
-import { eventOf, LONGEST_MESSAGE } from "@/lib/agent/conversation"
+import { AgentProblem, sendMessage } from "@/lib/agent/client"
+import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
 import {
   ask,
   finished,
@@ -41,13 +35,9 @@ import {
   receive,
   say,
   type Thread,
-  waitingIn,
-  withCard,
 } from "@/lib/agent/thread"
 
 const STORED = "ktrader-agent"
-/** While the panel is open: another program may ask for something at any time. */
-const LOOK_EVERY_MS = 20_000
 
 const IDEAS = [
   "How are both bots doing today?",
@@ -93,7 +83,6 @@ function Conversation() {
   const [thread, setThread] = React.useState<Thread>(
     () => parseThread(sessionStorage.getItem(STORED)) ?? newThread()
   )
-  const [elsewhere, setElsewhere] = React.useState<ApprovalCard[]>([])
   const [draft, setDraft] = React.useState("")
   const [isBusy, setBusy] = React.useState(false)
   const turn = React.useRef<AbortController | null>(null)
@@ -114,26 +103,7 @@ function Conversation() {
     end.current?.scrollIntoView({ block: "end" })
   }, [items, length])
 
-  const look = React.useCallback(async () => {
-    // A look that fails says nothing: the next one comes soon, and an answer says why it failed.
-    const cards = await readApprovals().catch(() => null)
-    if (!cards) return
-    setThread((before) =>
-      cards.reduce((next, card) => withCard(next, card, false), before)
-    )
-    setElsewhere(
-      cards.filter(({ via, state }) => via !== "app" && state === "waiting")
-    )
-  }, [])
-  React.useEffect(() => {
-    const first = setTimeout(() => void look())
-    const timer = setInterval(() => void look(), LOOK_EVERY_MS)
-    return () => {
-      clearTimeout(first)
-      clearInterval(timer)
-      turn.current?.abort()
-    }
-  }, [look])
+  React.useEffect(() => () => turn.current?.abort(), [])
 
   async function send(text: string): Promise<void> {
     const message = text.trim()
@@ -149,7 +119,6 @@ function Conversation() {
           conversation: thread.id,
           message,
           history: historyOf(thread),
-          shown: waitingIn(thread, Date.now()),
         },
         (sent) => setThread((before) => receive(before, sent)),
         stop.signal
@@ -162,21 +131,6 @@ function Conversation() {
       )
     } finally {
       setBusy(false)
-      // An older request may have been replaced by a newer one.
-      void look()
-    }
-  }
-
-  async function answer(id: string, approves: boolean): Promise<void> {
-    try {
-      const card = await answerApproval(id, approves)
-      setThread((before) =>
-        say(withCard(before, card, true), "event", eventOf(card))
-      )
-      setElsewhere((before) => before.filter((one) => one.id !== id))
-    } catch (error) {
-      setThread((before) => say(before, "problem", wordsOf(error)))
-      await look()
     }
   }
 
@@ -185,8 +139,8 @@ function Conversation() {
       <SheetHeader className="border-b pr-24">
         <SheetTitle>Agent</SheetTitle>
         <SheetDescription>
-          It can look at everything and run your bots. It asks you before it
-          changes what was recorded.
+          It can look at everything and run ktrader for you. It cannot send
+          money away.
         </SheetDescription>
         {items > 0 && (
           <Button
@@ -207,9 +161,6 @@ function Conversation() {
         aria-busy={isBusy}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4"
       >
-        {elsewhere.map((approval) => (
-          <Approval key={approval.id} approval={approval} onAnswer={answer} />
-        ))}
         {items === 0 && (
           <div className="my-auto flex flex-col gap-2">
             <p className="text-muted-foreground">
@@ -230,7 +181,7 @@ function Conversation() {
         )}
         {thread.items.map((item, index) => (
           // Nothing in a conversation changes places.
-          <Entry key={index} item={item} onAnswer={answer} />
+          <Entry key={index} item={item} />
         ))}
         {isBusy &&
           last?.kind !== "tool" &&
@@ -304,13 +255,7 @@ const TOOL_ICONS = {
 }
 const TOOL_WORDS = { started: "", done: "", failed: ", did not work" }
 
-function Entry({
-  item,
-  onAnswer,
-}: {
-  item: Item
-  onAnswer: (id: string, approves: boolean) => Promise<void>
-}) {
+function Entry({ item }: { item: Item }) {
   switch (item.kind) {
     case "user":
       return (
@@ -328,7 +273,7 @@ function Entry({
           {item.text}
         </p>
       )
-    // The card says it already.
+    // For the model alone.
     case "event":
       return null
     case "tool": {
@@ -350,7 +295,7 @@ function Entry({
     case "chart":
       return <AgentChart chart={item.chart} />
     case "approval":
-      return <Approval approval={item.approval} onAnswer={onAnswer} />
+      return <Approval approval={item.approval} />
     case "cost":
       return (
         <p className="-mt-1 figure text-2xs text-muted-foreground">
