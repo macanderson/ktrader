@@ -263,6 +263,14 @@ describe("the list of strategies", () => {
     ).toEqual([["above-98", 0.5]])
   })
 
+  it("makes every strategy wait for the minute but the favorites above 98¢", () => {
+    expect(
+      STRATEGIES.filter((one) => one.waitsForMinute === false).map(
+        ({ id }) => id
+      )
+    ).toEqual(["above-98"])
+  })
+
   it("only pays 70¢ or more in the favorites version", () => {
     const { rule } = findVersion("learned-odds@4")!
     expect(rule).toEqual({

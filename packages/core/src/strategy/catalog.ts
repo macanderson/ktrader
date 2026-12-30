@@ -42,6 +42,12 @@ export interface CatalogStrategy {
   note: string
   /** The share of the stake that the editor of a set starts this strategy with. Left out, 1. */
   startShare?: number
+  /**
+   * Whether a turn of its rules waits for the index reading that ends the minute
+   * (`live/minute-wait.ts`). Left out, it does. `false`: a late order costs such a
+   * rule more than a late index, so it looks at once.
+   */
+  waitsForMinute?: boolean
   /** Oldest first. */
   versions: readonly CatalogVersion[]
 }
@@ -341,6 +347,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       id: "above-98",
       name: "Favorites above 98¢",
       startShare: 0.5,
+      waitsForMinute: false,
       note: "Buys the side that already costs more than 98¢ when ktrader's own odds rate it above its price. It wins almost every time, a cent or less each time. One loss takes back about a hundred wins.",
     },
     [
