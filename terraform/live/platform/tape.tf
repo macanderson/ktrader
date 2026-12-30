@@ -2,8 +2,8 @@ locals {
   # Each node records everything, on 8 cores. Two zones, so that no single failure leaves
   # a gap. `commit` is the version of apps/tape that the machine builds.
   nodes = {
-    a = { zone = "a", type = "c8g.2xlarge", commit = "f80f8eae71939625f6ce22c45c7251a2b50d9059" }
-    b = { zone = "b", type = "c8g.2xlarge", commit = "f80f8eae71939625f6ce22c45c7251a2b50d9059" }
+    a = { zone = "a", type = "c8g.2xlarge", commit = "65cc99f4fa9eeae39dffc66e2e435ce4f5118d7d" }
+    b = { zone = "b", type = "c8g.2xlarge", commit = "65cc99f4fa9eeae39dffc66e2e435ce4f5118d7d" }
   }
 }
 
@@ -80,6 +80,16 @@ data "aws_iam_policy_document" "tape" {
   statement {
     actions   = ["ssm:GetParameter"]
     resources = ["arn:aws:ssm:${local.region}:${local.account}:parameter/ktrader/recorder/KALSHI_*"]
+  }
+  # CloudWatch has no narrower resource for this. The condition is what limits it.
+  statement {
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["ktrader/tape"]
+    }
   }
   # AWS's own policy for sessions allows every parameter, the bot's keys among them.
   statement {
