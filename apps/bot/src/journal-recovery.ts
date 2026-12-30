@@ -15,7 +15,12 @@ import { marketKey } from "@ktrader/core/rules/ladder"
 import { NEW_RULE_STATE, sinceTurn } from "@ktrader/core/sim/rule-engine"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import type { BotSaved, LostJournal } from "@ktrader/db"
-import { memoryStore, readBotState, replaceBotState } from "@ktrader/db"
+import {
+  botFolder,
+  memoryStore,
+  readBotState,
+  replaceBotState,
+} from "@ktrader/db"
 import type { KalshiHosts } from "@ktrader/kalshi/hosts"
 import { orderReportFrom } from "@ktrader/kalshi/order-wire"
 import type { OrderReport } from "@ktrader/kalshi/order-wire"
@@ -87,7 +92,7 @@ export function bookRecovery({ bookkeeper, log }: RecoveryOptions) {
   return async (text: string, lost: LostJournal): Promise<string> => {
     const { owner, savedTs, leaseUntil } = lost
     const shelf = memoryStore()
-    const name = `bot/${owner.userId}/${owner.side === "real" ? "real/" : ""}state.json`
+    const name = `${botFolder(owner)}state.json`
     const etag = await shelf.write(name, text)
     const { saved } = await readBotState(shelf, owner)
     // The trader reads the same text and says what is wrong with it.

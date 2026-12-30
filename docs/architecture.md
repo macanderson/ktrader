@@ -33,7 +33,7 @@ flowchart LR
 | `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
-| `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
+| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
@@ -412,14 +412,16 @@ page says so and the result stands. The sentences are in
   finished markets would tell its owner nothing about the rule, and anything more would
   be a result.
 
-**The bot** is a separate process that runs two bots for its owner: one with real money
-and one on paper. For each, the web app writes a `BotControl` document; the bot reads it
-every few seconds and writes `BotStatus`.
+**The bot** is a separate process that runs the bots of its owner's list: any number on
+paper, which share one thread, and each one with real money in a thread of its own. Those with
+real money share the account at Kalshi, each with a part of the capital and one contract type
+(`docs/bot.md`, "Many bots"). For each bot, the web app writes a `BotControl` document; the bot
+reads it every few seconds and writes `BotStatus`.
 
 | Layer       | What it does                                                                                        |
 | ----------- | --------------------------------------------------------------------------------------------------- |
 | Default     | Off. A missing or unreadable control document means off                                             |
-| Start       | The owner's, on the Bot page, for each of the two. It lasts until the owner stops the bot           |
+| Start       | The owner's, on the Bot page, for each bot. It lasts until the owner stops the bot                  |
 | Strategy    | The one the owner assigned on the Strategies page                                                   |
 | Limits      | The owner's, on the Bot page. Each can be switched off. The code and the environment hold no others |
 | Every order | Checked against those limits before it is sent                                                      |
@@ -700,6 +702,9 @@ types, the defaults, what is read from storage and what the server accepts.
 | `components/settings/fields.tsx` | One renderer for each kind of field                                           |
 | `app/api/settings/`              | Reads and saves what belongs to the account                                   |
 
+The page Agent is the exception: one `custom` field with a form and a Save button of its
+own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
 browser: sound, notifications. `account` follows the person: the bankroll and
 the size. Both are in the browser's storage (`ktrader.settings`), because the
@@ -785,9 +790,10 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
-| `OPENROUTER_API_KEY`, `STELLA_URL`, `STELLA_TOKEN`    | web      | The in-app agent (`docs/agent.md`)                 |
+| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                 |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
-| `AGENT_MODELS`, `AGENT_TURN_LIMIT_USD`                | web      | Other models, or another limit for one message     |
+| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open
