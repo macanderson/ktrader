@@ -451,6 +451,7 @@ export function versionOf(rule: Rule): CatalogVersion | null {
  * tests made after fees. A better version goes to the front.
  */
 export const BEST_VERSIONS: readonly string[] = [
+  "learned-odds@12",
   "learned-odds@10",
   "learned-odds@5",
 ]
@@ -478,7 +479,7 @@ export function bestFor(
 export interface SetupStrategy {
   /** Ids of versions, best first. A bot gets the first one that its engine can trade (`bestFor`). */
   versions: readonly string[]
-  /** The symbol of the coin whose 15-minute contracts it trades. The web app finds the series (`app/bot/setups.ts`). */
+  /** The symbol of the coin that it trades. `packages/kalshi/src/setup-parts.ts` finds the series by the market of its rule. */
   coin: string
   /** Its share of the stake. 1 is all of it. */
   share: number
@@ -494,30 +495,55 @@ export interface StrategySetup {
   strategies: readonly SetupStrategy[]
 }
 
+const FAVORITES_BY_NIGHT = ["learned-odds@12", "learned-odds@10"]
+const OF_BITCOIN: readonly SetupStrategy[] = [
+  { versions: FAVORITES_BY_NIGHT, coin: "BTC", share: 1 },
+  {
+    versions: ["above-98@2", "above-98@1"],
+    coin: "BTC",
+    share: 0.5,
+    grows: true,
+  },
+]
+const OF_OTHER_COINS = ["ETH", "SOL", "XRP"].map((coin): SetupStrategy => ({
+  versions: FAVORITES_BY_NIGHT,
+  coin,
+  share: 0.25,
+  grows: true,
+}))
+
 /**
  * What the Bot page offers each bot as "Our best setup", our best first. One press opens a
  * new paper account on any of them, or gives its strategies to the bot with real money. To
- * offer another one, add it here.
+ * offer another one, add it here. All begin with the same strategy: a test is made on the
+ * days of the first one (`runSetBacktest`), so their K scores can be compared.
  */
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {
-    name: "Four coins, five strategies",
-    note: "Bitcoin with both rules, and Ethereum, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    name: "Four coins, seven strategies",
+    note: "Bitcoin with four rules: the favorites, their smaller edges, the favorites above 98¢, and the hourly levels above 98¢. Ethereum, Solana, and XRP with the favorites. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
     strategies: [
-      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
-      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25, grows: true },
-      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25, grows: true },
-      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25, grows: true },
+      ...OF_BITCOIN,
+      // After the main rule, which so takes the stake where both would buy.
+      { versions: ["learned-odds@13"], coin: "BTC", share: 0.25, grows: true },
+      {
+        versions: ["ladder-above-98@1"],
+        coin: "BTC",
+        share: 0.25,
+        grows: true,
+      },
+      ...OF_OTHER_COINS,
     ],
+  },
+  {
+    name: "Four coins, five strategies",
+    note: "Bitcoin with the favorites and the ones above 98¢, and Ethereum, Solana, and XRP with the favorites. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    strategies: [...OF_BITCOIN, ...OF_OTHER_COINS],
   },
   {
     name: "Bitcoin, both rules",
     note: "The favorites with a whole stake, and the ones above 98¢ with half to start. That half grows or shrinks with what it earns.",
-    strategies: [
-      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
-    ],
+    strategies: OF_BITCOIN,
   },
   {
     name: "Bitcoin favorites only",

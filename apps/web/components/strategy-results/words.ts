@@ -4,7 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
-import type { KScores, RunMoney } from "@ktrader/core/account"
+import { byKProfit, type KScores, type RunMoney } from "@ktrader/core/account"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -568,18 +568,17 @@ export type ScoreName = "profit" | "safety"
 
 /**
  * The lines of one strategy stand together, its best coin first. The strategies
- * stand by their best coin: the higher score first, and among equals the higher of
- * the other one. What has no scores stands at the end, in the order of the page.
+ * stand by their best coin: the higher score first, and among equals the order of
+ * `byKProfit`. What has no scores stands at the end, in the order of the page.
  */
 export function bestFirst(
   lines: readonly RankedLine[],
   by: ScoreName
 ): RankedLine[] {
-  const then: ScoreName = by === "profit" ? "safety" : "profit"
   const compare = (a?: RankedLine, b?: RankedLine): number => {
     const [one, two] = [a?.scored?.scores, b?.scored?.scores]
     if (!one || !two) return Number(!one) - Number(!two)
-    return two[by] - one[by] || two[then] - one[then]
+    return two[by] - one[by] || byKProfit(one, two)
   }
   const groups = new Map<string, RankedLine[]>()
   for (const line of lines)

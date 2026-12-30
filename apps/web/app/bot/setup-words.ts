@@ -13,7 +13,7 @@ import {
   moneyOf,
   type RiskLimits,
 } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import { byKProfit, type KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
@@ -231,18 +231,15 @@ function scoresOfSetup(
   }
 }
 
-/**
- * The setups by their K Profit Score, the highest first, and among equals by their K
- * Safety Score. Null while one of them has no scores: nobody knows its place then.
- */
+/** The setups by their K Profit Score (`byKProfit`). Null while one of them has no scores: nobody knows its place then. */
 function byScores(choices: readonly SetupChoice[]): SetupChoice[] | null {
   const scored = choices.flatMap((choice) =>
-    choice.scores === null ? [] : [{ choice, ...choice.scores }]
+    choice.scores === null ? [] : [{ choice, scores: choice.scores }]
   )
   return scored.length < choices.length
     ? null
     : scored
-        .sort((a, b) => b.profit - a.profit || b.safety - a.safety)
+        .sort((a, b) => byKProfit(a.scores, b.scores))
         .map(({ choice }) => choice)
 }
 
