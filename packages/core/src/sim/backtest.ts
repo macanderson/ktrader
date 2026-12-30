@@ -16,6 +16,7 @@ import type {
   DatasetInfo,
   FirstBids,
   MarketBars,
+  TestMarket,
 } from "../backtest"
 import { learnFrom, trustOn } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
@@ -25,6 +26,7 @@ import type { PlanMarket } from "../plan-legs"
 import { marketsWith, numbersOf } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
 import type { Reaction, Rule } from "../rule"
+import { isLadder } from "../rules/ladder"
 import { parseRule } from "../rules/schema"
 import { entrySize } from "../rules/signal"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
@@ -32,7 +34,8 @@ import { newYorkDay, newYorkDayStart } from "../time"
 import { CENT } from "../units"
 import { accountProblem, runAccount, runSetAccount } from "./account"
 import type { AccountPart } from "./account"
-import { replayMarket, startReplay } from "./replay"
+import { contractsOf, ladderHours } from "./ladder-hour"
+import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
 import { judge, neededT, summarize } from "./stats"
 
@@ -43,9 +46,10 @@ export interface BacktestInput {
   /**
    * Everything at hand. Trades happen on one side of the lock only, and in markets
    * the rule is for. How far our own odds could be trusted is learned from all that
-   * came before, so a run on the locked weeks needs the open ones too.
+   * came before, so a run on the locked weeks needs the open ones too. A ladder rule
+   * gets the saved levels here, or the hours that `marketsFor` made of them.
    */
-  markets: readonly MarketBars[]
+  markets: readonly TestMarket[]
   /** Set for the one run on the locked weeks, which then uses only those. */
   locked: boolean
   /** Different rules tried on this dataset so far, this one included. */
@@ -80,7 +84,7 @@ const DAY = 86_400_000
 /** What the replay of a run's markets gives, before anything is summed up. */
 export interface BacktestRun {
   /** The markets the rule was tested on: those of its kind, on its side of the lock. */
-  markets: MarketBars[]
+  markets: TestMarket[]
   /** Every trade, in the order they ended. */
   trades: BacktestTrade[]
   /** Waiting orders to get in that never filled. */
@@ -124,18 +128,23 @@ export function runSettings(
 
 interface Replayed extends BacktestRun {
   /** The markets in which the rule asked for a size at least once. In the others no size could change a thing. */
-  wanted: MarketBars[]
+  wanted: TestMarket[]
   /** How a market is replayed for an account. */
-  accountSettingsOf: (market: MarketBars) => ReplaySettings
+  accountSettingsOf: (market: TestMarket) => ReplaySettings
 }
 
 function replayAll(input: BacktestInput): Replayed {
   const { rule, reaction, dataset, locked, tried, account } = input
+  const isTested = ({ closeTs }: TestMarket): boolean =>
+    closeTs > dataset.lockedFrom === locked
   const known = marketsFor(rule, input.markets)
-  const markets = known.filter(
-    ({ closeTs }) => closeTs > dataset.lockedFrom === locked
+  const markets = known.filter(isTested)
+  const problem = backtestProblem(
+    rule,
+    // Where none is left for the rule, only the markets as they came can say why.
+    markets.length > 0 ? markets : input.markets.filter(isTested),
+    account
   )
-  const problem = backtestProblem(rule, markets, account)
   if (problem !== null) throw new Error(problem)
   if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
     throw new Error("The reaction time has to be zero or more.")
@@ -149,7 +158,8 @@ function replayAll(input: BacktestInput): Replayed {
   const accountBlends =
     usesBlend ||
     (account?.money.sizing.kind === "kelly" && rule.entry.kind !== "edge")
-  const learn = (blends: boolean) => learnFrom(null, blends ? known : []).nights
+  const learn = (blends: boolean) =>
+    learnFrom(null, blends ? contractsOf(known) : []).nights
   const nights = learn(usesBlend)
   const accountNights = accountBlends === usesBlend ? nights : learn(true)
   const eventsOf = newsOf(input.calendar ?? [])
@@ -157,7 +167,7 @@ function replayAll(input: BacktestInput): Replayed {
   const same = runSettings(input)
   const settingsOn =
     (trusted: typeof nights) =>
-    (market: MarketBars): ReplaySettings => {
+    (market: TestMarket): ReplaySettings => {
       const events = rule.filters.skipNews ? (eventsOf(market) ?? []) : []
       return {
         ...same,
@@ -167,7 +177,7 @@ function replayAll(input: BacktestInput): Replayed {
     }
   const settingsOf = settingsOn(nights)
 
-  const wanted = new Set<MarketBars>()
+  const wanted = new Set<TestMarket>()
   const replays = markets.map((market) =>
     replayMarket(
       market,
@@ -204,14 +214,15 @@ function replayAll(input: BacktestInput): Replayed {
 const startIn =
   ({ accountSettingsOf }: Replayed): AccountPart["start"] =>
   (market, hooks) =>
-    startReplay(market, { ...accountSettingsOf(market), ...hooks })
+    startMarket(market, { ...accountSettingsOf(market), ...hooks })
 
 /** Throws in plain words when the rule cannot be tested on this data. */
 export function runBacktest(input: BacktestInput): BacktestResult {
   const { rule, reaction, dataset, locked, tried, account } = input
   const run = replayAll(input)
   const { markets, trades } = run
-  const isUpdown = rule.market === "updown"
+  /** Whether the rule trades 15 minutes, so that a minute is a large part of them. */
+  const isQuarter = rule.market === "updown" || isLadder(rule)
 
   const split = halfway(markets)
   const all = summarize(trades)
@@ -221,7 +232,9 @@ export function runBacktest(input: BacktestInput): BacktestResult {
 
   const start = markets.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
   const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), start)
-  const closeOf = new Map(markets.map((one) => [one.ticker, one.closeTs]))
+  const closeOf = new Map(
+    contractsOf(markets).map((one) => [one.ticker, one.closeTs])
+  )
   const secondsLeft = ({ ticker, entryTs }: BacktestTrade): number =>
     ((closeOf.get(ticker) ?? entryTs) - entryTs) / 1_000
   return {
@@ -237,7 +250,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
       newYorkDay(entryTs).slice(0, "2026-12".length)
     ).map(([month, stats]) => ({ month, stats })),
     byPrice: ranges(trades, PRICE_BUCKET, ({ entryPrice }) => entryPrice),
-    bySecondsLeft: ranges(trades, isUpdown ? 60 : 300, secondsLeft),
+    bySecondsLeft: ranges(trades, isQuarter ? 60 : 300, secondsLeft),
     equity: equity(trades, start),
     trades: trades.slice(-MAX_TRADES),
     unfilled: run.unfilled,
@@ -306,7 +319,7 @@ export function runSetBacktest({
     part,
     run: replayAll({ ...rest, ...part, account, tried: 1 }),
   }))
-  const dayOf = ({ closeTs }: MarketBars): number => Math.ceil(closeTs / DAY)
+  const dayOf = ({ closeTs }: TestMarket): number => Math.ceil(closeTs / DAY)
   const [first = new Set<number>(), ...others] = runs.map(
     ({ run }) => new Set(run.markets.map(dayOf))
   )
@@ -317,7 +330,7 @@ export function runSetBacktest({
     throw new Error(
       "There is no day for which every strategy of this set has data."
     )
-  const isTested = (market: MarketBars): boolean => days.has(dayOf(market))
+  const isTested = (market: TestMarket): boolean => days.has(dayOf(market))
   const tested = runs.flatMap(({ run }) => run.markets.filter(isTested))
   const from = tested.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
   const to = tested.reduce((ts, one) => Math.max(ts, one.closeTs), from)
@@ -348,7 +361,7 @@ export function runSetBacktest({
  */
 function newsOf(
   calendar: readonly CalendarDay[]
-): (market: MarketBars) => readonly CalendarEvent[] | null {
+): (market: TestMarket) => readonly CalendarEvent[] | null {
   // A quiet time can begin on the day before its event.
   const all = calendar.flatMap(({ events }) => events)
   const known = new Map<string, readonly CalendarEvent[] | null>()
@@ -375,15 +388,28 @@ function oddsUsed({ entry, size }: Rule): "model" | "blended" | null {
   return size.kind === "kelly" ? "blended" : null
 }
 
-/** The markets that a rule trades, with the odds from the numbers that it asks for. */
-export const marketsFor = (
+/**
+ * The markets that a rule trades, with the odds from the numbers that it asks for. For a
+ * ladder rule each hour of the saved levels is one. It does no harm to call this twice:
+ * its own hours come back as the same objects.
+ */
+export function marketsFor(
   rule: Rule,
-  markets: readonly MarketBars[]
-): MarketBars[] =>
-  marketsWith(
-    numbersOf(rule),
-    markets.filter(({ kind }) => kind === rule.market)
-  )
+  markets: readonly TestMarket[]
+): TestMarket[] {
+  const numbers = numbersOf(rule)
+  const contracts: MarketBars[] = []
+  const hours: TestMarket[] = []
+  for (const market of markets)
+    if (market.kind === "ladder") hours.push(market)
+    else contracts.push(market)
+  return isLadder(rule)
+    ? [...hours, ...ladderHours(contracts, numbers)]
+    : marketsWith(
+        numbers,
+        contracts.filter(({ kind }) => kind === rule.market)
+      )
+}
 
 /**
  * Why a rule cannot be tested on these markets, in words for its owner. Null when
@@ -392,14 +418,17 @@ export const marketsFor = (
  */
 export function backtestProblem(
   rule: Rule,
-  all: readonly MarketBars[],
+  all: readonly TestMarket[],
   account?: AccountSettings
 ): string | null {
   const parsed = parseRule(rule)
   if (!parsed.ok)
     return parsed.problems[0]?.message ?? "This is not a valid rule."
-  const markets = marketsFor(rule, all)
-  if (markets.length === 0) return "There is no data for this kind of market."
+  const markets = contractsOf(marketsFor(rule, all))
+  if (markets.length === 0)
+    return isLadder(rule) && all.some(({ kind }) => kind === "above")
+      ? "This data does not say yet which levels of an hour this rule looks at. The data job adds that by itself."
+      : "There is no data for this kind of market."
   if (oddsUsed(rule) !== null && !markets.some(hasOwnOdds))
     return "This rule needs ktrader's own odds, and this data comes without them."
   if (account) {
@@ -453,7 +482,7 @@ const inOrder = (a: BacktestTrade, b: BacktestTrade): number =>
   a.exitTs - b.exitTs || a.entryTs - b.entryTs || compare(a.ticker, b.ticker)
 
 /** The New York midnight closest to the middle one of the markets, so that no day is split in two. */
-function halfway(markets: readonly MarketBars[]): number {
+function halfway(markets: readonly TestMarket[]): number {
   const opens = markets.map(({ openTs }) => openTs).sort(compare)
   const middle = opens[Math.floor(opens.length / 2)] ?? 0
   return newYorkDayStart(middle + 12 * 3_600_000)

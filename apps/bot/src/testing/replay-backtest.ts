@@ -24,7 +24,8 @@ import {
   runBacktest,
   runSetBacktest,
 } from "@ktrader/core/sim/backtest"
-import { startReplay } from "@ktrader/core/sim/replay"
+import { contractsOf } from "@ktrader/core/sim/ladder-hour"
+import { startMarket } from "@ktrader/core/sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
 
 import type { Days } from "./replay-markets"
@@ -96,7 +97,7 @@ const writtenDown =
   (market, { sizeOf, fit }) => {
     const sent = new Map<string, BuyOrder>()
     let taken = 0
-    const steps = startReplay(market, {
+    const steps = startMarket(market, {
       rule,
       delayMs: BOT_REACTION.delayMs,
       fees: STANDARD_FEES,
@@ -109,7 +110,7 @@ const writtenDown =
         if (qty === 0) return qty
         const one: BuyOrder = {
           ...(leg !== undefined && { leg }),
-          ticker: market.ticker,
+          ticker: order.ticker,
           ts,
           book: order.book,
           price: order.price,
@@ -127,15 +128,15 @@ const writtenDown =
     return {
       ...steps,
       step() {
-        const { qty: held } = steps.position()
+        const before = steps.positions()
         steps.step()
         // An order of a backtest fills in one piece.
-        for (const { clientId, book, price, qty, fee } of steps
-          .fills()
-          .slice(taken)) {
+        for (const fill of steps.fills().slice(taken)) {
+          const { clientId, ticker, book, price, qty, fee } = fill
           taken++
           const order = sent.get(clientId)
           if (!order) continue
+          const held = before.find((one) => one.ticker === ticker)?.qty ?? 0
           // A rule that buys in turns never sells. Any other one holds one side, and what makes that less is a sale.
           const isLess = book === "bid" ? held < 0 : held > 0
           order.isSale = rule.every === undefined && isLess
@@ -161,7 +162,7 @@ export function ordersOfBacktest(
     tried: 1,
     account: settings,
   })
-  const { nights } = learnFrom(null, marketsFor(rule, all))
+  const { nights } = learnFrom(null, contractsOf(marketsFor(rule, all)))
   const orders: BuyOrder[] = []
   const account = runAccount({
     rule,
@@ -187,7 +188,8 @@ export function ordersOfSetBacktest(
     account: settings,
   })
   const nights = parts.map(
-    ({ rule, days }) => learnFrom(null, marketsFor(rule, days.all)).nights
+    ({ rule, days }) =>
+      learnFrom(null, contractsOf(marketsFor(rule, days.all))).nights
   )
   const orders: BuyOrder[] = []
   const account = runSetAccount({

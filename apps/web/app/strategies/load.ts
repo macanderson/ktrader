@@ -65,7 +65,7 @@ export interface Backtested {
   datasetId: string
   /** The series that its data holds: "KXETH15M". Null for data that is no series of Kalshi's, made-up days for example. */
   series: string | null
-  /** What a person calls that series: "Ethereum". */
+  /** What a person calls its contracts: "Ethereum". `marketName` for the rule. */
   market: string | null
   ts: number
   rule: Rule
@@ -80,7 +80,7 @@ export interface Backtested {
 export interface NightlyTest {
   /** Kalshi's ticker of the series: "KXETH15M". */
   series: string
-  /** What a person calls that series: "Ethereum". */
+  /** What a person calls its contracts: "Ethereum". `marketName` for the rule. */
   market: string
   /** Null while no night has tested it. */
   line: NightlyLine | null
@@ -109,7 +109,7 @@ export interface Traded {
 export interface OnCoin {
   /** Kalshi's ticker of the series: "KXETH15M". */
   series: string
-  /** What a person calls it: "Ethereum". */
+  /** What a person calls its contracts: "Ethereum". `marketName` for the rule. */
   name: string
   followed: Followed | null
   /** Null for a bot that did not trade it there. */
@@ -243,7 +243,7 @@ async function readDatabase({
             count: 1,
             id,
             datasetId,
-            ...marketOf(datasetId),
+            ...marketOf(datasetId, rule),
             ts,
             rule,
             stats,
@@ -302,10 +302,13 @@ function hashOf(rule: Rule): string | null {
 /** Every strategy of a plan, the first one first. */
 const hashesOf = (plan: BotPlan): (string | null)[] => rulesOf(plan).map(hashOf)
 
-/** The series whose past a dataset of the Backtest page holds, and its name. */
-function marketOf(datasetId: string): Pick<Backtested, "series" | "market"> {
+/** The series whose past a dataset of the Backtest page holds, and its name for a test of this rule. */
+function marketOf(
+  datasetId: string,
+  rule: Rule
+): Pick<Backtested, "series" | "market"> {
   const series = DATASETS.find(({ id }) => id === datasetId)?.series ?? null
-  return { series, market: series === null ? null : marketName(series) }
+  return { series, market: series === null ? null : marketName(series, rule) }
 }
 
 /** What every followed version made on each series, by `bodyHash` and then by series. */
@@ -385,7 +388,7 @@ const nightlyOf = (
     .filter(({ series }) => seriesOfMarket(rule.market).includes(series))
     .map(({ series, lines }) => ({
       series,
-      market: marketName(series),
+      market: marketName(series, rule),
       line: nightlyLine(lines[hash]),
     }))
 
@@ -439,6 +442,7 @@ function tradedHashes(reading: BotReading | null): (string | null)[] {
 /** For each coin of a strategy whose stake grows: where the bot says it is, a line each. */
 function stakeLines(
   hash: string | null,
+  rule: Rule,
   readings: Record<BotSide, BotReading | null>
 ): string[] {
   return (["paper", "real"] as const).flatMap((side) =>
@@ -449,7 +453,7 @@ function stakeLines(
           .filter((market) => growsFrom(market) < 1)
           .map(
             (market) =>
-              `${stakeWords(market, leg)} (${BOT_NAMES[side]}, ${marketName(market.series)})`
+              `${stakeWords(market, leg)} (${BOT_NAMES[side]}, ${marketName(market.series, rule)})`
           )
       )
   )
@@ -596,7 +600,7 @@ async function readEverything(
         ...trades.real.keys(),
       ]).map((series) => ({
         series,
-        name: marketName(series),
+        name: marketName(series, base.rule),
         followed: tests.get(series) ?? null,
         traded: {
           paper: trades.paper.get(series) ?? null,
@@ -607,7 +611,7 @@ async function readEverything(
       backtested: (hash !== null && backtests.get(hash)) || null,
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
-      stakes: stakeLines(hash, readings),
+      stakes: stakeLines(hash, base.rule, readings),
     }
   }
   const byHash = new Map<string, StrategyRow>()

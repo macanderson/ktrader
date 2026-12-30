@@ -1,12 +1,8 @@
 import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
 
-import {
-  legName,
-  madeWords,
-  runningLeg,
-  seriesName,
-  stakeWords,
-} from "./plan-words"
+import { marketName } from "../strategies/markets"
+
+import { legName, madeWords, runningLeg, stakeWords } from "./plan-words"
 
 /**
  * The strategies of a plan that names several, each with its coins and their
@@ -35,9 +31,9 @@ export function PlanLegs({
                   className="flex items-baseline justify-between gap-4 py-1.5"
                 >
                   <dt className="text-muted-foreground">
-                    {seriesName(market.series)}
+                    {marketName(market.series, rule)}
                   </dt>
-                  <dd className="figure font-medium">
+                  <dd className="text-right figure font-medium">
                     {stakeWords(market, told)}
                   </dd>
                 </div>

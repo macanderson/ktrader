@@ -6,17 +6,25 @@
  *
  * A bot can trade several strategies on several coins. The tab shows one of them at
  * a time, a `LivePart`, and lists what each one did on its contract (`partsNow`).
+ *
+ * A ladder rule trades an hour in place of a contract. Its window is the last quarter of
+ * the hour, and each of its decisions names the strike that it was about.
  */
 import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
 import { defaultPlan } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
 import { legsOf } from "@ktrader/core/plan-legs"
-import { type Decision, decisionsOf } from "@ktrader/core/records/decisions"
+import {
+  type Decision,
+  decisionsOf,
+  isOfMarket,
+} from "@ktrader/core/records/decisions"
 import { ownTradeOf } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
 import { type HeldWorth, heldWorth } from "@ktrader/core/risk/worth"
+import { isLadder, tradingWindow } from "@ktrader/core/rules/ladder"
 import {
   buys,
   nextTurn,
@@ -27,7 +35,12 @@ import type { Price } from "@ktrader/core/units"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
+import {
+  currentWindow,
+  isHourly,
+  nextEvents,
+  parseMarket,
+} from "@ktrader/kalshi/tickers"
 
 import { kindOf, tradeWords } from "../../lib/records"
 
@@ -53,7 +66,15 @@ export interface LivePart {
   series: string
 }
 
-/** What a part decided on the contract that trades now. */
+/** What a part trades now. */
+export interface LiveWindow {
+  /** The contract, or for a ladder rule the event of the hour: the rule's `marketKey`. */
+  market: string
+  openTs: number
+  closeTs: number
+}
+
+/** What a part decided in the window that is on. */
 export interface PartNow {
   part: LivePart
   /** Its newest buy. */
@@ -110,7 +131,11 @@ export interface LiveView {
   /** Whether this browser reads prices of this contract by itself. */
   readsPrices: boolean
   /** Null during Kalshi's weekly maintenance. */
-  window: { ticker: string; openTs: number; closeTs: number } | null
+  window: LiveWindow | null
+  /** What its sides are called by: `callWord`. */
+  kind: MarketKind
+  /** The contract that the call, the numbers and the link are about. Of an hour it is the strike that the bot bought, or else the one that it looked at last. Null before its first look there. */
+  contract: string | null
   /** The rule that the live call goes by. */
   rule: Rule
   call: Call
@@ -240,16 +265,35 @@ export const livePartsOf = ({
 const upDownFor = ({ series }: LivePart): UpDownSeries =>
   upDownOf(series) ?? BITCOIN_15M
 
-/** The part's decisions on the contract that trades now, oldest first. */
+/** What a part trades now. A ladder rule waits for the last quarter of the hour, so that is its window from the start of the hour on. */
+function windowOf(part: LivePart, now: number): LiveWindow | null {
+  const { rule, series } = part
+  if (isLadder(rule) && isHourly(series)) {
+    const [hour] = nextEvents(series, now, 1)
+    return hour === undefined
+      ? null
+      : { market: hour.eventTicker, ...tradingWindow(rule, hour) }
+  }
+  const contract = currentWindow(now, upDownFor(part))
+  return (
+    contract && {
+      market: contract.ticker,
+      openTs: contract.openTs,
+      closeTs: contract.closeTs,
+    }
+  )
+}
+
+/** The part's decisions in the window that is on, oldest first. */
 function decisionsOn(
   part: LivePart,
   { status }: Pick<BotReading, "status">,
   history: Pick<BotHistory, "log"> | null,
   now: number
 ): Decision[] {
-  const window = currentWindow(now, upDownFor(part))
+  const window = windowOf(part, now)
   if (window === null) return []
-  return decisionsOf(window.ticker, {
+  return decisionsOf(window.market, {
     turns: status?.turns ?? [],
     log: history?.log.state === "ready" ? history.log.entries : [],
     everyMs: everyMsOf(part.rule),
@@ -307,15 +351,10 @@ export function liveView({
 }): LiveView {
   const { status } = reading
   const { rule, leg } = part
-  const listed = currentWindow(now, upDownFor(part))
-  const window = listed && {
-    ticker: listed.ticker,
-    openTs: listed.openTs,
-    closeTs: listed.closeTs,
-  }
+  const window = windowOf(part, now)
   // Practice prices, and those of the contract before, belong to another ticker.
-  const here = window && current?.spec.ticker === window.ticker ? current : null
-  const live = window && heard?.ticker === window.ticker ? heard : null
+  const here = window && current?.spec.ticker === window.market ? current : null
+  const live = window && heard?.ticker === window.market ? heard : null
   const isOld =
     live !== null &&
     (live.ageMs === null ||
@@ -326,6 +365,16 @@ export function liveView({
   const parts = partsNow(reading, history, now)
   const isDeciding = status?.state === "running" && !isSilent(reading, now)
   const nextTs = window && isDeciding ? nextTurn(rule, window, now) : null
+  // After a buy the numbers stay with the strike that was bought: the looks go on over all of them.
+  const about = bought?.ticker ?? window?.market ?? null
+  const told =
+    status?.turns?.findLast(
+      (turn) =>
+        about !== null &&
+        isOfMarket(turn.ticker, about) &&
+        (turn.leg === undefined || turn.leg === leg) &&
+        turn.sides.length > 0
+    ) ?? null
   const price = live?.sides.find(({ side }) => side === live.side)?.price
   const call = ((): Call => {
     if (live && !isOld && buys(live) && live.side !== null && price != null)
@@ -343,18 +392,16 @@ export function liveView({
     calls: parts
       .flatMap((one) => one.bought ?? [])
       .sort((a, b) => b.turn - a.turn),
-    readsPrices: upDownFor(part) === BITCOIN_15M,
+    readsPrices: !isLadder(rule) && upDownFor(part) === BITCOIN_15M,
     window,
+    kind: isLadder(rule) ? "above" : "updown",
+    contract: isLadder(rule)
+      ? (bought?.ticker ?? told?.ticker ?? null)
+      : (window?.market ?? null),
     rule,
     call,
     live,
-    told:
-      status?.turns?.findLast(
-        (turn) =>
-          turn.ticker === window?.ticker &&
-          (turn.leg === undefined || turn.leg === leg) &&
-          turn.sides.length > 0
-      ) ?? null,
+    told,
     isOld,
     isDeciding,
     last: decisions.at(-1) ?? null,

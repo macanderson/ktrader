@@ -7,8 +7,7 @@ import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { betterSide } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { priceFromCents, priceToCents } from "@ktrader/core/units"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
-import { contractUrl } from "@ktrader/kalshi/links"
+import { contractUrl, eventUrl } from "@ktrader/kalshi/links"
 import { Button } from "@ktrader/ui/components/button"
 import {
   DIRECTION_TEXT,
@@ -23,13 +22,11 @@ import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
 import {
-  bitcoin,
   cents,
   countdown,
   odds,
   signedCents,
   timeOfDay,
-  timeRange,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { callWord } from "@ktrader/ui/lib/words"
@@ -53,17 +50,23 @@ import {
 } from "@/app/bot/live"
 import {
   botWords,
+  calledWords,
   cellWord,
   comparedWords,
+  contractWords,
   goalWords,
   liveWords,
+  minuteWords,
   nextWords,
+  noCallWords,
   partWords,
+  windowWords,
 } from "@/app/bot/live-words"
-import { legName, seriesName } from "@/app/bot/plan-words"
+import { legName } from "@/app/bot/plan-words"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
+import { marketName, nameInSentence } from "@/app/strategies/markets"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
 import { SpeedPanel } from "@/components/views/bot-speed"
@@ -75,7 +78,7 @@ import {
   useNotificationAccess,
   useSettings,
 } from "@/lib/live"
-import { tickerName } from "@/lib/records"
+import { kindOf, levelOf, sideOn, tickerName } from "@/lib/records"
 
 /** Writes down what the owner paid, and says how it went. Never rejects. */
 export type SaveOwnPrice = (price: OwnPrice) => Promise<Sent>
@@ -158,36 +161,32 @@ export const useLiveView = (): LiveView => useLive().view
 
 /** The contract in five numbers. */
 export function ContractTiles({ now }: { now: number }) {
-  const { window, parts, calls, call, nextTs, holdings, waiting } =
-    useLiveView()
+  const view = useLiveView()
+  const { window, calls, nextTs, holdings, waiting } = view
   const [held] = holdings
   // The newest buy of all strategies. The card below tells of the one that is shown.
   const [bought] = calls
   const side = bought?.side ?? null
-  const coin = parts.length > 1 && bought ? coinOfTicker(bought.ticker) : null
   return (
     <StatRow>
       <StatTile
         label="Time left"
         value={window && countdown(window.closeTs - now)}
-        note={
-          window
-            ? `Contract ${timeRange(window.openTs, window.closeTs)}`
-            : "Kalshi is closed for maintenance"
-        }
+        note={windowWords(view)}
       />
       <StatTile
         label="Bot's call"
-        value={side === null ? "None" : callWord("updown", side)}
+        value={
+          bought === undefined || side === null
+            ? "None"
+            : sideOn(bought.ticker, side)
+        }
         direction={side === null ? undefined : directionFor(side)}
         note={
-          bought
-            ? `${coin === null ? "Called" : `${coin.name}, called`} at ${timeOfDay(bought.turn)}${calls.length > 1 ? `, and ${calls.length - 1} more` : ""}`
-            : nextTs !== null
-              ? `Decides next at ${timeOfDay(nextTs)}`
-              : call.kind === "none" && call.isOver
-                ? "Decides no more on this contract"
-                : "Not deciding"
+          calledWords(view) ??
+          (nextTs !== null
+            ? `Decides next at ${timeOfDay(nextTs)}`
+            : noCallWords(view).note)
         }
       />
       <StatTile
@@ -301,7 +300,7 @@ function PartsPanel() {
   return (
     <Panel
       title="Every strategy right now"
-      description="What each one did on the contract that trades now. Press one to see its decisions below"
+      description="What each one did in its current window. Press one to see its decisions below"
     >
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {view.parts.map((one) => (
@@ -312,7 +311,9 @@ function PartsPanel() {
               onClick={() => show(one.part.key)}
               className="h-auto flex-col items-start gap-1 rounded-xl p-4 text-left whitespace-normal aria-pressed:border-foreground"
             >
-              <span className="font-medium">{seriesName(one.part.series)}</span>
+              <span className="font-medium">
+                {marketName(one.part.series, one.part.rule)}
+              </span>
               <span className="font-normal text-soft">
                 {legName(one.part.rule)}
               </span>
@@ -326,10 +327,13 @@ function PartsPanel() {
 }
 
 function PartState({ now }: { now: PartNow }) {
-  const side = now.bought?.side ?? null
+  const { bought } = now
+  const side = bought?.side ?? null
   return (
     <span className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
-      {side !== null && <SideMark side={side} />}
+      {bought !== null && side !== null && (
+        <SideMark kind={kindOf(bought.ticker)} side={side} />
+      )}
       <span
         className={side === null ? "font-normal text-muted-foreground" : ""}
       >
@@ -340,17 +344,13 @@ function PartState({ now }: { now: PartNow }) {
 }
 
 function BigWords({ view }: { view: LiveView }) {
-  const { call } = view
+  const { call, kind } = view
   const big =
     "flex flex-wrap items-center gap-x-4 gap-y-1 text-[clamp(2rem,7cqi,3.25rem)] headline leading-none"
   if (call.kind === "none")
-    return (
-      <p className={big}>
-        {call.isOver ? "No call on this contract" : "No call yet"}
-      </p>
-    )
+    return <p className={big}>{noCallWords(view).title}</p>
   const direction = directionFor(call.side)
-  const word = callWord("updown", call.side)
+  const word = callWord(kind, call.side)
   return (
     <p className={cn(big, DIRECTION_TEXT[direction])}>
       <HeavyArrow direction={direction} className="h-[0.8em]" />
@@ -369,6 +369,14 @@ function BigWords({ view }: { view: LiveView }) {
   )
 }
 
+/** The contract on Kalshi. For an hour before the bot has looked at one of its levels, the page with all of them. */
+function linkOf({ window, contract }: LiveView): string | null {
+  if (contract !== null) return contractUrl({ ticker: contract })
+  return (
+    window && eventUrl({ ticker: window.market, eventTicker: window.market })
+  )
+}
+
 /** The side that all numbers of the card are about: the one that is called, else the better one. */
 const sideOfInterest = (
   { call }: LiveView,
@@ -384,32 +392,28 @@ function BotCall({
   onOwnPrice: SaveOwnPrice
 }) {
   const view = useLiveView()
-  const { window, live, told, isOld, bought, own, target, decimals } = view
+  const { live, told, isOld, bought, own, kind, contract } = view
   const { part, parts, isOtherRule } = view
   // Without prices of its own the page shows what the bot saw at its last turn, and says when that was.
   const numbers = live ?? told
   const side = sideOfInterest(view, numbers)
   const seen = numbers?.sides.find((each) => each.side === side) ?? null
-  const word = side === null ? null : callWord("updown", side)
+  const word = side === null ? null : callWord(kind, side)
   const costs =
     live === null && told !== null
       ? `cost at ${timeOfDay(told.turn)}`
       : "costs now"
   const explained = liveWords(view)
-  const contract =
-    window === null
-      ? "No contract trades right now"
-      : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
+  const about = contractWords(view)
+  const link = linkOf(view)
   return (
     <Panel
       title={
         parts.length > 1
-          ? `Bot's call on ${seriesName(part.series)}`
+          ? `Bot's call on ${nameInSentence(marketName(part.series, part.rule))}`
           : "Bot's call"
       }
-      description={
-        parts.length > 1 ? `${legName(part.rule)}. ${contract}` : contract
-      }
+      description={parts.length > 1 ? `${legName(part.rule)}. ${about}` : about}
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>
         <div className="grid gap-3">
@@ -463,6 +467,7 @@ function BotCall({
           </StatRow>
           {numbers !== null && numbers.sides.length > 0 && (
             <BothSides
+              kind={kind}
               sides={numbers.sides}
               caption={
                 live === null
@@ -485,9 +490,11 @@ function BotCall({
           <p className="text-ui text-muted-foreground tabular-nums">
             {nextWords(view, now)}
           </p>
-          {window !== null && (
-            <ContractButton href={contractUrl({ ticker: window.ticker })}>
-              Open the contract on Kalshi
+          {link !== null && (
+            <ContractButton href={link}>
+              {contract === null
+                ? "Open the levels on Kalshi"
+                : "Open the contract on Kalshi"}
             </ContractButton>
           )}
         </div>
@@ -498,16 +505,20 @@ function BotCall({
 }
 
 function BothSides({
+  kind,
   sides,
   caption,
-}: Pick<TurnReading, "sides"> & { caption: string }) {
+}: Pick<TurnReading, "sides"> & Pick<LiveView, "kind"> & { caption: string }) {
   return (
     <DataTable
       caption={caption}
       rows={sides}
       keyOf={({ side }) => side}
       columns={[
-        { head: "Side", cell: ({ side }) => <SideMark side={side} /> },
+        {
+          head: "Side",
+          cell: ({ side }) => <SideMark kind={kind} side={side} />,
+        },
         {
           head: "Odds",
           numeric: true,
@@ -548,7 +559,7 @@ function OwnPriceForm({
   const [typed, setTyped] = React.useState<number | null>(null)
   const [isSaving, setSaving] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
-  const word = callWord("updown", side)
+  const word = sideOn(decision.ticker, side)
   async function save(price: number | null): Promise<void> {
     setSaving(true)
     setProblem(null)
@@ -801,6 +812,7 @@ const CELL_LOOK: Record<Cell["state"], string> = {
 function MinuteCell({ cell }: { cell: Cell }) {
   const { state, turn, minutesLeft, decision } = cell
   const side = decision?.side ?? null
+  const level = decision === null ? null : levelOf(decision.ticker)
   return (
     <li
       className={cn(
@@ -816,8 +828,9 @@ function MinuteCell({ cell }: { cell: Cell }) {
       <span className="font-medium">{cellWord(cell)}</span>
       {decision !== null && side !== null && (
         <>
+          {level !== null && <span className="tabular-nums">{level}</span>}
           <span className="flex flex-wrap items-baseline gap-x-1.5">
-            <SideMark side={side} />
+            <SideMark kind={kindOf(decision.ticker)} side={side} />
             {decision.odds !== null && (
               <span className="tabular-nums">{odds(decision.odds)}</span>
             )}
@@ -838,18 +851,12 @@ function MinuteCell({ cell }: { cell: Cell }) {
 }
 
 function Minutes({ commit }: { commit: string | null }) {
-  const { cells, tellsTurns, live, told, part, parts } = useLiveView()
+  const view = useLiveView()
+  const { cells, tellsTurns } = view
   if (cells.length === 0) return null
-  const needed = (live ?? told)?.needed ?? null
+  const { title, description } = minuteWords(view)
   return (
-    <Panel
-      title={
-        parts.length > 1
-          ? `Every decision on this ${seriesName(part.series)} contract`
-          : "Every decision on this contract"
-      }
-      description={`The bot decides once a minute. Each box shows the better side, its odds, its price and its edge after the fee${needed === null ? "" : `, which has to reach ${cents(needed)}`}`}
-    >
+    <Panel title={title} description={description}>
       <ol className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-2">
         {cells.map((cell) => (
           <MinuteCell key={cell.turn} cell={cell} />

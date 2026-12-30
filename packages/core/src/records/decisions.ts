@@ -124,15 +124,24 @@ function fillsOf(
 }
 
 /**
- * Every decision of one strategy on the market `ticker` that is on record, oldest
- * first and one for each turn. Where the status and the log tell of the same turn,
- * the status says what the bot saw and the log what the order brought.
+ * Whether a contract belongs to this market: the contract itself, or an event with all of
+ * its strikes. The `marketKey` of a rule is one or the other.
+ */
+export const isOfMarket = (ticker: string, market: string): boolean =>
+  ticker === market || ticker.startsWith(`${market}-`)
+
+/**
+ * Every decision of one strategy on a market that is on record, oldest first and one
+ * for each turn. Where the status and the log tell of the same turn, the status says
+ * what the bot saw and the log what the order brought.
  *
  * A plan of one rule can stand beside a run of several strategies, which goes on or has
  * just ended. It then shows what all of them did, and of one turn the buy.
+ *
+ * @param market The contract, or for a ladder rule the event. Each decision names the strike that it is about.
  */
 export function decisionsOf(
-  ticker: string,
+  market: string,
   told: {
     turns: readonly BotTurn[]
     log: readonly SignalEntry[]
@@ -153,15 +162,15 @@ export function decisionsOf(
     found.set(decision.turn, decision)
   }
   for (const { seq, line } of log.toSorted((a, b) => a.seq - b.seq)) {
-    if (line.kind !== "signal" || line.ticker !== ticker || !isIts(line))
-      continue
+    if (line.kind !== "signal") continue
+    if (!isOfMarket(line.ticker, market) || !isIts(line)) continue
     put({
       ...decisionOfSignal(line, everyMs),
       ...(line.order && fillsOf(seq, line.side, log)),
     })
   }
   for (const turn of turns) {
-    if (turn.ticker !== ticker || !isIts(turn)) continue
+    if (!isOfMarket(turn.ticker, market) || !isIts(turn)) continue
     const logged = found.get(turn.turn)
     put({
       ...decisionOfTurn(turn),

@@ -4,6 +4,7 @@
  */
 import type { AccountSettings, Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
+import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
@@ -51,7 +52,8 @@ export function ruleChoices(
   dataset: DatasetView,
   rules: readonly SavedRuleView[]
 ): RuleChoice[] {
-  const fits = ({ market }: Rule): boolean => market === dataset.info.kind
+  const fits = ({ market }: Rule): boolean =>
+    contractKind(market) === dataset.info.kind
   return [
     ...rules
       .filter(({ rule }) => fits(rule))

@@ -15,13 +15,14 @@ import {
 } from "@ktrader/core/plan-legs"
 import {
   bodyHash,
+  type CatalogVersion,
   findVersion,
   versionName,
   versionOf,
 } from "@ktrader/core/strategy/catalog"
 import { dollars } from "@ktrader/ui/lib/format"
 
-import { marketName } from "../strategies/markets"
+import { marketName, nameInSentence } from "../strategies/markets"
 import type { BotReading } from "./api"
 import type { SetLeg } from "./plan-set"
 import { paperRunOf } from "./reading"
@@ -33,9 +34,6 @@ export function legName(rule: Rule): string {
   const version = versionOf(rule)
   return version ? versionName(version) : OWN_RULE
 }
-
-/** "Ethereum" for a series of a coin that is followed, and the series itself for any other. */
-export const seriesName = (series: string): string => marketName(series)
 
 /** "50%" for half the stake. One decimal at most, and none where it would be a zero. */
 export const shareWords = (share: number): string =>
@@ -72,16 +70,29 @@ export const listed = (names: readonly string[]): string =>
     ? names.join(" and ")
     : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`
 
-/** "Bitcoin and Ethereum": where one strategy trades. */
-export const coinsOf = (markets: readonly PlanMarket[]): string =>
-  listed(markets.map(({ series }) => seriesName(series)))
+/** A strategy of a plan, as far as the name of what it trades needs it. */
+interface Traded {
+  /** Null for a rule that is not known here. Then the name does not say which part of an hour it trades. */
+  rule: Pick<Rule, "market"> | null
+  markets: readonly PlanMarket[]
+}
+
+/** "Bitcoin and Ethereum": what these strategies trade, each thing once, for the middle of a sentence. */
+export const coinsOf = (legs: readonly Traded[]): string =>
+  listed([
+    ...new Set(
+      legs.flatMap(({ rule, markets }) =>
+        markets.map(({ series }) => nameInSentence(marketName(series, rule)))
+      )
+    ),
+  ])
 
 /** One line for the whole plan: "Favourites 1: every minute on Bitcoin and Ethereum", or "3 strategies". */
 export function setName(legs: readonly PlanLeg[]): string {
   const [only] = legs
   if (only === undefined) return "No strategy"
   if (legs.length > 1) return `${legs.length} strategies`
-  return `${legName(only.rule)} on ${coinsOf(only.markets)}`
+  return `${legName(only.rule)} on ${coinsOf(legs)}`
 }
 
 const sameMarkets = (
@@ -125,11 +136,9 @@ export const runsSet = (
     )
   })
 
-/** What a strategy is called that a command names. A rule that is no version of the catalog has no name of its own. */
-function refName(strategy: string): string {
-  const version = findVersion(strategy.replace(/^version:/, ""))
-  return version ? versionName(version) : "a rule of your own"
-}
+/** The version of the catalog that a command names. Null for a rule of the owner's own. */
+const versionNamed = (strategy: string): CatalogVersion | null =>
+  findVersion(strategy.replace(/^version:/, ""))
 
 /**
  * What a command assigned, for the list of commands: "Learned odds 2: every
@@ -138,15 +147,15 @@ function refName(strategy: string): string {
 export function sentName(legs: readonly SetLeg[]): string {
   const [only] = legs
   if (only === undefined) return "no strategy"
-  const coins = listed([
-    ...new Set(
-      legs.flatMap(({ markets }) =>
-        markets.map(({ series }) => seriesName(series))
-      )
-    ),
-  ])
-  const what =
-    legs.length > 1 ? `${legs.length} strategies` : refName(only.strategy)
+  const coins = coinsOf(
+    legs.map(({ strategy, markets }) => ({
+      rule: versionNamed(strategy)?.rule ?? null,
+      markets,
+    }))
+  )
+  const version = versionNamed(only.strategy)
+  const name = version ? versionName(version) : "a rule of your own"
+  const what = legs.length > 1 ? `${legs.length} strategies` : name
   return coins === "" ? what : `${what} on ${coins}`
 }
 

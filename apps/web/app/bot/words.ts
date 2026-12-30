@@ -717,7 +717,8 @@ export interface AssignedStrategy {
   running: string | null
 }
 
-const versionWith = (hash: string): CatalogVersion | undefined =>
+/** The version of the catalog with this `bodyHash`, as a bot names what it trades. */
+export const versionWith = (hash: string): CatalogVersion | undefined =>
   STRATEGY_VERSIONS.find((version) => version.hash === hash)
 
 export const strategyName = (hash: string): string => {
@@ -742,9 +743,10 @@ const named = (name: string): string =>
 /** What a run of several strategies trades, in a few words: "3 strategies", or the one with its coins. */
 function runSetName(legs: readonly LegStatus[]): string {
   const [only] = legs
-  return only === undefined || legs.length > 1
-    ? `${legs.length} strategies`
-    : `${strategyName(only.strategy)} on ${coinsOf(only.markets)}`
+  if (only === undefined || legs.length > 1) return `${legs.length} strategies`
+  const { strategy, markets } = only
+  const rule = versionWith(strategy)?.rule ?? null
+  return `${strategyName(strategy)} on ${coinsOf([{ rule, markets }])}`
 }
 
 export function strategyNow({

@@ -150,7 +150,7 @@ function strategyLines(legs: readonly PlanLeg[]): string[] {
   return [...alike.values()].map((group) => {
     const [first] = group
     if (first === undefined) return ""
-    const coins = coinsOf(group.flatMap(({ markets }) => markets))
+    const coins = coinsOf(group)
     const share = shareWords(first.markets[0]?.share ?? 1)
     const each = group.length > 1 ? " each" : ""
     const start = first.markets[0]?.grows ? " to start with" : ""
@@ -177,9 +177,7 @@ function waitsFor(
   )
   if (without.length === 0) return null
   const where =
-    without.length === legs.length
-      ? "It"
-      : `On ${coinsOf(without.flatMap(({ markets }) => markets))} it`
+    without.length === legs.length ? "It" : `On ${coinsOf(without)} it`
   return `${where} buys nothing until the first nightly numbers are there${isOff ? "" : ", and begins by itself then"}.`
 }
 
