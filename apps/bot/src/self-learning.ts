@@ -10,6 +10,8 @@
  * is read and nothing starts. Whatever becomes of the process, the bot only hears of it
  * here, and trades on.
  */
+import type { TradedLeg } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { COINS, coinOfTicker } from "@ktrader/kalshi/coins"
 import { stepOf } from "@ktrader/live/bars"
 import type { Clock } from "@ktrader/live/clock"
@@ -22,7 +24,7 @@ import type {
 import type { NightlyReading } from "@ktrader/live/nightly-numbers"
 import type { Learning } from "@ktrader/live/trust"
 
-import { minuteOf } from "./inputs"
+import { minuteOf, seriesLearned } from "./inputs"
 import { reasonOf } from "./log"
 import type { Log } from "./log"
 import { listed } from "./nights"
@@ -64,25 +66,26 @@ const JOB_OF: Record<Side, LearningJob> = {
 export type LearnedSoFar = Record<Side, Record<string, number | null>>
 
 /**
- * How far that has come for what a bot trades.
- *
- * @param traded The series whose odds rest on each side. For the nights too: each needs
- * those of its coin.
+ * How far that has come for what a bot trades. A strategy by the nightly numbers needs the
+ * nights of its coins, also where nothing is learned about its contracts.
  */
 export const learnedSoFar = (
   learning: Pick<Learning, "through">,
   { numbers, through }: NightlyReading,
-  traded: Record<Side, readonly string[]>
+  legs: readonly TradedLeg[]
 ): LearnedSoFar => {
-  const coins = traded.nights.flatMap((one) => coinOfTicker(one)?.id ?? [])
+  const coins = legs
+    .filter(({ rule }) => numbersOf(rule) === "nightly")
+    .flatMap(({ markets }) => markets)
+    .flatMap(({ series }) => coinOfTicker(series)?.id ?? [])
   const each = (
     names: readonly string[],
     at: (name: string) => number | undefined
   ): Record<string, number | null> =>
     Object.fromEntries(names.map((name) => [name, at(name) ?? null]))
   return {
-    usual: each(traded.usual, (series) => learning.through[series]),
-    nightly: each(traded.nightly, (series) => through[series]),
+    usual: each(seriesLearned(legs), (series) => learning.through[series]),
+    nightly: each(seriesLearned(legs, "nightly"), (series) => through[series]),
     nights: each(coins, (coin) => numbers.nights[coin]?.at(-1)?.ts),
   }
 }

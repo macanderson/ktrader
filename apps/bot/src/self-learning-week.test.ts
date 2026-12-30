@@ -1,5 +1,7 @@
 /** The bot's server learns with the real functions, on one store with nobody else. */
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { DAYS_BEHIND_A_NIGHT } from "@ktrader/core/pricing/nightly"
+import { ruleWith } from "@ktrader/core/sim/testing"
 import type { DocumentStore } from "@ktrader/db"
 import { BITCOIN } from "@ktrader/kalshi/coins"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
@@ -30,7 +32,15 @@ const DAY = 24 * HOUR
 const STOPPED = Date.UTC(2026, 11, 28, 21, 30)
 const WEEK_LATER = STOPPED + 7 * DAY
 const WINDOWS = "KXBTC15M"
-const TRADED = { usual: [WINDOWS], nightly: [WINDOWS], nights: [WINDOWS] }
+const EDGE = { kind: "edge", minEdge: 5, odds: "blended" } as const
+/** One strategy by the usual odds and one by the nightly numbers. */
+const LEGS: TradedLeg[] = [EDGE, { ...EDGE, numbers: "nightly" } as const].map(
+  (entry, i) => ({
+    id: `leg-${i}`,
+    rule: ruleWith({ entry }),
+    markets: [{ series: WINDOWS, share: 0.5 }],
+  })
+)
 
 /** What the jobs have left when they stop. */
 async function left(): Promise<DocumentStore> {
@@ -93,9 +103,9 @@ it("stays up to date for a week without the web app, and leaves what its jobs wo
     step.runUntil(step.now() + MINUTE)
     const now = step.now()
     const soFar = learnedSoFar(
-      await readLearning(store, TRADED.usual),
+      await readLearning(store, [WINDOWS]),
       await readNightly(),
-      TRADED
+      LEGS
     )
     for (const side of ["usual", "nightly", "nights"] as const)
       for (const at of Object.values(soFar[side]))

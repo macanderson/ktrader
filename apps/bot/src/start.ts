@@ -392,11 +392,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       if (got.learning && got.nightly && clock.measure.ahead() !== null)
         selfLearning?.look(
           now,
-          learnedSoFar(got.learning, got.nightly, {
-            usual: traded(),
-            nightly: traded("nightly"),
-            nights: traded("nightly"),
-          })
+          learnedSoFar(got.learning, got.nightly, books().flatMap(legsTraded))
         )
       // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())

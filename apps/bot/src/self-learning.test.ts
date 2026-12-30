@@ -1,3 +1,6 @@
+import type { TradedLeg } from "@ktrader/core/plan-legs"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { ruleWith } from "@ktrader/core/sim/testing"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { JobRun } from "@ktrader/live/jobs/runs"
 import type {
@@ -491,6 +494,18 @@ describe("what the owner reads", () => {
 describe("how far all has come that a bot trades by", () => {
   it("is taken from what the bot reads anyway, and null where there is nothing", () => {
     const night = (ts: number) => ({ ts, hours: [], minutes: [], horizons: [] })
+    const legOn = (series: string, numbers?: Numbers): TradedLeg => ({
+      id: series,
+      rule: ruleWith({
+        entry: {
+          kind: "edge",
+          minEdge: 5,
+          odds: "blended",
+          ...(numbers && { numbers }),
+        },
+      }),
+      markets: [{ series, share: 1 }],
+    })
     expect(
       learnedSoFar(
         { through: { [WINDOWS]: 1, [HOURS]: 2, [ETHER]: 3 } },
@@ -499,18 +514,21 @@ describe("how far all has come that a bot trades by", () => {
             nights: { BTC: [night(4), night(5)], SOL: [night(6)] },
             learned: {},
           },
-          through: { [WINDOWS]: 7 },
+          through: { [WINDOWS]: 7, [ETHER]: 8 },
         },
-        {
-          usual: [HOURS, "KXSOL15M"],
-          nightly: [WINDOWS, ETHER],
-          nights: [WINDOWS, HOURS, ETHER],
-        }
+        [
+          legOn(HOURS),
+          legOn("KXSOL15M"),
+          legOn(ETHER, "nightly"),
+          legOn("KXXRP15M", "nightly"),
+          // Nothing is learned about ranges, and their odds need the night all the same.
+          legOn("KXBTC", "nightly"),
+        ]
       )
     ).toEqual({
       usual: { [HOURS]: 2, KXSOL15M: null },
-      nightly: { [WINDOWS]: 7, [ETHER]: null },
-      nights: { BTC: 5, ETH: null },
+      nightly: { [ETHER]: 8, KXXRP15M: null },
+      nights: { BTC: 5, ETH: null, XRP: null },
     })
   })
 })
