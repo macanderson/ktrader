@@ -400,18 +400,21 @@ describe("our best setup", () => {
     const on = (coins: string) =>
       `On ${coins} it buys nothing until the first nightly numbers are there, and begins by itself then.`
     const bitcoin = { KXBTC15M: NOW - 60 * MINUTE }
+    // The hourly rule needs the night of Bitcoin alone, and a bot on the 15-minute contracts has it.
     expect(waitsWith(bitcoin)).toEqual([
-      on("Bitcoin (hourly levels, last 15 minutes), Ethereum, Solana, and XRP"),
+      on("Ethereum, Solana, and XRP"),
       on("Ethereum, Solana, and XRP"),
       null,
       null,
     ])
     const coins = { ...bitcoin, KXETH15M: NOW, KXSOL15M: NOW, KXXRP15M: null }
-    expect(waitsWith({ ...coins, KXBTCD: NOW })).toEqual([
-      on("XRP"),
-      on("XRP"),
-      null,
-      null,
+    expect(waitsWith(coins)).toEqual([on("XRP"), on("XRP"), null, null])
+    // The rules on the 15-minute contracts need the trust in their odds too, of which the hourly levels say nothing.
+    expect(waitsWith({ KXBTC15M: null, KXBTCD: NOW })).toEqual([
+      on("Bitcoin, Ethereum, Solana, and XRP"),
+      all,
+      all,
+      all,
     ])
     // Other strategies do not go by them.
     expect(waitsWith({}, [only("learned-odds@5")])).toEqual([null])

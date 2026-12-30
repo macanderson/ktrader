@@ -12,17 +12,21 @@ import {
   knowsShares,
   moneyOf,
   type RiskLimits,
+  type Rule,
 } from "@ktrader/core"
 import { byKProfit, type KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import {
   BEST_SETUPS,
   bodyHash,
   type StrategySetup,
   versionName,
 } from "@ktrader/core/strategy/catalog"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { dayWithin, dollars } from "@ktrader/ui/lib/format"
 
@@ -160,6 +164,23 @@ function strategyLines(legs: readonly PlanLeg[]): string[] {
 }
 
 /**
+ * Whether a bot with these nights has the one that a rule needs on a series. It names a
+ * night only with the series that it trades. A ladder rule needs the night of its coin
+ * alone (`nightsFor` in `live/engine.ts` of the core), whichever series names it.
+ */
+const hasNight = (
+  rule: Pick<Rule, "market">,
+  series: string,
+  nights: Record<string, number | null>
+): boolean =>
+  Object.entries(nights).some(
+    ([one, night]) =>
+      typeof night === "number" &&
+      (one === series ||
+        (isLadder(rule) && coinOfTicker(one)?.id === coinOfTicker(series)?.id))
+  )
+
+/**
  * What the strategies wait for that go by numbers of each night. Null once every coin of theirs has some.
  *
  * @param isOff Whether the button leaves a bot off that is off. Only its owner starts it then, and no number.
@@ -170,11 +191,9 @@ function waitsFor(
   isOff: boolean
 ): string | null {
   const without = legs.filter(
-    ({ rule: { entry }, markets }) =>
-      entry.kind === "edge" &&
-      entry.numbers !== undefined &&
-      // A bot names only the series that it trades. Of any other it is not known.
-      markets.some(({ series }) => typeof nights[series] !== "number")
+    ({ rule, markets }) =>
+      numbersOf(rule) === "nightly" &&
+      markets.some(({ series }) => !hasNight(rule, series, nights))
   )
   if (without.length === 0) return null
   const where =
