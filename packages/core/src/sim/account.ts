@@ -70,6 +70,7 @@ import type { EntrySizer } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CONTRACT, MOST_QTY, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
+import { kScoresOf } from "./k-scores"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
 /**
@@ -721,6 +722,8 @@ export function runAccount(input: AccountInput): AccountResult {
     tradesOn.set(day, (tradesOn.get(day) ?? 0) + 1)
   }
   const days = path.days.length
+  const outcomes =
+    tradesOn.size < MIN_DAYS_TO_DRAW ? null : byDay.outcomes(start)
   return {
     settings,
     end: path.end,
@@ -745,10 +748,8 @@ export function runAccount(input: AccountInput): AccountResult {
     monthlyGrowth: days < 2 ? null : monthlyGrowth(start, path.end, days),
     byMonth: monthsOf(path.days, tradesOn),
     curve: path.curve,
-    range:
-      tradesOn.size < MIN_DAYS_TO_DRAW
-        ? null
-        : rangeOf(start, byDay.outcomes(start), createRandom(input.seed)),
+    range: outcomes && rangeOf(start, outcomes, createRandom(input.seed)),
+    kScores: outcomes && kScoresOf(start, outcomes, input.seed),
   }
 }
 
@@ -894,11 +895,15 @@ function monthsOf(
  * day picked by chance, and after the last day comes the first one. As many days
  * as there were.
  */
-export function drawDays(count: number, random: Random): number[] {
+export function drawDays(
+  count: number,
+  random: Random,
+  wanted = count
+): number[] {
   const drawn: number[] = []
-  while (drawn.length < count) {
+  while (drawn.length < wanted) {
     const first = Math.floor(random.uniform() * count)
-    for (let i = 0; i < DAYS_IN_A_ROW && drawn.length < count; i++)
+    for (let i = 0; i < DAYS_IN_A_ROW && drawn.length < wanted; i++)
       drawn.push((first + i) % count)
   }
   return drawn
