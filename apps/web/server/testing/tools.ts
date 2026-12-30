@@ -21,10 +21,13 @@ const MINUTE = 60_000
 
 export interface TestTools extends Tools {
   clock: { now: number }
+  /** What goes on after an answer. A test waits for it with `Promise.all`. */
+  goingOn: Promise<unknown>[]
 }
 
 export function testTools(viewer: Viewer = OWNER): TestTools {
   const clock = { now: NOW }
+  const goingOn: Promise<unknown>[] = []
   let ids = 0
   const newId = (): string => `id-${++ids}`
   const store: DocumentStore = { ...memoryStore(), kind: "blob" }
@@ -32,6 +35,7 @@ export function testTools(viewer: Viewer = OWNER): TestTools {
   const now = (): number => clock.now
   return {
     clock,
+    goingOn,
     store,
     openDb,
     now,
@@ -71,6 +75,8 @@ export function testTools(viewer: Viewer = OWNER): TestTools {
       kalshi: () => Promise.resolve(Response.json({ ok: true })),
     },
     startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
+    waitUntil: (work) => void goingOn.push(work),
+    cutOffTs: () => clock.now + 800_000,
   }
 }
 

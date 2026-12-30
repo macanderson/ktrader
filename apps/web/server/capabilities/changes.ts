@@ -133,7 +133,8 @@ export const changes: Omit<Changes, "candidate_write"> = {
       )
       return answer.ok
         ? yes(
-            `The locked weeks were run. The result: ${JSON.stringify(answer.value)}`
+            // Also what stays of it in the log of changes, so a look that runs as a job leaves its id there.
+            `The look is used up, and backtest_result has the whole answer. How it stands now: ${JSON.stringify(answer.value)}`
           )
         : answer
     },
