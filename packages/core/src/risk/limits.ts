@@ -41,7 +41,24 @@ export const MAX_ORDER_LIFE_MS = 10_000
 /** Exchange clocks and ours differ a little. A price from further in the future is a mistake. */
 const CLOCK_SLACK_MS = 1_000
 
-export type OrderCheck = { ok: true } | { ok: false; reason: string }
+export type OrderCheck =
+  | { ok: true }
+  | {
+      ok: false
+      reason: string
+      /**
+       * True when money alone stood in the way: a loss limit, the largest order
+       * or the cash. The order was sound and its price was there, so what the
+       * signal would have made can still be measured.
+       */
+      forMoney: boolean
+    }
+
+/** Why an order may not leave. */
+type Problem = Pick<Extract<OrderCheck, { ok: false }>, "reason" | "forMoney">
+
+const problemOf = (reason: string | null, forMoney: boolean): Problem | null =>
+  reason === null ? null : { reason, forMoney }
 
 /** Everything the decision depends on. */
 export interface OrderContext {
@@ -75,14 +92,14 @@ export function checkOrder(
   request: OrderRequest,
   context: OrderContext
 ): OrderCheck {
-  let reason: string | null
+  let problem: Problem | null
   try {
-    reason = problemWith(request, context)
+    problem = problemWith(request, context)
   } catch {
     // Broken input can fail in a way that no check has thought of. That is a no as well.
-    reason = UNREADABLE
+    problem = { reason: UNREADABLE, forMoney: false }
   }
-  return reason === null ? { ok: true } : { ok: false, reason }
+  return problem === null ? { ok: true } : { ok: false, ...problem }
 }
 
 const UNREADABLE = "The order or the account could not be read."
@@ -90,17 +107,20 @@ const UNREADABLE = "The order or the account could not be read."
 function problemWith(
   request: OrderRequest,
   context: OrderContext
-): string | null {
-  if (!isRecord(request) || !isRecord(context)) return UNREADABLE
+): Problem | null {
+  if (!isRecord(request) || !isRecord(context))
+    return problemOf(UNREADABLE, false)
   const { limits } = context
-  if (limits == null) return "No limits are set."
+  if (limits == null) return problemOf("No limits are set.", false)
   return (
-    limitsProblem(limits) ??
-    booksProblem(context) ??
-    specProblem(context) ??
-    requestProblem(request, context) ??
-    marketProblem(request, context) ??
-    limitProblem(request, context, limits)
+    problemOf(
+      limitsProblem(limits) ??
+        booksProblem(context) ??
+        specProblem(context) ??
+        requestProblem(request, context) ??
+        marketProblem(request, context),
+      false
+    ) ?? limitProblem(request, context, limits)
   )
 }
 
@@ -109,18 +129,23 @@ function limitProblem(
   request: OrderRequest,
   context: OrderContext,
   limits: RiskLimits
-): string | null {
+): Problem | null {
   if (addedContracts(request, context) > 0)
     return (
-      paceProblem(request, context, limits) ??
-      lossProblem(request, context, limits)
+      problemOf(sizeProblem(request, limits), true) ??
+      problemOf(
+        paceProblem(request, context, limits) ?? feesProblem(context),
+        false
+      ) ??
+      problemOf(lossProblem(request, context, limits), true)
     )
   const hasTwin = context.orders.some(
     ({ ticker, book, reduceOnly }) =>
       ticker === request.ticker && book === request.book && !reduceOnly
   )
   return request.reduceOnly && hasTwin
-    ? lossProblem(request, context, limits)
+    ? (problemOf(feesProblem(context), false) ??
+        problemOf(lossProblem(request, context, limits), true))
     : null
 }
 
@@ -437,16 +462,25 @@ function addedContracts(
   return Math.max(0, request.qty - toClose)
 }
 
-/** Too much, too late or too often. */
+/** More contracts than the owner allows in one order. */
+function sizeProblem(
+  request: OrderRequest,
+  { maxOrderContracts }: RiskLimits
+): string | null {
+  return maxOrderContracts !== null &&
+    request.qty > maxOrderContracts * CONTRACT
+    ? `The order is for ${request.qty / CONTRACT} contracts. The limit is ${maxOrderContracts}.`
+    : null
+}
+
+/** Too late or too often. */
 function paceProblem(
   request: OrderRequest,
   { now, spec, quoteAgeMs, orders, sentTimes }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  const { maxOrderContracts, maxQuoteAgeMs, maxOpenOrders } = limits
+  const { maxQuoteAgeMs, maxOpenOrders } = limits
   const { maxOrdersPerMinute, minSecondsToClose } = limits
-  if (maxOrderContracts !== null && request.qty > maxOrderContracts * CONTRACT)
-    return `The order is for ${request.qty / CONTRACT} contracts. The limit is ${maxOrderContracts}.`
   if (
     quoteAgeMs !== null &&
     maxQuoteAgeMs !== null &&
@@ -468,16 +502,18 @@ function paceProblem(
     : null
 }
 
+/** With fees higher than the ones the worst case assumes, that worst case would be too low. */
+const feesProblem = ({ spec }: OrderContext): string | null =>
+  spec.fees.kind === "flat" || !(spec.fees.multiplier <= 1)
+    ? "The fees of this market are not known."
+    : null
+
 /** What could be lost if this order and everything else went wrong. */
 function lossProblem(
   request: OrderRequest,
   { now, spec, account, orders }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  // With fees higher than the ones it assumes, the worst case below would be too low.
-  if (spec.fees.kind === "flat" || !(spec.fees.multiplier <= 1))
-    return "The fees of this market are not known."
-
   const position = account.positions[spec.ticker] ?? flatPosition(spec.ticker)
   const here = orders.filter((order) => order.ticker === spec.ticker)
   const before = marketRisk(position, here)

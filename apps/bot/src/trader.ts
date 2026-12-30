@@ -92,6 +92,7 @@ import {
   stakeOf,
   tallyKey,
   tradeBounds,
+  unboughtContract,
   withTurn,
 } from "@ktrader/core"
 import {
@@ -197,7 +198,14 @@ import {
   withPosition,
 } from "./books"
 import type { RunGain } from "./books"
-import { forgetEdge, noteBought, noteOpening, settleEdge } from "./edge"
+import {
+  forgetEdge,
+  forgetUnbought,
+  noteBought,
+  noteOpening,
+  noteUnbought,
+  settleEdge,
+} from "./edge"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
@@ -1792,6 +1800,19 @@ export class Trader {
           gains.length === 1 ? gains[0]?.runId : undefined
         )
     }
+    // A market where a signal was counted and no order ever went out has nothing else to wait for.
+    for (const ticker of Object.keys(draft.edge.signals)) {
+      const result = this.results.get(ticker)
+      if (result === undefined || draft.markets[ticker]) continue
+      draft.edge = settleEdge(
+        draft.edge,
+        ticker,
+        {},
+        result,
+        now,
+        this.following.halfLifeDays
+      )
+    }
   }
 
   /* The run */
@@ -2405,6 +2426,32 @@ export class Trader {
   }
 
   /** The same for the status, of the strategy on duty or else the one that is assigned. Null while there is neither. */
+  /**
+   * A signal whose order did not leave for want of money counts in the measure of
+   * the edge all the same: as one contract at the price the rule saw, held to the
+   * result. A strategy that cannot trade would otherwise never show that its edge
+   * is back. Once a turn, or once a side for a rule that does not buy in turns.
+   */
+  private countUnbought(look: Look, view: MarketView, side: Side): void {
+    const { draft, now } = look
+    const { run } = draft
+    if (!run) return
+    const contract = unboughtContract(run.rule, side, view)
+    if (contract === null) return
+    const { ticker, closeTs } = view.spec
+    const { every } = run.rule
+    const id =
+      every === undefined
+        ? side
+        : `${now - sinceTurn(every * 1_000, closeTs, now)}`
+    draft.edge = noteUnbought(draft.edge, ticker, {
+      key: tallyKey(run.mode, run.rule),
+      id,
+      side,
+      ...contract,
+    })
+  }
+
   private edgeStatus(books: Books, now: number): EdgeStatus | null {
     const { run } = books
     const { plan, mode } = this.control
@@ -2541,7 +2588,14 @@ export class Trader {
         const refusal = check.ok ? obstacle : check.reason
         if (refusal !== null) {
           if (request.reduceOnly) this.keep(look, spec, refusal, request)
-          else this.refuse(look, view, request, refusal)
+          else
+            this.refuse(
+              look,
+              view,
+              request,
+              refusal,
+              !check.ok && check.forMoney
+            )
           if (outcome !== null)
             outcome = isOld ? "old_price" : check.ok ? "exchange" : "limit"
           if (!request.reduceOnly) this.freeTurn(look, spec, before)
@@ -2619,7 +2673,8 @@ export class Trader {
         look,
         view,
         request,
-        `Only ${dollarWords(cost)} of it fits, and your smallest trade is ${dollarWords(minTrade)}. ${why}`
+        `Only ${dollarWords(cost)} of it fits, and your smallest trade is ${dollarWords(minTrade)}. ${why}`,
+        true
       )
       return null
     }
@@ -2952,15 +3007,21 @@ export class Trader {
     })
   }
 
-  /** A signal that the limits turned down is written down once for each reason, not at every try. A rule that buys in turns decides anew in each, so there it is once for each turn. */
+  /**
+   * A signal that the limits turned down is written down once for each reason, not at every try. A rule that buys in turns decides anew in each, so there it is once for each turn.
+   *
+   * @param forMoney Whether money alone stood in the way. Then the signal still counts in the measure of the edge.
+   */
   private refuse(
     look: Look,
     view: MarketView,
     request: OrderRequest,
-    reason: string
+    reason: string,
+    forMoney = false
   ): void {
     const { ticker, closeTs } = view.spec
     const side = request.book === "bid" ? "yes" : "no"
+    if (forMoney) this.countUnbought(look, view, side)
     const every = look.draft.run?.rule.every
     const turn =
       every === undefined
@@ -3144,6 +3205,14 @@ export class Trader {
       if (!draft.markets[ticker] && !this.specs.has(ticker))
         this.results.delete(ticker)
     this.forgetUnused(look)
+    // A signal without an order waits for the result as long as its market is listed or traded.
+    draft.edge = forgetUnbought(
+      draft.edge,
+      (ticker) =>
+        this.specs.has(ticker) ||
+        this.results.has(ticker) ||
+        draft.markets[ticker] !== undefined
+    )
     if (gone.size === 0) return
     const fillIds = new Set(
       [...gone].flatMap((ticker) => draft.fills[ticker] ?? [])
@@ -3160,13 +3229,13 @@ export class Trader {
     draft.signalOf = Object.fromEntries(
       Object.entries(draft.signalOf).filter(([id]) => draft.ledger[id])
     )
-    // A market that goes without a result is one where every run got out before the close. What a run made there is known all the same, so the side does not matter.
+    // A market that goes without a result is one where every run got out before the close. What a run made there is known all the same.
     for (const ticker of gone)
       draft.edge = settleEdge(
         draft.edge,
         ticker,
         draft.shares[ticker] ?? {},
-        "yes",
+        null,
         now,
         this.following.halfLifeDays
       )

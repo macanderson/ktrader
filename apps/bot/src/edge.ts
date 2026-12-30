@@ -14,9 +14,20 @@
  * A market is measured whole or not at all. Where the rule had no odds for one of
  * the run's buys, or the run had bought there before anything was noted, nobody
  * can tell which contracts made what, so that market is left out.
+ *
+ * A signal whose order did not leave for want of money counts too: as one contract
+ * at the price the rule saw, held to the result. So a strategy that cannot trade
+ * goes on showing whether its edge arrives, and its stakes can come back.
  */
-import type { EdgeTally, Micros, Position, Qty, Side } from "@ktrader/core"
-import { addTrade, CONTRACT, NO_TALLY } from "@ktrader/core"
+import type {
+  EdgeTally,
+  Micros,
+  Position,
+  Qty,
+  Side,
+  UnboughtContract,
+} from "@ktrader/core"
+import { addTrade, CONTRACT, NO_TALLY, unboughtMade } from "@ktrader/core"
 import { settlePosition } from "@ktrader/core/risk/account"
 
 /** What one run has bought on one market so far. */
@@ -32,6 +43,15 @@ export interface OpenEdge {
   mixed: boolean
 }
 
+/** A signal that no order went out for, as one contract. */
+export interface UnboughtSignal extends UnboughtContract {
+  /** The tally that it will count in. */
+  key: string
+  /** Names the signal among those of its market, so that it counts once: the turn it came in, or its side for a rule that does not buy in turns. */
+  id: string
+  side: Side
+}
+
 export interface EdgeBooks {
   /** By strategy and kind of money: the tally of its settled trades. */
   tallies: Record<string, EdgeTally>
@@ -39,9 +59,16 @@ export interface EdgeBooks {
   orders: Record<string, { key: string; edge: Micros | null }>
   /** By market and then by run, until the market has its result. */
   open: Record<string, Record<string, OpenEdge>>
+  /** By market, until it has its result: the signals that no order went out for. */
+  signals: Record<string, UnboughtSignal[]>
 }
 
-export const NO_EDGE: EdgeBooks = { tallies: {}, orders: {}, open: {} }
+export const NO_EDGE: EdgeBooks = {
+  tallies: {},
+  orders: {},
+  open: {},
+  signals: {},
+}
 
 /** Notes an order that opens a position, with the edge the rule expected of one contract. */
 export const noteOpening = (
@@ -92,42 +119,105 @@ export function noteBought(
 }
 
 /**
+ * Notes a signal that no order went out for. The same signal counts once, however
+ * often the rule asks again.
+ */
+export function noteUnbought(
+  books: EdgeBooks,
+  ticker: string,
+  signal: UnboughtSignal
+): EdgeBooks {
+  const known = books.signals[ticker] ?? []
+  const isKnown = known.some(
+    ({ key, id }) => key === signal.key && id === signal.id
+  )
+  return isKnown
+    ? books
+    : { ...books, signals: { ...books.signals, [ticker]: [...known, signal] } }
+}
+
+/**
  * Books the result of a market into the tallies.
  *
  * @param positions What each run held on the market before the result: the fills of its own orders alone.
+ * @param result Null when the market went without one. Then every run got out before the close, so what it made is known all the same. A signal without an order made nothing that anybody knows, and is forgotten.
  * @param halfLifeDays After how many days a settled order counts half.
  */
 export function settleEdge(
   books: EdgeBooks,
   ticker: string,
   positions: Readonly<Record<string, Position>>,
-  result: Side,
+  result: Side | null,
   now: number,
   halfLifeDays: number
 ): EdgeBooks {
   const { [ticker]: runs, ...open } = books.open
-  if (runs === undefined) return books
+  const { [ticker]: unbought, ...signals } = books.signals
+  if (runs === undefined && unbought === undefined) return books
   const tallies = { ...books.tallies }
-  for (const [runId, bought] of Object.entries(runs)) {
+  /** The strategies that bought there with a rule that does not buy in turns. */
+  const bought = new Set<string>()
+  for (const [runId, one] of Object.entries(runs ?? {})) {
+    if (one.ids.length > 0 || one.mixed) bought.add(one.key)
     const position = positions[runId]
-    if (bought.mixed || position === undefined) continue
-    const { realized, fees } = settlePosition(position, result)
-    tallies[bought.key] = addTrade(
-      tallies[bought.key] ?? NO_TALLY,
+    if (one.mixed || position === undefined) continue
+    // A run that is flat made what it made, whatever the result.
+    const { realized, fees } = settlePosition(position, result ?? "yes")
+    tallies[one.key] = addTrade(
+      tallies[one.key] ?? NO_TALLY,
       {
         ts: now,
-        orders: bought.ids.length,
-        qty: bought.qty,
-        expected: bought.expected,
+        orders: one.ids.length,
+        qty: one.qty,
+        expected: one.expected,
         made: realized - fees,
       },
       halfLifeDays
     )
   }
-  return { ...books, tallies, open }
+  for (const signal of unbought ?? []) {
+    // Without a result nobody knows what the contract would have made.
+    if (result === null) break
+    // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
+    if (isSide(signal.id) && bought.has(signal.key)) continue
+    tallies[signal.key] = addTrade(
+      tallies[signal.key] ?? NO_TALLY,
+      {
+        ts: now,
+        orders: 1,
+        qty: CONTRACT,
+        expected: signal.expected,
+        made: unboughtMade(signal, signal.side, result),
+      },
+      halfLifeDays
+    )
+  }
+  return { ...books, tallies, open, signals }
 }
 
-/** The books without the orders that are over and without the markets that nobody waits for. */
+const isSide = (value: unknown): value is Side =>
+  value === "yes" || value === "no"
+
+/**
+ * The books without the signals of markets that no result can come for any more.
+ *
+ * @param isAwaited Whether a result of that market can still arrive.
+ */
+export function forgetUnbought(
+  books: EdgeBooks,
+  isAwaited: (ticker: string) => boolean
+): EdgeBooks {
+  const tickers = Object.keys(books.signals)
+  if (tickers.every(isAwaited)) return books
+  return {
+    ...books,
+    signals: Object.fromEntries(
+      Object.entries(books.signals).filter(([ticker]) => isAwaited(ticker))
+    ),
+  }
+}
+
+/** The books without the orders that are over and without the markets that nobody waits for. Signals without an order have their own time: `forgetUnbought`. */
 export function forgetEdge(
   books: EdgeBooks,
   orders: ReadonlySet<string>,
@@ -171,6 +261,14 @@ const isOpen = (value: unknown): value is OpenEdge =>
   isNumber(value.expected) &&
   typeof value.mixed === "boolean"
 
+const isUnbought = (value: unknown): value is UnboughtSignal =>
+  isRecord(value) &&
+  typeof value.key === "string" &&
+  typeof value.id === "string" &&
+  isSide(value.side) &&
+  isNumber(value.expected) &&
+  isNumber(value.cost)
+
 const only = <T>(
   value: unknown,
   is: (one: unknown) => one is T
@@ -189,9 +287,13 @@ export function edgeBooksOf(value: unknown): EdgeBooks {
   if (!isRecord(value)) return NO_EDGE
   const runs = (one: unknown): one is Record<string, OpenEdge> =>
     isRecord(one) && Object.values(one).every(isOpen)
+  const unbought = (one: unknown): one is UnboughtSignal[] =>
+    Array.isArray(one) && one.every(isUnbought)
   return {
     tallies: only(value.tallies, isTally),
     orders: only(value.orders, isNoted),
     open: only(value.open, runs),
+    // A bot from before signals were counted saved none.
+    signals: only(value.signals, unbought),
   }
 }
