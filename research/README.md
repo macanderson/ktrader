@@ -30,7 +30,8 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
   (`docs/jobs.md`).
 - For any coin: `official_index.py` (the index, one value a second),
   `window_quotes.py` (5-minute and 15-minute markets and their quotes),
-  `window_tapes.py` (their trades) and `ladders.py` (price-level ladders). They share
+  `window_tapes.py` (their trades), `ladders.py` (price-level ladders) and
+  `near_ladder.py` (only the hourly strikes nearest to a coin's 15-minute strike). They share
   one pace through `kalshi_api.py`, however many run side by side.
   `test_fetch.py` checks them without the network.
 - `GET /historical/trades` reads `ticker` and ignores `series_ticker` without a word.
