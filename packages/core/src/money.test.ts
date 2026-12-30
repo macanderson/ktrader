@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { DEFAULT_EDGE } from "./edge-track"
+import type { MarketView } from "./engine"
+import type { Side } from "./market"
 import {
   accountValue,
   accountWorth,
@@ -8,22 +10,30 @@ import {
   type BotMoney,
   DEFAULT_MONEY,
   edgeFollowing,
+  exampleOf,
+  exampleTrade,
   followsEdge,
   limitsInForce,
   moneyPreset,
   moneySizer,
   moneyWarnings,
+  mostPaid,
   PAPER_LIMITS,
   REAL_LIMITS,
   REAL_MONEY,
+  SAMPLE_TRADE,
+  stakeContracts,
   stakeOf,
   tradeBounds,
 } from "./money"
 import { openAccount } from "./risk/account"
+import type { Rule } from "./rule"
 import { EVERY_MINUTE } from "./rules/learned-odds"
+import { entryCost, kellyShare } from "./rules/signal"
+import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
 import { ruleWith, viewWith } from "./sim/testing"
 import { newYorkDay } from "./time"
-import { CONTRACT, DOLLAR } from "./units"
+import { CONTRACT, DOLLAR, opposite } from "./units"
 
 const ALWAYS = ruleWith()
 const WORTH = 1_000 * DOLLAR
@@ -396,8 +406,297 @@ describe("the part of the stake that one strategy and market get", () => {
   })
 })
 
+describe("the most that an order may pay", () => {
+  const take = (maxSlippage: number, max = 90): Rule =>
+    ruleWith({
+      order: { kind: "take", maxSlippage },
+      filters: { price: { min: 10, max } },
+    })
+  /** Buys while the odds beat the price by a cent after the fee, and pays up to the last price that still leaves that. */
+  const UP_TO_EDGE = ruleWith({
+    entry: { kind: "edge", minEdge: 1, odds: "blended" },
+    order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+  })
+  const WAITS = ruleWith({
+    order: { kind: "wait", offset: 0, cancelAfter: 60, cancelOnMove: null },
+  })
+
+  it("is the price the rule saw, or what the rule lets an order pay above it", () => {
+    expect(mostPaid(take(0), "yes", PRICE, viewWith())).toBe(5_000)
+    expect(mostPaid(take(10), "yes", PRICE, viewWith())).toBe(6_000)
+    // Never above the highest price of the rule's filter.
+    expect(mostPaid(take(10, 55), "yes", PRICE, viewWith())).toBe(5_500)
+    // At 57 cents the fee is 1.72 cents, which leaves 1.28 of the 60. At 58 it leaves 0.29.
+    expect(mostPaid(UP_TO_EDGE, "yes", PRICE, EDGE)).toBe(5_700)
+    // An order that waits in the book pays its own price and no more.
+    expect(mostPaid(WAITS, "yes", 4_800, viewWith())).toBe(4_800)
+  })
+
+  it("is the limit that the rule engine gives the order", () => {
+    const NO = ruleWith({
+      entry: { kind: "always", side: "no" },
+      order: { kind: "take", maxSlippage: 10 },
+    })
+    const cases: [Rule, MarketView][] = [
+      [take(0), viewWith()],
+      [take(10), viewWith()],
+      [take(10, 55), viewWith()],
+      [take(3), viewWith({ bid: 8_600, ask: 8_800 })],
+      [UP_TO_EDGE, EDGE],
+      [NO, viewWith()],
+    ]
+    for (const [rule, view] of cases) {
+      let seen: { side: Side; price: number } | null = null
+      const { intents } = stepRule(rule, NEW_RULE_STATE, view, (...asked) => {
+        seen = { side: asked[1], price: asked[2] }
+        return CONTRACT
+      })
+      const [order] = intents.flatMap((intent) =>
+        intent.kind === "place" ? [intent.request] : []
+      )
+      expect(order).toBeDefined()
+      expect(seen).not.toBeNull()
+      const { side, price } = seen!
+      const limit = side === "yes" ? order!.price : opposite(order!.price)
+      expect(mostPaid(rule, side, price, view)).toBe(limit)
+    }
+  })
+
+  it("is what the owner's largest trade is counted at, so that no fill makes a trade larger", () => {
+    const many = { sizing: { kind: "contracts", contracts: 900 } } as const
+    const capped = { ...many, maxTrade: 10 * DOLLAR }
+    // At 50 cents a contract costs 51.75 with its fee, and at 60 cents 61.68.
+    expect(buys(capped, { rule: take(0) })).toBe(19)
+    expect(buys(capped, { rule: take(10) })).toBe(16)
+    // The stake itself is sized at the price the rule saw: the smallest trade, a sum, and the Kelly stake.
+    const one = { sizing: { kind: "contracts", contracts: 1 } } as const
+    expect(buys({ ...one, minTrade: 10 * DOLLAR }, { rule: take(10) })).toBe(20)
+    const sum = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } } as const
+    expect(buys(sum, { rule: take(10) })).toBe(193)
+    expect(buys(HALF, { rule: take(10), view: EDGE })).toBe(165)
+  })
+})
+
+describe("the contracts of a stake, without a rule and a market", () => {
+  it("are what the sizer gives for the same numbers", () => {
+    const rule = ruleWith({ order: { kind: "take", maxSlippage: 10 } })
+    const each = entryCost(rule, PRICE, EDGE) * CONTRACT
+    const kelly = kellyShare(rule, "yes", PRICE, EDGE)
+    expect(each).toBe(517_500)
+    expect(kelly).toBeCloseTo(0.0825 / 0.4825, 12)
+    const all: [Partial<BotMoney>, number | null][] = [
+      [HALF, null],
+      [HALF, 50 * DOLLAR],
+      [{ ...HALF, minTrade: 200 * DOLLAR }, null],
+      [{ ...HALF, maxTrade: 20 * DOLLAR }, null],
+      [{ sizing: { kind: "percent", percent: 10 } }, null],
+      [{ sizing: { kind: "dollars", dollars: 30 * DOLLAR } }, null],
+      [{ sizing: { kind: "contracts", contracts: 7 } }, 50 * DOLLAR],
+    ]
+    for (const [settings, held] of all) {
+      const view = held === null ? EDGE : holding(100)
+      const stake = {
+        each,
+        eachAtMost: entryCost(rule, 6_000, EDGE) * CONTRACT,
+        kelly,
+        held,
+      }
+      for (const shares of [{}, { edge: 0.5 }, { share: 0.25 }])
+        expect(stakeContracts(money(settings), WORTH, stake, shares)).toBe(
+          moneySizer(money(settings), WORTH, shares)(rule, "yes", PRICE, view) /
+            CONTRACT
+        )
+    }
+  })
+})
+
+describe("the example of the next trade", () => {
+  const next = (
+    settings: Partial<BotMoney>,
+    worth: number,
+    limits = PAPER_LIMITS,
+    shares = {}
+  ) => exampleTrade(money(settings), limits, worth, SAMPLE_TRADE, shares)
+
+  it("is the size by the settings, at the price and the odds of the example", () => {
+    // YES at 80 cents costs 81.12 with its fee. At 85% the Kelly stake is 3.88 / 18.88 of the account, and half of it 10.275%.
+    expect(next(HALF, 100 * DOLLAR)).toEqual({
+      contracts: 12,
+      // $9.60 and a fee of 13.44 cents.
+      cost: 9_734_400,
+      cut: null,
+    })
+    expect(next(HALF, 1_000 * DOLLAR)).toMatchObject({
+      contracts: 126,
+      cost: 102_211_200,
+    })
+    expect(next(HALF, 10_000 * DOLLAR)).toMatchObject({
+      contracts: 1_266,
+      cost: 1_026_979_200,
+    })
+    // The example is the one that is shown when none is named.
+    expect(exampleTrade(money(HALF), PAPER_LIMITS, 100 * DOLLAR)).toEqual(
+      next(HALF, 100 * DOLLAR)
+    )
+  })
+
+  it("grows with the account as far as the largest trade lets it", () => {
+    const sum = { ...HALF, maxTrade: 50 * DOLLAR }
+    // $50 buy 61 contracts at 81.12 cents.
+    expect(
+      [100, 1_000, 10_000].map((worth) => next(sum, worth * DOLLAR).contracts)
+    ).toEqual([12, 61, 61])
+    const share = { ...HALF, shares: { maxTrade: 0.05 } }
+    expect(
+      [100, 1_000, 10_000].map((worth) => next(share, worth * DOLLAR).contracts)
+    ).toEqual([6, 61, 616])
+  })
+
+  it("is cut by the owner's limits the way an order is, and says by which", () => {
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 25 * DOLLAR }
+    // $25 cover 30 contracts at 81.12 cents, and not 31.
+    const cut = next(HALF, 1_000 * DOLLAR, tight)
+    expect(cut).toMatchObject({ contracts: 30, cost: 24_336_000 })
+    // What the settings asked for: 126 contracts for $102.21, and a cent of room for rounding.
+    expect(cut.cut).toBe(
+      "This could bring the loss on this market to $102.22. The limit is $25.00."
+    )
+    // The same limit as a share of the account grows with it: 2.5% of $10,000 are $250.
+    const shared = { ...HALF, shares: { maxMarketLoss: 0.025 } }
+    expect(next(shared, 1_000 * DOLLAR).contracts).toBe(30)
+    expect(next(shared, 10_000 * DOLLAR).contracts).toBe(308)
+    // A cap on the contracts in one order.
+    const capped = { ...PAPER_LIMITS, maxOrderContracts: 10 }
+    expect(next(HALF, 1_000 * DOLLAR, capped)).toMatchObject({ contracts: 10 })
+    // A limit that lets no order through at all.
+    const shut = next(HALF, 1_000 * DOLLAR, {
+      ...PAPER_LIMITS,
+      maxOpenOrders: 0,
+    })
+    expect(shut).toMatchObject({ contracts: 0, cost: 0 })
+    expect(shut.cut).toContain("open orders")
+  })
+
+  it("never costs more than the account holds", () => {
+    const all = { sizing: { kind: "percent", percent: 100 } } as const
+    // $100 buy 123 contracts at 81.12 cents: $99.78.
+    expect(next(all, 100 * DOLLAR)).toEqual({
+      contracts: 123,
+      cost: 99_777_600,
+      cut: null,
+    })
+    const more = { sizing: { kind: "contracts", contracts: 500 } } as const
+    const cut = next(more, 100 * DOLLAR)
+    expect(cut.contracts).toBe(123)
+    expect(cut.cut).not.toBeNull()
+  })
+
+  it("counts the cash and the largest trade at the most that the order may pay", () => {
+    // The order may pay 90 cents, which is 90.63 with the fee there.
+    const pays = { ...SAMPLE_TRADE, atMost: 9_000 }
+    const all = money({ sizing: { kind: "percent", percent: 100 } })
+    // $100 cover 110 contracts at 90.63 cents and not 111. At the 80 cents on offer they cost 110 x 81.12 cents.
+    expect(exampleTrade(all, PAPER_LIMITS, 100 * DOLLAR, pays)).toEqual({
+      contracts: 110,
+      cost: 89_232_000,
+      cut: "$100.00 in cash does not cover this order and the others that are open.",
+    })
+    // A largest trade of $50 buys 55 contracts at 90.63 cents, where it bought 61 at 81.12.
+    const capped = money({ ...HALF, maxTrade: 50 * DOLLAR })
+    expect(exampleTrade(capped, PAPER_LIMITS, 1_000 * DOLLAR, pays)).toEqual({
+      contracts: 55,
+      cost: 44_616_000,
+      cut: null,
+    })
+    // A stake far below the account is the same at either price.
+    expect(exampleTrade(money(HALF), PAPER_LIMITS, 100 * DOLLAR, pays)).toEqual(
+      next(HALF, 100 * DOLLAR)
+    )
+    // A limit below the price on offer is no limit: the order pays the price.
+    expect(
+      exampleTrade(all, PAPER_LIMITS, 100 * DOLLAR, {
+        ...SAMPLE_TRADE,
+        atMost: 7_000,
+      })
+    ).toEqual(exampleTrade(all, PAPER_LIMITS, 100 * DOLLAR))
+  })
+
+  it("takes the most that an order may pay from the rule", () => {
+    const take = (maxSlippage: number, max = 95): Rule =>
+      ruleWith({
+        order: { kind: "take", maxSlippage },
+        filters: { price: { min: 10, max } },
+      })
+    expect(exampleOf(take(10))).toEqual({ ...SAMPLE_TRADE, atMost: 9_000 })
+    expect(exampleOf(take(0))).toEqual({ ...SAMPLE_TRADE, atMost: 8_000 })
+    // Never above the highest price of the rule's filter, and never below the price on offer.
+    expect(exampleOf(take(10, 85))).toEqual({ ...SAMPLE_TRADE, atMost: 8_500 })
+    expect(exampleOf(take(10, 75))).toEqual({ ...SAMPLE_TRADE, atMost: 8_000 })
+    // Up to the edge: at 83 cents the fee is 0.99 cents, which leaves 1.01 of the 85. At 84 it leaves 0.06.
+    const upToEdge = ruleWith({
+      entry: { kind: "edge", minEdge: 1, odds: "blended" },
+      order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+      filters: { price: { min: 10, max: 95 } },
+    })
+    expect(exampleOf(upToEdge)).toEqual({ ...SAMPLE_TRADE, atMost: 8_300 })
+    // An order that waits in the book pays its own price.
+    const waits = ruleWith({
+      order: { kind: "wait", offset: 0, cancelAfter: 60, cancelOnMove: null },
+    })
+    expect(exampleOf(waits)).toEqual(SAMPLE_TRADE)
+    // Another example than the one that is shown.
+    expect(exampleOf(take(5), { price: 6_000, odds: 0.7 })).toEqual({
+      price: 6_000,
+      odds: 0.7,
+      atMost: 6_500,
+    })
+  })
+
+  it("follows the share of the edge that arrived, and is no trade when the odds do not beat the price", () => {
+    // Half of the stake: 5.1377% of $100 buy 6.
+    expect(
+      next(HALF, 100 * DOLLAR, PAPER_LIMITS, { edge: 0.5 }).contracts
+    ).toBe(6)
+    // Nothing arrived: one contract, so that the bot keeps measuring.
+    expect(next(HALF, 100 * DOLLAR, PAPER_LIMITS, { edge: 0 }).contracts).toBe(
+      1
+    )
+    expect(
+      exampleTrade(money(HALF), PAPER_LIMITS, 100 * DOLLAR, {
+        price: 8_000,
+        odds: 0.8,
+      })
+    ).toEqual({ contracts: 0, cost: 0, cut: null })
+  })
+})
+
 describe("a preset", () => {
-  const NAMES = ["steady", "bold", "all_in"] as const
+  const NAMES = ["no_limits", "steady", "bold", "all_in"] as const
+
+  it("can be what a new account starts with: half of the Kelly stake and no bound on a trade or a loss", () => {
+    const set = {
+      ...PAPER_LIMITS,
+      maxOrderContracts: 10,
+      maxDailyLoss: 60 * DOLLAR,
+      maxOpenOrders: 7,
+    }
+    for (const form of ["shares", "sums"] as const) {
+      const { money: settings, limits } = moneyPreset(
+        "no_limits",
+        WORTH,
+        set,
+        form
+      )
+      expect(settings).toEqual({
+        bankroll: WORTH,
+        sizing: { kind: "kelly", fraction: 0.5 },
+        minTrade: 0,
+        maxTrade: null,
+      })
+      // What is no amount of money stays as the owner set it.
+      expect(limits).toEqual({ ...PAPER_LIMITS, maxOpenOrders: 7 })
+    }
+  })
 
   it("gives shares of the account, so it stays right while the account grows", () => {
     const { money: settings, limits } = moneyPreset("bold", WORTH, {

@@ -12,15 +12,33 @@
  */
 import { DEFAULT_EDGE } from "./edge-track"
 import type { EdgeFollowing } from "./edge-track"
-import { tradeFee } from "./fees"
-import type { FeeSchedule } from "./market"
+import type { MarketView } from "./engine"
+import { feePerContract, tradeFee } from "./fees"
+import type { FeeSchedule, MarketSpec, Side } from "./market"
 import type { OrderRequest, Position, RiskLimits } from "./orders"
 import type { Account } from "./risk/account"
-import { drawdown, openPositions, pnlOnDay, totalPnl } from "./risk/account"
+import {
+  drawdown,
+  openAccount,
+  openPositions,
+  pnlOnDay,
+  STANDARD_FEES,
+  totalPnl,
+} from "./risk/account"
+import { fitOrder } from "./risk/fit"
+import type { Rule } from "./rule"
 import type { EntrySizer } from "./rules/signal"
-import { entryCost, kellyShare } from "./rules/signal"
-import { CONTRACT, cost, DOLLAR, opposite } from "./units"
-import type { Micros } from "./units"
+import { edgeLimit, entryCost, kellyShare } from "./rules/signal"
+import { WHOLE_CENTS } from "./ticks"
+import {
+  CONTRACT,
+  cost,
+  DOLLAR,
+  opposite,
+  PRICE_ONE,
+  priceFromCents,
+} from "./units"
+import type { Micros, Price } from "./units"
 
 export type MoneySizing =
   /** By the edge: a share of the Kelly stake, which grows with how far the odds beat the price. 1 is all of it. */
@@ -165,11 +183,12 @@ export const asksNewAccount = (
 ): boolean =>
   money !== null && money.openedTs !== 0 && money.openedTs !== paperOpenedTs
 
-export type MoneyPreset = "steady" | "bold" | "all_in"
+/** `no_limits` is what a new account starts with: half of the Kelly stake, and no bound on a trade or on a loss. */
+export type MoneyPreset = "no_limits" | "steady" | "bold" | "all_in"
 
 /** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
 const SAMPLE_RULES: Record<
-  MoneyPreset,
+  Exclude<MoneyPreset, "no_limits">,
   Record<
     "fraction" | "min" | "max" | "market" | "open" | "day" | "total",
     number
@@ -223,6 +242,20 @@ export function moneyPreset(
   limits: RiskLimits,
   form: "shares" | "sums" = "shares"
 ): { money: Omit<BotMoney, "openedTs">; limits: RiskLimits } {
+  /** No sum of money, and no cap on the contracts in one order. */
+  const open: RiskLimits = {
+    ...limits,
+    maxOrderContracts: null,
+    maxMarketLoss: null,
+    maxOpenLoss: null,
+    maxDailyLoss: null,
+    maxTotalLoss: null,
+    maxDrawdown: null,
+  }
+  if (name === "no_limits") {
+    const { sizing, minTrade, maxTrade } = DEFAULT_MONEY
+    return { money: { bankroll, sizing, minTrade, maxTrade }, limits: open }
+  }
   const shares = SAMPLE_RULES[name]
   const sizing: MoneySizing = { kind: "kelly", fraction: shares.fraction }
   if (form === "shares")
@@ -242,15 +275,7 @@ export function moneyPreset(
           maxDrawdown: shares.total,
         },
       },
-      limits: {
-        ...limits,
-        maxOrderContracts: null,
-        maxMarketLoss: null,
-        maxOpenLoss: null,
-        maxDailyLoss: null,
-        maxTotalLoss: null,
-        maxDrawdown: null,
-      },
+      limits: open,
     }
   // In whole cents, and never nothing.
   const of = (share: number): Micros =>
@@ -390,8 +415,21 @@ export interface StakeShares {
 const partOf = (share: number): number =>
   Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 1
 
+/** One trade as the sizer sees it, without the rule and the market that it came from. */
+export interface StakeCase {
+  /** What one contract costs with its fee at the price the rule saw, in micro-dollars. Not always a whole number. */
+  each: number
+  /** The same at the most that the order may pay. Left out when the order pays no more than the price the rule saw. */
+  eachAtMost?: number
+  /** The Kelly share of the trade: the edge divided by what can be won. 0 when the odds do not beat the price. */
+  kelly: number
+  /** What is held on the same side of the same contract already, at cost. Null when nothing is. */
+  held: Micros | null
+}
+
 /**
- * Sizes every entry by the owner's settings instead of the size in the rule.
+ * The whole contracts that the owner's settings buy of one trade.
+ *
  * The strategy has already decided to buy, so a stake below the owner's smallest
  * trade is raised to it. A stake that is too small for one contract buys one, when
  * nothing is held on that side yet: an account is never too small to trade, and
@@ -400,6 +438,10 @@ const partOf = (share: number): number =>
  * set and that does not pay for one contract. That sum is the owner's number.
  * When the two bounds leave no whole number of contracts, the upper one holds.
  *
+ * The largest trade is the most that a trade may cost. An order may pay more than
+ * the price the rule saw, so the largest trade is counted at the most the order
+ * may pay. Then no fill makes the trade larger than the owner set.
+ *
  * A Kelly stake is what one result may cost, however many trades it takes to get
  * there. So what is already held on the same side of the same contract comes off
  * it. Without that, a rule that buys every minute would bet it many times over.
@@ -407,52 +449,249 @@ const partOf = (share: number): number =>
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
  */
-export const moneySizer =
-  (
-    money: BotMoney,
-    worth: Micros,
-    { edge = 1, share = 1 }: StakeShares = {}
-  ): EntrySizer =>
-  (rule, side, price, view) => {
-    const { sizing } = money
-    const { minTrade, maxTrade } = tradeBounds(money, worth)
-    const each = entryCost(rule, price, view) * CONTRACT
-    // A hair above, so that a stake that buys exactly ten does not buy nine.
-    const buys = (stake: Micros): number => Math.floor(stake / each + 1e-9)
-    const { qty, cost: paid } = view.position
-    const held = side === "yes" ? qty > 0 : qty < 0
-    const part = partOf(share)
-    let wanted: number
-    /** Whether the settings ask for a trade at all. */
-    let asks = true
-    switch (sizing.kind) {
-      case "contracts":
-        wanted = Math.floor(sizing.contracts * part + 1e-9)
-        break
-      case "dollars":
-        wanted = buys(sizing.dollars * part)
-        asks = buys(sizing.dollars) >= 1
-        break
-      case "percent":
-        wanted = buys(((worth * sizing.percent) / 100) * part)
-        break
-      case "kelly": {
-        const arrived = followsEdge(money) ? partOf(edge) : 1
-        const kelly = kellyShare(rule, side, price, view)
-        asks = kelly > 0
-        const stake = kelly * sizing.fraction * worth * arrived * part
-        wanted = buys(stake - (held ? paid : 0))
-        break
-      }
+export function stakeContracts(
+  money: BotMoney,
+  worth: Micros,
+  { each, eachAtMost = each, kelly, held }: StakeCase,
+  { edge = 1, share = 1 }: StakeShares = {}
+): number {
+  const { sizing } = money
+  const { minTrade, maxTrade } = tradeBounds(money, worth)
+  // A hair above, so that a stake that buys exactly ten does not buy nine.
+  const buys = (stake: Micros, one = each): number =>
+    Math.floor(stake / one + 1e-9)
+  const part = partOf(share)
+  let wanted: number
+  /** Whether the settings ask for a trade at all. */
+  let asks = true
+  switch (sizing.kind) {
+    case "contracts":
+      wanted = Math.floor(sizing.contracts * part + 1e-9)
+      break
+    case "dollars":
+      wanted = buys(sizing.dollars * part)
+      asks = buys(sizing.dollars) >= 1
+      break
+    case "percent":
+      wanted = buys(((worth * sizing.percent) / 100) * part)
+      break
+    case "kelly": {
+      const arrived = followsEdge(money) ? partOf(edge) : 1
+      asks = kelly > 0
+      const stake = kelly * sizing.fraction * worth * arrived * part
+      wanted = buys(stake - (held ?? 0))
+      break
     }
-    const least = Math.max(
-      asks && !held ? 1 : 0,
-      Math.ceil(minTrade / each - 1e-9)
-    )
-    const most = maxTrade === null ? Infinity : buys(maxTrade)
-    const contracts = Math.min(Math.max(wanted, least), most)
-    return contracts >= 1 ? contracts * CONTRACT : 0
   }
+  const least = Math.max(
+    asks && held === null ? 1 : 0,
+    Math.ceil(minTrade / each - 1e-9)
+  )
+  const most = maxTrade === null ? Infinity : buys(maxTrade, eachAtMost)
+  const contracts = Math.min(Math.max(wanted, least), most)
+  return contracts >= 1 ? contracts : 0
+}
+
+/**
+ * The most that an order to open may pay for a contract of `side`: the price the
+ * rule saw, or what the rule lets an order that buys at once pay above it. The
+ * rule engine gives the order this limit (`entryOrder`), and a test holds the two
+ * together.
+ */
+export function mostPaid(
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+): Price {
+  const { order, filters } = rule
+  if (order.kind !== "take") return price
+  const most =
+    order.upTo === "edge"
+      ? (edgeLimit(rule, side, view) ?? price)
+      : Math.min(
+          price + priceFromCents(order.maxSlippage),
+          priceFromCents(filters.price.max)
+        )
+  return Math.max(price, most)
+}
+
+/**
+ * Sizes every entry by the owner's settings instead of the size in the rule:
+ * `stakeContracts` says how.
+ *
+ * @param worth What the account is worth right now, so that stakes grow and shrink with it.
+ * @param shares What the stake is multiplied by. Left out, it is the whole stake.
+ */
+export const moneySizer =
+  (money: BotMoney, worth: Micros, shares: StakeShares = {}): EntrySizer =>
+  (rule, side, price, view) => {
+    const { qty, cost: paid } = view.position
+    const isHeld = side === "yes" ? qty > 0 : qty < 0
+    const most = mostPaid(rule, side, price, view)
+    const contracts = stakeContracts(
+      money,
+      worth,
+      {
+        each: entryCost(rule, price, view) * CONTRACT,
+        eachAtMost: entryCost(rule, most, view) * CONTRACT,
+        kelly: kellyShare(rule, side, price, view),
+        held: isHeld ? paid : null,
+      },
+      shares
+    )
+    return contracts * CONTRACT
+  }
+
+/** A trade to show sizes with: YES on offer at a price, and the odds that the strategy gives it. */
+export interface TradeExample {
+  /** What YES is offered at. */
+  price: Price
+  /** The odds of YES by the strategy, 0 to 1. */
+  odds: number
+  /** The most that the order may pay: its limit. Left out, the order pays no more than the price on offer. */
+  atMost?: Price
+}
+
+/**
+ * The example that the Bot page shows sizes with. The numbers are made up: YES
+ * is on offer at 80 cents, and the strategy puts it at 85%.
+ */
+export const SAMPLE_TRADE: TradeExample = { price: 8_000, odds: 0.85 }
+
+/** What the settings make of an example. */
+export interface ExampleTrade {
+  /** Whole contracts. 0 when no order would leave. */
+  contracts: number
+  /** What they cost at the price on offer, with the fee. */
+  cost: Micros
+  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of the order check. Null when the size is the one asked for. */
+  cut: string | null
+}
+
+/** A market for the example, with the fees of the Bitcoin series and a day until its close. */
+const SAMPLE_MARKET: MarketSpec = {
+  ticker: "EXAMPLE",
+  eventTicker: "EXAMPLE",
+  seriesTicker: "EXAMPLE",
+  kind: "other",
+  title: "An example",
+  label: "Example",
+  openTs: 0,
+  closeTs: 24 * 3_600_000,
+  floorStrike: null,
+  capStrike: null,
+  floorInclusive: true,
+  bands: WHOLE_CENTS,
+  fees: STANDARD_FEES,
+  shard: 0,
+  status: "open",
+  result: null,
+  settledAt: null,
+}
+
+/**
+ * The example as an order of `rule` would be sent: with the most that the rule
+ * lets an order pay. An order that waits pays no more than the price it names.
+ */
+export function exampleOf(
+  rule: Rule,
+  { price, odds }: TradeExample = SAMPLE_TRADE
+): TradeExample {
+  const { order, entry, filters } = rule
+  if (order.kind !== "take") return { price, odds }
+  const top = priceFromCents(filters.price.max)
+  if (order.upTo !== "edge")
+    return {
+      price,
+      odds,
+      atMost: Math.max(
+        price,
+        Math.min(price + priceFromCents(order.maxSlippage), top)
+      ),
+    }
+  if (entry.kind !== "edge") return { price, odds }
+  // Down the whole cents: the first price that still leaves the edge the rule needs is the limit.
+  const needed = priceFromCents(entry.minEdge)
+  const cent = priceFromCents(1)
+  const free = Math.floor((odds * PRICE_ONE - needed) / cent) * cent
+  for (let most = Math.min(free, top); most > price; most -= cent)
+    if (
+      odds * PRICE_ONE -
+        most -
+        feePerContract(most, SAMPLE_MARKET.fees, "taker") >=
+      needed
+    )
+      return { price, odds, atMost: most }
+  return { price, odds }
+}
+
+/**
+ * What the next trade would be in an account of `worth` that holds nothing: the
+ * size by the owner's settings, and then the cut by the owner's limits and the
+ * cash, the way the order check makes it before an order leaves. So the page can
+ * show the same settings at the account's size now and at ten and a hundred times that.
+ *
+ * @param shares The share of the edge that arrived and the market's part, as the bot has them right now.
+ */
+export function exampleTrade(
+  money: BotMoney,
+  limits: RiskLimits,
+  worth: Micros,
+  { price, odds, atMost = price }: TradeExample = SAMPLE_TRADE,
+  shares: StakeShares = {}
+): ExampleTrade {
+  const { fees } = SAMPLE_MARKET
+  const withFee = (at: Price): number => at + feePerContract(at, fees, "taker")
+  const paid = withFee(price)
+  const most = Math.max(price, atMost)
+  const asked = stakeContracts(
+    money,
+    worth,
+    {
+      each: paid * CONTRACT,
+      eachAtMost: withFee(most) * CONTRACT,
+      kelly: Math.max(0, (odds * PRICE_ONE - paid) / (PRICE_ONE - paid)),
+      held: null,
+    },
+    shares
+  )
+  if (asked < 1) return { contracts: 0, cost: 0, cut: null }
+  const request: OrderRequest = {
+    clientId: "example",
+    ticker: SAMPLE_MARKET.ticker,
+    book: "bid",
+    // The order's limit. The cash and every limit are counted there, as for a real order.
+    price: most,
+    qty: asked * CONTRACT,
+    // The way a rule's order to buy at once is sent: it may wait a few seconds, and then it expires.
+    tif: "gtc",
+    postOnly: false,
+    reduceOnly: false,
+    expiresTs: SAMPLE_MARKET.openTs + 5_000,
+    reason: "An example",
+  }
+  const fitted = fitOrder(request, {
+    now: SAMPLE_MARKET.openTs,
+    spec: SAMPLE_MARKET,
+    quoteAgeMs: 0,
+    account: openAccount(worth),
+    orders: [],
+    sentTimes: [],
+    limits: limitsInForce(limits, money, {
+      now: worth,
+      dayStart: worth,
+      runStart: worth,
+      best: worth,
+    }),
+  })
+  if (!fitted.ok) return { contracts: 0, cost: 0, cut: fitted.reason }
+  return {
+    contracts: fitted.qty / CONTRACT,
+    cost: stakeOf({ ...request, price, qty: fitted.qty }, fees),
+    cut: fitted.cut,
+  }
+}
 
 /**
  * Why these settings make no sense together, as one sentence each. The bot can trade with them, but it would trade less than they say.
