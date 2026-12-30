@@ -15,6 +15,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
+import { GAP_SIGNS, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
@@ -25,6 +26,7 @@ import type { Missing } from "./report"
 import { readResultsState } from "./results"
 import { JOBS, readRuns } from "./runs"
 import type { JobName, JobRun } from "./runs"
+import { gapDaysLeft } from "./watch"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -44,9 +46,12 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   repair: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
+  watch: 3 * HOUR,
 }
 /** A test is made again with every new day, one a day. So one that is this far behind has missed its turn. */
 const SCORES_LATE_MS = 36 * HOUR
+/** A sign of the watch takes a day minutes after the history job has saved it. So one with this many saved days left has missed its turn. */
+const WATCH_LATE_DAYS = 2
 /** The journal is copied every quarter of an hour. */
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
@@ -156,6 +161,29 @@ async function hasStaleSet(
       now - testedTs > SCORES_LATE_MS &&
       Object.entries(versions).some(([id, tested]) => newest.get(id) !== tested)
   )
+}
+
+/**
+ * Datasets whose gap sign has saved days left that it had its turn for (`gapDaysLeft`).
+ * A sign that has not begun takes no day, so it is never behind. One whose document is
+ * lost counts from the first saved day, until the watch job has read the days again.
+ */
+async function unfedSigns(
+  store: DocumentStore,
+  manifests: readonly DatasetManifest[],
+  through: Readonly<Record<string, number>>
+): Promise<string[]> {
+  const record = await readGapSigns(store)
+  return GAP_SIGNS.flatMap(({ dataset, rule }) => {
+    const reached = through[dataset]
+    if (rule.firstPlace === null || reached === undefined) return []
+    const left = gapDaysLeft(
+      record?.signs[dataset]?.state.lastPlace ?? null,
+      reached,
+      manifests.find(({ info }) => info.id === dataset)?.shards ?? []
+    )
+    return left && left.to - left.from + 1 >= WATCH_LATE_DAYS ? [dataset] : []
+  })
 }
 
 const when = (ts: number): string =>
@@ -275,6 +303,12 @@ export async function jobsHealth({
     )
   if (await hasStaleSet(store, viewer, manifests, now))
     markLate("scores", "The nightly tests of our setups are far behind.")
+  const unfed = await unfedSigns(store, manifests, freshness.datasets)
+  if (unfed.length > 0)
+    markLate(
+      "watch",
+      `The signs of the watch are far behind the saved days of ${unfed.join(", ")}.`
+    )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

@@ -1,6 +1,6 @@
 # Scheduled jobs
 
-Eight jobs run on a timer. Vercel calls their addresses and sends a secret along.
+These jobs run on a timer. Vercel calls their addresses and sends a secret along.
 The logic lives in `packages/live/src/jobs`. The routes in `apps/web/app/api/cron`
 only check the secret, call the job, log one line and answer with its report.
 
@@ -15,6 +15,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/pack`    | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`  | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
 | `/api/cron/scores`  | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
+| `/api/cron/watch`   | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -330,6 +331,25 @@ sentence that says why, in place of numbers.
   tested, and the line says from when to when. A setup of one strategy with a whole stake is
   no set: the strategy's own line says what it makes.
 
+## The watch job
+
+`runWatch` in `jobs/watch.ts`. It gives each gap sign of the watch the UTC days that the
+history job has saved since the sign's last one, oldest first, and writes the signs down in
+`watch/gap-signs.json`. It asks Kalshi for nothing, it changes nothing that a bot reads, and
+an alarm stops nothing: the report names the series and the day under `rang`.
+
+- **The signs** are `GAP_SIGNS` in `gap-signs.ts`, each with every one of its numbers and the
+  first day that it scores. A sign without a first day takes no day, and nothing of its series
+  is read. `docs/shepherd.md` section 2 says what a gap sign is and why its numbers are fixed
+  before its first day.
+- **A day is taken once.** The top of `watch.ts` says which markets a day holds, and why a
+  second run, two runs at once or a market that the store gains later change nothing.
+- **The document follows from the saved days.** When it is lost or damaged, the next runs read
+  every saved day again and come to the same signs. `rang` then lists alarms of days long
+  past, so whoever tells somebody about an alarm keeps a record of what was told.
+- **A saved day that cannot be read** stops its series for this run and the others go on. A
+  sign never takes a day that measured nothing because a file was missing.
+
 ## The repair job
 
 `runRepair` in `jobs/repair.ts`. A day after a contract closed it looks whether its
@@ -430,12 +450,13 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, nights, repair, scores). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, nights, repair, scores, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
-  a test of the strategies by more than 36 behind its dataset.
+  a test of the strategies by more than 36 behind its dataset. The watch is late when a gap
+  sign has two or more saved days left to take (`gapDaysLeft` in `jobs/watch.ts`).
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
@@ -481,6 +502,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/repair.json`                          | repair          | `{ through }`: how far it has looked for missing results                                                   |
 | `jobs/runs/<job>.json`                      | every job       | `JobRun`: `{ lastTs, goodTs, failed }`                                                                     |
 | `jobs/leases/kalshi.json`                   | bulk readers    | `{ holder, until }`: who reads Kalshi's past right now                                                     |
+| `watch/gap-signs.json`                      | watch           | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                    |
+| `jobs/leases/watch.json`                    | watch           | `{ holder, until }`: which run feeds the gap signs right now                                               |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.

@@ -187,6 +187,13 @@ Rules that every use of the watch keeps:
   `addSignDay` in their order, and no day before them is ever fed. A day is taken once, so a job that runs
   twice, or a store that gains a market for an old day, changes nothing. A series without a first day takes
   no day at all. The state is plain data: a job stores it as it is, and the same days give it again.
+- **The gap signs that run are `GAP_SIGNS` in `packages/live/src/gap-signs.ts`, and `runWatch` in
+  `packages/live/src/jobs/watch.ts` feeds them.** Each sign stands there with every one of its numbers and
+  its first day, one sign for each series it reads, so a number is changed in one place and a test fails when
+  it is. The job gives a sign the days that are saved for backtests, each once and in order, and stores what
+  `addGapDay` returns. What is stored follows from the saved days, so a lost document is read again and comes
+  out the same. A sign that is not fed is silent, and silence is not good news: `/api/jobs/health` names the
+  series of a sign that has saved days left (`docs/jobs.md`).
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of

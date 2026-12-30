@@ -7,8 +7,10 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
+import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { fakePast, windowAt } from "../testing/fake-past"
+import { saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
@@ -266,6 +268,55 @@ describe("jobsHealth", () => {
     expect(health.problems).toEqual([
       "The nightly tests of our setups are far behind.",
     ])
+  })
+
+  it("gives the watch three hours without a good run before it is late", async () => {
+    // Every job ended a good run a minute before this test's moment.
+    const ended = NOW - MINUTE
+    expect((await look(ended + 3 * HOUR)).jobs.watch).toMatchObject({
+      lateAfterMs: 3 * HOUR,
+      isLate: false,
+    })
+    const later = await look(ended + 3 * HOUR + 1)
+    expect(later.jobs.watch?.isLate).toBe(true)
+    expect(later.problems).toContain(
+      "The watch job is late. Its last good run ended at 2026-12-28 17:01 UTC."
+    )
+  })
+
+  it("names the series whose sign of the watch has not taken its saved days", async () => {
+    const eth = GAP_SIGNS.find(({ dataset }) => dataset === "eth-15m")
+    if (!eth) throw new Error("Ether's series has no gap sign.")
+    // Six saved days of each series, the last of which ended at this test's midnight.
+    const saved = steady(6, 2)
+    await saveDays(store, "btc-15m", saved, { from: 2 })
+    await saveDays(store, "eth-15m", saved, { from: 2 })
+    const taken = (days: number): Promise<void> =>
+      gapSignsDocument.save(store, {
+        signs: { "eth-15m": signAfter(eth, saved.slice(0, days), 2) },
+      })
+    const behind =
+      "The signs of the watch are far behind the saved days of eth-15m."
+
+    // The watch has read none of them. Bitcoin's sign has not begun, so nobody waits for it.
+    const unread = await look()
+    expect(unread.ok).toBe(false)
+    expect(unread.late).toEqual(["watch"])
+    expect(unread.problems).toEqual([behind])
+
+    await taken(6)
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+    // One day left is the time until the next run.
+    await taken(5)
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+    // Two days left: it has missed its turn.
+    await taken(4)
+    expect((await look()).problems).toEqual([behind])
+
+    // A document that cannot be read is no sign at all.
+    await taken(6)
+    await store.write("watch/gap-signs.json", "{")
+    expect((await look()).problems).toEqual([behind])
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {
