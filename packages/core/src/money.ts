@@ -40,6 +40,7 @@ import {
   CONTRACT,
   cost,
   DOLLAR,
+  MOST_QTY,
   opposite,
   PRICE_ONE,
   priceFromCents,
@@ -130,10 +131,11 @@ export const DEFAULT_MONEY: BotMoney = {
 }
 
 /**
- * The limits that go with `DEFAULT_MONEY`. None of them is an amount of money:
- * the owner sets those, as sums or as shares of the account. What is left says
- * how old a price may be, how close to the close the bot still buys, and how
- * many orders it sends.
+ * The limits that go with `DEFAULT_MONEY`. None of them is an amount of money or a
+ * number of orders: the owner sets those, and an amount can be a share of the
+ * account. What is left says how old a price may be, and how close to the close the
+ * bot still buys. Only a start that opens an account writes them, the first one or
+ * the next one after a paper run. A bot that has limits keeps the ones it has.
  */
 export const PAPER_LIMITS: RiskLimits = {
   maxOrderContracts: null,
@@ -142,8 +144,8 @@ export const PAPER_LIMITS: RiskLimits = {
   maxDailyLoss: null,
   maxTotalLoss: null,
   maxDrawdown: null,
-  maxOrdersPerMinute: 60,
-  maxOpenOrders: 20,
+  maxOrdersPerMinute: null,
+  maxOpenOrders: null,
   maxQuoteAgeMs: 5_000,
   minSecondsToClose: 5,
 }
@@ -157,19 +159,8 @@ export const REAL_MONEY: BotMoney = {
   maxTrade: null,
 }
 
-/** The limits that go with `REAL_MONEY`. The owner can set each of them or take it away. */
-export const REAL_LIMITS: RiskLimits = {
-  maxOrderContracts: null,
-  maxMarketLoss: null,
-  maxOpenLoss: null,
-  maxDailyLoss: null,
-  maxTotalLoss: null,
-  maxDrawdown: null,
-  maxOrdersPerMinute: null,
-  maxOpenOrders: null,
-  maxQuoteAgeMs: 5_000,
-  minSecondsToClose: 5,
-}
+/** The limits that go with `REAL_MONEY`: the same as on paper, so that paper shows what real money would do. */
+export const REAL_LIMITS: RiskLimits = { ...PAPER_LIMITS }
 
 /** Whether settings start a new paper account: when they ask for one, or for another amount of money. */
 export const opensAccount = (
@@ -229,8 +220,8 @@ const SAMPLE_RULES: Record<
   },
 }
 
-/** The contracts that one order may hold at least, when a preset is asked for in sums. */
-const MOST_CONTRACTS = 10_000
+/** The lowest price that Kalshi takes, a tenth of a cent. */
+const LOWEST_PRICE: Price = 10
 
 /**
  * A whole set of sizes and loss limits. The limits that are no amounts of money
@@ -300,9 +291,11 @@ export function moneyPreset(
         limits.maxOrderContracts &&
         Math.max(
           limits.maxOrderContracts,
-          MOST_CONTRACTS,
-          // Enough for the largest trade, also at ten cents a contract.
-          Math.ceil((10 * of(shares.max)) / DOLLAR)
+          // All that the largest trade can buy, however little a contract costs.
+          Math.min(
+            Math.ceil(of(shares.max) / cost(LOWEST_PRICE, CONTRACT)),
+            Math.floor(MOST_QTY / CONTRACT)
+          )
         ),
       maxMarketLoss: of(shares.market),
       maxOpenLoss: of(shares.open),

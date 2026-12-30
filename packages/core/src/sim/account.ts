@@ -61,7 +61,7 @@ import { flatPosition, ROUNDING } from "../risk/account"
 import type { Rule } from "../rule"
 import type { EntrySizer } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
-import { CONTRACT, PRICE_ONE } from "../units"
+import { CONTRACT, MOST_QTY, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
@@ -245,13 +245,6 @@ function paidForBy(
   )
 }
 
-/** Above this size the fee of one order can no longer be worked out exactly. */
-const mostPriced = ({ multiplier }: FeeSchedule): Qty =>
-  Math.floor(
-    Number.MAX_SAFE_INTEGER /
-      (7 * Math.max(1, multiplier) * (PRICE_ONE / 2) ** 2)
-  )
-
 /** What became of an order that the money made smaller: cut to the largest order, or to the cash at hand. */
 type Cut = "capped" | "trimmed" | null
 
@@ -398,11 +391,10 @@ export function runAccount(input: AccountInput): AccountResult {
     bankroll: start,
     openedTs: 0,
   }
-  const priced = mostPriced(fees)
   const most =
     settings.mostContracts === null
-      ? priced
-      : Math.min(Math.floor(settings.mostContracts * CONTRACT), priced)
+      ? MOST_QTY
+      : Math.min(Math.floor(settings.mostContracts * CONTRACT), MOST_QTY)
   /** An order of more than this is more than the best price usually offers. */
   const offered = usualOffer === null ? Infinity : usualOffer * CONTRACT
   const inTurns = input.rule.every !== undefined
@@ -508,7 +500,7 @@ export function runAccount(input: AccountInput): AccountResult {
     },
     fit(order, ts, held, entries) {
       const closing = closingOf(order, held, entries)
-      const freed = Math.min(closing, priced)
+      const freed = Math.min(closing, MOST_QTY)
       const asked = order.qty - closing
       const name = order.clientId
       // A rule that does not buy in turns only sells what it holds.
@@ -528,7 +520,7 @@ export function runAccount(input: AccountInput): AccountResult {
         share.sent.set(name, { ts, qty: freed, edge: expects, opens: null })
         return freed
       }
-      const bound = Math.min(most, priced - freed)
+      const bound = Math.min(most, MOST_QTY - freed)
       const wanted = Math.min(asked, bound)
       const mine = held.realized - held.fees - held.cost
       const elsewhere = aside - share.aside

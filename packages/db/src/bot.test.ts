@@ -802,6 +802,21 @@ describe("the commands", () => {
     expect((await read()).limits).toEqual(DEFAULT_LIMITS)
   })
 
+  it("keep the orders a minute and the waiting orders that a paper bot was started with", async () => {
+    // A first start once wrote these two. The bot goes on with them until its owner changes them.
+    const before = {
+      ...PAPER_LIMITS,
+      maxOrdersPerMinute: 60,
+      maxOpenOrders: 20,
+    }
+    await armBot(store, owner, NOW, 3_600_000)
+    await setBotLimits(store, owner, NOW + 1, before)
+    await stopBot(store, owner, NOW + 2)
+    await assignRule(store, owner, NOW + 3, RULE)
+    await armBot(store, owner, NOW + 4, 3_600_000)
+    expect(await read()).toMatchObject({ enabled: true, limits: before })
+  })
+
   it("keep limits that the owner chose before there were money settings", async () => {
     const limits = { ...DEFAULT_LIMITS, maxMarketLoss: 15_000_000 }
     await setBotLimits(store, owner, NOW, limits)

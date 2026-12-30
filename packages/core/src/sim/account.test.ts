@@ -463,14 +463,29 @@ describe("an account that trades a rule", () => {
     })
   })
 
-  it("stops an order where its fee can still be worked out when there is no bound", () => {
-    // A billion dollars would buy 1.9 billion contracts. The fee of more than 514,697.10 cannot be told to the millionth.
+  it("bounds an order only where the dollars that it pays out can no longer be counted", () => {
     const start = 1_000_000_000 * DOLLAR
     const account = money({ kind: "percent", percent: 100 }, { start })
+    // All of a billion dollars, less the cent for rounding, buy 1,932,367,149.73 contracts at 50¢.
+    // They cost $966,183,574.865 and a fee of $33,816,425.1203, up to the next hundredth of a cent.
     expect(trade(BUY, [calm()], account)).toMatchObject({
-      end: start + won(514_697.1),
-      fees: feeOf(514_697.1),
+      end: start + 932_367_149_744_700,
+      fees: 33_816_425_120_300,
+      capped: 0,
+      trimmed: 0,
+    })
+    // At a cent they would buy ten times what can be counted, which is 9,007,199,254.74 contracts.
+    // Those cost $90,071,992.5474 and a fee of $6,241,989.0836.
+    const cheap = barsFrom(
+      Array.from({ length: 15 }, (): Row => [0.5, 1]),
+      { result: "no" }
+    )
+    const atAnyPrice = ruleWith({ filters: { price: { min: 1, max: 99 } } })
+    expect(trade(atAnyPrice, [cheap], account)).toMatchObject({
+      end: start - 96_313_981_631_000,
+      fees: 6_241_989_083_600,
       capped: 1,
+      trimmed: 0,
     })
   })
 

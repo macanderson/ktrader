@@ -86,6 +86,19 @@ describe("an order that has to fit the limits", () => {
     expect(checkOrder(larger, context()).ok).toBe(false)
   })
 
+  it("is as large as a large account pays for", () => {
+    // A million dollars, less the cent for rounding, buy 1,932,367.13 contracts at 50 cents and the fee.
+    const rich = context({ account: openAccount(1_000_000 * DOLLAR) })
+    expect(fitOrder(order(2_000_000), rich)).toEqual({
+      ok: true,
+      qty: 193_236_713,
+      cut: "$1,000,000.00 in cash does not cover this order and the others that are open.",
+    })
+    const sized = (qty: number) => ({ ...order(1), qty })
+    expect(checkOrder(sized(193_236_713), rich).ok).toBe(true)
+    expect(checkOrder(sized(193_236_714), rich).ok).toBe(false)
+  })
+
   it("names no limit when all that comes off is the money kept for rounding", () => {
     // 483.09 contracts cost $249.9991. With the cent for rounding that is above the $250, and 483.07 are not.
     const limited = context({
