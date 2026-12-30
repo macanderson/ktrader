@@ -40,7 +40,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}. ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}.${limitWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -128,7 +128,9 @@ function entryPart(entry: Entry): string {
 
 function orderPart(order: OrderStyle): string {
   if (order.kind === "take")
-    return `At once, up to ${order.maxSlippage}¢ above the best offer`
+    return order.upTo === "edge"
+      ? "At once, up to the highest price that still leaves the edge it needs after the fee"
+      : `At once, up to ${order.maxSlippage}¢ above the best offer`
   const pulled =
     order.cancelOnMove === null
       ? ""
@@ -206,6 +208,15 @@ function entryWords(entry: Entry, market: RuleMarket): string {
       return { yes, no, both: `both ${yes} and ${no}` }[entry.side]
   }
 }
+
+/**
+ * How far an order goes when the price has moved on the way, as a sentence of its
+ * own. Nothing for an order that keeps to the price it was sent at.
+ */
+const limitWords = (order: OrderStyle): string =>
+  order.kind === "take" && order.upTo === "edge"
+    ? " Pays more when the price has moved, as long as that edge is left."
+    : ""
 
 function exitWords(exit: ExitPlan): string {
   const { target, stop, after, beforeClose, onReversal } = exit

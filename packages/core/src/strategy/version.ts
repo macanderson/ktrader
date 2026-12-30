@@ -5,14 +5,25 @@
  * strategy can say exactly what their bot trades, and a track record belongs to
  * exactly one body.
  */
+import type { Rule } from "../rule"
 import type { StrategyBody } from "./body"
 import { contentHash } from "./canonical"
 
 /**
  * What the engine can do, as a number. It goes up by one when a body can ask for
  * something that an older engine would leave out.
+ *
+ * 2: an order that buys at once can pay up to the edge (`order.upTo`).
  */
-export const ENGINE_VERSION = 1
+export const ENGINE_VERSION = 2
+
+/**
+ * The lowest engine that trades these settings as they are written. An older one
+ * refuses a rule with a field it does not know, and would trade a body as if the
+ * field were not there. So ask this before a bot gets a rule or a body.
+ */
+export const engineNeeded = ({ order }: Pick<Rule, "order">): number =>
+  order.kind === "take" && order.upTo !== undefined ? 2 : 1
 
 export interface StrategyVersion {
   /** Names this version everywhere: on bots, orders, fills and results. */

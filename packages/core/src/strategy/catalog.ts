@@ -69,6 +69,30 @@ const strategy = (
   })),
 })
 
+/** Every minute, but only the side that already costs 70¢ or more. */
+const FAVORITES: Rule = {
+  ...EVERY_MINUTE,
+  filters: {
+    ...EVERY_MINUTE.filters,
+    price: { ...EVERY_MINUTE.filters.price, min: 70 },
+  },
+}
+
+/** The same rule with another least edge, in cents. */
+const withEdge = (rule: Rule, minEdge: number): Rule => ({
+  ...rule,
+  entry: { kind: "edge", minEdge, odds: "blended" },
+})
+
+/**
+ * The same rule with an order that pays up to the edge: when the price has moved
+ * by the time the order arrives, it still fills, as long as the edge is left.
+ */
+const upToEdge = (rule: Rule): Rule => ({
+  ...rule,
+  order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+})
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -90,21 +114,32 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       {
         name: "Edges above 3¢",
         note: "Every minute, but only what looks at least 3¢ too cheap after the fee. It trades much less often.",
-        rule: {
-          ...EVERY_MINUTE,
-          entry: { kind: "edge", minEdge: 3, odds: "blended" },
-        },
+        rule: withEdge(EVERY_MINUTE, 3),
       },
       {
         name: "Favorites from 70¢",
         note: "Every minute, but only the side that already costs 70¢ or more. It wins often and little, so one loss takes back several wins.",
-        rule: {
-          ...EVERY_MINUTE,
-          filters: {
-            ...EVERY_MINUTE.filters,
-            price: { ...EVERY_MINUTE.filters.price, min: 70 },
-          },
-        },
+        rule: FAVORITES,
+      },
+      {
+        name: "Every minute, up to the edge",
+        note: "Every minute, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee. Not tested yet.",
+        rule: upToEdge(EVERY_MINUTE),
+      },
+      {
+        name: "Favorites, up to the edge",
+        note: "The side that costs 70¢ or more, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee. Not tested yet.",
+        rule: upToEdge(FAVORITES),
+      },
+      {
+        name: "Edges above 2¢, up to the edge",
+        note: "Every minute, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying. Not tested yet.",
+        rule: upToEdge(withEdge(EVERY_MINUTE, 2)),
+      },
+      {
+        name: "Favorites with edges above 2¢, up to the edge",
+        note: "The side that costs 70¢ or more, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying. Not tested yet.",
+        rule: upToEdge(withEdge(FAVORITES, 2)),
       },
     ]
   ),

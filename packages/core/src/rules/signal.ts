@@ -112,6 +112,41 @@ function oddsOf(side: Side, view: MarketView, which: Odds): number | null {
   return yes === null || side === "yes" ? yes : 1 - yes
 }
 
+/**
+ * The highest price of `side` that still leaves the edge the rule needs after the
+ * fee at that price, and that its price filter allows. Null when no price does, or
+ * when the rule does not go by an edge.
+ *
+ * No price above the odds minus the needed edge can do, whatever the fee. From
+ * there the search goes down the prices that the market takes, and the first one
+ * that is good enough is the highest. `edgeAt` decides, as it does for the signal.
+ */
+export function edgeLimit(
+  rule: Rule,
+  side: Side,
+  view: MarketView
+): Price | null {
+  const { entry, filters } = rule
+  if (entry.kind !== "edge") return null
+  const odds = oddsOf(side, view, entry.odds)
+  if (odds === null) return null
+  const needed = priceFromCents(entry.minEdge)
+  const lowest = priceFromCents(filters.price.min)
+  const free = Math.ceil(odds * PRICE_ONE - needed)
+  let price = onGrid(
+    side,
+    Math.min(free, priceFromCents(filters.price.max)),
+    "down",
+    view
+  )
+  while (price !== null && price >= lowest) {
+    const edge = edgeAt(rule, side, price, view, entry.odds)
+    if (edge !== null && edge >= needed) return price
+    price = onGrid(side, price - 1, "down", view)
+  }
+  return null
+}
+
 const entryFee = (
   order: Rule["order"],
   price: Price,

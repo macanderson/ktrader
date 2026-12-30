@@ -92,7 +92,11 @@ const fields = z.strictObject({
     skipNews: z.boolean(),
   }),
   order: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("take"), maxSlippage: between(0, 20) }),
+    z.strictObject({
+      kind: z.literal("take"),
+      maxSlippage: between(0, 20),
+      upTo: z.literal("edge", 'Has to be "edge", or left out.').optional(),
+    }),
     z.strictObject({
       kind: z.literal("wait"),
       offset: between(-20, 20),
@@ -166,6 +170,19 @@ function* contradictions({
 
   if (entry.kind === "always" && entry.side === "both" && order.kind === "take")
     yield ["order.kind", "Quoting both sides only works with waiting orders."]
+  if (order.kind === "take" && order.upTo !== undefined) {
+    // Only this signal says what a contract is worth, and so how far a price may go.
+    if (entry.kind !== "edge")
+      yield [
+        "order.upTo",
+        "Paying up to the edge only works when the signal is that the odds beat the price. Choose that signal, or leave this out.",
+      ]
+    if (order.maxSlippage !== 0)
+      yield [
+        "order.maxSlippage",
+        "An order that pays up to the edge takes its limit from the edge. Set this to 0.",
+      ]
+  }
   if (entry.kind === "last_window" && market !== "updown")
     yield [
       "entry.kind",

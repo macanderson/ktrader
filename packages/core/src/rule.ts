@@ -44,8 +44,17 @@ export interface Filters {
 }
 
 export type OrderStyle =
-  /** Buy at once at the best price on offer. Pays the fee and the spread. */
-  | { kind: "take"; maxSlippage: number }
+  /**
+   * Buy at once. Pays the fee and the spread. The order's limit is the best price
+   * on offer plus `maxSlippage` cents.
+   *
+   * With `upTo: "edge"` the limit is the highest price that still leaves the
+   * entry's `minEdge` after the fee at that price. It stays within the price
+   * filter and is never below the best price on offer. The order fills at what is
+   * offered up to there, so it only pays more when the price has moved on the way.
+   * Only an entry of the kind `edge` can have it, and `maxSlippage` is 0 then.
+   */
+  | { kind: "take"; maxSlippage: number; upTo?: "edge" }
   /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
   | {
       kind: "wait"

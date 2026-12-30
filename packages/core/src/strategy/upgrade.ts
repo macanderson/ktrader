@@ -199,7 +199,11 @@ const shape = z.looseObject({
     skipNews: z.boolean(),
   }),
   order: z.discriminatedUnion("kind", [
-    z.looseObject({ kind: z.literal("take"), maxSlippage: number }),
+    z.looseObject({
+      kind: z.literal("take"),
+      maxSlippage: number,
+      upTo: z.literal("edge").optional(),
+    }),
     z.looseObject({
       kind: z.literal("wait"),
       offset: number,

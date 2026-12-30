@@ -20,6 +20,7 @@ import { turnPause } from "../rule"
 import type { Entry, Filters, Rule } from "../rule"
 import {
   edgeAt,
+  edgeLimit,
   entryPrice,
   entrySignal,
   entrySize,
@@ -340,7 +341,10 @@ function entryOrder(
   const waits = order.kind === "wait"
   const worst = waits
     ? price
-    : Math.min(price + priceFromCents(order.maxSlippage), highest)
+    : order.upTo === "edge"
+      ? // What is offered now has the edge, so the limit is never below it.
+        Math.max(price, edgeLimit(rule, side, view) ?? price)
+      : Math.min(price + priceFromCents(order.maxSlippage), highest)
   const limit = onGrid(side, worst, "down", view)
   // An order may not fill once it is too late to get in. The time to get out before the close comes after that.
   const expiresTs = wholeSecond(
