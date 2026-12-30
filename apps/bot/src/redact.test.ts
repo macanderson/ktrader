@@ -34,6 +34,28 @@ describe("keys in a text", () => {
     expect(redact(`Refused: ${text}`)).not.toMatch(HIDDEN)
   })
 
+  it.each([
+    ["a key without its first line", "Read bWFkZXVwbGluZW9uZQ and stopped."],
+    ["the last line of a key", "Read bWFkZXVwbGluZXR3bw and stopped."],
+    ["the name of a key", "Key made-up-key-id is unknown."],
+    ["a password after the question mark", "No login with p w/made-up."],
+    ["the same password as it is written", "Asked for p%20w%2Fmade-up."],
+  ])("hides %s when it is in the bot's settings", (_what, text) => {
+    const clean = redact(text, {
+      KALSHI_API_KEY_ID: "made-up-key-id",
+      KALSHI_PRIVATE_KEY: `${keyBegins("PRIVATE KEY")}\nbWFkZXVwbGluZW9uZQ\\nbWFkZXVwbGluZXR3bw\n-----END PRIVATE KEY-----`,
+      DATABASE_URL:
+        "postgresql://db.example.com/main?user=owner&password=p%20w%2Fmade-up",
+    })
+    expect(clean).toContain("[a secret was here]")
+    expect(clean).not.toMatch(/made-up|bWFk/)
+  })
+
+  it("leaves settings that are not secret, and values too short to be one", () => {
+    const text = "The bot runs in production with the token abc."
+    expect(redact(text, { NODE_ENV: "production", A_TOKEN: "abc" })).toBe(text)
+  })
+
   it("leaves other texts as they are", () => {
     for (const text of [
       "Prices arrive live from Kalshi.",
