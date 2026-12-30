@@ -3,10 +3,40 @@ import { describe, expect, it } from "vitest"
 import { ruleWith } from "../sim/testing"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
-import { ENGINE_VERSION, firstVersion, nextVersion } from "./version"
+import {
+  ENGINE_VERSION,
+  engineNeeded,
+  firstVersion,
+  nextVersion,
+} from "./version"
 
 const body = toBody(ruleWith(), "btc-15m")
 const changed = toBody(ruleWith({ cooldown: 30 }), "btc-15m")
+
+describe("the engine that a rule needs", () => {
+  const take = { kind: "take", maxSlippage: 10 } as const
+  const needed = (order: Parameters<typeof engineNeeded>[0]["order"]) =>
+    engineNeeded({ order })
+
+  it("is the first one for everything that the first one could do", () => {
+    expect(needed({ kind: "take", maxSlippage: 0 })).toBe(1)
+    expect(needed(take)).toBe(1)
+    const wait = { kind: "wait", offset: 0, cancelAfter: 60 } as const
+    expect(needed({ ...wait, cancelOnMove: null })).toBe(1)
+  })
+
+  it("is a newer one for an order that an older engine cannot read", () => {
+    expect(needed({ kind: "take", maxSlippage: 0, upTo: "edge" })).toBe(2)
+    expect(needed({ ...take, bidFirst: 5 })).toBe(3)
+    expect(
+      needed({ kind: "take", maxSlippage: 0, upTo: "edge", bidFirst: 5 })
+    ).toBe(3)
+  })
+
+  it("is never newer than the engine of this code", () => {
+    expect(needed({ ...take, bidFirst: 5 })).toBeLessThanOrEqual(ENGINE_VERSION)
+  })
+})
 
 describe("the versions of a strategy", () => {
   it("start with a draft of version 1", () => {

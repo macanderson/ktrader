@@ -33,16 +33,35 @@ describe("readBody", () => {
     }
   )
 
-  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
-    "reads $id as it was saved",
-    ({ rule }) => {
-      const body = toBody(rule, "btc-15m")
-      expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
-        ok: true,
-        body,
-      })
-    }
-  )
+  /** The order styles that came after the first engine. */
+  const newer = [
+    {
+      id: "up-to-the-edge",
+      rule: {
+        ...EVERY_MINUTE,
+        order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+      },
+    },
+    {
+      id: "bid-first",
+      rule: {
+        ...EVERY_MINUTE,
+        order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+      },
+    },
+  ] as const
+
+  it.each([
+    ...SAMPLE_RULES,
+    { id: "every-minute", rule: EVERY_MINUTE },
+    ...newer,
+  ])("reads $id as it was saved", ({ rule }) => {
+    const body = toBody(rule, "btc-15m")
+    expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
+      ok: true,
+      body,
+    })
+  })
 
   it("has a step from every older version", () => {
     for (let version = 1; version < SCHEMA_VERSION; version++)
@@ -76,6 +95,16 @@ describe("readBody", () => {
     ["a body from the future", { ...body, schemaVersion: 99 }, "schemaVersion"],
     ["a missing field", withoutFilters, "filters"],
     ["a word for a number", { ...body, cooldown: "30" }, "cooldown"],
+    [
+      "a word for the seconds at the bid",
+      { ...body, order: { kind: "take", maxSlippage: 0, bidFirst: "5" } },
+      "order.bidFirst",
+    ],
+    [
+      "a limit that nobody knows",
+      { ...body, order: { kind: "take", maxSlippage: 0, upTo: "price" } },
+      "order.upTo",
+    ],
   ])("refuses %s", (_name, stored, field) => {
     const read = readBody(stored)
     expect(read.ok ? null : read.problems[0]?.field).toBe(field)

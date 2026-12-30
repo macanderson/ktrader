@@ -25,7 +25,7 @@ export function ruleInWords(rule: Rule): RuleWords {
   const { every, maxEntries } = rule
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, up to ${maxEntries} times, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${maxEntries} times`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -128,13 +128,17 @@ function entryPart(entry: Entry): string {
 
 function orderPart(order: OrderStyle): string {
   if (order.kind === "take") {
+    const { bidFirst, maxSlippage, upTo } = order
+    if (bidFirst === undefined)
+      return upTo === "edge"
+        ? "At once, up to the highest price that still leaves the edge it needs after the fee"
+        : `At once, up to ${maxSlippage}¢ above the best offer`
+    // What follows the bid is the order that was decided before it.
     const limit =
-      order.upTo === "edge"
-        ? "up to the highest price that still leaves the edge it needs after the fee"
-        : `up to ${order.maxSlippage}¢ above the best offer`
-    return order.bidFirst === undefined
-      ? `At once, ${limit}`
-      : `Waits at the best bid for ${span(order.bidFirst)} first, then buys the rest at once, ${limit}`
+      upTo === "edge"
+        ? "up to the highest price that left the edge it needs at the start"
+        : `up to ${maxSlippage}¢ above the best offer it saw at the start`
+    return `Waits at the best bid for ${span(bidFirst)} first, then buys the rest at once, ${limit}`
   }
   const pulled =
     order.cancelOnMove === null
@@ -159,7 +163,7 @@ function exitPart(exit: ExitPlan): string {
 function sizePart(size: Rule["size"]): string {
   switch (size.kind) {
     case "contracts":
-      return `${size.contracts} contracts`
+      return counted(size.contracts, "contract")
     case "dollars":
       return dollars(size.dollars)
     case "kelly": {
@@ -175,7 +179,7 @@ function oftenPart({ every, maxEntries, cooldown }: Rule): string {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
-    return `Every ${span(every)} while it holds, up to ${maxEntries} orders per contract${apart}`
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} per contract${apart}`
   }
   return maxEntries === 1
     ? "Once per contract"
@@ -221,15 +225,22 @@ function entryWords(entry: Entry, market: RuleMarket): string {
  */
 function orderWords(order: OrderStyle): string {
   if (order.kind !== "take") return ""
-  const first =
-    order.bidFirst === undefined
-      ? ""
-      : ` Waits at the best bid for ${time(order.bidFirst)} first, then buys what is left at once.`
-  const further =
-    order.upTo === "edge"
-      ? " Pays more when the price has moved, as long as that edge is left."
+  const { bidFirst, maxSlippage, upTo } = order
+  if (bidFirst === undefined) {
+    if (upTo === "edge")
+      return " Pays more when the price has moved, as long as that edge is left."
+    return maxSlippage > 0
+      ? ` Pays up to ${cents(maxSlippage)} more than the best offer when the price has moved.`
       : ""
-  return first + further
+  }
+  // What follows the bid is the order that was decided before it.
+  const limit =
+    upTo === "edge"
+      ? "up to the highest price that had that edge at the start"
+      : maxSlippage > 0
+        ? `for up to ${cents(maxSlippage)} more than the best offer it saw at the start`
+        : "for no more than the best offer it saw at the start"
+  return ` Waits at the best bid for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
 }
 
 function exitWords(exit: ExitPlan): string {
@@ -263,8 +274,11 @@ function article(amount: number): string {
   return vowel ? "an" : "a"
 }
 
-const cents = (amount: number): string =>
-  amount === 1 ? "1 cent" : `${amount} cents`
+const cents = (amount: number): string => counted(amount, "cent")
+
+/** "1 contract", but "2 contracts" and "0.5 contracts". */
+const counted = (count: number, thing: string): string =>
+  `${count} ${thing}${count === 1 ? "" : "s"}`
 
 const dollars = (amount: number): string => "$" + amount.toLocaleString("en-US")
 

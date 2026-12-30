@@ -5,7 +5,7 @@ import type { Order, Position } from "../orders"
 import { applyFill, flatPosition } from "../risk/account"
 import type { Rule } from "../rule"
 import { createRandom } from "../testing/random"
-import { NEW_RULE_STATE, stepRule } from "./rule-engine"
+import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
 import type { RuleState } from "./rule-engine"
 import {
   CLOSE,
@@ -102,6 +102,59 @@ describe("getting in", () => {
       )[0]?.price
     expect(limitUpTo(90)).toBe(5_300)
     expect(limitUpTo(51)).toBe(5_100)
+  })
+
+  it("pays up to ten cents more than the price it saw, and never more than its price filter", () => {
+    const order = { kind: "take", maxSlippage: 10 } as const
+    const limit = (rule: Rule, view: Look) => placed(play(rule, [view]).last)[0]
+    const favorites = ruleWith({
+      order,
+      filters: { price: { min: 70, max: 98 } },
+    })
+    expect(limit(favorites, { bid: 7_800, ask: 8_000 })).toMatchObject({
+      book: "bid",
+      price: 9_000,
+      postOnly: false,
+      expiresTs: at(3),
+    })
+    expect(limit(favorites, { bid: 9_300, ask: 9_500 })?.price).toBe(9_800)
+    // NO for 80 cents may cost up to 90, which is YES at 10.
+    const no = {
+      ...favorites,
+      entry: { kind: "always", side: "no" },
+    } as const
+    expect(limit(no, { bid: 2_000, ask: 2_200 })).toMatchObject({
+      book: "ask",
+      price: 1_000,
+    })
+    expect(limit(no, { bid: 500, ask: 700 })?.price).toBe(200)
+    // A filter ends at 99.9 cents at the latest, so no limit is above that.
+    const all = ruleWith({ order, filters: { price: { min: 70, max: 99.9 } } })
+    expect(limit(all, { bid: 9_500, ask: 9_550 })?.price).toBe(9_990)
+    // On whole cents the limit is the last whole cent below it.
+    const whole = market({ bands: [{ from: 100, to: 9_900, step: 100 }] })
+    expect(limit(all, { bid: 9_400, ask: 9_500, spec: whole })?.price).toBe(
+      9_900
+    )
+  })
+
+  it("pays up to the highest price that still has its edge, when told to", () => {
+    const rule = ruleWith({
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+      order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+    })
+    const limit = (view: Look) => placed(play(rule, [view]).last)[0]
+    // Worth 56 cents: 53 cents still leave a cent after the fee, 54 do not.
+    expect(limit({ model: 0.56 })).toMatchObject({ book: "bid", price: 5_300 })
+    // NO is worth 60 cents: 57 cents leave a cent, which is YES at 43.
+    expect(limit({ model: 0.4 })).toMatchObject({ book: "ask", price: 4_300 })
+    // Never above the price filter, which ends at 90 cents here.
+    expect(limit({ model: 0.99, bid: 8_800, ask: 8_900 })?.price).toBe(9_000)
+    // The same order in a rule that buys in turns.
+    const turns = { ...rule, every: 60, maxEntries: 13 }
+    expect(placed(play(turns, [{ model: 0.56 }]).last)).toMatchObject([
+      { price: 5_300 },
+    ])
   })
 
   it("waits at the best bid until the time is up", () => {
@@ -1001,5 +1054,379 @@ describe("buying in turns", () => {
     ])
     expect(count(did)).toEqual([1, 1, 0])
     expect(play(TURNS, [{ ts: CLOSE }]).last).toEqual([])
+  })
+})
+
+describe("bidding first", () => {
+  /** Buys one contract a minute. Each turn waits at the best bid for 5 seconds, then buys what is left at once for up to 10 cents more. */
+  const BID_FIRST = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    filters: { secondsLeft: { min: 120, max: 840 } },
+    order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+  })
+  const count = (did: (readonly Intent[])[]) => did.map((one) => one.length)
+  /** The bid of the first turn, as the exchange lists it. */
+  const bid = (changes: Partial<Order> = {}): Order =>
+    orderWith({ price: 4_800, expiresTs: at(5), ...changes })
+  /** The order that buys what the bid left, as the exchange lists it. */
+  const rest = (changes: Partial<Order> = {}): Order =>
+    orderWith({ clientId: "run-2", price: 6_000, postOnly: false, ...changes })
+  const pulled = {
+    kind: "cancel",
+    clientId: "run-1",
+    reason: "The wait at the bid is over.",
+  }
+
+  it("bids at the best bid and remembers the order that follows", () => {
+    const { last, state } = play(BID_FIRST, [{}])
+    expect(last).toEqual([
+      {
+        kind: "place",
+        request: {
+          ticker: "TEST-1",
+          book: "bid",
+          price: 4_800,
+          qty: 100,
+          tif: "gtc",
+          postOnly: true,
+          reduceOnly: false,
+          expiresTs: at(5),
+          reason:
+            "The rule always wants this side. It waits at the best bid first.",
+        },
+      },
+    ])
+    // Nothing is bought yet, so the turn does not count yet.
+    expect(state).toEqual({
+      ...NEW_RULE_STATE,
+      sent: 1,
+      pausedUntil: at(60),
+      attempt: {
+        side: "yes",
+        ts: at(0),
+        index: 50_000,
+        from: 0,
+        goal: 100,
+        limit: 6_000,
+      },
+    })
+  })
+
+  it("says both orders when the turn is judged", () => {
+    expect(judgeTurn(BID_FIRST, viewWith(), START)).toMatchObject({
+      side: "yes",
+      why: null,
+      request: { price: 4_800, postOnly: true, expiresTs: at(5) },
+      then: {
+        price: 6_000,
+        postOnly: false,
+        expiresTs: at(3),
+        reason: "The rule always wants this side.",
+      },
+    })
+    // Without the bid there is one order, and it is the one that would follow.
+    const order = { kind: "take", maxSlippage: 10 } as const
+    const plain = judgeTurn({ ...BID_FIRST, order }, viewWith(), START)
+    expect(plain).toMatchObject({ request: { price: 6_000, postOnly: false } })
+    expect(plain).not.toHaveProperty("then")
+  })
+
+  it("leaves the bid alone for its time, wherever the price goes, and pulls it then", () => {
+    const { did } = play(BID_FIRST, [
+      {},
+      { after: 1, orders: [bid()] },
+      { after: 4.9, orders: [bid()], bid: 6_000, ask: 6_200 },
+      { after: 5, orders: [bid()] },
+      { after: 6, orders: [bid()] },
+      { after: 7, orders: [bid()] },
+    ])
+    expect(count(did)).toEqual([1, 0, 0, 1, 0, 1])
+    expect(did[3]).toEqual([pulled])
+    // A cancel without an answer is asked again two seconds later, and nothing is bought before it.
+    expect(did[5]).toEqual([pulled])
+  })
+
+  it("counts the time of the bid from the look that sent it", () => {
+    const { did } = play(BID_FIRST, [
+      { after: 0.4 },
+      { after: 5.3, orders: [bid()] },
+      { after: 5.4, orders: [bid()] },
+    ])
+    expect(placed(did[0] ?? [])).toMatchObject([{ expiresTs: at(6) }])
+    expect(count(did)).toEqual([1, 0, 1])
+  })
+
+  it("buys what the bid left with the order of the start, whatever the market shows by then", () => {
+    const rule = {
+      ...BID_FIRST,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    } as const
+    const now: Look[] = [
+      { model: 0.9 },
+      // The price ran to the limit, and beyond it.
+      { model: 0.9, bid: 5_800, ask: 6_000 },
+      { model: 0.9, bid: 7_000, ask: 7_200 },
+      // The odds say the other side, or nothing at all.
+      { model: 0.1 },
+      { model: null, bid: null, ask: null },
+    ]
+    for (const view of now) {
+      const { last, state } = play(rule, [
+        { model: 0.9 },
+        { after: 5, orders: [bid()] },
+        { after: 5.5, ...view },
+      ])
+      expect(last).toEqual([
+        {
+          kind: "place",
+          request: {
+            ticker: "TEST-1",
+            book: "bid",
+            price: 6_000,
+            qty: 100,
+            tif: "gtc",
+            postOnly: false,
+            reduceOnly: false,
+            expiresTs: at(9),
+            reason:
+              "The odds beat the price. This is what the bid did not buy.",
+          },
+        },
+      ])
+      expect(state).toMatchObject({ entries: 0, sent: 2 })
+      // The limit is used up: the order that is out now is the last of this turn.
+      expect(state.attempt).toEqual({
+        side: "yes",
+        ts: at(0),
+        index: 50_000,
+        from: 0,
+        goal: 100,
+      })
+    }
+  })
+
+  it("buys only what the bid did not", () => {
+    const rule = {
+      ...BID_FIRST,
+      size: { kind: "contracts", contracts: 5 },
+    } as const
+    const part = bid({ qty: 500, filledQty: 200 })
+    const { did } = play(rule, [
+      {},
+      { after: 2, orders: [part], position: held(2, 48) },
+      { after: 5, orders: [part], position: held(2, 48) },
+      { after: 6, position: held(2, 48) },
+    ])
+    expect(count(did)).toEqual([1, 0, 1, 1])
+    expect(placed(did[3] ?? [])).toMatchObject([
+      { book: "bid", price: 6_000, qty: 300, postOnly: false },
+    ])
+  })
+
+  it("bids for NO at the best bid for NO, and buys the rest of it on that side", () => {
+    const rule = {
+      ...BID_FIRST,
+      entry: { kind: "always", side: "no" },
+      size: { kind: "contracts", contracts: 5 },
+    } as const
+    const part = bid({ book: "ask", price: 5_000, qty: 500, filledQty: 200 })
+    const { did, state } = play(rule, [
+      {},
+      { after: 5, orders: [part], position: held(-2, 50) },
+      { after: 6, position: held(-2, 50) },
+    ])
+    // NO is bid at 50 cents and offered at 52. Both orders are offers of YES.
+    expect(placed(did[0] ?? [])).toMatchObject([
+      { book: "ask", price: 5_000, qty: 500, postOnly: true },
+    ])
+    // Up to 62 cents for NO is YES down to 38.
+    expect(placed(did[2] ?? [])).toMatchObject([
+      { book: "ask", price: 3_800, qty: 300, postOnly: false },
+    ])
+    expect(state.attempt).toMatchObject({ side: "no", from: 0, goal: -500 })
+  })
+
+  it("adds to what the market holds already", () => {
+    const { did, state } = play(BID_FIRST, [
+      { position: held(3) },
+      { after: 5, orders: [bid()], position: held(3) },
+      { after: 6, position: held(3) },
+      { after: 7, position: held(4) },
+    ])
+    expect(count(did)).toEqual([1, 1, 1, 0])
+    expect(placed(did[2] ?? [])).toMatchObject([{ qty: 100 }])
+    expect(state).toMatchObject({ entries: 1, attempt: null })
+  })
+
+  it("is over once the bid has bought everything", () => {
+    const { did, state } = play(BID_FIRST, [
+      {},
+      { after: 3, position: held(1, 48) },
+      { after: 4, position: held(1, 48) },
+    ])
+    expect(count(did)).toEqual([1, 0, 0])
+    expect(state).toMatchObject({
+      entries: 1,
+      sent: 1,
+      attempt: null,
+      pausedUntil: at(60),
+    })
+  })
+
+  it("counts a turn once it has bought something, and pauses only after that", () => {
+    const rule = { ...BID_FIRST, cooldown: 180 }
+    const start: Look[] = [{}, { after: 5, orders: [bid()] }, { after: 6 }]
+    // The second order fills: the turn counts, and the pause of three minutes begins.
+    const bought = { position: held(1) }
+    const filled = play(rule, [
+      ...start,
+      { after: 7, ...bought },
+      { after: 60, ...bought },
+      { after: 120, ...bought },
+      { after: 180, ...bought },
+    ])
+    expect(count(filled.did)).toEqual([1, 1, 1, 0, 0, 0, 1])
+    expect(filled.state).toMatchObject({ entries: 1, sent: 3 })
+    // It does not: it is pulled, the turn does not count, and the next turn buys again.
+    const missed = play(rule, [
+      ...start,
+      { after: 7, orders: [rest()] },
+      { after: 8 },
+      { after: 60 },
+    ])
+    expect(count(missed.did)).toEqual([1, 1, 1, 1, 0, 1])
+    expect(missed.did[3]).toEqual([
+      {
+        kind: "cancel",
+        clientId: "run-2",
+        reason: "It did not trade at once.",
+      },
+    ])
+    expect(missed.state).toMatchObject({
+      entries: 0,
+      sent: 3,
+      attempt: { ts: at(60), limit: 6_000 },
+    })
+  })
+
+  it("stops after its last entry, counted by what was bought", () => {
+    const rule = { ...BID_FIRST, maxEntries: 1 }
+    const missed = play(rule, [{}, { after: 60 }, { after: 120 }])
+    expect(count(missed.did)).toEqual([1, 1, 1])
+    const bought = play(rule, [
+      {},
+      { after: 3, position: held(1, 48) },
+      { after: 60, position: held(1, 48) },
+    ])
+    expect(count(bought.did)).toEqual([1, 0, 0])
+  })
+
+  it("buys at once when nobody bids for that side", () => {
+    const rule = ruleWith({
+      ...BID_FIRST,
+      filters: { ...BID_FIRST.filters, maxSpread: 100 },
+    })
+    const { did, state } = play(rule, [
+      { bid: null },
+      { after: 1, bid: null, orders: [rest({ clientId: "run-1" })] },
+      { after: 2, bid: null, position: held(1) },
+    ])
+    expect(placed(did[0] ?? [])).toMatchObject([
+      {
+        price: 6_000,
+        postOnly: false,
+        expiresTs: at(3),
+        reason: "The rule always wants this side.",
+      },
+    ])
+    // It is the only order of the turn, so it is pulled like any order that did not trade at once.
+    expect(did[1]).toMatchObject([{ reason: "It did not trade at once." }])
+    expect(state).toMatchObject({ entries: 1, sent: 1, attempt: null })
+  })
+
+  it("gives the turn up when it is too late for another order", () => {
+    const answer = (after: number) =>
+      play(BID_FIRST, [{}, { after: 5, orders: [bid()] }, { after }])
+    // Five seconds before the next turn is the last moment.
+    expect(placed(answer(55).last)).toMatchObject([{ expiresTs: at(58) }])
+    const late = answer(55.1)
+    expect(late.last).toEqual([])
+    expect(late.state).toMatchObject({
+      entries: 0,
+      attempt: null,
+      pausedUntil: at(60),
+    })
+  })
+
+  it("ends one turn and decides the next in the same look", () => {
+    const { last, state } = play(BID_FIRST, [
+      {},
+      { after: 5, orders: [bid()] },
+      { after: 60, bid: 5_000, ask: 5_200 },
+    ])
+    expect(placed(last)).toMatchObject([
+      { price: 5_000, postOnly: true, expiresTs: at(65) },
+    ])
+    expect(state).toMatchObject({
+      entries: 0,
+      sent: 2,
+      pausedUntil: at(120),
+      attempt: { ts: at(60), from: 0, goal: 100, limit: 6_200 },
+    })
+  })
+
+  it("waits while an order is on its way or nobody can account for it", () => {
+    for (const status of ["pending", "unknown"] as const) {
+      const { did } = play(BID_FIRST, [
+        {},
+        { after: 5, orders: [bid({ status })] },
+        { after: 30, orders: [bid({ status })] },
+        { after: 31 },
+        { after: 32, orders: [rest({ status })] },
+        { after: 40, orders: [rest({ status })] },
+      ])
+      expect(count(did)).toEqual([1, 0, 0, 1, 0, 0])
+    }
+  })
+
+  it("keeps the limit of the start, also when that is the edge", () => {
+    const entry = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const order = { kind: "take", maxSlippage: 0, upTo: "edge" } as const
+    const first = { ...BID_FIRST, entry, order: { ...order, bidFirst: 5 } }
+    const { last } = play(first, [
+      { model: 0.56 },
+      { after: 5, orders: [bid()] },
+      { after: 6, model: 0.5 },
+    ])
+    // Worth 56 cents at the start: 53 cents still left a cent after the fee.
+    expect(placed(last)).toMatchObject([{ price: 5_300, qty: 100 }])
+  })
+
+  it("can be saved and picked up again at any moment", () => {
+    const looks: Look[] = [
+      {},
+      { after: 2, orders: [bid()] },
+      { after: 5, orders: [bid()] },
+      { after: 6 },
+      { after: 7, position: held(1) },
+      { after: 60, position: held(1) },
+    ]
+    const whole = play(BID_FIRST, looks)
+    let state = NEW_RULE_STATE
+    const did = looks.map((look) => {
+      const saved = JSON.parse(JSON.stringify(state)) as RuleState
+      const one = play(BID_FIRST, [look], saved)
+      state = one.state
+      return one.last
+    })
+    expect(did).toEqual(whole.did)
+    expect(count(did)).toEqual([1, 0, 1, 1, 0, 1])
+    expect(state).toEqual(whole.state)
+  })
+
+  it("leaves everything alone once the market is closed", () => {
+    const { last } = play(BID_FIRST, [{}, { ts: CLOSE, orders: [bid()] }])
+    expect(last).toEqual([])
   })
 })

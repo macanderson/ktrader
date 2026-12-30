@@ -1,6 +1,7 @@
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openAccount, recordFill } from "@ktrader/core/risk/account"
 import { noteFill, startOrder } from "@ktrader/core/risk/order-machine"
+import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
 import { market } from "@ktrader/core/sim/testing"
 import { beforeEach, describe, expect, it } from "vitest"
 
@@ -306,6 +307,35 @@ describe("the bot's saved state", () => {
       etag,
       problem: null,
     })
+  })
+
+  it("keeps what a turn that bids first has decided, at every moment of the turn", async () => {
+    const turn = { side: "yes" as const, ts: NOW, index: 50_000 }
+    const bidding = { ...turn, from: 0, goal: CONTRACT, limit: 6_000 }
+    // After the bid the limit is used up. An older bot saved none of the three.
+    const moments = [bidding, { ...turn, from: 0, goal: CONTRACT }, turn]
+    for (const attempt of moments) {
+      const rules = { [TICKER]: { ...NEW_RULE_STATE, sent: 1, attempt } }
+      await write({ ...busy(), lease, rules })
+      const { saved, problem } = await readBotState(store, owner)
+      expect(problem).toBeNull()
+      expect(saved?.rules).toEqual(rules)
+    }
+    const damaged = [
+      { limit: -1 },
+      { limit: 10_001 },
+      { limit: 60.5 },
+      { goal: 0.5 },
+      { from: "0" },
+    ]
+    for (const wrong of damaged) {
+      const attempt = { ...bidding, ...wrong }
+      const rules = { [TICKER]: { ...NEW_RULE_STATE, sent: 1, attempt } }
+      await write({ ...busy(), lease, rules })
+      const { saved, problem } = await readBotState(store, owner)
+      expect(saved).toBeNull()
+      expect(problem).not.toBeNull()
+    }
   })
 
   it("comes back without the kept fills when an older bot saved it, and is refused when they are damaged", async () => {

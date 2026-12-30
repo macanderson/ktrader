@@ -17,6 +17,8 @@ const WAIT = {
   cancelAfter: 60,
   cancelOnMove: null,
 } as const
+const TAKE = { kind: "take", maxSlippage: 0 } as const
+const EDGE = { kind: "edge", minEdge: 1, odds: "model" } as const
 
 describe("parseRule", () => {
   it("returns a good rule as it is", () => {
@@ -56,6 +58,21 @@ describe("parseRule", () => {
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: NaN } }],
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: "1" } }],
     ["order.cancelAfter", { order: { ...WAIT, cancelAfter: 2 } }],
+    ["order.upTo", { entry: EDGE, order: { ...TAKE, upTo: "price" } }],
+    // Only the odds say how far a price may go, and then the cents of slippage say nothing.
+    ["order.upTo", { order: { ...TAKE, upTo: "edge" } }],
+    [
+      "order.maxSlippage",
+      { entry: EDGE, order: { kind: "take", maxSlippage: 2, upTo: "edge" } },
+    ],
+    ["order", { order: { ...WAIT, upTo: "edge" } }],
+    ["order", { order: { ...WAIT, bidFirst: 5 } }],
+    ["order.bidFirst", { every: 60, order: { ...TAKE, bidFirst: 0 } }],
+    ["order.bidFirst", { every: 60, order: { ...TAKE, bidFirst: 2.5 } }],
+    // A bid goes first in a turn, and what it leaves has to be bought before the next one.
+    ["order.bidFirst", { order: { ...TAKE, bidFirst: 5 } }],
+    ["order.bidFirst", { every: 60, order: { ...TAKE, bidFirst: 46 } }],
+    ["order.bidFirst", { every: 30, order: { ...TAKE, bidFirst: 16 } }],
     ["size.contracts", { size: { kind: "contracts", contracts: 1.5 } }],
     ["size.contracts", { size: { kind: "contracts", contracts: 0 } }],
     ["size.dollars", { size: { kind: "dollars", dollars: Infinity } }],
@@ -185,6 +202,13 @@ describe("parseRule", () => {
       20,
       0.1,
       (maxSlippage) => ({ order: { kind: "take", maxSlippage } }),
+    ],
+    [
+      "order.bidFirst",
+      1,
+      600,
+      1,
+      (bidFirst) => ({ every: 900, order: { ...TAKE, bidFirst } }),
     ],
     [
       "order.offset",
@@ -373,6 +397,16 @@ describe("parseRule", () => {
       }),
       ruleWith({ filters: { hours: { from: 22, to: 2 } } }),
       ruleWith({ entry: { kind: "always", side: "both" }, order: WAIT }),
+      ruleWith({ entry: EDGE, order: { ...TAKE, upTo: "edge" } }),
+      ruleWith({ every: 60, order: { ...TAKE, bidFirst: 45 } }),
+      ruleWith({ every: 30, order: { ...TAKE, bidFirst: 15 } }),
+      // Both together: the bid goes first, and what is left may cost up to the edge.
+      ruleWith({
+        every: 60,
+        entry: EDGE,
+        order: { ...TAKE, upTo: "edge", bidFirst: 5 },
+      }),
+      ruleWith({ every: 60, order: { kind: "take", maxSlippage: 10 } }),
       ruleWith({ exit: { stop: 9.9, target: 89.9, after: 899 } }),
       ruleWith({
         filters: { secondsLeft: { min: 60, max: 300 } },
@@ -380,6 +414,19 @@ describe("parseRule", () => {
       }),
     ]
     for (const rule of rules) expect(wrongWith(rule)).toEqual([])
+  })
+
+  it("says what to do about a bid that cannot go first", () => {
+    const messages = (change: object): string[] => {
+      const parsed = parseRule({ ...ruleWith(), ...change })
+      return parsed.ok ? [] : parsed.problems.map(({ message }) => message)
+    }
+    expect(messages({ order: { ...TAKE, bidFirst: 5 } })).toEqual([
+      "Bidding first only works for a rule that buys in turns. Say how often it buys, or leave this out.",
+    ])
+    expect(messages({ every: 60, order: { ...TAKE, bidFirst: 50 } })).toEqual([
+      "The wait at the bid has to end 15 seconds before the next turn, so that what is left can still be bought. Here that is 45 seconds at most.",
+    ])
   })
 
   it("lists everything that is wrong at once", () => {

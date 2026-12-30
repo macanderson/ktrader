@@ -6,7 +6,14 @@ import { market, ruleWith, viewWith } from "../sim/testing"
 import { highestPrice } from "../sim/turn-reading"
 import { DOLLAR, priceFromCents } from "../units"
 import { bestBid, bestOffer, onGrid } from "./side"
-import { edgeAt, edgeLimit, entryPrice, entrySignal, entrySize } from "./signal"
+import {
+  edgeAt,
+  edgeLimit,
+  entryPrice,
+  entrySignal,
+  entrySize,
+  waitingPrice,
+} from "./signal"
 
 const WAIT = {
   kind: "wait",
@@ -267,6 +274,30 @@ describe("the price and the size of an entry", () => {
     }
     expect(contracts("model")).toBe(16)
     expect(contracts("blended")).toBe(0)
+  })
+})
+
+describe("the price of a bid that waits", () => {
+  it("is the best bid for that side, on the YES and on the NO side", () => {
+    const view = viewWith({ bid: 4_700, ask: 5_000 })
+    expect(waitingPrice("yes", view)).toBe(4_700)
+    // NO is bid where YES is offered: 50 cents.
+    expect(waitingPrice("no", view)).toBe(5_000)
+    expect(waitingPrice("yes", view, 2)).toBe(4_900)
+  })
+
+  it("stays a step below the cheapest offer, so that it waits", () => {
+    const tight = viewWith({ bid: 4_900, ask: 5_000 })
+    expect(waitingPrice("yes", tight, 5)).toBe(4_900)
+    // Above 90 cents a step is a tenth of a cent.
+    const fine = viewWith({ bid: 9_500, ask: 9_520 })
+    expect(waitingPrice("yes", fine)).toBe(9_500)
+    expect(waitingPrice("yes", fine, 1)).toBe(9_510)
+  })
+
+  it("is nothing when nobody bids for that side", () => {
+    expect(waitingPrice("yes", viewWith({ bid: null }))).toBeNull()
+    expect(waitingPrice("no", viewWith({ ask: null }))).toBeNull()
   })
 })
 

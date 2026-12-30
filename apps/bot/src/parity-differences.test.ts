@@ -117,10 +117,11 @@ it(
 
 // A backtest looks once a minute, so it never sees the end of a bid that waits five
 // seconds, and it does not count one that short as filled. Once it does, this test has
-// to say what is left of the difference.
+// to say what is left of the difference. What the bid leaves is bought with the order
+// that the turn decided at its start, so every turn buys here.
 it.each([
-  ["learned-odds@10", 28, 23],
-  ["learned-odds@13", 38, 31],
+  ["learned-odds@10", 28, 28],
+  ["learned-odds@13", 38, 38],
 ])(
   "buys with %s, which bids first, where a backtest on bars of a minute buys nothing",
   async (id, turns, buys) => {
