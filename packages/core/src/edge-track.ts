@@ -12,8 +12,8 @@
  *
  * and the Kelly stake is multiplied by it, held between 0 and 1. The prior stands
  * for the tests: so many orders that brought in all of the edge the rule expects.
- * Without it a handful of trades would decide, and one result swings by about 50
- * cents a contract while the edge is about 3.
+ * Without it a handful of trades would decide, because the result of one trade is
+ * many times larger than its edge.
  *
  * Both sums are kept per order and per contract: every settled order adds its
  * expected cents a contract and its made cents a contract, whatever its size. In
