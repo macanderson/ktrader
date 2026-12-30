@@ -558,7 +558,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const growthOf = (
     qty: Qty,
     now: Micros,
-    { held, ...shares }: Required<StakeShares>,
+    { held, ...shares }: StakeShares & Pick<Required<StakeShares>, "held">,
     [rule, side, price, view]: Parameters<EntrySizer>
   ): Growth => {
     if (isFixed) return { raw: 0, least: qty, most: Infinity }
