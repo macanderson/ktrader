@@ -7,8 +7,16 @@ import type { ReadKey } from "../../open-hub"
  * start takes about 1,200 tokens. All shifts of one process share this
  * allowance. With the jobs' own two it stays below 40 tokens a second: the bulk
  * reading gives way, because the past can wait and a shift cannot.
+ *
+ * Kalshi takes 600 tokens from an address at once, and the lists of six families
+ * alone cost that much. So two lists go out at once and the rest follow, one a
+ * second: what the other jobs may ask at the same moment still fits beside them.
  */
-export const SHIFT_PACE = { capacity: 1_200, perSecond: 8 }
+export const SHIFT_PACE = {
+  capacity: 1_200,
+  perSecond: 8,
+  burst: { capacity: 200, perSecond: 100 },
+}
 
 /** Why Kalshi's socket cannot be used, in one sentence without a part of the key. Null when it can. */
 export function keyProblemOf(key: ReadKey): string | null {

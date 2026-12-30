@@ -470,6 +470,50 @@ describe("what the line says is missing", () => {
     )
   })
 
+  it("does not count as lost what another gap covers during the maintenance", async () => {
+    const { report } = await check({
+      manifest: entriesOf(FAMILY, (entry) => {
+        if (entry.hour === hourOfDay(8) && entry.stats)
+          entry.stats.gaps = [
+            gap("m", T + 8 * HOUR, T + 10 * HOUR, "maintenance"),
+            gap("a", T + 8 * HOUR + 5_000, T + 10 * HOUR),
+            gap("b", T + 9 * HOUR, T + 9 * HOUR, "sequence gap", "X"),
+          ]
+      }),
+    })
+    expect(report.complete).toBe(true)
+    expect(report.line).toContain(
+      "Expected: KXBTC15M: 2 h 0 min of Kalshi's weekly maintenance."
+    )
+  })
+
+  it("counts what was lost before and after the maintenance", async () => {
+    const { report } = await check({
+      manifest: entriesOf(FAMILY, (entry) => {
+        if (entry.hour === hourOfDay(8) && entry.stats)
+          entry.stats.gaps = [
+            gap("a", T + 8 * HOUR - 2 * MINUTE, T + 10 * HOUR + 3 * MINUTE),
+            gap("m", T + 8 * HOUR, T + 10 * HOUR, "maintenance"),
+          ]
+      }),
+    })
+    expect(report.complete).toBe(false)
+    expect(report.line).toContain("KXBTC15M: 2 gaps, 5 min (lost connection)")
+  })
+
+  it("lets the maintenance of one part excuse nothing in the rest", async () => {
+    const { report } = await check({
+      manifest: entriesOf(FAMILY, (entry) => {
+        if (entry.hour === hourOfDay(8) && entry.stats)
+          entry.stats.gaps = [
+            gap("m", T + 8 * HOUR, T + 9 * HOUR, "maintenance", "news"),
+            gap("a", T + 8 * HOUR, T + 8 * HOUR + 4 * MINUTE),
+          ]
+      }),
+    })
+    expect(report.line).toContain("KXBTC15M: 1 gap, 4 min (lost connection)")
+  })
+
   it("counts the markets that only Kalshi knows, and those that only the recorder knows", async () => {
     const { report } = await check({
       rest: ({ markets }) => {

@@ -529,6 +529,46 @@ export const sampleHour = hourOf(HOUR_CLOSE, [
   },
 ])
 
+/**
+ * The ranges once Bitcoin costs more than $100,000: their names are the longest
+ * there are. Two of the rows say the widest that the other columns can say.
+ */
+export const SIX_DIGIT_PRICE = 110_113.42
+const WIDEST_PLAN: Partial<Plan> = {
+  finish: "yes",
+  finishOdds: 0.944,
+  side: "yes",
+  buyUpTo: cents(58),
+  sellFrom: cents(66),
+}
+export const sixDigitRanges: ContractView[] = sampleHour.ranges.map(
+  (range, i) => {
+    const from = (range.spec.floorStrike ?? 0) + 60_000
+    const spec = rangeSpec(range.spec.closeTs, from)
+    const { ticker } = spec
+    return {
+      ...range,
+      spec,
+      quote: range.quote && { ...range.quote, ticker },
+      score: {
+        ...range.score,
+        ticker,
+        verdict:
+          i === 11
+            ? tradeAt("yes", 58, 5.2)
+            : i === 12
+              ? { kind: "wait", reason: "wide_spread" }
+              : range.score.verdict,
+      },
+      plan: range.plan && {
+        ...range.plan,
+        ...(i === 11 && WIDEST_PLAN),
+        ...(i === 12 && { ...WIDEST_PLAN, proven: false }),
+      },
+    }
+  }
+)
+
 /** What the practice mode of the real app reports about itself. */
 export const practiceFeed: FeedHealth = {
   id: "practice",

@@ -97,6 +97,12 @@ confirmed. A manifest holds counts, never a price.
   since the last whole line as a gap and goes on in the same file.
 - A gap is data. It has the time it began, the time it ended, the stream, a
   cause and sometimes a scope (one market, one coin, one exchange).
+- When more is lost before a gap has ended, that is written down too. Another
+  cause gets a gap of its own, and both end together. The same cause repeats the
+  open gap's line, under its `id`, with the time the new loss began: no order
+  book that was read again in between may be trusted after it. The nightly check
+  counts gaps that overlap as one stretch and names every cause. Time inside
+  Kalshi's weekly maintenance is expected, so no other gap counts it as lost.
 - After every gap the whole order book is read again from Kalshi and written as
   a `snapshot`. The gap ends only when every market of the family has a fresh
   book.

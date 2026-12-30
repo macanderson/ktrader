@@ -117,7 +117,8 @@ export class IndexFeed {
     if (!this.paused)
       for (const coin of this.coins) {
         const lastTs = this.seen.get(coin) ?? this.startedTs
-        if (now - lastTs > QUIET)
+        // Quiet is not a new loss while a gap is open.
+        if (now - lastTs > QUIET && !this.gaps.has(coin))
           this.gaps.begin(
             coin,
             this.quietCause(now),

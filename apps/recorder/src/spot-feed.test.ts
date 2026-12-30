@@ -323,12 +323,17 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
     test.feed.pause("slow consumer")
     socket.say(krakenTicker("BTC/USD", 64_000.3, 64_000.4))
     socket.say(krakenStatus("maintenance"))
-    // Bitstamp was in a gap already, since the start.
+    // Bitstamp was in a gap already, since the start. The new cause is written down too.
     expect(test.lines).toEqual([
       expect.objectContaining({
         t: "gap",
         cause: "slow consumer",
         scope: "kraken:BTC",
+      }),
+      expect.objectContaining({
+        t: "gap",
+        cause: "slow consumer",
+        scope: "bitstamp:BTC",
       }),
     ])
     test.feed.unpause()
@@ -339,7 +344,7 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
     })
     socket.say(krakenStatus("online"))
     socket.say(krakenTicker("BTC/USD", 64_000.5, 64_000.6))
-    expect(test.lines.slice(2).map(({ t }) => t)).toEqual([
+    expect(test.lines.slice(3).map(({ t }) => t)).toEqual([
       "halt",
       "resume",
       "spot",

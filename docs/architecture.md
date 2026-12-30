@@ -482,6 +482,10 @@ and a store that is down can be told apart. The answer to the browser never says
   `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
   the error and what caused it, outermost first, with a `code` where there is one.
   Postgres says `28P01` for a wrong password and `42P01` for a missing table.
+- **Refused changes.** When an account asks for a change that it does not include, such
+  as a command for a bot, one line has the `event` `request_refused` with the `account`
+  and the `reason`. The list of commands on the Bot page belongs to one account, so
+  nobody else can write into it.
 - **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
   value of every secret setting. The part of the address behind the question mark,
   the body and the values of a query are left out. A new secret setting has to be

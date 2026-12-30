@@ -366,12 +366,20 @@ export class ContractRecorder {
 
   /**
    * Messages were lost, or may have been: every book is in doubt from `fromTs`
-   * on and has to be read again.
+   * on and has to be read again. This is written down also while a gap is open:
+   * with a gap of its own for another cause, and by repeating the open one when
+   * books had already been read again since.
    */
   lose(cause: GapCause, fromTs: number | null): void {
     const now = this.options.now()
-    for (const gaps of this.gaps.values()) gaps.begin(WHOLE, cause, fromTs, now)
-    for (const market of this.markets.values()) market.book = null
+    const trusted = new Set<string>()
+    for (const market of this.markets.values()) {
+      if (market.book) trusted.add(market.family)
+      market.book = null
+    }
+    for (const [family, gaps] of this.gaps)
+      if (!gaps.begin(WHOLE, cause, fromTs, now) && trusted.has(family))
+        gaps.repeat(WHOLE, cause, fromTs, now)
     this.askAgain(now)
   }
 
@@ -383,7 +391,7 @@ export class ContractRecorder {
     const now = this.options.now()
     this.listedFamilies.clear()
     for (const gaps of this.gaps.values())
-      if (!gaps.has(WHOLE)) gaps.begin(NEWS, cause, fromTs, now)
+      if (!gaps.has(WHOLE, cause)) gaps.begin(NEWS, cause, fromTs, now)
   }
 
   /** The list of a family's markets was read from Kalshi just now. */

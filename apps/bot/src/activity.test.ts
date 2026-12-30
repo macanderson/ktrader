@@ -2,7 +2,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { memoryStore, readBotActivity } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { ActivityLog, redact, SAVE_EVERY_MS } from "./activity"
+import { ActivityLog, SAVE_EVERY_MS } from "./activity"
 import { OWNER } from "./testing/bench"
 
 const open = (store: DocumentStore, holder = "a") => {
@@ -81,18 +81,24 @@ describe("saving the live log", () => {
 })
 
 describe("what a line may show", () => {
-  it("leaves out logins, tokens and keys", () => {
-    const shown = redact(
+  it("leaves out logins, tokens and keys, and what is too long", async () => {
+    const store = memoryStore()
+    const { log, say } = open(store)
+    say(
       [
         "Could not reach postgresql://owner:made-up@db.example.com/main now.",
         "Token vercel_blob_rw_madeUp_123 is refused.",
         "-----BEGIN PRIVATE KEY-----\nmadeup\n-----END PRIVATE KEY-----",
-      ].join(" ")
+      ].join(" "),
+      1
     )
-    expect(shown).not.toMatch(/made-?up/i)
-    expect(shown).toContain("Could not reach [an address was here] now.")
-    expect(redact("Prices arrive live from Kalshi.")).toBe(
-      "Prices arrive live from Kalshi."
-    )
+    say("Prices arrive live from Kalshi.", 2)
+    say("a".repeat(1_000), 3)
+    await log.close()
+    const [secret, plain, long] = await texts(store)
+    expect(secret).not.toMatch(/made-?up/i)
+    expect(secret).toContain("Could not reach [an address was here] now.")
+    expect(plain).toBe("Prices arrive live from Kalshi.")
+    expect(long).toHaveLength(600)
   })
 })

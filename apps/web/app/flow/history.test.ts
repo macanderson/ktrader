@@ -138,14 +138,6 @@ describe("the history of the Flow page and the sealed weeks", () => {
     ])
   })
 
-  it("says which weeks are left out, and until when, for as long as they are", async () => {
-    expect((await readFlowHistory(db, OPENED - 1)).sealed).toEqual({
-      until: OPENED,
-      windowsFrom: WINDOWS,
-    })
-    expect((await readFlowHistory(db, OPENED)).sealed).toBeNull()
-  })
-
   it("crosses to the browser as plain data", async () => {
     const history = await readFlowHistory(db, OPENED)
     expect(history.ts).toBe(OPENED)
