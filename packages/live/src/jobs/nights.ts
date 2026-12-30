@@ -10,6 +10,9 @@
  * stopped. A night that fails changes nothing. The next run tries again, and makes up
  * for every night that was missed.
  *
+ * A price that closes has its nights at weekends and on holidays too. They rest on the
+ * same days, and the closed ones among them are saved without asking anybody.
+ *
  * "jobs/nights.json" remembers how far each coin has come (`NightsState`).
  */
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
@@ -317,5 +320,6 @@ export async function nightsFrom(
     )
   }
   const moved = days.flatMap((day) => day.moved)
-  return learnNights(model, { from: from + MINUTE, moved }, first, last)
+  const moves = { from: from + MINUTE, moved }
+  return learnNights(model, moves, first, last, coin.tradingHours)
 }

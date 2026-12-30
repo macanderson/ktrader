@@ -1,7 +1,11 @@
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { coinOf, COINS } from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import { indexesSent, indexHealth } from "./health"
+
+const HOUR = 3_600_000
 
 describe("indexesSent", () => {
   const all = COINS.map(({ index }) => index)
@@ -53,6 +57,67 @@ describe("indexHealth", () => {
     )
     expect(note([])).toBe(
       "Without the official index there is no price of Ethereum."
+    )
+  })
+
+  it("says when a price that is not made around the clock comes back, and names no exchange for one that has no pair", () => {
+    const night = { ...ether, tradingHours: CLOSES_AT_NIGHT }
+    const evening = Date.parse("2027-01-08T16:00:00-05:00")
+    expect(indexHealth(null, evening, night).note).toBe(
+      "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time."
+    )
+    expect(indexHealth(null, evening - 1, { ...night, pair: null }).note).toBe(
+      "Without the official index there is no price of Ethereum."
+    )
+  })
+
+  it("finds no fault with a price that is closed on schedule, and one with a key that may not read it", () => {
+    const night: Coin = { ...ether, tradingHours: CLOSES_AT_NIGHT }
+    const said = (
+      now: number,
+      lastTs: number | null,
+      problem: string | null = null,
+      coin = night
+    ) => {
+      const { state, note } = indexHealth(
+        { lastTs, delayMs: null, problem },
+        now,
+        coin
+      )
+      return { state, note }
+    }
+    const closed = {
+      state: "live",
+      note: "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time.",
+    }
+    const silence = "The official index has stopped arriving."
+    // A Saturday, 18 hours after the last reading.
+    const now = Date.UTC(2026, 10, 14, 15)
+    const evening = now - 18 * HOUR
+    expect(said(now, evening)).toEqual(closed)
+    expect(said(now, evening, silence)).toEqual(closed)
+    // The app was started during the night.
+    expect(said(now, null)).toEqual(closed)
+    const refusal = "This API key may not read the official index."
+    expect(said(now, null, refusal)).toEqual({
+      state: "down",
+      note: `${refusal} ${closed.note}`,
+    })
+    // A coin that is silent for so long is a fault, on a Saturday too.
+    expect(said(now, evening, silence, ether).state).toBe("down")
+    expect(said(now, evening, null, ether).state).toBe("connecting")
+
+    // In the morning it gets the same five seconds as any silence.
+    const morning = Date.UTC(2026, 10, 16, 14, 30)
+    const before = Date.UTC(2026, 10, 13, 21)
+    expect(said(morning + 4_000, before, silence)).toEqual({
+      state: "live",
+      note: null,
+    })
+    const late = said(morning + 5_000, before, silence)
+    expect(late.state).toBe("down")
+    expect(late.note).toMatch(
+      /^The official index has stopped arriving\. Without/
     )
   })
 

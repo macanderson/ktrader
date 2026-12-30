@@ -110,7 +110,8 @@ function obstacle(inputs: ScoreInputs): NoTradeReason | null {
   const { now, spec, quote, fair, blended, newsWindow } = inputs
   const within = (ts: number, ms: number): boolean => Math.abs(now - ts) <= ms
   // Said before anything that passes: no other reason goes away for a coin without numbers.
-  if (!fair && modelProblem(coinOf(spec)) !== null) return "no_model"
+  const coin = coinOf(spec)
+  if (coin === null || (!fair && modelProblem(coin) !== null)) return "no_model"
   if (spec.status !== "open") return "no_quote"
   if (!(spec.closeTs - now >= THRESHOLDS.secondsBeforeClose * 1_000))
     return "closing"
