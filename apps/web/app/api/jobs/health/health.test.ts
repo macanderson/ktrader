@@ -11,7 +11,12 @@ vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 const NOW = Date.UTC(2026, 11, 28, 17, 2)
 
 const ask = (store: DocumentStore): Promise<Response> =>
-  createHealth({ store: () => store, env: {}, now: () => NOW })()
+  createHealth({
+    store: () => store,
+    viewer: () => Promise.resolve({ userId: "owner", role: "owner" }),
+    env: {},
+    now: () => NOW,
+  })()
 
 describe("GET /api/jobs/health", () => {
   it("names a job that is late, with a status a monitor understands", async () => {

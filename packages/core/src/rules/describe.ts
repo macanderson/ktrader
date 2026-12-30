@@ -30,6 +30,10 @@ export function ruleInWords(rule: Rule): RuleWords {
         ? "Buys"
         : "Waits to buy"
   const only = filterWords(filters)
+  const more = only.map(({ words }) => words).join("")
+  // What says where the numbers come from is set off on both sides.
+  const nightly = entry.kind === "edge" && entry.numbers !== undefined
+  const comma = nightly && more.startsWith(" ") ? "," : ""
   return {
     parts: [
       { label: "Market", text: MARKETS[market] },
@@ -40,7 +44,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}.${orderWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -77,10 +81,14 @@ const FILTERS: {
     part: `${span(left.min)} to ${span(left.max)} left`,
     words: ` with ${timeRange(left)} left`,
   }),
-  maxSpread: (most) => ({
-    part: `spread at most ${most}¢`,
-    words: ` and a spread of at most ${cents(most)}`,
-  }),
+  // A spread is never wider than a dollar, so 100 cents is no limit at all.
+  maxSpread: (most) =>
+    most >= 100
+      ? null
+      : {
+          part: `spread at most ${most}¢`,
+          words: ` and a spread of at most ${cents(most)}`,
+        },
   hours: (hours) =>
     hours && {
       part: `${hour(hours.from)} to ${hour(hours.to)} New York time`,

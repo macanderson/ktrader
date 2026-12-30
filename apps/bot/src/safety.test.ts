@@ -1,6 +1,12 @@
 /** What must hold when something around the bot changes or breaks: its code, the signal log, the database, the exchange's answers. */
 import type { BotStatus, EquityPoint, Fill } from "@ktrader/core"
-import { behaviourChecksum, CONTRACT, ruleChecksum } from "@ktrader/core"
+import {
+  behaviourChecksum,
+  checksumLike,
+  CONTRACT,
+  ruleChecksum,
+  tenthsChecksum,
+} from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import type { BotHistory } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
@@ -135,21 +141,137 @@ describe("a run whose code changes", () => {
   })
 })
 
-/** Rewrites the state as a bot saved it that did not know the newer fields. */
-async function forgetNews({ store }: Bench): Promise<void> {
+describe("a run of a rule that buys between 98 and 99 cents", () => {
+  /** The two names that every run has say nothing about how such a rule trades: `needsTenths`. */
+  const HIGH = ruleWith({
+    filters: { price: { min: 98.1, max: 98.9 } },
+    maxEntries: 2,
+    every: 60,
+  })
+  const names = {
+    checksum: ruleChecksum(HIGH),
+    behaviour: behaviourChecksum(HIGH),
+    tenths: tenthsChecksum(HIGH),
+  }
+  const legs = [
+    { id: "high", rule: HIGH, markets: [{ series: "TEST", share: 1 }] },
+  ]
+
+  /** One contract is held, and the next one is due in the next minute. */
+  async function holdOne(plan?: "set") {
+    const desk = bench()
+    const before = desk.trader("a", { series: { updown: "TEST" } })
+    desk.list(market())
+    desk.quote(TICKER, 98.4, 98.5)
+    await desk.arm(HIGH, plan && { plan: { kind: "set", legs } })
+    for (let n = 0; n < 20 && desk.sends.length === 0; n++)
+      await desk.run(TICK_MS)
+    expect(desk.sends).toHaveLength(1)
+    before.leave()
+    await desk.run(2_000)
+    return { desk, run: before.state?.run }
+  }
+
+  /** What a bot with this code does with the run in the next minute. */
+  async function goOn(desk: Bench, code: Partial<TraderOptions> = {}) {
+    const after = desk.trader("b", { series: { updown: "TEST" }, ...code })
+    desk.list(market())
+    for (let n = 0; n < 32; n++) {
+      desk.quote(TICKER, 98.4, 98.5)
+      await desk.run(2_000)
+    }
+    return { status: await desk.status(), run: after.state?.run }
+  }
+
+  it("freezes a third name, for the one rule and for a strategy of a set", async () => {
+    expect((await holdOne()).run).toMatchObject(names)
+    expect((await holdOne("set")).run).toMatchObject({
+      ...names,
+      legs: [{ id: "high", ...names }],
+    })
+    // A rule that the older markets make order keeps the two names it always had.
+    const desk = bench()
+    const trader = desk.trader("a")
+    await desk.arm(STOP)
+    await desk.run(2_000)
+    expect(trader.state?.run).toMatchObject({
+      checksum: ruleChecksum(STOP),
+      behaviour: behaviourChecksum(STOP),
+    })
+    expect(trader.state?.run).not.toHaveProperty("tenths")
+  })
+
+  it("goes on with the same code", async () => {
+    const { desk, run } = await holdOne()
+    const after = await goOn(desk)
+    expect(after.status).toMatchObject({ runId: run?.id, state: "running" })
+    expect(desk.sends).toHaveLength(2)
+  })
+
+  it.each(["one rule", "a set"])(
+    "goes on when an older bot froze two names only: %s",
+    async (kind) => {
+      const { desk, run } = await holdOne(kind === "a set" ? "set" : undefined)
+      await rewrite(desk, ({ run: saved }) => {
+        for (const one of [saved, ...(saved.legs ?? [])])
+          Reflect.deleteProperty(one, "tenths")
+      })
+      const after = await goOn(desk)
+      expect(after.status).toMatchObject({ runId: run?.id, state: "running" })
+      expect(after.run).not.toHaveProperty("tenths")
+      expect(desk.sends).toHaveLength(2)
+    }
+  )
+
+  it.each(["one rule", "a set"])(
+    "opens nothing new under code that only the third name tells apart: %s",
+    async (kind) => {
+      const { desk, run } = await holdOne(kind === "a set" ? "set" : undefined)
+      const after = await goOn(desk, {
+        checksumLike: (frozen, rule, sizeOf) =>
+          frozen.startsWith("r3-")
+            ? otherCode(frozen)
+            : checksumLike(frozen, rule, sizeOf),
+      })
+      expect(after.status).toMatchObject({ runId: run?.id, state: "halted" })
+      expect(after.status?.note).toContain("The bot's code has changed")
+      expect(desk.sends).toHaveLength(1)
+    }
+  )
+})
+
+type StoredRun = Record<string, unknown> & { legs?: Record<string, unknown>[] }
+
+/** Changes the saved books as another version of the bot would have written them. */
+async function rewrite(
+  { store }: Bench,
+  change: (state: Record<string, unknown> & { run: StoredRun }) => void
+): Promise<void> {
   const name = "bot/owner/state.json"
   const found = await store.read(name)
   if (!found) throw new Error("There is no state.")
   const state = JSON.parse(new TextDecoder().decode(found.body)) as Record<
     string,
     unknown
-  > & { run: Record<string, unknown> }
-  for (const key of ["pastRuns", "equity", "signalBreak", "shares", "signalOf"])
-    Reflect.deleteProperty(state, key)
-  for (const key of ["limits", "behaviour"])
-    Reflect.deleteProperty(state.run, key)
+  > & { run: StoredRun }
+  change(state)
   await store.compareAndSwap(name, JSON.stringify(state), found.etag)
 }
+
+/** Rewrites the state as a bot saved it that did not know the newer fields. */
+const forgetNews = (desk: Bench): Promise<void> =>
+  rewrite(desk, (state) => {
+    for (const key of [
+      "pastRuns",
+      "equity",
+      "signalBreak",
+      "shares",
+      "signalOf",
+    ])
+      Reflect.deleteProperty(state, key)
+    for (const key of ["limits", "behaviour"])
+      Reflect.deleteProperty(state.run, key)
+  })
 
 describe("while the signal log cannot be written", () => {
   it("the rule still sells, and the log gets its lines later", async () => {

@@ -70,7 +70,7 @@ const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
 
 /** The last result, as the view shows it. */
 function dataOf(
-  { ticket, result, bar, noMoney }: Outcome,
+  { ticket, result, bar, noMoney, fewerDays }: Outcome,
   rules: readonly SavedRuleView[]
 ): BacktestData {
   const { dataset, days, run } = ticket
@@ -92,6 +92,7 @@ function dataOf(
     trials: [],
     bar,
     noMoney,
+    fewerDays,
     hasLocked: dataset.lockedFrom < dataset.to,
   }
 }

@@ -37,6 +37,8 @@ export type FromWorker =
       bar: TriesBar
       /** Why the result has no money in it, in words for the owner. The rule itself could be tested. */
       noMoney?: string
+      /** Why the test covers fewer days than were picked, in words for the owner. */
+      fewerDays?: string
     }
   /** No result. `problem` says why, in words for the owner. */
   | { type: "failed"; runId: string; problem: string }

@@ -138,7 +138,8 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a paper run                                                           |
 | `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                                                                               |
 | `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a paper run                                                                                                    |
-| `startOver(store, owner, now, rule)`                           | Paper only, as one change: a new account with `DEFAULT_MONEY` and `PAPER_LIMITS`, the rule on duty, and the bot on until its owner stops it. Ends the run that is on, a paper run too |
+| `assignSet(store, owner, now, legs)`                           | Several strategies, each on its series with its share of the stake. A bot goes on with them the way it does after `assignRule`                                                        |
+| `startOver(store, owner, now, plan)`                           | Paper only, as one change: a new account with `DEFAULT_MONEY` and `PAPER_LIMITS`, the plan on duty, and the bot on until its owner stops it. Ends the run that is on, a paper run too |
 | `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                                                                              |
 | `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                                                                            |
 | `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                                                                          |
@@ -148,9 +149,13 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
 The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
-sends `startOver` with one click. Its strategy is the first of `BEST_VERSIONS` in
-`packages/core/src/strategy/catalog.ts` that the bot's engine can trade (`bestFor`). The card is
-gone while the bot runs exactly that. To offer a better strategy, put its id first in that list.
+offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`, our best first.
+Each has a button that sends `start_over` with the strategies that the card shows, so one click
+opens one new account that all of them trade. `planOfSetup` in `apps/web/app/bot/setups.ts` takes
+of each strategy the first version that the bot's engine can trade (`bestFor`). A setup that this
+bot cannot trade has no button, and the card says that a newer bot trades it. While the bot runs
+one of the setups, the card is under the tab "Setup" and marks that one. To offer another setup,
+add it to the list. To offer a better version, put its id first in the `versions` of its strategy.
 
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
@@ -253,17 +258,23 @@ limits and the same check of the cash as a real order, and it names the limit th
   log has the reason.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
-  smallest and the largest trade are for one order, so they are not multiplied.
+  smallest and the largest trade are for one order, so they are not multiplied. When two
+  of them buy the same side of one market, one result pays or takes both. So a stake by
+  the edge also counts what the others hold there and have on order: each strategy gets its
+  part, and all of them together no more than one whole stake (`stakeQty`). Two strategies
+  with a half each both buy. With a whole stake each, the second one gets what the first
+  left.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.
 - **A run keeps the way in which it sizes.** The owner's start writes into the run how a
   stake becomes an order (`SizeChoices` in `packages/core/src/money.ts`): to the hundredth
   of a contract, by the measured edge, with the largest trade counted at the most that the
-  order may pay, and for no more than the book offers. A choice that is absent means that the
-  run does without it. So a run that an older bot started goes on with its old sizes when a
-  newer bot takes it over, and the status says `oldSizes` until the owner's next start. A new
-  way to size is a new field there. What a field means never changes.
+  order may pay, for no more than the book offers, and with one stake for all strategies of a
+  set on one market. A choice that is absent means that the run does without it. So a run that
+  an older bot started goes on with its old sizes when a newer bot takes it over, and the
+  status says `oldSizes` until the owner's next start. A new way to size is a new field there.
+  What a field means never changes.
 - **A new paper account** opens when the account value changes or when the owner asks
   to start over. The run ends, and a bot that is on goes on in the new account once
   everything the old one holds has its result. The trade record in the database stays.
@@ -283,6 +294,17 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   cent for each fill. On a hundredth of a contract that is up to a cent for each contract.
   The account pays it. The measure takes the price and the fee from before rounding, because
   the edge of a contract does not depend on the size of its order.
+- **A part that grows** (`grows` on a market of a set) starts at its share and reads
+
+      share = (tests x start + made) / (tests + expected), between 0 and 1
+
+  and the stake is multiplied by that in place of the share times the measure. So it grows to a
+  whole stake while its trades bring in what the rule expects, falls to nothing while they do
+  not, and fades back to where it began. With a start of 1 it is the line above. While the
+  stakes do not follow the edge, it keeps its starting share. A bot without `grows` in its
+  status takes a plan with the field for damaged, so the server refuses it for one. A strategy
+  with several coins that grow from different shares tells of the first in its status.
+
 - **The tests weigh as much as 1,000 orders** (`priorOrders`) that brought in all of the edge
   the rule expects. Without them a few results would decide, because one result is many
   times larger than one edge.
@@ -314,7 +336,7 @@ rule's size also trades while `money` is null.
 **An older bot.** A bot from before there were money settings, from before a limit could
 be switched off, or from before an amount could be a share of the account, takes a
 document that has them for a damaged one and goes off. A bot says in its status what it
-knows (`money`, `openEnds`, `shares`, and its `engine`). For an older one the page writes
+knows (`money`, `openEnds`, `shares`, `sets`, `grows`, and its `engine`). For an older one the page writes
 nothing it cannot read, and shows the command that brings the bot to the commit the web
 app itself runs. Its form then takes sums only, and the presets fill in sums for the
 account value typed there. A strategy that needs a newer engine than the bot has is not
@@ -375,6 +397,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
 | `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
+| `grows`                                                           | True for a bot that knows a part of a set that grows                                                   |
 | `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot |
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
 | `openOrders`, `positions`                                         | As the books have them                                                                                 |
@@ -445,6 +468,16 @@ run when the plan's checksum differs from the one its own code computes, and it
 ends a run when the plan's rule changes under it. So a result that counts was
 made by the rule that was frozen, and by nothing else. The checksum is in the
 `run` line of the signal log and in `status.rule`.
+
+**What a run froze.** Every run, counted or not, keeps the names that the bot's code gave to
+its rule at the start, and so does each strategy of a run that trades several: `ruleChecksum`
+(r1-), `behaviourChecksum` (r2-), and for a rule that `needsTenths` also `tenthsChecksum`
+(r3-). The markets behind the first two stand at whole cents from 2 to 98, so they say nothing
+about a rule that only buys above 98¢ or below 2¢. A bot whose code gives another name than
+the frozen one manages what the run holds and opens nothing new until the owner starts it
+again. `checksumLike` makes each name in the way of the frozen one. So a name of one kind
+never changes: another way to look at a rule is another kind, in a field of its own, which an
+older bot reads past.
 
 ### The paper run
 

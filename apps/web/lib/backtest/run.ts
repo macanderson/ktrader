@@ -4,6 +4,7 @@
  * tries so far ask of the result. Every number is the engine's.
  */
 import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
+import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import { backtestProblem, runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
@@ -13,6 +14,7 @@ import type { DayView, RunTicket } from "./api"
 import { calendarOf } from "./calendar"
 import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
+import { nightlyDaysOf, nightlyDaysWords } from "./nights"
 
 /** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
 const AT_ONCE = 3
@@ -91,14 +93,19 @@ export async function runTicket(
   }
 
   post({ type: "running", runId })
-  const markets = byDay.flat()
+  const loadedMarkets = byDay.flat()
+  const isTested = ({ closeTs }: MarketBars): boolean =>
+    closeTs > dataset.lockedFrom === run.locked
+  const nights = nightlyDaysOf(run.rule, loadedMarkets.filter(isTested))
+  const fewerDays = nights && nightlyDaysWords(nights)
+  if (nights?.ready === 0 && fewerDays)
+    return post({ type: "failed", runId, problem: fewerDays })
+  const markets = nights ? loadedMarkets.filter(hasNightlyOdds) : loadedMarkets
   let input: BacktestInput
   let result: BacktestResult
   let noMoney: string | undefined
   try {
-    const tested = markets.filter(
-      ({ closeTs }) => closeTs > dataset.lockedFrom === run.locked
-    )
+    const tested = markets.filter(isTested)
     // A size that this data cannot give must not cost the result of a rule that runs without it.
     // What is wrong with the rule itself is said first, by the engine.
     const canRun = backtestProblem(run.rule, tested) === null
@@ -129,6 +136,7 @@ export async function runTicket(
     result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
     bar,
     ...(noMoney !== undefined && { noMoney }),
+    ...(fewerDays && { fewerDays }),
   })
   if (checks) await postChecks(runId, input, post)
 }

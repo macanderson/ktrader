@@ -97,6 +97,7 @@ import {
   hasOldSizes,
   moneyOf,
   moneySizer,
+  needsTenths,
   NEW_RUN_SIZES,
   ruleSizer,
   sizeStep,
@@ -115,6 +116,7 @@ import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
+  growsFrom,
   legsKey,
   marketOf,
   orderPrefix,
@@ -127,6 +129,7 @@ import type {
   DefaultSeries,
   LegStatus,
   PlanLeg,
+  PlanMarket,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
@@ -183,6 +186,7 @@ import {
 import type { NewOrder } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
+import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { withinBook } from "@ktrader/core/rules/within-book"
 import {
   NEW_RULE_STATE,
@@ -261,6 +265,7 @@ import {
   settleEdge,
 } from "./edge"
 import {
+  atStake,
   heldByBot,
   heldByLeg,
   legOfOrder,
@@ -269,6 +274,7 @@ import {
   ownChange,
   partFill,
   partResult,
+  partSale,
   roleOf,
   sellable,
   together,
@@ -1463,11 +1469,22 @@ export class Trader {
     return checksum
   }
 
+  /** The names that a run freezes a rule under at its start. An older bot reads past `tenths`. */
+  private namesOf(rule: SavedRun["rule"], sizes: SizeChoices) {
+    return {
+      checksum: this.checksumOf(rule, "r1-", sizes),
+      behaviour: this.checksumOf(rule, "r2-", sizes),
+      ...(needsTenths(rule) && {
+        tenths: this.checksumOf(rule, "r3-", sizes),
+      }),
+    }
+  }
+
   /** Why this code is not the code that the run started with. Null when it decides the same. */
   private codeChange(run: TradedRun): string | null {
     // A run of several strategies froze each of them.
-    for (const { rule, checksum, behaviour } of run.legs ?? [run])
-      for (const frozen of [checksum, behaviour]) {
+    for (const { rule, checksum, behaviour, tenths } of run.legs ?? [run])
+      for (const frozen of [checksum, behaviour, tenths]) {
         if (frozen === undefined) continue
         // The size in the rule is part of the name, so it is read the way this run reads it.
         const mine = this.checksumOf(rule, frozen, sizesOf(run))
@@ -1549,7 +1566,7 @@ export class Trader {
           const { positions, askedAt } = news
           if (this.venueState === "ready")
             look.list = { positions, since: askedAt, from: news }
-          this.takeCash(look, news.cash, news.askedAt, news.positions)
+          const { bookedAt } = this
           const tickers = this.comparable(look, news.positions, news.askedAt)
           const problem = positionMismatch(
             draft.account,
@@ -1581,6 +1598,8 @@ export class Trader {
             const { positionsMs, recheckMs } = this.timing
             this.asked.set("positions", now - positionsMs + recheckMs)
           }
+          // After a trade by hand that this answer showed: its cash has paid for that trade already.
+          this.takeCash(look, news.cash, askedAt, positions, bookedAt)
           break
         }
         case "saved history": {
@@ -1653,12 +1672,15 @@ export class Trader {
    * order that waits in the book is no reason to wait: it moves no cash before it
    * trades. And the first balance after a refusal for lack of money always counts:
    * the exchange has said that the books' number is wrong.
+   *
+   * @param bookedAt When something was last booked that this answer did not show itself.
    */
   private takeCash(
     look: Look,
     cash: Micros | null,
     askedAt: number,
-    theirs: readonly Position[]
+    theirs: readonly Position[],
+    bookedAt = this.bookedAt
   ): void {
     const { draft, held, now } = look
     if (draft.mode === "paper") return
@@ -1667,7 +1689,7 @@ export class Trader {
       return
     }
     const wasShort = this.cash.hear(cash, askedAt, now)
-    if (this.bookedAt > askedAt) return
+    if (bookedAt > askedAt) return
     const isApart = this.holdsApart(look, theirs)
     // The exchange tells its cash to a hundredth of a cent, and the books count finer. Books that say the same are left alone.
     const { cash: mine } = draft.account
@@ -1813,14 +1835,24 @@ export class Trader {
       const leg = set === null ? null : legOfOrder(set, fill)
       const buyer = orderPrefix(runId, leg)
       const held = boughtOn(draft, ticker)
+      const booked =
+        set === null
+          ? partSale(
+              draft.parts,
+              { id: runId, every: this.everyOf(draft, runId) },
+              fill,
+              {
+                byBot: heldByBot(draft.shares, ticker),
+                byRun: draft.shares[ticker]?.[runId] ?? flatPosition(ticker),
+              },
+              result
+            )
+          : partFill(draft.parts, set, fill, result)
+      draft.parts = booked.parts
+      this.creditLegs(look, booked.gains)
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
       const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
-      if (set !== null) {
-        const booked = partFill(draft.parts, set, fill, result)
-        draft.parts = booked.parts
-        this.creditLegs(look, booked.gains)
-      }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
         draft.edge = noteRounding(
@@ -1942,6 +1974,14 @@ export class Trader {
     if (run?.id === runId) return run.legs ? run : null
     const plan: unknown = pastRuns.find(({ row }) => row.id === runId)?.row.plan
     return isSetPlan(plan) ? { id: runId, legs: plan.legs } : null
+  }
+
+  /** The seconds between two purchases of a run of one rule. Undefined when the rule also sells. A damaged document may have left its plan in any shape. */
+  private everyOf({ run, pastRuns }: Books, runId: string): Rule["every"] {
+    if (run?.id === runId) return run.rule.every
+    const plan: { kind?: unknown; rule?: Pick<Rule, "every"> } | undefined =
+      pastRuns.find(({ row }) => row.id === runId)?.row.plan
+    return plan?.rule?.every
   }
 
   /**
@@ -2536,15 +2576,14 @@ export class Trader {
     const { draft, now, limits } = look
     this.closeRun(look)
     const sizes = nextSizes(draft.run, this.control.armedTs)
-    const checksum = frozen ?? this.checksumOf(rule, "r1-", sizes)
-    const behaviour = this.checksumOf(rule, "r2-", sizes)
+    const { behaviour, tenths, ...names } = this.namesOf(rule, sizes)
+    const checksum = frozen ?? names.checksum
     const legs: RunLeg[] | undefined = set?.map(
       ({ id, rule: own, markets }) => ({
         id,
         rule: own,
         markets,
-        checksum: this.checksumOf(own, "r1-", sizes),
-        behaviour: this.checksumOf(own, "r2-", sizes),
+        ...this.namesOf(own, sizes),
       })
     )
     const { account, run: last } = draft
@@ -2570,6 +2609,7 @@ export class Trader {
       limits,
       limitsKey: limitSettings(this.control),
       behaviour,
+      ...(tenths && { tenths }),
       ...(legs && { legs }),
       ...(last?.comeback && { cameBackAfter: last.comeback.tries }),
       sizes,
@@ -3036,13 +3076,21 @@ export class Trader {
    * What the settled trades of one strategy say right now. Read at the full hour,
    * so that the stakes and the status go by the same number and the status is not
    * written again for every second that an old trade fades.
+   *
+   * @param from Where the stake of a part that grows began (`growsFrom`).
    */
   private edgeOf(
     { edge }: Books,
     tally: string,
-    now: number
+    now: number,
+    from = 1
   ): ReturnType<typeof readEdge> {
-    return readEdge(edge.tallies[tally], now - (now % HOUR_MS), this.following)
+    return readEdge(
+      edge.tallies[tally],
+      now - (now % HOUR_MS),
+      this.following,
+      from
+    )
   }
 
   /**
@@ -3099,14 +3147,20 @@ export class Trader {
     return tally === null ? null : this.edgeWords(books, tally, now)
   }
 
-  private edgeWords(books: Books, tally: string, now: number): EdgeStatus {
+  private edgeWords(
+    books: Books,
+    tally: string,
+    now: number,
+    from = 1
+  ): EdgeStatus {
     const money = moneyOf(this.control)
     const { run } = books
     const sizes = run?.endedTs === null ? sizesOf(run) : NEW_RUN_SIZES
     const follows =
       money !== null && followsEdge(money) && sizes.followsEdge === true
-    const reading = this.edgeOf(books, tally, now)
-    return { ...reading, follows, sentence: edgeSentence(reading, follows) }
+    const reading = this.edgeOf(books, tally, now, from)
+    const sentence = edgeSentence(reading, follows, from)
+    return { ...reading, follows, sentence }
   }
 
   /** For the status: each strategy of the last run with what it made and how much of its edge arrived. */
@@ -3120,7 +3174,13 @@ export class Trader {
       edge:
         moneyOf(this.control) === null
           ? null
-          : this.edgeWords(books, tallyKey(run.mode, rule, id), now),
+          : this.edgeWords(
+              books,
+              tallyKey(run.mode, rule, id),
+              now,
+              // A strategy has one tally and one line: where its parts began at different shares, it tells of the first that grows.
+              markets.map(growsFrom).find((from) => from < 1)
+            ),
     }))
   }
 
@@ -3129,15 +3189,15 @@ export class Trader {
     return legsOfRun(run, this.options.series ?? {})
   }
 
-  /** Every market that a run trades, once for each of its strategies, with the share of the stake that the strategy gets there. */
+  /** Every market that a run trades, once for each of its strategies, with what the strategy names for it: its share of the stake, and whether that grows. */
   private tradedMarkets(
     run: TradedRun
-  ): { leg: TradedLeg; spec: MarketSpec; share: number }[] {
+  ): { leg: TradedLeg; spec: MarketSpec; market: PlanMarket }[] {
     const specs = [...this.specs.values()]
     return this.legsOf(run).flatMap((leg) =>
       specs.flatMap((spec) => {
         const market = marketOf(leg, spec)
-        return market === null ? [] : [{ leg, spec, share: market.share }]
+        return market === null ? [] : [{ leg, spec, market }]
       })
     )
   }
@@ -3185,6 +3245,63 @@ export class Trader {
     }
   }
 
+  /**
+   * What a strategy may buy on a market: the owner's stake, times the share that it
+   * gets there. One result pays or takes everything that the account holds on a
+   * market. So the stake also counts what other strategies hold and have on order
+   * there, and what a person bought by hand. In a set that an older bot started
+   * without `oneStake`, it counts of these only what a person bought.
+   *
+   * @param tally What names the measured edge of the strategy.
+   * @param view What the strategy sees: its own position.
+   * @param held What the account holds there.
+   */
+  private stakeOf(
+    { draft, now }: Look,
+    run: TradedRun,
+    {
+      leg,
+      market,
+      tally,
+    }: { leg: TradedLeg; market: PlanMarket; tally: string },
+    view: MarketView,
+    held: Position
+  ): EntrySizer | undefined {
+    const money = moneyOf(this.control)
+    const sizes = sizesOf(run)
+    if (money === null) return shareSizer(ruleSizer(sizes), market.share)
+    const { ticker } = held
+    const worth = accountValue(draft.account.cash, openPositions(draft.account))
+    const from = growsFrom(market)
+    const read = this.edgeOf(draft, tally, now, from).share
+    const follows = followsEdge(money) && sizes.followsEdge === true
+    // What a part that grows reads is its share itself, so no edge comes off it a second time.
+    const { edge, share } =
+      from < 1
+        ? { edge: 1, share: follows ? read : market.share }
+        : { edge: read, share: market.share }
+    if (leg.id !== null && sizes.oneStake) {
+      const others = openOrders(draft.ledger).filter(
+        (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id
+      )
+      return moneySizer(
+        money,
+        worth,
+        { edge, share, held: atStake(held, others) },
+        sizes
+      )
+    }
+    const stake = moneySizer(money, worth, { edge, share }, sizes)
+    const byHand = unowned(
+      held,
+      leg.id === null ? draft.shares : draft.parts,
+      ticker
+    )
+    return byHand.qty === 0
+      ? stake
+      : sizedWith(stake, together(view.position, byHand))
+  }
+
   /** The book of a market as the next order of this look finds it. Null when there is none. */
   private bookFor({ draft }: Look, view: MarketView): Book | null {
     const book = this.books.get(view.spec.ticker) ?? null
@@ -3198,7 +3315,7 @@ export class Trader {
     if (!run) return
     const money = moneyOf(this.control)
     const sizes = sizesOf(run)
-    for (const { leg, spec, share } of this.tradedMarkets(run)) {
+    for (const { leg, spec, market } of this.tradedMarkets(run)) {
       if (spec.status !== "open") continue
       if (now >= spec.closeTs) continue
       const { rule } = leg
@@ -3236,26 +3353,7 @@ export class Trader {
         }
         if (view.position.qty === 0) continue
       }
-      // The stake is the owner's, times the share that this strategy gets on this market.
-      const stake =
-        money === null
-          ? shareSizer(ruleSizer(sizes), share)
-          : moneySizer(
-              money,
-              accountValue(draft.account.cash, openPositions(draft.account)),
-              { edge: this.edgeOf(draft, tally, now).share, share },
-              sizes
-            )
-      // What the account holds there and no strategy bought is bought already, for every strategy that asks.
-      const byNone = unowned(
-        draft.account.positions[ticker],
-        leg.id === null ? draft.shares : draft.parts,
-        ticker
-      )
-      const wanted =
-        byNone.qty === 0
-          ? stake
-          : sizedWith(stake, together(view.position, byNone))
+      const wanted = this.stakeOf(look, run, { leg, market, tally }, view, held)
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
       // without what the orders before it will take. A run that counts keeps the size in its rule.
       const sizer =
@@ -4549,6 +4647,7 @@ export class Trader {
       openEnds: true,
       shares: true,
       sets: true,
+      grows: true,
       engine: ENGINE_VERSION,
       // The page puts them beside the profit as it was booked.
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
@@ -4570,7 +4669,9 @@ export class Trader {
       // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
         !(run.counted && run.rule.size.kind === "contracts") &&
-        hasOldSizes(sizesOf(run)) && { oldSizes: true }),
+        hasOldSizes(sizesOf(run), run.legs !== undefined) && {
+          oldSizes: true,
+        }),
       ...(nights && { nights }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.

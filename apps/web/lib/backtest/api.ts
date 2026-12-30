@@ -10,11 +10,10 @@ import type {
   BacktestVerdict,
   CalendarEvent,
   DatasetInfo,
-  Micros,
   Reaction,
   Rule,
 } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import type { RunMoney } from "@ktrader/core/account"
 
 /** One day of a dataset: one file to load. */
 export interface DayView {
@@ -71,15 +70,6 @@ export type RunEnd =
     }
   /** It ended before it showed a result: it was stopped, or the data lacks what the rule needs. Such a run is not a try. */
   | { kind: "problem"; ts: number; problem: string }
-
-/** The money of a run in short: what an account started with, what it ended with and over how many days. */
-export interface RunMoney {
-  start: Micros
-  end: Micros
-  days: number
-  /** Null while there are too few days to score. Missing in a run from before the scores. */
-  kScores?: KScores | null
-}
 
 /** One line of the record of runs. Written when the run starts, before any data is handed out. */
 export interface RunView {

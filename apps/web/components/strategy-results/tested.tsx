@@ -43,6 +43,7 @@ export function TestedStrategy({
             label={result.title}
             assigned={result.row.assigned}
             isPaperRun={result.isPaperRun}
+            strategiesOn={result.strategiesOn}
             onAssigned={again}
           />
         </div>

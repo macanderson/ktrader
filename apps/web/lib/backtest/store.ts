@@ -9,6 +9,7 @@
  * when they arrive. The run itself is over by then, so the next one may start.
  */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
+import { runMoneyOf } from "@ktrader/core/account"
 import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
@@ -66,6 +67,8 @@ export interface Outcome {
   bar: TriesBar
   /** Why the result has no money in it, in words for the owner. */
   noMoney?: string
+  /** Why the test covers fewer days than were picked, in words for the owner. */
+  fewerDays?: string
   /**
    * How far the result can be trusted. "working" while its worker is still at it,
    * null when it could not be worked out. Other money changes no trade of the rule,
@@ -280,12 +283,7 @@ export function createBench({
       stats: result.all,
       verdict: result.verdict,
       ...(result.account && {
-        account: {
-          start: result.account.settings.start,
-          end: result.account.end,
-          days: result.account.days,
-          kScores: result.account.kScores,
-        },
+        account: runMoneyOf(result.account),
       }),
     })
     // Another run may have finished since. Its result is not this one's to mark.
@@ -342,7 +340,7 @@ export function createBench({
       case "failed":
         return giveUp(ticket, "failed", message.problem)
       case "done": {
-        const { result, bar, noMoney } = message
+        const { result, bar, noMoney, fewerDays } = message
         const before = state.outcome
         // The server has this run already, or is being told about it.
         if (isRecount && before) {
@@ -350,7 +348,7 @@ export function createBench({
           endWorker()
           return set({
             progress: { phase: "idle" },
-            outcome: { ...before, result, bar, noMoney },
+            outcome: { ...before, result, bar, noMoney, fewerDays },
             note: null,
           })
         }
@@ -364,6 +362,7 @@ export function createBench({
           result,
           bar,
           noMoney,
+          fewerDays,
           checks: "working",
           saved: "saving",
         }

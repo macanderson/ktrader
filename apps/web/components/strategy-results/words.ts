@@ -4,7 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import type { KScores, RunMoney } from "@ktrader/core/account"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -60,16 +60,58 @@ export function kScoreWords({
   }
 }
 
-/** The scores of a strategy: those of its newest backtest. Null when that run worked none out. */
-export const scoresOf = ({
-  backtested,
-}: Pick<StrategyRow, "backtested">): KScores | null =>
-  backtested?.account?.kScores ?? null
+/** A test with a day of its own: your newest backtest, or a nightly test. */
+export interface DatedTest {
+  kind: "backtest" | "nightly"
+  /** Null for data that is no series of Kalshi's. */
+  series: string | null
+  market: string | null
+  ts: number
+  stats: BacktestStats
+  tradesADay: number | null
+  account: RunMoney | null
+}
+
+type Tests = Pick<StrategyRow, "backtested" | "nightly">
+
+const mine = (backtested: StrategyRow["backtested"]): DatedTest | null =>
+  backtested && { kind: "backtest", ...backtested }
+
+/** The nightly tests that made numbers, Bitcoin first. */
+const nightTests = (nightly: StrategyRow["nightly"]): DatedTest[] =>
+  nightly.flatMap(({ series, market, line }) =>
+    line !== null && !("problem" in line)
+      ? [{ kind: "nightly", series, market, ...line }]
+      : []
+  )
+
+const newerOf = (
+  a: DatedTest | null | undefined,
+  b: DatedTest | null | undefined
+): DatedTest | null => (a && b ? (a.ts > b.ts ? a : b) : (a ?? b ?? null))
+
+/**
+ * The newest test of a strategy: your backtest or the night's, whichever is newer.
+ * The night's is the one on the coin of your backtest, and without one on the first
+ * coin with a trade.
+ */
+export function newestTest({ backtested, nightly }: Tests): DatedTest | null {
+  const nights = nightTests(nightly)
+  const night =
+    nights.find(({ series }) => series === backtested?.series) ??
+    nights.find(({ stats }) => stats.trades > 0) ??
+    nights[0]
+  return newerOf(mine(backtested), night)
+}
+
+/** The scores of a strategy: those of its newest test. Null when that test worked none out. */
+export const scoresOf = (row: Tests): KScores | null =>
+  newestTest(row)?.account?.kScores ?? null
 
 /** The numbers that a strategy's bots are measured against on one coin. */
 export interface TestOf {
-  /** Followed day by day on Kalshi's prices, or the newest run on the Backtest page. */
-  kind: "followed" | "backtest"
+  /** Followed day by day on Kalshi's prices, or a test like the Backtest page's: yours or a night's. */
+  kind: "followed" | DatedTest["kind"]
   stats: BacktestStats
   tradesADay: number | null
 }
@@ -80,12 +122,14 @@ const hasTrades = <T extends { stats: BacktestStats }>(
 
 /**
  * The test of a strategy on one coin. The days that were followed count before a
- * backtest: there are more of them, and nobody picked them. A backtest counts for the
- * coin whose prices it ran on, and for every coin when its data names none.
+ * test like the Backtest page's: there are more of them, and nobody picked them. Else the
+ * newer of your backtest and the night's test. A backtest counts for the coin whose
+ * prices it ran on, and for every coin when its data names none.
  */
 export function testOf(
   { series, followed }: Pick<OnCoin, "series" | "followed">,
-  backtested: StrategyRow["backtested"]
+  backtested: StrategyRow["backtested"],
+  nightly: StrategyRow["nightly"] = []
 ): TestOf | null {
   if (hasTrades(followed))
     return {
@@ -93,14 +137,22 @@ export function testOf(
       stats: followed.stats,
       tradesADay: followed.tradesADay,
     }
-  return hasTrades(backtested) &&
+  const own =
+    hasTrades(backtested) &&
     (backtested.series === null || backtested.series === series)
-    ? {
-        kind: "backtest",
-        stats: backtested.stats,
-        tradesADay: backtested.tradesADay,
-      }
-    : null
+      ? mine(backtested)
+      : null
+  const night = nightTests(nightly).find(
+    (one) => one.series === series && one.stats.trades > 0
+  )
+  const test = newerOf(own, night)
+  return (
+    test && {
+      kind: test.kind,
+      stats: test.stats,
+      tradesADay: test.tradesADay,
+    }
+  )
 }
 
 /** Whether its test is the days that were followed on some coin. The newest backtest stands in while it is not. */
@@ -124,24 +176,37 @@ const LINE_NAMES: Record<BotSide, string> = {
 
 /**
  * The lines of the table, coin by coin: the test on a coin, then each bot that traded
- * there. A strategy that nobody followed begins with its newest backtest. Only what has
- * a trade with a result gets a line.
+ * there. A strategy that nobody followed begins with its newest backtest and its nightly
+ * tests, the newer of the two for a coin that has both. Only what has a trade with a
+ * result gets a line.
  */
 export function resultLines({
   coins,
   backtested,
-}: Pick<StrategyRow, "coins" | "backtested">): ResultLine[] {
+  nightly,
+}: Pick<StrategyRow, "coins" | "backtested" | "nightly">): ResultLine[] {
   const lines: ResultLine[] = []
-  if (!isFollowed({ coins }) && hasTrades(backtested))
-    lines.push({
-      key: "backtest",
-      name:
-        backtested.market === null
-          ? "Backtest"
-          : `${backtested.market} backtest`,
-      stats: backtested.stats,
-      tradesADay: backtested.tradesADay,
-    })
+  if (!isFollowed({ coins })) {
+    const own = hasTrades(backtested) ? backtested : null
+    const nights = nightTests(nightly).filter(
+      ({ series, ts, stats }) =>
+        stats.trades > 0 && !(own?.series === series && own.ts > ts)
+    )
+    if (own && !nights.some(({ series }) => series === own.series))
+      lines.push({
+        key: "backtest",
+        name: own.market === null ? "Backtest" : `${own.market} backtest`,
+        stats: own.stats,
+        tradesADay: own.tradesADay,
+      })
+    for (const { series, market, stats, tradesADay } of nights)
+      lines.push({
+        key: `${series} nightly`,
+        name: `${market} nightly test`,
+        stats,
+        tradesADay,
+      })
+  }
   for (const { series, name, followed, traded } of coins) {
     if (hasTrades(followed))
       lines.push({
@@ -189,13 +254,17 @@ export function testWords({
   ref,
   coins,
   backtested,
-}: Pick<StrategyRow, "ref" | "coins" | "backtested">): string {
+  nightly,
+}: Pick<StrategyRow, "ref" | "coins" | "backtested" | "nightly">): string {
   const tested = (stats: BacktestStats): string =>
     `${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
   for (const { name, followed } of coins)
     if (hasTrades(followed))
       return `From ${dayOfYear(followed.from)} to ${dayOfYear(followed.through)} its test on ${name} ${tested(followed.stats)}`
-  if (hasTrades(backtested)) {
+  const newest = newestTest({ backtested, nightly })
+  if (newest?.kind === "nightly" && newest.stats.trades > 0)
+    return `The nightly test of ${dayOfYear(newest.ts)} on ${newest.market} ${tested(newest.stats)}`
+  if (newest?.kind === "backtest" && hasTrades(backtested)) {
     const on = `on ${dayOfYear(backtested.ts)}${pricesOf(backtested)}`
     return backtested.count > 1
       ? `The newest of its ${backtested.count.toLocaleString("en-US")} backtests, ${on}, ${tested(backtested.stats)}`
@@ -204,7 +273,8 @@ export function testWords({
   const since = coins.flatMap(({ followed }) => followed?.from ?? [])
   if (since.length > 0)
     return `No trade in its test since ${dayOfYear(Math.min(...since))}.`
-  if (backtested !== null) return "Its newest backtest ended without a trade."
+  if (newest !== null)
+    return `Its newest ${newest.kind === "nightly" ? "nightly test" : "backtest"} ended without a trade.`
   return ref.startsWith("version:")
     ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
     : "No saved test yet. Test it on the Backtest page."
@@ -223,37 +293,38 @@ export function backtestWords(
   return `${counted(count, "backtest")}, the newest on ${dayOfYear(ts)}${pricesOf(backtested)}: ${result}.`
 }
 
-/** What a sum of money became in the newest backtest, and with whose prices. Null when that run did not work it out. */
+/** What a sum of money became in the newest test, which test that is, and with whose prices. Null when it did not work it out. */
 export function moneyWords(
-  backtested: StrategyRow["backtested"]
+  row: Tests
 ): { became: string; where: string } | null {
-  if (backtested === null || backtested.account === null) return null
-  const { start, end, days } = backtested.account
+  const test = newestTest(row)
+  if (!test?.account) return null
+  const { start, end, days } = test.account
   return {
     became: `${became(start, end)} in ${counted(Math.round(days), "day")}`,
-    where: `in the newest backtest${pricesOf(backtested)}, with the trade size picked there`,
+    where:
+      test.kind === "nightly"
+        ? `in the nightly test of ${dayOfYear(test.ts)}${pricesOf(test)}, with the trade size that the Backtest page opens with`
+        : `in the newest backtest${pricesOf(test)}, with the trade size picked there`,
   }
 }
 
 /** One bot against the test on one coin. */
 export const comparisonOf = (
-  { backtested }: Pick<StrategyRow, "backtested">,
+  { backtested, nightly }: Tests,
   coin: OnCoin,
   side: BotSide
 ): Comparison =>
   compareWithTest(
     coin.traded[side]?.each ?? null,
-    testOf(coin, backtested)?.stats ?? null
+    testOf(coin, backtested, nightly)?.stats ?? null
   )
 
 const SIDES = ["real", "paper"] as const
 const SAYS_MUCH: readonly Comparison["kind"][] = ["behind", "in_line", "ahead"]
 
 /** The bot that the sentence about one coin is about: real money first, unless only the paper bot has something to say. */
-export function comparedSide(
-  row: Pick<StrategyRow, "backtested">,
-  coin: OnCoin
-): BotSide {
+export function comparedSide(row: Tests, coin: OnCoin): BotSide {
   const kindOf = (side: BotSide) => comparisonOf(row, coin, side).kind
   return (
     SIDES.find((side) => SAYS_MUCH.includes(kindOf(side))) ??
@@ -269,7 +340,7 @@ export function comparedSide(
  * `side` is the bot of the page, where the page is about one.
  */
 export function comparisons(
-  row: Pick<StrategyRow, "coins" | "backtested">,
+  row: Pick<StrategyRow, "coins" | "backtested" | "nightly">,
   side?: BotSide
 ): string[] {
   const sides = side === undefined ? SIDES : [side]
@@ -279,6 +350,7 @@ export function comparisons(
   if (traded.length === 0) {
     const hasTest =
       hasTrades(row.backtested) ||
+      nightTests(row.nightly).some(({ stats }) => stats.trades > 0) ||
       row.coins.some(({ followed }) => hasTrades(followed))
     return [
       compareWords(
@@ -354,43 +426,87 @@ export const testAddress = (ref: StrategyRow["ref"]): string | null =>
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 
-/** One strategy in the table "Every strategy, best first". */
+/** One strategy on one coin in the table "Every strategy, best first". */
 export interface RankedLine {
+  /** Tells the line from all the others. */
+  key: string
+  /** Lines of one strategy share it, and stand together. */
   ref: StrategyRow["ref"]
   name: string
-  /** The coin of the backtest behind the scores. Null when there is none, or its data names none. */
+  /** The coin of the test. Null when nothing tested it, or its data names none. */
   coin: string | null
   /** Null when nothing scored it. */
-  scored: { scores: KScores; became: string; days: number } | null
+  scored: { scores: KScores; became: string } | null
+  /** How many days the test had. Null when nothing tested it. */
+  days: number | null
   /** Why it has no scores, where it has none. */
   unscored: string
+  /** Whether no nightly test stands behind the line, so your newest backtest does. */
+  isBacktest: boolean
 }
 
-/** What a backtest that has no scores lacks. */
-export const unscoredWords = (
-  backtested: StrategyRow["backtested"]
-): string => {
-  const account = backtested?.account
-  if (!account) return "Not tested yet"
-  return account.kScores === null ? "Too few days to score" : "Not scored yet"
+/** What a test without scores lacks. */
+const lacks = (test: DatedTest | null): string => {
+  if (!test?.account) return "Not tested yet"
+  return test.account.kScores === null
+    ? "Too few days to score"
+    : "Not scored yet"
 }
 
-function rankedLine(row: StrategyRow, name: string): RankedLine {
-  const scores = scoresOf(row)
+/** What stands in place of the K scores of a strategy without any. */
+export function noScoresWords(row: Tests): string {
+  const test = newestTest(row)
+  const [problem] = row.nightly.flatMap(({ line }) =>
+    line !== null && "problem" in line ? [line.problem] : []
+  )
+  if (!test?.account && problem !== undefined)
+    return `K scores: none. ${problem}`
+  return `K scores: ${lacks(test).toLowerCase()}.`
+}
+
+function lineOf(
+  { ref }: StrategyRow,
+  name: string,
+  coin: string | null,
+  test: DatedTest | null,
+  problem: string | null = null
+): RankedLine {
+  const account = test?.account ?? null
+  const scores = account?.kScores ?? null
   return {
-    ref: row.ref,
+    key: `${ref} ${coin ?? ""}`,
+    ref,
     name,
-    coin: row.backtested?.market ?? null,
-    scored:
-      scores === null
-        ? null
-        : {
-            scores,
-            became: became(scores.start, scores.middle),
-            days: Math.round(row.backtested?.account?.days ?? 0),
-          },
-    unscored: unscoredWords(row.backtested),
+    coin,
+    scored: scores && {
+      scores,
+      became: became(scores.start, scores.middle),
+    },
+    days: account && Math.round(account.days),
+    unscored: account === null && problem !== null ? problem : lacks(test),
+    isBacktest: test?.kind === "backtest",
   }
+}
+
+/**
+ * A line for every series with saved days that the strategy trades. The night's test
+ * stands there, so that every line goes by the same money. A line without one falls
+ * back to your newest backtest of that coin.
+ */
+function linesOfRow(row: StrategyRow, name: string): RankedLine[] {
+  const own = mine(row.backtested)
+  if (row.nightly.length === 0)
+    return [lineOf(row, name, own?.market ?? null, own)]
+  return row.nightly.map(({ series, market, line }) => {
+    const [night] = nightTests([{ series, market, line }])
+    return lineOf(
+      row,
+      name,
+      market,
+      night ?? (own?.series === series ? own : null),
+      line !== null && "problem" in line ? line.problem : null
+    )
+  })
 }
 
 /** Every strategy of the page, whatever its tests say, in the order of the page. */
@@ -399,27 +515,36 @@ export const rankedLines = ({
   own,
 }: Pick<StrategiesRead, "strategies" | "own">): RankedLine[] => [
   ...strategies.flatMap(({ name, rows }) =>
-    rows.map((row, at) =>
-      rankedLine(row, `${name} ${at + 1}: ${row.name ?? ""}`)
+    rows.flatMap((row, at) =>
+      linesOfRow(row, `${name} ${at + 1}: ${row.name ?? ""}`)
     )
   ),
-  ...own.map((row) => rankedLine(row, row.name ?? "A rule that a bot traded")),
+  ...own.flatMap((row) =>
+    linesOfRow(row, row.name ?? "A rule that a bot traded")
+  ),
 ]
 
 export type ScoreName = "profit" | "safety"
 
 /**
- * The higher score first, and among equals the higher of the other one. Those
- * without scores stand at the end, in the order of the page.
+ * The lines of one strategy stand together, its best coin first. The strategies
+ * stand by their best coin: the higher score first, and among equals the higher of
+ * the other one. What has no scores stands at the end, in the order of the page.
  */
 export function bestFirst(
   lines: readonly RankedLine[],
   by: ScoreName
 ): RankedLine[] {
   const then: ScoreName = by === "profit" ? "safety" : "profit"
-  return [...lines].sort((a, b) => {
-    const [one, two] = [a.scored?.scores, b.scored?.scores]
+  const compare = (a?: RankedLine, b?: RankedLine): number => {
+    const [one, two] = [a?.scored?.scores, b?.scored?.scores]
     if (!one || !two) return Number(!one) - Number(!two)
     return two[by] - one[by] || two[then] - one[then]
-  })
+  }
+  const groups = new Map<string, RankedLine[]>()
+  for (const line of lines)
+    groups.set(line.ref, [...(groups.get(line.ref) ?? []), line])
+  return Array.from(groups.values(), (group) => group.sort(compare))
+    .sort((a, b) => compare(a[0], b[0]))
+    .flat()
 }

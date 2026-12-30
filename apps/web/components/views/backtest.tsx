@@ -54,7 +54,8 @@ import { PageHeader } from "@/components/page-header"
 import { KScoresView } from "@/components/strategy-results/k-scores"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
-import type { MissingEvents, RunMoney } from "@/lib/backtest/api"
+import type { MissingEvents } from "@/lib/backtest/api"
+import type { RunMoney } from "@ktrader/core/account"
 import { missingCount, missingWords } from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
 import {
@@ -77,6 +78,8 @@ export interface BacktestData {
   hasLocked?: boolean
   /** Why the result has no money in it, in words for the owner. */
   noMoney?: string
+  /** Why the test covers fewer days than were picked, in words for the owner. */
+  fewerDays?: string
   /** The events that the days of the run lack. */
   missing?: MissingEvents
   /** Every rule tried on this dataset, newest first. */
@@ -212,6 +215,7 @@ export function BacktestView({
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
           noMoney={data.noMoney}
+          fewerDays={data.fewerDays}
           hasLocked={data.hasLocked}
         />
       )}
@@ -238,6 +242,7 @@ export function BacktestView({
             unfilled={result.unfilled}
             missed={result.missed}
             missing={missing}
+            fewerDays={data.fewerDays}
           />
         )}
         <div className="grid min-w-0 content-start gap-10 xl:col-start-2 xl:row-span-2 xl:row-start-1">
@@ -301,10 +306,12 @@ function NeverTraded({
   unfilled,
   missed = 0,
   missing,
+  fewerDays,
 }: {
   unfilled: number
   missed?: number
   missing?: MissingEvents
+  fewerDays?: string
 }) {
   const words =
     unfilled > 0
@@ -317,7 +324,11 @@ function NeverTraded({
       size="page"
       icon={<HistoryIcon />}
       title="It never traded"
-      description={[words, ...missingWords(missing)].join(" ")}
+      description={[
+        words,
+        ...(fewerDays ? [fewerDays] : []),
+        ...missingWords(missing),
+      ].join(" ")}
     />
   )
 }
@@ -332,6 +343,7 @@ function Verdict({
   strategy,
   missing,
   noMoney,
+  fewerDays,
   hasLocked = true,
 }: {
   result: BacktestResult
@@ -339,6 +351,7 @@ function Verdict({
   bar?: TriesBar
   strategy: StrategyName
   noMoney?: string
+  fewerDays?: string
   hasLocked?: boolean
   missing?: MissingEvents
 }) {
@@ -375,6 +388,7 @@ function Verdict({
             </p>
           )}
           {[
+            ...(fewerDays ? [fewerDays] : []),
             ...ignoredWords(result.ignored),
             ...missingWords(missing),
             ...(noMoney ? [noMoney] : []),

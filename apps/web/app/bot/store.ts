@@ -123,6 +123,18 @@ export const doneWords = (
             : `${startStrategyName(reading)} is assigned. The bot ends its run, and trades it once you start it again.`
       case "start_over":
         return `The bot is started on ${startStrategyName(reading)}. ${NEW_ACCOUNT_OPENS}`
+      case "assign_set": {
+        // What the bot's commands hold now: several strategies, or one as `assign` leaves it.
+        const { plan } = reading.control
+        const several = plan?.kind === "set" && plan.legs.length > 1
+        const assigned = `${startStrategyName(reading)} ${several ? "are" : "is"} assigned.`
+        const them = several ? "them" : "it"
+        return !reading.permission.ok
+          ? `${assigned} The next start trades ${them}.`
+          : knowsOpenEnds(reading.status)
+            ? `${assigned} The bot changes over within seconds.`
+            : `${assigned} The bot ends its run, and trades ${them} once you start it again.`
+      }
       case "stop":
         // What the bot's commands say now, which is not always what was asked for.
         return command.sells === undefined

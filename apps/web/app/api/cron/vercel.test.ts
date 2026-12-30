@@ -38,6 +38,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/record/route.ts": () => import("./record/route"),
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
   "app/api/cron/repair/route.ts": () => import("./repair/route"),
+  "app/api/cron/scores/route.ts": () => import("./scores/route"),
 }
 
 describe("vercel.json", () => {
@@ -66,6 +67,11 @@ describe("vercel.json", () => {
   it("learns the numbers of a new night minutes after midnight", () => {
     const nights = settings.crons.find(({ path }) => path.endsWith("/nights"))
     expect(nights?.schedule).toBe("2,17,32,47 * * * *")
+  })
+
+  it("tests the strategies twice an hour, after the data has its new day", () => {
+    const scores = settings.crons.find(({ path }) => path.endsWith("/scores"))
+    expect(scores?.schedule).toBe("27,57 * * * *")
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

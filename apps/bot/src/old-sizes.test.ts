@@ -4,8 +4,14 @@
  * numbers are made up: a trade is 2% of $1,000, and a contract at 50 cents costs
  * 51.75 cents with its fee. So the old way buys 38 of them and the new way 38.64.
  */
-import type { BotMoney, Rule } from "@ktrader/core"
-import { CONTRACT, DEFAULT_MONEY, DOLLAR, PAPER_LIMITS } from "@ktrader/core"
+import type { BotMoney, BotPlan, Rule, SizeChoices } from "@ktrader/core"
+import {
+  CONTRACT,
+  DEFAULT_MONEY,
+  DOLLAR,
+  NEW_RUN_SIZES,
+  PAPER_LIMITS,
+} from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import { bench, frozen, market, OPEN, ruleWith, TICK_MS } from "./testing/bench"
@@ -24,6 +30,16 @@ const DOLLARS_NAMES = {
   checksum: "r1-16cfc5e7c8217d13d61cd3e4faa8",
   behaviour: "r2-1478263b56ebbd05426c09c36cc2",
 }
+/** Half of the Kelly stake. At odds of 60% it is $85.49 of $1,000 for a contract that costs 51.75 cents. */
+const HALF_KELLY: BotMoney = {
+  ...DEFAULT_MONEY,
+  sizing: { kind: "kelly", fraction: 0.5 },
+  minTrade: 0,
+  maxTrade: null,
+  edge: { follows: false, priorOrders: 0, halfLifeDays: 30 },
+}
+/** What the bots before `oneStake` wrote into every run that they started. */
+const BEFORE_ONE_STAKE: SizeChoices = { ...NEW_RUN_SIZES, oneStake: undefined }
 const [FIRST, SECOND, THIRD] = [0, 1, 2].map((window) =>
   market({
     ticker: `TEST-${window + 1}`,
@@ -59,6 +75,7 @@ async function buys(
   offered = 50_000
 ) {
   const before = (await desk.signals()).length
+  desk.setOdds(ticker, 0.6)
   for (let looks = 0; looks < 20; looks++) {
     desk.quote(ticker, 48, 50, offered)
     await desk.run(TICK_MS)
@@ -76,20 +93,23 @@ async function buys(
  * A run that has bought in its first window, left by a bot from before there were size
  * choices. A newer bot goes on with it in the second window.
  *
- * @param left What the older bot left differently: a run that counts, the cash of the account, or the names of the rule.
+ * @param left What the older bot left differently: a run that counts, a set in place of the rule, the cash of the account, the names of the rule, or the choices that it knew.
  */
 async function movedInMidRun(
   rule: Rule = RULE,
   money: BotMoney | null = TWO_PERCENT,
   {
     counts = false,
+    set,
     cash,
-    ...names
+    ...written
   }: {
     counts?: boolean
+    set?: BotPlan
     cash?: number
     checksum?: string
     behaviour?: string
+    sizes?: SizeChoices
   } = {}
 ) {
   const desk = bench()
@@ -100,6 +120,7 @@ async function movedInMidRun(
     limits: PAPER_LIMITS,
     armedUntil: null,
     ...(counts && { plan: frozen(rule) }),
+    ...(set && { plan: set }),
   })
   await buys(desk, FIRST)
   old.leave()
@@ -107,16 +128,16 @@ async function movedInMidRun(
   desk.kill(old)
   await changeState(desk, ({ run, account }) => {
     delete run.sizes
-    Object.assign(run, names)
+    Object.assign(run, written)
     if (cash === undefined) return
     // An account that was opened with less.
     account.start += cash - account.cash
     account.cash = cash
   })
   const { runId } = (await desk.status())!
-  if (counts && names.checksum)
+  if (counts && written.checksum)
     await desk.control({
-      plan: { kind: "rule", rule, counted: true, checksum: names.checksum },
+      plan: { kind: "rule", rule, counted: true, checksum: written.checksum },
     })
   desk.trader("new")
   desk.list(FIRST, SECOND, THIRD)
@@ -228,6 +249,52 @@ describe("a run that an older bot started", () => {
     const status = (await desk.status())!
     expect(status.runId).not.toBe(runId)
     expect(status.oldSizes).toBeUndefined()
+  })
+})
+
+describe("a run from before several strategies shared one stake", () => {
+  /** Two strategies that buy the same side of one market, each with a whole stake. */
+  const set: BotPlan = {
+    kind: "set",
+    legs: ["x", "y"].map((id) => ({
+      id,
+      rule: RULE,
+      markets: [{ series: FIRST.seriesTicker, share: 1 }],
+    })),
+  }
+
+  it("goes on with a stake for each strategy, and the status says so", async () => {
+    const left = { set, sizes: BEFORE_ONE_STAKE }
+    const { desk, runId } = await movedInMidRun(RULE, HALF_KELLY, left)
+    const [first, second] = await buys(desk, SECOND)
+    expect(first).toBeGreaterThan(100)
+    expect(second).toBe(first)
+    expect(await desk.status()).toMatchObject({ runId, oldSizes: true })
+  })
+
+  it("shares one stake when its start chose that", async () => {
+    const left = { set, sizes: NEW_RUN_SIZES }
+    const { desk, runId } = await movedInMidRun(RULE, HALF_KELLY, left)
+    const [first = 0, second = 0] = await buys(desk, SECOND)
+    expect(first).toBeGreaterThan(100)
+    expect(second).toBeLessThan(first / 10)
+    const status = (await desk.status())!
+    expect(status.runId).toBe(runId)
+    expect(status.oldSizes).toBeUndefined()
+  })
+
+  it("is no old run when it trades one strategy, whose stake is the same", async () => {
+    const bought = async (sizes: SizeChoices) => {
+      const { desk, runId } = await movedInMidRun(RULE, HALF_KELLY, { sizes })
+      const orders = await buys(desk, SECOND)
+      const status = (await desk.status())!
+      expect(status).toMatchObject({ runId, state: "running" })
+      expect(status.oldSizes).toBeUndefined()
+      return orders
+    }
+    const orders = await bought(BEFORE_ONE_STAKE)
+    expect(orders).toHaveLength(1)
+    expect(orders).toEqual(await bought(NEW_RUN_SIZES))
   })
 })
 

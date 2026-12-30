@@ -35,7 +35,7 @@ describe("describeRule", () => {
     ],
     [
       { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
-      "the side that ktrader's own odds put at least 1 cent above its price after the fee, worked out with the numbers that are learned again each night",
+      "the side that ktrader's own odds put at least 1 cent above its price after the fee, worked out with the numbers that are learned again each night,",
     ],
     [
       { kind: "price_move", move: 8, seconds: 60, stance: "follow" },

@@ -14,6 +14,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/record`  | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`    | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`  | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
+| `/api/cron/scores`  | at 27 and 57 past     | 800 s | Tests every strategy of the catalog on the saved days    |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -302,6 +303,19 @@ watched all along.
 - **A document left by hand** as `trust/nightly/earlier/<series>.json` saves the time for
   the days in it. This goes on before the first of them.
 
+## The scores job
+
+`runScoreStrategies` in `jobs/score-strategies.ts`. It runs the Backtest page's own test
+for every strategy of the catalog on every dataset, with the account that the page opens
+with, so that each one has its numbers and its K scores. It asks Kalshi for nothing, and it
+changes nothing that a bot reads. The top of the file says when a pair is due, which days
+are tested and why only the newest ones of a very large dataset.
+
+The results are in `strategies/<userId>/scores/<datasetId>.json` (`scores.ts`). A line has
+`parts`, so that sets of several strategies can get lines beside single versions. A
+strategy that cannot be tested on a dataset has a sentence that says why, in place of
+numbers.
+
 ## The repair job
 
 `runRepair` in `jobs/repair.ts`. A day after a contract closed it looks whether its
@@ -402,11 +416,12 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, nights, repair). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, nights, repair, scores). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
-  of the datasets or the archive by more than twelve, and a coin's night by more than three.
+  of the datasets or the archive by more than twelve, a coin's night by more than three, and
+  a test of the strategies by more than 36 behind its dataset.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
@@ -436,6 +451,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `trust/nightly/earlier/<series>.json`       | nights          | The same as `trust/earlier/`, learned on the odds of the nightly numbers. Grows backwards                  |
 | `strategies/<userId>/nightly/<series>.json` | minute          | What the versions made that go by the nightly numbers                                                      |
 | `strategies/<userId>/<series>.json`         | minute          | What every strategy version made. Read it with `readStrategies`                                            |
+| `strategies/<userId>/scores/<id>.json`      | scores          | What each version made on the saved days of a dataset (`ScoresRecord`)                                     |
 | `news/latest.json`                          | news            | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                     |
 | `jobs/news.json`                            | news            | What the poller remembers between runs                                                                     |
 | `datasets/manifests/<id>.json`              | history         | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                  |
@@ -565,6 +581,6 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 ## `vercel.json`
 
 `apps/web` is the project's root directory on Vercel, so the file is
-`apps/web/vercel.json`. It has the seven crons, the time limit of every function
+`apps/web/vercel.json`. It has the nine crons, the time limit of every function
 (the same number each route exports as `maxDuration`), and `supportsCancellation`
 for `/api/stream`, so the stream hears when its reader is gone.

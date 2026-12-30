@@ -289,7 +289,7 @@ describe("the chain of the signal log", () => {
         {
           id: "eth",
           checksum: "r1-1f3a9c2d41b7e85c6a1d9e04b3f7",
-          markets: [{ series: "OTHER15", share: 1 }],
+          markets: [{ series: "OTHER15", share: 0.25, grows: true }],
         },
       ],
     }
@@ -310,6 +310,13 @@ describe("the chain of the signal log", () => {
       { ...run, legs: "btc" },
       { ...run, legs: [{ id: "Not a name", checksum: "abc", markets: [] }] },
       { ...run, legs: [{ id: "btc" }] },
+      {
+        ...run,
+        legs: run.legs?.map((leg) => ({
+          ...leg,
+          markets: [{ series: "TEST15", share: 1, grows: false }],
+        })),
+      },
     ])
       expect(checkSignals([{ ...first, line }, second])).toMatchObject({
         ok: false,

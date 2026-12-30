@@ -1,5 +1,6 @@
 import {
   type BotControl,
+  type BotPlan,
   type BotStatus,
   type BotTurn,
   DEFAULT_LIMITS,
@@ -56,7 +57,7 @@ const LEGS: PlanLeg[] = [
     rule: RULE,
     markets: [
       { series: "TEST15", share: 0.5 },
-      { series: "OTHER15", share: 0.25 },
+      { series: "OTHER15", share: 0.25, grows: true },
     ],
   },
   { id: "eth", rule: LEARNED_ODDS, markets: [{ series: "THIRD15", share: 1 }] },
@@ -132,6 +133,15 @@ describe("the bot's control document", () => {
       [{ ...first, markets: [{ series: "TEST15" }] }, second],
       [{ ...first, markets: [{ series: "TEST15", share: "half" }] }, second],
       [{ ...first, markets: [{ series: 15, share: 1 }] }, second],
+      // A part grows or the field is left out. No other value says anything.
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: false }] },
+        second,
+      ],
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: 1 }] },
+        second,
+      ],
       [{ ...first, shares: 1 }, second],
       [first, "eth"],
       "btc",
@@ -475,7 +485,7 @@ describe("the bot's status", () => {
       {
         id: "btc",
         strategy: "b1-0f3a9c2d41b7e85c6a1d9e04b3f7",
-        markets: [{ series: "TEST15", share: 0.5 }],
+        markets: [{ series: "TEST15", share: 0.5, grows: true }],
         pnl: -1_250_000,
         fees: 40_000,
         edge: null,
@@ -498,18 +508,19 @@ describe("the bot's status", () => {
         },
       },
     ]
-    await writeBotStatus(store, owner, { ...status, sets: true, legs })
-    expect(await readBotStatus(store, owner)).toEqual({
-      ...status,
-      sets: true,
-      legs,
-    })
+    const newest = { ...status, sets: true, grows: true, legs }
+    await writeBotStatus(store, owner, newest)
+    expect(await readBotStatus(store, owner)).toEqual(newest)
     const [first, second] = legs
     for (const broken of [
       "btc",
       [{ ...first, id: "Not a name" }, second],
       [{ ...first, pnl: 1.5 }, second],
       [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: false }] },
+        second,
+      ],
       [first, { ...second, edge: { share: 2 } }],
       [first, {}],
     ]) {
@@ -955,42 +966,57 @@ describe("the commands", () => {
     expect(paperRunStart(await read())).toBe(NOW + 4)
   })
 
-  it("start over on one rule as one change, whatever the commands were before", async () => {
-    const before: [string, () => Promise<unknown>][] = [
-      ["nothing", () => Promise.resolve()],
-      ["a bot that is on", () => armBot(store, owner, NOW, 3_600_000)],
-      ["the paper run", () => startPaperRun(store, owner, NOW + 1, true)],
-      ["a stop that sells", () => stopBot(store, owner, NOW + 2, true)],
-      ["damage", () => store.write("bot/owner/control.json", "{")],
-    ]
-    let ts = NOW + 10
-    for (const [name, leave] of before) {
-      await leave()
-      let changes = 0
-      const counting: DocumentStore = {
-        ...store,
-        compareAndSwap: (...change) => {
-          changes += 1
-          return store.compareAndSwap(...change)
-        },
+  it.each<[string, BotPlan]>([
+    ["one rule", planFor(RULE)],
+    [
+      "several strategies",
+      {
+        kind: "set",
+        legs: [
+          { id: "btc", rule: RULE, markets: [{ series: "TEST", share: 1 }] },
+          { id: "eth", rule: RULE, markets: [{ series: "ELSE", share: 0.25 }] },
+        ],
+      },
+    ],
+  ])(
+    "start over on %s as one change, whatever the commands were before",
+    async (_name, plan) => {
+      const before: [string, () => Promise<unknown>][] = [
+        ["nothing", () => Promise.resolve()],
+        ["a bot that is on", () => armBot(store, owner, NOW, 3_600_000)],
+        ["the paper run", () => startPaperRun(store, owner, NOW + 1, true)],
+        ["a stop that sells", () => stopBot(store, owner, NOW + 2, true)],
+        ["damage", () => store.write("bot/owner/control.json", "{")],
+      ]
+      let ts = NOW + 10
+      for (const [name, leave] of before) {
+        await leave()
+        let changes = 0
+        const counting: DocumentStore = {
+          ...store,
+          compareAndSwap: (...change) => {
+            changes += 1
+            return store.compareAndSwap(...change)
+          },
+        }
+        await startOver(counting, owner, ++ts, plan)
+        expect([name, changes]).toEqual([name, 1])
+        expect(await readBotControl(store, owner), name).toMatchObject({
+          problem: null,
+          control: {
+            enabled: true,
+            armedTs: ts,
+            armedUntil: null,
+            flattenOnStop: false,
+            mode: "paper",
+            plan,
+            limits: PAPER_LIMITS,
+            money: { ...DEFAULT_MONEY, openedTs: ts },
+          },
+        })
       }
-      await startOver(counting, owner, ++ts, RULE)
-      expect([name, changes]).toEqual([name, 1])
-      expect(await readBotControl(store, owner), name).toMatchObject({
-        problem: null,
-        control: {
-          enabled: true,
-          armedTs: ts,
-          armedUntil: null,
-          flattenOnStop: false,
-          mode: "paper",
-          plan: planFor(RULE),
-          limits: PAPER_LIMITS,
-          money: { ...DEFAULT_MONEY, openedTs: ts },
-        },
-      })
     }
-  })
+  )
 
   it("begin the paper run where there is none to go on with", async () => {
     await startPaperRun(store, owner, NOW, false)
