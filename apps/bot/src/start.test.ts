@@ -4,12 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { CONTRACT, DEFAULT_MONEY } from "@ktrader/core"
+import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
   activityOf,
+  changeBotControl,
   memoryStore,
   readBotState,
   readBotStatus,
@@ -126,6 +127,38 @@ describe("the start", () => {
     })
     // No database is named, so none is asked for.
     expect(bot.seen.databases).toBe(0)
+  })
+
+  it("goes on with the run and the account of a version that read its paper money from the environment", async () => {
+    const store = sharedStore()
+    const env = { BOT_PAPER_CASH: "250" }
+    const older = processWith(env, {}, { store })
+    // The account that such a version opened: $250 in the books, and settings that never asked for it.
+    await older.arm({
+      money: {
+        ...DEFAULT_MONEY,
+        bankroll: 250 * DOLLAR,
+        openedTs: older.now(),
+      },
+    })
+    await older.run(10_000)
+    await changeBotControl(store, OWNER, older.now(), () => ({
+      money: DEFAULT_MONEY,
+    }))
+    older.signals.emit("SIGTERM")
+    await older.run(5_000)
+    await expectCleanEnd(older)
+    const left = await older.state()
+    expect(left).toMatchObject({ account: { start: 250 * DOLLAR } })
+
+    const bot = processWith(env, {}, { store })
+    await bot.run(30_000)
+    expect(bot.events()).toContain("lease_taken")
+    expect(bot.events()).not.toContain("run_started")
+    expect(await bot.state()).toMatchObject({
+      account: { start: 250 * DOLLAR },
+      run: { id: left?.run?.id, endedTs: null },
+    })
   })
 
   it("keeps a bot for real money ready next to the paper one", async () => {
