@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { describe, expect, it } from "vitest"
 
 import {
@@ -6,6 +8,7 @@ import {
   FAMILIES,
   familyOf,
   FIRST_FAMILIES,
+  hasTooLong,
   horizonOf,
   INDEX_IDS,
   inMaintenance,
@@ -13,11 +16,14 @@ import {
   isTooLong,
   KRAKEN_SYMBOLS,
   maintenanceBetween,
+  MORE_FAMILIES,
   rests,
 } from "./families"
 
+const ALL = [...FAMILIES, ...MORE_FAMILIES]
+
 describe("what is recorded", () => {
-  it("is every short market that people trade and a bot may trade one day", () => {
+  it("is these sixteen without a setting: a merge that adds one starts it at the server by itself", () => {
     expect(FAMILIES).toEqual([
       "KXBTC15M",
       "KXBTCD",
@@ -31,12 +37,17 @@ describe("what is recorded", () => {
       "KXZEC15M",
       "KXBNB15M",
       "KXNEAR15M",
-      "KXETHD",
-      "KXSOLD",
       "KXGOLD15M",
       "KXSILVER15M",
       "KXWTI15M",
       "KXBRENT15M",
+    ])
+  })
+
+  it("is more only when the server's settings name it, with the line that the README has", () => {
+    expect(MORE_FAMILIES).toEqual([
+      "KXETHD",
+      "KXSOLD",
       "KXNATGAS15M",
       "KXCOPPER15M",
       "KXPLATINUM15M",
@@ -55,6 +66,17 @@ describe("what is recorded", () => {
       "KXGOLDH",
       "KXINXU",
     ])
+    expect(new Set(ALL).size).toBe(35)
+    // The setting replaces the list, so a line with fewer names ends the recording of the others.
+    const readme = readFileSync(
+      new URL("../README.md", import.meta.url),
+      "utf8"
+    )
+    expect(
+      [...readme.matchAll(/RECORDER_FAMILIES=([A-Z0-9,]*)/g)].map(
+        ([, names = ""]) => names.split(",")
+      )
+    ).toEqual([ALL])
   })
 
   it("is only the six families of the brief in a shift on Vercel, where each one costs", () => {
@@ -63,7 +85,7 @@ describe("what is recorded", () => {
   })
 
   it("rests at times, unless it is on a coin", () => {
-    const open = FAMILIES.filter((family) => !rests(family))
+    const open = ALL.filter((family) => !rests(family))
     expect(open.slice(0, 6)).toEqual(FIRST_FAMILIES)
     expect(open.at(-1)).toBe("KXSOLD")
     expect(open).toHaveLength(14)
@@ -94,9 +116,11 @@ describe("how far ahead a family is listed", () => {
   const HOUR = 3_600_000
 
   it("is eight days, and three hours for a ladder with new prices every hour", () => {
-    expect(
-      FAMILIES.filter((family) => horizonOf(family) !== 192 * HOUR)
-    ).toEqual(["KXETHD", "KXSOLD", "KXGOLDH"])
+    const short = ["KXETHD", "KXSOLD", "KXGOLDH"]
+    expect(ALL.filter((family) => horizonOf(family) !== 192 * HOUR)).toEqual(
+      short
+    )
+    expect(ALL.filter(hasTooLong)).toEqual(short)
     expect(horizonOf("KXETHD")).toBe(3 * HOUR)
   })
 

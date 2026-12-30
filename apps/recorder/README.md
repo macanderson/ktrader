@@ -16,43 +16,63 @@ order.
 | The official index of each coin, every second  | Kalshi's socket, which relays it | `INDEX`           |
 | Best bid, best ask and last trade              | Kraken and Bitstamp              | `SPOT`            |
 
-The families are the short markets that people trade and that a bot may trade
-one day:
+The families are the short markets that a bot may trade one day:
 
-| Families                                                                                 | What they are                                 |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `KXBTC15M`, `KXBTCD`, `KXBTC5M`                                                          | Bitcoin in 15 minutes, an hour, 5 minutes     |
-| `KXETH15M`, `KXSOL15M`, `KXXRP15M`                                                       | Ether, Solana and XRP in 15 minutes           |
-| `KXDOGE15M`, `KXHYPE15M`, `KXZEC15M`, `KXBNB15M`, `KXNEAR15M`                            | Five more coins in 15 minutes                 |
-| `KXCRYPTOLEAD15M`                                                                        | Which coin rises most in 15 minutes           |
-| `KXGOLD15M`, `KXSILVER15M`, `KXPLATINUM15M`, `KXPALLADIUM15M`, `KXCOPPER15M`             | Metals in 15 minutes                          |
-| `KXWTI15M`, `KXBRENT15M`, `KXNATGAS15M`                                                  | Oil and natural gas in 15 minutes             |
-| `KXEURUSD15M`, `KXUSDJPY15M`, `KXGBPUSD15M`, `KXUSDCAD15M`, `KXAUDUSD15M`, `KXUSDMXN15M` | Currencies in 15 minutes                      |
-| `KXINX15M`                                                                               | The S&P 500 in 15 minutes                     |
-| `KX2YRRATE15M`, `KX5YRRATE15M`, `KX10YRRATE15M`, `KX30YRRATE15M`                         | Yields of US Treasuries in 15 minutes         |
-| `KXETHD`, `KXSOLD`, `KXGOLDH`, `KXINXU`                                                  | Ether, Solana, gold and the S&P 500 each hour |
+| Families                                                      | What they are                             |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| `KXBTC15M`, `KXBTCD`, `KXBTC5M`                               | Bitcoin in 15 minutes, an hour, 5 minutes |
+| `KXETH15M`, `KXSOL15M`, `KXXRP15M`                            | Ether, Solana and XRP in 15 minutes       |
+| `KXDOGE15M`, `KXHYPE15M`, `KXZEC15M`, `KXBNB15M`, `KXNEAR15M` | Five more coins in 15 minutes             |
+| `KXGOLD15M`, `KXSILVER15M`, `KXWTI15M`, `KXBRENT15M`          | Gold, silver and oil in 15 minutes        |
+| `KXCRYPTOLEAD15M`                                             | Which coin rises most in 15 minutes       |
+
+`RECORDER_FAMILIES` replaces the list. "More families" below has those that are
+recorded only when it names them.
 
 The coins are BTC, ETH, SOL and XRP. The other coins have their books and trades
 recorded, but not their index: Kalshi still hands out its past. The prices that
 metals, energy, currencies, stock indexes and yields settle on are not recorded.
-`RECORDER_FAMILIES` replaces the list.
 
 All but the coins rest: metals, energy and currencies from early Saturday to late
 Sunday (UTC), most of them for an hour each evening too, stock indexes and yields
 outside New York's day, and all of them on holidays. Such a family without an
 open market is no fault. Health names no problem, its file for the hour holds no
 market, a gap ends once Kalshi's list was read, and the nightly line says
-`Expected: no market all day in KXINX15M`. `rests` in `src/families.ts` tells
-them from the coins, where an empty list is a fault at once.
-
-The last row are ladders: a new set of prices for every hour, most of which
-nobody trades. Of the coins and gold only the hourly contracts are recorded, not
-those of a day or a week that Kalshi lists under the same name. `FAMILIES` in
-`src/families.ts` says which hourly ladders are left out and why. `apps/tape`
-stores every market that Kalshi has, as raw frames.
+`Expected: no market all day in KXGOLD15M`, with the name of every family that
+rested. `rests` in `src/families.ts` tells them from the coins, where an empty
+list is a fault at once.
 
 A recorder that runs in shifts on Vercel keeps to the first six families, because
 every stream costs there: see `docs/recorder-on-vercel.md`.
+
+### More families
+
+`MORE_FAMILIES` in `src/families.ts` are short markets that people trade too. They
+are recorded only where `RECORDER_FAMILIES` names them, because each one costs
+storage every month and the bots use the same disk. "What it costs" in
+`docs/recorder-on-aws.md` says what to measure and what waits for the owner's yes.
+
+| Families                                                                                 | What they are                                 |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `KXPLATINUM15M`, `KXPALLADIUM15M`, `KXCOPPER15M`, `KXNATGAS15M`                          | More metals and natural gas in 15 minutes     |
+| `KXEURUSD15M`, `KXUSDJPY15M`, `KXGBPUSD15M`, `KXUSDCAD15M`, `KXAUDUSD15M`, `KXUSDMXN15M` | Currencies in 15 minutes                      |
+| `KXINX15M`                                                                               | The S&P 500 in 15 minutes                     |
+| `KX2YRRATE15M`, `KX5YRRATE15M`, `KX10YRRATE15M`, `KX30YRRATE15M`                         | Yields of US Treasuries in 15 minutes         |
+| `KXETHD`, `KXSOLD`, `KXGOLDH`, `KXINXU`                                                  | Ether, Solana, gold and the S&P 500 each hour |
+
+The setting replaces the whole list, and an order book that was not recorded cannot
+be had later. So the line for all of them has the families above in front. Take away
+single names of this table only:
+
+```text
+RECORDER_FAMILIES=KXBTC15M,KXBTCD,KXETH15M,KXSOL15M,KXXRP15M,KXCRYPTOLEAD15M,KXBTC5M,KXDOGE15M,KXHYPE15M,KXZEC15M,KXBNB15M,KXNEAR15M,KXGOLD15M,KXSILVER15M,KXWTI15M,KXBRENT15M,KXETHD,KXSOLD,KXNATGAS15M,KXCOPPER15M,KXPLATINUM15M,KXPALLADIUM15M,KXEURUSD15M,KXUSDJPY15M,KXGBPUSD15M,KXUSDCAD15M,KXAUDUSD15M,KXUSDMXN15M,KXINX15M,KX2YRRATE15M,KX5YRRATE15M,KX10YRRATE15M,KX30YRRATE15M,KXGOLDH,KXINXU
+```
+
+The last row are ladders: a new set of prices for every hour, most of which
+nobody trades. Of the coins and gold only the hourly contracts are recorded, not
+those of a day or a week that Kalshi has under the same name. `MORE_FAMILIES` in
+`src/families.ts` says which hourly ladders are left out and why. `apps/tape`
+stores every market that Kalshi has, as raw frames.
 
 Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
 time the line arrived here. Lines from Kalshi also have `sentTs`, the time
@@ -215,7 +235,7 @@ file by the recorder, shown in a log or sent in the nightly line.
 | `RECORDER_MIN_FREE_MB`            | no         | `1024`                      | Below this much free disk, recording stops. It starts again at a quarter more                                   |
 | `RECORDER_VERIFY_SECONDS`         | no         | `300`                       | How often every book is compared with a fresh one from Kalshi. `0` for never                                    |
 | `RECORDER_NIGHTLY_UTC_HOUR`       | no         | `6`                         | The hour (UTC) at which the day before is checked                                                               |
-| `RECORDER_FAMILIES`               | no         | the families above          | Contract families to record, with commas between them                                                           |
+| `RECORDER_FAMILIES`               | no         | the sixteen of `FAMILIES`   | Contract families to record, with commas between them. It replaces the list: see "More families"                |
 | `RECORDER_NIGHTLY_EXTRA_FAMILIES` | no         | none                        | Families whose minute prices and results the nightly check saves without recording them live                    |
 | `RECORDER_INDEX_IDS`              | no         | see "Check on first run"    | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                          |
 | `RECORDER_REST_TOKENS_PER_SECOND` | no         | `30`                        | How fast Kalshi's REST API is asked, from 5 to 40. Kalshi allows 200 a second, and the project stays below 40   |
@@ -457,15 +477,32 @@ doubt.
 ## The nightly line
 
 Each night at `RECORDER_NIGHTLY_UTC_HOUR` the recorder checks the day before
-(UTC). It asks Kalshi's REST API for every market of each family, their minute
-prices and their official results, and saves all of it next to the day's files
+(UTC). It asks Kalshi's REST API for the markets of each family, their minute
+prices and their official results, and saves them next to the day's files
 under `recordings/<day>/nightly/`. Then it compares that with what was
 recorded and sends one line.
+
+Of most families that is every market. A ladder of "More families" has less, and
+what is not there was not asked for:
+
+- `<family>.candles.ndjson.gz` has no minute prices of a contract that nobody ever
+  traded. In `KXETHD`, `KXSOLD` and `KXGOLDH` it has none of a contract of a day or
+  a week either, traded or not.
+- `<family>.markets.json.gz` has the untraded contracts with their results. In
+  those three it has only what closed on the day or up to three hours after it, so
+  a contract of a day or a week is in it on the day on which it closed.
+
+`isLadder`, `horizonOf` and `isTooLong` in `src/families.ts` decide this.
 
 ```
 ktrader recorder 2026-12-27: complete. 192 files for 8 streams, two copies each.
 ktrader recorder 2026-12-27: missing. KXBTC15M: hours 03 and 04 not recorded; 2 gaps, 14 min (lost connection). SPOT: bitstamp ETH was quiet for 9 min.
+ktrader recorder 2026-12-27: missing. all 35 families: 1 gap, up to 46 s (restart). INDEX: 1 gap, 12 s (restart). … and more: see the report next to the day's files.
 ```
+
+A line of more than 900 characters says once what many families share, such as the
+gap after a restart. When that is not enough it leaves out the last families, never
+`INDEX`, `SPOT`, `COPIES` or what was expected. The report has everything.
 
 "Send" means two things. The line is written to
 `<RECORDER_DATA_DIR>/status/nightly.txt` (and added to `nightly.log`). If
@@ -506,7 +543,7 @@ The full findings, with the tickers and hours they are about, are in
 | `1 market recorded that Kalshi does not list`              | Kalshi's list no longer has it                                      | Harmless if rare. Kalshi sometimes removes a market                                                                                                                           |
 | `trades differ in 2 markets (5 trades fewer recorded ...)` | The recorded trades do not add up to Kalshi's list of trades        | The official trades of those markets were saved in `nightly/<family>.trades.ndjson.gz`. If there was no gap at that time, tell whoever maintains the recorder                 |
 | `1 recorded result differ from the official one`           | The result heard on the socket is not the official one              | Trust the official one, which is saved in `nightly/<family>.markets.json.gz`. Kalshi may have corrected it                                                                    |
-| `Kalshi lists no contracts of this family ...`             | Nothing under this name for more than a week                        | Kalshi ended the family or renamed it. Look it up in `GET /series`, then change `FAMILIES` in `src/families.ts`. A family that only rests is under `Expected`                 |
+| `Kalshi lists no contracts of this family ...`             | Nothing under this name for more than a week                        | Kalshi ended the family or renamed it. Look it up in `GET /series`, then change its name in `src/families.ts`. A family that only rests is under `Expected`                   |
 | `no official index for ETH`                                | Not one reading for that coin                                       | See "Check on first run": the index name is probably wrong. Set `RECORDER_INDEX_IDS`                                                                                          |
 | `BTC has 97.2% of the day's seconds`                       | Readings of the index are missing                                   | Compare with the gaps of `INDEX`. Without gaps, Kalshi did not send them                                                                                                      |
 | `no prices from kraken ETH`, `... was quiet for 9 min`     | An exchange sent nothing                                            | Check the exchange's status page. If it never sends, the symbol may be wrong: see "Check on first run"                                                                        |
@@ -558,6 +595,8 @@ that could not be checked. Look at each one on the first day.
    `GET /markets` with `series_ticker`, `min_close_ts` and `max_close_ts`,
    read every five minutes and a minute before each close. The recorder does
    not parse tickers of the new families, so their format does not matter.
+   In `KXETHD`, `KXSOLD` and `KXGOLDH` a contract that the news names without both
+   times waits for the list: it can be one of a day, which is not recorded.
    That the list accepts these filters together without a `status` was not
    checked. Rows are expected to have `ticker`, `open_time`, `close_time`,
    `status` and `result`.
@@ -583,7 +622,8 @@ that could not be checked. Look at each one on the first day.
     requests. It runs at 30 tokens a second at most, together with the lists of
     markets, so it can take an hour. Watch the first night for "429" in the log.
     After a lost connection every family's list is read in the order of
-    `FAMILIES`, so the gap of the last one ends minutes after that of the first.
+    `RECORDER_FAMILIES`, so the gap of the last one ends minutes after that of the
+    first.
 11. **Kraken and Bitstamp for the other coins.** The symbols are `ETH/USD`,
     `SOL/USD` and `XRP/USD` on Kraken and the channels `order_book_ethusd`,
     `order_book_solusd` and `order_book_xrpusd` (and `live_trades_...`) on

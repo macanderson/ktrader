@@ -14,29 +14,14 @@ export const FIRST_FAMILIES = [
   "KXCRYPTOLEAD15M",
 ] as const
 
-/** Families on coins, which trade at all hours. When Kalshi lists nothing for one, the nightly line says so at once. */
-const ALWAYS_OPEN = [
-  ...FIRST_FAMILIES,
-  "KXBTC5M",
-  "KXDOGE15M",
-  "KXHYPE15M",
-  "KXZEC15M",
-  "KXBNB15M",
-  "KXNEAR15M",
-  "KXETHD",
-  "KXSOLD",
-] as const
-
 /**
  * Families that rest at night, at weekends or on holidays. One without an open
  * market is no fault then: its file for the hour is empty, no gap stays open and
- * the nightly line names it under "Expected".
+ * the nightly line names it under "Expected". Every other family is on a coin and
+ * trades at all hours: when Kalshi lists nothing for one, the line says so at once.
  */
-const RESTING = [
-  "KXGOLD15M",
-  "KXSILVER15M",
-  "KXWTI15M",
-  "KXBRENT15M",
+const RESTING = ["KXGOLD15M", "KXSILVER15M", "KXWTI15M", "KXBRENT15M"] as const
+const MORE_RESTING = [
   "KXNATGAS15M",
   "KXCOPPER15M",
   "KXPLATINUM15M",
@@ -57,11 +42,33 @@ const RESTING = [
 ] as const
 
 /**
- * What the recorder on its server records: every short contract that people
- * trade and a bot may trade one day, because past order books cannot be had
- * later. One file per family and hour. The past index of a coin can be had from
- * Kalshi, so only the coins below have theirs recorded. The prices behind the
+ * What the recorder on its server records when `RECORDER_FAMILIES` is not set:
+ * short markets that a bot may trade one day, because past order books cannot be
+ * had later. One file per family and hour. The past index of a coin can be had
+ * from Kalshi, so only the coins below have theirs recorded. The prices behind the
  * resting families are not recorded.
+ *
+ * A merge that adds a name here switches it on at the server by itself ("New
+ * versions" in docs/recorder-on-aws.md). It costs storage every month and takes
+ * from the disk that the bots use too, so a new family goes to `MORE_FAMILIES`.
+ *
+ * After a lost connection the lists are read in this order.
+ */
+export const FAMILIES = [
+  ...FIRST_FAMILIES,
+  "KXBTC5M",
+  "KXDOGE15M",
+  "KXHYPE15M",
+  "KXZEC15M",
+  "KXBNB15M",
+  "KXNEAR15M",
+  ...RESTING,
+] as const
+
+/**
+ * More short contracts that people trade. The server records them only when
+ * `RECORDER_FAMILIES` there names them, which waits for the owner's yes to the
+ * cost: "More families" in apps/recorder/README.md has the line to set.
  *
  * Left out: hourly ladders that hardly trade, such as those on yields,
  * currencies, silver and oil, the hourly ranges of a coin, whose rungs its
@@ -69,16 +76,12 @@ const RESTING = [
  * open than all of these together, and each book is read again in full every
  * `RECORDER_VERIFY_SECONDS`, which would hold up Bitcoin's changes on the same
  * connection. `apps/tape` stores every market.
- *
- * After a lost connection the lists are read in this order. A change to it
- * reaches the server by itself once it is merged, and the server records it from
- * then on: read "What it costs" and "New versions" in docs/recorder-on-aws.md.
  */
-export const FAMILIES = [...ALWAYS_OPEN, ...RESTING] as const
+export const MORE_FAMILIES = ["KXETHD", "KXSOLD", ...MORE_RESTING] as const
 
 /** Whether a family has days without a market. */
 export const rests = (family: string): boolean =>
-  RESTING.some((one) => one === family)
+  [...RESTING, ...MORE_RESTING].some((one) => one === family)
 
 /** The coins whose official index and exchange prices are recorded. */
 export const COINS = ["BTC", "ETH", "SOL", "XRP"] as const
@@ -148,8 +151,16 @@ export const isLadder = (family: string): boolean =>
 export const horizonOf = (family: string): number => LADDERS[family] ?? LONGEST
 
 /**
+ * Whether a family has contracts under its name that its lists do not reach and
+ * that are not recorded. One that is only named in the news may be such a contract.
+ */
+export const hasTooLong = (family: string): boolean =>
+  horizonOf(family) < LONGEST
+
+/**
  * Whether a contract of a ladder trades longer than those that are recorded.
- * False while Kalshi has not said, and in every family that is no ladder.
+ * False while Kalshi has not said (`hasTooLong`), and in every family that is no
+ * ladder.
  */
 export const isTooLong = (
   family: string,

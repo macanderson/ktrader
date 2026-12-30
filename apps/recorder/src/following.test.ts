@@ -6,6 +6,7 @@ import { MINUTE, SECOND } from "./format"
 
 const T = Date.parse("2027-01-05T17:00:00Z")
 const QUARTER = 15 * MINUTE
+const HOUR = 60 * MINUTE
 
 const market = (ticker: string, openTs: number, closeTs: number): Listed => ({
   ticker,
@@ -216,6 +217,54 @@ describe("which markets to record", () => {
     expect(tickers(following, T)).toEqual(["KXETHD-HOUR"])
   })
 
+  it.each([
+    { event_type: "activated" },
+    { event_type: "deactivated" },
+    { event_type: "close_date_updated", close_ts: (T + 5 * HOUR) / SECOND },
+    { event_type: "price_level_structure_updated" },
+    { event_type: "metadata_updated" },
+  ])(
+    "waits for the list when $event_type names a ladder's contract that no list had",
+    (news) => {
+      // The lists of this ladder reach three hours ahead, so no list had the contracts of a day.
+      const following = new Following(["KXETHD"])
+      following.list("KXETHD", [market("KXETHD-HOUR", T, T + HOUR)], T)
+      for (const ticker of ["KXETHD-DAY", "KXETHD-NEW"])
+        expect(
+          following.announce({ ...news, market_ticker: ticker }, T + SECOND)
+        ).toBe("KXETHD")
+      for (const now of [T + SECOND, T + 4 * MINUTE])
+        expect(tickers(following, now)).toEqual(["KXETHD-HOUR"])
+      // The list has the hourly one, which is followed from then on.
+      following.list(
+        "KXETHD",
+        [
+          market("KXETHD-HOUR", T, T + HOUR),
+          market("KXETHD-NEW", T, T + 2 * HOUR),
+        ],
+        T + 4 * MINUTE
+      )
+      expect(tickers(following, T + 4 * MINUTE)).toEqual([
+        "KXETHD-HOUR",
+        "KXETHD-NEW",
+      ])
+    }
+  )
+
+  it("follows a contract at once on any news in a ladder whose lists reach every contract", () => {
+    const following = new Following(["KXINXU"])
+    const news = { event_type: "activated", market_ticker: "KXINXU-NEW" }
+    expect(following.announce(news, T)).toBe("KXINXU")
+    expect(tickers(following, T)).toEqual(["KXINXU-NEW"])
+  })
+
+  it("follows a ladder's contract that Kalshi lists without its times", () => {
+    const following = new Following(["KXETHD"])
+    const row = listedFrom({ ticker: "KXETHD-NEW", status: "active" })
+    following.list("KXETHD", row ? [row] : [], T)
+    expect(tickers(following, T)).toEqual(["KXETHD-NEW"])
+  })
+
   it("keeps a list's row of another family out", () => {
     const following = new Following(["KXBTCD"])
     following.list("KXBTCD", [market("KXETH15M-A", T, T + HOUR)], T)
@@ -263,5 +312,3 @@ describe("when to read a family's list again", () => {
     )
   })
 })
-
-const HOUR = 60 * MINUTE

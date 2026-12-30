@@ -11,7 +11,7 @@ import { optional, readText, readTime } from "@ktrader/kalshi/wire"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { Followed } from "./contracts"
-import { familyOf, isTooLong } from "./families"
+import { familyOf, hasTooLong, isTooLong } from "./families"
 import { DAY, MINUTE, SECOND } from "./format"
 import type { Raw } from "./format"
 
@@ -137,15 +137,23 @@ export class Following {
   wanted(now: number): Followed[] {
     const wanted: Followed[] = []
     for (const [ticker, market] of this.known) {
-      const { openTs, closeTs, ended, endedTs, listedTs, announcedTs } = market
+      const { family, openTs, closeTs, ended, endedTs } = market
+      const { listedTs, announcedTs } = market
       const isOver =
         (closeTs !== null && now >= closeTs + TAIL) ||
         (ended && now >= (endedTs ?? now) + TAIL) ||
         (listedTs === null && now - (announcedTs ?? now) >= UNLISTED_FOR)
+      // Only the news that a market was created has both times. Any other news can be
+      // about a contract of a day that is left out, and the list, read next, tells.
+      const isUnsure =
+        listedTs === null &&
+        (openTs === null || closeTs === null) &&
+        hasTooLong(family)
       if (isOver) this.known.delete(ticker)
       else if (
         (openTs === null || now >= openTs - LEAD) &&
-        !isTooLong(market.family, openTs, closeTs)
+        !isUnsure &&
+        !isTooLong(family, openTs, closeTs)
       )
         wanted.push({ ticker, openTs, closeTs })
     }

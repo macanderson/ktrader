@@ -96,9 +96,14 @@ export interface Finding {
     | "fetch"
   /** For the line. No ticker and no price. */
   text: string
+  /** How long it lasted, when `text` says so with `span`. */
+  ms?: number
   /** For the report: the markets or hours it is about. */
   details?: string[]
 }
+
+/** What the line can say of one stream, or of the whole day when no stream is named. */
+type Said = Pick<Finding, "text" | "ms"> & { stream?: string }
 
 export interface NightlyReport {
   day: string
@@ -155,7 +160,7 @@ export function span(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
-/** "03", "03 and 04", "03, 04 and 3 more". */
+/** "03", "03 and 04", "03, 04 and 3 more". Who calls it puts what is left out into the report. */
 function listOf(items: readonly string[], most = 3): string {
   if (items.length <= 1) return items.join("")
   if (items.length > most)
@@ -174,7 +179,7 @@ export async function runNightly(
   const hours = (today?.files ?? []).filter(isHour)
   const late = (tomorrow?.files ?? []).filter(isHour)
   const findings: Finding[] = []
-  const notes: string[] = []
+  const expected: Said[] = []
   const resting: string[] = []
 
   const streams = [...families, INDEX_STREAM, SPOT_STREAM]
@@ -183,7 +188,7 @@ export async function runNightly(
     findings.push(...hourFindings(stream, day, mine))
     const { finding, note } = gapFindings(stream, mine, from, to)
     if (finding) findings.push(finding)
-    if (note !== null) notes.push(note)
+    if (note) expected.push(note)
   }
 
   for (const family of families) {
@@ -206,7 +211,11 @@ export async function runNightly(
       )
     }
   }
-  if (resting.length > 0) notes.push(`no market all day in ${listOf(resting)}`)
+  // All of them: this is the only place that says so of a family that Kalshi has ended.
+  if (resting.length > 0)
+    expected.push({
+      text: `no market all day in ${listOf(resting, resting.length)}`,
+    })
   for (const family of options.extraFamilies ?? [])
     await fetchFamily(options, family).catch((error: unknown) => {
       options.signal?.throwIfAborted()
@@ -226,11 +235,11 @@ export async function runNightly(
     complete: findings.length === 0,
     line: "",
     findings,
-    notes,
+    notes: expected.map(wordsOf),
     files: hours.length,
     lines: hours.reduce((sum, { stats }) => sum + (stats?.lines ?? 0), 0),
   }
-  report.line = lineOf(report, streams, options.hasSecondCopy)
+  report.line = lineOf(report, expected, families, options.hasSecondCopy)
   const name = nightlyName(day, REPORT)
   await writeAtomic(join(options.dir, name), JSON.stringify(report, null, 2))
   await options.save(name)
@@ -308,7 +317,7 @@ export function gapFindings(
   entries: readonly Pick<FileEntry, "hour" | "stats">[],
   from: number,
   to: number
-): { finding: Finding | null; note: string | null } {
+): { finding: Finding | null; note: Said | null } {
   interface Stretch {
     cause: GapCause
     /** Undefined when the gap covers the whole stream. */
@@ -380,11 +389,16 @@ export function gapFindings(
             stream,
             kind: "gaps",
             text: `${plural(lost.count, "gap")}, ${span(lost.ms)} (${lost.causes.join(", ")})`,
+            ms: lost.ms,
           },
     note:
       planned.count === 0
         ? null
-        : `${stream}: ${span(planned.ms)} of Kalshi's weekly maintenance`,
+        : {
+            stream,
+            text: `${span(planned.ms)} of Kalshi's weekly maintenance`,
+            ms: planned.ms,
+          },
   }
 }
 
@@ -393,8 +407,10 @@ async function fetchFamily(
   options: NightlyOptions,
   family: string
 ): Promise<{
-  /** Every market Kalshi lists that could have traded on the day. */
+  /** Every market Kalshi lists that could have traded on the day and is recorded. */
   listed: Official[]
+  /** The tickers of all that Kalshi lists, with those that trade too long to be recorded. */
+  known: ReadonlySet<string>
   /** Those that were open at some moment of the day. */
   active: Official[]
   /** Contracts traded on the day by market, in hundredths, from the minute prices. */
@@ -412,9 +428,11 @@ async function fetchFamily(
     signal,
   })
   await store(options, `${family}.markets.json.gz`, JSON.stringify(rows))
-  const listed = rows
-    .flatMap((row) => officialFrom(row) ?? [])
-    .filter(({ openTs, closeTs }) => !isTooLong(family, openTs, closeTs))
+  const all = rows.flatMap((row) => officialFrom(row) ?? [])
+  const known = new Set(all.map(({ ticker }) => ticker))
+  const listed = all.filter(
+    ({ openTs, closeTs }) => !isTooLong(family, openTs, closeTs)
+  )
   const active = listed.filter(
     ({ openTs, closeTs }) =>
       (openTs === null || openTs < to) && (closeTs === null || closeTs > from)
@@ -452,7 +470,7 @@ async function fetchFamily(
     }
   }
   await store(options, `${family}.candles.ndjson.gz`, lines.join("\n"))
-  return { listed, active, volume }
+  return { listed, known, active, volume }
 }
 
 /** Whether Kalshi listed any market of a family in the days before this one. */
@@ -486,7 +504,7 @@ async function checkFamily(
 }> {
   const { day, rest, signal, maxTradeChecks = 100 } = options
   const [from, to] = [dayStart(day), dayStart(day) + DAY]
-  const { listed, active, volume } = await fetchFamily(options, family)
+  const { listed, known, active, volume } = await fetchFamily(options, family)
   const findings: Finding[] = []
   const ofDay = entries.filter(
     (entry) => entry.hour !== undefined && hourStart(entry.hour) < to
@@ -503,9 +521,7 @@ async function checkFamily(
     })
   const recorded = new Set(ofDay.flatMap((entry) => entry.stats?.markets ?? []))
   const unrecorded = active.filter(({ ticker }) => !recorded.has(ticker))
-  const unlisted = [...recorded].filter(
-    (ticker) => !listed.some((market) => market.ticker === ticker)
-  )
+  const unlisted = [...recorded].filter((ticker) => !known.has(ticker))
   if (unrecorded.length > 0)
     findings.push({
       stream: family,
@@ -655,16 +671,19 @@ function spotFindings(
       stream: SPOT_STREAM,
       kind: "spot",
       text: `no prices from ${listOf(none.map(words), 4)}`,
+      details: none.map(words),
     })
-  if (slow.length > 0)
+  if (slow.length > 0) {
+    const all = slow.map(
+      (key) => `${words(key)} was quiet for ${span(quiet(key))}`
+    )
     findings.push({
       stream: SPOT_STREAM,
       kind: "spot",
-      text: `${listOf(
-        slow.map((key) => `${words(key)} was quiet for ${span(quiet(key))}`),
-        4
-      )}`,
+      text: listOf(all, 4),
+      details: all,
     })
+  }
   return findings
 }
 
@@ -690,33 +709,95 @@ function copyFindings(
   return findings
 }
 
-/** The one line. Short enough for a phone, and safe to send anywhere. */
+/** The longest line that is still short enough for a phone. `MORE` comes on top. */
+const LONGEST_LINE = 900
+const MORE = " … and more: see the report next to the day's files."
+
+const wordsOf = ({ stream, text }: Said): string =>
+  stream === undefined ? text : `${stream}: ${text}`
+
+/** One part for each stream, in the order of the streams, whatever order the checks ran in. */
+function byStream(
+  findings: readonly Said[],
+  streams: readonly string[]
+): string[] {
+  const texts = new Map<string, string[]>(streams.map((stream) => [stream, []]))
+  for (const { stream = "", text } of findings)
+    texts.set(stream, [...(texts.get(stream) ?? []), text])
+  return [...texts].flatMap(([stream, all]) =>
+    all.length === 0 ? [] : wordsOf({ stream, text: all.join("; ") })
+  )
+}
+
+/**
+ * What is said of many families, once: "all 35 families: 1 gap, up to 3 min
+ * (restart)". A restart or a lost connection leaves a gap in every family, not of
+ * the same length in each, because their lists are read one after another. What
+ * is said of the first families comes first.
+ */
+function shared(said: readonly Said[], families: readonly string[]): string[] {
+  const alike = new Map<string, Said[]>()
+  for (const one of said.toSorted(
+    (a, b) =>
+      families.indexOf(a.stream ?? "") - families.indexOf(b.stream ?? "")
+  )) {
+    const key =
+      one.ms === undefined ? one.text : one.text.replace(span(one.ms), "")
+    alike.set(key, [...(alike.get(key) ?? []), one])
+  }
+  return [...alike.values()].map((group) => {
+    const names = group.flatMap(({ stream }) => stream ?? [])
+    const longest = group.reduce((a, b) => ((b.ms ?? 0) > (a.ms ?? 0) ? b : a))
+    const time = span(longest.ms ?? 0)
+    return wordsOf({
+      stream:
+        names.length > 1 && names.length === families.length
+          ? `all ${names.length} families`
+          : listOf(names),
+      text: group.every(({ text }) => text === longest.text)
+        ? longest.text
+        : longest.text.replace(time, `up to ${time}`),
+    })
+  })
+}
+
+/**
+ * The one line. Short enough for a phone, and safe to send anywhere. One that
+ * gets too long says once what many families share. Then it leaves out the last
+ * families, and never the index, the exchanges, the copies or what was expected:
+ * each of those is said once and is about every contract.
+ */
 function lineOf(
   report: NightlyReport,
-  streams: readonly string[],
+  expected: readonly Said[],
+  families: readonly string[],
   hasSecondCopy: boolean
 ): string {
-  const head = `ktrader recorder ${report.day}:`
-  const notes =
-    report.notes.length === 0 ? "" : ` Expected: ${report.notes.join("; ")}.`
-  if (report.complete)
-    return `${head} complete. ${plural(report.files, "file")} for ${streams.length} streams, ${hasSecondCopy ? "two copies each" : "one copy each"}.${notes}`
-  // In the order of the streams, whatever order the checks ran in.
-  const byStream = new Map<string, string[]>(
-    streams
-      .filter((stream) => report.findings.some((one) => one.stream === stream))
-      .map((stream) => [stream, []])
-  )
-  for (const { stream, text } of report.findings)
-    byStream.set(stream, [...(byStream.get(stream) ?? []), text])
-  const parts = [...byStream].map(
-    ([stream, texts]) => `${stream}: ${texts.join("; ")}.`
-  )
-  const line = `${head} missing. ${parts.join(" ")}${notes}`
-  const longest = 900
-  return line.length <= longest
-    ? line
-    : `${line.slice(0, longest).replace(/\s+\S*$/, "")} … and more: see the report next to the day's files.`
+  const streams = [...families, INDEX_STREAM, SPOT_STREAM]
+  const line = (parts: readonly string[], notes: readonly string[]): string =>
+    [
+      `ktrader recorder ${report.day}:`,
+      report.complete
+        ? `complete. ${plural(report.files, "file")} for ${streams.length} streams, ${hasSecondCopy ? "two copies each" : "one copy each"}.`
+        : "missing.",
+      ...parts.map((part) => `${part}.`),
+      ...(notes.length > 0 ? [`Expected: ${notes.join("; ")}.`] : []),
+    ].join(" ")
+  const whole = line(byStream(report.findings, streams), expected.map(wordsOf))
+  if (whole.length <= LONGEST_LINE) return whole
+
+  const isFamily = ({ stream = "" }: Said): boolean => families.includes(stream)
+  const isOther = (said: Said): boolean => !isFamily(said)
+  const ofFamilies = shared(report.findings.filter(isFamily), families)
+  const ofOthers = byStream(report.findings.filter(isOther), streams)
+  const notes = [
+    ...shared(expected.filter(isFamily), families),
+    ...expected.filter(isOther).map(wordsOf),
+  ]
+  let short: string
+  do short = line([...ofFamilies, ...ofOthers], notes)
+  while (short.length > LONGEST_LINE && ofFamilies.pop() !== undefined)
+  return `${short.length <= LONGEST_LINE ? short : short.slice(0, LONGEST_LINE).replace(/\s+\S*$/, "")}${MORE}`
 }
 
 async function writeAtomic(path: string, body: string | Uint8Array) {

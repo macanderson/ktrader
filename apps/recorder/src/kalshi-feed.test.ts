@@ -1,7 +1,7 @@
 import type { Book } from "@ktrader/core"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { TAIL } from "./following"
+import { Following, TAIL } from "./following"
 import { MINUTE } from "./format"
 import type { GapCause, Line } from "./format"
 import { breakCause, KalshiFeed } from "./kalshi-feed"
@@ -17,10 +17,13 @@ interface Running extends TestExchange {
   of(family?: string): Line[]
   logs: string[]
   whole(): Promise<void>
+  /** From now on the test calls `feed.tick` itself. */
+  stopTicking(): void
 }
 
 const stop: (() => Promise<void>)[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const one of stop.splice(0)) await one()
 })
 
@@ -78,6 +81,9 @@ async function run(
     logs,
     of: (family = "KXBTC15M") => lines.get(family) ?? [],
     whole: () => until(() => !feed.contracts.hasGap, "the gaps to end", 15_000),
+    stopTicking: () => {
+      clearInterval(timer)
+    },
   }
 }
 
@@ -266,6 +272,29 @@ describe("following the markets", () => {
         test.feed.contracts.followed.length === 2,
       "both markets"
     )
+  })
+
+  it("works out what to follow once for a whole ladder that is announced one by one", async () => {
+    const test = await run({ families: ["KXINXU"], start: NOON + MINUTE })
+    await test.whole()
+    test.stopTicking()
+    const worked = vi.spyOn(Following.prototype, "wanted")
+    for (let i = 0; i < 300; i++)
+      test.exchange.announce({
+        event_type: "created",
+        market_ticker: `KXINXU-NEW-T${i}`,
+        open_ts: NOON / 1_000,
+        close_ts: (NOON + 60 * MINUTE) / 1_000,
+      })
+    await until(
+      () => only(test.of("KXINXU"), "market").length === 300,
+      "the news of every new market"
+    )
+    expect(worked).toHaveBeenCalledTimes(0)
+    // The next tick follows them all, without waiting for the second to be over.
+    test.feed.tick()
+    expect(worked).toHaveBeenCalledTimes(1)
+    expect(test.feed.contracts.followed).toHaveLength(300)
   })
 
   it("finds a new market in the list when the news did not name it, and drops the closed one", async () => {
