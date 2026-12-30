@@ -11,7 +11,7 @@ import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import { growsFrom, legsOf, rulesOf } from "@ktrader/core/plan-legs"
-import { summarizeDays } from "@ktrader/core/sim/stats"
+import { type DayTally, summarizeDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
   STRATEGIES,
@@ -190,6 +190,8 @@ const DAY = 86_400_000
 /** The runs of a bot with one strategy, and what they made on each series. */
 interface Runs extends RunsOfStrategy {
   traded: Map<string, Traded>
+  /** Its trades on each series, day by day. */
+  days: Map<string, DayTally[]>
 }
 
 interface FromDatabase {
@@ -252,9 +254,11 @@ async function readDatabase(
           recent: recentEdges(days, now),
         },
       ]
+      const there = Array.from(parts.get(one.hash) ?? [])
       return {
         ...one,
-        traded: new Map(Array.from(parts.get(one.hash) ?? [], traded)),
+        traded: new Map(there.map(traded)),
+        days: new Map(there.map(([series, { days }]) => [series, days])),
       }
     })
     return { runs: byStrategy, fills }
@@ -583,6 +587,8 @@ export interface Everything extends StrategiesRead {
   onDuty: Record<BotSide, OnDuty[]>
   /** Every fill of each bot. */
   fills: Record<BotSide, LegTally[]>
+  /** What a bot traded with a strategy on a series, day by day. */
+  daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
   /** What each bot says. Null when it may not be read. */
   readings: Record<BotSide, BotReading | null>
   /** The moment that all of this is about. */
@@ -816,6 +822,8 @@ export async function readEverything(
     assigned,
     onDuty: { paper: onDutyOf(readings.paper), real: onDutyOf(readings.real) },
     fills: found.fills,
+    daysOf: (side, hash, series) =>
+      found.runs[side].find((one) => one.hash === hash)?.days.get(series) ?? [],
     readings,
     now,
   }

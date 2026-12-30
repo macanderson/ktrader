@@ -49,12 +49,8 @@ import {
   windowQuote,
   windowSpec,
 } from "@/app/kit/samples"
-import {
-  type BotData,
-  BotHeader,
-  type BotHandlers,
-  BotView,
-} from "@/components/views/bot"
+import type { BotData, BotHandlers } from "@/components/bot/data"
+import { BotHeader, BotView } from "@/components/views/bot"
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND

@@ -15,13 +15,17 @@ import {
   returnsOf,
 } from "@ktrader/core/records/returns"
 import {
+  type Average,
   type Comparison,
+  compareTogether,
   compareWithTest,
   liveDays,
 } from "@ktrader/core/strategy/compare"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
+import type { Micros } from "@ktrader/core/units"
 import {
   factsOf,
+  type Named,
   placeOf,
   SERIES_FACTS,
   type SeriesFacts,
@@ -34,6 +38,7 @@ import type { AccountTotal, BotReading } from "../bot/api"
 import type { BotSide } from "../bot/side"
 import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
+import { byClass } from "./contracts"
 
 /** Real money first, as on every page. */
 export const BOTH: readonly BotSide[] = ["real", "paper"]
@@ -95,6 +100,19 @@ export interface ContractTrading {
   proven: ProvenLine[]
 }
 
+/** One bot in one asset class: all strategies that it is on there, held against their tests together. */
+export interface ClassEdge {
+  side: BotSide
+  of: Named
+  /** The average for one contract. Null without a trade that a test stands beside. */
+  live: Average | null
+  test: Average | null
+  /** What those trades made, and what they would have made at the averages of the tests. */
+  made: Micros
+  promised: Micros
+  comparison: Comparison
+}
+
 export interface BotTrading {
   account: AccountTotal
   /** "Running", "Off", "Stopped itself". */
@@ -114,12 +132,14 @@ export interface Trading {
   bots: Record<BotSide, BotTrading>
   /** Every contract type of the list in its order, then others that a bot traded. */
   contracts: ContractTrading[]
+  /** Only for what a bot is on now. Real money first, and the classes in the order of the list. */
+  classes: ClassEdge[]
   problems: string[]
 }
 
 type Sources = Pick<
   Everything,
-  "byHash" | "onDuty" | "fills" | "readings" | "now"
+  "byHash" | "onDuty" | "fills" | "daysOf" | "readings" | "now"
 >
 
 /** The test of a strategy on a series that its trades there are held against. */
@@ -198,6 +218,34 @@ function linesOf(side: BotSide, { byHash, onDuty }: Sources): TradedLine[] {
       .map(({ series }) => lineOf(hash, row, series, "past"))
   )
   return [...now, ...past]
+}
+
+function classesOf(
+  side: BotSide,
+  lines: readonly TradedLine[],
+  daysOf: Sources["daysOf"]
+): ClassEdge[] {
+  const now = lines
+    .filter(({ duty }) => duty !== "past")
+    .sort((a, b) => placeOf(a.facts.series) - placeOf(b.facts.series))
+  return byClass(now, ({ facts }) => facts).map(({ of, members }) => {
+    const { live, test, promised, comparison } = compareTogether(
+      members.map(({ hash, facts, test }) => ({
+        days: daysOf(side, hash, facts.series),
+        test: test?.stats ?? null,
+      }))
+    )
+    const each = live && {
+      trades: live.trades,
+      days: live.days,
+      net: live.net,
+      margin: live.margin,
+    }
+    return {
+      ...{ side, of, live: each, test, made: live?.pnl ?? 0 },
+      ...{ promised, comparison },
+    }
+  })
 }
 
 const ORDER: readonly Duty[] = ["running", "assigned", "past"]
@@ -307,6 +355,9 @@ export function tradingOf(
       ),
       proven: proven.get(of) ?? [],
     })),
+    classes: BOTH.flatMap((side) =>
+      classesOf(side, lines[side], sources.daysOf)
+    ),
     problems: [...problems],
   }
 }

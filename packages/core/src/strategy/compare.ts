@@ -11,7 +11,14 @@ import { mergeTallies, tradeOf } from "../records/bot-trades"
 import type { BotTrade, TradeTally } from "../records/bot-trades"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
-import { type DayTally, summarize, tallyDays } from "../sim/stats"
+import {
+  type DayTally,
+  joinDays,
+  summarize,
+  summarizeDays,
+  tallyDays,
+} from "../sim/stats"
+import type { Micros } from "../units"
 import { bodyHash } from "./catalog"
 
 /** With fewer trades or days than this on either side, the averages say nothing yet. */
@@ -33,7 +40,7 @@ export type Comparison =
       margin: number
     }
 
-type Average = Pick<BacktestStats, "trades" | "days" | "net" | "margin">
+export type Average = Pick<BacktestStats, "trades" | "days" | "net" | "margin">
 
 const isShort = ({ trades, days }: Average): boolean =>
   trades < COMPARE_TRADES || days < COMPARE_DAYS
@@ -62,6 +69,65 @@ export function compareWithTest(
           : "ahead",
     difference,
     margin,
+  }
+}
+
+/** What a bot made with one strategy on one series, day by day, and the test there. */
+export interface Compared {
+  /** `liveDays` of its trades there. */
+  days: readonly DayTally[]
+  test: Average | null
+}
+
+export interface Together {
+  /** What the bot makes on a contract over all of them. Null without a trade that a test stands beside. */
+  live: BacktestStats | null
+  /** What the tests made of the same mix: each counts by as many contracts as the bot bought there. */
+  test: Average | null
+  /** What the bot would have made with those contracts at the averages of the tests. */
+  promised: Micros
+  comparison: Comparison
+}
+
+/**
+ * One answer for several strategies or coins: for an asset class, for example. Trades
+ * without a test beside them are left out, or the two sides would be about different markets.
+ *
+ * Coins rise and fall together, so the trades of a day on all of them are one observation,
+ * and the errors of the tests are added up as they are and not as squares. A verdict over
+ * seven coins is not surer than that.
+ */
+export function compareTogether(parts: readonly Compared[]): Together {
+  const both = parts.flatMap(({ days, test }) =>
+    days.length > 0 && test !== null && test.trades > 0 ? [{ days, test }] : []
+  )
+  if (both.length === 0) {
+    const isTested = parts.some(({ test }) => test !== null && test.trades > 0)
+    return {
+      ...{ live: null, test: null, promised: 0 },
+      comparison: { kind: isTested ? "no_trades" : "no_test" },
+    }
+  }
+  const live = summarizeDays(
+    both.reduce<DayTally[]>((all, { days }) => joinDays(all, days), [])
+  )
+  const bought = both.map(({ days, test }) => ({
+    test,
+    qty: days.reduce((sum, day) => sum + day.qty, 0),
+  }))
+  const qty = bought.reduce((sum, one) => sum + one.qty, 0)
+  const mixed = (of: (test: Average) => number): number =>
+    bought.reduce((sum, one) => sum + one.qty * of(one.test), 0) / qty
+  const test: Average = {
+    trades: both.reduce((sum, one) => sum + one.test.trades, 0),
+    // The tests cover the same nights, so their days are not added up.
+    days: Math.max(...both.map((one) => one.test.days)),
+    net: mixed(({ net }) => net),
+    margin: mixed(({ margin }) => margin),
+  }
+  return {
+    ...{ live, test, promised: Math.round(test.net * qty) },
+    comparison: compareWithTest(live, test),
   }
 }
 

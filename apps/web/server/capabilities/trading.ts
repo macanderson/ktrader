@@ -12,6 +12,7 @@ import { readContract, readTrading } from "../../app/trading/load"
 import {
   BOTH,
   type BotTrading,
+  type ClassEdge,
   type ContractTrade,
   type ContractTrading,
   type StrategyHere,
@@ -65,6 +66,20 @@ const plainLine = ({
   against: comparison.kind,
 })
 
+const plainClass = ({
+  side,
+  of,
+  live,
+  test,
+  made,
+  promised,
+  comparison,
+}: ClassEdge) => ({
+  ...{ bot: side, assetClass: of.name, against: comparison.kind },
+  ...{ live: average(live), test: average(test) },
+  ...{ madeDollars: inDollars(made), promisedDollars: inDollars(promised) },
+})
+
 const plainContract = ({ facts, sides, lines }: ContractTrading) => ({
   ...{ contract: contractId(facts), series: facts.series },
   ...{ name: contractName(facts), assetClass: facts.class.name },
@@ -107,12 +122,13 @@ export async function readOverview(
   contract: string | undefined
 ): Promise<Answer<unknown>> {
   if (contract === undefined) {
-    const { bots: both, contracts, problems } = await readTrading(bots)
+    const { bots: both, contracts, classes, problems } = await readTrading(bots)
     return yes({
       bots: { real: plainBot(both.real), paper: plainBot(both.paper) },
       contracts: contracts
         .filter(({ sides }) => BOTH.some((side) => sides[side].duty !== null))
         .map(plainContract),
+      assetClasses: classes.map(plainClass),
       problems,
     })
   }
