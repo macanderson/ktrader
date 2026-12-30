@@ -33,6 +33,7 @@ import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import type { Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { onYesScale } from "./rules/side"
+import type { EntrySizer } from "./rules/signal"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
@@ -224,8 +225,7 @@ export function permission(
  * learned so far. Both reach the rule as numbers, and those change every night.
  */
 export function ruleChecksum(rule: Rule): string {
-  const text = JSON.stringify([sorted(rule), probeAnswers(rule)])
-  return `r1-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+  return checksumLike("r1-", rule)
 }
 
 /**
@@ -233,7 +233,7 @@ export function ruleChecksum(rule: Rule): string {
  * one, and half a minute or one turn later. Exported so that a test can tell that the
  * markets really make the rule act.
  */
-export function probeAnswers(rule: Rule): unknown[][] {
+export function probeAnswers(rule: Rule, sizeOf?: EntrySizer): unknown[][] {
   const answers: unknown[][] = []
   const next = sequence(20_261_228)
   const everyMs = (rule.every ?? 0) * 1_000
@@ -243,7 +243,7 @@ export function probeAnswers(rule: Rule): unknown[][] {
     const early =
       everyMs > 0 ? sinceTurn(everyMs, probe.spec.closeTs, probe.ts) : 0
     const view = { ...probe, ts: probe.ts - early }
-    const fresh = stepRule(rule, NEW_RULE_STATE, view)
+    const fresh = stepRule(rule, NEW_RULE_STATE, view, sizeOf)
     // The same market with a position, which is what the exits decide about.
     const held = (1 + Math.floor(next() * 5)) * CONTRACT
     const side = next() < 0.5 ? 1 : -1
@@ -258,12 +258,12 @@ export function probeAnswers(rule: Rule): unknown[][] {
         fees: 0,
       },
     }
-    const first = stepRule(rule, NEW_RULE_STATE, holding)
+    const first = stepRule(rule, NEW_RULE_STATE, holding, sizeOf)
     const later = { ...holding, ts: holding.ts + (everyMs || 30_000) }
     answers.push([
       fresh.intents,
       first.intents,
-      stepRule(rule, first.state, later).intents,
+      stepRule(rule, first.state, later, sizeOf).intents,
       blendProbe(next),
     ])
   }
@@ -428,29 +428,40 @@ function cyrb53(text: string, seed: number): string {
  * The bot keeps this name of every run next to the other one and goes by both.
  */
 export function behaviourChecksum(rule: Rule): string {
-  const text = JSON.stringify([sorted(rule), ruleProbes(rule)])
-  return `r2-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+  return checksumLike("r2-", rule)
 }
 
 /**
  * What this code calls a rule whose frozen name is `frozen`, made in the same way
  * as that name was. So a rule that was frozen under r1- keeps its old markets.
+ *
+ * @param sizeOf How the size in the rule is read. A run that an older bot started
+ *   reads it in whole contracts, and its frozen name was made that way: `ruleSizer`.
  */
-export const checksumLike = (frozen: string, rule: Rule): string =>
-  frozen.startsWith("r2-") ? behaviourChecksum(rule) : ruleChecksum(rule)
+export function checksumLike(
+  frozen: string,
+  rule: Rule,
+  sizeOf?: EntrySizer
+): string {
+  const [kind, answers] = frozen.startsWith("r2-")
+    ? ["r2-", ruleProbes(rule, sizeOf)]
+    : ["r1-", probeAnswers(rule, sizeOf)]
+  const text = JSON.stringify([sorted(rule), answers])
+  return `${kind}${cyrb53(text, 1)}${cyrb53(text, 2)}`
+}
 
 /**
  * What the rule does on each of the markets made for it: with nothing open, with
  * its own order waiting, and with a position. Exported for tests.
  */
-export function ruleProbes(rule: Rule): unknown[][] {
+export function ruleProbes(rule: Rule, sizeOf?: EntrySizer): unknown[][] {
   const next = sequence(20_270_107)
   return Array.from({ length: PROBES }, () => {
     const probe = fittingProbe(rule, next)
     return [
-      stepRule(rule, NEW_RULE_STATE, probe.view).intents,
-      ...whileWaiting(rule, probe, next),
-      ...whileHolding(rule, probe, next),
+      stepRule(rule, NEW_RULE_STATE, probe.view, sizeOf).intents,
+      ...whileWaiting(rule, probe, next, sizeOf),
+      ...whileHolding(rule, probe, next, sizeOf),
       blendProbe(next),
     ]
   })
@@ -610,7 +621,8 @@ function agesOf({ order }: Rule): number[] {
 function whileWaiting(
   rule: Rule,
   { view, side, bid }: FittingProbe,
-  next: () => number
+  next: () => number,
+  sizeOf: EntrySizer | undefined
 ): unknown[] {
   const { order } = rule
   const pull = order.kind === "wait" ? (order.cancelOnMove ?? 5) : 5
@@ -630,7 +642,7 @@ function whileWaiting(
     attempt: { side, ts: view.ts - age * 1_000, index },
   })
   const answer = (state: RuleState, one: Order): unknown =>
-    stepRule(rule, state, { ...view, orders: [one] }).intents
+    stepRule(rule, state, { ...view, orders: [one] }, sizeOf).intents
   return [
     ...agesOf(rule).map((age) => answer(since(age), waiting(age, "resting"))),
     answer(since(1), waiting(1, "pending")),
@@ -644,7 +656,8 @@ function whileWaiting(
 function whileHolding(
   rule: Rule,
   { view, side, bid }: FittingProbe,
-  next: () => number
+  next: () => number,
+  sizeOf: EntrySizer | undefined
 ): unknown[] {
   const { exit } = rule
   const contracts = 1 + Math.floor(next() * 5)
@@ -660,13 +673,14 @@ function whileHolding(
       cost: paid * qty,
     },
   }
-  const first = stepRule(rule, NEW_RULE_STATE, holding)
+  const first = stepRule(rule, NEW_RULE_STATE, holding, sizeOf)
   const after = (seconds: number, orders: Order[] = []): unknown =>
-    stepRule(rule, first.state, {
-      ...holding,
-      ts: view.ts + seconds * 1_000,
-      orders,
-    }).intents
+    stepRule(
+      rule,
+      first.state,
+      { ...holding, ts: view.ts + seconds * 1_000, orders },
+      sizeOf
+    ).intents
   const left = (view.spec.closeTs - view.ts) / 1_000
 
   const target = within(paid + (exit.target ?? 10) * CENT, CENT, 99 * CENT)
@@ -836,6 +850,8 @@ export interface BotStatusDetails {
   engine?: number
   /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
   legs?: LegStatus[]
+  /** True while the run on duty sizes its orders the way of the older bot that started it: `SizeChoices`. The owner's next start takes the new way. */
+  oldSizes?: boolean
 }
 
 /** What the bot says about the edge following: `edge-track.ts`. */

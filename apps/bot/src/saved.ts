@@ -14,6 +14,8 @@ import type {
   RiskLimits,
 } from "@ktrader/core"
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
+import { NEW_RUN_SIZES } from "@ktrader/core/money"
+import type { SizeChoices } from "@ktrader/core/money"
 import { readSpeed } from "@ktrader/core/records/speed"
 import type { SpeedCounts } from "@ktrader/core/records/speed"
 import { readCounts } from "@ktrader/core/records/turn-counts"
@@ -51,6 +53,8 @@ export interface TradedRun extends SavedRun {
   limitChanges?: LimitChange[]
   /** What is in the account and is not this run's: what it has booked since the run started for orders of other runs, profit after fees, and fees. The fees of earlier runs too, when the run went on with their books. */
   elsewhere?: { pnl: Micros; fees: Micros }
+  /** How its stakes become orders, written by the owner's start. Left out by a bot from before there was a choice, so `sizesOf` then says what it did. */
+  sizes?: SizeChoices
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
@@ -301,6 +305,26 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       unsaved.fills.length,
   }
 }
+
+/**
+ * How a run sizes its orders. One that an older bot started has nothing written
+ * down, and goes on as it did.
+ */
+export const sizesOf = (run: TradedRun | null): SizeChoices =>
+  run === null ? NEW_RUN_SIZES : (run.sizes ?? {})
+
+/**
+ * How the run after `last` sizes its orders. The owner's start takes the new way. A
+ * run that the bot starts by itself, after one that ended over something it could
+ * not know, goes on with the way of the run before: nobody chose another.
+ */
+export const nextSizes = (
+  last: TradedRun | null,
+  armedTs: number | null
+): SizeChoices =>
+  last?.comeback && (armedTs ?? 0) <= (last.endedTs ?? 0)
+    ? sizesOf(last)
+    : NEW_RUN_SIZES
 
 /** What a run brought by itself, and its fees. Only while no later run has started: then its row is put aside. */
 export function gainOfRun(

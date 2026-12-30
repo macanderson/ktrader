@@ -184,6 +184,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       return {
         gateway,
         quietSinceTs: () => gateway.quietSinceTs,
+        left: (book) => gateway.left(book),
         hear: (event, at) => {
           gateway.hear(event, at)
         },

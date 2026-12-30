@@ -567,6 +567,10 @@ function silenceWords({ mode, state }: Reported["status"]): string {
   return `Orders that still wait expire within seconds, but whatever it holds stays open until the result. Look at your ${mode === "demo" ? "demo account" : "account on Kalshi"}.`
 }
 
+/** Said while a newer bot goes on with a run of the older one. Without it, nobody knows after "Move both bots" why the orders look as before. */
+export const OLD_SIZES =
+  "This run goes on with the order sizes of the version that started it, and takes the new ones when you stop the bot and start it again."
+
 /** The bot's state in a word and a few sentences, by the clock of whoever looks. */
 export function headline(reading: Reported, now: number): Headline {
   const { status, permission } = reading
@@ -622,6 +626,7 @@ export function headline(reading: Reported, now: number): Headline {
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
   say(status.unsold ?? null)
+  if (status.oldSizes) say(OLD_SIZES)
   if (!permission.ok) say(permission.reason)
   if (behind)
     say(

@@ -1,11 +1,14 @@
 import type { AccountResult, BacktestStats } from "@ktrader/core"
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { BOT_REACTION } from "@ktrader/core"
+import { DEFAULT_ACCOUNT, USUAL_OFFER } from "@ktrader/core/account"
+import { runBacktest } from "@ktrader/core/sim/backtest"
 import { summarize } from "@ktrader/core/sim/stats"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
+import { DAY, madeUpDays } from "./made-up"
 import {
   limitsWords,
   moneyMeaning,
@@ -139,12 +142,74 @@ describe("what the account could not buy", () => {
     expect(limitsWords(account({ settings, capped: 312, skipped: 4 }))).toEqual(
       [
         "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
-        "4 trades were left out, because the account did not have the money for one contract.",
+        "4 trades were left out, because the account did not have the money for a hundredth of a contract.",
       ]
     )
     expect(limitsWords(account({ settings, capped: 1, skipped: 1 }))).toEqual([
       "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
-      "1 trade was left out, because the account did not have the money for one contract.",
+      "1 trade was left out, because the account did not have the money for a hundredth of a contract.",
+    ])
+  })
+
+  it("names the trades that were larger than the best price usually offers", () => {
+    const settings = { ...DEFAULT_ACCOUNT, usualOffer: 2_000 }
+    const words = (beyondOffer: number) =>
+      limitsWords(account({ settings, beyondOffer }))
+    expect(words(0)).toEqual([])
+    expect(words(214)).toEqual([
+      "214 of 900 trades (24%) were larger than the 2,000 contracts that the best price usually offers. This result fills them whole at one price. At the exchange the part above that costs more or does not fill.",
+    ])
+    expect(words(1)).toEqual([
+      "1 of 900 trades (less than 1%) was larger than the 2,000 contracts that the best price usually offers. This result fills it whole at one price. At the exchange the part above that costs more or does not fill.",
+    ])
+    expect(words(899)[0]).toContain("899 of 900 trades (more than 99%) were")
+    expect(words(900)[0]).toContain("900 of 900 trades (100%) were")
+    // Nothing was counted: the settings ask for no count, or the result is from before there was one.
+    const uncounted = { ...DEFAULT_ACCOUNT, usualOffer: null }
+    expect(limitsWords(account({ settings: uncounted }))).toEqual([])
+    expect(limitsWords(account({ beyondOffer: undefined }))).toEqual([])
+  })
+
+  it("speaks of large orders for a large account, and not for a small one", () => {
+    const firstDay = Date.UTC(2026, 8, 7)
+    const markets = madeUpDays({
+      firstDay,
+      days: 20,
+      perDay: 32,
+      knowing: 0.2,
+    }).flat()
+    const [first] = STRATEGY_VERSIONS
+    if (!first) throw new Error("the catalog is empty")
+    const with$ = (dollars: number): AccountResult => {
+      const { account: result } = runBacktest({
+        rule: first.rule,
+        reaction: BOT_REACTION,
+        dataset: {
+          id: "made-up",
+          version: "1",
+          lockedFrom: firstDay + 90 * DAY,
+        },
+        markets,
+        locked: false,
+        tried: 1,
+        account: { ...DEFAULT_ACCOUNT, start: dollars * DOLLAR },
+      })
+      if (!result) throw new Error("the run had no account")
+      return result
+    }
+    const small = with$(10)
+    expect(small.trades).toBeGreaterThan(50)
+    expect(limitsWords(small)).toEqual([])
+
+    const large = with$(1_000_000)
+    const share = `${large.beyondOffer} of ${large.trades} trades`
+    expect(large.beyondOffer).toBeGreaterThan(50)
+    expect(limitsWords(large)).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^${share} \\((more than )?\\d+%\\) were larger than the ${USUAL_OFFER.toLocaleString("en-US")} contracts`
+        )
+      ),
     ])
   })
 })

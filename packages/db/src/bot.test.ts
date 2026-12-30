@@ -595,6 +595,17 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps that a run goes on with its old sizes, and does without a word that is no yes", async () => {
+    const store = memoryStore()
+    await writeBotStatus(store, owner, { ...status, oldSizes: true })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      oldSizes: true,
+    })
+    await writeBotStatus(store, owner, { ...status, oldSizes: "yes" } as never)
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
   it("keeps what the account is worth and the reading of the edge, and does without one that is damaged", async () => {
     const edge = {
       share: 0.82,

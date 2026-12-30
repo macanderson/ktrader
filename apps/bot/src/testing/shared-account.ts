@@ -9,7 +9,7 @@ import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { expect } from "vitest"
 
-import type { Trader } from "../trader"
+import type { Trader, TraderOptions } from "../trader"
 import { CREATE, first, setUp } from "./exchange-desk"
 
 export type Desk = Awaited<ReturnType<typeof setUp>>
@@ -62,11 +62,12 @@ export const contracts = (n: number): BotMoney => ({
 export async function started(
   cash: number,
   changes: Partial<BotControl> = {},
-  elsewhere = 0
+  elsewhere = 0,
+  options: Partial<TraderOptions> = {}
 ): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp("real")
   desk.exchange.floor.open(cash, elsewhere)
-  const trader = desk.trader("a")
+  const trader = desk.trader("a", options)
   await desk.arm(FAVORITE, {
     limits: NO_LIMITS,
     armedUntil: null,
@@ -94,19 +95,29 @@ export async function running(desk: Desk): Promise<void> {
  * records again.
  */
 export async function toTurn(desk: Desk, minutesLeft: number): Promise<void> {
-  const { clock, exchange } = desk
-  const jumpTo = (ts: number) => clock.jump(ts - clock.now())
+  const { clock } = desk
   const turnTs = first.closeTs - minutesLeft * 60_000
+  await jump(desk, turnTs - 3_000 - clock.now())
+  clock.jump(turnTs + 200 - clock.now())
+}
+
+/** Moves the clock ahead, and waits until the gateway has read the exchange's records again. */
+async function jump(desk: Desk, ms: number): Promise<void> {
   const readings = () =>
-    exchange.requests.filter(
+    desk.exchange.requests.filter(
       ({ call }) => call === "GET /exchange/user_data_timestamp"
     ).length
-  jumpTo(turnTs - 3_000)
+  desk.clock.jump(ms)
   const before = readings()
   await desk.until(() => {
     expect(readings()).toBeGreaterThanOrEqual(before + 2)
   })
-  jumpTo(turnTs + 200)
+}
+
+/** Lets so many seconds of the test's clock pass while the gateway keeps up. It trusts nothing older than five seconds, so no step is longer than three. */
+export async function seconds(desk: Desk, n: number): Promise<void> {
+  for (let left = n; left > 0; left -= 3)
+    await jump(desk, Math.min(3, left) * 1_000)
 }
 
 /** The turn with so many minutes left, with these prices in cents on the first market and plenty on offer. */
@@ -138,15 +149,27 @@ export const turnedDown = (desk: Desk): string[] =>
     .filter(({ call }) => call === CREATE)
     .map(({ code }) => code)
 
+/** Every order that the bot made, oldest first, also those that the exchange refused: contracts and what became of it. */
+export const tried = (
+  trader: Trader
+): { contracts: number; status: string }[] =>
+  Object.values(trader.state?.ledger ?? {}).map(({ order }) => ({
+    contracts: order.qty / CONTRACT,
+    status: order.status,
+  }))
+
 /** What the exchange holds and has, and nothing of the bot's is on its way. */
 export async function settled(desk: Desk, trader: Trader): Promise<void> {
   await desk.until(() => {
     const { cash, positions } = desk.exchange.floor.account(0)
     const books = trader.state?.account
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
-    expect(books?.cash).toBe(cash)
+    // The exchange tells its cash to a hundredth of a cent.
+    expect(Math.abs((books?.cash ?? NaN) - cash)).toBeLessThan(100)
+    // A market that the bot does not follow is not in its books, whatever a person holds there.
     for (const { ticker, qty } of positions)
-      expect(books?.positions[ticker]?.qty ?? 0).toBe(qty)
+      if (trader.state?.markets[ticker] !== undefined)
+        expect(books?.positions[ticker]?.qty ?? 0).toBe(qty)
     for (const { ticker, qty } of Object.values(books?.positions ?? {}))
       if (!books?.results[ticker])
         expect(positions.find((one) => one.ticker === ticker)?.qty ?? 0).toBe(

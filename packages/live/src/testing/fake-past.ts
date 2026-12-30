@@ -37,11 +37,19 @@ export function windowAt(closeTs: number, ours = 0.5): MarketBars {
   }
 }
 
-/** Kalshi's past, without the windows that closed at `missing`. */
+/**
+ * Kalshi's past, without the windows that closed at `missing` or before `since`.
+ *
+ * Every strategy version trades every window of every coin again when a job learns
+ * from nothing. Over the 45 days that a job goes back this takes most of a test's
+ * time. Give `since` where a test is not about what is learned: the job still goes
+ * through all its days, and most of them are empty.
+ */
 export function fakePast({
   missing = [],
+  since = 0,
   ours,
-}: { missing?: readonly number[]; ours?: number } = {}): {
+}: { missing?: readonly number[]; since?: number; ours?: number } = {}): {
   load: BarsLoader
   asked: BarsRequest[]
 } {
@@ -49,7 +57,8 @@ export function fakePast({
   const load: BarsLoader = (request) => {
     asked.push(request)
     const bars: MarketBars[] = []
-    const first = Math.ceil(request.from / WINDOW) * WINDOW
+    const from = Math.max(request.from, since)
+    const first = Math.ceil(from / WINDOW) * WINDOW
     for (let closeTs = first; closeTs <= request.to; closeTs += WINDOW)
       if (!missing.includes(closeTs)) bars.push(windowAt(closeTs, ours))
     return Promise.resolve(bars)

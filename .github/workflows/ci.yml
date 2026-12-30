@@ -246,6 +246,28 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  tape:
+    name: The recorder of every market
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # go.mod names the version of Go, and the installed one fetches it.
+      - name: Formatted, vetted, tested
+        working-directory: apps/tape
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
+      - name: Its Terraform is formatted and valid
+        run: |
+          tf() { docker run --rm -v "$PWD/terraform:/tf" -w "/tf/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
+          tf . fmt -check -recursive -diff
+          tf live/platform init -backend=false -input=false -lockfile=readonly
+          tf live/platform validate
+
   bot-image:
     name: The bot's image
     # The server in AWS has the same processor.

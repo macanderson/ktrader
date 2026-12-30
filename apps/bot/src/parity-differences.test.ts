@@ -1,8 +1,8 @@
 /**
- * Where the bot and the backtest differ on purpose, at the pace of the real bot: it
- * looks four times a second, and an order needs a quarter of a second. The backtest
- * gives every order the price of one second after its decision. Each test pins the size
- * of one difference on made-up markets, so that a change of it is noticed.
+ * Where the bot and the backtest differ on purpose. Both find the price of the turn at the
+ * bot's own pace (`parity.test.ts`), so a difference needs a cause: an order that is late, a
+ * stake that follows the measured edge, or a rule that acts between two full minutes. Each
+ * test pins the size of one difference on made-up markets, so that a change of it is noticed.
  */
 import type { Rule } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -16,10 +16,12 @@ import {
   linesOf,
   missingIn,
   runBoth,
-  SAME_SECOND,
+  SECOND_LATE,
   TEN_CONTRACTS,
 } from "./testing/replay-compare"
-import { madeUpDays } from "./testing/replay-markets"
+import type { BuyOrder } from "./testing/replay-backtest"
+import { priceAt } from "./testing/replay-feed"
+import { madeUpDays, MINUTE, SECOND } from "./testing/replay-markets"
 
 const ruleOf = (id: string): Rule => {
   const version = STRATEGY_VERSIONS.find((one) => one.id === id)
@@ -28,80 +30,42 @@ const ruleOf = (id: string): Rule => {
 }
 const EVERY_MINUTE = ruleOf("learned-odds@2")
 const LONG = 240_000
-const DOLLARS = 1e6
 
-describe("a day of 96 windows, bought every minute", () => {
-  const day = madeUpDays({ seed: 1 })
-
-  it(
-    "sends the same 716 orders, and pays another price for 15 of them because it is there sooner",
-    async () => {
-      const { backtest, bot } = await runBoth(
-        day,
-        EVERY_MINUTE,
-        TEN_CONTRACTS,
-        { between: "line" }
-      )
-      expect(bot.orders).toHaveLength(716)
-      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-      expect(filled(bot.orders)).toHaveLength(716)
-      expect(filled(backtest.orders)).toHaveLength(716)
-      const other = bot.orders.filter(
-        ({ filledAt }, i) => filledAt !== backtest.orders[i]?.filledAt
-      )
-      expect(other).toHaveLength(15)
-      // The backtest's price is a second further on, and often a better one.
-      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(-0.6829, 4)
-    },
-    LONG
-  )
-
-  it(
-    "decides the same with stakes that follow the money, and sizes them within half a percent",
-    async () => {
-      const { backtest, bot } = await runBoth(day, EVERY_MINUTE, HALF_KELLY, {
-        between: "line",
-      })
-      expect(bot.orders).toHaveLength(222)
-      expect(decisionsOf(bot.orders)).toEqual(decisionsOf(backtest.orders))
-      // Another price paid is another amount of money, and that is another size later on.
-      const off = bot.orders.map(({ qty }, i) =>
-        Math.abs(qty - (backtest.orders[i]?.qty ?? 0))
-      )
-      const all = bot.orders.reduce((sum, { qty }) => sum + qty, 0)
-      expect(off.reduce((sum, qty) => sum + qty, 0) / all).toBeLessThan(0.005)
-      expect(bot.end / backtest.account.end).toBeCloseTo(1, 2)
-    },
-    LONG
-  )
-})
+const quarterDay = madeUpDays({ seed: 1, windows: 24 })
 
 it(
-  "misses 6 of 175 orders that arrive a second later, where a backtest pays exactly the limit",
+  "finds the price of its own second when it is late, and misses the orders whose price has passed the limit",
   async () => {
-    // A bar of a minute does not show the way to its end, so inside one the backtest
-    // never lets an order miss. The bot's order does, once the price is past its limit.
     const { backtest, bot } = await runBoth(
-      madeUpDays({ seed: 1, windows: 24 }),
+      quarterDay,
       EVERY_MINUTE,
       TEN_CONTRACTS,
       { between: "line" },
-      SAME_SECOND
+      SECOND_LATE
     )
-    expect(bot.orders).toHaveLength(175)
     expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-    const misses = bot.orders.flatMap(({ filledQty }, i) =>
-      filledQty === 0 ? [i] : []
+    // A backtest on bars of a minute knows no price after the turn's, so it buys at that one.
+    expect(backtest.orders.map(({ filledAt }) => filledAt)).toEqual(
+      backtest.orders.map(({ price }) => price)
     )
-    expect(misses).toHaveLength(6)
-    const expected = backtest.orders.map((order, i) =>
-      misses.includes(i)
-        ? { ...order, filledQty: 0, filledAt: null, fee: 0 }
-        : order
-    )
-    expect(fillsOf(bot.orders)).toEqual(fillsOf(expected))
-    for (const i of misses)
-      expect(backtest.orders[i]?.filledAt).toBe(backtest.orders[i]?.price)
+    const found = backtest.orders.map(({ ticker, ts, book, price }) => {
+      const market = quarterDay.traded.find((one) => one.ticker === ticker)
+      if (!market) throw new Error(`There is no market ${ticker}.`)
+      const isYes = book === "bid"
+      const then = priceAt(market, isYes ? "ask" : "bid", ts + SECOND, "line")
+      if (then === null || (isYes ? then > price : then < price)) return null
+      return then
+    })
+    expect(bot.orders.map(({ filledAt }) => filledAt)).toEqual(found)
+    const isMissed = (one: number | null): boolean => one === null
+    expect(bot.orders).toHaveLength(175)
+    expect(found.filter(isMissed)).toHaveLength(6)
+    // The other five moved the bot's way. An order fills at the better price that is there.
+    expect(
+      found.filter(
+        (one, i) => one !== null && one !== backtest.orders[i]?.price
+      )
+    ).toHaveLength(5)
   },
   LONG
 )
@@ -110,48 +74,82 @@ it(
   "lets Kelly stakes follow the edge that its own trades brought in, which a backtest does not know",
   async () => {
     const { backtest, bot } = await runBoth(
-      madeUpDays({ seed: 1, windows: 24 }),
+      quarterDay,
       EVERY_MINUTE,
       HALF_KELLY,
       { between: "line" },
-      { ...SAME_SECOND, followsEdge: true }
+      { followsEdge: true }
     )
-    expect(decisionsOf(bot.orders)).toEqual(decisionsOf(backtest.orders))
-    // The tests count as a thousand orders, so a good quarter of a day moves two sizes by one contract.
     expect(bot.orders).toHaveLength(54)
-    expect(missingIn(linesOf(backtest.orders), linesOf(bot.orders))).toBe(2)
-    expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(-0.0197, 4)
+    expect(decisionsOf(bot.orders)).toEqual(decisionsOf(backtest.orders))
+    // Nothing is measured before the first trade. After that the tests of the strategy still count
+    // as a thousand orders, so 54 orders move a stake by a part of a percent.
+    const gaps = bot.orders.map(({ qty }, i) => {
+      const tested = backtest.orders[i]?.qty ?? 0
+      return Math.abs(qty - tested) / tested
+    })
+    expect(gaps[0]).toBe(0)
+    expect(gaps.filter((gap) => gap > 0)).toHaveLength(50)
+    expect(Math.max(...gaps)).toBeLessThan(0.005)
   },
   LONG
 )
 
-// A backtest looks once a minute, so it never sees the end of a bid that waits five
-// seconds, and it does not count one that short as filled. Once it does, this test has
-// to say what is left of the difference. What the bid leaves is bought with the order
-// that the turn decided at its start, so every turn buys here.
-it.each([
-  ["learned-odds@6", 28, 28],
-  ["learned-odds@9", 38, 38],
-])(
-  "buys with %s, which bids first, where a backtest on bars of a minute buys nothing",
-  async (id, turns, buys) => {
-    const { backtest, bot } = await runBoth(
-      madeUpDays({ seed: 1, windows: 24 }),
-      ruleOf(id),
-      TEN_CONTRACTS,
-      { between: "line" }
-    )
-    expect(filled(backtest.orders)).toHaveLength(0)
-    expect(new Set(bot.orders.map(({ ticker, ts }) => ticker + ts)).size).toBe(
-      turns
-    )
-    expect(filled(bot.orders)).toHaveLength(buys)
-  },
-  LONG
-)
+describe.each([
+  { id: "learned-odds@6", turns: 28, bidsFilled: 13 },
+  { id: "learned-odds@9", turns: 38, bidsFilled: 15 },
+])("with $id, which bids first", ({ id, turns, bidsFilled }) => {
+  /** What was bought in each turn, by the bid and by the order after it together. */
+  const boughtIn = (orders: readonly BuyOrder[]): Map<string, number> => {
+    const bought = new Map<string, number>()
+    for (const { ticker, ts, book, filledQty } of orders) {
+      const turn = `${ticker} ${Math.floor(ts / MINUTE)} ${book}`
+      bought.set(turn, (bought.get(turn) ?? 0) + filledQty)
+    }
+    return bought
+  }
+
+  it(
+    "buys the same in every turn, and part of it at the bid, which a backtest on bars of a minute never fills",
+    async () => {
+      const { backtest, bot } = await runBoth(
+        quarterDay,
+        ruleOf(id),
+        TEN_CONTRACTS,
+        { between: "line" }
+      )
+      const bought = boughtIn(bot.orders)
+      expect(bought).toEqual(boughtIn(backtest.orders))
+      expect([...bought.values()]).toEqual(Array(turns).fill(1_000))
+      // The backtest sends a bid and then an order for all of it. The bot needs no second one after a bid that filled.
+      expect(backtest.orders).toHaveLength(2 * turns)
+      expect(bot.orders).toHaveLength(2 * turns - bidsFilled)
+    },
+    LONG
+  )
+
+  it(
+    "sends the same orders while a price holds for its whole minute",
+    async () => {
+      const { backtest, bot } = await runBoth(
+        quarterDay,
+        ruleOf(id),
+        TEN_CONTRACTS
+      )
+      // A backtest writes the second order down at its own moment, the bot at the turn that it belongs to.
+      const tested = backtest.orders.map((order) => ({
+        ...order,
+        ts: Math.floor(order.ts / MINUTE) * MINUTE,
+      }))
+      expect(linesOf(bot.orders)).toEqual(linesOf(tested))
+      expect(fillsOf(bot.orders)).toEqual(fillsOf(tested))
+      expect(bot.end).toBe(backtest.account.end)
+    },
+    LONG
+  )
+})
 
 describe("a rule that may buy at any moment", () => {
-  const quarterDay = madeUpDays({ seed: 1, windows: 24 })
   const ONCE = ruleOf("learned-odds@1")
 
   it(

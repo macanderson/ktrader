@@ -14,10 +14,12 @@
  *   market until it is known what became of the order. Kalshi's socket and lists
  *   tell. Not finding it counts only after a wait, twice in a row, and when the
  *   market's fills and the position show nothing either.
+ * - It trades in one subaccount. What Kalshi says about another one, such as the
+ *   main account where the owner trades by hand, changes nothing here.
  */
 import type { Agent } from "node:http"
 
-import { PRICE_ONE } from "@ktrader/core"
+import { PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
 import type {
   Fill,
   Micros,
@@ -42,6 +44,7 @@ import {
   fillReportFrom,
   orderNameFrom,
   orderReportFrom,
+  subaccountOf,
   verdictOn,
 } from "./order-wire"
 import { Portfolio } from "./portfolio"
@@ -84,7 +87,11 @@ export interface GatewayOptions {
   credentials: KalshiCredentials
   /** The exchange that lists the markets to trade, `MarketSpec.shard`. The Bitcoin markets are on 2. */
   shard?: number
-  /** The main account, 0, unless given. A key that is locked to a subaccount needs that one's number. */
+  /**
+   * The main account, 0, unless given. A key that is locked to a subaccount needs
+   * that one's number. When it is given, the gateway asks Kalshi before anything
+   * else whether the key may use it.
+   */
   subaccount?: number
   /** Kalshi stops everything when more contracts than this fill within 15 seconds. Left out, no size stops it. */
   groupLimit?: number
@@ -128,10 +135,21 @@ const BROKEN_OFF = "The gateway was stopped while it started."
 const STOPPED = "Trading was stopped."
 const GROUP_STOPPED =
   "Kalshi stopped the order group: someone tripped it, or too much filled at once."
+/** Kalshi's code for a locked key when a request names another subaccount. */
+const LOCKED_TO_ANOTHER = "subaccount_is_restricted_by_API_key"
 /** Kalshi's codes for an order whose group was tripped or deleted. */
 const GROUP_IS_CLOSED = new Set<string | null>([
   "exceeded_order_group_contracts_limit",
   "order_group_not_found",
+])
+
+/**
+ * Kalshi's codes for an order that the cash does not pay for. The second one is
+ * for an account that never had money on the exchange of that market.
+ */
+const LACKS_MONEY = new Set<string | null>([
+  "insufficient_balance",
+  "insufficient_shard_balance",
 ])
 
 export class KalshiGateway implements OrderGateway {
@@ -143,6 +161,11 @@ export class KalshiGateway implements OrderGateway {
   private readonly timing: typeof TIMING
   private readonly groupLimit: number
   private readonly ownGroups: Set<string>
+  /** As it was given. Null means the main account, and nobody asked for a check. */
+  private readonly given: number | null
+  private readonly subaccount: number
+  /** The check of the key against `given`. Null until it is asked for, and after it failed. */
+  private fit: Promise<void> | null = null
   private readonly portfolio: Portfolio
   private readonly connection: Connection
   private readonly log: OrderLog
@@ -202,6 +225,8 @@ export class KalshiGateway implements OrderGateway {
     this.timing = { ...TIMING, ...options.timing }
     this.groupLimit = options.groupLimit ?? NO_GROUP_LIMIT
     this.ownGroups = options.ownGroups ?? new Set()
+    this.given = options.subaccount ?? null
+    this.subaccount = subaccount
 
     const rest = new KalshiRest({
       hosts,
@@ -286,6 +311,7 @@ export class KalshiGateway implements OrderGateway {
       return result
     }
     try {
+      if (this.given !== null) await step(this.checkKey())
       if (this.ownGroups.size === 0 && unsettled.length > 0)
         await step(this.recognize(unsettled))
       const made = await step(this.makeGroup())
@@ -309,7 +335,59 @@ export class KalshiGateway implements OrderGateway {
     } catch (error) {
       // After a `stop` the gateway is off, or it belongs to the next start.
       if (run === this.run) this.stop()
-      throw error
+      return this.explain(error)
+    }
+  }
+
+  /** Asks Kalshi which subaccounts the key may use, and throws one sentence that says what to change when ours is not among them. */
+  private checkKey(): Promise<void> {
+    this.fit ??= this.misfit().then(
+      (why) => {
+        if (why === null) return
+        this.fit = null
+        throw new Error(why)
+      },
+      (error: unknown) => {
+        this.fit = null
+        throw error
+      }
+    )
+    return this.fit
+  }
+
+  private async misfit(): Promise<string | null> {
+    const { given, subaccount } = this
+    const allowed = await this.portfolio.subaccounts()
+    if (allowed.includes(subaccount)) return null
+    const isSet =
+      given === null
+        ? "KALSHI_TRADE_SUBACCOUNT is not set"
+        : `KALSHI_TRADE_SUBACCOUNT is ${given}`
+    const ours =
+      subaccount === 0 ? "the main account" : `subaccount ${subaccount}`
+    const [only] = allowed
+    // A key that is not locked is always shown the main account.
+    if (only !== undefined && !allowed.includes(0))
+      return `${isSet}, but the trading key is locked to subaccount ${only}: set it to ${only}, or use a key for ${ours}.`
+    return `${isSet}, but the trading key cannot use ${ours}: make that subaccount at Kalshi and a key that is locked to it, or leave the setting out to trade in the main account.`
+  }
+
+  /** Throws the error, in words that say what to change when it is about the subaccount. */
+  private async explain(error: unknown): Promise<never> {
+    const isLocked =
+      error instanceof KalshiError && error.code === LOCKED_TO_ANOTHER
+    // When this question fails too, Kalshi's own words are better than none.
+    const why = isLocked ? await this.misfit().catch(() => null) : null
+    throw why === null ? error : new Error(why)
+  }
+
+  /** Reads something of the account, once it is known that the key may use the subaccount. */
+  private async reading<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      if (this.given !== null) await this.checkKey()
+      return await read()
+    } catch (error) {
+      return this.explain(error)
     }
   }
 
@@ -405,7 +483,12 @@ export class KalshiGateway implements OrderGateway {
         this.log.learn(record, verdict)
         break
       case "refused":
-        this.log.refuse(record, answer.message)
+        this.log.refuse(
+          record,
+          LACKS_MONEY.has(answer.code)
+            ? `${SHORT_OF_CASH} ${answer.message}`
+            : answer.message
+        )
         if (GROUP_IS_CLOSED.has(answer.code) && groupId === this.groupId)
           this.block(GROUP_STOPPED)
         break
@@ -700,11 +783,11 @@ export class KalshiGateway implements OrderGateway {
   }
 
   positions(): Promise<Position[]> {
-    return this.portfolio.positions()
+    return this.reading(() => this.portfolio.positions())
   }
 
   balance(): Promise<Micros> {
-    return this.portfolio.balance()
+    return this.reading(() => this.portfolio.balance())
   }
 
   // What stands in the way of an order
@@ -767,13 +850,26 @@ export class KalshiGateway implements OrderGateway {
     }
   }
 
+  /** A key that is not locked hears of every subaccount, and an id of ours can exist in another one too. */
+  private isElsewhere(row: Row): boolean {
+    const stated = subaccountOf(row)
+    if (stated !== null) return stated !== this.subaccount
+    if (this.subaccount === 0) return false
+    // Kalshi may leave the number out. Then an order with our id and another number of Kalshi's is not ours.
+    const name = orderNameFrom(row)
+    const known = this.log.find(name)?.order.orderId ?? null
+    return known !== null && known !== name.orderId
+  }
+
   private takeOrder(row: Row): void {
+    if (this.isElsewhere(row)) return
     // Only our own are read in full. Others may look like anything.
     const record = this.log.find(orderNameFrom(row))
     if (record) this.log.learn(record, orderReportFrom(row))
   }
 
   private takeFill(row: Row): void {
+    if (this.isElsewhere(row)) return
     const record = this.log.find(orderNameFrom(row))
     if (record) this.log.fill(record, fillReportFrom(row))
   }

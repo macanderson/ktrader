@@ -17,8 +17,11 @@ import { blobLike } from "./testing/market"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday, a few seconds after a window closed. */
 const NOW = Date.UTC(2026, 11, 28, 15) + 20 * SECOND
+/** For the tests that are not about what is learned. The days before are empty. */
+const SHORT = { ours: 0.7, since: NOW - 2 * DAY }
 const viewer: Viewer = { userId: "owner", role: "owner" }
 const LEASE = "jobs/leases/kalshi.json"
 
@@ -77,14 +80,12 @@ describe("learn", () => {
   })
 
   it("says how many markets were settled between yes and no", async () => {
-    const past = fakePast()
-    const { asked } = past
-    const odd: BarsLoader = async (request, signal) => {
-      const bars = await past.load(request, signal)
-      return asked.length === 1
-        ? bars.map((one, i) => (i < 2 ? { ...one, result: 4_000 } : one))
-        : bars
-    }
+    const past = fakePast(SHORT)
+    let left = 2
+    const odd: BarsLoader = async (request, signal) =>
+      (await past.load(request, signal)).map((one) =>
+        left-- > 0 ? { ...one, result: 4_000 } : one
+      )
     const clock = clockAt(NOW)
     const until = NOW + 10 * MINUTE
     const report = await learn({
@@ -123,7 +124,7 @@ describe("learn", () => {
   })
 
   it("asks for no more at once than it can read in the time it starts a step with", async () => {
-    const { load, asked } = fakePast({ ours: 0.7 })
+    const { load, asked } = fakePast(SHORT)
     await learn({
       store: blobLike(),
       load,
@@ -192,7 +193,7 @@ describe("learn", () => {
 
   it("tells the strategies too which results are still to come", async () => {
     const store = blobLike()
-    const { load } = fakePast({ missing: [NOW - 20 * SECOND] })
+    const { load } = fakePast({ ...SHORT, missing: [NOW - 20 * SECOND] })
     const waits: BarsLoader = (request, signal, onWaiting) => {
       if (request.to >= NOW - 20 * SECOND) onWaiting?.(NOW - 20 * SECOND)
       return load(request, signal)
@@ -294,7 +295,7 @@ describe("learn", () => {
   it("goes on with the other series when one cannot be read, and catches that one up later", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
-    const { load } = fakePast({ ours: 0.7 })
+    const { load } = fakePast(SHORT)
     const withoutEther: BarsLoader = (request, signal, onWaiting) =>
       request.series === "KXETH15M"
         ? Promise.reject(new Error("Kalshi answered 404."))

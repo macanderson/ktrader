@@ -92,6 +92,15 @@ const inHundred = (share: number): string => {
   return String(of)
 }
 
+/** A part of all in percent. All and none are said only when it was all or none. */
+const partOf = (count: number, all: number): string => {
+  const share = count / all
+  const text = percent(share)
+  if (share < 1 && text === "100%") return "more than 99%"
+  if (share > 0 && text === "0%") return "less than 1%"
+  return text
+}
+
 /** How sure the end of the account is, going by the same days drawn again. */
 export function rangeWords(
   range: AccountRange | null,
@@ -103,23 +112,34 @@ export function rangeWords(
   return `We drew the days of this test again ${paths.toLocaleString("en-US")} times. In 9 of 10 reshuffled histories it ended ${betweenDollars(low, high)}, and in the middle one at ${plainDollars(middle)}. It made money in ${inHundred(profitable)} of 100.`
 }
 
-/** What the account could not buy: trades that were cut, and trades that were left out. */
+/**
+ * How the trades of the account differ from what the rule asked for or from what
+ * the exchange would have filled: trades that were cut, trades larger than the
+ * best price usually offers, and trades that were left out.
+ */
 export function limitsWords({
   capped,
+  beyondOffer = 0,
   skipped,
   trades,
   settings,
 }: AccountResult): string[] {
-  const { mostContracts } = settings
+  const { mostContracts, usualOffer } = settings
   return [
     ...(capped > 0 && mostContracts !== null
       ? [
           `${capped.toLocaleString("en-US")} of ${counted(trades, "trade", "trades")} ${capped === 1 ? "was" : "were"} cut to ${counted(mostContracts, "contract", "contracts")}, the largest order in the settings.`,
         ]
       : []),
+    // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
+    ...(beyondOffer > 0 && typeof usualOffer === "number"
+      ? [
+          `${beyondOffer.toLocaleString("en-US")} of ${counted(trades, "trade", "trades")} (${partOf(beyondOffer, trades)}) ${beyondOffer === 1 ? "was" : "were"} larger than the ${counted(usualOffer, "contract", "contracts")} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`,
+        ]
+      : []),
     ...(skipped > 0
       ? [
-          `${counted(skipped, "trade was", "trades were")} left out, because the account did not have the money for one contract.`,
+          `${counted(skipped, "trade was", "trades were")} left out, because the account did not have the money for a hundredth of a contract.`,
         ]
       : []),
   ]

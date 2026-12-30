@@ -25,11 +25,10 @@ export const TEN_CONTRACTS = accountWith({ kind: "contracts", contracts: 10 })
 export const HALF_KELLY = accountWith({ kind: "kelly", fraction: 0.5 })
 
 /**
- * A backtest gives every order the price of one second after its decision. A bot
- * that looks 760 ms after the turn, and whose order takes 250 ms, trades in that very
- * second. So with this pace even the fills have to be the same.
+ * A slower bot: it looks 760 ms after the turn, and its order takes 250 ms. So it finds the
+ * price of the second after the turn, where a backtest and the bot at its own pace find the turn's.
  */
-export const SAME_SECOND = { phaseMs: 760, everyMs: 1_000 } as const
+export const SECOND_LATE = { phaseMs: 760, everyMs: 1_000 } as const
 
 export interface Both {
   backtest: BacktestOrders

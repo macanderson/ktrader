@@ -17,6 +17,7 @@ import { blobLike } from "./testing/market"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday, two minutes past noon in New York. */
 const NOW = Date.UTC(2026, 11, 28, 17, 2)
 const TODAY = Date.UTC(2026, 11, 28)
@@ -28,7 +29,7 @@ beforeEach(async () => {
   store = blobLike()
   for (const job of JOBS)
     await saveRun(store, job, { ts: NOW - MINUTE, failed: null })
-  const { load } = fakePast()
+  const { load } = fakePast({ since: TODAY - DAY })
   for (const series of PAST_SERIES)
     while (await advanceTrust(store, series, load, NOW));
   await days(TODAY)
@@ -162,7 +163,6 @@ describe("jobsHealth", () => {
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {
-    const DAY = 24 * HOUR
     const shard = async (dayEnd: number, missingEvents?: number) => ({
       ...(await saveShard(store, "btc-15m", [windowAt(dayEnd)])),
       missingEvents,

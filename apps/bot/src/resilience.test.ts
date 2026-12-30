@@ -506,13 +506,12 @@ describe("what the exchange holds", () => {
       groupId: null,
     })
     expect(desk.held(A)).toBe(OFFERED + CONTRACT)
-    // The rest of the bot's own order runs out. From then on the market can be compared.
+    // The rest of the bot's own order runs out. From then on the market can be compared, and the books take what the account holds. The run goes on.
     desk.clock.jump(5_000)
     await desk.until(() => {
-      expect(trader.state?.run?.id).not.toBe(first)
-      expect(trader.state?.run).toMatchObject({ endedTs: null })
       expect(positionOf(trader, A)).toBe(OFFERED + CONTRACT)
     })
+    expect(trader.state?.run).toMatchObject({ id: first, endedTs: null })
     return { desk, trader, first, measured }
   }
 
@@ -521,8 +520,10 @@ describe("what the exchange holds", () => {
     expect(desk.held(A)).toBe(OFFERED + CONTRACT)
     const { control } = await readBotControl(desk.store, desk.owner)
     expect(control.enabled).toBe(true)
+    // A person who trades on the same account ends no run.
     const stops = (await desk.signals()).filter(({ kind }) => kind === "stop")
-    expect(stops).toMatchObject([{ runId: first, reason: "position_mismatch" }])
+    expect(stops).toEqual([])
+    expect(trader.state?.run?.id).toBe(first)
     // The contract costs the books what it cost at the exchange, and no profit was booked for it.
     const { cost } = desk.exchange.floor
       .account(0)
@@ -538,18 +539,18 @@ describe("what the exchange holds", () => {
     expect(positionOf(trader, A)).toBe(desk.held(A))
   })
 
-  it("is not measured against the edge that the bot's own order expected", async () => {
+  it("is measured by the bot's own contracts, and not by the one that was bought by hand", async () => {
     // The rule puts YES at 60%, so the order that bought at 47 cents had an edge to measure.
-    const { desk, trader, measured } = await withHandTrade(0.6)
+    const { desk, trader, first, measured } = await withHandTrade(0.6)
     expect(measured).toMatchObject({ qty: OFFERED, mixed: false })
     expect(measured?.expected).toBeGreaterThan(0)
-    // The books now hold a contract that no order of the bot bought. Nobody knows what it was expected to make, so the market is left out.
-    expect(trader.state?.edge.open[A]).toBeUndefined()
+    // The account now holds a contract that no order of the bot bought. The run's own contracts are still its own, at the prices its order paid, so the measure has them and nothing else.
+    expect(trader.state?.edge.open[A]?.[first]).toEqual(measured)
     desk.settle(A, "yes")
     await desk.until(() => {
       expect(openPositions(trader.state!.account)).toEqual([])
     })
-    expect(trader.state?.edge.tallies).toEqual({})
+    expect(Object.keys(trader.state?.edge.tallies ?? {})).toHaveLength(1)
   })
 
   it("is read again after Kalshi stopped the order group, and the bot goes on", async () => {

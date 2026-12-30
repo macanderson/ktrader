@@ -15,7 +15,7 @@
 import type { BotEvent } from "../bot"
 import type { Liquidity } from "../fees"
 import { endingOf } from "../market"
-import type { BookLevel, Ending, MarketSpec, Print } from "../market"
+import type { Book, BookLevel, Ending, MarketSpec, Print } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
@@ -48,6 +48,12 @@ export interface PaperExchange {
   settle(ticker: string, result: Ending, now: number): PaperEvent[]
   /** Every order that may still trade. */
   openOrders(): Order[]
+  /**
+   * A book as the next order finds it. The real book goes on showing what our
+   * orders took on paper, so that comes off here for as long as its price is
+   * shown. A price that is used up stays, with nothing in it.
+   */
+  left(book: Book): Book
   account(): Account
 }
 
@@ -452,9 +458,25 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
       })
     },
     openOrders: () => open.map(({ order }) => ({ ...order })),
+    left(book) {
+      const taken = markets.get(book.ticker)?.taken
+      if (!taken || taken.bid.size + taken.ask.size === 0) return book
+      const bids = without(book.bids, taken.bid)
+      return { ...book, bids, asks: without(book.asks, taken.ask) }
+    },
     account: () => account,
   }
 }
+
+/** The levels less what we took from each. */
+const without = (
+  levels: readonly BookLevel[],
+  taken: ReadonlyMap<Price, Qty>
+): BookLevel[] =>
+  levels.map(({ price, qty }) => ({
+    price,
+    qty: Math.max(0, qty - (taken.get(price) ?? 0)),
+  }))
 
 /** The known levels with the best one replaced. Better ones are gone, worse ones stay as they were last seen. */
 const withBest = (

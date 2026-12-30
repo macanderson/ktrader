@@ -173,7 +173,7 @@ describe("the bot with real money", () => {
     expect(opened).toBe(1)
   })
 
-  it("says before the first start that a position was bought by hand, and no longer once it is sold", async () => {
+  it("takes a position that was bought by hand before the first start into its books, and its sale too", async () => {
     const desk = await setUp("real")
     const { floor } = desk.exchange
     desk.show(A, 45, 47)
@@ -192,13 +192,16 @@ describe("the bot with real money", () => {
       })
     byHand("bid", 4_700)
     expect(desk.held(A)).toBe(CONTRACT)
-    desk.trader("a")
+    // A person who trades on the same account is no fault: the books hold what the account holds, and the status has nothing to complain about.
+    const trader = desk.trader("a")
     await desk.until(async () => {
-      expect((await desk.status())?.problem).toContain(A)
+      expect(positionOf(trader, A)).toBe(CONTRACT)
+      expect(await desk.status()).toMatchObject({ state: "off", problem: null })
     })
     byHand("ask", 4_500)
     expect(desk.held(A)).toBe(0)
     await desk.until(async () => {
+      expect(positionOf(trader, A)).toBe(0)
       expect(await desk.status()).toMatchObject({ state: "off", problem: null })
     })
   })
