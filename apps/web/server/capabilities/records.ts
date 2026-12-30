@@ -49,6 +49,7 @@ import {
   plainTradeStats,
 } from "./plain"
 import { readChanges } from "./store"
+import { plainSpeed, plainTiming, signalTiming } from "./timings"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -322,20 +323,32 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ side }, { tools }) {
+  async bot_status({ side, timings }, { tools }) {
     const bot = await tools.bot(side)
     const [answer, setupTests] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
     ])
-    return answer.ok ? yes(plainReading(answer.value, setupTests)) : answer
+    if (!answer.ok) return answer
+    const { status } = answer.value
+    return yes({
+      ...plainReading(answer.value, setupTests),
+      ...(timings && {
+        timings: {
+          speed: status?.speed ? plainSpeed(status.speed) : null,
+          decisions: status?.turns?.map(plainTiming) ?? null,
+        },
+      }),
+    })
   },
 
-  async bot_history({ side, run, before, check }, { tools }) {
+  async bot_history({ side, run, before, beforeLine, check }, { tools }) {
     const answer = await readHistory(await tools.bot(side), {
       run,
       before,
+      beforeLine,
       check,
+      most: MOST_LINES,
     })
     if (!answer.ok) return answer
     const {
@@ -355,8 +368,7 @@ export const recordReaders: Pick<
           ? {
               run: orders.runId,
               runs: orders.runs.map(plainRun),
-              orders: orders.orders.slice(0, MOST_LINES).map(plainOrder),
-              notShown: Math.max(0, orders.orders.length - MOST_LINES),
+              orders: orders.orders.map(plainOrder),
               older: orders.older,
               profitNowDollars: inDollars(orders.equity.at(-1)?.pnl ?? null),
             }
@@ -390,14 +402,17 @@ export const recordReaders: Pick<
           : record,
       signals:
         log.state === "ready"
-          ? log.entries.slice(0, MOST_LINES).map((entry) => ({
-              time: at(entry.line.ts),
-              ...logWords(
-                entry,
-                log.costs.find(({ seq }) => seq === entry.seq)
-              ),
-            }))
+          ? log.entries.map((entry) => {
+              const cost = log.costs.find(({ seq }) => seq === entry.seq)
+              return {
+                line: entry.seq,
+                time: at(entry.line.ts),
+                ...logWords(entry, cost),
+                ...signalTiming(entry, cost),
+              }
+            })
           : { state: log.state },
+      olderLine: log.state === "ready" ? (log.older ?? null) : null,
       commands:
         commands.state === "ready"
           ? commands.entries.map((entry) => ({

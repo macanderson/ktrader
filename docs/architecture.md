@@ -413,14 +413,16 @@ page says so and the result stands. The sentences are in
   finished markets would tell its owner nothing about the rule, and anything more would
   be a result.
 
-**The bot** is a separate process that runs two bots for its owner: one with real money
-and one on paper. For each, the web app writes a `BotControl` document; the bot reads it
-every few seconds and writes `BotStatus`.
+**The bot** is a separate process that runs the bots of its owner's list: any number on
+paper, which share one thread, and each one with real money in a thread of its own. Those with
+real money share the account at Kalshi, each with a part of the capital and one contract type
+(`docs/bot.md`, "Many bots"). For each bot, the web app writes a `BotControl` document; the bot
+reads it every few seconds and writes `BotStatus`.
 
 | Layer       | What it does                                                                                        |
 | ----------- | --------------------------------------------------------------------------------------------------- |
 | Default     | Off. A missing or unreadable control document means off                                             |
-| Start       | The owner's, on the Bot page, for each of the two. It lasts until the owner stops the bot           |
+| Start       | The owner's, on the Bot page, for each bot. It lasts until the owner stops the bot                  |
 | Strategy    | The one the owner assigned on the Strategies page                                                   |
 | Limits      | The owner's, on the Bot page. Each can be switched off. The code and the environment hold no others |
 | Every order | Checked against those limits before it is sent                                                      |
