@@ -31,12 +31,14 @@ const LONGEST_CLOSED_MS = 15 * DAY
 /** How far back `tradingSince` looks at most. */
 const LONGEST_LOOK_BACK_MS = 90 * DAY
 
-/** The stretches in which it trades between two moments, oldest first and cut to them. */
-function openings(
-  { week, days }: Timetable,
+/** The stretches in which it trades between two moments, oldest first and cut to them. Two that touch, as at midnight, are one. */
+export function tradingStretches(
+  hours: TradingHours,
   from: number,
   to: number
 ): [start: number, end: number][] {
+  if (hours === "always") return from < to ? [[from, to]] : []
+  const { week, days } = hours
   const found: [number, number][] = []
   const first = newYork(from)
   for (let i = 0; ; i++) {
@@ -56,7 +58,10 @@ function openings(
       days[date.toISOString().slice(0, 10)] ?? week[date.getUTCDay()] ?? []
     for (const [opens, closes] of open) {
       const [start, end] = [Math.max(from, at(opens)), Math.min(to, at(closes))]
-      if (start < end) found.push([start, end])
+      if (!(start < end)) continue
+      const last = found.at(-1)
+      if (last?.[1] === start) last[1] = end
+      else found.push([start, end])
     }
   }
 }
@@ -68,7 +73,7 @@ export function tradingMs(
   to: number
 ): number {
   if (hours === "always") return Math.max(0, to - from)
-  return openings(hours, from, to).reduce(
+  return tradingStretches(hours, from, to).reduce(
     (sum, [start, end]) => sum + end - start,
     0
   )
@@ -92,7 +97,7 @@ export const isTradingMinute = (hours: TradingHours, ts: number): boolean =>
 /** The first moment from `ts` on at which it trades: `ts` itself while it is open. Null when the timetable has none for two weeks. */
 export function nextTradingTs(hours: TradingHours, ts: number): number | null {
   if (hours === "always") return ts
-  return openings(hours, ts, ts + LONGEST_CLOSED_MS)[0]?.[0] ?? null
+  return tradingStretches(hours, ts, ts + LONGEST_CLOSED_MS)[0]?.[0] ?? null
 }
 
 /** The latest moment with at least `ms` of trading time between it and `until`: how far back a history has to go to hold so much. */
@@ -108,7 +113,8 @@ export function tradingSince(
     back += DAY
   }
   let missing = ms
-  for (const [start, end] of openings(hours, until - back, until).reverse()) {
+  const stretches = tradingStretches(hours, until - back, until)
+  for (const [start, end] of stretches.reverse()) {
     if (end - start >= missing) return end - missing
     missing -= end - start
   }
