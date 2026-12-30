@@ -37,16 +37,18 @@ it("answers with the strategy that a bot trades", async () => {
   const response = await ask("bot=paper")
   expect(response.status).toBe(200)
   expect(await response.json()).toMatchObject({
-    result: {
-      title: "Learned odds 5: favorites, pays up to 10¢ more",
-      row: { assigned: ["paper", "real"], trading: [] },
-    },
+    results: [
+      {
+        title: "Learned odds 5: favorites, pays up to 10¢ more",
+        row: { assigned: ["paper", "real"], trading: [] },
+      },
+    ],
   })
 })
 
 it("answers with nothing for a rule that nobody knows", async () => {
   const response = await ask(`hash=${"0".repeat(64)}`)
-  expect(await response.json()).toEqual({ result: null })
+  expect(await response.json()).toEqual({ results: [null] })
 })
 
 it("refuses a request that names neither", async () => {

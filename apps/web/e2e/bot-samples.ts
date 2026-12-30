@@ -46,7 +46,9 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
+import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import type { BotRelease } from "@ktrader/core/release"
+import { newClientId } from "@ktrader/core/risk/order-machine"
 import {
   bodyHash,
   findVersion,
@@ -55,6 +57,7 @@ import {
 import {
   activityOf,
   appendSignals,
+  assignSet,
   chainSignal,
   changeBotControl,
   changeBotRelease,
@@ -121,6 +124,8 @@ export const BOT_SCENES = [
   "update",
   /** For the Strategies page: results of the strategies, a saved rule, backtests and runs of both bots. */
   "strategies",
+  /** The same results, and a paper bot that traded two strategies at once: one on Bitcoin and one on Ethereum. */
+  "several",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -222,8 +227,8 @@ const measuredEdge = (follows: boolean): EdgeStatus => ({
   sentence: edgeSentence(MEASURED, follows),
 })
 
-const windowClosing = (closeTs: number): string =>
-  formatMarket({ series: "KXBTC15M", closeTs, strike: { kind: "updown" } })
+const windowClosing = (closeTs: number, series = "KXBTC15M"): string =>
+  formatMarket({ series, closeTs, strike: { kind: "updown" } })
 
 /** The window from 1:15 to 1:30, the one from 1:45 to 2:00, and the open one from 2:15 to 2:30. */
 const FIRST = Date.UTC(2026, 11, 28, 18, 30)
@@ -768,8 +773,10 @@ async function writeScene(
 ): Promise<void> {
   const { store, viewer } = tools
   if (scene === "new" || scene === "failed" || scene === "desk") return
-  if (scene === "strategies") {
+  if (scene === "strategies" || scene === "several") {
     await writeResults(store, viewer)
+    if (scene === "several")
+      await assignSet(store, viewer, BOT_SAMPLE_NOW - HOUR, SAMPLE_SET)
     return writeBotStatus(store, viewer, OFF)
   }
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
@@ -1006,6 +1013,58 @@ async function writeStrategyRecords(viewer: Viewer): Promise<Db> {
   return db
 }
 
+const legOf = (id: string, version: string, series: string): PlanLeg => ({
+  id,
+  rule: findVersion(version)?.rule ?? defaultPlan().rule,
+  markets: [{ series, share: 0.5 }],
+})
+const SAMPLE_SET: PlanLeg[] = [
+  legOf("btc", "learned-odds@5", "KXBTC15M"),
+  legOf("eth", "learned-odds@2", "KXETH15M"),
+]
+
+/** A run of two strategies at once. Each bought once, in the first window of its own coin. */
+async function writeSetRecords(viewer: Viewer): Promise<Db> {
+  const { db } = await openPostgres()
+  await saveBotHistory(db, viewer, {
+    run: {
+      id: SAMPLE_RUN,
+      mode: "paper",
+      plan: { kind: "set", legs: SAMPLE_SET },
+      limits: DEFAULT_LIMITS,
+      limitChanges: [],
+      startedTs: RUN_START,
+      updatedTs: BOT_SAMPLE_NOW,
+      endedTs: null,
+      stopReason: null,
+      pnl: 4_420_000,
+      fees: 180_000,
+    },
+    orders: [],
+    fills: SAMPLE_SET.flatMap(({ id, markets }) =>
+      markets.map(({ series }): Fill => {
+        const ticker = windowClosing(FIRST, series)
+        return {
+          id: `paper-fill-${id}`,
+          orderId: `paper-${id}`,
+          clientId: newClientId(orderPrefix(SAMPLE_RUN, id), ticker, 1),
+          ticker,
+          book: "bid",
+          price: 5_400,
+          qty: 500,
+          maker: false,
+          fee: 90_000,
+          ts: FIRST - 11 * MINUTE,
+        }
+      })
+    ),
+    equity: [],
+  })
+  await writeFirstResult(db)
+  await writeFirstResult(db, "KXETH15M")
+  return db
+}
+
 /** One Postgres for every scene with a history: the page only ever reads it. */
 async function writeHistory(viewer: Viewer): Promise<Db> {
   const { db } = await openPostgres()
@@ -1037,13 +1096,13 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
 }
 
 /** The journal has the result of the first window. The other one is still open. */
-async function writeFirstResult(db: Db): Promise<void> {
+async function writeFirstResult(db: Db, series = "KXBTC15M"): Promise<void> {
   await db
     .insert(outcomes)
     .values({
-      ticker: windowClosing(FIRST),
+      ticker: windowClosing(FIRST, series),
       eventTicker: "SAMPLE",
-      seriesTicker: "KXBTC15M",
+      seriesTicker: series,
       kind: "updown",
       openTs: FIRST - 15 * MINUTE,
       closeTs: FIRST,
@@ -1061,7 +1120,7 @@ async function writeFirstResult(db: Db): Promise<void> {
 interface Kept {
   /** One Postgres for every scene with a history. */
   history?: Promise<Db>
-  /** One for each name of the Strategies page's scene, for both bots: its test deletes a rule. */
+  /** One for each name of the Strategies page's scenes, for both bots: a test deletes a rule. */
   records?: Map<string, Promise<Db>>
   tools: Map<string, Promise<BotTools>>
 }
@@ -1079,7 +1138,10 @@ const MOST_KEPT = 200
 
 function recordsOf(name: string, viewer: Viewer): Promise<Db> {
   const known = (keptSamples().records ??= new Map())
-  const found = known.get(name) ?? writeStrategyRecords(viewer)
+  const write = name.startsWith("bot-several")
+    ? writeSetRecords
+    : writeStrategyRecords
+  const found = known.get(name) ?? write(viewer)
   known.set(name, found)
   return found
 }
@@ -1097,7 +1159,7 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
-  const db = name.startsWith("bot-strategies")
+  const db = /^bot-(?:strategies|several)/.test(name)
     ? await recordsOf(name, viewer)
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))

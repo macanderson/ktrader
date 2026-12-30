@@ -43,7 +43,7 @@ import type { BotSide } from "../bot/side"
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
   readStrategiesPage,
-  readStrategyResult,
+  readStrategyResults,
   type StrategyRow,
 } from "./load"
 import { ruleOf } from "./names"
@@ -367,7 +367,7 @@ describe("the Strategies page", () => {
         strategy: bodyHash(FAVORITES),
       })
     const favorites = async () =>
-      (await readStrategyResult(tools, { hash: bodyHash(FAVORITES) }))?.row
+      (await readStrategyResults(tools, { hash: bodyHash(FAVORITES) }))[0]?.row
     await running(NOW)
     expect(await favorites()).toMatchObject({
       trading: ["paper"],
@@ -385,25 +385,31 @@ describe("the Strategies page", () => {
     const store = blobStore()
     const tools = toolsFor("asks", store, () => Promise.resolve(db))
     await recordTrial(db, who, trial({ id: "asked", ts: NOW, rule: UNNAMED }))
-    expect(await readStrategyResult(tools, { bot: "paper" })).toMatchObject({
-      title: "Learned odds 5: favorites, pays up to 10¢ more",
-      row: { ref: "version:learned-odds@5", assigned: ["paper", "real"] },
-    })
+    expect(await readStrategyResults(tools, { bot: "paper" })).toMatchObject([
+      {
+        title: "Learned odds 5: favorites, pays up to 10¢ more",
+        row: { ref: "version:learned-odds@5", assigned: ["paper", "real"] },
+      },
+    ])
     // It can be assigned by the name of its run, and is not listed until a bot has it.
     const which = { hash: bodyHash(UNNAMED) }
-    expect(await readStrategyResult(tools, which)).toMatchObject({
-      title: "A rule of your own",
-      row: { ref: "trial:asked", backtested: { count: 1, id: "asked" } },
-    })
+    expect(await readStrategyResults(tools, which)).toMatchObject([
+      {
+        title: "A rule of your own",
+        row: { ref: "trial:asked", backtested: { count: 1, id: "asked" } },
+      },
+    ])
     expect((await readStrategiesPage(tools)).own).toEqual([])
     await assignRule(store, tools.paper.viewer, NOW, UNNAMED)
     expect((await readStrategiesPage(tools)).own).toMatchObject([
       { ref: "trial:asked", assigned: ["paper"], trading: [] },
     ])
-    expect(await readStrategyResult(tools, { bot: "paper" })).toMatchObject({
-      row: { ref: "trial:asked" },
-    })
-    expect(await readStrategyResult(tools, { hash: bodyHash(OWN) })).toBeNull()
+    expect(await readStrategyResults(tools, { bot: "paper" })).toMatchObject([
+      { row: { ref: "trial:asked" } },
+    ])
+    expect(await readStrategyResults(tools, { hash: bodyHash(OWN) })).toEqual([
+      null,
+    ])
   })
 
   it("knows from the record of runs what a sum became, and how often the rule traded", async () => {
@@ -430,7 +436,7 @@ describe("the Strategies page", () => {
     })
     await recordTrial(db, who, { ...started, stats, verdict })
     const tested = { hash: bodyHash(EVERY_MINUTE) }
-    const found = await readStrategyResult(tools, tested)
+    const [found] = await readStrategyResults(tools, tested)
     expect(found?.row.backtested).toMatchObject({
       id: "money",
       account,
@@ -449,7 +455,7 @@ describe("the Strategies page", () => {
       await recordTrial(db, who, trial({ id, datasetId, ts, rule: UNNAMED }))
     const which = { hash: bodyHash(UNNAMED) }
     expect(
-      (await readStrategyResult(tools, which))?.row.backtested
+      (await readStrategyResults(tools, which))[0]?.row.backtested
     ).toMatchObject({
       count: 2,
       id: "on-ether",
@@ -704,8 +710,32 @@ describe("a bot that trades several strategies at once", () => {
       })),
     })
     expect(await refsWith("trading")).toEqual(both)
-    // What the Bot page asks for: every strategy of the set, in its order.
-    const found = await readStrategyResult(tools, { bot: "paper" })
-    expect(found?.row.ref).toBe("version:learned-odds@4")
+  })
+
+  it("gives the Bot page every strategy of a set, in the order of the set", async () => {
+    const store = blobStore()
+    const tools = toolsFor("shown", store, () => Promise.resolve(null))
+    const { viewer } = tools.paper
+    const shown = async () =>
+      (await readStrategyResults(tools, { bot: "paper" })).map(
+        (result) => result?.row.ref ?? null
+      )
+    await assignSet(store, viewer, NOW, LEGS)
+    expect(await shown()).toEqual([
+      "version:learned-odds@4",
+      "version:learned-odds@2",
+    ])
+    // Nobody saved, tested or traded the second one, so nothing is known about it.
+    await assignSet(store, viewer, NOW, [
+      leg("eth", EVERY_MINUTE, "KXETH15M"),
+      leg("btc", UNNAMED, "KXBTC15M"),
+    ])
+    expect(await shown()).toEqual(["version:learned-odds@2", null])
+    // One rule on two coins is one strategy, with a line for each coin.
+    await assignSet(store, viewer, NOW, [
+      leg("btc", FAVORITES, "KXBTC15M"),
+      leg("eth", FAVORITES, "KXETH15M"),
+    ])
+    expect(await shown()).toEqual(["version:learned-odds@4"])
   })
 })

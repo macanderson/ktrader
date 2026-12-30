@@ -10,7 +10,7 @@ import { AssignButtons } from "@/app/strategies/actions"
 import { MoreLink } from "@/components/more-link"
 
 import { StrategyResults } from "./results"
-import { useStrategyResult } from "./use-result"
+import { useStrategyResults } from "./use-result"
 
 /**
  * Below the result of a run: what is known about the tested strategy, the bots' trades
@@ -24,11 +24,11 @@ export function TestedStrategy({
   /** Whether the server has the result of this run. The strategy is asked for again when it does. */
   saved: boolean
 }) {
-  const { value, problem, again } = useStrategyResult(
+  const { value, problem, again } = useStrategyResults(
     { hash: bodyHash(rule) },
     saved
   )
-  const result = value?.result ?? null
+  const result = value?.results[0] ?? null
   return (
     <Panel
       title={result === null ? "Trade this strategy" : result.title}

@@ -5,7 +5,7 @@ import type { StrategyResult } from "@/app/strategies/load"
 import { type Found, keep, type Kept, shownFor } from "./use-result"
 
 const found = (title: string): Found => ({
-  result: { title } as StrategyResult,
+  results: [{ title } as StrategyResult],
 })
 const NOTHING: Kept = { of: null, value: null, problem: null }
 

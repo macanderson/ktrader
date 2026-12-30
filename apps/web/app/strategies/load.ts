@@ -265,8 +265,7 @@ function hashOf(rule: Rule): string | null {
 }
 
 /** Every strategy of a plan, the first one first. */
-const hashesOf = (plan: BotPlan): string[] =>
-  rulesOf(plan).flatMap((rule) => hashOf(rule) ?? [])
+const hashesOf = (plan: BotPlan): (string | null)[] => rulesOf(plan).map(hashOf)
 
 /** The series whose past a dataset of the Backtest page holds, and its name. */
 function marketOf(datasetId: string): Pick<Backtested, "series" | "market"> {
@@ -315,7 +314,7 @@ const inOrder = (series: readonly string[]): string[] => {
 }
 
 /** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
-function assignedHashes(reading: BotReading | null): string[] | null {
+function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   if (
     reading === null ||
     reading.lost?.includes("plan") ||
@@ -327,7 +326,7 @@ function assignedHashes(reading: BotReading | null): string[] | null {
 }
 
 /** The strategies that the run under way trades. None while no run is. */
-function tradedHashes(reading: BotReading | null): string[] {
+function tradedHashes(reading: BotReading | null): (string | null)[] {
   const status = reading?.status
   if (
     !reading ||
@@ -354,7 +353,7 @@ interface Everything extends StrategiesRead {
   /** Every row by the `bodyHash` of its rule. A rule that is listed twice has its first row here. */
   byHash: Map<string, StrategyRow>
   /** What each bot trades, or will from its next start on. */
-  assigned: Record<BotSide, string[] | null>
+  assigned: Record<BotSide, (string | null)[] | null>
 }
 
 const titleOf = ({ ref, name }: StrategyRow): string => {
@@ -372,17 +371,21 @@ export async function readStrategiesPage(
 }
 
 /**
- * The strategy with this `bodyHash`, or the one that a bot trades. Null when nothing is
- * known about it: nobody saved it, tested it or traded it.
+ * The strategy with this `bodyHash`, or every strategy that a bot trades, in the order
+ * of its plan. Null stands for one that nothing is known about: nobody saved it, tested
+ * it or traded it, or nobody can tell what the bot trades. The list is never empty.
  */
-export async function readStrategyResult(
+export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
-): Promise<StrategyResult | null> {
+): Promise<(StrategyResult | null)[]> {
   const { byHash, assigned, isPaperRun, problems } = await readEverything(bots)
-  const hash = "bot" in which ? assigned[which.bot]?.[0] : which.hash
-  const row = hash === undefined ? undefined : byHash.get(hash)
-  return row ? { title: titleOf(row), row, isPaperRun, problems } : null
+  const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
+  // One rule on two coins is one strategy.
+  return [...new Set(hashes)].map((hash) => {
+    const row = hash === null ? undefined : byHash.get(hash)
+    return row ? { title: titleOf(row), row, isPaperRun, problems } : null
+  })
 }
 
 /** `real` and `paper` are the tools of the two bots of one owner. */
