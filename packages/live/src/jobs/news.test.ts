@@ -6,7 +6,6 @@ import { pollNews } from "@ktrader/feeds/news/poll"
 import type { NewsState } from "@ktrader/feeds/news/poll"
 import { describe, expect, it } from "vitest"
 
-import { NEWS_MEMORY, readCalendarLog } from "../calendar-log"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
 import { readNewsDocument, runNews } from "./news"
@@ -153,55 +152,6 @@ describe("runNews", () => {
     expect((await readNewsDocument(store))?.sources[0]).toMatchObject({
       id: "bls",
       error: "The office did not answer.",
-    })
-  })
-
-  it("writes down since when it knew of each event, in the write that changes the calendar", async () => {
-    const store = blobLike()
-    let dates = [event("cpi", NOW + 9 * HOUR)]
-    const { request } = sources(
-      () => [],
-      () => dates
-    )
-    const runAt = (now: number) => runNews({ store, ...at(now), ...request })
-    const knownFrom = async () =>
-      (await readCalendarLog(store))?.events.map((one) => [
-        one.id,
-        one.knownFrom,
-      ])
-    await runAt(NOW)
-    // The office has a new date at once. The bots hear of it when it is asked again.
-    dates = [...dates, event("jobs", NOW + 8 * HOUR)]
-    await runAt(NOW + HOUR)
-    expect(await knownFrom()).toEqual([["cpi", NOW]])
-    expect((await readNewsDocument(store))?.events).toHaveLength(1)
-    await runAt(NOW + 6 * HOUR)
-    expect(await knownFrom()).toEqual([
-      ["cpi", NOW],
-      ["jobs", NOW + 6 * HOUR],
-    ])
-    expect((await readNewsDocument(store))?.events).toHaveLength(2)
-  })
-
-  it("begins the log with the calendar that it has, when an older version left none", async () => {
-    const store = blobLike()
-    const { request, asked } = sources(
-      () => [],
-      () => [event("cpi", NOW + 9 * HOUR)]
-    )
-    await runNews({ store, ...at(NOW), ...request })
-    const saved = await store.read(NEWS_MEMORY)
-    const { calendarLog: _, ...older } = JSON.parse(
-      new TextDecoder().decode(saved?.body)
-    ) as Record<string, unknown>
-    await store.write(NEWS_MEMORY, JSON.stringify(older))
-
-    await runNews({ store, ...at(NOW + MINUTE), ...request })
-    expect(asked.calendar).toBe(1)
-    // What was known before nobody wrote down, so the log does not claim to know it.
-    expect(await readCalendarLog(store)).toMatchObject({
-      since: NOW + MINUTE,
-      events: [{ id: "cpi", knownFrom: NOW + MINUTE }],
     })
   })
 

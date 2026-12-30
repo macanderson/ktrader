@@ -4,8 +4,7 @@
  *
  * Two documents:
  * - "news/latest.json": what the page shows.
- * - "jobs/news.json": what the reader remembers between two runs, and the calendar of the
- *   last weeks for tests on past days (`calendar-log.ts`).
+ * - "jobs/news.json": what the reader remembers between two runs.
  */
 import type {
   CalendarEvent,
@@ -24,7 +23,6 @@ import {
   isText,
   listOf,
   oneOf,
-  orMissing,
   orNull,
   recordOf,
   shape,
@@ -33,8 +31,6 @@ import type { Check } from "@ktrader/db/check"
 import type { Calendar } from "@ktrader/feeds/calendar/load"
 import type { NewsPoll, NewsState } from "@ktrader/feeds/news/poll"
 
-import type { CalendarLog } from "../calendar-log"
-import { isCalendarLog, logCalendar, NEWS_MEMORY } from "../calendar-log"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { reportOf } from "./report"
@@ -70,8 +66,6 @@ interface NewsMemory {
   /** When the offices were last asked for their dates, and what they said. */
   calendarTs: number | null
   calendar: Calendar
-  /** Missing in a document from before it was kept. */
-  calendarLog?: CalendarLog
 }
 
 const isImpact: Check<Impact> = (value): value is Impact =>
@@ -140,13 +134,12 @@ const isMemory = shape<NewsMemory>({
   ),
   calendarTs: orNull(isMoment),
   calendar: isCalendar,
-  calendarLog: orMissing(isCalendarLog),
 })
 
 const latest = jsonDocument<NewsDocument>("news/latest.json", (saved) =>
   isDocument(saved) ? saved : null
 )
-const memory = jsonDocument<NewsMemory>(NEWS_MEMORY, (saved) =>
+const memory = jsonDocument<NewsMemory>("jobs/news.json", (saved) =>
   isMemory(saved) ? saved : null
 )
 
@@ -216,7 +209,6 @@ export async function runNews(
       calendar: { events: [], statuses: [] },
       calendarTs: null,
     }
-    let calendarLog = before?.calendarLog
     const isWhole = calendar.statuses.every(({ error }) => error === null)
     const kept = isWhole ? CALENDAR_KEPT_MS : PARTIAL_CALENDAR_KEPT_MS
     if (calendarTs === null || now - calendarTs >= kept) {
@@ -224,8 +216,6 @@ export async function runNews(
       calendarTs = now
       did.calendarRead = true
     }
-    if (did.calendarRead || !calendarLog)
-      calendarLog = logCalendar(calendarLog, calendar.events, clock.now())
     // An event stays until its quiet time is over, as on the page.
     const events = calendar.events.filter(({ quietTo }) => quietTo > now)
 
@@ -243,7 +233,6 @@ export async function runNews(
       poll: poll.state,
       calendarTs,
       calendar,
-      calendarLog,
     }
     if (before && jsonOf({ ...after, ts: 0 }) === jsonOf({ ...before, ts: 0 }))
       return done()
