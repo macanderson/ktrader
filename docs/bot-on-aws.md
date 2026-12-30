@@ -80,6 +80,10 @@ To place real orders with another key than the one that reads the prices, make t
 `/ktrader/bot/KALSHI_TRADE_API_KEY_ID` and `/ktrader/bot/KALSHI_TRADE_PRIVATE_KEY`. The bot
 uses that pair for real orders when it is there.
 
+For real orders in a Kalshi subaccount, make one more: `/ktrader/bot/KALSHI_TRADE_SUBACCOUNT`,
+with the number. Without it the bot trades in the main account. `docs/bot.md`, "A subaccount of
+its own", has the steps at Kalshi and the key that such a subaccount needs.
+
 ### 2. The server
 
 From the root of the repository, with `main` pushed:

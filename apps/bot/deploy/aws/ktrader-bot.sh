@@ -47,7 +47,7 @@ one_line() {
 
 # Called by systemd before every start.
 secrets() {
-  local file=/run/ktrader/bot-$1.env id key trade_id trade_key token database
+  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount token database
   id=$(parameter KALSHI_API_KEY_ID)
   key=$(parameter KALSHI_PRIVATE_KEY)
   token=$(parameter BLOB_READ_WRITE_TOKEN)
@@ -57,6 +57,8 @@ secrets() {
   trade_id=$(optional_parameter KALSHI_TRADE_API_KEY_ID)
   trade_key=$(optional_parameter KALSHI_TRADE_PRIVATE_KEY)
   trade_key=$(one_line "$trade_key")
+  # The subaccount that real money trades in. Empty: the main account.
+  trade_subaccount=$(optional_parameter KALSHI_TRADE_SUBACCOUNT)
   umask 077
   mkdir -p "$(dirname "$file")"
   rm -f "$file"
@@ -65,6 +67,7 @@ secrets() {
     echo "KALSHI_PRIVATE_KEY=$key"
     echo "KALSHI_TRADE_API_KEY_ID=$trade_id"
     echo "KALSHI_TRADE_PRIVATE_KEY=$trade_key"
+    echo "KALSHI_TRADE_SUBACCOUNT=$trade_subaccount"
     echo "BLOB_READ_WRITE_TOKEN=$token"
     # In quotes, because a "#" would start a comment.
     echo "DATABASE_URL='$database'"

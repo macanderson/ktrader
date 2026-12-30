@@ -918,7 +918,8 @@ You make the subaccount yourself. Neither the bot nor the web app does any of th
 
 9. **Give the bot all three settings at once**, then restart it: `KALSHI_TRADE_API_KEY_ID`
    with the id from step 8, `KALSHI_TRADE_PRIVATE_KEY` with the content of `bot.key`, and
-   `KALSHI_TRADE_SUBACCOUNT` with the number.
+   `KALSHI_TRADE_SUBACCOUNT` with the number. On a server they are three parameters in
+   Parameter Store (`docs/bot-on-aws.md`).
 10. **Look at the Bot page.** It has to show the money of the subaccount and no problem.
     Then press Start.
 11. **Delete the key from step 3** on your profile at Kalshi, and delete the folder.

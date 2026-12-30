@@ -49,6 +49,7 @@ case "$1 $2" in
   "$(cat "$FOLDER/stack")/ALARM_TOPIC") [[ -e $FOLDER/old-stack ]] || { echo the-topic; exit; } ;;
   /ktrader/bot/WEB_ADDRESS) [[ ! -e $FOLDER/address ]] || { cat "$FOLDER/address"; exit; } ;;
   /ktrader/bot/JOBS_SECRET) [[ ! -e $FOLDER/secret ]] || { cat "$FOLDER/secret"; exit; } ;;
+  *) [[ ! -e $FOLDER/parameter-\${2##*/} ]] || { cat "$FOLDER/parameter-\${2##*/}"; exit; } ;;
   esac
   echo "ParameterNotFound" >&2; exit 254 ;;
 "sns get-topic-attributes") if [[ -e $FOLDER/unconfirmed ]]; then echo 0; else echo 1; fi ;;
@@ -416,6 +417,56 @@ describe("the disk of the bot's server", () => {
     // Tidying up is no reason to give an update up.
     flag("stuck")
     assert.match(fill().stdout, /could not be removed[^]*went on/)
+  })
+})
+
+describe("the settings that the bot starts with", () => {
+  const parameter = (name, value) =>
+    writeFileSync(at(`parameter-${name}`), value)
+
+  /** What systemd does before a start, with the folder for the file in place of /run/ktrader. */
+  function secrets() {
+    const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
+    assert.ok(script.includes("file=/run/ktrader/bot-$1.env"))
+    writeFileSync(
+      at("ktrader-bot.sh"),
+      script
+        .replaceAll("/etc/ktrader/aws.conf", at("aws.conf"))
+        .replaceAll("file=/run/ktrader/", `file=${folder}/run/`)
+    )
+    // Only root may give a file away.
+    writeFileSync(join(at("bin"), "chown"), "#!/bin/bash\n")
+    chmodSync(join(at("bin"), "chown"), 0o755)
+    for (const name of [
+      "KALSHI_API_KEY_ID",
+      "KALSHI_PRIVATE_KEY",
+      "BLOB_READ_WRITE_TOKEN",
+      "DATABASE_URL",
+    ])
+      parameter(name, "made-up")
+    const result = spawnSync(
+      "bash",
+      [at("ktrader-bot.sh"), "secrets", "a"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${at("bin")}:${process.env.PATH}`,
+          FOLDER: folder,
+        },
+      }
+    )
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    return readFileSync(at("run/bot-a.env"), "utf8").split("\n")
+  }
+
+  it("name the subaccount that real money trades in", () => {
+    parameter("KALSHI_TRADE_SUBACCOUNT", "3")
+    assert.ok(secrets().includes("KALSHI_TRADE_SUBACCOUNT=3"))
+  })
+
+  it("leave the subaccount empty when there is none", () => {
+    assert.ok(secrets().includes("KALSHI_TRADE_SUBACCOUNT="))
   })
 })
 
