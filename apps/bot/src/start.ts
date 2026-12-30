@@ -384,6 +384,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           ? venue
           : guarded(venue, {
               mayOpen: () => journal.mayOpen(owner),
+              mayClose: () => journal.mayClose(owner),
               now: () => clock.now(),
             })
       }
