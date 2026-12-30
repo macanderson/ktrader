@@ -1,7 +1,7 @@
 /**
- * Every change that an agent can make or ask for. Each `prepare` says in plain words what will happen
- * and changes nothing. `approve.ts` compares it with a second one before it calls `run`,
- * so every fact that the yes rests on belongs into the details, and nothing that moves by
+ * Every change that an agent can make. Each `prepare` says in plain words what will happen
+ * and changes nothing. `carry.ts` compares it with a second one before it calls `run`, so
+ * every fact that the change rests on belongs into the details, and nothing that moves by
  * itself. `run` goes through the same services as the pages.
  */
 import { CENT, DOLLAR } from "@ktrader/core/units"
@@ -131,7 +131,8 @@ export const changes: Omit<Changes, "candidate_write"> = {
       )
       return answer.ok
         ? yes(
-            `The locked weeks were run. The result: ${JSON.stringify(answer.value)}`
+            // Also what stays of it in the log of changes, so a look that runs as a job leaves its id there.
+            `The look is used up, and backtest_result has the whole answer. How it stands now: ${JSON.stringify(answer.value)}`
           )
         : answer
     },

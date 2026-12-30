@@ -8,7 +8,6 @@ import {
 } from "@ktrader/db"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { GET as readCards, POST as answerCard } from "../agent/approvals/route"
 import { botStatus } from "../../../server/testing/tools"
 import { POST as talk } from "../agent/turn/route"
 import { POST as mcp } from "../mcp/route"
@@ -86,29 +85,16 @@ it("answers nobody without a session or the token", async () => {
   ).toBe(401)
 })
 
-it("never lets the token answer a request or talk as the owner", async () => {
-  const answer = { id: "id-1", approves: true }
-  expect((await answerCard(post(answer, BEARER), named(""))).status).toBe(401)
-  const message = { conversation: "c", message: "yes", history: [], shown: [] }
-  expect((await talk(post(message, BEARER), named(""))).status).toBe(401)
-  expect((await readCards(post({}, BEARER), named(""))).status).toBe(401)
+const MESSAGE = { conversation: "c", message: "Start the bot", history: [] }
+
+it("never lets the token talk as the owner", async () => {
+  expect((await talk(post(MESSAGE, BEARER), named(""))).status).toBe(401)
 })
 
-it("lets only a page of the app answer, also with nobody locked out", async () => {
+it("lets only a page of the app talk as the owner, also with nobody locked out", async () => {
   vi.stubEnv("OWNER_ACCESS_KEY", "")
   vi.stubEnv("OWNER_LOCK", "off")
-  const answer = { id: "id-1", approves: true }
-  expect((await answerCard(post(answer), named(""))).status).toBe(403)
-  const message = { conversation: "c", message: "yes", history: [], shown: [] }
-  expect((await talk(post(message), named(""))).status).toBe(403)
-  expect(
-    (
-      await answerCard(
-        post(answer, { "Sec-Fetch-Site": "same-origin" }),
-        named("")
-      )
-    ).status
-  ).toBe(409)
+  expect((await talk(post(MESSAGE), named(""))).status).toBe(403)
 })
 
 it("lists every capability for the token", async () => {
@@ -168,21 +154,21 @@ it("starts and stops a bot at once for the token, by MCP as by HTTP", async () =
   expect(await isOn()).toBe(false)
 })
 
-it("only writes down a change to what was recorded, by MCP as by HTTP", async () => {
+it("changes what is saved at once too, by MCP as by HTTP", async () => {
   const note = {
     ticker: "KXBTC15M-26DEC281430-30",
     contract: "yes",
     cents: 40,
   }
-  const asked = await rpc("tools/call", {
+  const real = { ...owner, side: "real" } as const
+  const done = await rpc("tools/call", {
     name: "own_price_save",
     arguments: note,
   })
-  expect(JSON.stringify(asked)).toContain("waiting for the owner")
+  expect(JSON.stringify(done)).not.toContain("isError")
+  expect(await readOwnTrades(store, real)).toHaveLength(1)
   const http = await use(post(note, BEARER), named("own_price_save"))
-  expect(await http.json()).toMatchObject({ kind: "asked" })
-  const real = { ...owner, side: "real" } as const
-  expect(await readOwnTrades(store, real)).toEqual([])
+  expect(await http.json()).toMatchObject({ kind: "done" })
   expect(await rpc("tools/call", { name: "approve" })).toMatchObject({
     result: { isError: true },
   })

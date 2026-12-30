@@ -5,6 +5,7 @@
  *  3. "the tests of a list": `candidateTestsStanding` and `readCandidatesStanding`,
  *     with tests that cannot be shown, and after a run of the judge itself.
  */
+import type { Rule } from "@ktrader/core"
 import { candidateBar, candidateWealth } from "@ktrader/core/watch/candidate"
 import {
   startJudgedCandidate,
@@ -15,25 +16,27 @@ import type {
   CandidateEntry,
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
   candidateTestsStanding,
   candidateTestTold,
+  EARNED_NO_MORE,
   LIST_COMES_FIRST,
   readCandidatesStanding,
   STOP_IN_WORDS,
 } from "./candidate-standing"
 import type { CandidateTestTold } from "./candidate-standing"
 import { readCandidateList } from "./candidate-store"
+import { GAP_IN_WORDS } from "./candidate-gaps"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsDocument,
-  GAP_IN_WORDS,
   readCandidateTests,
   startCandidateTests,
 } from "./candidate-tests"
-import type { CandidateGap } from "./candidate-tests"
+import type { CandidateGap } from "./candidate-gaps"
 import {
   ALWAYS,
   ALWAYS_NO,
@@ -43,6 +46,7 @@ import {
   LIST_DOCUMENT,
   listening,
   MINUTE,
+  SKIPS_NEWS,
   TESTS_DOCUMENT,
   wish,
   writeDown,
@@ -103,7 +107,7 @@ describe("the test of one candidate, in plain words", () => {
 
     expect(candidateTestTold(second, null, NOTHING_KEPT, 0, ACCEPTED)).toEqual({
       state: "not_met",
-      countsFrom: null,
+      countsFrom: new Date(second.ts).toISOString(),
       lastRound: null,
       rounds: 0,
       roundsRefused: 0,
@@ -119,6 +123,16 @@ describe("the test of one candidate, in plain words", () => {
     expect(
       candidateTestTold(second, null, NOTHING_KEPT, 1, ACCEPTED).needs
     ).toBe(candidateBar(2, 0, ACCEPTED) / 2)
+    // One of its series counts from a later day: told before the judge meets it, too.
+    expect(
+      candidateTestTold(
+        { ...second, series: [BITCOIN_15M.series, ONE.series] },
+        null,
+        NOTHING_KEPT,
+        0,
+        ACCEPTED
+      ).countsFrom
+    ).toBe("2027-01-18T00:00:00.000Z")
     // A rule that this version cannot read: what it lacks cannot be counted, met or not.
     const later = {
       ...second,
@@ -215,7 +229,13 @@ describe("the test of one candidate, in plain words", () => {
       last: momentOf(4, WINDOW),
       // It lost since: the place is not taken back.
       test: testWith(0.5, 400),
-      earned: { ts: momentOf(0, 20 * WINDOW), found: 0, wealth: 31, bar: 27 },
+      earned: {
+        ts: momentOf(0, 20 * WINDOW),
+        found: 0,
+        isNew: true,
+        wealth: 31,
+        bar: 27,
+      },
     }
 
     expect(
@@ -232,6 +252,7 @@ describe("the test of one candidate, in plain words", () => {
         wealth: 31,
         needed: 27,
         foundBefore: 0,
+        isNewIdea: true,
       },
       ended: null,
     })
@@ -267,24 +288,34 @@ describe("the test of one candidate, in plain words", () => {
     }
   )
 
-  it("keeps the place of a candidate whose test ended after it had earned it", async () => {
+  it("tells a candidate as ended when a round broke a limit after it had earned its place, and still shows the place", async () => {
     const entry = await entryOf(wish(ALWAYS))
     const one: JudgedCandidate = {
       ...startJudgedCandidate(entry, null),
       last: momentOf(6, WINDOW),
       test: testWith(80, 500),
-      earned: { ts: momentOf(0, 20 * WINDOW), found: 0, wealth: 31, bar: 27 },
+      earned: {
+        ts: momentOf(0, 20 * WINDOW),
+        found: 0,
+        isNew: false,
+        wealth: 31,
+        bar: 27,
+      },
       stopped: { ts: momentOf(6, WINDOW), why: "below_least" },
     }
 
     expect(
       candidateTestTold(entry, one, NOTHING_KEPT, 1, ACCEPTED)
     ).toMatchObject({
-      state: "earned",
+      state: "ended",
       needs: 27,
       wayToItsPlace: 1,
-      earned: { at: told(momentOf(0, 20 * WINDOW)) },
-      ended: { at: told(momentOf(6, WINDOW)), why: "below_least" },
+      earned: { at: told(momentOf(0, 20 * WINDOW)), isNewIdea: false },
+      ended: {
+        at: told(momentOf(6, WINDOW)),
+        why: "below_least",
+        inWords: `${STOP_IN_WORDS.below_least} ${EARNED_NO_MORE}`,
+      },
     })
   })
 
@@ -343,7 +374,7 @@ describe("the days on which a candidate took no round", () => {
     // A series that it does not name.
     gap("NOT-ITS-OWN", 7, 8),
     // Goes on past the last day that the judge took: the made-up day 9.
-    gap(OTHER.series, 9, 12, "every", "watch_waits"),
+    gap(OTHER.series, 9, 12, "every", "set_aside"),
   ]
 
   it("are the days of its series that were left out for its rule, each counted once", async () => {
@@ -412,8 +443,8 @@ describe("the days on which a candidate took no round", () => {
       // Not for its rule, and not its series.
       gap(ONE.series, 9, 9, "nightly", "no_nightly_odds"),
       gap("NOT-ITS-OWN", 9, 9),
-      // The watch waits with the series: told to the candidate, though it is no alarm.
-      gap(OTHER.series, 9, 9, "every", "watch_waits"),
+      // Set aside for a test: told to the candidate, though it is no alarm.
+      gap(OTHER.series, 9, 9, "every", "set_aside"),
     ]
 
     const standing = candidateTestTold(
@@ -434,8 +465,8 @@ describe("the days on which a candidate took no round", () => {
       {
         series: OTHER.series,
         since: "2026-12-29",
-        why: "watch_waits",
-        inWords: GAP_IN_WORDS.watch_waits,
+        why: "set_aside",
+        inWords: GAP_IN_WORDS.set_aside,
       },
     ])
     expect(standing.daysLeftOut).toBe(7)
@@ -548,6 +579,39 @@ describe("the days on which a candidate took no round", () => {
     ).toBe(4)
   })
 
+  it("tells only a rule that stays out around news of a day whose calendar nobody kept", async () => {
+    const kept = {
+      through: momentOf(10),
+      gaps: [gap(ONE.series, 8, 9, "skips_news", "no_calendar")],
+    }
+    const toldFor = async (rule: Rule) => {
+      const entry = await entryOf(wish(rule), momentOf(2))
+      return candidateTestTold(
+        entry,
+        startJudgedCandidate(entry, null),
+        kept,
+        0,
+        ACCEPTED
+      )
+    }
+
+    expect(await toldFor(SKIPS_NEWS)).toMatchObject({
+      daysLeftOut: 2,
+      leftOutNow: [
+        {
+          series: ONE.series,
+          since: "2026-12-28",
+          why: "no_calendar",
+          inWords: GAP_IN_WORDS.no_calendar,
+        },
+      ],
+    })
+    expect(await toldFor(ALWAYS)).toMatchObject({
+      daysLeftOut: 0,
+      leftOutNow: [],
+    })
+  })
+
   it("cannot say what a rule lacks that this version cannot read", async () => {
     const entry = await onTwo()
     const later = {
@@ -611,6 +675,7 @@ describe("the tests of a list", () => {
           earned: {
             ts: momentOf(2, 8 * WINDOW),
             found: 0,
+            isNew: true,
             wealth: 40,
             bar: candidateBar(1, 0, ACCEPTED),
           },
@@ -640,11 +705,49 @@ describe("the tests of a list", () => {
       // Written down, and the judge has not come to it.
       "not_met",
     ])
-    // One was found, so the others need half of what their place asks alone.
-    expect(standing.tests?.[1]?.needs).toBe(candidateBar(2, 1, ACCEPTED))
+    // One was found, so a rule of another idea needs half of what its place asks alone.
     expect(standing.tests?.[2]?.needs).toBe(candidateBar(3, 1, ACCEPTED))
+    // The second repeats it: it buys the other side of the same series at any price.
+    expect(standing.tests?.[1]?.needs).toBe(candidateBar(2, 0, ACCEPTED))
     expect(standing.tests?.[1]?.wayToItsPlace).toBe(0)
     expect(JSON.parse(JSON.stringify(standing))).toEqual(standing)
+  })
+
+  it("counts every candidate that earned its place, and the ideas among them for a bar", async () => {
+    const entries = await listOf([
+      wish(ALWAYS),
+      wish(ALWAYS_NO),
+      wish(BY_TRUST),
+    ])
+    const earned = (place: number, isNew: boolean) => ({
+      last: momentOf(2, 8 * WINDOW),
+      test: testWith(400, 24),
+      earned: {
+        ts: momentOf(2, 8 * WINDOW),
+        found: 0,
+        isNew,
+        wealth: 400,
+        bar: candidateBar(place, 0, ACCEPTED),
+      },
+    })
+    const record = {
+      ...startCandidateTests(),
+      through: momentOf(3),
+      // The second is the first in other words, and both earned their place.
+      judged: entries.slice(0, 2).map((entry, at) => ({
+        ...startJudgedCandidate(entry, null),
+        ...earned(entry.place, at === 0),
+      })),
+    }
+
+    const standing = candidateTestsStanding(
+      { entries, problem: null },
+      { record, problem: null }
+    )
+
+    expect(standing.problem).toBeNull()
+    expect(standing.found).toBe(2)
+    expect(standing.tests?.[2]?.needs).toBe(candidateBar(3, 1, ACCEPTED))
   })
 
   it("shows no test, and says why, when the stored tests cannot be used", async () => {

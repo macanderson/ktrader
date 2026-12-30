@@ -1,5 +1,5 @@
 /**
- * The bar that a new rule has to reach before it is proposed, so that a long search
+ * The bar that a new rule has to reach before it earns its place, so that a long search
  * finds no winner by luck.
  *
  * Twenty rules without an edge, each tested the usual way, give one "winner". An agent
@@ -12,15 +12,20 @@
  * (`candidateShare`). From then on it collects wealth: its evidence of every round,
  * multiplied up from 1 (`CandidateTest`). It has earned its place when its wealth
  * reaches `candidateBar`: 1 / (accepted × share × (found + 1)), and never less than
- * 1 / accepted. `found` is the number of candidates that earned their place before,
- * and `accepted` is the owner's number.
+ * 1 / accepted. `found` is the number of ideas that earned a place before it
+ * (`ideasFoundBefore` in candidate-judge.ts), and `accepted` is the owner's number.
+ *
+ * A false candidate is one that is expected to make no more than its line in every
+ * round, given everything before that round. One that makes more for a stretch and less
+ * later is none, also when it makes no more on average: it can reach its bar in the
+ * good stretch.
  *
  * The guarantee. Take all candidates that have earned their place by some day. The
- * share of them that in truth earn no more than their line is expected to be at most
- * `accepted`. It holds for every dependence between the candidates, and it holds when
- * every candidate is asked after every round of its own. And each candidate that in
- * truth earns no more than its line gets its place with a probability of at most
- * `accepted`, whatever the others do. It needs four things:
+ * false ones among them are expected to be at most the share `accepted` of the ideas
+ * among them, so at most that share of the candidates too. It holds for every
+ * dependence between the candidates, and it holds when every candidate is asked after
+ * every round of its own. And each false candidate gets its place with a probability
+ * of at most `accepted`, whatever the others do. It needs five things:
  *  - The evidence of a round is fair given everything before it, the rounds of the
  *    other candidates included. evidence.ts makes such evidence: `earnEvidence`.
  *  - A candidate is asked for its place only while no round of it is open, so at the
@@ -32,15 +37,19 @@
  *    view, so they are no evidence.
  *  - A candidate that is changed is a new candidate, with a new place. Otherwise the
  *    search hides in the changes.
+ *  - Copies of one rule count as one idea. Were each of them counted, ten copies of a
+ *    rule that earns would make room for a false one, and a search could buy that room
+ *    whenever it likes. An idea is counted once and never taken back.
  *
- * Why it holds. A candidate without an edge that earns its place has, at that moment,
- * 1 ≤ wealth × accepted × share × (found + 1), and at least found + 1 candidates have
- * earned theirs by then. So the share of such candidates among all that earned their
- * place is at most accepted × the sum of share × wealth over them. A fair wealth is 1
- * on average, or less, at any moment that the past decides, and the shares sum to 1.
+ * Why it holds. A false candidate that earns its place has, at that moment,
+ * 1 ≤ wealth × accepted × share × (found + 1), and at least found + 1 ideas have a
+ * place from then on: `found` leaves out the one that the candidate repeats. So the
+ * false ones, divided by the ideas, are at most accepted × the sum of share × wealth
+ * over them. A fair wealth is 1 on average, or less, at any moment that the past
+ * decides, and the shares sum to 1.
  *
- * The bar falls when another candidate is found. That is part of the rule: one more
- * found candidate makes room for one more false one at the same share.
+ * The bar falls when another idea is found. That is part of the rule: one more idea
+ * makes room for one more false candidate at the same share.
  *
  * Why it never falls below 1 / accepted. The source lets it: with enough candidates
  * found, the first term sinks below 1, and a candidate whose rounds speak against it
@@ -50,7 +59,8 @@
  * fair wealth that starts at 1 ever reaches it with at most that probability (Ville's
  * inequality), which is the second guarantee above. The first one stands: its
  * argument needs only that a candidate has 1 ≤ wealth × accepted × share ×
- * (found + 1) at the moment it earns its place, and a higher bar keeps that.
+ * (found + 1) at the moment it earns its place, and a higher bar keeps that. So a
+ * count that is too low harms nobody but the search.
  *
  * Wealth is never set back, unlike the level of a detector (e-detector.ts). A test asks
  * whether the rule has earned since its entry. A detector asks whether something
@@ -124,17 +134,12 @@ export const candidateShare = (place: number): number =>
       (Math.log(place + 1) * Math.log(place + 2))
     : 0
 
-/** The share of the budget that the first `places` candidates have used up together. */
-export const shareSpent = (places: number): number =>
-  Number.isInteger(places) && places >= 1
-    ? 1 - Math.LN2 / Math.log(places + 2)
-    : 0
-
 /**
- * The wealth that the candidate at `place` needs, when `found` candidates have earned
- * their place before it and the owner accepts that the share `accepted` of all found
- * candidates is false. Never below 1 / accepted: the file's head says why. Infinite
- * for a place that is none or a share outside 0 to 1: such a candidate never passes.
+ * The wealth that the candidate at `place` needs, when `found` ideas have earned a
+ * place before it (`ideasFoundBefore`) and the owner accepts that the share `accepted`
+ * of all that is found is false. Never below 1 / accepted: the file's head says why.
+ * Infinite for a place that is none or a share outside 0 to 1: such a candidate never
+ * passes.
  */
 export function candidateBar(
   place: number,
@@ -146,10 +151,3 @@ export function candidateBar(
     return Number.POSITIVE_INFINITY
   return Math.max(1 / accepted, 1 / (accepted * share * (found + 1)))
 }
-
-export const hasEarnedItsPlace = (
-  test: CandidateTest,
-  place: number,
-  found: number,
-  accepted: number
-): boolean => candidateWealth(test) >= candidateBar(place, found, accepted)

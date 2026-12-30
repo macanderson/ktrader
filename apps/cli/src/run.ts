@@ -1,28 +1,27 @@
 /**
  * The command line. It knows no capability by name: it reads the list from the web app and
- * sends the input there, so a new capability is a new command at once. A change to a bot
- * happens at once, and one marked with a star is only asked for. There is no command that
- * approves one, and the token could not.
+ * sends the input there, so a new capability is a new command at once. Every change
+ * happens at once.
  */
 import { flagOf, inputFrom, type Schema, typesOf, UsageError } from "./flags"
+import { BrokeOff, type Send } from "./send"
 
 interface Listed {
   name: string
   title: string
   description: string
-  asksFirst: boolean
   input: Schema
 }
 
 export interface Surroundings {
   env: Readonly<Record<string, string | undefined>>
-  fetch: typeof fetch
+  send: Send
   out: (text: string) => void
   err: (text: string) => void
 }
 
 /** How it ends, for scripts. */
-export const EXIT = { done: 0, failed: 1, usage: 2, asked: 3 } as const
+export const EXIT = { done: 0, failed: 1, usage: 2 } as const
 
 /** The owner's own ktrader. Its address is public, on the page of the repository. */
 const OWNERS = "https://ktrader-alpha.vercel.app"
@@ -33,11 +32,11 @@ const HELP = `ktrader <command> [--flag value]
   ktrader help <command>    what one takes
   ktrader <command> --json '{"side":"paper"}'
 
-Commands for the bots happen at once, also with real money.
+Every command happens at once, also with real money.
 Settings: KTRADER_TOKEN, the value of AGENT_ACCESS_TOKEN in Vercel. A cloud session
 leaves it out: its network adds the saved token. KTRADER_URL only for another
 address than ${OWNERS}. Answers are JSON.
-Exit code: 0 done, 1 failed, 2 wrong use, 3 waits for your approval in the app.`
+Exit code: 0 done, 1 failed, 2 wrong use.`
 
 const NO_TOKEN = `ktrader does not know this caller. On your own computer, set KTRADER_TOKEN to the
 value of AGENT_ACCESS_TOKEN in Vercel. In a cloud session, save it as a network
@@ -53,16 +52,16 @@ with the header x-vercel-protection-bypass. docs/agent.md says how.`
 /** Something that the person can put right. The message says how. */
 class Problem extends Error {}
 
+/** Whoever reads only that it failed gives the command a second time: another order, another try of a backtest. */
+const noAnswer = (host: string): Problem =>
+  new Problem(
+    `${host} broke off before the answer came. The command can still be at work there, or done. Look before you give it again: "ktrader help" lists the commands that read, and "ktrader help <command>" says where a long one keeps its result.`
+  )
+
 const plural = (types: string[]): string =>
   types.map((type) => (type === "null" ? "none" : type)).join(" or ")
 
-function describe({
-  name,
-  title,
-  description,
-  asksFirst,
-  input,
-}: Listed): string {
+function describe({ name, title, description, input }: Listed): string {
   const required = new Set(input.required ?? [])
   const flags = Object.entries(input.properties ?? {}).map(([key, one]) =>
     [
@@ -78,17 +77,12 @@ function describe({
       .filter(Boolean)
       .join("  ")
   )
-  return [
-    `${name}: ${title}`,
-    description,
-    ...(asksFirst ? ["This only asks. You approve it in the app."] : []),
-    ...flags,
-  ].join("\n")
+  return [`${name}: ${title}`, description, ...flags].join("\n")
 }
 
 export async function run(
   words: readonly string[],
-  { env, fetch: send, out, err }: Surroundings
+  { env, send, out, err }: Surroundings
 ): Promise<number> {
   async function ask(path: string, body?: unknown): Promise<unknown> {
     const url = env.KTRADER_URL?.trim() || OWNERS
@@ -100,10 +94,11 @@ export async function run(
     // The token must not travel in the open.
     if (!base || (base.protocol !== "https:" && !isHere))
       throw new Problem("KTRADER_URL has to begin with https://.")
+    const isCommand = body !== undefined
     let answer: Response
     try {
       answer = await send(new URL(path, base), {
-        method: body === undefined ? "GET" : "POST",
+        method: isCommand ? "POST" : "GET",
         headers: {
           ...(token && { Authorization: `Bearer ${token}` }),
           ...(bypass && { "x-vercel-protection-bypass": bypass }),
@@ -112,11 +107,10 @@ export async function run(
           "Content-Type": "application/json",
           "X-Ktrader-Client": "cli",
         },
-        // A redirect could carry the token to somewhere else.
-        redirect: "error",
-        ...(body !== undefined && { body: JSON.stringify(body) }),
+        ...(isCommand && { body: JSON.stringify(body) }),
       })
-    } catch {
+    } catch (error) {
+      if (error instanceof BrokeOff && isCommand) throw noAnswer(base.host)
       throw new Problem(
         `${base.host} did not answer. In a cloud session, its network has to allow this host.`
       )
@@ -130,6 +124,9 @@ export async function run(
       )
     if (answer.ok && said !== null) return said
     const error = (said as { error?: unknown } | null)?.error
+    // Vercel says these in ktrader's place, such as 504 when the function was cut off.
+    if (typeof error !== "string" && answer.status >= 502 && isCommand)
+      throw noAnswer(base.host)
     throw new Problem(
       typeof error === "string"
         ? error
@@ -159,7 +156,7 @@ export async function run(
     if (first === "help") {
       out(
         rest[0] === undefined
-          ? `${HELP}\n\n${capabilities.map(({ name, title, asksFirst }) => `  ${name.padEnd(22)}${title}${asksFirst ? " *" : ""}`).join("\n")}\n\n* waits for your approval in the app`
+          ? `${HELP}\n\n${capabilities.map(({ name, title }) => `  ${name.padEnd(22)}${title}`).join("\n")}`
           : describe(find(rest[0]))
       )
       return EXIT.done
@@ -169,19 +166,12 @@ export async function run(
       out(describe(command))
       return EXIT.done
     }
-    const answer = (await ask(
+    const { value } = (await ask(
       `/api/capabilities/${command.name}`,
       inputFrom(rest, command.input)
-    )) as { kind: "done"; value: unknown } | { kind: "asked"; approval: object }
-    if (answer.kind === "done") {
-      out(JSON.stringify(answer.value, null, 2))
-      return EXIT.done
-    }
-    out(JSON.stringify(answer.approval, null, 2))
-    err(
-      "Nothing has happened yet. Open the agent in ktrader and approve it there within 10 minutes."
-    )
-    return EXIT.asked
+    )) as { value: unknown }
+    out(JSON.stringify(value, null, 2))
+    return EXIT.done
   } catch (error) {
     if (error instanceof UsageError) {
       err(error.message)

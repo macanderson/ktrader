@@ -43,7 +43,7 @@ export type RouteClass =
 /** One plain name after /api/cron/. Anything encoded or nested is not a job. */
 const CRON = /^\/api\/cron\/[a-z0-9-]+$/
 
-/** The capabilities, by HTTP and by MCP. Where an approval is given is not among them. */
+/** The capabilities, by HTTP and by MCP. */
 const PROGRAM = /^\/api\/(?:mcp|capabilities(?:\/[a-z0-9_]+)?)$/
 
 /** Which rule an address falls under. Only exact, plain addresses are ever let off. */

@@ -7,7 +7,7 @@ import { waitUntil } from "@vercel/functions"
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked, type TurnSent } from "../../../../lib/agent/conversation"
 import { agentSettings } from "../../../../server/agent/settings"
-import { answerMessage } from "../../../../server/agent/turn"
+import { answerMessage, eventLine } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
@@ -42,7 +42,7 @@ const offersOf = (candidates: readonly Candidate[]) => {
 
 /**
  * One message to the agent. The answer is a stream of server-sent events: `TurnSent`. The
- * message can approve what waits on a card, so only the owner's own page gets this far.
+ * message can change what the bots do, so only the owner's own page gets this far.
  */
 export const POST = route(
   {
@@ -68,9 +68,7 @@ export const POST = route(
       start(controller) {
         const send = (event: TurnSent): void => {
           if (!gone.signal.aborted)
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
-            )
+            controller.enqueue(encoder.encode(eventLine(event)))
         }
         const work = answerMessage(
           body,
@@ -99,7 +97,7 @@ export const POST = route(
           .finally(() => {
             if (!gone.signal.aborted) controller.close()
           })
-        // What the owner approved is carried out to its end, also when the page is closed.
+        // A change that began is carried out to its end, also when the page is closed.
         waitUntil(work)
       },
       cancel() {
