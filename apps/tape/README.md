@@ -1,19 +1,21 @@
 # tape: every Kalshi market, as Kalshi sends it
 
-A Go process that reads Kalshi's public channels for every open market and stores each
-frame unchanged. It places no orders and holds no market logic. `main.go` maps the files.
+A Go process that reads Kalshi's public channels for every open market, perpetual futures
+included, and stores each frame unchanged. It places no orders and holds no market logic. `main.go` maps the files.
 `terraform/` creates its machines.
 
 ## What is recorded
 
-| Stream                                 | Channel                                                                             | Covers                                            |
-| -------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                   | Every open market, split by a hash of its ticker  |
-| `trades`                               | `trade`                                                                             | Every trade                                       |
-| `ticker`                               | `ticker`                                                                            | Every change of price, volume and open interest   |
-| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle` | Markets that open, change, are decided or settled |
-| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                   | The index, once and five times a second           |
-| `pyth`, only when it is switched on    | `pyth_value`                                                                        | The other underlying prices that Kalshi relays    |
+| Stream                                 | Channel                                                                                            | Covers                                            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                                  | Every open market, split by a hash of its ticker  |
+| `trades`                               | `trade`                                                                                            | Every trade                                       |
+| `ticker`                               | `ticker`                                                                                           | Every change of price, volume and open interest   |
+| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle`                | Markets that open, change, are decided or settled |
+| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                                  | The index, once and five times a second           |
+| `pyth`, only when it is switched on    | `pyth_value`                                                                                       | The other underlying prices that Kalshi relays    |
+| `perps-books`                          | `orderbook_delta` of the margin exchange                                                           | Every perpetual future: crypto, stocks, metals    |
+| `perps`                                | Its `trade`, `ticker`, `market_lifecycle_v2`, `auction`, `exchange_status` and `corporate_actions` | The rest of that exchange, funding rates included |
 
 This is the finest that Kalshi offers: changes per price level with a time in
 milliseconds. Kalshi publishes no single orders.
@@ -26,7 +28,8 @@ channel stands until the next connection. Both show in `/health`.
 that Kalshi makes wait, a stream of books, trades or tickers that is silent for three
 minutes, no listed market, under 90% of them with a book, a bucket that has taken no file
 for ten minutes, or a nearly full disk. `/health/complete` answers 503 while Kalshi refuses
-a channel or more than 10% of the markets. `watch.go` holds the limits.
+a channel or more than 10% of the markets, while a connection is over 90% full, or while a
+stream of the perpetual futures is silent for three minutes. `watch.go` holds the limits.
 
 ## Format
 
@@ -47,6 +50,9 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
   an unexpected end.
 - Two nodes record the same. A gap in one is filled from the other by matching ticker,
   time and content. `sid` and `seq` belong to one connection, so they do not match.
+- Books of perpetual futures have `bid` and `ask` sides with prices in dollars, no YES or NO.
+  Their times are `ts_ms`. A price times 1/`contract_size` (`GET /margin/markets`) is the
+  price of the underlying.
 
 ## Settings
 
@@ -56,9 +62,10 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
 | `TAPE_BUCKET`, `AWS_REGION`               | required | Where files go                                                                                 |
 | `TAPE_NODE`                               | required | Name of this machine in the path                                                               |
 | `TAPE_DIR`                                | required | Folder for files until the bucket has them                                                     |
-| `TAPE_BOOK_CONNECTIONS`                   | 16       | Connections that share the books. A change moves markets between them                          |
+| `TAPE_BOOK_CONNECTIONS`                   | 32       | Connections that share the books. A change moves markets between them                          |
 | `TAPE_COMBOS`                             | on       | `false` leaves combos out                                                                      |
 | `TAPE_INDEX_IDS`                          | none     | Index names, separated by commas, or `all`                                                     |
+| `TAPE_PERPS`                              | on       | `false` leaves the perpetual futures out                                                       |
 | `TAPE_PYTH`                               | off      | `true` records the `pyth` stream. Kalshi sells that feed: $1,000 a month after seven free days |
 | `TAPE_HEALTH_PORT`                        | 8788     | `GET 127.0.0.1:<port>/health`, 503 when something is wrong                                     |
 
@@ -75,6 +82,10 @@ five of ten minutes (`terraform/README.md`).
   through one gate, 200 ms apart, also when a cut has ended all of them at once.
 - A market leaves only when the news says `determined` or `settled`, never because a list
   lacks it. It is then taken out of the subscription, which holds at most 500,000.
+- Kalshi had 6.8 million open markets on 30 December 2026, nearly all of them combos. 32
+  connections have room for 16 million, and `/health/complete` answers 503 when one is 90%
+  full. Kalshi allows 200 connections for all machines of the account together. A start needs
+  about 85 minutes to list every combo, and 4 minutes for all other markets.
 - A market that ended while the news connection was down stays wanted until a restart.
 - Recordings are Kalshi's data. They never go into this repository or to a customer.
 - They hold Bitcoin's markets of the weeks that are held back for the sealed-weeks test, the

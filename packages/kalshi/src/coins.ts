@@ -1,9 +1,12 @@
 /**
  * What the rest of the code asks about the coins and their series of up-or-down
  * contracts. The facts themselves are the rows of `coin-rows.ts`: a new coin or
- * a series of another length is a row there, and nothing here changes.
+ * a series of another length is a row there, and nothing here changes. A row that
+ * cannot be used stops the load of this file.
  * Safe in the browser.
  */
+import { tradingHoursProblem } from "@ktrader/core/trading-hours"
+
 import { COINS as COIN_ROWS, UPDOWN_SERIES as SERIES_ROWS } from "./coin-rows"
 import type { Coin } from "./coin-rows"
 
@@ -24,27 +27,55 @@ export interface UpDownSeries {
   tested: boolean
 }
 
+/**
+ * What all the code behind a coin takes for granted: a price from Kalshi's
+ * `cfbenchmarks_value` channel, and the average of its last minute as the result. A
+ * row without either is not followed, so its series are no series of ours and its
+ * markets are of the kind "other".
+ */
+const isFollowed = ({ source, settlesOn }: Coin): boolean =>
+  source === "cfbenchmarks" && settlesOn === "average"
+
 /** A row that cannot be used is a mistake in the list, and nothing may run on it. */
 function need<T>(found: T | undefined, what: string): T {
   if (found === undefined) throw new Error(`coin-rows.ts has no ${what}.`)
   return found
 }
 
+for (const { name, tradingHours } of COIN_ROWS) {
+  const problem = tradingHoursProblem(tradingHours)
+  if (problem !== null)
+    throw new Error(`The trading hours of ${name} in coin-rows.ts: ${problem}`)
+}
+
 /** Every coin that is followed, Bitcoin first. */
-export const COINS: readonly Coin[] = COIN_ROWS
+export const COINS: readonly Coin[] = COIN_ROWS.filter(isFollowed)
 
 const BY_ID = new Map(COINS.map((one) => [one.id, one]))
 
+/** Whether a day of the week has room for one contract. Without, the search for the next one would never end. */
+const fits = ({ tradingHours }: Coin, minutes: number): boolean =>
+  tradingHours === "always" ||
+  tradingHours.week
+    .flat()
+    .some(([from, to]) => (Math.ceil(from / minutes) + 1) * minutes <= to)
+
 /** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
-export const UPDOWN_SERIES: readonly UpDownSeries[] = SERIES_ROWS.map(
-  ({ series, coin, minutes, title, tested = false }) => ({
-    series,
-    coin: need(BY_ID.get(coin), `coin ${coin}, which ${series} names`),
-    minutes,
-    title,
-    dataset: `${coin.toLowerCase()}-${minutes}m`,
-    tested,
-  })
+export const UPDOWN_SERIES: readonly UpDownSeries[] = SERIES_ROWS.flatMap(
+  ({ series, coin: id, minutes, title, tested = false }) => {
+    need(
+      COIN_ROWS.find((one) => one.id === id),
+      `coin ${id}, which ${series} names`
+    )
+    const coin = BY_ID.get(id)
+    if (!coin) return []
+    if (!fits(coin, minutes))
+      throw new Error(
+        `The trading hours of ${coin.name} in coin-rows.ts have no room for a contract of ${series}.`
+      )
+    const dataset = `${id.toLowerCase()}-${minutes}m`
+    return [{ series, coin, minutes, title, dataset, tested }]
+  }
 )
 
 /**

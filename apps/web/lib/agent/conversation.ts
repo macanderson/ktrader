@@ -2,6 +2,7 @@
  * What the panel and the server say to each other. Types and checks only, so this file is
  * at home on both sides. The conversation itself lives in the browser and is sent along.
  */
+import { type Effort, isEffort, isModelName } from "@ktrader/agent/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import type { Chart } from "@ktrader/capabilities/chart"
 
@@ -17,6 +18,9 @@ export interface TurnAsked {
   message: string
   /** What was said before, oldest first. */
   history: Said[]
+  /** Picked below the message, which only Anthropic's API offers. Left out: what the settings say. */
+  model?: string
+  effort?: Effort
 }
 
 export type TurnSent =
@@ -37,7 +41,8 @@ export type TurnSent =
       ok: boolean
       /** The whole reply, or why there is none. */
       text: string
-      costUsd: number
+      /** Null when the provider does not say it. */
+      costUsd: number | null
       models: string[]
     }
 
@@ -59,7 +64,10 @@ const isSaid = (value: unknown): value is Said => {
 
 export const isTurnAsked = (value: unknown): value is TurnAsked => {
   if (typeof value !== "object" || value === null) return false
-  const { conversation, message, history } = value as Record<string, unknown>
+  const { conversation, message, history, model, effort } = value as Record<
+    string,
+    unknown
+  >
   return (
     isText(conversation, 100) &&
     conversation !== "" &&
@@ -67,6 +75,8 @@ export const isTurnAsked = (value: unknown): value is TurnAsked => {
     message.trim() !== "" &&
     Array.isArray(history) &&
     history.length <= MOST_SAID &&
-    history.every(isSaid)
+    history.every(isSaid) &&
+    (model === undefined || isModelName(model)) &&
+    (effort === undefined || isEffort(effort))
   )
 }

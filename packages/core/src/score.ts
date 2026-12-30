@@ -25,7 +25,7 @@ export type NoTradeReason =
   | "no_quote"
   | "wide_spread"
   | "stale_data"
-  /** The price model has no numbers for the market's coin, so there are no odds of our own: see `modelProblem`. */
+  /** The price model has no numbers for the market's coin, or nobody knows what the market is about: see `modelProblem`. */
   | "no_model"
   | "just_opened"
   | "closing"

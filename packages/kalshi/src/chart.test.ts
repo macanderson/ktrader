@@ -1,14 +1,17 @@
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
+import { isTradingMinute } from "@ktrader/core/trading-hours"
 import { describe, expect, it } from "vitest"
 
 import { averagesFrom, chartsFor, createIndexHistory } from "./chart"
 import { coinOf } from "./coins"
 import { KalshiError } from "./rest"
-import { formatEvent } from "./tickers"
+import { closeOf, formatEvent } from "./tickers"
 import type { Row } from "./wire"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday, 2:20 PM UTC. */
 const NOW = Date.UTC(2026, 11, 28, 14, 20)
 
@@ -151,6 +154,81 @@ describe("chartsFor", () => {
     const [, ...now] = chartsFor(NOW, 26)
     const [, ...later] = chartsFor(NOW + 30 * MINUTE, 26)
     expect(later).toEqual(now)
+  })
+})
+
+describe("the charts of a price that closes at night", () => {
+  const ether = coinOf("ETH")
+  if (!ether) throw new Error("ETH is not followed")
+  const night = { ...ether, tradingHours: CLOSES_AT_NIGHT }
+  /** Friday, 6 November 2026, 4 PM in New York, and 9:30 AM on the Monday after it. */
+  const EVENING = Date.UTC(2026, 10, 6, 21)
+  const MORNING = Date.UTC(2026, 10, 9, 14, 30)
+  const charts = (now: number, hours: number): number[] =>
+    chartsFor(now, hours, undefined, CLOSES_AT_NIGHT)
+
+  it("are those of its own events, and there is none of a closed night", () => {
+    // Friday's: 10 AM to 1 PM, and 1 PM to 4 PM. The first one begins before the open.
+    const friday = [EVENING, EVENING - 3 * HOUR, EVENING - 5 * HOUR]
+    expect(charts(EVENING + HOUR, 8)).toEqual(friday)
+    // On Sunday nothing is open, and nothing opens that could be asked for.
+    expect(charts(MORNING - DAY, DAY / HOUR)).toEqual([])
+    expect(charts(MORNING - MINUTE, 72)).toEqual(friday)
+    // The contract that is trading has a chart from its first second on.
+    expect(charts(MORNING, 1)).toEqual([MORNING + 30 * MINUTE])
+  })
+
+  it("of a morning are read once they show more than an hour of it", () => {
+    const [ten, eleven] = [MORNING + 30 * MINUTE, MORNING + 90 * MINUTE]
+    expect(charts(ten + MINUTE, 2)).toEqual([eleven, ten])
+    expect(charts(eleven + MINUTE, 2)).toEqual([eleven + HOUR, eleven])
+    // With an hour on each chart, the first whole one after the open is that of 10:45.
+    const plan = { span: HOUR, step: 15 * MINUTE }
+    expect(chartsFor(eleven, 2, plan, CLOSES_AT_NIGHT)).toEqual([
+      eleven + 15 * MINUTE,
+      eleven,
+      eleven - 15 * MINUTE,
+    ])
+  })
+
+  it("load without a failure over a weekend, although Kalshi has no event of a closed hour", async () => {
+    const asked: string[] = []
+    const { rest } = connect(() => false, "KXETHD")
+    const load = createIndexHistory(
+      {
+        read: async (path, call) => {
+          const closeTs = closeOf(String(call?.params?.event_ticker)) ?? NaN
+          asked.push(new Date(closeTs).toISOString())
+          if (!isTradingMinute(CLOSES_AT_NIGHT, closeTs))
+            throw new KalshiError("No such event.", 404, null)
+          await rest.read(path, call)
+          return { live_data: { details: chart(closeTs, MORNING + 2 * HOUR) } }
+        },
+      },
+      night
+    )
+    const { minutes, failed } = await load(MORNING + 2 * HOUR, 80)
+    expect(failed).toBe(0)
+    // Friday from 10 AM, Monday, and nothing asked in between.
+    expect(asked.toSorted()).toEqual([
+      "2026-11-06T16:00:00.000Z",
+      "2026-11-06T18:00:00.000Z",
+      "2026-11-06T21:00:00.000Z",
+      "2026-11-09T16:00:00.000Z",
+      "2026-11-09T17:00:00.000Z",
+    ])
+    expect(minutes.some(({ ts }) => ts === EVENING)).toBe(true)
+    expect(minutes.some(({ ts }) => ts === MORNING + HOUR)).toBe(true)
+  })
+
+  it("of a coin are asked for around the clock, and one that is not there is a failure", async () => {
+    const sunday = Date.UTC(2026, 10, 8)
+    expect(chartsFor(sunday + 14 * HOUR + MINUTE, 26)).toEqual(
+      [15, 12, 9, 6, 3, 0, -3, -6, -9].map((hour) => sunday + hour * HOUR)
+    )
+    const { rest } = connect(() => true)
+    const { failed } = await createIndexHistory(rest)(NOW, 26)
+    expect(failed).toBe(chartsFor(NOW, 26).length)
   })
 })
 

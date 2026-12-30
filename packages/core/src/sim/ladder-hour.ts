@@ -27,8 +27,9 @@ export const withWindowStrikes = (
   })
 
 /** One name for all levels of an hour, because a saved level does not name its event. */
-export const hourName = (level: Pick<MarketBars, "coin" | "closeTs">): string =>
-  `${coinOf(level)} ${level.closeTs}`
+export const hourName = (
+  level: Pick<MarketBars, "coin" | "kind" | "closeTs">
+): string => `${coinOf(level) ?? "unknown"} ${level.closeTs}`
 
 /** The contracts behind the markets of a test. */
 export const contractsOf = (markets: readonly TestMarket[]): MarketBars[] =>

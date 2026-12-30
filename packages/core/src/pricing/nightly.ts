@@ -17,6 +17,11 @@
  * changes, the forecast starts again from the last two days of minutes, because
  * the moves in its memory were divided by the old rhythm.
  *
+ * A price that closes for nights and weekends is learned from its trading minutes alone,
+ * put end to end as in the memory of the forecast (`volatility.ts`). A closed minute is
+ * no quiet one, and the first minute after a closed night holds the jump over it, so
+ * neither counts (`countedMinutes`). No study has tested this fit on such a price yet.
+ *
  * Nothing here reads a clock or a store. A scheduled job keeps the minutes and
  * the nights and hands them over as data, the way the trust is handed over.
  */
@@ -25,6 +30,8 @@ import type { Learned } from "../learning/trust"
 import { leastSquares } from "../math/least-squares"
 import { squaredMoves } from "../readings"
 import type { Rule } from "../rule"
+import { tradingStretches } from "../trading-hours"
+import type { TradingHours } from "../trading-hours"
 import { placeInRhythm, rhythm } from "./volatility"
 import type { MinuteClose } from "./volatility"
 import type { CoinModel } from "./volatility-coins"
@@ -34,7 +41,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const MINUTES_A_DAY = 1_440
 
-/** Days before a midnight from which the rhythm of the day is learned. */
+/** Days before a midnight from which the rhythm of the day is learned. Closed days are among them. */
 const RHYTHM_DAYS = 28
 /** Days before a refit from which the weights are learned, and the time from one refit to the next. */
 const FIT_DAYS = 42
@@ -130,14 +137,18 @@ export function minuteMoves(
  * The nights from midnight `from` to midnight `until`, both included, oldest first.
  * One is left out when `moves` does not reach back `DAYS_BEHIND_A_NIGHT` days from
  * it, when they end before it, and when the coin did not move enough to learn from.
- * What is later than a night's midnight has no influence on it.
+ * What is later than a night's midnight has no influence on it. `tradingHours` are the
+ * coin's.
  */
 export function learnNights(
   model: CoinModel,
-  moves: MinuteMoves,
+  { from: start, moved }: MinuteMoves,
   from: number,
-  until: number
+  until: number,
+  tradingHours: TradingHours = "always"
 ): ModelNight[] {
+  const counts = countedMinutes({ from: start, moved }, tradingHours)
+  const moves: Moves = { from: start, moved, counts }
   const sizesOf = remember((midnight) => sizesOn(moves, midnight))
   const rhythmOf = remember((midnight) => rhythmBefore(midnight, sizesOf))
   const fitOf = remember((refit) => fitAt(model, moves, refit, rhythmOf))
@@ -192,97 +203,170 @@ const covers = (
 ): boolean =>
   from - MINUTE <= began && ended <= from + (moved.length - 1) * MINUTE
 
-/** The move of the minute that began at `began`. */
-const moveFrom = ({ from, moved }: MinuteMoves, began: number): number =>
-  moved[(began + MINUTE - from) / MINUTE] ?? 0
+interface Moves extends MinuteMoves {
+  /** 1 for each minute that is learned from. */
+  counts: Uint8Array
+}
 
-/** How large the moves of one day were, added up by hour and by minute of the hour. */
+/** Every minute around the clock. Otherwise the trading minutes, without the first after a closed night: `movesBetween` in volatility.ts leaves the same ones out. */
+function countedMinutes(
+  { from, moved }: MinuteMoves,
+  tradingHours: TradingHours
+): Uint8Array {
+  const counts = new Uint8Array(moved.length)
+  if (tradingHours === "always") return counts.fill(1)
+  const first = from - MINUTE
+  // From a minute before, or the first of them would pass for the first of a morning.
+  for (const [opens, closes] of tradingStretches(
+    tradingHours,
+    first - MINUTE,
+    first + moved.length * MINUTE
+  ))
+    for (let began = opens + MINUTE; began < closes; began += MINUTE)
+      counts[(began - first) / MINUTE] = 1
+  return counts
+}
+
+/** Where the minute that began at `began` stands in `moved` and `counts`. */
+const placeOf = ({ from }: MinuteMoves, began: number): number =>
+  (began + MINUTE - from) / MINUTE
+
+/** Sizes of moves added up by hour and by minute of the hour, and how many minutes are behind each sum. */
 interface Sizes {
   hours: number[]
   minutes: number[]
+  inHours: number[]
+  inMinutes: number[]
 }
 
-function sizesOn(moves: MinuteMoves, midnight: number): Sizes | null {
+const noSizes = (hours: number): Sizes => ({
+  hours: new Array<number>(hours).fill(0),
+  minutes: new Array<number>(60).fill(0),
+  inHours: new Array<number>(hours).fill(0),
+  inMinutes: new Array<number>(60).fill(0),
+})
+
+const addAt = (sums: number[], place: number, value: number): void => {
+  sums[place] = (sums[place] ?? 0) + value
+}
+
+/** How large the moves of one day were. */
+function sizesOn(moves: Moves, midnight: number): Sizes | null {
   if (!covers(moves, midnight, midnight + DAY)) return null
-  const hours = new Array<number>(24).fill(0)
-  const minutes = new Array<number>(60).fill(0)
+  const sizes = noSizes(24)
   for (let i = 0; i < MINUTES_A_DAY; i++) {
-    const size = Math.sqrt(moveFrom(moves, midnight + i * MINUTE))
+    const place = placeOf(moves, midnight + i * MINUTE)
+    if (!moves.counts[place]) continue
+    const size = Math.sqrt(moves.moved[place] ?? 0)
     const [hour, minute] = [Math.floor(i / 60), i % 60]
-    hours[hour] = (hours[hour] ?? 0) + size
-    minutes[minute] = (minutes[minute] ?? 0) + size
+    addAt(sizes.hours, hour, size)
+    addAt(sizes.inHours, hour, 1)
+    addAt(sizes.minutes, minute, size)
+    addAt(sizes.inMinutes, minute, 1)
   }
-  return { hours, minutes }
+  return sizes
 }
 
 /**
  * The rhythm of the day by the four weeks before a midnight: how large the moves of
  * each hour and of each minute of the hour were against all of them. It is scaled so
- * that taking it out leaves the average variance as it was.
+ * that taking it out leaves the average variance as it was. An hour that was closed on
+ * all of these days, as those of a weekend, counts as a usual one. A price can open in
+ * such an hour after the clocks have changed.
  */
 function rhythmBefore(
   midnight: number,
   sizesOf: (midnight: number) => Sizes | null
 ): Rhythm | null {
-  const byHour = new Array<number>(48).fill(0)
-  /** How many of the days have each hour: a weekday has none of a weekend's. */
-  const days = new Array<number>(48).fill(0)
-  const byMinute = new Array<number>(60).fill(0)
+  const all = noSizes(48)
   for (let day = midnight - RHYTHM_DAYS * DAY; day < midnight; day += DAY) {
     const sizes = sizesOf(day)
     if (!sizes) return null
+    // A weekday has none of a weekend's hours.
     const { hour: first } = placeInRhythm(day)
-    for (const [i, size] of sizes.hours.entries()) {
-      byHour[first + i] = (byHour[first + i] ?? 0) + size
-      days[first + i] = (days[first + i] ?? 0) + 1
+    for (let i = 0; i < 24; i++) {
+      addAt(all.hours, first + i, sizes.hours[i] ?? 0)
+      addAt(all.inHours, first + i, sizes.inHours[i] ?? 0)
     }
-    for (const [i, size] of sizes.minutes.entries())
-      byMinute[i] = (byMinute[i] ?? 0) + size
+    for (let i = 0; i < 60; i++) {
+      addAt(all.minutes, i, sizes.minutes[i] ?? 0)
+      addAt(all.inMinutes, i, sizes.inMinutes[i] ?? 0)
+    }
   }
-  const usual = add(byMinute) / (RHYTHM_DAYS * MINUTES_A_DAY)
-  const hours = byHour.map((sum, i) => sum / (60 * (days[i] ?? 0)) / usual)
-  const minutes = byMinute.map((sum) => sum / (24 * RHYTHM_DAYS) / usual)
+  const counted = add(all.inMinutes)
+  const usual = add(all.minutes) / counted
+  /** Null for one without a minute that counts. */
+  const against = (sums: number[], counts: number[]): (number | null)[] =>
+    sums.map((sum, i) => (counts[i] ? sum / counts[i] / usual : null))
+  const hours = against(all.hours, all.inHours)
+  const minutes = against(all.minutes, all.inMinutes)
   // An hour in which nothing ever moves has no rhythm that could be taken out.
-  if (![...hours, ...minutes].every((size) => size > 0 && size < Infinity))
-    return null
-  // Every hour has every minute, so the average square is the product of the two averages.
+  const hasRhythm = [...hours, ...minutes].every(
+    (size) => size === null || (size > 0 && size < Infinity)
+  )
+  if (counted === 0 || !hasRhythm) return null
+  /** The average square, each as often as it counts. `each` is what it counts when it is never closed. */
+  const squareOf = (
+    sizes: (number | null)[],
+    counts: number[],
+    each: number
+  ): number =>
+    add(
+      sizes.map(
+        (size, i) => (size ?? 0) * (size ?? 0) * ((counts[i] ?? 0) / each)
+      )
+    ) /
+    (counted / each)
+  // Around the clock every hour has every minute, so the average square is the product of the two averages.
+  // An hour that opens halfway makes that a little wrong, by one factor for all: the fit takes it out again.
   const square =
-    (add(hours.map((size, i) => size * size * (days[i] ?? 0))) /
-      (24 * RHYTHM_DAYS)) *
-    (add(minutes.map((size) => size * size)) / 60)
-  return { hours: hours.map((size) => size / Math.sqrt(square)), minutes }
+    squareOf(hours, all.inHours, 60) *
+    squareOf(minutes, all.inMinutes, counted / 60)
+  return {
+    hours: hours.map((size) => (size === null ? 1 : size / Math.sqrt(square))),
+    minutes: minutes.map((size) => size ?? 1),
+  }
 }
 
 /**
  * The weights of the regression by the six weeks before a refit. Every line is one
  * moment: how much the coin had moved over each of the lags, and how much it moved
- * over the horizon that followed. No horizon reaches past the refit.
+ * over the horizon that followed. No horizon reaches past the refit, or over a closed
+ * night, as no contract does. The lags do reach over it, as in the forecast.
  */
 function fitAt(
   model: CoinModel,
-  moves: MinuteMoves,
+  moves: Moves,
   refit: number,
   rhythmOf: (midnight: number) => Rhythm | null
 ): CoinModel["horizons"] | null {
-  /** The moves without their rhythm, added up: `total[i]` holds the first `i` minutes. */
+  /** The moves without their rhythm, added up: `total[i]` holds the first `i` minutes that count. */
   const total = new Float64Array((FIT_DAYS + 1) * MINUTES_A_DAY + 1)
+  /** When each of them began. */
+  const begins = new Float64Array(total.length)
   let filled = 0
   for (let day = refit - (FIT_DAYS + 1) * DAY; day < refit; day += DAY) {
     const own = rhythmOf(day)
     if (!own || !covers(moves, day, day + DAY)) return null
     for (let began = day; began < day + DAY; began += MINUTE) {
-      const move = moveFrom(moves, began) / rhythm(own, began)
+      const place = placeOf(moves, began)
+      if (!moves.counts[place]) continue
+      const move = (moves.moved[place] ?? 0) / rhythm(own, began)
       total[filled + 1] = (total[filled] ?? 0) + move
+      begins[filled] = began
       filled++
     }
   }
   /** The average move of the minutes from the `from`th to the `to`th. */
   const between = (from: number, to: number): number =>
     ((total[to] ?? 0) - (total[from] ?? 0)) / (to - from)
+  /** Whether these minutes follow each other without a closed night between them. */
+  const isUnbroken = (from: number, to: number): boolean =>
+    (begins[to - 1] ?? 0) - (begins[from] ?? 0) === (to - 1 - from) * MINUTE
 
   const lines: number[] = []
   const columns = [1, ...model.lags].map((): number[] => [])
-  for (let i = MINUTES_A_DAY; i < total.length; i += FIT_STEP) {
+  for (let i = MINUTES_A_DAY; i <= filled; i += FIT_STEP) {
     const day = between(i - MINUTES_A_DAY, i)
     if (!(day > 0)) continue
     lines.push(i)
@@ -295,11 +379,15 @@ function fitAt(
 
   const fitted: { minutes: number; weights: number[] }[] = []
   for (const { minutes } of model.horizons) {
-    const used = lines.filter((i) => i + minutes < total.length - 1)
-    const ahead = used.map((i) =>
-      Math.log(Math.max(between(i, i + minutes), STILL))
+    const isUsed = lines.map(
+      (i) => i + minutes < filled && isUnbroken(i, i + minutes)
     )
-    const own = columns.map((column) => column.slice(0, used.length))
+    const ahead = lines
+      .filter((_, line) => isUsed[line])
+      .map((i) => Math.log(Math.max(between(i, i + minutes), STILL)))
+    const own = columns.map((column) =>
+      column.filter((_, line) => isUsed[line])
+    )
     const weights = leastSquares(own, ahead)
     if (!weights) return null
     const left = ahead.map((value, line) =>

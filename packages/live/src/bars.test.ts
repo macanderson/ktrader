@@ -481,7 +481,7 @@ describe("the odds of the nightly numbers", () => {
     )
     const readDay = createIndexDays(rest, BITCOIN)
     const add = () =>
-      addNightlyOdds(store, "BTC", manifest, 0, MIDNIGHT, () => false)
+      addNightlyOdds(store, BITCOIN, manifest, 0, MIDNIGHT, () => false)
     // Without the index of these days nothing can be worked out, and the day stays as it is.
     expect(await add()).toEqual({
       shards: manifest.shards,

@@ -59,6 +59,7 @@ async function run(seed: number) {
     mode: "demo",
     credentials: exchange.credentials,
     hosts: exchange.hosts,
+    shard: A.shard,
     groupLimit: 100_000,
     now: clock.now,
     timing: {

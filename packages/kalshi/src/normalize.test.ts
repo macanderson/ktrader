@@ -1,4 +1,5 @@
 import { endingProblem, UNKNOWN_SHARD } from "@ktrader/core"
+import { coinOf } from "@ktrader/core/pricing/volatility-coins"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -456,6 +457,16 @@ describe("specFrom", () => {
   ])("reads %s", (_, market, expected) => {
     expect(specFrom(market, { fees })).toMatchObject(expected)
   })
+
+  it.each(["KXHIGHNY-27JAN05", "KXOIL15M-27JAN051530", "KXETHD-27JAN0515"])(
+    "takes %s, which no row knows, for a market of nobody's and not for one on Bitcoin",
+    (event_ticker) => {
+      const unknown = specFrom({ ...window, event_ticker }, { fees })
+      expect(unknown).not.toHaveProperty("coin")
+      expect(coinOf(unknown)).toBeNull()
+      expect(coinOf(specFrom(window, { fees }))).toBe("BTC")
+    }
+  )
 
   it.each([
     ["finalized", "settled"],

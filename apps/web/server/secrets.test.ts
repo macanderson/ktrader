@@ -11,13 +11,13 @@ import { loggedLines } from "./testing"
 /** What the agent's ways in and its providers use. Made up: they open nothing. */
 const OF_THE_AGENT = {
   AGENT_ACCESS_TOKEN: "a-made-up-token-for-programs-0123456789",
+  ANTHROPIC_API_KEY: "sk-ant-made-up-0123456789",
   OPENROUTER_API_KEY: "sk-made-up-0123456789",
   STELLA_TOKEN: "a-made-up-token-for-the-engine",
 }
 
 /** Settings that the code reads and whose values anyone may see. */
 const OPEN = [
-  "AGENT_MODELS",
   "AGENT_TURN_LIMIT_USD",
   "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",

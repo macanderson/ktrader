@@ -11,6 +11,7 @@ import {
   type Said,
   type TurnSent,
 } from "./conversation"
+import type { Picked } from "./provider"
 
 export type Item =
   | { kind: "user" | "agent" | "event" | "problem"; text: string }
@@ -22,12 +23,14 @@ export type Item =
     }
   | { kind: "chart"; chart: Chart }
   | { kind: "approval"; approval: ApprovalCard }
-  | { kind: "cost"; costUsd: number; models: string[] }
+  | { kind: "cost"; costUsd: number | null; models: string[] }
 
 export interface Thread {
   /** Ties the changes of the agent to this conversation. */
   id: string
   items: Item[]
+  /** The model and the effort that were picked for it. Without them the settings count. */
+  picked?: Picked
 }
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
@@ -151,9 +154,9 @@ export const historyOf = ({ items }: Thread): Said[] =>
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const { id, items } = JSON.parse(text) as Partial<Thread>
+    const { id, items, picked } = JSON.parse(text) as Partial<Thread>
     return typeof id === "string" && id !== "" && Array.isArray(items)
-      ? finished({ id, items })
+      ? finished({ id, items, ...(picked && { picked }) })
       : null
   } catch {
     return null
