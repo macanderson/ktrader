@@ -10,6 +10,7 @@ import {
   knowsShares,
   type RiskLimits,
 } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
@@ -22,7 +23,11 @@ import {
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { dollars } from "@ktrader/ui/lib/format"
 
-import type { BotCommand, BotReading } from "./api"
+import {
+  scoredFromWords,
+  unscoredWords,
+} from "../../components/strategy-results/words"
+import type { BotCommand, BotReading, SetupTests } from "./api"
 import { boundsSentence, followsSentence, sizingSentence } from "./money"
 import { strategyOf } from "./plan-set"
 import { coinsOf, legName, listed, shareWords } from "./plan-words"
@@ -124,14 +129,55 @@ function waitsFor(
   return `${where} buys nothing until the first nightly numbers are there, and begins by itself then.`
 }
 
+/** The K scores of a setup and the days that they come from, or why it has none. */
+function scoresOfSetup(
+  tests: SetupTests | null,
+  key: string
+): Pick<SetupChoice, "scores" | "scoresLine"> {
+  if (tests === null)
+    return {
+      scores: null,
+      scoresLine:
+        "K scores: they could not be read. Load this page again to see them.",
+    }
+  const test = tests[key]
+  if (test === undefined)
+    return { scores: null, scoresLine: unscoredWords(null) }
+  if ("problem" in test)
+    return { scores: null, scoresLine: unscoredWords(null, test.problem) }
+  const scores = test.account.kScores ?? null
+  return {
+    scores,
+    scoresLine:
+      scores === null ? unscoredWords(test.account) : scoredFromWords(test),
+  }
+}
+
+/**
+ * The setups by their K Profit Score, the highest first, and among equals by their K
+ * Safety Score. Null while one of them has no scores: nobody knows its place then.
+ */
+function byScores(choices: readonly SetupChoice[]): SetupChoice[] | null {
+  const scored = choices.flatMap((choice) =>
+    choice.scores === null ? [] : [{ choice, ...choice.scores }]
+  )
+  return scored.length < choices.length
+    ? null
+    : scored
+        .sort((a, b) => b.profit - a.profit || b.safety - a.safety)
+        .map(({ choice }) => choice)
+}
+
 /** One setup on the card. */
 export interface SetupChoice {
   name: string
   note: string
-  /** What the bot would trade. */
-  legs: PlanLeg[]
   /** Its strategies, a line each. */
   strategies: string[]
+  /** Of its newest nightly test. They say which setup stands first, and nothing else depends on them. Null when there are none. */
+  scores: KScores | null
+  /** How many days the scores come from, or why there are none. */
+  scoresLine: string
   waits: string | null
   /** Whether the bot is on with exactly this, so that there is nothing to start. */
   isOn: boolean
@@ -140,8 +186,10 @@ export interface SetupChoice {
 }
 
 export interface SetupWords {
-  /** The setups that the bot can trade, our best first. */
+  /** The setups that the bot can trade, by their scores (`byScores`). In the order of the list until all of them have some. */
   choices: SetupChoice[]
+  /** What stands below the title of the card. */
+  description: string
   /** What the button does, a sentence each. The same for every setup. */
   lines: string[]
   /** What a newer bot would do better, and what to press first. Null when there is nothing. */
@@ -157,6 +205,8 @@ export interface SetupWords {
 export function setupWords(
   reading: BotReading,
   now: number,
+  /** Null when they could not be read. */
+  tests: SetupTests | null,
   setups: readonly StrategySetup[] = BEST_SETUPS
 ): SetupWords | null {
   const { side, control, controlProblem, status, release } = reading
@@ -168,12 +218,12 @@ export function setupWords(
   }))
   const choices = plans.flatMap(({ setup: { name, note }, found }) => {
     if (found === null) return []
-    const { legs, plan } = found
+    const { legs, plan, key } = found
     return {
       name,
       note,
-      legs,
       strategies: strategyLines(legs),
+      ...scoresOfSetup(tests, key),
       waits: waitsFor(legs, status ?? {}),
       isOn: runs(reading, plan, now),
       command: {
@@ -191,6 +241,7 @@ export function setupWords(
     }
   })
   if (choices.length === 0) return null
+  const ranked = choices.length > 1 ? byScores(choices) : null
   const follows = knowsShares(status)
   const trades = plans.flatMap(({ setup, found }) =>
     found === null ? [setup.name] : found.better.map(versionName)
@@ -216,7 +267,8 @@ export function setupWords(
       ? "It is not ready on your server yet."
       : "Update the bot on its server first."
   return {
-    choices,
+    choices: ranked ?? choices,
+    description: `The strategies that did best in our tests, ${ranked === null ? "with all of their settings" : "the highest K Profit Score first"}`,
     lines: [
       `It opens a new paper account with ${START}.`,
       sizingSentence(DEFAULT_MONEY.sizing),

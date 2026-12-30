@@ -7,7 +7,7 @@ import { useClock } from "@/components/live-provider"
 import { BotView } from "@/components/views/bot"
 import { ownerFetch } from "@/lib/owner/leave"
 
-import type { BotReading } from "./api"
+import type { BotReading, SetupTests } from "./api"
 import { useBuyAlert } from "./buy-alert"
 import { createApi } from "./client"
 import { LiveLog } from "./live-log"
@@ -20,7 +20,14 @@ import { readingProblems } from "./words"
  * for the first time. From here on the page asks again by itself while somebody
  * looks at it, always about that bot: the other one gets a desk of its own.
  */
-export function Desk({ initial }: { initial: BotReading }) {
+export function Desk({
+  initial,
+  setupTests,
+}: {
+  initial: BotReading
+  /** They change once a night, so the page does not ask for them again. */
+  setupTests: SetupTests | null
+}) {
   const [desk] = React.useState(() =>
     createDesk({
       initial,
@@ -69,6 +76,7 @@ export function Desk({ initial }: { initial: BotReading }) {
         history: state.history,
         historyProblem: state.historyProblem,
         check: state.check,
+        setupTests,
       }}
       now={now}
       tab={tab}

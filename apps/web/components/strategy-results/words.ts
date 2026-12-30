@@ -16,6 +16,7 @@ import {
   became,
   betweenEach,
   dayOfYear,
+  dayWithin,
   eachDollars,
   perContract,
   percent,
@@ -446,22 +447,46 @@ export interface RankedLine {
 }
 
 /** What a test without scores lacks. */
-const lacks = (test: DatedTest | null): string => {
-  if (!test?.account) return "Not tested yet"
-  return test.account.kScores === null
-    ? "Too few days to score"
-    : "Not scored yet"
+const lacks = (account: RunMoney | null): string => {
+  if (account === null) return "Not tested yet"
+  return account.kScores === null ? "Too few days to score" : "Not scored yet"
 }
 
-/** What stands in place of the K scores of a strategy without any. */
+/**
+ * What stands in place of the K scores of a test without any.
+ *
+ * @param account What the test made. Null when there is no test.
+ * @param problem Why it cannot be tested, where that is known.
+ */
+export const unscoredWords = (
+  account: RunMoney | null,
+  problem: string | null = null
+): string =>
+  account === null && problem !== null
+    ? `K scores: none. ${problem}`
+    : `K scores: ${lacks(account).toLowerCase()}.`
+
+/** The same for a strategy, by its newest test. */
 export function noScoresWords(row: Tests): string {
-  const test = newestTest(row)
   const [problem] = row.nightly.flatMap(({ line }) =>
     line !== null && "problem" in line ? [line.problem] : []
   )
-  if (!test?.account && problem !== undefined)
-    return `K scores: none. ${problem}`
-  return `K scores: ${lacks(test).toLowerCase()}.`
+  return unscoredWords(newestTest(row)?.account ?? null, problem)
+}
+
+/** How many days of prices scores are read from, and which. */
+export function scoredFromWords({
+  days,
+  from,
+  through,
+}: {
+  days: number
+  /** The first open and the last close of those days. */
+  from: number
+  through: number
+}): string {
+  const day = dayWithin(through - from)
+  return `These scores come from ${counted(days, "day")} of prices, ${day(from)} to ${day(through)}.`
 }
 
 function lineOf(
@@ -483,7 +508,7 @@ function lineOf(
       became: became(scores.start, scores.middle),
     },
     days: account && Math.round(account.days),
-    unscored: account === null && problem !== null ? problem : lacks(test),
+    unscored: account === null && problem !== null ? problem : lacks(account),
     isBacktest: test?.kind === "backtest",
   }
 }

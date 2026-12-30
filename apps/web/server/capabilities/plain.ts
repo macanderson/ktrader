@@ -25,7 +25,7 @@ import type { Tally } from "@ktrader/core/records/turn-counts"
 import { COINS } from "@ktrader/kalshi/coins"
 import { contractName } from "@ktrader/ui/lib/words"
 
-import type { BotReading, RunView } from "../../app/bot/api"
+import type { BotReading, RunView, SetupTests } from "../../app/bot/api"
 import {
   isLossShare,
   LIMIT_FIELDS,
@@ -260,13 +260,17 @@ const counted = (tally: Tally): string => {
   return `${lookWords(sums)} ${orderWords(sums)}`
 }
 
-export function plainReading(reading: BotReading) {
+/** @param setupTests What the nightly tests made of our setups. Null when they could not be read. */
+export function plainReading(
+  reading: BotReading,
+  setupTests: SetupTests | null
+) {
   const { control, permission, status, release } = reading
   const { money, limits } = settingsNow(reading)
   const lost = new Set(
     lostOrders(reading, reading.now).map(({ clientId }) => clientId)
   )
-  const best = setupWords(reading, reading.now)
+  const best = setupWords(reading, reading.now, setupTests)
   return {
     side: reading.side,
     time: at(reading.now),
@@ -288,10 +292,22 @@ export function plainReading(reading: BotReading) {
     limits: plainLimits(limits, money.shares),
     bestSetups: best && {
       setups: best.choices.map(
-        ({ name, note, strategies, waits, isOn, command }) => ({
+        ({
           name,
           note,
           strategies,
+          scores,
+          scoresLine,
+          waits,
+          isOn,
+          command,
+        }) => ({
+          name,
+          note,
+          strategies,
+          kScores: scores
+            ? { ...plainKScores(scores), testedOn: scoresLine }
+            : { none: scoresLine },
           waits,
           isOn,
           inputOfBotStartOver:

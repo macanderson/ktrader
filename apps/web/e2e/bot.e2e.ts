@@ -805,6 +805,15 @@ test.describe("Bot", () => {
     await expect(best).toContainText(
       "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10"
     )
+    // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
+    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
+    await expect(best).toContainText(
+      "These scores come from 30 days of prices, Nov 27 to Dec 27."
+    )
+    await expect(setups.first()).toHaveAttribute(
+      "aria-label",
+      "Start over with $100 on Bitcoin, both rules"
+    )
     await looksRight(page, "bot-best-setups")
     await best
       .getByRole("button", { name: "on Four coins, five strategies" })

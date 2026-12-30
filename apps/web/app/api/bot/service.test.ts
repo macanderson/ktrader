@@ -1372,7 +1372,8 @@ describe("a command", () => {
       // What the card "Our best setup" sends for it.
       const command = setupWords(
         valueOf(await readBot(tools)),
-        NOW
+        NOW,
+        {}
       )?.choices.find((choice) => choice.name === name)?.command
       const plan = planOfSetup(setup, newest)?.plan
       if (!command || !plan) throw new Error("The card does not offer it.")
@@ -1393,7 +1394,8 @@ describe("a command", () => {
       })
       // It is on now, so there is nothing to start.
       expect(
-        setupWords(reading, NOW)?.choices.find((choice) => choice.isOn)?.name
+        setupWords(reading, NOW, {})?.choices.find((choice) => choice.isOn)
+          ?.name
       ).toBe(name)
     }
   )

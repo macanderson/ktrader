@@ -8,6 +8,7 @@ import {
   readHistory,
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
+import { readSetupTests } from "../../app/bot/setup-tests"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
@@ -224,8 +225,12 @@ export const recordReaders: Pick<
   },
 
   async bot_status({ side }, { tools }) {
-    const answer = await readBot(await tools.bot(side))
-    return answer.ok ? yes(plainReading(answer.value)) : answer
+    const bot = await tools.bot(side)
+    const [answer, setupTests] = await Promise.all([
+      readBot(bot),
+      readSetupTests(bot),
+    ])
+    return answer.ok ? yes(plainReading(answer.value, setupTests)) : answer
   },
 
   async bot_history({ side, run, before, check }, { tools }) {

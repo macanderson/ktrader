@@ -149,8 +149,13 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
 The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
-offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`, our best first.
-Each has a button that sends `start_over` with the strategies that the card shows, so one click
+offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
+scores of its nightly test and how many days of prices they come from, which can be other days for
+each. The highest K Profit Score stands first. While one setup has no scores, all of them stand in
+the order of the list. Nothing else depends on the scores. `readSetupTests` in
+`apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the agent's `bot_status`.
+
+Each setup has a button that sends `start_over` with the strategies that the card shows, so one click
 opens one new account that all of them trade. `planOfSetup` in `apps/web/app/bot/setups.ts` takes
 of each strategy the first version that the bot's engine can trade (`bestFor`). A setup that this
 bot cannot trade has no button, and the card says that a newer bot trades it. While the bot runs

@@ -94,6 +94,7 @@ import type { RunView } from "../lib/backtest/api"
 import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
+import { writeSetupTests } from "./bot-setup-tests"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -898,6 +899,7 @@ async function writeScene(
       grows: true,
     }
     await writeBotStatus(store, viewer, { ...newest, revision })
+    await writeSetupTests(store, viewer)
     clock.now = RUN_START - 40 * SECOND
     const assigned = await sendCommand(tools, {
       kind: "assign_set",
