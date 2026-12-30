@@ -718,8 +718,9 @@ export const assignRule = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  rule: Rule
-): Promise<void> => assignPlan(store, owner, now, planFor(rule))
+  rule: Rule,
+  check?: PlanCheck
+): Promise<void> => assignPlan(store, owner, now, planFor(rule), check)
 
 /**
  * Puts several strategies on duty, side by side: each trades the series it names
@@ -730,23 +731,31 @@ export const assignSet = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  legs: readonly PlanLeg[]
+  legs: readonly PlanLeg[],
+  check?: PlanCheck
 ): Promise<void> =>
-  assignPlan(store, owner, now, { kind: "set", legs: [...legs] })
+  assignPlan(store, owner, now, { kind: "set", legs: [...legs] }, check)
+
+/** Throws when the change may not take the place of what these commands hold. It sees the very document that is replaced. */
+type PlanCheck = (current: BotControl) => void
 
 const assignPlan = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  plan: BotPlan
+  plan: BotPlan,
+  check?: PlanCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, (current) => ({
-    plan,
-    ...(paperRunStart(current) !== null && {
-      limits: PAPER_LIMITS,
-      money: { ...DEFAULT_MONEY, openedTs: now },
-    }),
-  }))
+  changeBotControl(store, owner, now, (current) => {
+    check?.(current)
+    return {
+      plan,
+      ...(paperRunStart(current) !== null && {
+        limits: PAPER_LIMITS,
+        money: { ...DEFAULT_MONEY, openedTs: now },
+      }),
+    }
+  })
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is
