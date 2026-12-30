@@ -21,10 +21,16 @@ import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
 import { type BotSide, sidePath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
+import {
+  moveWords,
+  proposalTitle,
+  proposalWords,
+} from "@/components/strategy-results/recent-words"
 import { BOT_NAMES } from "@/components/strategy-results/words"
 
 import type { StrategiesRead } from "./load"
 import type { StrategyRef } from "./names"
+import type { Proposal } from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
@@ -35,8 +41,10 @@ interface Ended {
   text: string
 }
 
-async function assign(side: BotSide, strategy: StrategyRef): Promise<Ended> {
-  const command: BotCommand = { kind: "assign", strategy }
+const assign = (side: BotSide, strategy: StrategyRef): Promise<Ended> =>
+  send(side, { kind: "assign", strategy })
+
+async function send(side: BotSide, command: BotCommand): Promise<Ended> {
   const reply = await createApi((...asked) => fetch(...asked), side).command(
     command
   )
@@ -236,6 +244,82 @@ export function AssignButtons({
         )}
       </Dialog>
     </div>
+  )
+}
+
+/**
+ * What the last days propose, each with the one press that carries it out. Nothing else
+ * sends a proposal's command: no timer, no job and no load of the page.
+ */
+export function Proposals({
+  proposals,
+  paperRunEnds,
+}: Pick<StrategiesRead, "proposals" | "paperRunEnds">) {
+  const { busy, ended, isReading, run } = useRequest()
+  const [pressed, setPressed] = React.useState<string | null>(null)
+  if (proposals.length === 0)
+    return (
+      <p className="text-ui text-muted-foreground">
+        Nothing to propose today. No other version of a strategy that your bots
+        trade made more in the last 28 days and in the last 90.
+      </p>
+    )
+  return (
+    <ul className="grid gap-5">
+      {proposals.map((proposal) => {
+        const { key, side, command } = proposal
+        const title = proposalTitle(proposal)
+        return (
+          <li
+            key={key}
+            className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
+          >
+            <div className="grid gap-1">
+              <p className="text-ui text-muted-foreground">
+                For the {BOT_NAMES[side]}
+              </p>
+              <h3 className="text-lg headline">{title}</h3>
+            </div>
+            {proposalWords(proposal).map((words) => (
+              <p key={words} className="max-w-[75ch] text-ui">
+                {words}
+              </p>
+            ))}
+            <p className="max-w-[75ch] text-ui text-muted-foreground">
+              Everything else stays: the other strategies, the coins, the
+              shares, and the money settings. A bot that is on changes over by
+              itself.
+              {side === "paper" && paperRunEnds !== null
+                ? ` The paper run ends with it. ${paperRunEnds}`
+                : ""}
+            </p>
+            <div>
+              <Button
+                disabled={busy !== null || isReading}
+                aria-label={`${moveWords(side)}: ${title}`}
+                onClick={() => {
+                  setPressed(key)
+                  void run(key, () => send(side, command))
+                }}
+                className="touch-target"
+              >
+                {busy === key ? "Moving" : moveWords(side)}
+              </Button>
+            </div>
+            <p
+              aria-live="polite"
+              className={cn(
+                "text-ui font-medium",
+                (ended === null || pressed !== key) && "sr-only",
+                ended?.ok === false && "text-destructive"
+              )}
+            >
+              {pressed === key ? ended?.text : null}
+            </p>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

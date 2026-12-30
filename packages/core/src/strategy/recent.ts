@@ -38,6 +38,35 @@ export const recentEdges = (
     }
   })
 
+/** The test of a version on a series, as the followed days hold it. */
+export interface RecentTest {
+  /** Everything that closed after this moment and until `through` has been counted. */
+  from: number
+  through: number
+  days: readonly DayTally[]
+}
+
+/**
+ * Two tests over the same days, so that what they made in all can be compared: only whole
+ * days that both hold. A version that joined later has a shorter test, and without this
+ * the one with more days would look better for that alone. The windows end with the last
+ * whole day before `now`.
+ */
+export function recentPair(
+  one: RecentTest,
+  other: RecentTest,
+  now: number
+): [RecentEdge[], RecentEdge[]] {
+  const after = newYorkDay(Math.max(one.from, other.from))
+  const before = newYorkDay(Math.min(one.through, other.through, now))
+  const edges = ({ days }: RecentTest) =>
+    recentEdges(
+      days.filter(({ day }) => day > after && day < before),
+      now - DAY
+    )
+  return [edges(one), edges(other)]
+}
+
 /** The window of that many days. Null for a list that does not hold it. */
 export const edgeOf = (
   recent: readonly RecentEdge[],

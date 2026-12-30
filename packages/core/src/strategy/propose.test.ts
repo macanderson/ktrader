@@ -4,6 +4,7 @@ import type { BacktestStats } from "../backtest"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { COMPARE_DAYS, COMPARE_TRADES } from "./compare"
 import {
+  type ProposalEvidence,
   type ProposalVersion,
   type ProposeInput,
   proposeSwaps,
@@ -53,6 +54,13 @@ const test = (
 /** The version on duty made half of what a good one makes. */
 const WEAKER = test({ 28: { pnl: 3_000_000 }, 90: { pnl: 3_000_000 } })
 
+const evidenceOf =
+  (tests: Record<string, RecentEdge[] | undefined>): ProposalEvidence =>
+  (from, to) => {
+    const [now, then] = [tests[from], tests[to]]
+    return now && then ? [now, then] : null
+  }
+
 const propose = (
   tests: Record<string, RecentEdge[] | undefined>,
   more: Partial<ProposeInput> = {}
@@ -60,7 +68,7 @@ const propose = (
   proposeSwaps({
     places: [{ legId: "btc", hash: ON_DUTY.hash, series: ["KXBTC15M"] }],
     catalog: CATALOG,
-    evidence: (hash) => tests[hash] ?? null,
+    evidence: evidenceOf(tests),
     canTrade: () => true,
     ...more,
   })
@@ -143,10 +151,10 @@ describe("what the last days propose", () => {
       propose(tests, {
         places: [onTwo],
         // Solana has no test of the better one.
-        evidence: (hash, series) =>
-          hash === BETTER.hash && series === "KXSOL15M"
+        evidence: (from, to, series) =>
+          to === BETTER.hash && series === "KXSOL15M"
             ? null
-            : (tests[hash] ?? null),
+            : evidenceOf(tests)(from, to, series),
       })
     ).toEqual([])
     expect(

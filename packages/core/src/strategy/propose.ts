@@ -7,16 +7,16 @@
  * can take a place as it is. Two strategies of a set are made to stand side by side, and
  * more edge on a contract of one says nothing against the other.
  *
- * The bar, on every series that the place trades. It is `beats` below, and it is the
- * owner's choice of 30 December 2026: enough checks to keep chance out, and none that
- * holds a better version back for months.
+ * The bar, on every series that the place trades. It is `beats` below. An agent set it, by
+ * what the owner asked for on 30 December 2026: profits soon, with a reasonable number of
+ * checks and not an overly cautious one.
  *
  * - The last 28 days: at least `COMPARE_TRADES` trades on `COMPARE_DAYS` days, and an edge
  *   above zero by more than its margin.
  * - The last 90 days: a profit. The longer look agrees.
  * - The last 7 days: no loss beyond their margin. It has not just faded.
  * - It made more than the version on duty, in the last 28 days and in the last 90. Both are
- *   followed with one contract an order, so their profits can be compared.
+ *   followed with one contract an order and compared over the days that both tests hold.
  *
  * What it does not ask for: that the difference between the two is larger than chance
  * allows. That test would wait for months of days, and the press can be taken back with
@@ -45,16 +45,22 @@ export interface ProposalVersion {
   rule: Rule
 }
 
-/** The test of a version on one series (`recentEdges`). Null while there is none. */
+/**
+ * The tests of the version on duty and of another one on a series, over the same days
+ * (`recentPair`). Null while one of them has none.
+ */
 export type ProposalEvidence = (
-  hash: string,
+  from: string,
+  to: string,
   series: string
-) => readonly RecentEdge[] | null
+) => readonly [from: readonly RecentEdge[], to: readonly RecentEdge[]] | null
 
-export interface SwapProposal {
+export interface SwapProposal<
+  Version extends ProposalVersion = ProposalVersion,
+> {
   legId: string | null
-  from: ProposalVersion
-  to: ProposalVersion
+  from: Version
+  to: Version
   /** The series of the place, each with the test of both versions. */
   series: {
     series: string
@@ -63,9 +69,11 @@ export interface SwapProposal {
   }[]
 }
 
-export interface ProposeInput {
+export interface ProposeInput<
+  Version extends ProposalVersion = ProposalVersion,
+> {
   places: readonly ProposalPlace[]
-  catalog: readonly ProposalVersion[]
+  catalog: readonly Version[]
   evidence: ProposalEvidence
   /** Whether the bot's engine trades this rule (`engineGap`). */
   canTrade: (rule: Rule) => boolean
@@ -112,14 +120,14 @@ const made = (series: SwapProposal["series"]): number =>
  * that is not in the catalog, for a place without a named series, and for a version that
  * the bot trades on one of these series already.
  */
-export function proposeSwaps({
+export function proposeSwaps<Version extends ProposalVersion>({
   places,
   catalog,
   evidence,
   canTrade,
-}: ProposeInput): SwapProposal[] {
+}: ProposeInput<Version>): SwapProposal<Version>[] {
   const byHash = new Map(catalog.map((one) => [one.hash, one]))
-  const proposals: SwapProposal[] = []
+  const proposals: SwapProposal<Version>[] = []
   for (const place of places) {
     const from = byHash.get(place.hash)
     if (!from || place.series.length === 0) continue
@@ -130,12 +138,12 @@ export function proposeSwaps({
         )
         .map(({ hash }) => hash)
     )
-    let best: SwapProposal | null = null
+    let best: SwapProposal<Version> | null = null
     for (const to of catalog) {
       if (to.strategyId !== from.strategyId || taken.has(to.hash)) continue
       if (!canTrade(to.rule)) continue
       const series = place.series.flatMap((one) => {
-        const [now, then] = [evidence(from.hash, one), evidence(to.hash, one)]
+        const [now, then] = evidence(from.hash, to.hash, one) ?? []
         return now && then && beats(then, now)
           ? [{ series: one, from: now, to: then }]
           : []
