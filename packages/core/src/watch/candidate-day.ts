@@ -17,11 +17,14 @@ import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
 import { numbersOf } from "../pricing/nightly"
 import type { Numbers } from "../pricing/nightly"
-import type { Rule } from "../rule"
+import type { Rule, Sizing } from "../rule"
+import { toRule } from "../strategy/body"
+import { readBody } from "../strategy/upgrade"
 import { playWindow } from "../strategy/window"
 import type { Price } from "../units"
 import { countsInRound, judgeMoment } from "./candidate-judge"
 import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+import type { CandidateEntry } from "./candidate-list"
 
 /** What the judge needs of one entry of the list to replay it. */
 export interface CandidatePlan {
@@ -35,6 +38,34 @@ export interface CandidatePlan {
   series: readonly string[]
   /** `CandidateEntry.line`. */
   line: Price
+}
+
+/** A candidate is replayed at one contract an order, whatever size a bot would give its rule. */
+export const CANDIDATE_SIZE: Sizing = { kind: "contracts", contracts: 1 }
+
+/**
+ * What the judge needs of an entry. Null for a rule that this version cannot read: a
+ * newer ktrader wrote it down.
+ */
+export function candidatePlanOf({
+  place,
+  body,
+  bodyHash,
+  series,
+  line,
+}: Pick<
+  CandidateEntry,
+  "place" | "body" | "bodyHash" | "series" | "line"
+>): CandidatePlan | null {
+  const read = readBody(body)
+  if (!read.ok) return null
+  return {
+    place,
+    bodyHash,
+    rule: toRule(read.body, CANDIDATE_SIZE),
+    series,
+    line,
+  }
 }
 
 /** The finished markets of one series that closed on one day. */

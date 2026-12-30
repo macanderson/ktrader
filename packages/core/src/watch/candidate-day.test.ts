@@ -11,10 +11,17 @@ import { SAMPLE_RULES } from "../testing/sample-rules"
 import { CENT } from "../units"
 import type { Price } from "../units"
 import { candidateWealth } from "./candidate"
-import { judgeDay, mostOrdersOf } from "./candidate-day"
+import {
+  CANDIDATE_SIZE,
+  candidatePlanOf,
+  judgeDay,
+  mostOrdersOf,
+} from "./candidate-day"
 import type { CandidatePlan, SeriesDay } from "./candidate-day"
 import { judgeMoment, startJudgedCandidate } from "./candidate-judge"
 import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+import { addCandidate } from "./candidate-list"
+import type { CandidateEntry } from "./candidate-list"
 
 const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
@@ -95,6 +102,85 @@ const byHand = (
 
 const wealthOf = (one: JudgedCandidate | undefined): number =>
   one ? candidateWealth(one.test) : Number.NaN
+
+/** The entry that the list writes down for this rule. Fails the test when it is refused. */
+function entryOf(rule: unknown, series: string[] = ["ONE"]): CandidateEntry {
+  const added = addCandidate(
+    [],
+    {
+      rule,
+      series,
+      line: 2 * CENT,
+      claim: "It makes more than two cents a contract.",
+      by: { kind: "agent", id: "shepherd" },
+    },
+    MIDNIGHT
+  )
+  if (!added.ok) throw new Error(added.problem)
+  return added.entry
+}
+
+describe("what the judge needs of an entry", () => {
+  it("is its rule at one contract an order, whatever size it was written with", () => {
+    const written = ruleWith({
+      maxEntries: 2,
+      size: { kind: "contracts", contracts: 7 },
+    })
+    const entry = entryOf(written, ["TWO", "ONE"])
+    expect(candidatePlanOf(entry)).toEqual({
+      place: 1,
+      bodyHash: entry.bodyHash,
+      rule: { ...written, size: CANDIDATE_SIZE },
+      series: ["ONE", "TWO"],
+      line: 2 * CENT,
+    })
+    expect(CANDIDATE_SIZE).toEqual({ kind: "contracts", contracts: 1 })
+    // The size is no part of what was written down: a rule of another size is the same candidate.
+    expect(entryOf(ruleWith({ maxEntries: 2 }), ["ONE", "TWO"]).bodyHash).toBe(
+      entry.bodyHash
+    )
+  })
+
+  it("is none for a rule that a newer ktrader wrote down", () => {
+    const entry = entryOf(ALWAYS)
+    const newer = {
+      ...entry,
+      body: { ...entry.body, schemaVersion: entry.body.schemaVersion + 1 },
+    } as unknown as CandidateEntry
+    expect(candidatePlanOf(newer)).toBeNull()
+    expect(
+      candidatePlanOf({
+        ...entry,
+        body: { ...entry.body, entry: { kind: "unknown" } },
+      } as unknown as CandidateEntry)
+    ).toBeNull()
+  })
+
+  it("replays as the rule that was written down", () => {
+    const entry = entryOf(ALWAYS)
+    const plan = candidatePlanOf(entry)
+    if (!plan) throw new Error("No plan.")
+    const [judged] = judgeDay(
+      [startJudgedCandidate(entry, null)],
+      [plan],
+      [day("ONE", [market(0, "yes")])],
+      ACCEPTED
+    )
+    expect(judged?.test.seen).toBe(1)
+    // The line of the entry is asked of the contract: two cents of the 48 or so it made.
+    expect(wealthOf(judged)).toBeGreaterThan(1)
+    expect(wealthOf(judged)).toBeLessThan(
+      wealthOf(
+        judgeDay(
+          [startJudgedCandidate(entry, null)],
+          [{ ...plan, line: 0 }],
+          [day("ONE", [market(0, "yes")])],
+          ACCEPTED
+        )[0]
+      )
+    )
+  })
+})
 
 describe("the most orders of a round", () => {
   it("is the rule's most entries in one market of each of its series", () => {
