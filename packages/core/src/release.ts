@@ -7,6 +7,7 @@
  * into one document, so each change here takes the saved one and returns the next.
  */
 import type { BotSide } from "./bot"
+import type { BotMoney } from "./money"
 
 export interface BotVersion {
   /** The whole commit on main. */
@@ -26,6 +27,19 @@ export interface ReadyVersion extends BotVersion {
 
 /** The strategy version that each bot trades from the move on, by its id in the catalog. Null keeps what it has. */
 export type StrategyPicks = Record<BotSide, string | null>
+
+/**
+ * What this version reads in the trading settings and one from before it takes for
+ * damaged: that bot would read no command any more and stay off. A setting that comes
+ * later belongs here too, and in `settingsInUse`.
+ */
+export const LATE_SETTINGS = ["moveCash"] as const
+export type LateSetting = (typeof LATE_SETTINGS)[number]
+
+/** Which of them the saved settings of a bot hold. */
+export const settingsInUse = (
+  money: Pick<BotMoney, LateSetting> | null | undefined
+): LateSetting[] => LATE_SETTINGS.filter((name) => money?.[name] !== undefined)
 
 /** One move to another version, from the owner's click to its end. */
 export interface BotMove {
@@ -51,6 +65,8 @@ export interface BotRelease {
   previous: BotVersion | null
   /** The strategy versions that each of these versions knows, by commit. One that is missing here has not said. */
   strategies: Record<string, string[]>
+  /** Which of `LATE_SETTINGS` each of these versions reads, by commit. One that is missing here has not said, and reads none that is sure. */
+  settings?: Record<string, string[]>
   move: BotMove | null
   /** Why the server cannot fetch new versions. */
   problem: string | null
@@ -61,8 +77,8 @@ export interface ReleaseFacts {
   current: BotVersion
   ready: Omit<ReadyVersion, "readyTs"> | null
   previous: BotVersion | null
-  /** The version that looks, and the strategy versions it knows. */
-  own: { commit: string; strategies: string[] }
+  /** The version that looks, the strategy versions it knows and the settings it reads. */
+  own: { commit: string; strategies: string[]; settings: string[] }
   problem: string | null
 }
 
@@ -156,8 +172,17 @@ export function afterLook(
 ): { release: BotRelease; step: ReleaseStep | null } {
   const { current, ready, previous, own, problem } = facts
   const { move, kind } = stepOf(saved?.move ?? null, facts, now)
-  const known = { ...saved?.strategies, [own.commit]: own.strategies }
   const wanted = [current, ready, previous].map((one) => one?.commit)
+  /** What the versions on the server have said, with what this one says. */
+  const said = (
+    before: Record<string, string[]> | undefined,
+    mine: string[]
+  ): Record<string, string[]> =>
+    Object.fromEntries(
+      Object.entries({ ...before, [own.commit]: mine }).filter(([commit]) =>
+        wanted.includes(commit)
+      )
+    )
   const release: BotRelease = {
     checkedTs: now,
     current,
@@ -167,9 +192,8 @@ export function afterLook(
         saved?.ready?.commit === ready.commit ? saved.ready.readyTs : now,
     },
     previous,
-    strategies: Object.fromEntries(
-      Object.entries(known).filter(([commit]) => wanted.includes(commit))
-    ),
+    strategies: said(saved?.strategies, own.strategies),
+    settings: said(saved?.settings, own.settings),
     move,
     problem,
   }
@@ -214,11 +238,16 @@ export function afterMove(
   }
 }
 
-/** Why the owner cannot move the bot to this version now. Null when it can. */
+/**
+ * Why the owner cannot move the bot to this version now. Null when it can.
+ *
+ * @param inUse What `settingsInUse` finds in the settings of the two bots.
+ */
 export function moveProblem(
   release: BotRelease | null,
   { commit, strategies }: Pick<BotMove, "commit" | "strategies">,
-  now: number
+  now: number,
+  inUse: readonly LateSetting[]
 ): string | null {
   if (release === null)
     return "The bot's server does not fetch new versions yet. Update the bot once by hand: docs/bot-on-aws.md says how."
@@ -231,9 +260,12 @@ export function moveProblem(
       : "The new version does not know this strategy. Load the page again and choose another one."
   if (commit !== release.previous?.commit)
     return "This version is not ready on the server any more. Look at what is new and choose again."
-  return picks.length === 0
+  if (picks.length > 0)
+    return "The version before may not know this strategy. Go back first, then assign it on the Strategies page."
+  const reads = release.settings?.[commit] ?? []
+  return inUse.every((name) => reads.includes(name))
     ? null
-    : "The version before may not know this strategy. Go back first, then assign it on the Strategies page."
+    : 'The version before can\'t read that the bot leaves cash where it is, and would not trade. Switch "Use the cash in every part of the account" on in the trading settings, then go back.'
 }
 
 /** The document with a new move in it, for the server to find. */

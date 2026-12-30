@@ -299,8 +299,8 @@ export function boundWords(
 }
 
 /**
- * What the account behind the page is worth: its cash and what is open at cost,
- * by the bot's last word. Before the bot has said anything, a paper account is
+ * What the account behind the page is worth, by the bot's last word: the sum that it
+ * works its stakes out from, or for an older bot its cash and what is open at cost. Before the bot has said anything, a paper account is
  * worth what it starts with. Null for real money while the bot reports nothing in it.
  */
 export function worthOf({
@@ -310,7 +310,7 @@ export function worthOf({
 }: Pick<BotReading, "side" | "status" | "control">): Micros | null {
   if (!status)
     return side === "paper" ? settingsNow({ control }).money.bankroll : null
-  const worth = accountValue(status.cash, status.positions)
+  const worth = status.worth ?? accountValue(status.cash, status.positions)
   // An account at Kalshi that the bot has not read yet looks empty here. So nothing is no size to work from.
   return side === "real" && worth <= 0 ? null : worth
 }

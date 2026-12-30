@@ -722,6 +722,17 @@ describe("what the account behind the page is worth", () => {
     ).toBe(47_750_000)
   })
 
+  it("is the sum that the bot works its stakes out from, with the cash that it is bringing", () => {
+    const worth = 87_750_000
+    expect(
+      worthOf({
+        side: "real",
+        status: { ...status, worth },
+        control: { ...control, mode: "live" },
+      })
+    ).toBe(worth)
+  })
+
   it("is what a paper account starts with while the bot has said nothing", () => {
     expect(worthOf({ side: "paper", status: null, control })).toBe(
       DEFAULT_MONEY.bankroll

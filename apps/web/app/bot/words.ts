@@ -423,6 +423,10 @@ export const OLD_FOR_SHARES =
 export const OLD_FOR_MOVE_CASH =
   "The bot on your server is an older version. It moves no cash, so there is nothing to switch. Update the bot on its server, then try again."
 
+/** For the same setting and a bot that knows it, where Kalshi allows no moves. */
+export const NO_MOVES_THERE =
+  "The bot with real money trades in a numbered subaccount, and Kalshi lets a bot move cash in the main account only. So there is nothing to switch."
+
 /** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."

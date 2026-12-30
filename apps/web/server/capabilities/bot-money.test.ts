@@ -100,7 +100,7 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
     writeBotStatus(tools.store, REAL, {
       ...botStatus("live"),
       shares: true,
-      ...(movesCash && { movesCash }),
+      ...(movesCash !== undefined && { movesCash }),
     })
   const moneyOfReal = async () =>
     (await readBotControl(tools.store, REAL)).control.money
@@ -126,6 +126,16 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
   expect(await refused("bot_set_money", { movesCash: false })).toMatch(
     /Only the bot with real money/
   )
+
+  // In a numbered subaccount there is nothing to switch, and what was set stays.
+  await set("bot_set_money", off)
+  await report(false)
+  for (const movesCash of [false, true])
+    expect(await refused("bot_set_money", { side: "real", movesCash })).toMatch(
+      /numbered subaccount/
+    )
+  await set("bot_set_money", { side: "real", maxTradePercent: 12 })
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
 })
 
 it("shows every strategy of a set, and where each one trades, before a start", async () => {

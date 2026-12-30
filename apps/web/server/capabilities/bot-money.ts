@@ -4,6 +4,7 @@
  */
 import type { RiskLimits } from "@ktrader/core"
 import {
+  canMoveCash,
   knowsMoney,
   knowsMoveCash,
   knowsShares,
@@ -22,7 +23,11 @@ import {
   settingsNow,
 } from "../../app/bot/money"
 import type { BotSide } from "../../app/bot/side"
-import { OLD_FOR_MOVE_CASH, OLD_FOR_SHARES } from "../../app/bot/words"
+import {
+  NO_MOVES_THERE,
+  OLD_FOR_MOVE_CASH,
+  OLD_FOR_SHARES,
+} from "../../app/bot/words"
 import type { Answer } from "../http"
 import { sizingOf } from "./backtests"
 import { type Changes, no, yes } from "./handler"
@@ -182,6 +187,8 @@ export function nextMoney(
     !knowsMoveCash(reading.status)
   )
     return no(409, "old_bot", OLD_FOR_MOVE_CASH)
+  if (input.movesCash !== undefined && !canMoveCash(reading.status))
+    return no(400, "bad_money", NO_MOVES_THERE)
   return yes({ kind: "money", money: next, limits, newAccount })
 }
 

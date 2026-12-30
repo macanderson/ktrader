@@ -974,11 +974,11 @@ export interface BotStatusDetails {
   clockGapMs?: number
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
-  /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
+  /** What the account is worth right now: its cash, what is open at what it cost, and the cash that the bot is bringing from `cashElsewhere`. Stakes and shares of the account are worked out from it. */
   worth?: Micros
-  /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it. Left out while there is none or nobody could ask. */
+  /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it, or has it on its way from there. Left out while there is none or nobody could ask. */
   cashElsewhere?: Micros
-  /** True for a bot that brings that cash to its own exchange during a run with real money, and that can read `moveCash` in the money settings. An older one takes settings with it for damaged and stays off. */
+  /** Whether the bot brings that cash to its own exchange during a run with real money. False for one that trades in a numbered subaccount: Kalshi lets a bot move cash in the main account only. Both can read `moveCash` in the money settings. An older one leaves this out, takes settings with it for damaged and stays off. */
   movesCash?: boolean
   /** Why such a bot leaves that cash where it is, in one or two sentences. Left out while it is on its way or about to be. */
   cashStuck?: string
@@ -1082,6 +1082,11 @@ export const knowsShares = (
 
 /** Whether a bot can read the setting for the cash on Kalshi's other exchanges. */
 export const knowsMoveCash = (
+  status: Pick<BotStatusDetails, "movesCash"> | null
+): boolean => status === null || status.movesCash !== undefined
+
+/** Whether that setting changes anything for a bot: Kalshi lets it move cash. */
+export const canMoveCash = (
   status: Pick<BotStatusDetails, "movesCash"> | null
 ): boolean => status === null || status.movesCash === true
 

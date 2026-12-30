@@ -19,7 +19,7 @@ import {
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { legsOf } from "@ktrader/core/plan-legs"
-import { moveProblem } from "@ktrader/core/release"
+import { moveProblem, settingsInUse } from "@ktrader/core/release"
 import {
   bodyHash,
   findVersion,
@@ -421,10 +421,14 @@ export const botRuns: Pick<
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value
+      // Both bots move, and the settings for real money can hold what an older version does not read.
+      const readReal = await readingOf("real", context)
+      if (!readReal.ok) return readReal
       const problem = moveProblem(
         release,
         { commit: to, strategies: { paper, real } },
-        now
+        now,
+        settingsInUse(readReal.value.control.money)
       )
       if (release === null || problem !== null)
         return no(409, "not_ready", problem ?? "No other version is ready.")

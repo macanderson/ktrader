@@ -411,9 +411,31 @@ describe("what one process knows", () => {
     expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, false)).toBe(false)
     expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, true)).toBe(true)
     moves.answered({ here: 0, elsewhere: [place(25)] }, [])
-    // After an order that was refused for lack of money.
-    moves.want()
-    expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, false)).toBe(true)
+  })
+
+  it("asks at once after an order that was refused for lack of money, and is short until that question is over", () => {
+    const moves = new CashMoves()
+    const ends = [
+      () => {
+        moves.answered({ here: 0, elsewhere: [place(25)] }, [])
+      },
+      () => {
+        moves.missed(null, "No answer.", NOW)
+      },
+    ]
+    expect(moves.isShort).toBe(false)
+    for (const end of ends) {
+      moves.isDue(NOW, NO_MOVES, false)
+      moves.ranShort()
+      // The answer that is on its way is from before the refusal.
+      end()
+      expect(moves.isShort).toBe(true)
+      expect(moves.isDue(NOW, NO_MOVES, false)).toBe(true)
+      expect(moves.isShort).toBe(true)
+      end()
+      expect(moves.isShort).toBe(false)
+      expect(moves.isDue(NOW, NO_MOVES, false)).toBe(false)
+    }
   })
 
   it("asks at once when a move is over, because the balances are from before the list", () => {

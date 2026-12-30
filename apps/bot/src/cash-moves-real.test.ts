@@ -626,10 +626,13 @@ describe("an order that Kalshi refuses for lack of money", () => {
     const { desk, trader } = await started(dollars(100))
     const { floor } = desk.exchange
     await toTurn(desk, 13)
-    // The $100 are gone from here, and other money has been on the main exchange for a while.
-    floor.deposit(dollars(5) - floor.cash)
-    desk.trouble({ kind: "refused", status: 400, code: "insufficient_balance" })
     await desk.pass(300)
+    // The $100 are gone from here since the bot's last look, and $40 were paid in on the main exchange.
+    floor.deposit(dollars(5) - floor.cash)
+    floor.deposit(dollars(40), MAIN)
+    desk.trouble({ kind: "refused", status: 400, code: "insufficient_balance" })
+    // Kalshi says what is here before it says what was moved. The order waits for both.
+    desk.exchange.trouble(TRANSFERS, { kind: "answer late", ms: 400 })
     const before = asked(desk, TRANSFERS)
     desk.show(A, 86, 88, PLENTY)
     await desk.until(() => {
@@ -637,6 +640,12 @@ describe("an order that Kalshi refuses for lack of money", () => {
     })
     // The clock of the test stood still meanwhile, so no usual question was due.
     expect(asked(desk, TRANSFERS)).toBeGreaterThan(before)
+    // Half of the $45, as far as the $5 pay for it. Half of the $5 alone would be 2.8 contracts at the most.
+    expect(sent(desk)[0]?.contracts).toBeGreaterThan(5)
+    await seconds(desk, 9)
+    await desk.until(() => {
+      expect(floor.elsewhere).toBe(0)
+    })
   })
 })
 

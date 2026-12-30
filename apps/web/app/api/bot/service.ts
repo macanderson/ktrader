@@ -49,7 +49,7 @@ import {
   tradeOf,
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
-import { moveProblem, withMove } from "@ktrader/core/release"
+import { moveProblem, settingsInUse, withMove } from "@ktrader/core/release"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
@@ -1059,10 +1059,12 @@ async function carryOut(
     }
     case "move": {
       const ask = { ...command, id: tools.newId() }
+      // Both bots move. Only the settings for real money can hold what an older version does not read.
+      const { money } = await controlNow(store, { ...viewer, side: "real" })
       await changeBotRelease(store, viewer, (saved) => {
         // An answer got lost on the way, and the first try was saved.
         if (saved?.move?.id === ask.id) return null
-        const problem = moveProblem(saved, ask, now)
+        const problem = moveProblem(saved, ask, now, settingsInUse(money))
         if (saved === null || problem !== null)
           throw new Refused("not_ready", problem ?? "")
         const { id, commit, strategies } = ask

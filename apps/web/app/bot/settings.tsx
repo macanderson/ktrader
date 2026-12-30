@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  canMoveCash,
   knowsMoveCash,
   knowsOpenEnds,
   knowsShares,
@@ -75,7 +76,9 @@ export function ChangeSettings({
   const hasAccount = reading.side === "paper"
   const mayBeOff = knowsOpenEnds(reading.status)
   const mayBeShare = knowsShares(reading.status)
+  // Where Kalshi allows no moves the switch is hidden, and what was set stays set.
   const mayMoveCash = !hasAccount && knowsMoveCash(reading.status)
+  const showsMoveCash = !hasAccount && canMoveCash(reading.status)
   const rules = { hasAccount, mayBeOff, mayBeShare, mayMoveCash }
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
@@ -174,12 +177,12 @@ export function ChangeSettings({
                 />
               </fieldset>
             )}
-            {mayMoveCash && (
+            {showsMoveCash && (
               <fieldset className="grid gap-4">
                 <legend className="mb-3 font-medium">Money at Kalshi</legend>
                 <SwitchField
                   label="Use the cash in every part of the account"
-                  hint="Kalshi keeps your cash in separate parts, and the bot can only spend what is in the part where it trades. While it trades, it moves the rest there. Cash that you move away yourself stays where you put it. Money never leaves your account."
+                  hint="Kalshi keeps your cash in separate parts, and the bot can only spend what is in the part where it trades. While it trades, it moves the rest there. Cash that you move to another part yourself stays there for a day. Money never leaves your account."
                   checked={texts.movesCash}
                   onChange={(movesCash) => change({ movesCash })}
                 />

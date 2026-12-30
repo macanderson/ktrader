@@ -2275,8 +2275,7 @@ export class Trader {
     const { draft, now } = look
     const fees = draft.markets[order.ticker]?.fees ?? STANDARD_FEES
     this.cash.refuse(now, stakeOf(order, fees))
-    // Somebody may have moved it to another exchange.
-    this.moves.want()
+    if (this.venue?.gateway.cashMover) this.moves.ranShort()
     this.giveTurnBack(look, order)
     this.trace(
       look,
@@ -3817,8 +3816,9 @@ export class Trader {
         isOld || isPartial
           ? "old_price"
           : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
-              // An order was refused for lack of money, and the balance that says what is there is on its way.
-              this.cash.isShort
+              // An order was refused for lack of money, and the answers that say what is here and what is elsewhere are on their way.
+              this.cash.isShort ||
+              this.moves.isShort
             ? "exchange"
             : null
       // What the bid of a turn left waits for the same things. Sent now, the order would be refused and the turn used up.

@@ -444,10 +444,10 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
-| `worth`                                                           | What the account is worth: its cash, and what is open at what it cost. Stakes and shares count from it |
-| `cashElsewhere`                                                   | Cash on Kalshi's other exchanges, which no order here can use. Left out while there is none            |
-| `movesCash`                                                       | True for a bot with real money that can bring that cash here and knows the setting for it              |
-| `cashStuck`                                                       | Why it does not bring it now, as one sentence. Left out while it does, or while there is none          |
+| `worth`                                                           | Its cash, what is open at cost, and cash on its way here. Stakes and shares count from it              |
+| `cashElsewhere`                                                   | Cash on Kalshi's other exchanges or on its way from there, which no order here can use yet             |
+| `movesCash`                                                       | With real money: whether the bot can bring that cash here. False in a numbered subaccount              |
+| `cashStuck`                                                       | Why it does not come now, in a sentence or two. Left out while the bot brings it                       |
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
 | `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
@@ -1121,7 +1121,7 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   `apps/bot/src/cash.ts`, `takeCash` in the trader). It takes the number also while it holds
   something. Each size counts from it, and all of it may be used.
 - **When Kalshi refuses an order for lack of money**, somebody was faster. The bot reads the
-  cash at once and buys what it covers, in the same turn.
+  cash on every exchange at once and buys what the cash here covers, in the same turn.
 - **An account that cannot pay for a hundredth of a contract** ends nothing. The turn says in
   dollars and cents what is there and what the smallest order costs, and the bot buys again
   by itself when money is there. When open orders hold the cash, one of the same look as well,
@@ -1151,23 +1151,38 @@ To keep the bot's money and trades apart from everything else, give it a subacco
 ### Cash on Kalshi's other exchanges
 
 While a run with real money is under way, the bot moves the account's cash to the exchange that it
-trades on (`apps/bot/src/cash-moves.ts`, `bringCash` in the trader). It uses Kalshi's
+trades on (`apps/bot/src/cash-moves.ts` and `cash-lists.ts`, `bringCash` in the trader). It uses Kalshi's
 `POST /portfolio/intra_exchange_instance_transfer`, which only moves cash between the exchanges of one
 account. Nothing in this repository asks Kalshi to pay money out.
 
 - **When.** Only in a run that was started and has not ended. Not before one, not after it, not on
   paper, and not while the bot opens nothing new. It asks for the cash on the other exchanges and for the
-  list of transfers every 15 seconds. Cash that is less than 5 seconds old waits, because Kalshi's list
-  trails. So money that is paid in during a run can be spent after about half a minute.
+  list of transfers every 15 seconds, before each turn, and right after an order that Kalshi refused for lack
+  of money. Cash that is less than 5 seconds old waits, because Kalshi's list trails. So money that is paid in
+  during a run can be spent after about half a minute.
+- **What it counts for.** Cash that the bot is bringing counts for the size of a trade as if it were here
+  (`worth` in the status). An order never asks for more than what is here. One that is smaller for that, or is
+  not sent at all, says how much is on its way. Cash that stays where it is counts for nothing.
 - **Never twice.** Each move has an id of its own (`client_transfer_id`), which is saved in
   `state.json` before the request leaves. Until Kalshi's list says how that move ended, no other one
   begins. After a lost answer or a restart the same move goes out again under the same id, and Kalshi
   takes an id once.
 - **When it fails**, the live log says why once (`cash_not_moved`), the run goes on, and the bot tries again
   after 30 seconds, then after twice as long each time, up to an hour.
-- **What a person moved away by hand stays there**: to pay it out, or for a trade of their own. The ids of the
-  bot's moves begin with "ktrd" in hexadecimal, so every other transfer in the list is a person's.
-  The first look goes back 24 hours.
+- **When nobody knows what came of it**, the live log says so at once, and the page after a minute: Kalshi
+  answered a move with an error of its own or not at all, has had a transfer on its way for more than a minute,
+  or does not give out its lists. The bot asks for the same move again, and after an hour for a new one.
+- **What somebody else moved to another exchange stays there for a day**: to pay it out, or for a trade by hand.
+  After that it is cash like any other. The ids of the bot's moves begin with "ktrd" in hexadecimal, so every
+  other transfer in the list is somebody else's. The first look goes back one day too.
+- **Kalshi moves cash by itself as well.** For an order that a person places in its app or on its page it
+  [moves what is missing](https://docs.kalshi.com/getting_started/exchange_sharding) to the exchange of that
+  market, from the bot's exchange too. What the order does not use, as after a bid that was canceled, stays
+  there. Kalshi's list does not say who asked for a transfer, so this cash stays for a day like the rest.
+  A person who needs it sooner moves it back on Kalshi's page.
+- **Kalshi's automatic rebalancing** is off until somebody switches it on. It then moves cash every 10 seconds to
+  the shares that were set there, away from the bot's exchange too. The bot does not work against it: use one of
+  the two.
 - **The setting** is "Use the cash in every part of the account" on the Bot page, `moveCash` in the money
   settings, and `movesCash` for `bot_set_money`. It is on until somebody switches it off.
 - **The key** needs the scope `write` or `write::transfer`. With `write::trade` alone Kalshi refuses, and the
@@ -1175,11 +1190,15 @@ account. Nothing in this repository asks Kalshi to pay money out.
 - **When cash stays where it is**, the Bot page says how much, why, and where a person moves it
   (`cashStuck`). When the bot has nothing at all to trade with, the server sends a message too
   (`docs/bot-on-aws.md`).
-- **In a numbered subaccount** the bot moves nothing. Kalshi's call for that takes no id, so a repeated
-  request could move money twice.
+- **In a numbered subaccount** the bot moves nothing, says so from the first look on, and the page has no switch
+  for it. Kalshi's call for that takes no id, so a repeated request could move money twice.
+- **Going back to the version before** is refused while the setting is off and that version does not read it: it
+  would take its settings for damaged and not trade. The server notes what each version reads (`settings` in
+  `release.json`, `LATE_SETTINGS` in `packages/core/src/release.ts`).
 
-Kalshi does not document on which exchange a deposit lands, from which one a withdrawal is paid, and
-whether cash behind an open order can be moved.
+Kalshi does not document on which exchange a deposit lands, from which one a withdrawal is paid,
+whether cash behind an open order can be moved, and whether its list of transfers shows the ones that it made
+by itself. Should it leave them out, that cash comes back to the bot's exchange within seconds.
 
 ### When Kalshi lists the contracts on another exchange
 

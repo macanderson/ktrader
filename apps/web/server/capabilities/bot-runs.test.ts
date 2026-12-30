@@ -11,6 +11,7 @@ import {
 import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
+  changeBotRelease,
   readBotControl,
   startPaperRun,
   stopBot,
@@ -430,6 +431,31 @@ describe("the bot with real money", () => {
     expect(await control(REAL)).toEqual(before)
 
     expect((await assign("real", on(BEST))).ok).toBe(true)
+  })
+
+  it("goes back with the other bot only to a version that reads its settings", async () => {
+    const [BEFORE, CURRENT] = ["a".repeat(40), "b".repeat(40)]
+    const release = {
+      checkedTs: NOW,
+      current: { commit: CURRENT, ts: NOW - 1_000 },
+      ready: null,
+      previous: { commit: BEFORE, ts: NOW - 2_000 },
+      strategies: {},
+      settings: { [CURRENT]: ["moveCash"] },
+      move: null,
+      problem: null,
+    }
+    await changeBotRelease(tools.store, OWNER, () => release)
+    const money = (moveCash?: false) =>
+      changeBotControl(tools.store, REAL, NOW - 500, () => ({
+        money: { ...REAL_MONEY, ...(moveCash === false && { moveCash }) },
+      }))
+    await money(false)
+    const answer = await invoke("bot_move", { commit: BEFORE }, asker)
+    expect(answer).toMatchObject({ ok: false, status: 409 })
+    expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+    await money()
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
   })
 
   it("takes a good rule only on the contracts where it is one of the best", async () => {

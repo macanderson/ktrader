@@ -2031,6 +2031,40 @@ describe("a command", () => {
       expect(await sendCommand(tools, MOVE)).toMatchObject(refused)
     })
 
+    it("goes back only to a version that reads the settings of the bot with real money", async () => {
+      const tools = bench()
+      const real = bench(REAL, tools.store)
+      const BEFORE = "a".repeat(40)
+      const back = {
+        ...MOVE,
+        commit: BEFORE,
+        strategies: { paper: null, real: null },
+      }
+      const release = {
+        ...RELEASE,
+        previous: { commit: BEFORE, ts: NOW - 24 * HOUR },
+      }
+      await changeBotRelease(tools.store, owner, () => release)
+      await writeBotStatus(tools.store, REAL, { ...REPORT, movesCash: true })
+      const stays = setMoney({ bankroll: 0, moveCash: false })
+      valueOf(await sendCommand(real, stays))
+      // Whichever of the two pages asks: both bots move.
+      for (const page of [tools, real]) {
+        const answer = await sendCommand(page, back)
+        expect(answer).toMatchObject({ ok: false, status: 409 })
+        expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+      }
+      expect(valueOf(await readBot(tools)).release).toEqual(release)
+      // A version that has said that it reads the setting.
+      const reads = { ...release, settings: { [BEFORE]: ["moveCash"] } }
+      await changeBotRelease(tools.store, owner, () => reads)
+      valueOf(await sendCommand(tools, back))
+      // With the setting on there is nothing that an older one could not read.
+      await changeBotRelease(tools.store, owner, () => release)
+      valueOf(await sendCommand(real, setMoney({ bankroll: 0 })))
+      valueOf(await sendCommand(tools, back))
+    })
+
     it("leaves the rest of the page readable when the versions cannot be read", async () => {
       const tools = bench(
         owner,

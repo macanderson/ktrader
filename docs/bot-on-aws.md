@@ -358,8 +358,9 @@ New versions reach the server by themselves, and the bot moves when you say so.
    does not answer, nobody can tell, so the new version stays and the next look decides.
 
 The page also shows which version trades, and can go back to the one before while its
-image is still on the server. A click that the server has not seen after ten minutes
-does nothing any more.
+image is still on the server. While the bot with real money is told to leave cash where it
+is, it goes back only to a version that reads that setting. The page says so. A click that
+the server has not seen after ten minutes does nothing any more.
 
 A run that counts, such as the paper run, goes on over a move. When the new code would
 trade its frozen rule differently, the bot buys nothing more in that run until it is

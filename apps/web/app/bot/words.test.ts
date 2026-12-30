@@ -803,8 +803,9 @@ describe("what an action will do", () => {
     expect(lines({ movesCash: true }, false)).toContain(
       "The bot leaves the cash in other parts of the Kalshi account where it is."
     )
-    // An older bot moves none, whatever is set.
+    // An older bot moves none, whatever is set, and Kalshi lets one in a numbered subaccount move none.
     expect(lines({})).not.toMatch(/cash/)
+    expect(lines({ movesCash: false })).not.toMatch(/cash/)
   })
 
   it("says before a start when a limit is smaller than one trade", () => {

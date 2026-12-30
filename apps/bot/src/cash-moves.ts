@@ -91,6 +91,9 @@ export class CashMoves {
   private unanswered: { id: string; why: string } | null = null
   private askedAt = -Infinity
   private isAsking = false
+  /** Whether the next question does not wait for its time. */
+  private isWanted = false
+  private hasRunShort = false
   /** Whether the last look might move cash. */
   private couldMove = false
   /** Since when no question for the lists was answered, and why the last one was not. Null when it was. */
@@ -112,15 +115,28 @@ export class CashMoves {
     const isMoving = open !== null && now - open.decidedTs < LONGEST_LAG_MS
     const everyMs =
       isAhead || isMoving || this.isYoung ? QUICK_LOOK_MS : LOOK_MS
-    if (this.isAsking || now - this.askedAt < everyMs) return false
+    const isDue = this.isWanted || now - this.askedAt >= everyMs
+    if (this.isAsking || !isDue) return false
     this.askedAt = now
     this.isAsking = true
+    this.isWanted = false
     return true
   }
 
   /** The cash is not where the last answer said: Kalshi is asked again at once. */
   want(): void {
-    this.askedAt = -Infinity
+    this.isWanted = true
+  }
+
+  /** Kalshi refused an order for lack of money. Somebody may have moved it to another exchange. */
+  ranShort(): void {
+    this.hasRunShort = true
+    this.want()
+  }
+
+  /** True from such a refusal until a question that was asked after it is over. A stake worked out before that would leave out what is elsewhere. */
+  get isShort(): boolean {
+    return this.hasRunShort && (this.isWanted || this.isAsking)
   }
 
   /** The question is over. `split` is from right before `transfers`. A place where nothing can be moved has no `transfers`. */
@@ -129,7 +145,7 @@ export class CashMoves {
     transfers: readonly CashTransfer[] | null
   ): void {
     const { askedAt } = this
-    this.isAsking = false
+    this.isOver()
     this.unread = null
     this.split = split
     if (transfers && split)
@@ -138,9 +154,14 @@ export class CashMoves {
 
   /** The question is over, and not all of it was answered. The last numbers stay. */
   missed(split: CashSplit | null, why: string, now: number): void {
-    this.isAsking = false
+    this.isOver()
     this.split = split ?? this.split
     this.unread = { since: this.unread?.since ?? now, why }
+  }
+
+  private isOver(): void {
+    this.isAsking = false
+    this.hasRunShort &&= this.isWanted
   }
 
   /** Kalshi has answered a request: null when it took the move in, or why it did not. */
