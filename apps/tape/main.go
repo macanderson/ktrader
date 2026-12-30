@@ -3,7 +3,7 @@
 //
 // Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
 // connection and what it reads. commander.go what it asks for. segment.go files on disk.
-// store.go the bucket. report.go health. main.go joins them.
+// store.go the bucket. report.go health. watch.go when to ring. main.go joins them.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -147,7 +148,7 @@ func record(set settings) error {
 			l.refresh()
 		}
 	})
-	go report(ctx, set, lines, bucket)
+	go report(ctx, set, lines, bucket, cloudwatch.NewFromConfig(aws))
 
 	running.Wait()
 	close(bucket.queue)

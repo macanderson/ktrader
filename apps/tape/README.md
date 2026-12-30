@@ -50,6 +50,15 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
 
 Wrong settings end the process with code 78, and systemd leaves it stopped.
 
+## The alarm
+
+Each minute a node sends `ktrader/tape` `Recording` to CloudWatch: 1, or 0 when `/health`
+is not ok. Health is not ok when a line is not connected or a channel was refused, when a
+stream of books, trades or tickers is silent for three minutes, when no market is listed or
+under 90% of them have a book, when no file reached the bucket for fifteen minutes, or when
+the disk is nearly full. `watch.go` holds the limits and `terraform/live/platform/alarms.tf`
+the alarm. A machine that sends nothing rings like one that sends 0.
+
 ## Limits it lives with
 
 - REST budget is shared with the bot: 200 tokens a second, 10 a page. All lists of one

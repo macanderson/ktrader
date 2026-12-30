@@ -22,6 +22,7 @@ type store struct {
 	queue          chan string
 	waiting        atomic.Int64
 	sent, bytes    atomic.Int64
+	sentAt         atomic.Int64 // ns since 1970
 }
 
 func (s *store) add(path string) {
@@ -71,6 +72,7 @@ func (s *store) send(ctx context.Context, path string) error {
 		return err
 	}
 	s.sent.Add(1)
+	s.sentAt.Store(time.Now().UnixNano())
 	s.bytes.Add(info.Size())
 	return os.Remove(path)
 }

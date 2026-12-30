@@ -5,6 +5,7 @@ go 1.26
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.4
 	github.com/aws/aws-sdk-go-v2/config v1.34.5
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.5
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.5
 	github.com/coder/websocket v1.8.17
 	github.com/klauspost/compress v1.21.0
