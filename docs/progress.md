@@ -59,5 +59,8 @@ says so, and the hooks repeat it every 4 minutes.
   next, and write the handoff note for what the code does not show.
 - The words come from the transcript that Claude Code writes, whose form is not documented.
   `scripts/progress/words.mjs` passes over lines that it does not know.
-- A cloud session cannot delete a branch. A job in ktrader-data deletes saves and claims
-  that are 30 days old.
+- A cloud session cannot delete a branch. A daily job in ktrader-data deletes saves that are
+  30 days old and hold no bundle. One with a bundle can be the only copy of somebody's work,
+  so it stays until its lane is done and a person deletes it.
+- ktrader-data and ktrader-contracts have a small `scripts/progress.mjs` of their own. It
+  runs the one here, from the clone next to it or from a copy of the public main branch.
