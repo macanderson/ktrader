@@ -16,6 +16,9 @@
  * - When both of two quotes could have filled in one bar, only the worse one did.
  * - Orders fill whole, because bars do not say how much was on offer. A quote that
  *   ends a trade fills for what is held.
+ *
+ * A replay can also go one step at a time (`startReplay`). That lets many markets
+ * take turns in the order of time, as they do when they share one account.
  */
 import type { BacktestTrade, ExitReason, MarketBars } from "../backtest"
 import type { Lookback, MarketView } from "../engine"
@@ -31,11 +34,12 @@ import {
   settlePosition,
 } from "../risk/account"
 import type { Rule } from "../rule"
+import type { EntrySizer } from "../rules/signal"
 import { onYesScale } from "../rules/side"
 import { snapDown, snapUp } from "../ticks"
 import { DOLLAR, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
-import { NEW_RULE_STATE, stepRule } from "./rule-engine"
+import { NEW_RULE_STATE, sinceTurn, stepRule } from "./rule-engine"
 import type { RuleState } from "./rule-engine"
 
 export interface ReplaySettings {
@@ -48,7 +52,27 @@ export interface ReplaySettings {
   trust: Trust
   /** Whether a moment is too close to scheduled news. */
   isQuiet: (ts: number) => boolean
+  /** How many contracts an entry buys. Left out, the rule's own size. */
+  sizeOf?: EntrySizer
+  /** For a run on an account: how much of each order the account takes. Left out, every order goes out whole. */
+  fit?: Fit
 }
+
+/**
+ * How many contracts of an order the money behind it takes at the moment `ts`.
+ * `held` is what this market holds then, and `entries` are its orders that are out
+ * already and can still open a position. Zero sends nothing.
+ *
+ * It is asked when an order goes out, with the order's own limit. It is asked once
+ * more when an order that trades at once finds a worse price than its limit, with
+ * that price: the money that was meant for it may no longer buy all of it.
+ */
+export type Fit = (
+  order: Pick<OrderRequest, "book" | "price" | "qty" | "postOnly">,
+  ts: number,
+  held: Position,
+  entries: readonly Order[]
+) => Qty
 
 export interface Replay {
   /** In the order they ended. */
@@ -56,6 +80,22 @@ export interface Replay {
   /** Waiting orders to get in that never filled. */
   unfilled: number
 }
+
+/** A replay that goes on one step at a time. */
+export interface ReplaySteps {
+  /** When the next thing happens: an order arrives, a bar ends or the result comes. Null once the market is over. */
+  nextTs(): number | null
+  /** Lets that one thing happen. */
+  step(): void
+  /** What is held right now. A fill puts a new object here, so the same object means that nothing changed. */
+  position(): Position
+  /** The orders that are out and can still open a position: waiting, or on their way. */
+  entries(): readonly Order[]
+  /** What happened so far. */
+  result(): Replay
+}
+
+const NO_ORDERS: readonly Order[] = []
 
 /** An order on its way that will trade at once, for the price of the moment `pricedAt`. */
 interface Arriving {
@@ -101,8 +141,17 @@ const SHARE_TO_LEAVE = 0.75
 
 export function replayMarket(
   bars: MarketBars,
-  { rule, delayMs, fees, bands, trust, isQuiet }: ReplaySettings
+  settings: ReplaySettings
 ): Replay {
+  const steps = startReplay(bars, settings)
+  while (steps.nextTs() !== null) steps.step()
+  return steps.result()
+}
+
+export function startReplay(
+  bars: MarketBars,
+  { rule, delayMs, fees, bands, trust, isQuiet, sizeOf, fit }: ReplaySettings
+): ReplaySteps {
   const { ticker, openTs, closeTs, stepMs, result } = bars
   const { target, targetStyle } = rule.exit
   const targetWaits = target !== null && targetStyle === "wait"
@@ -140,6 +189,18 @@ export function replayMarket(
   /** Whether an order works against what is held. */
   const leaves = (book: BookSide): boolean =>
     book === "ask" ? run.position.qty > 0 : run.position.qty < 0
+  /** A waiting order that was sent to end a trade never opens one: it goes when that trade is over. */
+  const entries = (): readonly Order[] =>
+    run.arriving === null && run.waiting.length === 0
+      ? NO_ORDERS
+      : [
+          ...run.waiting.flatMap(({ order, isEntry }) =>
+            isEntry ? [order] : []
+          ),
+          ...(run.arriving && !run.arriving.order.reduceOnly
+            ? [run.arriving.order]
+            : []),
+        ]
 
   function decide(ts: number, isBarEnd: boolean): void {
     now.ts = ts
@@ -160,10 +221,11 @@ export function replayMarket(
       ),
       ...(run.arriving ? [run.arriving.order] : []),
     ]
-    const step = stepRule(rule, run.state, view)
+    const before = run.state
+    const step = stepRule(rule, before, view, sizeOf)
     run.state = step.state
     for (const intent of step.intents) {
-      if (intent.kind === "place") send(intent.request)
+      if (intent.kind === "place") send(intent.request, before)
       else
         for (const one of run.waiting)
           if (one.order.clientId === intent.clientId)
@@ -171,11 +233,22 @@ export function replayMarket(
     }
   }
 
-  function send(request: Omit<OrderRequest, "clientId">): void {
+  function send(
+    request: Omit<OrderRequest, "clientId">,
+    before: RuleState
+  ): void {
     const at = now.ts + delayMs
     if (at >= closeTs) return
+    const qty = fit
+      ? fit(request, now.ts, run.position, entries())
+      : request.qty
+    if (!(qty > 0)) {
+      freeTurn(before)
+      return
+    }
     const order: Order = {
       ...request,
+      qty,
       clientId: String(++sent),
       orderId: null,
       status: "pending",
@@ -197,6 +270,22 @@ export function replayMarket(
     run.waiting.push({ order, isEntry, from: at, until })
   }
 
+  /**
+   * An order that did not go out bought nothing. For a rule that buys in turns it
+   * is then none of the buys that the rule may make, and no pause follows it. The
+   * turn itself is over. The bot counts the same way.
+   */
+  function freeTurn({ entries: bought }: RuleState): void {
+    if (rule.every === undefined) return
+    const everyMs = rule.every * 1_000
+    const turn = now.ts - sinceTurn(everyMs, closeTs, now.ts)
+    run.state = {
+      ...run.state,
+      entries: bought,
+      pausedUntil: turn + everyMs,
+    }
+  }
+
   function arrive({ order, at, pricedAt }: Arriving): void {
     const { book, reduceOnly, price: limit } = order
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
@@ -210,7 +299,13 @@ export function replayMarket(
     // And were it to make an entry cheaper, a target set from there would be hit too often.
     const isCheaper = book === "bid" ? price < last : price > last
     const isTooGood = isCheaper && targetWaits && !leaves(book)
-    fill(order, nearest(isTooGood ? last : price, book, bands) ?? last, qty, at)
+    const found = nearest(isTooGood ? last : price, book, bands) ?? last
+    const isWorse = book === "bid" ? found > limit : found < limit
+    const taken =
+      fit && isWorse
+        ? fit({ ...order, price: found, qty }, at, run.position, entries())
+        : qty
+    if (taken > 0) fill(order, found, taken, at)
     decide(at, false)
   }
 
@@ -259,11 +354,32 @@ export function replayMarket(
     }
   }
 
+  /**
+   * A fill that buys more of the other side than is held ends one trade and starts
+   * the next. It is one fill with one fee, and each of the two trades gets its share.
+   */
   function fill(order: Order, price: Price, qty: Qty, ts: number): void {
+    const { book, postOnly } = order
+    const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
+    const held = leaves(book) ? Math.abs(run.position.qty) : 0
+    const ending = held > 0 && held < qty ? held : qty
+    const feeOfEnding = ending === qty ? fee : Math.round((fee * ending) / qty)
+    bookPart(order, price, ending, feeOfEnding, ts)
+    if (ending < qty)
+      bookPart(order, price, qty - ending, fee - feeOfEnding, ts)
+  }
+
+  /** Books a fill, or the part of one that belongs to one trade. */
+  function bookPart(
+    order: Order,
+    price: Price,
+    qty: Qty,
+    fee: Micros,
+    ts: number
+  ): void {
     const { book, postOnly } = order
     const isExit = leaves(book)
     const before = run.position
-    const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
     run.position = applyFill(before, { book, price, qty, fee })
     run.trade ??= {
       side: book === "bid" ? "yes" : "no",
@@ -306,28 +422,52 @@ export function replayMarket(
     run.trade = null
   }
 
-  for (let bar = 0; endOf(bar - 1) < closeTs; bar++) {
-    const end = endOf(bar)
-    while (run.arriving && run.arriving.at < end) {
-      const next = run.arriving
-      run.arriving = null
-      arrive(next)
-    }
-    if (run.waiting.length > 0) workWaiting(bar)
-    if (end >= closeTs) break
-    now.bar = bar
-    decide(end, true)
-    const isDone = run.state.entries >= rule.maxEntries
-    if (isDone && !run.trade && !run.arriving && run.waiting.length === 0) break
-  }
-  if (run.trade) {
+  /** The bar that is next to end. */
+  let bar = 0
+  let isOver = closeTs <= openTs
+
+  /** The order on its way, if it gets there before the bar ends. */
+  const dueBy = (end: number): Arriving | null =>
+    run.arriving && run.arriving.at < end ? run.arriving : null
+
+  function settle(): void {
+    isOver = true
+    if (!run.trade) return
     const { qty } = run.position
     if (qty > 0 === (result === "yes"))
       run.trade.received += Math.abs(qty) * PRICE_ONE
     run.position = settlePosition(run.position, result)
     finish(run.trade, closeTs, "result")
   }
-  return { trades, unfilled: run.unfilled }
+
+  return {
+    nextTs() {
+      if (isOver) return null
+      const end = endOf(bar)
+      return dueBy(end)?.at ?? end
+    },
+    step() {
+      if (isOver) return
+      const end = endOf(bar)
+      const due = dueBy(end)
+      if (due) {
+        run.arriving = null
+        arrive(due)
+        return
+      }
+      if (run.waiting.length > 0) workWaiting(bar)
+      if (end >= closeTs) return settle()
+      now.bar = bar
+      decide(end, true)
+      // A rule that has had all its entries, and holds and waits for nothing, has nothing left to do.
+      const isDone = run.state.entries >= rule.maxEntries
+      isOver = isDone && !run.trade && !run.arriving && run.waiting.length === 0
+      bar++
+    },
+    position: () => run.position,
+    entries,
+    result: () => ({ trades, unfilled: run.unfilled }),
+  }
 }
 
 /** A price from one of the columns, where 0 means that there was none. */

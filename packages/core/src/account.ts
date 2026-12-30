@@ -14,7 +14,11 @@ export interface AccountSettings {
   start: Micros
   /** How a trade is sized: the bot's own settings. */
   money: Pick<BotMoney, "sizing" | "minTrade" | "maxTrade">
-  /** The most contracts one order buys: about what the best price offers. Null for no bound. */
+  /**
+   * The most contracts one order buys: about what the best price offers. Null for
+   * no bound. Then an order stops only where its fee can no longer be worked out
+   * exactly, at about half a million contracts.
+   */
   mostContracts: number | null
 }
 
@@ -61,16 +65,27 @@ export interface AccountResult {
   end: Micros
   lowest: Micros
   highest: Micros
-  /** The deepest fall from a high point, in money and as a share of that high point. */
+  /**
+   * The deepest fall from a high point, in money and as a share of that high
+   * point. The two need not be the same fall: an account that has grown falls
+   * further in money.
+   */
   worstFall: Micros
   worstFallShare: number
   /** Days from the first market to the last, and days with a trade. */
   days: number
   tradingDays: number
   trades: number
-  /** Trades cut down to `mostContracts`, and trades left out because the account could not pay for one contract. */
+  /**
+   * Trades cut down to `mostContracts`, and trades left out because the account
+   * could not pay for one contract: the stake was too small for one, or the cash
+   * at hand was. A rule that looks again and again counts once until it gets in.
+   * A rule that buys in turns counts every turn.
+   */
   capped: number
   skipped: number
+  /** Trades made smaller because the cash at hand did not pay for all of the stake. Missing in results from before it was counted. */
+  trimmed?: number
   fees: Micros
   /** Growth in an average month of 30 days as a share: 0.25 is 25%. Null with fewer than two days. */
   monthlyGrowth: number | null

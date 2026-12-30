@@ -9,9 +9,9 @@ import { feeOnFill, STANDARD_FEES } from "../risk/account"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { SAMPLE_RULES, sampleRule } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
-import { DOLLAR } from "../units"
-import { replayMarket } from "./replay"
-import type { ReplaySettings } from "./replay"
+import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import { replayMarket, startReplay } from "./replay"
+import type { Fit, ReplaySettings } from "./replay"
 import { barsFrom, CLOSE, fairMarkets, market, OPEN, ruleWith } from "./testing"
 import type { Row } from "./testing"
 
@@ -26,9 +26,9 @@ vi.mock(import("./rule-engine"), async (load) => {
   const engine = await load()
   return {
     ...engine,
-    stepRule: (rule, state, view) => {
+    stepRule: (rule, state, view, sizeOf) => {
       watcher.look?.(view)
-      return engine.stepRule(rule, state, view)
+      return engine.stepRule(rule, state, view, sizeOf)
     },
   }
 })
@@ -919,5 +919,258 @@ describe("a rule that buys an early dip under 10 cents", () => {
     const [trade] = replay(flat, DIP).trades
     expect(trade).toMatchObject({ side: "yes", exitPrice: 0 })
     expect(trade?.pnl).toBeLessThan(0)
+  })
+})
+
+describe("a rule that buys in turns with sizes that change", () => {
+  /** Buys by our own odds, whatever anybody else thinks of them. */
+  const BY_ODDS: Rule = {
+    ...EVERY_MINUTE,
+    entry: { kind: "edge", minEdge: 1, odds: "model" },
+  }
+  /** 48 to 50 cents all the time. Our odds say 49%, except for 70% in the second minute and 20% in the fourth. */
+  const turning = (): MarketBars => {
+    const odds = new Uint16Array(15).fill(4_900)
+    odds[1] = 7_000
+    odds[3] = 2_000
+    return barsFrom(
+      Array.from({ length: 15 }, (): Row => [48, 50]),
+      { odds, result: "no" }
+    )
+  }
+  const sizes = { yes: 2, no: 5 }
+  const sizeOf: ReplaySettings["sizeOf"] = (_rule, side) =>
+    sizes[side] * CONTRACT
+
+  it("ends one trade and starts the next when it buys more of the other side than it holds", () => {
+    const { trades } = replay(turning(), BY_ODDS, { sizeOf })
+    // 2 YES at 50¢ cost a fee of 3.5¢. The 5 NO at 52¢ cost 8.74¢ in one fill: two fifths of it
+    // sell the 2 YES at 48¢, and three fifths buy 3 NO, which win a dollar each.
+    expect(trades).toEqual([
+      {
+        ticker: "TEST-1",
+        side: "yes",
+        entryTs: OPEN + 120_000 + BOT,
+        entryPrice: 5_000,
+        exitTs: OPEN + 240_000 + BOT,
+        exitPrice: 4_800,
+        exit: "reversal",
+        qty: 2 * CONTRACT,
+        fees: 35_000 + 34_960,
+        pnl: -40_000 - 35_000 - 34_960,
+        waited: false,
+      },
+      {
+        ticker: "TEST-1",
+        side: "no",
+        entryTs: OPEN + 240_000 + BOT,
+        entryPrice: 5_200,
+        exitTs: CLOSE,
+        exitPrice: PRICE_ONE,
+        exit: "result",
+        qty: 3 * CONTRACT,
+        fees: 52_440,
+        pnl: 3 * 480_000 - 52_440,
+        waited: false,
+      },
+    ])
+    // Not one millionth of the one fee went missing between the two trades.
+    expect(34_960 + 52_440).toBe(
+      feeOnFill("ask", 4_800, 5 * CONTRACT, STANDARD_FEES, "taker")
+    )
+  })
+
+  it("adds up to the same money as the fills themselves", () => {
+    const { trades } = replay(turning(), BY_ODDS, { sizeOf })
+    const bought = 2 * 500_000 + 5 * 520_000
+    const fees = 35_000 + 87_400
+    // The 2 YES and 2 of the NO make 2 dollars whatever happens, and the other 3 NO win.
+    const paidOut = 2 * DOLLAR + 3 * DOLLAR
+    expect(trades.reduce((sum, { pnl }) => sum + pnl, 0)).toBe(
+      paidOut - bought - fees
+    )
+  })
+})
+
+describe("the money behind a rule", () => {
+  const five = ruleWith({ size: { kind: "contracts", contracts: 5 } })
+  /** Calm, then YES jumps to 88 to 90 cents after the first minute. */
+  const jumping = minutes(
+    Object.fromEntries(
+      Array.from({ length: 14 }, (_, i): [number, Row] => [i + 1, [88, 90]])
+    )
+  )
+
+  it("can take less of an order than the rule asked for", () => {
+    const asked: Parameters<Fit>[] = []
+    const fit: Fit = (...all) => {
+      asked.push(all)
+      return 3 * CONTRACT
+    }
+    const { trades } = replay(minutes(), five, { fit })
+    expect(trades).toMatchObject([{ qty: 3 * CONTRACT, entryPrice: 5_000 }])
+    expect(asked).toHaveLength(1)
+    const [order, ts, held, entries] = asked[0] ?? []
+    expect(order).toMatchObject({ book: "bid", price: 5_000, qty: 500 })
+    expect(ts).toBe(OPEN + 60_000)
+    expect(held).toMatchObject({ qty: 0, cost: 0 })
+    expect(entries).toEqual([])
+  })
+
+  it("sends nothing when it takes none of an order, and the rule tries again", () => {
+    let asked = 0
+    const { trades } = replay(minutes(), five, {
+      fit: ({ qty }) => (++asked < 3 ? 0 : qty),
+    })
+    expect(asked).toBe(3)
+    // One look sees that the order never came, and the next one tries again. So the third try is in the fifth minute.
+    expect(trades).toMatchObject([
+      { qty: 5 * CONTRACT, entryTs: OPEN + 300_000 + BOT },
+    ])
+  })
+
+  it("is asked again when the price ran past the limit on the way", () => {
+    const asked: [price: number, qty: number, ts: number][] = []
+    const fit: Fit = ({ price, qty }, ts) => {
+      asked.push([price, qty, ts])
+      return asked.length === 1 ? qty : 2 * CONTRACT
+    }
+    const { trades } = replay(jumping, five, { fit })
+    // A sixtieth of the way from 50 to 90 cents is 50.67, and the closest price is 51.
+    expect(asked).toEqual([
+      [5_000, 500, OPEN + 60_000],
+      [5_100, 500, OPEN + 60_000 + BOT],
+    ])
+    expect(trades).toMatchObject([{ qty: 2 * CONTRACT, entryPrice: 5_100 }])
+  })
+
+  it("is not asked again when the price it finds is no worse than the limit", () => {
+    let asked = 0
+    const fit: Fit = ({ qty }) => {
+      asked++
+      return qty
+    }
+    replay(minutes(), five, { fit })
+    expect(asked).toBe(1)
+  })
+
+  it("buys nothing when it cannot pay the worse price, and the rule goes on", () => {
+    let asked = 0
+    const { trades } = replay(jumping, five, {
+      fit: ({ qty }) => (++asked === 2 ? 0 : qty),
+    })
+    // The next look finds YES at 90 cents, and that is where it buys.
+    expect(trades).toMatchObject([{ qty: 5 * CONTRACT, entryPrice: 9_000 }])
+  })
+
+  it("is told which orders that can open a position are out already", () => {
+    const both = ruleWith({
+      entry: { kind: "always", side: "both" },
+      order: { kind: "wait", offset: 0, cancelAfter: 600, cancelOnMove: null },
+    })
+    const seen: number[][] = []
+    replay(seconds(), both, {
+      fit: ({ qty }, _ts, _held, entries) => {
+        seen.push(entries.map(({ price }) => price))
+        return qty
+      },
+    })
+    // The bid went out first, so the offer was told about it.
+    expect(seen.slice(0, 2)).toEqual([[], [4_800]])
+  })
+
+  it("does not use up a turn of a rule that buys in turns", () => {
+    const odds = new Uint16Array(15).fill(7_000)
+    const bars = barsFrom(
+      Array.from({ length: 15 }, (): Row => [48, 50]),
+      { odds }
+    )
+    const rule: Rule = {
+      ...EVERY_MINUTE,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+      maxEntries: 2,
+    }
+    let asked = 0
+    const { trades } = replay(bars, rule, {
+      fit: ({ qty }) => (++asked <= 5 ? 0 : qty),
+    })
+    // Five turns bought nothing. They are none of the two buys the rule may make.
+    expect(asked).toBe(7)
+    expect(trades).toMatchObject([
+      { qty: 2 * CONTRACT, entryTs: OPEN + 6 * 60_000 + BOT },
+    ])
+  })
+})
+
+describe("a replay that goes one step at a time", () => {
+  const settings = (rule: Rule): ReplaySettings => ({
+    rule,
+    delayMs: BOT,
+    fees: STANDARD_FEES,
+    bands: market().bands,
+    trust: [],
+    isQuiet: () => false,
+  })
+
+  it("does the same as the whole replay, and its steps come in the order of time", () => {
+    const markets = fairMarkets({
+      seed: 21,
+      count: 60,
+      bars: 180,
+      stepMs: 5_000,
+    })
+    let trades = 0
+    for (const { rule } of SAMPLE_RULES) {
+      if (rule.market !== "updown") continue
+      for (const bars of markets) {
+        const steps = startReplay(bars, settings(rule))
+        let last = bars.openTs
+        for (let ts = steps.nextTs(); ts !== null; ts = steps.nextTs()) {
+          expect(ts).toBeGreaterThanOrEqual(last)
+          expect(ts).toBeLessThanOrEqual(bars.closeTs)
+          last = ts
+          steps.step()
+        }
+        const whole = replayMarket(bars, settings(rule))
+        expect(steps.result()).toEqual(whole)
+        trades += whole.trades.length
+      }
+    }
+    expect(trades).toBeGreaterThan(100)
+  })
+
+  it("says what is held and which entries are out after every step", () => {
+    const waits = ruleWith({
+      order: { kind: "wait", offset: 0, cancelAfter: 600, cancelOnMove: null },
+    })
+    // A trade goes through the bid of 48 cents in the third minute.
+    const steps = startReplay(minutes({ 2: [48, 50, 47, 50] }), settings(waits))
+    expect(steps.nextTs()).toBe(OPEN + 60_000)
+    expect(steps.entries()).toEqual([])
+    steps.step()
+    expect(steps.entries()).toMatchObject([{ book: "bid", price: 4_800 }])
+    expect(steps.position().qty).toBe(0)
+    steps.step()
+    expect(steps.position().qty).toBe(0)
+    steps.step()
+    expect(steps.position()).toMatchObject({ qty: CONTRACT, cost: 480_000 })
+    expect(steps.entries()).toEqual([])
+    while (steps.nextTs() !== null) steps.step()
+    expect(steps.result().trades).toMatchObject([
+      { entryPrice: 4_800, exit: "result", waited: true },
+    ])
+    // Once it is over, a step does nothing.
+    const held = steps.position()
+    steps.step()
+    expect(steps.position()).toBe(held)
+  })
+
+  it("is over at once for a market that never was open", () => {
+    const steps = startReplay(
+      minutes({}, { closeTs: OPEN }),
+      settings(ruleWith())
+    )
+    expect(steps.nextTs()).toBeNull()
+    expect(steps.result()).toEqual({ trades: [], unfilled: 0 })
   })
 })

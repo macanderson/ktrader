@@ -20,10 +20,12 @@ import type { CalendarEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import type { Reaction, Rule } from "../rule"
 import { parseRule } from "../rules/schema"
+import { entrySize } from "../rules/signal"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CENT } from "../units"
-import { replayMarket } from "./replay"
+import { accountProblem, runAccount } from "./account"
+import { replayMarket, startReplay } from "./replay"
 import type { ReplaySettings } from "./replay"
 import { judge, neededT, summarize } from "./stats"
 
@@ -50,11 +52,13 @@ export interface BacktestInput {
   fees?: FeeSchedule
   bands?: PriceBand[]
   /**
-   * A sum of money to trade the rule with. The markets are then also replayed in
-   * the order they open, on one account, with every trade sized as the bot sizes
-   * it. The numbers per contract stay those of the rule's own size.
+   * A sum of money to trade the rule with. The markets are then also replayed
+   * together on one account, with every trade sized as the bot sizes it. The
+   * numbers per contract stay those of the rule's own size.
    */
   account?: AccountSettings
+  /** For the range of what the account could have ended with: the same seed draws the same days. */
+  seed?: number
 }
 
 /** Bars longer than this many seconds often go through both of two quotes. */
@@ -62,15 +66,46 @@ const COARSE = 5
 const PRICE_BUCKET = 10 * CENT
 const MAX_EQUITY_POINTS = 400
 const MAX_TRADES = 200
+/** The seed for drawing an account's days again, when the run names none: the same run then shows the same range. */
+const FIRST_SEED = 1
 
-/** Throws in plain words when the rule cannot be tested on this data. */
-export function runBacktest(input: BacktestInput): BacktestResult {
-  const { rule, reaction, dataset, locked, tried } = input
+/** What the replay of a run's markets gives, before anything is summed up. */
+export interface BacktestRun {
+  /** The markets the rule was tested on: those of its kind, on its side of the lock. */
+  markets: MarketBars[]
+  /** Every trade, in the order they ended. */
+  trades: BacktestTrade[]
+  /** Waiting orders to get in that never filled. */
+  unfilled: number
+  /** Parts of the rule that had no effect, because their data is missing. */
+  ignored: BacktestResult["ignored"]
+}
+
+/**
+ * Replays every market of a run at the rule's own size, and gives every trade.
+ * `runBacktest` sums up what comes out of here, so whoever needs all the trades
+ * gets the very ones that the result is made of. Throws in plain words when the
+ * rule cannot be tested on this data.
+ */
+export function replayRun(input: BacktestInput): BacktestRun {
+  const { markets, trades, unfilled, ignored } = replayAll(input)
+  return { markets, trades, unfilled, ignored }
+}
+
+interface Replayed extends BacktestRun {
+  /** The markets in which the rule asked for a size at least once. In the others no size could change a thing. */
+  wanted: MarketBars[]
+  /** How a market is replayed for an account. */
+  accountSettingsOf: (market: MarketBars) => ReplaySettings
+}
+
+function replayAll(input: BacktestInput): Replayed {
+  const { rule, reaction, dataset, locked, tried, account } = input
   const known = input.markets.filter(({ kind }) => kind === rule.market)
   const markets = known.filter(
     ({ closeTs }) => closeTs > dataset.lockedFrom === locked
   )
-  const problem = backtestProblem(rule, markets)
+  const problem = backtestProblem(rule, markets, account)
   if (problem !== null) throw new Error(problem)
   if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
     throw new Error("The reaction time has to be zero or more.")
@@ -79,26 +114,64 @@ export function runBacktest(input: BacktestInput): BacktestResult {
       "This rule counts as a try itself, so there is at least one."
     )
 
-  const isUpdown = rule.market === "updown"
-  const { nights } = learnFrom(null, oddsUsed(rule) === "blended" ? known : [])
-  const settings: Omit<ReplaySettings, "trust" | "isQuiet"> = {
-    rule,
-    delayMs: reaction.delayMs,
-    fees: input.fees ?? STANDARD_FEES,
-    bands: input.bands ?? (isUpdown ? FINE_TAILS : WHOLE_CENTS),
+  const usesBlend = oddsUsed(rule) === "blended"
+  // An account that sizes by the edge reads the blended odds, whatever the rule itself reads.
+  const accountBlends =
+    usesBlend ||
+    (account?.money.sizing.kind === "kelly" && rule.entry.kind !== "edge")
+  const learn = (blends: boolean) => learnFrom(null, blends ? known : []).nights
+  const nights = learn(usesBlend)
+  const accountNights = accountBlends === usesBlend ? nights : learn(true)
+  const eventsOf = newsOf(input.calendar ?? [])
+  const news = rule.filters.skipNews ? markets.map(eventsOf) : []
+  const settingsOn =
+    (trusted: typeof nights) =>
+    (market: MarketBars): ReplaySettings => {
+      const events = rule.filters.skipNews ? (eventsOf(market) ?? []) : []
+      return {
+        rule,
+        delayMs: reaction.delayMs,
+        fees: input.fees ?? STANDARD_FEES,
+        bands:
+          input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
+        trust: trustOn(trusted, market.openTs),
+        isQuiet: (ts) => isQuiet(events, ts),
+      }
+    }
+  const settingsOf = settingsOn(nights)
+
+  const wanted = new Set<MarketBars>()
+  const replays = markets.map((market) =>
+    replayMarket(
+      market,
+      account
+        ? {
+            ...settingsOf(market),
+            // Until a rule first asks for a size, it does the same whatever the size is.
+            sizeOf: (...asked) => {
+              wanted.add(market)
+              return entrySize(...asked)
+            },
+          }
+        : settingsOf(market)
+    )
+  )
+  return {
+    markets,
+    trades: replays.flatMap((replay) => replay.trades).sort(inOrder),
+    unfilled: replays.reduce((sum, replay) => sum + replay.unfilled, 0),
+    ignored: news.includes(null) ? ["skipNews"] : [],
+    wanted: [...wanted],
+    accountSettingsOf: settingsOn(accountNights),
   }
-  const news = rule.filters.skipNews
-    ? markets.map(newsOf(input.calendar ?? []))
-    : []
-  const replays = markets.map((market, i) => {
-    const events = news[i] ?? []
-    return replayMarket(market, {
-      ...settings,
-      trust: trustOn(nights, market.openTs),
-      isQuiet: (ts) => isQuiet(events, ts),
-    })
-  })
-  const trades = replays.flatMap((replay) => replay.trades).sort(inOrder)
+}
+
+/** Throws in plain words when the rule cannot be tested on this data. */
+export function runBacktest(input: BacktestInput): BacktestResult {
+  const { rule, reaction, dataset, locked, tried, account } = input
+  const run = replayAll(input)
+  const { markets, trades } = run
+  const isUpdown = rule.market === "updown"
 
   const split = halfway(markets)
   const all = summarize(trades)
@@ -107,6 +180,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
   const needed = neededT(tried, all.days)
 
   const start = markets.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
+  const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), start)
   const closeOf = new Map(markets.map((one) => [one.ticker, one.closeTs]))
   const secondsLeft = ({ ticker, entryTs }: BacktestTrade): number =>
     ((closeOf.get(ticker) ?? entryTs) - entryTs) / 1_000
@@ -126,11 +200,24 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     bySecondsLeft: ranges(trades, isUpdown ? 60 : 300, secondsLeft),
     equity: equity(trades, start),
     trades: trades.slice(-MAX_TRADES),
-    unfilled: replays.reduce((sum, replay) => sum + replay.unfilled, 0),
+    unfilled: run.unfilled,
     verdict: judge(all, firstHalf, secondHalf, needed),
     tried,
     neededT: needed,
-    ignored: news.includes(null) ? ["skipNews"] : [],
+    ignored: run.ignored,
+    ...(account && {
+      account: runAccount({
+        rule,
+        markets: run.wanted,
+        from: start,
+        to: end,
+        settings: account,
+        fees: input.fees ?? STANDARD_FEES,
+        start: (market, hooks) =>
+          startReplay(market, { ...run.accountSettingsOf(market), ...hooks }),
+        seed: input.seed ?? FIRST_SEED,
+      }),
+    }),
   }
 }
 
@@ -170,10 +257,12 @@ function oddsUsed({ entry, size }: Rule): "model" | "blended" | null {
 /**
  * Why a rule cannot be tested on these markets, in words for its owner. Null when
  * it can. A rule that acts between two bars would get an answer that means nothing.
+ * With an account, also why that account cannot trade the rule.
  */
 export function backtestProblem(
   rule: Rule,
-  all: readonly MarketBars[]
+  all: readonly MarketBars[],
+  account?: AccountSettings
 ): string | null {
   const parsed = parseRule(rule)
   if (!parsed.ok)
@@ -182,6 +271,12 @@ export function backtestProblem(
   if (markets.length === 0) return "There is no data for this kind of market."
   if (oddsUsed(rule) !== null && !markets.some(hasOwnOdds))
     return "This rule needs ktrader's own odds, and this data comes without them."
+  if (account) {
+    const unfit = accountProblem(account)
+    if (unfit !== null) return unfit
+    if (account.money.sizing.kind === "kelly" && !markets.some(hasOwnOdds))
+      return "Sizing by the edge needs ktrader's own odds, and this data comes without them. Choose another size for the trades."
+  }
 
   const { entry, order, exit } = rule
   const step = markets.reduce((ms, one) => Math.max(ms, one.stepMs), 0) / 1_000
