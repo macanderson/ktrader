@@ -48,10 +48,10 @@ describe("the registry", () => {
       expect(isValid(field, field.default), field.key).toBe(true)
   })
 
-  it("keeps the names and defaults that browsers have saved", () => {
+  it("starts with $100, and with the share of the Kelly stake that the bot starts with", () => {
     expect(DEFAULT_SETTINGS).toEqual({
-      bankroll: 1_000 * DOLLAR,
-      risk: 1_000,
+      bankroll: 100 * DOLLAR,
+      risk: 5_000,
       maxTrade: 0,
       sound: false,
       notifications: false,

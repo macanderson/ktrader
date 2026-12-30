@@ -73,17 +73,17 @@ test("the account menu leads to the settings, a screen without the app around it
   await expectLive(page)
 })
 
-test("a bankroll and a size count at once and is still there after a reload", async ({
+test("a bankroll and a size count at once and are still there after a reload", async ({
   page,
 }) => {
   await openPage(page, "/settings/position-size")
-  await expect(bankroll(page)).toHaveValue("1,000")
-  await expect(atRisk(page)).toHaveText("$100.00")
+  await expect(bankroll(page)).toHaveValue("100")
+  await expect(atRisk(page)).toHaveText("$50.00")
 
   await bankroll(page).fill("$2,500")
   await bankroll(page).press("Enter")
   await expect(bankroll(page)).toHaveValue("2,500")
-  await expect(atRisk(page)).toHaveText("$250.00")
+  await expect(atRisk(page)).toHaveText("$1,250.00")
   await share(page).fill("100")
   await share(page).press("Enter")
   await expect(atRisk(page)).toHaveText("$2,500.00")
@@ -111,10 +111,10 @@ test("an amount that makes no sense is explained and changes nothing", async ({
     await bankroll(page).blur()
     await expect(bankroll(page)).toHaveAccessibleDescription(words)
     await expect(bankroll(page)).toHaveAttribute("aria-invalid", "true")
-    await expect(atRisk(page)).toHaveText("$100.00")
+    await expect(atRisk(page)).toHaveText("$50.00")
   }
   await bankroll(page).press("Escape")
-  await expect(bankroll(page)).toHaveValue("1,000")
+  await expect(bankroll(page)).toHaveValue("100")
 })
 
 test("alerts are switched on for this browser and stay on", async ({

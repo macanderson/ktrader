@@ -1,6 +1,8 @@
 /** The way of a bankroll from the settings page to a suggested size: store, message, session, engine. */
 import type { Desk, LiveEvent } from "@ktrader/core"
 import { market, OPEN } from "@ktrader/core/flow/testing"
+import { score } from "@ktrader/core/decide"
+import { sizesOf } from "@ktrader/core/live/risk-profile"
 import { learnedWith } from "@ktrader/core/learning/testing"
 import { DOLLAR } from "@ktrader/core/units"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -50,6 +52,42 @@ function cheapWindow(engine: Intake): void {
   ]
   events.forEach((event) => engine.push(event))
 }
+
+it("the settings somebody starts with have room for a trade at the smallest edge", () => {
+  const { bankroll, risk } = createSettingsStore(null).get()
+  const { bankroll: money, kellyShare, maxTrade } = sizesOf({ bankroll, risk })
+  expect([money, kellyShare, maxTrade]).toEqual([100 * DOLLAR, 0.5, null])
+  const now = OPEN + 5 * MINUTE
+  for (const price of [1_000, 2_500, 5_000, 7_500, 9_000]) {
+    const spec = market()
+    const { ticker } = spec
+    const fee = (0.07 * price * (10_000 - price)) / 10_000
+    const { verdict } = score({
+      now,
+      spec,
+      quote: {
+        ticker,
+        ts: now,
+        bid: price - 100,
+        bidQty: 100_000,
+        ask: price,
+        askQty: 100_000,
+        last: null,
+      },
+      fair: { ticker, ts: now, yes: 0.5, expected: 0, sd: 1, z: 0 },
+      // Worth one cent more than it costs with its fee, and a hair.
+      blended: (price + fee + 101) / 10_000,
+      modelWeight: 1,
+      oddsError: 0,
+      newsWindow: false,
+      atRisk: 0,
+      bankroll: money,
+      kellyShare,
+      maxTrade,
+    })
+    expect(verdict.kind, `at ${price / 100}¢`).toBe("trade")
+  }
+})
 
 it("a changed bankroll changes the suggested number of contracts at once", () => {
   const settings = createSettingsStore(null)
