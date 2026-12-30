@@ -159,7 +159,7 @@ export const SHORTEST_TOKEN = 32
 
 /**
  * Whether a request carries the token of the owner's own programs: the CLI, and other
- * agents over MCP. It opens the capabilities and nothing else, and it never approves.
+ * agents over MCP. It opens the capabilities and nothing else.
  */
 export async function carriesAgentToken(
   authorization: string | null,

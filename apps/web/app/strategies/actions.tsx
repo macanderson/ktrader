@@ -21,10 +21,16 @@ import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
 import { type BotSide, sidePath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
+import {
+  moveWords,
+  proposalTitle,
+  proposalWords,
+} from "@/components/strategy-results/recent-words"
 import { BOT_NAMES } from "@/components/strategy-results/words"
 
 import type { StrategiesRead } from "./load"
 import type { StrategyRef } from "./names"
+import type { Proposal } from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
@@ -35,8 +41,10 @@ interface Ended {
   text: string
 }
 
-async function assign(side: BotSide, strategy: StrategyRef): Promise<Ended> {
-  const command: BotCommand = { kind: "assign", strategy }
+const assign = (side: BotSide, strategy: StrategyRef): Promise<Ended> =>
+  send(side, { kind: "assign", strategy })
+
+async function send(side: BotSide, command: BotCommand): Promise<Ended> {
   const reply = await createApi((...asked) => fetch(...asked), side).command(
     command
   )
@@ -94,6 +102,14 @@ interface Asks {
   canAdd: boolean
 }
 
+const endsRun = (side: BotSide, paperRunEnds: string, yes: string): Asks => ({
+  side,
+  title: "End the paper run?",
+  text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
+  yes,
+  canAdd: false,
+})
+
 /** What `asksFirst` goes by. */
 type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
 
@@ -103,13 +119,7 @@ function asksFirst(
   { paperRunEnds, strategiesOn, canAdd }: Before
 ): Asks | null {
   if (side === "paper" && paperRunEnds !== null)
-    return {
-      side,
-      title: "End the paper run?",
-      text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
-      yes: "End the run and assign",
-      canAdd: false,
-    }
+    return endsRun(side, paperRunEnds, "End the run and assign")
   const count = strategiesOn[side]
   const isOne = count < 2
   if (isOne && !canAdd[side]) return null
@@ -194,47 +204,170 @@ export function AssignButtons({
       >
         {ended?.text}
       </p>
-      <Dialog
-        open={isAsking}
-        onOpenChange={(isOpen) => {
-          if (!isOpen && busy === null) setAsking(false)
-        }}
-      >
-        {asks !== null && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{asks.title}</DialogTitle>
-              <DialogDescription>{asks.text}</DialogDescription>
-            </DialogHeader>
-            <Problem problem={ended?.ok === false ? ended.text : null} />
-            <DialogFooter>
-              <NotNow />
-              {asks.canAdd && (
-                <Link
-                  href={sidePath(asks.side, "setup")}
-                  className={cn(
-                    buttonVariants({ variant: "outline" }),
-                    "touch-target"
-                  )}
-                >
-                  Change the strategies
-                </Link>
-              )}
-              <Button
-                disabled={busy !== null}
-                onClick={() =>
-                  void send(asks.side).then(({ ok }) => {
-                    if (ok) setAsking(false)
-                  })
-                }
-                className="touch-target"
+      <AskDialog
+        asks={asks}
+        isOpen={isAsking}
+        isBusy={busy !== null}
+        problem={ended?.ok === false ? ended.text : null}
+        close={() => setAsking(false)}
+        onYes={(side) => send(side)}
+      />
+    </div>
+  )
+}
+
+/** Asks what `asks` says, and closes once the answer worked. */
+function AskDialog({
+  asks,
+  isOpen,
+  isBusy,
+  problem,
+  close,
+  onYes,
+}: {
+  asks: Asks | null
+  isOpen: boolean
+  isBusy: boolean
+  problem: string | null
+  close: () => void
+  onYes: (side: BotSide) => Promise<Ended>
+}) {
+  return (
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next && !isBusy) close()
+      }}
+    >
+      {asks !== null && (
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{asks.title}</DialogTitle>
+            <DialogDescription>{asks.text}</DialogDescription>
+          </DialogHeader>
+          <Problem problem={problem} />
+          <DialogFooter>
+            <NotNow />
+            {asks.canAdd && (
+              <Link
+                href={sidePath(asks.side, "setup")}
+                className={cn(
+                  buttonVariants({ variant: "outline" }),
+                  "touch-target"
+                )}
               >
-                {busy === null ? asks.yes : "Assigning"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+                Change the strategies
+              </Link>
+            )}
+            <Button
+              disabled={isBusy}
+              onClick={() =>
+                void onYes(asks.side).then(({ ok }) => {
+                  if (ok) close()
+                })
+              }
+              className="touch-target"
+            >
+              {isBusy ? "Assigning" : asks.yes}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
+  )
+}
+
+/**
+ * What the last days propose, each with the one press that carries it out. Nothing else
+ * sends a proposal's command: no timer, no job and no load of the page.
+ */
+export function Proposals({
+  proposals,
+  paperRunEnds,
+}: Pick<StrategiesRead, "proposals" | "paperRunEnds">) {
+  const { busy, ended, isReading, run, forget } = useRequest()
+  // The proposal that would end the paper run. It stays when the dialog closes, as `asks` above.
+  const [asked, setAsked] = React.useState<Proposal | null>(null)
+  const [isAsking, setAsking] = React.useState(false)
+  const move = ({ key, side, command }: Proposal): Promise<Ended> =>
+    run(key, () => send(side, command))
+  return (
+    <div className="grid gap-5">
+      {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
+      <p
+        aria-live="polite"
+        className={cn(
+          "text-ui font-medium",
+          ended === null && "sr-only",
+          ended?.ok === false && "text-destructive"
         )}
-      </Dialog>
+      >
+        {ended?.text}
+      </p>
+      {proposals.length === 0 ? (
+        <p className="text-ui text-muted-foreground">
+          Nothing to propose now. For every strategy that your bots trade, no
+          other version of it was surely better in the last days.
+        </p>
+      ) : (
+        <ul className="grid gap-5">
+          {proposals.map((proposal) => {
+            const { key, side } = proposal
+            const runEnds = side === "paper" ? paperRunEnds : null
+            const title = proposalTitle(proposal)
+            return (
+              <li
+                key={key}
+                className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
+              >
+                <div className="grid gap-1">
+                  <p className="text-ui text-muted-foreground">
+                    For the {BOT_NAMES[side]}
+                  </p>
+                  <h3 className="text-lg headline">{title}</h3>
+                </div>
+                {proposalWords(proposal).map((words) => (
+                  <p key={words} className="max-w-[75ch] text-ui">
+                    {words}
+                  </p>
+                ))}
+                <p className="max-w-[75ch] text-ui text-muted-foreground">
+                  {runEnds ??
+                    "Everything else stays: the other strategies, the coins, the shares, and the money settings. A bot that is on changes over by itself."}
+                </p>
+                <div>
+                  <Button
+                    disabled={busy !== null || isReading}
+                    aria-label={`${moveWords(side)}: ${title}`}
+                    onClick={() => {
+                      if (runEnds === null) return void move(proposal)
+                      forget()
+                      setAsked(proposal)
+                      setAsking(true)
+                    }}
+                    className="touch-target"
+                  >
+                    {busy === key ? "Moving" : moveWords(side)}
+                  </Button>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <AskDialog
+        asks={
+          asked &&
+          endsRun(asked.side, paperRunEnds ?? "", "End the run and move")
+        }
+        isOpen={isAsking}
+        isBusy={busy !== null}
+        problem={ended?.ok === false ? ended.text : null}
+        close={() => setAsking(false)}
+        onYes={() =>
+          asked ? move(asked) : Promise.resolve({ ok: true, text: "" })
+        }
+      />
     </div>
   )
 }

@@ -1,7 +1,7 @@
 /**
- * Every change that an agent can make or ask for. Each `prepare` says in plain words what will happen
- * and changes nothing. `approve.ts` compares it with a second one before it calls `run`,
- * so every fact that the yes rests on belongs into the details, and nothing that moves by
+ * Every change that an agent can make. Each `prepare` says in plain words what will happen
+ * and changes nothing. `carry.ts` compares it with a second one before it calls `run`, so
+ * every fact that the change rests on belongs into the details, and nothing that moves by
  * itself. `run` goes through the same services as the pages.
  */
 import { CENT, DOLLAR } from "@ktrader/core/units"

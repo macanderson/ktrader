@@ -55,7 +55,7 @@ import { describe, expect, it } from "vitest"
 import type { BotCommand, BotReading } from "../../bot/api"
 import { setupWords } from "../../bot/setup-words"
 import { LIMIT_FIELDS } from "../../bot/limits"
-import { keptRef, type SetLeg } from "../../bot/plan-set"
+import { keptRef, planKey, type SetLeg } from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"
 import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
@@ -1136,6 +1136,61 @@ describe("a command", () => {
       valueOf(await sendCommand(fresh, { kind: "assign_set", legs })).reading
         .control.plan
     ).toMatchObject({ kind: "set" })
+  })
+
+  it("refuses a change that was made for another plan, and leaves the plan as it is", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    const planNow = async () => valueOf(await readBot(tools)).control.plan
+    const both = [
+      setLeg("btc", "KXBTC15M", 0.5),
+      setLeg("eth", "KXETH15M", 0.25),
+    ]
+    valueOf(await sendCommand(tools, { kind: "assign_set", legs: both }))
+    // Two changes made for one plan: the second would undo the first.
+    const onPlan = planKey(await planNow())
+    const [btc, eth] = both.map(({ id }) => ({
+      kind: "assign_set",
+      onPlan,
+      legs: both.map((leg) =>
+        leg.id === id ? { ...leg, strategy: "version:learned-odds@2" } : leg
+      ),
+    }))
+    valueOf(await sendCommand(tools, btc))
+    const after = await planNow()
+    for (const late of [
+      eth,
+      { kind: "assign", strategy: "version:learned-odds@2", onPlan },
+      { kind: "assign", strategy: "version:learned-odds@2", onPlan: "none" },
+    ])
+      expect(await sendCommand(tools, late)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "plan_changed" },
+      })
+    expect(await planNow()).toEqual(after)
+    // A check that cannot be read is not left out.
+    expect(await sendCommand(tools, { ...eth, onPlan: 7 })).toMatchObject({
+      ok: false,
+      status: 400,
+    })
+    // Made for the plan of now, or for any plan, it goes through.
+    valueOf(await sendCommand(tools, { ...eth, onPlan: planKey(after) }))
+    expect(await planNow()).not.toEqual(after)
+    valueOf(
+      await sendCommand(tools, {
+        kind: "assign",
+        strategy: "version:learned-odds@2",
+      })
+    )
+    // A bot that was assigned nothing has a name for that too.
+    valueOf(
+      await sendCommand(bench(), {
+        kind: "assign",
+        strategy: "version:learned-odds@2",
+        onPlan: "none",
+      })
+    )
   })
 
   it("assigns a part that grows only to a bot that knows the field", async () => {
