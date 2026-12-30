@@ -17,22 +17,26 @@ export function fakeCharts(
   decimals = 2
 ): Pick<KalshiRest, "read"> {
   const perDollar = 10 ** decimals
-  /** What a chart shows for the second that starts at `t`: the mean of 60 readings. */
-  const average = (t: number): number => {
-    let steps = 0
-    for (let ago = 0; ago < 60; ago++)
-      steps += Math.round(price(t + SECOND - ago * SECOND) * perDollar)
-    return steps / (60 * perDollar)
+  /** What a chart shows for the `count` seconds that begin at `from`: for each the mean of 60 readings. */
+  const averages = (from: number, count: number): number[] => {
+    const readings = Array.from({ length: count + 59 }, (_, i) =>
+      Math.round(price(from + (i - 58) * SECOND) * perDollar)
+    )
+    let steps = readings.slice(0, 59).reduce((sum, one) => sum + one, 0)
+    return Array.from({ length: count }, (_, i) => {
+      steps += (readings[i + 59] ?? 0) - (readings[i - 1] ?? 0)
+      return steps / (60 * perDollar)
+    })
   }
   return {
     read: (_, { params } = {}) => {
       const closeTs = closeOf(params?.event_ticker ?? "") ?? NaN
       if (missing(closeTs)) return Promise.reject(new Error("No answer."))
-      const end = Math.min(closeTs, now) - SECOND
-      const timeseries = Array.from({ length: POINTS }, (_, i) => {
-        const t = end - (POINTS - 1 - i) * SECOND
-        return { t, v: average(t) }
-      })
+      const first = Math.min(closeTs, now) - POINTS * SECOND
+      const timeseries = averages(first, POINTS).map((v, i) => ({
+        t: first + i * SECOND,
+        v,
+      }))
       return Promise.resolve({
         live_data: { details: { maturity_ts_ms: closeTs, timeseries } },
       })
