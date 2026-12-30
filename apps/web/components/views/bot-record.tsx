@@ -441,8 +441,8 @@ export function Runs({
             {
               head: "Started",
               cell: ({ startedTs, endedTs, stopReason }) => (
-                <span className="whitespace-nowrap">
-                  <span className="block font-medium tabular-nums">
+                <span>
+                  <span className="block font-medium whitespace-nowrap tabular-nums">
                     {momentWords(startedTs)}
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -462,9 +462,14 @@ export function Runs({
               head: "Orders",
               numeric: true,
               cell: ({ sent, filled }) => (
-                <span className="whitespace-nowrap">
-                  {count(sent)} sent, {count(filled)} filled
-                </span>
+                <>
+                  <span className="block whitespace-nowrap">
+                    {count(sent)} sent
+                  </span>
+                  <span className="block whitespace-nowrap">
+                    {count(filled)} filled
+                  </span>
+                </>
               ),
             },
             {

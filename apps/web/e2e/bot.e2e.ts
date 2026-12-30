@@ -1117,6 +1117,10 @@ test.describe("Bot", () => {
       )
       await stop.getByRole("button", { name: "Not now" }).click()
       await expect(stop).toHaveCount(0)
+      // The button is on the screen of a phone too, without scrolling sideways.
+      await expect(
+        panel(main, "Runs").getByRole("button", { name: /^Show the run of/ })
+      ).toBeInViewport({ ratio: 1 })
       await looksRight(page, `kit-${name}-history`)
       await show(main, "Setup")
       await looksRight(page, `kit-${name}-setup`)
