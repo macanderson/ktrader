@@ -194,6 +194,11 @@ Rules that every use of the watch keeps:
   `addGapDay` returns. What is stored follows from the saved days, so a lost document is read again and comes
   out the same. A sign that is not fed is silent, and silence is not good news: `/api/jobs/health` names the
   series of a sign that has saved days left (`docs/jobs.md`).
+- **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
+  setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
+  and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
+  `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
+  document of the watch goes into `WATCH` there.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
