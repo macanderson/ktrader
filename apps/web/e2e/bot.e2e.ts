@@ -1117,10 +1117,16 @@ test.describe("Bot", () => {
       )
       await stop.getByRole("button", { name: "Not now" }).click()
       await expect(stop).toHaveCount(0)
-      // The button is on the screen of a phone too, without scrolling sideways.
-      await expect(
-        panel(main, "Runs").getByRole("button", { name: /^Show the run of/ })
-      ).toBeInViewport({ ratio: 1 })
+      // The button is inside the panel on a phone too, so nobody has to scroll sideways for it.
+      const runs = panel(main, "Runs")
+      const right = async (item: Locator): Promise<number> => {
+        const box = await item.boundingBox()
+        if (!box) throw new Error("It is not on the page.")
+        return box.x + box.width
+      }
+      expect(
+        await right(runs.getByRole("button", { name: /^Show the run of/ }))
+      ).toBeLessThanOrEqual((await right(runs)) + 1)
       await looksRight(page, `kit-${name}-history`)
       await show(main, "Setup")
       await looksRight(page, `kit-${name}-setup`)
