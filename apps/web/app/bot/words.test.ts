@@ -18,6 +18,10 @@ import {
   type SignalLine,
 } from "@ktrader/core"
 import {
+  countMarket,
+  openPaperRecord,
+} from "@ktrader/core/go-live/paper-record"
+import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
   paperRunMoney,
@@ -193,6 +197,21 @@ describe("the headline", () => {
   it("says that a run of the older version goes on with its old sizes, and what takes the new ones", () => {
     expect(said({ oldSizes: true }).lines).toContain(OLD_SIZES)
     expect(said({}).lines).not.toContain(OLD_SIZES)
+  })
+
+  it("says which coins have no nightly numbers yet, and not beside a problem that holds up everything", () => {
+    const nights = { KXBTC15M: NOW - HOUR, KXETH15M: null }
+    const without =
+      "There are no nightly numbers for Ethereum yet, so a strategy that goes by them buys nothing there."
+    expect(said({ nights }).lines.slice(1)).toEqual([
+      "Trading on paper money.",
+      without,
+    ])
+    const problem = "No prices have arrived for 20 seconds."
+    expect(said({ nights, problem }).lines.slice(1)).toEqual([
+      "Trading on paper money.",
+      `It opens nothing new right now. ${problem}`,
+    ])
   })
 
   it("says plainly that a silent bot is not running, whatever it said last", () => {
@@ -545,14 +564,42 @@ describe("the paper run", () => {
     expect(words({}, OLD)[0]).toContain("began with the lines of before")
   })
 
-  it("tells a verdict as it was given, with the orders since the one before", () => {
-    expect(verdictWords(verdict, true)).toEqual([
+  it("tells a verdict as it was given, with its newest orders by themselves", () => {
+    expect(verdictWords(verdict)).toEqual([
       "1,003 orders on 98 days. +1.42¢ a contract, give or take 3.40¢. Largest fall $1,900.",
     ])
     const since = { ...each(1_500, 1, -5_000), margin: null }
-    expect(verdictWords({ ...verdict, since }, false)[1]).toBe(
-      "The 1,500 orders since the verdict before: −0.50¢ a contract."
-    )
+    expect(
+      verdictWords({ ...verdict, ...each(2_503, 99, 2_700), since })[1]
+    ).toBe("The 1,500 orders after the first 1,003: −0.50¢ a contract.")
+  })
+
+  it("counts the newest orders from the last verdict by orders, not from a deep fall", () => {
+    /** The second lines of all verdicts. Each step is one market: its orders, and the cents that each contract made. */
+    const newest = (...steps: [orders: number, cents: number][]) =>
+      steps
+        .reduce(
+          (record, [orders, cents]) =>
+            countMarket(record, {
+              ts: NOW,
+              closeTs: NOW,
+              orders,
+              qty: orders * 10_000,
+              pnl: orders * cents * DOLLAR,
+            }),
+          openPaperRecord(START)
+        )
+        .verdicts.map((one) => [one.result, verdictWords(one)[1]])
+    expect(newest([1_000, 2], [700, -6], [800, 2])).toEqual([
+      ["passed", undefined],
+      ["fell", "The 700 orders after the first 1,000: −6.00¢ a contract."],
+      ["missed", "The 1,500 orders after the first 1,000: −1.73¢ a contract."],
+    ])
+    // The fall came first, so the verdict after it still looks at every order.
+    expect(newest([700, -6], [300, 2])).toEqual([
+      ["fell", undefined],
+      ["missed", undefined],
+    ])
   })
 
   it("is what the bot is on, or what waits for a start", () => {
@@ -820,6 +867,9 @@ describe("what an action will do", () => {
     ).toBe(
       "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
+    expect(
+      startReal({ ...REAL_LIMITS, maxOrderContracts: 0.29 }, twenty)[1]
+    ).toContain("An order is for 0.29 contracts at most.")
     // Where the stake does not follow the measured edge, nothing says that it does.
     const fixed = { ...REAL_MONEY, edge: { ...DEFAULT_EDGE, follows: false } }
     expect(startReal(REAL_LIMITS, fixed)[1]).toBe(
@@ -1059,6 +1109,25 @@ describe("a line of the signal log", () => {
     ).toEqual({
       title: "Filled 10 contracts for the signal in line 9",
       detail: "YES price 63¢, fee $0.17, as the order that took.",
+    })
+    // 0.07 x 0.63 x 0.37 x 0.16 is a quarter of a cent.
+    expect(
+      logWords(
+        entryOf(10, {
+          kind: "fill",
+          ts: NOW,
+          signal: 9,
+          clientId: "run-1-2",
+          price: 6_300,
+          qty: 16,
+          fee: 2_611,
+          maker: false,
+          fillTs: NOW - 40,
+        })
+      )
+    ).toEqual({
+      title: "Filled 0.16 contracts for the signal in line 9",
+      detail: "YES price 63¢, fee under 1¢, as the order that took.",
     })
     expect(
       logWords(
@@ -1598,6 +1667,13 @@ describe("a line of the list of commands", () => {
       "Assign Learned odds 2: every minute"
     )
     expect(assigned("saved:mine")).toBe("Assign a rule of your own")
+    const over = {
+      kind: "start_over",
+      strategy: "version:learned-odds@2",
+    } as const
+    expect(commandWords(entry(over, null)).title).toBe(
+      "Start over with $100 on Learned odds 2: every minute"
+    )
     const { openedTs: _, ...money } = DEFAULT_MONEY
     const set = { kind: "money", money, limits: DEFAULT_LIMITS } as const
     expect(commandWords(entry({ ...set, newAccount: false }, null)).title).toBe(

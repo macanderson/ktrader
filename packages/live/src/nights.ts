@@ -1,0 +1,163 @@
+/**
+ * The nights of a coin: the numbers of its price model, learned again at every
+ * midnight UTC. One document per coin, "model/nights/<coin>.json".
+ *
+ * `jobs/nights.ts` makes them. Only rules that ask for them go by them
+ * (`entry.numbers`). Everything else keeps the coin's fixed numbers.
+ *
+ * A night is never changed once it is there, because odds were worked out with it.
+ */
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import { modelOf } from "@ktrader/core/pricing/volatility-coins"
+import type { DocumentStore, JsonDocument } from "@ktrader/db"
+import { jsonDocument, updateDocument } from "@ktrader/db"
+import {
+  isAmount,
+  isCount,
+  isMoment,
+  isNumber,
+  listOf,
+  recordOf,
+  shape,
+} from "@ktrader/db/check"
+import type { Check } from "@ktrader/db/check"
+
+import { midnightBefore } from "./nightly-odds"
+
+const DAY = 86_400_000
+/** More than any rule that is replayed needs: the odds of older days are saved with their markets. */
+const NIGHTS = 200
+
+export interface CoinNights {
+  /** Midnight UTC of the newest night. */
+  through: number
+  /** Oldest first, at least one. */
+  nights: ModelNight[]
+}
+
+const isPositive: Check<number> = (value): value is number =>
+  isAmount(value) && value > 0
+
+const listOfLength =
+  <T>(check: Check<T>, length: number): Check<T[]> =>
+  (value): value is T[] =>
+    listOf(check)(value) && value.length === length
+
+/** A night has to fit the coin's fixed numbers, whose place it takes. */
+function nightCheck(coin: string): Check<ModelNight> | null {
+  const model = modelOf(coin)
+  if (!model) return null
+  const isNight = shape<ModelNight>({
+    ts: isMoment,
+    hours: listOfLength(isPositive, model.hours.length),
+    minutes: listOfLength(isPositive, model.minutes.length),
+    horizons: listOfLength(
+      shape<ModelNight["horizons"][number]>({
+        minutes: isCount,
+        weights: listOfLength(isNumber, model.lags.length + 1),
+      }),
+      model.horizons.length
+    ),
+  })
+  return (value): value is ModelNight =>
+    isNight(value) &&
+    value.horizons.every(
+      ({ minutes }, i) => minutes === model.horizons[i]?.minutes
+    )
+}
+
+function documentOf(coin: string): JsonDocument<CoinNights> {
+  const isNight = nightCheck(coin)
+  const isSaved =
+    isNight && shape<CoinNights>({ through: isMoment, nights: listOf(isNight) })
+  return jsonDocument(`model/nights/${coin}.json`, (saved) =>
+    isSaved?.(saved) && saved.nights.at(-1)?.ts === saved.through ? saved : null
+  )
+}
+
+/** Null when there is no usable document. */
+export const readNights = async (
+  store: DocumentStore,
+  coin: string
+): Promise<CoinNights | null> => (await documentOf(coin).load(store)).value
+
+/** The nights of a coin until its night just before `closeTs`, or as far as they go, oldest first. Null when it has none. */
+export type NightsOf = (
+  coin: string,
+  closeTs: number
+) => Promise<readonly ModelNight[] | null>
+
+/**
+ * The nights for whoever prices past markets. Keep the function: a night never changes,
+ * so a coin's document is read again only when it lacked the night that is wanted.
+ */
+export function createNightsOf(open: () => DocumentStore): NightsOf {
+  const known = new Map<string, CoinNights>()
+  return async (coin, closeTs) => {
+    const before = known.get(coin)
+    if (before && before.through >= midnightBefore(closeTs))
+      return before.nights
+    const saved = await readNights(open(), coin)
+    if (saved) known.set(coin, saved)
+    return saved?.nights ?? null
+  }
+}
+
+/** Adds the nights that are not there yet. One that is there stays as it is. */
+export async function addNights(
+  store: DocumentStore,
+  coin: string,
+  nights: readonly ModelNight[]
+): Promise<void> {
+  await updateDocument(store, documentOf(coin), (saved) => {
+    const before = saved?.nights ?? []
+    const known = new Set(before.map(({ ts }) => ts))
+    const added = nights.filter(({ ts }) => !known.has(ts))
+    if (added.length === 0) return null
+    const all = [...before, ...added].sort((a, b) => a.ts - b.ts).slice(-NIGHTS)
+    return { through: all.at(-1)?.ts ?? 0, nights: all }
+  })
+}
+
+/**
+ * "jobs/nights.json": how far the nights have come. It is small, so whoever waits for
+ * a night looks here and reads the nights themselves only when there is a new one.
+ */
+export interface NightsState {
+  /** By coin: the newest night in its document. */
+  nights: Record<string, number>
+  /** By coin: the last day of its index that did not load, by its last midnight, and when that was first so. */
+  stuck: Record<string, { to: number; since: number }>
+}
+
+const isState = shape<NightsState>({
+  nights: recordOf(isMoment),
+  stuck: recordOf(shape({ to: isMoment, since: isMoment })),
+})
+const stateDocument = jsonDocument<NightsState>("jobs/nights.json", (saved) =>
+  isState(saved) ? saved : null
+)
+
+export const readNightsState = async (
+  store: DocumentStore
+): Promise<NightsState> =>
+  (await stateDocument.load(store)).value ?? { nights: {}, stuck: {} }
+
+/** Adds to what the state says about single coins. */
+export const rememberNights = (
+  store: DocumentStore,
+  { nights, stuck }: Partial<NightsState>
+): Promise<void> =>
+  updateDocument(store, stateDocument, (saved) => ({
+    nights: { ...saved?.nights, ...nights },
+    stuck: { ...saved?.stuck, ...stuck },
+  }))
+
+/** The midnight at which the newest night of a coin stops to hold. 0 when it has none. */
+export const nightsHoldUntil = (
+  { nights }: Pick<NightsState, "nights">,
+  coin: string
+): number => {
+  const newest = nights[coin]
+  return newest === undefined ? 0 : newest + DAY
+}

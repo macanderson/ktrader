@@ -1,5 +1,81 @@
 {
   "leftAt": 1799168522556,
+  "odds": 0.93,
+  "minutes": [
+    {
+      "prices": [
+        ["KXBTC15M-27JAN051215-15", 72, 74, 50],
+        ["KXBTC15M-27JAN051214-14", 69, 71, 50]
+      ],
+      "orders": [
+        {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "book": "bid",
+          "price": 7400,
+          "qty": 1000
+        },
+        {
+          "ticker": "KXBTC15M-27JAN051214-14",
+          "book": "bid",
+          "price": 7100,
+          "qty": 1000
+        }
+      ]
+    },
+    {
+      "prices": [
+        ["KXBTC15M-27JAN051215-15", 66, 68, 30],
+        ["KXBTC15M-27JAN051214-14", 78, 80, 12]
+      ],
+      "orders": [
+        {
+          "ticker": "KXBTC15M-27JAN051214-14",
+          "book": "bid",
+          "price": 8000,
+          "qty": 1000
+        }
+      ]
+    },
+    {
+      "prices": [
+        ["KXBTC15M-27JAN051215-15", 60, 62, 50],
+        ["KXBTC15M-27JAN051214-14", 60, 62, 50]
+      ],
+      "orders": []
+    },
+    {
+      "settles": ["KXBTC15M-27JAN051214-14", "yes"],
+      "prices": [["KXBTC15M-27JAN051215-15", 81, 83, 50]],
+      "orders": [
+        {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "book": "bid",
+          "price": 8300,
+          "qty": 1000
+        }
+      ]
+    },
+    {
+      "prices": [["KXBTC15M-27JAN051215-15", 74, 76, 50]],
+      "orders": [
+        {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "book": "bid",
+          "price": 7600,
+          "qty": 1000
+        }
+      ]
+    }
+  ],
+  "end": {
+    "runId": "mmyiyg514",
+    "state": "running",
+    "cash": 974758740,
+    "pnlRun": 6058740,
+    "held": {
+      "KXBTC15M-27JAN051215-15": 4000
+    }
+  },
   "documents": {
     "bot/owner/real/commands/2027-01.json": {
       "entries": [

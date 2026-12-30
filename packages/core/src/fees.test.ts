@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import { cashChange, feePerContract, tradeFee } from "./fees"
 import type { FeeSchedule } from "./market"
-import { parsePrice, parseQty, priceFromCents, qtyFromContracts } from "./units"
+import {
+  MOST_QTY,
+  parsePrice,
+  parseQty,
+  priceFromCents,
+  qtyFromContracts,
+} from "./units"
 
 const plain: FeeSchedule = { kind: "quadratic", multiplier: 1 }
 const withMaker: FeeSchedule = {
@@ -90,6 +96,53 @@ describe("tradeFee", () => {
         expect(tradeFee(price, qty, plain, "taker")).toBe(exact)
       }
     }
+  })
+})
+
+describe("tradeFee of a very large order", () => {
+  /** The fee as whole-number arithmetic gives it. `quarters` is the share of the full fee, in quarters. */
+  const exactly = (price: number, qty: number, quarters = 4): number => {
+    const top =
+      7n *
+      BigInt(quarters) *
+      BigInt(qty) *
+      BigInt(price) *
+      BigInt(10_000 - price)
+    return Number((top + 3_999_999n) / 4_000_000n)
+  }
+  /** Around a million contracts, around a billion, and the most there can be. */
+  const sizes = [
+    51_471_000,
+    51_471_001,
+    99_999_999,
+    100_000_001,
+    123_456_789_012,
+    MOST_QTY,
+  ]
+
+  it("is exact for every price, up to the most contracts that can be counted", () => {
+    for (const qty of sizes)
+      for (let price = 1; price < 10_000; price += 7)
+        expect(tradeFee(price, qty, plain, "taker")).toBe(exactly(price, qty))
+  })
+
+  it("refuses more than can be counted, and what is no number", () => {
+    for (const qty of [MOST_QTY + 1, Infinity, NaN])
+      expect(() => tradeFee(5_000, qty, plain, "taker")).toThrow(
+        "order too large to price exactly"
+      )
+  })
+
+  it("is exact for a share of the fee too", () => {
+    for (const qty of sizes)
+      for (const price of [1, 10, 333, 5_000, 5_001, 9_990, 9_999]) {
+        expect(tradeFee(price, qty, withMaker, "maker")).toBe(
+          exactly(price, qty, 1)
+        )
+        expect(tradeFee(price, qty, parlay, "maker")).toBe(
+          exactly(price, qty, 2)
+        )
+      }
   })
 })
 

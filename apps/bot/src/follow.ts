@@ -1,4 +1,5 @@
 /** Keeps the bot's desk on the series that its runs trade, and on those where it still holds something. */
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { modelProblem } from "@ktrader/core/pricing/volatility-coins"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
@@ -9,13 +10,17 @@ import { legsOfRun } from "./legs"
 import type { Log } from "./log"
 import type { Books } from "./saved"
 
-/** The series that the run that is on trades, as its plan says. None while no run is on. */
-export const seriesTraded = ({ run }: Pick<Books, "run">): string[] =>
-  run?.endedTs === null
-    ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
-        markets.map(({ series }) => series)
-      )
-    : []
+/** The strategies of the run that is on. None while no run is on. */
+export const legsTraded = ({
+  run,
+}: Pick<Books, "run">): readonly TradedLeg[] =>
+  run?.endedTs === null ? legsOfRun(run, DEFAULT_SERIES) : []
+
+/** The series that the run that is on trades, as its plan says. */
+export const seriesTraded = (books: Pick<Books, "run">): string[] =>
+  legsTraded(books).flatMap(({ markets }) =>
+    markets.map(({ series }) => series)
+  )
 
 /**
  * The series that one bot has to hear: those that its run trades, and those of the

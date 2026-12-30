@@ -38,6 +38,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/minute/route.ts": () => import("./minute/route"),
   "app/api/cron/news/route.ts": () => import("./news/route"),
   "app/api/cron/history/route.ts": () => import("./history/route"),
+  "app/api/cron/nights/route.ts": () => import("./nights/route"),
   "app/api/cron/archive/route.ts": () => import("./archive/route"),
   "app/api/cron/record/route.ts": () => import("./record/route"),
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
@@ -65,6 +66,11 @@ describe("vercel.json", () => {
       expect(
         readFileSync(inRoot(`app/api/cron/${job}/route.ts`), "utf8")
       ).toContain(`cronJob("${job}", maxDuration,`)
+  })
+
+  it("learns the numbers of a new night minutes after midnight", () => {
+    const nights = settings.crons.find(({ path }) => path.endsWith("/nights"))
+    expect(nights?.schedule).toBe("2,17,32,47 * * * *")
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

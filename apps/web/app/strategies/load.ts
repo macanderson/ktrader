@@ -282,10 +282,12 @@ async function readFollowed(
   viewer: Viewer
 ): Promise<FollowedBySeries> {
   const records = await Promise.all(
-    PAST_SERIES.map(async (series) => ({
-      series,
-      record: await readStrategies(store, viewer, series),
-    }))
+    PAST_SERIES.flatMap((series) =>
+      ([undefined, "nightly"] as const).map(async (numbers) => ({
+        series,
+        record: await readStrategies(store, viewer, series, numbers),
+      }))
+    )
   )
   const found: FollowedBySeries = new Map()
   for (const { series, record } of records)

@@ -387,6 +387,7 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
       learned: Object.fromEntries(PAST_SERIES.map((series) => [series, null])),
+      nights: {},
       datasets: {},
       archive: {},
     })

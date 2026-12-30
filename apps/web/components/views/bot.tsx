@@ -10,6 +10,7 @@ import {
   usesMoney,
 } from "@ktrader/core/bot"
 import { accountValue, DEFAULT_MONEY } from "@ktrader/core/money"
+import { contractsText } from "@ktrader/core/orders"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -26,7 +27,6 @@ import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   ago,
   cents,
-  contracts,
   dayOfYear,
   decimal,
   dollars,
@@ -57,6 +57,7 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
+import { BestSetup } from "@/app/bot/best-setup"
 import { LIMIT_FIELDS } from "@/app/bot/limits"
 import {
   boundWords,
@@ -65,7 +66,10 @@ import {
   sizingWords,
   worthOf,
 } from "@/app/bot/money"
+import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
+import { nightFacts } from "@/app/bot/night-words"
+import { PlanIndexes } from "@/app/bot/plan-indexes"
 import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
@@ -203,6 +207,7 @@ export function BotView({
       <div className="grid gap-8">
         <Problems problems={problems} />
         <NewVersion {...told} />
+        <BestSetup {...told} />
         <Status {...told} />
         <Segmented
           label="Show"
@@ -374,6 +379,7 @@ function Status({
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
     priceWords(status, now),
+    ...nightFacts(status, now),
     run === null ? null : "On the paper run",
   ].filter((fact) => fact !== null)
   return (
@@ -422,7 +428,7 @@ function Status({
       <StatRow className="border-t pt-5">
         <StatTile
           label="Today"
-          value={signedDollars(status.pnlToday)}
+          value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
           note={
             limits.maxDailyLoss === null
@@ -432,13 +438,13 @@ function Status({
         />
         <StatTile
           label="This run"
-          value={signedDollars(runPnl(status))}
+          value={signedPaidDollars(runPnl(status))}
           direction={directionOf(runPnl(status))}
-          note={`Fees ${dollars(status.feesTotal)}`}
+          note={`Fees ${paidDollars(status.feesTotal)}`}
         />
         <StatTile
           label="At risk"
-          value={dollars(status.atRisk)}
+          value={paidDollars(status.atRisk)}
           note={
             limits.maxOpenLoss === null
               ? "No limit"
@@ -588,9 +594,9 @@ function orderWords(order: Order): { title: string; detail: string } {
   const filled =
     order.filledQty === 0
       ? "Nothing filled."
-      : `${contracts(order.filledQty)} of ${contracts(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${dollars(order.fees)}.`
+      : `${contractsText(order.filledQty)} of ${contractsText(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${paidDollars(order.fees)}.`
   return {
-    title: `${verb} ${contracts(order.qty)} ${sideOn(order.ticker, side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
+    title: `${verb} ${contractsText(order.qty)} ${sideOn(order.ticker, side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
     detail: `${ORDER_WORDS[order.status]}. ${filled}${order.error ? ` ${order.error}` : ""}`,
   }
 }
@@ -1013,13 +1019,13 @@ function PaperRun({ reading }: { reading: BotReading }) {
         </StatRow>
         {record && record.verdicts.length > 0 && (
           <ol aria-label="Verdicts" className="grid gap-4 border-t pt-5">
-            {record.verdicts.map((verdict, index) => (
+            {record.verdicts.map((verdict) => (
               <li
                 key={`${verdict.ts} ${verdict.result}`}
                 className="grid gap-1"
               >
                 <p className="font-medium">{VERDICT_WORDS[verdict.result]}</p>
-                {verdictWords(verdict, index === 0).map((line) => (
+                {verdictWords(verdict).map((line) => (
                   <p
                     key={line}
                     className="max-w-[62ch] text-ui text-muted-foreground tabular-nums"
@@ -1253,6 +1259,7 @@ function Strategy({ reading }: { reading: BotReading }) {
         <div className="grid gap-3">
           {planProblem !== null && <Problems problems={[planProblem]} />}
           <PlanLegs legs={plan.legs} />
+          <PlanIndexes legs={plan.legs} indexes={status?.indexes} />
         </div>
       </Panel>
     )

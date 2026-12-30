@@ -12,6 +12,7 @@ import { type NamedRule, playEvent, playWindow } from "./window"
 const MINUTE = 60_000
 
 const named = (id: string, rule: Rule): NamedRule => ({ id, rule })
+const noTrust = () => []
 
 /** Fifteen minutes in which nothing changes. YES costs `ask` cents and wins. */
 const quiet = (ask: number, changes: Partial<MarketBars> = {}): MarketBars =>
@@ -28,10 +29,10 @@ describe("playWindow", () => {
     const edge = (odds: "model" | "blended"): Rule =>
       ruleWith({ entry: { kind: "edge", minEdge: 5, odds } })
     const rules = [named("own", edge("model")), named("both", edge("blended"))]
-    expect(playWindow(sixth, rules, []).trades.get("both")).toEqual([])
+    expect(playWindow(sixth, rules, noTrust).trades.get("both")).toEqual([])
     // Trusted fully in minutes 7 to 9, and not at all before.
     const trust = PARTS.map((_, i) => ({ share: i === 2 ? 1 : 0, error: 0 }))
-    const { trades } = playWindow(sixth, rules, trust)
+    const { trades } = playWindow(sixth, rules, () => trust)
     expect(trades.get("both")?.map(({ entryTs }) => entryTs)).toEqual([
       OPEN + 7 * MINUTE + BOT_REACTION.delayMs,
     ])
@@ -45,6 +46,41 @@ describe("playWindow", () => {
     ])
   })
 
+  it("gives a rule the odds and the trust of the numbers that it asks for", () => {
+    const odds = (value: number) => new Uint16Array(15).fill(value)
+    const edge = { kind: "edge", minEdge: 5, odds: "blended" } as const
+    const rules = [
+      named("fixed", ruleWith({ entry: edge })),
+      named("nightly", ruleWith({ entry: { ...edge, numbers: "nightly" } })),
+    ]
+    const full = PARTS.map(() => ({ share: 1, error: 0 }))
+    /** The sides that the two rules bought, with the odds of either kind and the kind that is trusted. */
+    const bought = (
+      usual: number,
+      nightly: number | null,
+      trusted: "nightly" | undefined
+    ) => {
+      const market = quiet(50, {
+        odds: odds(usual),
+        ...(nightly !== null && {
+          nightly: {
+            odds: odds(nightly),
+            expectedMove: null,
+            lastWindowSd: null,
+          },
+        }),
+      })
+      const { trades } = playWindow(market, rules, (numbers) =>
+        numbers === trusted ? full : []
+      )
+      return rules.map(({ id }) => trades.get(id)?.map(({ side }) => side))
+    }
+    expect(bought(7_000, 3_000, undefined)).toEqual([["yes"], []])
+    expect(bought(7_000, 3_000, "nightly")).toEqual([[], ["no"]])
+    // Without odds of the nights there is nothing to go by. The usual ones never stand in.
+    expect(bought(7_000, null, "nightly")).toEqual([[], []])
+  })
+
   it("has every rule trade on its own, and says so when one did not", () => {
     const rules = [
       // Nobody recorded when news was due, so a rule that waits for it to pass trades all the time.
@@ -55,7 +91,7 @@ describe("playWindow", () => {
     const { openTs, closeTs, expectedMove, trades } = playWindow(
       quiet(50),
       rules,
-      []
+      noTrust
     )
     expect({ openTs, closeTs, expectedMove }).toEqual({
       openTs: OPEN,
@@ -78,7 +114,7 @@ describe("playWindow", () => {
     ]
     const paid = (kind: MarketBars["kind"], ask: number) =>
       Array.from(
-        playWindow(quiet(ask, { kind }), rules, []).trades,
+        playWindow(quiet(ask, { kind }), rules, noTrust).trades,
         ([id, made]) => [id, made.map(({ entryPrice }) => entryPrice)]
       )
     expect(paid("updown", 95.5)).toEqual([["window", [9_550]]])
@@ -110,7 +146,7 @@ describe("playEvent", () => {
     const hour = playEvent(
       [level(80, 78, "yes"), level(70, 68, "no")],
       patient,
-      []
+      noTrust
     )
     const made = hour?.trades.get("patient-favorite") ?? []
     expect(made.map(({ entryPrice }) => entryPrice)).toEqual([
@@ -127,8 +163,8 @@ describe("playEvent", () => {
   })
 
   it("does not fill a bid that was only touched, and has nothing to say without a market", () => {
-    const touched = playEvent([level(80, 79, "yes")], patient, [])
+    const touched = playEvent([level(80, 79, "yes")], patient, noTrust)
     expect(touched?.trades.get("patient-favorite")).toEqual([])
-    expect(playEvent([], patient, [])).toBeNull()
+    expect(playEvent([], patient, noTrust)).toBeNull()
   })
 })

@@ -5,6 +5,7 @@
 import { z } from "zod"
 import { BID_FIRST_LEAD } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
+import { MOST_DOLLARS } from "../units"
 import { hashOf } from "./hash"
 
 /** Seconds from open to close. */
@@ -71,12 +72,42 @@ const entry = z.discriminatedUnion("kind", [
   }),
 ])
 
+/**
+ * How much a rule buys, and how often, is the owner's choice, and the code sets no
+ * limit of its own (ADR 0002). So these numbers end only where counting does: at the
+ * least that two of them can differ by, and at the most that is still exact.
+ */
+const beyondCounting = (most: number): string =>
+  `Has to be ${most.toLocaleString("en-US")} or less. More cannot be counted exactly.`
+
+function amount(from: number, most: number) {
+  const error = `Has to be a number of ${from} or more.`
+  return z.number(error).min(from, error).max(most, beyondCounting(most))
+}
+
 /** A sum for one trade. A cent is enough to name, because Kalshi sells a hundredth of a contract. */
-const stake = between(0.01, 10_000)
+const stake = amount(0.01, MOST_DOLLARS)
+/** Told apart to a hundredth of a percent, as in `tradeHash`. More than 1 bets more than the whole Kelly stake. */
+const kellyFraction = amount(
+  0.0001,
+  Math.floor(Number.MAX_SAFE_INTEGER / 10_000)
+)
+
+/** A whole number of 1 or more. */
+function count(most: number) {
+  const error = "Has to be a whole number of 1 or more."
+  // The most comes first: a number far above it is no exact whole number either.
+  return z
+    .number(error)
+    .max(most, { error: beyondCounting(most), abort: true })
+    .int({ error, abort: true })
+    .min(1, error)
+}
 
 const contractsSize = z.strictObject({
   kind: z.literal("contracts"),
-  contracts: whole(1, 10_000),
+  // Each pays a dollar, so as many of them can be counted as dollars.
+  contracts: count(MOST_DOLLARS),
 })
 const dollarsSize = z.strictObject({
   kind: z.literal("dollars"),
@@ -84,7 +115,7 @@ const dollarsSize = z.strictObject({
 })
 const kellyShare = {
   kind: z.literal("kelly"),
-  fraction: between(0.01, 1),
+  fraction: kellyFraction,
 }
 
 const fields = z.strictObject({
@@ -129,7 +160,7 @@ const fields = z.strictObject({
       cap: stake.nullable(),
     }),
   ]),
-  maxEntries: whole(1, 100),
+  maxEntries: count(Number.MAX_SAFE_INTEGER),
   cooldown: whole(0, 3_600),
   every: whole(30, 900).optional(),
 }) satisfies z.ZodType<Rule>

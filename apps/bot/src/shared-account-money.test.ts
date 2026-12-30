@@ -17,6 +17,7 @@ import {
   HALF,
   NO_LIMITS,
   PLENTY,
+  running,
   sent,
   settled,
   started,
@@ -287,37 +288,93 @@ describe("loss limits beside money that moves", () => {
     })
   })
 
-  it.fails(
-    "keeps trading after a loss of 10% and a withdrawal of most of the account, with a limit of 20%",
-    async () => {
-      // $100, a loss of about $10, then $60 are taken out. The loss is still a tenth of what the money was.
-      const { desk, trader } = await started(dollars(100), {
+  it("keeps trading after a loss of 10% and a withdrawal of most of the account, with a limit of 20%", async () => {
+    // $100, a loss of about $10, then $60 are taken out. The loss is still a tenth of what the money was.
+    const { desk, trader } = await started(dollars(100), {
+      money: { ...SHARES, sizing: { kind: "contracts", contracts: 11 } },
+    })
+    const { floor } = desk.exchange
+    const runId = trader.state?.run?.id
+    await turn(desk, 13, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(11 * CONTRACT)
+    })
+    desk.settle(A, "no")
+    await desk.until(async () => {
+      expect((await desk.status())?.pnlTotal).toBeLessThan(-dollars(9.6))
+    })
+    floor.deposit(-dollars(60))
+    await settled(desk, trader)
+    await desk.pass(600)
+    expect(trader.state?.run?.id).toBe(runId)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      stopReason: null,
+    })
+    // The limit is still a fifth: a loss of the same share again ends the run.
+    const status = await desk.status()
+    expect(status?.limits.maxTotalLoss).toBeGreaterThan(
+      -(status?.pnlTotal ?? 0)
+    )
+    expect(status?.limits.maxTotalLoss).toBeLessThan(dollars(20))
+  })
+
+  it.each([
+    { name: "", restart: false },
+    { name: ", and the bot's program starts again", restart: true },
+  ])(
+    "goes on after a loss that was at stake when most of the money was taken out$name",
+    async ({ restart }) => {
+      // About $9.76 of $100 are at stake when $80 are taken out. They are lost: a tenth of the account, and not half of the $20 that were left.
+      const { desk, trader: old } = await started(dollars(100), {
         money: { ...SHARES, sizing: { kind: "contracts", contracts: 11 } },
       })
       const { floor } = desk.exchange
-      const runId = trader.state?.run?.id
+      const runId = old.state?.run?.id
       await turn(desk, 13, 86, 88)
       await desk.until(() => {
-        expect(positionOf(trader, A)).toBe(11 * CONTRACT)
+        expect(positionOf(old, A)).toBe(11 * CONTRACT)
       })
+      await settled(desk, old)
+      floor.deposit(-dollars(80))
+      await settled(desk, old)
+      let trader = old
+      if (restart) {
+        desk.kill(old)
+        trader = desk.trader("b")
+        await running(desk)
+      }
+      const atStake = 11 * dollars(0.88)
+      const lost = atStake + fee(88, 11 * CONTRACT)
       desk.settle(A, "no")
       await desk.until(async () => {
-        expect((await desk.status())?.pnlTotal).toBeLessThan(-dollars(9.6))
+        expect((await desk.status())?.pnlTotal).toBe(-lost)
       })
-      floor.deposit(-dollars(60))
       await settled(desk, trader)
       await desk.pass(600)
       expect(trader.state?.run?.id).toBe(runId)
       expect(await desk.status()).toMatchObject({
         state: "running",
         stopReason: null,
+        problem: null,
       })
-      // The limit is still a fifth: a loss of the same share again ends the run.
-      const status = await desk.status()
-      expect(status?.limits.maxTotalLoss).toBeGreaterThan(
-        -(status?.pnlTotal ?? 0)
-      )
-      expect(status?.limits.maxTotalLoss).toBeLessThan(dollars(20))
+
+      // What is left of the limit is what the next order may lose, in the money that is there: a fifth of the account less the tenth that is lost.
+      const left = dollars(20) - lost
+      const share = lost / dollars(100)
+      const room = (left / (1 - share)) * (0.2 - share)
+      await toTurn(desk, 9)
+      desk.show(B, 86, 88, PLENTY)
+      await desk.until(() => {
+        expect(sent(desk)).toHaveLength(2)
+      })
+      const [, next] = sent(desk)
+      const worst = (qty: number): number => qty * 9_800 + fee(98, qty)
+      const qty = Math.round((next?.contracts ?? NaN) * CONTRACT)
+      expect(next?.cents).toBe(98)
+      expect(worst(qty)).toBeLessThanOrEqual(room)
+      // Two cents are kept for rounding.
+      expect(worst(qty + 1)).toBeGreaterThan(room - dollars(0.02))
     }
   )
 

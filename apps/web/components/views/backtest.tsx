@@ -56,7 +56,12 @@ import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents, RunMoney } from "@/lib/backtest/api"
 import { missingCount, missingWords } from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
-import { moneyMeaning, strategyOf, triesWords } from "@/lib/backtest/results"
+import {
+  bidsWords,
+  moneyMeaning,
+  strategyOf,
+  triesWords,
+} from "@/lib/backtest/results"
 import { tickerName } from "@/lib/records"
 
 export interface BacktestData {
@@ -228,7 +233,11 @@ export function BacktestView({
             <Breakdown result={result} />
           </div>
         ) : (
-          <NeverTraded unfilled={result.unfilled} missing={missing} />
+          <NeverTraded
+            unfilled={result.unfilled}
+            missed={result.missed}
+            missing={missing}
+          />
         )}
         <div className="grid min-w-0 content-start gap-10 xl:col-start-2 xl:row-span-2 xl:row-start-1">
           {side}
@@ -289,15 +298,19 @@ function EquityTable({ points }: { points: BacktestResult["equity"] }) {
 
 function NeverTraded({
   unfilled,
+  missed = 0,
   missing,
 }: {
   unfilled: number
+  missed?: number
   missing?: MissingEvents
 }) {
   const words =
     unfilled > 0
-      ? `It left ${unfilled.toLocaleString("en-US")} ${unfilled === 1 ? "order" : "orders"} waiting, and nobody took one. Offer a better price, or buy at once.`
-      : "Its signal never came up within its limits. Give it more time, a wider price range or a weaker signal."
+      ? `It left ${counted(unfilled, "order", "orders")} waiting, and nobody took one. Offer a better price, or buy at once.`
+      : missed > 0
+        ? `It sent ${counted(missed, "order", "orders")}, and by the time ${missed === 1 ? "it" : "they"} arrived the price had gone past the limit. Let the rule pay more above the price it saw.`
+        : "Its signal never came up within its limits. Give it more time, a wider price range or a weaker signal."
   return (
     <EmptyState
       size="page"
@@ -418,6 +431,7 @@ function OneContract({
   bar?: TriesBar
 }) {
   const { all, reaction, tried, neededT, unfilled, verdict } = result
+  const bids = bidsWords(result)
   return (
     <Panel
       title="On one contract"
@@ -455,6 +469,11 @@ function OneContract({
           ? triesWords(all, bar, verdict)
           : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
       </p>
+      {bids !== null && (
+        <p className="mt-2 max-w-[70ch] text-ui text-muted-foreground">
+          {bids}
+        </p>
+      )}
     </Panel>
   )
 }

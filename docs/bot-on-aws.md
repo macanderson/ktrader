@@ -226,9 +226,8 @@ setting the bot saves in the Blob store first, as on any other computer.
   then the Blob store has everything. After a crash, first start a version that knows it
   once. An older one would not see what was not copied yet.
 - The server does not know this when it puts the version from before back by itself, after
-  a new one did not trade. That matters once, on the first move to a version with a
-  journal: if it is put back after a crash, look at Kalshi for orders that the Bot page
-  does not show.
+  a new one did not trade. That matters on the first move to a version with a journal. So
+  for ten minutes after it, every save waits for the Blob store, as without a journal.
 
 The bot looks at once when a price of a market it follows changes, at the exact end of
 each turn, and every quarter of a second in any case. For each order its log has one line

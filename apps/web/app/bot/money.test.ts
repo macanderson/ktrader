@@ -9,11 +9,12 @@ import {
 } from "@ktrader/core/money"
 import { FAVORITES_PAY_MORE } from "@ktrader/core/rules/favorites"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
-import { DOLLAR } from "@ktrader/core/units"
+import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
+import { isLimits, isMoney } from "@ktrader/db/bot"
 import { describe, expect, it } from "vitest"
 
 import type { MoneySettings } from "./api"
-import { SUMS_ONLY } from "./limits"
+import { limitTexts, SUMS_ONLY } from "./limits"
 import {
   boundsSentence,
   hasBounds,
@@ -99,6 +100,78 @@ describe("the trading settings as they are typed", () => {
     })
     expect(parseMoney(form({ minTrade: "0", maxTrade: "" })).ok).toBe(true)
   })
+
+  it("take every sum up to what can be counted exactly, and say how much that is", () => {
+    const [most, more] = ["9,007,199,254.74", "9007199254.75"]
+    const all = { bankroll: most, minTrade: most, maxTrade: most }
+    const sizing = "dollars" as const
+    const amounts = { ...form().amounts, dollars: most }
+    expect(parseMoney(form({ ...all, sizing, amounts }))).toMatchObject({
+      ok: true,
+      money: {
+        bankroll: MOST_CASH,
+        minTrade: MOST_CASH,
+        maxTrade: MOST_CASH,
+        sizing: { kind: "dollars", dollars: MOST_CASH },
+      },
+    })
+    const problem = "Enter at most $9,007,199,254.74."
+    expect(
+      parseMoney(
+        form({
+          bankroll: more,
+          minTrade: more,
+          maxTrade: more,
+          sizing,
+          amounts: { ...amounts, dollars: more },
+        })
+      )
+    ).toMatchObject({
+      ok: false,
+      problems: {
+        bankroll: problem,
+        amount: problem,
+        minTrade: problem,
+        maxTrade: problem,
+      },
+    })
+  })
+
+  it("take as many contracts for each trade as every bot can read", () => {
+    const sized = (contracts: string) =>
+      parseMoney(
+        form({ sizing: "contracts", amounts: { ...form().amounts, contracts } })
+      )
+    const most = sized("2,147,483,647")
+    expect(most).toMatchObject({
+      ok: true,
+      money: { sizing: { kind: "contracts", contracts: 2_147_483_647 } },
+    })
+    expect(sized("2147483648")).toMatchObject({
+      ok: false,
+      problems: { amount: "Enter at most 2,147,483,647." },
+    })
+    // What the bot checks its commands with. One number that it does not take, and it can read none of them.
+    expect(most.ok && isMoney({ ...most.money, openedTs: 1 })).toBe(true)
+  })
+
+  it.each([1, 100, 400_000, 500_000, 900_000_000, MOST_CASH / DOLLAR])(
+    "can be saved as every preset fills them in for an account of $%d",
+    (account) => {
+      // A cap on the contracts in one order grows with the largest trade, where the bot reads sums only.
+      const limits = limitTexts(DEFAULT_LIMITS)
+      const typed = form({ bankroll: String(account), limits })
+      for (const rules of [{}, OLD])
+        for (const { name } of PRESET_NAMES) {
+          const texts = presetTexts(name, typed, DEFAULT_LIMITS, rules)
+          const saved = texts && parseMoney(texts, rules)
+          expect(saved, name).toMatchObject({ ok: true })
+          if (!saved?.ok) continue
+          expect(isMoney({ ...saved.money, openedTs: 1 }), name).toBe(true)
+          expect(isLimits(saved.limits), name).toBe(true)
+        }
+    }
+  )
 
   it("take any share of the Kelly stake above nothing", () => {
     for (const [typed, fraction] of [
@@ -551,7 +624,7 @@ describe("money settings that arrive over the network", () => {
     ],
     [
       { ...DEFAULT_EDGE, halfLifeDays: 36_501 },
-      "Days until a result counts half: Enter at most 36500.",
+      "Days until a result counts half: Enter at most 36,500.",
     ],
   ])("refuses the edge setting %j", (edge, problem) => {
     expect(moneyProblem({ ...USUAL, edge })).toBe(problem)
@@ -671,6 +744,23 @@ describe("the next trade with the settings", () => {
       { worth: 10 * DOLLAR, contracts: 1.26, cost: 1_022_112, cut: null },
       { worth: 100 * DOLLAR, contracts: 12.66, cost: 10_269_792, cut: null },
     ])
+  })
+
+  it("leaves out an account that is too large to be counted", () => {
+    const settings: MoneySettings = {
+      ...USUAL,
+      sizing: { kind: "percent", percent: 100 },
+    }
+    for (const [account, lines] of [
+      [90_000_000, 3],
+      [900_000_000, 2],
+      [9_000_000_000, 1],
+    ] as const) {
+      const worth = account * DOLLAR
+      const trades = nextTrades(settings, PAPER_LIMITS, worth, EVERY_MINUTE)
+      expect(trades).toHaveLength(lines)
+      for (const trade of trades) expect(trade.contracts).toBeGreaterThan(0)
+    }
   })
 
   it("follows the share of the edge that arrived", () => {

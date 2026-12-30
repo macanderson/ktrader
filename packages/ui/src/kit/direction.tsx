@@ -2,13 +2,15 @@ import { cn } from "@ktrader/ui/lib/utils"
 
 export type Direction = "up" | "down" | "flat"
 
-const TRIANGLES: Record<Direction, string> = {
+const TRIANGLES = {
   up: "M5 1.2 9.4 8.6H.6z",
   down: "M5 8.8.6 1.4h8.8z",
-  flat: "M1 4h8v2H1z",
 }
 
-/** The small mark next to anything that rises or falls, so colour is never the only sign. */
+/**
+ * The small mark next to anything that rises or falls, so colour is never the only
+ * sign. Nothing for "flat": a bar in front of $0.00 reads like a minus.
+ */
 export function DirectionMark({
   direction,
   className,
@@ -16,6 +18,7 @@ export function DirectionMark({
   direction: Direction
   className?: string
 }) {
+  if (direction === "flat") return null
   return (
     <svg
       viewBox="0 0 10 10"

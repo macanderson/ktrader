@@ -39,6 +39,7 @@ import {
   edgeFollowing,
   moneyWarnings,
 } from "@ktrader/core/money"
+import { contractsText } from "@ktrader/core/orders"
 import {
   bodyHash,
   type CatalogVersion,
@@ -47,17 +48,15 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import type { EngineGap } from "@ktrader/core/strategy/version"
-import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
+import { DOLLAR, opposite, qtyFromContracts } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
   cents,
-  contracts,
   dayOfYear,
   decimal,
   dollars,
   signedCents,
-  signedDollars,
   timeOfDay,
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
@@ -90,6 +89,8 @@ import {
   sizingSentence,
   worthOf,
 } from "./money"
+import { withoutNightWords } from "./night-words"
+import { paidDollars, signedPaidDollars } from "./small-money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -140,7 +141,7 @@ export const SIDE_WORDS: Record<BotSide, string> = {
 
 /** "10 contracts", "1 contract", "2.5 contracts". */
 export const contractWords = (qty: number): string =>
-  `${contracts(qty)} ${qty === 100 ? "contract" : "contracts"}`
+  `${contractsText(qty)} ${qty === 100 ? "contract" : "contracts"}`
 
 /** "45 minutes", "4 hours", "1 day": a length of time as it was chosen. */
 export function spanWords(ms: number): string {
@@ -219,6 +220,10 @@ export const canStop = (
 export const START_WAITS =
   "The bot has not read your last command yet. You can start it once it has, in a few seconds."
 
+/** When a new paper account takes over from the old one. */
+export const NEW_ACCOUNT_OPENS =
+  "The new account opens within seconds, or once everything the old one holds has its result."
+
 /** A number of the Setup tab with its name and a line below it. */
 export interface Figure {
   label: string
@@ -278,8 +283,8 @@ export function edgeWords({
     figures: [
       {
         label: "Trades made",
-        value: signedDollars(edge.made),
-        note: `The strategy expected ${dollars(edge.expected)}`,
+        value: signedPaidDollars(edge.made),
+        note: `The strategy expected ${paidDollars(edge.expected)}`,
         amount: edge.made,
       },
       {
@@ -412,18 +417,20 @@ export const eachWords = ({
     ? "No contract yet"
     : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
-/** A verdict as it was given: what it saw, and what the orders since the one before say by themselves. */
-export function verdictWords(
-  verdict: PaperVerdict,
-  isFirst: boolean
-): string[] {
+/**
+ * A verdict as it was given: what it saw, and what its newest orders say by themselves.
+ * Their number is said against all orders and not against "the verdict before", because
+ * that one can be a deep fall, and `since` does not begin there.
+ */
+export function verdictWords(verdict: PaperVerdict): string[] {
   const { orders, days, fall, since } = verdict
+  const before = orders - since.orders
   return [
     `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,
-    ...(isFirst
+    ...(before === 0
       ? []
       : [
-          `The ${count(since.orders)} orders since the verdict before: ${eachWords(since)}.`,
+          `The ${count(since.orders)} orders after the first ${count(before)}: ${eachWords(since)}.`,
         ]),
   ]
 }
@@ -625,6 +632,8 @@ export function headline(reading: Reported, now: number): Headline {
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
+  // A problem holds up every strategy, so it says more than this.
+  if (problem === null) say(withoutNightWords(status))
   say(status.unsold ?? null)
   if (status.oldSizes) say(OLD_SIZES)
   if (!permission.ok) say(permission.reason)
@@ -865,7 +874,7 @@ function lossLimit(
 }
 
 /** The loss limits as one sentence: every one that is set, or that none is. */
-function lossWords(money: MoneySettings, limits: Limits): string {
+export function lossWords(money: MoneySettings, limits: Limits): string {
   const set = LOSSES.flatMap(([name, where]) => {
     const limit = lossLimit(name, money, limits)
     return limit === null ? [] : [`${limit} ${where}`]
@@ -899,7 +908,7 @@ function stakeWords({
   const order =
     maxOrderContracts === null
       ? ""
-      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most. `
+      : `An order is for ${contractWords(qtyFromContracts(maxOrderContracts))} at most. `
   // A share of the account counts only where the trading settings do.
   const dayLimit = usesMoney(control)
     ? lossLimit("maxDailyLoss", money, limits)
@@ -915,8 +924,8 @@ function stakeWords({
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page says itself what an assigned strategy does, and `release.ts` what a move does. */
-  action: Exclude<BotCommand["kind"], "assign" | "move">,
+  /** The Strategies page says itself what an assigned strategy does, `release.ts` what a move does, and `best-setup.tsx` what starting over does. */
+  action: Exclude<BotCommand["kind"], "assign" | "move" | "start_over">,
   reading: BotReading,
   now: number
 ): string[] {
@@ -1075,7 +1084,7 @@ export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
     case "fill":
       return {
         title: `Filled ${contractWords(line.qty)} for the signal in line ${line.signal}`,
-        detail: `YES price ${cents(line.price)}, fee ${dollars(line.fee)}, ${line.maker ? "as the order that waited" : "as the order that took"}.`,
+        detail: `YES price ${cents(line.price)}, fee ${paidDollars(line.fee)}, ${line.maker ? "as the order that waited" : "as the order that took"}.`,
       }
     case "order":
       return {
@@ -1175,6 +1184,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Take the permission to trade back"
       case "assign":
         return `Assign ${named(refName(command.strategy))}`
+      case "start_over":
+        return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${named(refName(command.strategy))}`
       case "stop":
         return command.sells === true
           ? "Stop, asked to sell what it holds"
@@ -1188,7 +1199,7 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "paper_run":
         return command.starts ? "Start the paper run" : "End the paper run"
       case "size":
-        return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
+        return `Change the order size to ${contractWords(qtyFromContracts(command.contracts))}`
       case "clear":
         return "Clear a lost order"
       case "move":

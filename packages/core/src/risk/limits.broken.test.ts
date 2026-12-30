@@ -242,7 +242,7 @@ function waysToBreak({
     ],
     [
       ["fees", "multiplier"],
-      [...NO_NUMBER, -1, ...(opens ? [1.01, 2] : [])],
+      [...NO_NUMBER, -1],
     ],
   ]
 

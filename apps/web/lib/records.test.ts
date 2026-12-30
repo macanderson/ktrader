@@ -133,6 +133,13 @@ describe("names of contracts", () => {
     expect(tickerName("KXBTC-26DEC0915-T50799.99")).toBe("3 PM above $50,800")
   })
 
+  it("names the coin of a contract that is not on Bitcoin, which every page would take it for", () => {
+    expect(tickerName("KXETH15M-26DEC091500-00")).toBe(
+      "Ethereum, 2:45 – 3:00 PM"
+    )
+    expect(tickerName("KXXRP15M-26DEC091500-00")).toBe("XRP, 2:45 – 3:00 PM")
+  })
+
   it("leaves a ticker it does not know as it is", () => {
     expect(tickerName("KXETHD-26DEC0915-T3000")).toBe("KXETHD-26DEC0915-T3000")
   })

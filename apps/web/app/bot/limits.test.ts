@@ -1,4 +1,5 @@
 import { DEFAULT_LIMITS } from "@ktrader/core"
+import { isLimits } from "@ktrader/db/bot"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -7,6 +8,8 @@ import {
   LIMIT_FIELDS,
   type LimitField,
   limitsProblem,
+  type LimitTexts,
+  limitProblem,
   limitText,
   limitTexts,
   limitWords,
@@ -36,6 +39,10 @@ describe("a limit as it is typed", () => {
     // A float would make this 0.30000000000000004 dollars.
     ["maxDailyLoss", "0.3", 300_000],
     ["maxOrderContracts", "10", 10],
+    // Kalshi takes hundredths of a contract. 29 x 0.01 as a float would be a hair more than 0.29.
+    ["maxOrderContracts", "0.25", 0.25],
+    ["maxOrderContracts", "0.29", 0.29],
+    ["maxOrderContracts", "0.01", 0.01],
     ["maxQuoteAgeMs", "2", 2_000],
     ["maxQuoteAgeMs", "0.25", 250],
     ["minSecondsToClose", "0", 0],
@@ -59,15 +66,57 @@ describe("a limit as it is typed", () => {
       "0",
       "Enter at least $0.01. To keep the bot from trading, stop it.",
     ],
-    ["maxDailyLoss", "1000000.01", "Enter at most $1000000."],
-    ["maxOrderContracts", "2.5", "Enter a whole number."],
-    ["maxOrderContracts", "0", "Enter at least 1."],
-    ["maxOpenOrders", "10001", "Enter at most 10000."],
+    ["maxOrderContracts", "2.505", "Enter at most 2 digits after the point."],
+    ["maxOrderContracts", "0", "Enter at least 0.01."],
+    ["maxOpenOrders", "2.5", "Enter a whole number."],
     ["maxQuoteAgeMs", "0.05", "Enter at least 0.1 seconds."],
-    ["maxQuoteAgeMs", "61", "Enter at most 60 seconds."],
-    ["minSecondsToClose", "3601", "Enter at most 3600 seconds."],
   ] as const)("says what is wrong with %s %j", (key, typed, problem) => {
     expect(parseLimit(field(key), typed)).toEqual({ problem })
+  })
+
+  /** The most that can be typed for each limit, one step more, and how the page says the most. */
+  const SUM = ["9007199254.74", "9007199254.75", "$9,007,199,254.74"] as const
+  const COUNT = [
+    "9007199254740991",
+    "9007199254740992",
+    "9,007,199,254,740,991",
+  ] as const
+  const MOST: Record<LimitField["key"], readonly [string, string, string]> = {
+    maxOrderContracts: ["9007199254.74", "9007199254.75", "9,007,199,254.74"],
+    maxMarketLoss: SUM,
+    maxOpenLoss: SUM,
+    maxDailyLoss: SUM,
+    maxTotalLoss: SUM,
+    maxDrawdown: SUM,
+    maxOpenOrders: COUNT,
+    maxOrdersPerMinute: COUNT,
+    maxQuoteAgeMs: [
+      "9007199254740.991",
+      "9007199254740.992",
+      "9,007,199,254,740.991 seconds",
+    ],
+    minSecondsToClose: [COUNT[0], COUNT[1], `${COUNT[2]} seconds`],
+  }
+  it.each(LIMIT_FIELDS.map((one) => [one.key, one] as const))(
+    "takes %s up to what can be counted exactly, and says how much that is",
+    (key, one) => {
+      const [most, more, words] = MOST[key]
+      expect(parseLimit(one, most)).toEqual({ value: one.max })
+      expect(limitProblem(one, one.max)).toBeNull()
+      expect(limitText(one, one.max)).toBe(most)
+      const problem = `Enter at most ${words}.`
+      expect(parseLimit(one, more)).toEqual({ problem })
+      // So many digits that no number holds them exactly.
+      expect(parseLimit(one, "9".repeat(40))).toEqual({ problem })
+    }
+  )
+
+  it("lets the bot read the largest limits that can be typed", () => {
+    const texts = Object.fromEntries(
+      LIMIT_FIELDS.map(({ key }) => [key, MOST[key][0]])
+    ) as LimitTexts
+    const parsed = parseLimits(texts)
+    expect(parsed.ok && isLimits(parsed.limits)).toBe(true)
   })
 
   it("shows a limit the way it can be typed back", () => {
@@ -81,9 +130,22 @@ describe("a limit as it is typed", () => {
     expect(limitText(field("maxQuoteAgeMs"), 250)).toBe("0.25")
   })
 
+  it("takes every hundredth of a contract as typed, and nothing in between", () => {
+    const most = field("maxOrderContracts")
+    for (let hundredths = 1; hundredths <= 1_000; hundredths++) {
+      const value = hundredths / 100
+      expect(parseLimit(most, limitText(most, value))).toEqual({ value })
+      expect(limitProblem(most, value)).toBeNull()
+    }
+    expect(limitProblem(most, 0.255)).toBe("Enter a number.")
+    expect(limitProblem(most, Number.NaN)).toBe("Enter a number.")
+  })
+
   it("lists a limit with its unit", () => {
     expect(limitWords(field("maxDailyLoss"), 25_000_000)).toBe("$25.00")
     expect(limitWords(field("maxOrderContracts"), 10)).toBe("10")
+    expect(limitWords(field("maxOrderContracts"), 0.25)).toBe("0.25")
+    expect(limitWords(field("maxOrderContracts"), 1_000)).toBe("1,000")
     expect(limitWords(field("maxQuoteAgeMs"), 2_000)).toBe("2.0 s")
     expect(limitWords(field("minSecondsToClose"), 30)).toBe("30 s")
   })
@@ -276,7 +338,7 @@ describe("limits that arrive over the network", () => {
     [{ ...DEFAULT_LIMITS, more: 1 }, '"more" is not a limit.'],
     [
       { ...DEFAULT_LIMITS, maxDrawdown: 1e21 },
-      "Fall from the best point: Enter a number.",
+      "Fall from the best point: Enter at most $9,007,199,254.74.",
     ],
     [
       { ...DEFAULT_LIMITS, maxOrdersPerMinute: Number.NaN },

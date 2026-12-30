@@ -56,6 +56,7 @@ import { planOf } from "@ktrader/core/plan"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
+import type { EdgeChartPoint } from "@ktrader/ui/kit/edge-chart"
 
 import type { Accounts } from "@/app/bot/api"
 import type { TierRecord } from "@/lib/records"
@@ -947,6 +948,21 @@ export const smallStakes: EquityPoint[] = equityOf(8, -9, 12, 15 * MINUTE).map(
   ({ ts, pnl }) => ({ ts, pnl: Math.round(pnl / 20) })
 )
 
+/** What a contract made over 30 days, day by day: nine cents at first, and a loss in the end. */
+export const fadingEdge: EdgeChartPoint[] = Array.from(
+  { length: 100 },
+  (_, day) => ({
+    ts: SAMPLE_NOW - (99 - day) * DAY,
+    net: 900 * Math.cos(day / 50) + 120 * Math.sin(day / 4),
+    margin: 330,
+  })
+)
+/** The same rule, silent for five weeks in the middle. */
+export const brokenEdge: EdgeChartPoint[] = [
+  ...fadingEdge.slice(0, 35),
+  ...fadingEdge.slice(70),
+]
+
 /** For ten contracts a trade. The fewer the trades, the wider the margin. */
 const stats = (trades: number, net: number, days = 88): BacktestStats => {
   const margin = 25.4 / Math.sqrt(trades)
@@ -1054,6 +1070,7 @@ const sampleAccount = ((): AccountResult => {
     days: 88,
     tradingDays: 86,
     trades: 1271,
+    orders: 1271,
     capped: 0,
     skipped: 13,
     fees: dollars(96.4),

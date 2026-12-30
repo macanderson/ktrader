@@ -3,7 +3,8 @@
  * on what just happened: the up-or-down contracts of every coin that is followed,
  * and Bitcoin's hourly price levels. Prices come from Kalshi's candles, each
  * coin's index from Kalshi's chart of it, and our own odds are worked out again
- * as they were then.
+ * as they were then. Where the coin has nights, the odds of the nightly numbers come
+ * with them.
  */
 import type { MarketBars, MarketSpec, Price } from "@ktrader/core"
 import { endingOf, PRICE_ONE } from "@ktrader/core"
@@ -21,6 +22,9 @@ import type { Coin } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketFilter } from "@ktrader/kalshi/rest"
 import { formatMarket, nextEvents, windowMs } from "@ktrader/kalshi/tickers"
+
+import { withNightlyOdds } from "./nightly-odds"
+import type { NightsOf } from "./nights"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -111,8 +115,12 @@ export const RESULT_WAIT_MS = 3 * HOUR
 /**
  * Loads the markets that closed in a period, first to close first. Those without a
  * result yet are left out. Keep the function: it remembers the charts it has read.
+ * Without `nightsOf` no market has `nightly`.
  */
-export function createBarsLoader(rest: BarsRest): BarsLoader {
+export function createBarsLoader(
+  rest: BarsRest,
+  nightsOf?: NightsOf
+): BarsLoader {
   /** One reader for each coin, kept: it remembers the charts it has read. */
   const readers = new Map<string, ReturnType<typeof createIndexHistory>>()
   const indexOf = (coin: Coin): ReturnType<typeof createIndexHistory> => {
@@ -179,7 +187,12 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
       .flat()
       .map(({ spec, candles }) => barsOf(spec, candles, closes))
       .filter(isTradable)
-    return withForecasts(bars, index.minutes)
+    const nights = (await nightsOf?.(coin.id, last.closeTs)) ?? []
+    return withNightlyOdds(
+      withForecasts(bars, index.minutes),
+      index.minutes,
+      nights
+    )
   }
   return Object.assign(load, { archiveEnd })
 }

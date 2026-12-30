@@ -20,6 +20,7 @@ import type {
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
 import { flatPosition } from "@ktrader/core/risk/account"
+import type { OwnChange } from "@ktrader/core/risk/loss-base"
 import type { SavedRun } from "@ktrader/db"
 
 import { shareFill, shareResult } from "./books"
@@ -126,6 +127,17 @@ export const heldByLeg = (
  */
 export const heldByBot = (shares: Shares, ticker: string): Position =>
   Object.values(shares[ticker] ?? {}).reduce(together, flatPosition(ticker))
+
+/** What a trade or a result did to them. */
+export const ownChange = (
+  before: Shares,
+  after: Shares,
+  ticker: string
+): OwnChange => ({
+  ticker,
+  before: heldByBot(before, ticker),
+  after: heldByBot(after, ticker),
+})
 
 /**
  * What the account holds on a market that no leg bought: a trade that a person

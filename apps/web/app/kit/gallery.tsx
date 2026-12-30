@@ -8,6 +8,7 @@ import { CallCard } from "@ktrader/ui/kit/call-card"
 import { Countdown, WindowBar } from "@ktrader/ui/kit/countdown"
 import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { EdgeChart } from "@ktrader/ui/kit/edge-chart"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { FeedBadge } from "@ktrader/ui/kit/feed-badge"
 import { LadderTable } from "@ktrader/ui/kit/ladder-table"
@@ -35,12 +36,14 @@ import * as React from "react"
 
 import { SAMPLE_NAMES } from "@/app/kit/sample-names"
 import {
+  brokenEdge,
   decidedQuote,
   decidedScore,
   downQuote,
   downScore,
   emptyQuote,
   equityOf,
+  fadingEdge,
   fewBuckets,
   sampleBins,
   sampleDesk,
@@ -381,6 +384,12 @@ export function Gallery() {
         </State>
         <State name="The first trade">
           <EquityChart points={smallStakes.slice(1, 2)} label="Profit today" />
+        </State>
+        <State name="An edge that fades">
+          <EdgeChart points={fadingEdge} days={30} />
+        </State>
+        <State name="An edge with weeks without a trade">
+          <EdgeChart points={brokenEdge} days={30} />
         </State>
       </Group>
 

@@ -1,4 +1,7 @@
 /** What is said about what the odds rest on besides the stream. */
+import type { TradedLeg } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import type { Learning } from "@ktrader/live/trust"
 
@@ -6,14 +9,40 @@ import type { Log } from "./log"
 
 const HOUR_MS = 3_600_000
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
-const LEARNING_OLD_MS = 36 * HOUR_MS
+export const LEARNING_OLD_MS = 36 * HOUR_MS
 
-/** Those of the series that something is learned about, each once. Nothing is about ranges. */
-export const seriesLearned = (series: readonly string[]): string[] =>
-  PAST_SERIES.filter((one) => series.includes(one))
+/**
+ * The series that these strategies trade by the same numbers behind their odds
+ * (`numbersOf`), as far as something is learned about them, each once. Nothing is about
+ * ranges.
+ */
+export function seriesLearned(
+  legs: readonly TradedLeg[],
+  numbers?: Numbers
+): string[] {
+  const traded = legs
+    .filter(({ rule }) => numbersOf(rule) === numbers)
+    .flatMap(({ markets }) => markets.map(({ series }) => series))
+  return PAST_SERIES.filter((one) => traded.includes(one))
+}
 
 const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
+
+/** One sentence for each `traded` series whose learning has stopped. */
+export const oldLearning = (
+  through: Learning["through"],
+  traded: readonly string[],
+  now: number
+): string[] =>
+  traded.flatMap((series) => {
+    const ts = through[series]
+    return ts !== undefined && now - ts > LEARNING_OLD_MS
+      ? [
+          `Nothing new was learned about ${series} since ${minuteOf(ts)}. The bot trades on with the old weights, which do not follow an edge that has changed since then. Look at the web app's scheduled jobs: the minute job does the learning.`,
+        ]
+      : []
+  })
 
 /**
  * What is wrong with what was learned, as one sentence. Null when all is well. A
@@ -34,14 +63,7 @@ export function learnedNews(): (
       return "Nothing that was learned could be found, so the odds stay close to Kalshi's price and the rule hardly buys."
     for (const series of traded) known.add(series)
     const gone = [...known].filter((series) => !(series in learned))
-    const problems = traded.flatMap((series) => {
-      const ts = through[series]
-      return ts !== undefined && now - ts > LEARNING_OLD_MS
-        ? [
-            `Nothing new was learned about ${series} since ${minuteOf(ts)}. The bot trades on with the old weights, which do not follow an edge that has changed since then. Look at the web app's scheduled jobs: the minute job does the learning.`,
-          ]
-        : []
-    })
+    const problems = oldLearning(through, traded, now)
     if (gone.length > 0)
       problems.unshift(
         `What was learned about ${gone.join(" and ")} is gone or damaged. The odds there fall back to Kalshi's price, so the rule hardly buys.`

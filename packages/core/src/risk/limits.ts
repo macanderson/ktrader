@@ -25,10 +25,9 @@ import type {
 } from "../orders"
 import { contractsText } from "../orders"
 import { isValidPrice } from "../ticks"
-import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import { DOLLAR, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import {
-  drawdown,
   flatPosition,
   marketRisk,
   openPositions,
@@ -36,7 +35,15 @@ import {
   totalPnl,
   totalRisk,
 } from "./account"
-import type { Account, MarketTrades, OpenOrder, SettledMarket } from "./account"
+import type {
+  Account,
+  FeesOf,
+  MarketTrades,
+  OpenOrder,
+  SettledMarket,
+} from "./account"
+import { bookedLosses } from "./loss-base"
+import type { LostSoFar } from "./loss-base"
 
 /** A waiting order expires this soon unless it is renewed, so it does not outlive the bot for long. */
 export const MAX_ORDER_LIFE_MS = 10_000
@@ -71,10 +78,14 @@ export interface OrderContext {
   account: Account
   /** Every own order on any market that may still trade: pending, resting and unknown. `openOrders` of the order machine lists them. */
   orders: readonly OpenOrder[]
+  /** What the markets of those orders charge. This order's own market says it in `spec`. Left out, the other markets count with the usual fees. */
+  feesOf?: FeesOf
   /** When orders were sent, at least for the last minute. Renewals do not count. */
   sentTimes: readonly number[]
   /** Null when no limits could be read. */
   limits: RiskLimits | null
+  /** What was lost so far, the way each loss limit counts it (`lossesCounted`). Left out: every cent as it was booked. */
+  lost?: LostSoFar
 }
 
 const LIMIT_NAMES: Record<keyof RiskLimits, string> = {
@@ -151,14 +162,19 @@ function limitProblem(
     : null
 }
 
-/** Why the run has to end, going by the losses booked so far. Null while it may go on. */
+/**
+ * Why the run has to end, going by the losses booked so far. Null while it may go on.
+ *
+ * @param lost As in `OrderContext`.
+ */
 export function lossStop(
   account: Account,
   limits: RiskLimits,
-  now: number
+  now: number,
+  lost?: LostSoFar
 ): Extract<StopReason, "daily_loss" | "total_loss" | "drawdown"> | null {
   try {
-    return reasonToStop(account, limits, now)
+    return reasonToStop(account, limits, now, lost)
   } catch {
     // Books that cannot be read cannot show that a limit still holds.
     return "total_loss"
@@ -168,7 +184,8 @@ export function lossStop(
 function reasonToStop(
   account: Account,
   limits: RiskLimits,
-  now: number
+  now: number,
+  lost: LostSoFar | undefined
 ): ReturnType<typeof lossStop> {
   // Asked this way round, a number that is missing or broken ends the run as well.
   const isBelow = (loss: number, limit: number | null): boolean =>
@@ -176,14 +193,16 @@ function reasonToStop(
   const total = Object.values(account.days).every(isWhole)
     ? totalPnl(account)
     : NaN
-  if (!isBelow(-total, limits.maxTotalLoss)) return "total_loss"
+  if (!isWhole(total) || !isBelow(lost?.total ?? -total, limits.maxTotalLoss))
+    return "total_loss"
   const { peak } = account
   // The best point is never below the start, and the books are never above it.
   const isBest = isWhole(peak) && peak >= Math.max(0, total)
-  if (!isBest || !isBelow(peak - total, limits.maxDrawdown)) return "drawdown"
+  if (!isBest || !isBelow(lost?.best ?? peak - total, limits.maxDrawdown))
+    return "drawdown"
   // Without a clock nobody can say which day it is.
   if (!Number.isFinite(now)) return "daily_loss"
-  return isBelow(-pnlOnDay(account, now), limits.maxDailyLoss)
+  return isBelow(lost?.day ?? -pnlOnDay(account, now), limits.maxDailyLoss)
     ? null
     : "daily_loss"
 }
@@ -468,9 +487,10 @@ function sizeProblem(
   request: OrderRequest,
   { maxOrderContracts }: RiskLimits
 ): string | null {
-  return maxOrderContracts !== null &&
-    request.qty > maxOrderContracts * CONTRACT
-    ? `The order is for ${contractsText(request.qty)} contracts. The limit is ${contractsText(maxOrderContracts * CONTRACT)}.`
+  if (maxOrderContracts === null) return null
+  const most = qtyFromContracts(maxOrderContracts)
+  return request.qty > most
+    ? `The order is for ${contractsText(request.qty)} contracts. The limit is ${contractsText(most)}.`
     : null
 }
 
@@ -503,28 +523,43 @@ function paceProblem(
     : null
 }
 
-/** With fees higher than the ones the worst case assumes, that worst case would be too low. */
+/**
+ * A flat fee is set for each market alone, and what is read of a market does not say
+ * how high it is. So neither the edge nor the worst case could be worked out. Every
+ * other fee is counted as the market charges it, however high.
+ */
 const feesProblem = ({ spec }: OrderContext): string | null =>
-  spec.fees.kind === "flat" || !(spec.fees.multiplier <= 1)
-    ? "The fees of this market are not known."
-    : null
+  spec.fees.kind === "flat" ? "The fees of this market are not known." : null
 
 /** What could be lost if this order and everything else went wrong. */
 function lossProblem(
   request: OrderRequest,
-  { now, spec, account, orders }: OrderContext,
+  {
+    now,
+    spec,
+    account,
+    orders,
+    feesOf,
+    lost = bookedLosses(account, now),
+  }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  const position = account.positions[spec.ticker] ?? flatPosition(spec.ticker)
-  const here = orders.filter((order) => order.ticker === spec.ticker)
-  const before = marketRisk(position, here)
-  const after = marketRisk(position, [...here, { ...request, filledQty: 0 }])
+  const { ticker, fees } = spec
+  const position = account.positions[ticker] ?? flatPosition(ticker)
+  const here = orders.filter((order) => order.ticker === ticker)
+  const before = marketRisk(position, here, fees)
+  const after = marketRisk(
+    position,
+    [...here, { ...request, filledQty: 0 }],
+    fees
+  )
   if (after <= before) return null
 
   const open = openPositions(account)
-  const everything = totalRisk(open, orders) - before + after
+  const charged: FeesOf = (one) => (one === ticker ? fees : feesOf?.(one))
+  const everything = totalRisk(open, orders, charged) - before + after
   // Profit made earlier today does not count: this may settle after midnight, when that profit belongs to yesterday.
-  const today = everything + Math.max(0, -pnlOnDay(account, now))
+  const today = everything + Math.max(0, lost.day)
   const worst: [loss: Micros, limit: Micros | null, where: string][] = [
     [
       after + position.fees - position.realized,
@@ -533,12 +568,8 @@ function lossProblem(
     ],
     [everything, limits.maxOpenLoss, "across everything open"],
     [today, limits.maxDailyLoss, "today"],
-    [everything - totalPnl(account), limits.maxTotalLoss, "in total"],
-    [
-      everything + drawdown(account),
-      limits.maxDrawdown,
-      "since the best point",
-    ],
+    [everything + lost.total, limits.maxTotalLoss, "in total"],
+    [everything + lost.best, limits.maxDrawdown, "since the best point"],
   ]
   for (const [loss, limit, where] of worst)
     if (limit !== null && !(loss <= limit))
