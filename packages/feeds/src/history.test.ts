@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  loadBitstampCandles,
   loadMinuteHistory,
   mergeCandles,
   parseBitstampCandles,
@@ -252,5 +253,40 @@ describe("loadMinuteHistory", () => {
       "The connection failed.",
       "The connection failed.",
     ])
+  })
+})
+
+describe("loadBitstampCandles", () => {
+  it("asks for a day of one coin in pages of a thousand", async () => {
+    const asked: string[] = []
+    const candles = await loadBitstampCandles({
+      symbol: "SOL",
+      from: T,
+      to: T + 1_439 * MINUTE,
+      fetch: (url) => {
+        asked.push(url)
+        const start = Number(new URL(url).searchParams.get("start")) * 1_000
+        const ohlc = Array.from({ length: 1_000 }, (_, i) =>
+          bitstampCandle(start + (i + 1) * MINUTE, 150 + i / 1_000)
+        )
+        return Promise.resolve(Response.json({ data: { ohlc } }))
+      },
+    })
+    const page = (first: number) =>
+      `https://www.bitstamp.net/api/v2/ohlc/solusd/?step=60&limit=1000&start=${seconds(first)}`
+    expect(asked).toEqual([page(T), page(T + 1_000 * MINUTE)])
+    expect(candles[0]).toEqual({ ts: T, close: 150, volume: 1 })
+    // Pages are whole, so there are more behind the last minute that was asked for.
+    expect(candles).toHaveLength(2_000)
+  })
+
+  it("fails when Bitstamp does not answer", async () => {
+    await expect(
+      loadBitstampCandles({
+        from: T,
+        to: T,
+        fetch: () => Promise.resolve(new Response("busy", { status: 503 })),
+      })
+    ).rejects.toThrow("503")
   })
 })
