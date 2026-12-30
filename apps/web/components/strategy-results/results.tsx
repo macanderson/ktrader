@@ -4,6 +4,7 @@ import {
   directionOf,
   DirectionMark,
 } from "@ktrader/ui/kit/direction"
+import { ScrollBox } from "@ktrader/ui/kit/scroll-box"
 import {
   decimal,
   eachDollars,
@@ -107,9 +108,12 @@ const NAME_CELL =
  */
 export function StrategyResults({
   row,
+  title,
   side,
 }: {
   row: StrategyRow
+  /** What the strategy is called in the heading above. It names the table for whoever lands on it by keyboard. */
+  title: string
   /** The bot that the comparison is about. The one with more to say when it is left out. */
   side?: BotSide
 }) {
@@ -140,7 +144,10 @@ export function StrategyResults({
           <p>{testWords(row)}</p>
         </div>
         {hasNumbers && (
-          <div className="overflow-x-auto border-y @5xl/results:row-span-2">
+          <ScrollBox
+            label={`Results of ${title}`}
+            className="border-y @5xl/results:row-span-2"
+          >
             <table className="w-full text-ui">
               <caption className="sr-only">
                 What the test says and what each bot made on each coin, after
@@ -186,7 +193,7 @@ export function StrategyResults({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollBox>
         )}
         <div className="grid max-w-[75ch] content-start gap-1.5 text-ui">
           {hasNumbers &&

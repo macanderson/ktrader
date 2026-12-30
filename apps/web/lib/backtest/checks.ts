@@ -65,8 +65,12 @@ function luckLine(
   const bar =
     needed === null
       ? `${all} runs are too few to tell luck from more${after}.`
-      : `To be more than luck${after}, it has to beat ${needed.toLocaleString("en-US")} of them.`
-  const detail = `Each run settles the trades again that were held to the result, ${held.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")}, each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. On average such a run loses its fees and nothing else. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. The rule ${madeEach(real.net)}. ${bar}`
+      : `To be more than luck${after}, it has to beat ${needed.toLocaleString("en-US")} runs.`
+  const settled =
+    held === real.trades
+      ? "every trade and settles it"
+      : `the ${held.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")} trades that were held to the result and settles each`
+  const detail = `Each run takes ${settled} as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. The rule ${madeEach(real.net)}. ${bar}`
   if (needed !== null && beat >= needed)
     return {
       ...line,
@@ -75,7 +79,7 @@ function luckLine(
       // The result's own answer can be more careful than this check, and the reader sees both.
       detail:
         verdict === "could_be_luck"
-          ? `${detail} The result itself is still called "${BACKTEST_WORDS.could_be_luck.title}", because that answer asks for more: it goes by how much the days differ from each other, and each half of the days has to clear a bar of its own.`
+          ? `${detail} The result is still called "${BACKTEST_WORDS.could_be_luck.title}", because that answer asks for more: it goes by how much the days differ, and each half of them has to hold on its own.`
           : detail,
     }
   if (beaten >= 0.5)
@@ -239,17 +243,20 @@ function laterLine({ later, real }: Checks): CheckLine {
     missed.orders === 0
       ? []
       : [
-          `An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to ${counted(missed.orders, "order", "orders")}, and the rule looked again later. Bought at the price ${they} saw and held to the result, ${they} would have ${madeEach(missed.paper / missed.qty)}.`,
+          `${counted(missed.orders, "order", "orders")} that may pay no more than the price ${they} saw bought nothing, because the next price in the data was higher or nobody sold any more. At the price ${they} saw ${they} would have ${madeEach(missed.paper / missed.qty)}.`,
         ]
-  const without = missed.orders === 0 ? "Then" : `Without ${them}`
+  const without =
+    missed.orders === 0 ? "Then the rule" : `Without ${them} the rule`
+  // A rule whose order bought nothing looks again, so it has more trades left than the rest of the orders.
+  const again = missed.orders === 0 ? "" : " looked again later and"
   const then =
     stats.trades === 0
-      ? `${without} the rule made no trade.`
-      : `${without} the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
+      ? `${without} made no trade.`
+      : `${without}${again} ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
   const asItIs = `As it is, it ${madeEach(real.net)} in ${counted(real.trades, "trade", "trades")}.`
   const detail = [arrived, ...gone, then, asItIs].join(" ")
   const bounds =
-    "The data shows that a price moved, not when. The result as it is takes each of these orders as filled at the price it saw, and this run takes the move as done before the order arrives, so the truth lies between the two. An order that may pay more fills at the price that is there."
+    "The data shows that a price moved, not when. The result as it is takes these orders as filled and this run takes them as missed, so the truth lies between the two. An order that may pay more can still fill."
 
   // A rule that loses as it is has nothing to keep.
   if (real.pnl <= 0)
