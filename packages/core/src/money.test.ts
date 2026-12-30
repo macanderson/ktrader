@@ -130,10 +130,6 @@ describe("the size of a trade", () => {
     expect(buys(HALF, { view: EDGE, worth: 5 * DOLLAR })).toBe(1)
     const percent = { sizing: { kind: "percent", percent: 1 } } as const
     expect(buys(percent, { worth: 10 * DOLLAR })).toBe(1)
-    const cents = {
-      sizing: { kind: "dollars", dollars: 0.3 * DOLLAR },
-    } as const
-    expect(buys(cents)).toBe(1)
     // With something held there, a stake that buys nothing more buys nothing.
     expect(buys(HALF, { view: holding(1), worth: 5 * DOLLAR })).toBe(0)
     expect(buys(percent, { view: holding(1), worth: 10 * DOLLAR })).toBe(0)
@@ -144,6 +140,19 @@ describe("the size of a trade", () => {
         { view: EDGE, worth: 5 * DOLLAR }
       )
     ).toBe(0)
+  })
+
+  it("is nothing when the sum of money that the owner set does not pay for one contract", () => {
+    // 30 cents in each trade, and a contract costs 51.75.
+    const cents = {
+      sizing: { kind: "dollars", dollars: 0.3 * DOLLAR },
+    } as const
+    expect(buys(cents)).toBe(0)
+    // The same sum pays for one at 25 cents, which costs about 26.3 with its fee.
+    const cheap = viewWith({ bid: 2_300, ask: 2_500 })
+    expect(
+      moneySizer(money(cents), WORTH)(ALWAYS, "yes", 2_500, cheap) / CONTRACT
+    ).toBe(1)
   })
 
   it("grows tenfold when the account does, with the settings a new account starts with", () => {
@@ -362,6 +371,9 @@ describe("the part of the stake that one strategy and market get", () => {
     // A hundredth of $8.55 is 9 cents, on an account of $100.
     expect(buys(HALF, { view: EDGE, worth: 100 * DOLLAR, share: 0.01 })).toBe(1)
     expect(buys(HALF, { view: EDGE, share: 0 })).toBe(1)
+    // A hundredth of the owner's $100 in each trade is $1, which pays for one. A thousandth does not, and still buys one.
+    const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
+    expect(buys(dollars as Partial<BotMoney>, { share: 0.001 })).toBe(1)
     // And not one more while that one is held.
     expect(buys(HALF, { view: holding(1), share: 0.0001 })).toBe(0)
   })

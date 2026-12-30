@@ -394,8 +394,10 @@ const partOf = (share: number): number =>
  * Sizes every entry by the owner's settings instead of the size in the rule.
  * The strategy has already decided to buy, so a stake below the owner's smallest
  * trade is raised to it. A stake that is too small for one contract buys one, when
- * nothing is held on that side yet: an account is never too small to trade. Only a
- * stake by the edge can be nothing at all, when the odds do not beat the price.
+ * nothing is held on that side yet: an account is never too small to trade, and
+ * neither is one strategy's part of it. Two stakes can be nothing at all: one by
+ * the edge when the odds do not beat the price, and a sum of money that the owner
+ * set and that does not pay for one contract. That sum is the owner's number.
  * When the two bounds leave no whole number of contracts, the upper one holds.
  *
  * A Kelly stake is what one result may cost, however many trades it takes to get
@@ -429,6 +431,7 @@ export const moneySizer =
         break
       case "dollars":
         wanted = buys(sizing.dollars * part)
+        asks = buys(sizing.dollars) >= 1
         break
       case "percent":
         wanted = buys(((worth * sizing.percent) / 100) * part)
