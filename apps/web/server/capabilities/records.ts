@@ -44,7 +44,7 @@ import {
   plainTrade,
   plainTradeStats,
 } from "./plain"
-import { readApprovals } from "./store"
+import { readChanges } from "./store"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
@@ -413,12 +413,18 @@ export const recordReaders: Pick<
 
   kalshi_check: async (_, { tools }) => yes(await found(tools.checks.kalshi)),
 
-  async approvals_list(_, { viewer, tools }) {
+  async approvals_list({ before }, { viewer, tools }) {
+    const page = await readChanges(tools.store, viewer, before)
+    if (page === null)
+      return no(
+        404,
+        "no_page",
+        'There is no such page. Take "older" from the answer before, as it is.'
+      )
     const now = tools.now()
-    const approvals = await readApprovals(tools.store, viewer)
     return yes({
-      approvals: approvals
-        .slice(-20)
+      older: page.older,
+      approvals: [...page.approvals]
         .reverse()
         .map((one) => cardOf(one, now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),

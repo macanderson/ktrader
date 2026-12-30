@@ -6,7 +6,11 @@
  * written down, nothing happens and it has to be asked anew.
  */
 import { type Approval, settle, take } from "@ktrader/capabilities/approval"
-import { CAPABILITIES, type ChangeName } from "@ktrader/capabilities/registry"
+import {
+  CAPABILITIES,
+  type ChangeName,
+  isCapabilityName,
+} from "@ktrader/capabilities/registry"
 
 import { logError } from "../log"
 
@@ -57,8 +61,9 @@ async function carryOut(
   one: Approval,
   context: Context
 ): Promise<{ ok: boolean; outcome: string }> {
-  const { needs, input } = CAPABILITIES[one.capability]
   // An older version of the app may have written it down.
+  if (!isCapabilityName(one.capability)) return { ok: false, outcome: CHANGED }
+  const { needs, input } = CAPABILITIES[one.capability]
   const read = input.safeParse(one.input)
   if (!read.success || !Object.hasOwn(CHANGES, one.capability))
     return { ok: false, outcome: CHANGED }
