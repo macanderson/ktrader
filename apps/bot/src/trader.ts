@@ -176,9 +176,10 @@ import { bestBid } from "@ktrader/core/rules/side"
 import { withinBook } from "@ktrader/core/rules/within-book"
 import {
   NEW_RULE_STATE,
+  TURN_MS,
+  bidOverTs,
   sinceTurn,
   stepRule,
-  TURN_MS,
 } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { turnsOf } from "@ktrader/core/sim/turn-reading"
@@ -3182,6 +3183,15 @@ export class Trader {
             this.cash.isShort
           ? "exchange"
           : null
+      // What the bid of a turn left waits for the same things. Sent now, the order would be refused and the turn used up.
+      const bidOver = bidOverTs(rule, before)
+      if (
+        waitsFor !== null &&
+        bidOver !== null &&
+        view.orders.length === 0 &&
+        now - bidOver < LAST_TRY_MS
+      )
+        continue
       const isWaiting =
         waitsFor !== null &&
         rule.every !== undefined &&

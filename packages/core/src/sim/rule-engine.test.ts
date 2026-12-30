@@ -1212,6 +1212,54 @@ describe("bidding first", () => {
     }
   })
 
+  it("buys the rest for five seconds after the bid is over, and not later", () => {
+    const looksAgain = (after: number) =>
+      play(BID_FIRST, [{}, { after: 5, orders: [bid()] }, { after }])
+    expect(placed(looksAgain(10).last)).toMatchObject([
+      { price: 6_000, qty: 100, postOnly: false },
+    ])
+    // The limit was for the moment the bid was over. The turn is, too, and it has bought nothing.
+    const { last, state } = looksAgain(10.1)
+    expect(last).toEqual([])
+    expect(state).toMatchObject({
+      attempt: null,
+      entries: 0,
+      sent: 1,
+      pausedUntil: at(60),
+    })
+  })
+
+  it("does not count the time that an order takes to get there as late", () => {
+    // By hand the bid is gone 6 seconds after it was over. A replay asks for the rest at that moment.
+    const { state } = play(BID_FIRST, [{}])
+    const looksAgain = (after: number) =>
+      stepRule(BID_FIRST, state, viewWith({ ts: at(after) }), undefined, 6_000)
+    expect(placed(looksAgain(16).intents)).toMatchObject([{ price: 6_000 }])
+    expect(looksAgain(16.1)).toMatchObject({
+      intents: [],
+      state: { attempt: null, entries: 0 },
+    })
+  })
+
+  it("buys nothing more when nobody looked until long after the bid", () => {
+    const { did, state } = play(BID_FIRST, [{}, { after: 35 }, { after: 36 }])
+    expect(count(did)).toEqual([1, 0, 0])
+    expect(state).toMatchObject({ attempt: null, entries: 0 })
+  })
+
+  it("counts a turn whose bid bought a part when it is too late for the rest", () => {
+    const rule = {
+      ...BID_FIRST,
+      size: { kind: "contracts", contracts: 5 },
+    } as const
+    const { last, state } = play(rule, [
+      {},
+      { after: 35, position: held(2, 48) },
+    ])
+    expect(last).toEqual([])
+    expect(state).toMatchObject({ attempt: null, entries: 1 })
+  })
+
   it("buys only what the bid did not", () => {
     const rule = {
       ...BID_FIRST,
@@ -1387,8 +1435,14 @@ describe("bidding first", () => {
   })
 
   it("gives the turn up when it is too late for another order", () => {
+    // A bid for most of the turn.
+    const order = { kind: "take", maxSlippage: 10, bidFirst: 52 } as const
     const answer = (after: number) =>
-      play(BID_FIRST, [{}, { after: 5, orders: [bid()] }, { after }])
+      play({ ...BID_FIRST, order }, [
+        {},
+        { after: 52, orders: [bid()] },
+        { after },
+      ])
     // Five seconds before the next turn is the last moment.
     expect(placed(answer(55).last)).toMatchObject([{ expiresTs: at(58) }])
     const late = answer(55.1)
@@ -1422,9 +1476,9 @@ describe("bidding first", () => {
       const { did } = play(BID_FIRST, [
         {},
         { after: 5, orders: [bid({ status })] },
-        { after: 30, orders: [bid({ status })] },
-        { after: 31 },
-        { after: 32, orders: [rest({ status })] },
+        { after: 8, orders: [bid({ status })] },
+        { after: 9 },
+        { after: 10, orders: [rest({ status })] },
         { after: 40, orders: [rest({ status })] },
       ])
       expect(count(did)).toEqual([1, 0, 0, 1, 0, 0])

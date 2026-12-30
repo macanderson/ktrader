@@ -26,9 +26,9 @@ vi.mock(import("./rule-engine"), async (load) => {
   const engine = await load()
   return {
     ...engine,
-    stepRule: (rule, state, view, sizeOf) => {
+    stepRule: (rule, state, view, ...rest) => {
       watcher.look?.(view)
-      return engine.stepRule(rule, state, view, sizeOf)
+      return engine.stepRule(rule, state, view, ...rest)
     },
   }
 })

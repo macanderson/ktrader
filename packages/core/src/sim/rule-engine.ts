@@ -135,15 +135,17 @@ const LEAVE_WORDS: Record<LeaveReason, string> = {
 
 /**
  * @param sizeOf How many contracts an entry buys. Left out, the rule's own size.
+ * @param reactionMs How long an order or a cancel takes to get there, for a replay: it asks again when it has. Left out by the bot, which looks at the real time.
  */
 export function stepRule(
   rule: Rule,
   before: RuleState,
   view: MarketView,
-  sizeOf: EntrySizer = entrySize
+  sizeOf: EntrySizer = entrySize,
+  reactionMs = 0
 ): RuleStep {
   if (rule.every !== undefined)
-    return takeTurn(rule, rule.every * 1_000, before, view, sizeOf)
+    return takeTurn(rule, rule.every * 1_000, before, view, sizeOf, reactionMs)
   const step: RuleStep = { state: notice(rule, before, view), intents: [] }
   const { spec, ts, orders } = view
   if (spec.status !== "open" || ts >= spec.closeTs) return step
@@ -330,6 +332,21 @@ const bidTime = ({ order }: Rule): number | null =>
     : null
 
 /**
+ * When the bid that a turn waits on has had its time. What it left may be bought for
+ * `TURN_MS` after that. Null when no turn waits on a bid: its `limit` is there for as
+ * long as the bid is the last order that went out.
+ */
+export function bidOverTs(
+  rule: Rule,
+  { attempt }: Pick<RuleState, "attempt">
+): number | null {
+  const wait = bidTime(rule)
+  return wait === null || attempt?.limit === undefined
+    ? null
+    : attempt.ts + wait
+}
+
+/**
  * The bid that goes first, in place of `take`: as many contracts, at the best bid
  * for that side, for as long as the rule waits there. Null for a rule that does
  * not bid first, and when nobody bids for that side: then it buys at once.
@@ -367,7 +384,8 @@ function takeTurn(
   everyMs: number,
   before: RuleState,
   view: MarketView,
-  sizeOf: EntrySizer
+  sizeOf: EntrySizer,
+  reactionMs: number
 ): RuleStep {
   const { spec, ts, orders, bid, ask } = view
   const first: RuleStep = {
@@ -378,7 +396,9 @@ function takeTurn(
   if (orders.some(({ status }) => status !== "resting")) return first
   const { attempt } = first.state
   const step =
-    attempt === null ? first : afterBid(rule, everyMs, first, attempt, view)
+    attempt === null
+      ? first
+      : afterBid(rule, everyMs, first, attempt, view, reactionMs)
   const { state } = step
   // A turn that bid first is still under way, or it has just sent something.
   if (state.attempt !== null || step.intents.length > 0) return step
@@ -426,22 +446,24 @@ function takeTurn(
  * The rest of a turn that bids first. The bid waits for its time. When it is gone,
  * what it did not buy is bought at once with the order that the turn decided on:
  * the same limit, and no new look at the signal. A price that ran away from the
- * bid is the one worth paying for. The turn counts once it has bought something.
+ * bid is the one worth paying for. That holds for `TURN_MS` after the bid, as a
+ * turn does. The turn counts once it has bought something.
  */
 function afterBid(
   rule: Rule,
   everyMs: number,
   step: RuleStep,
   attempt: Attempt,
-  view: MarketView
+  view: MarketView,
+  reactionMs: number
 ): RuleStep {
   const { spec, ts, orders, position } = view
   const { side, from, goal, limit } = attempt
+  const over = bidOverTs(rule, step.state)
   if (orders.length > 0) {
-    // Only the bid waits, and `limit` is there for as long as the bid is the last order.
-    const isBid = limit !== undefined
-    if (isBid && ts - attempt.ts < (bidTime(rule) ?? 0)) return step
-    const words = isBid ? BID_OVER_WORDS : NOT_AT_ONCE_WORDS
+    // Only the bid waits.
+    if (over !== null && ts < over) return step
+    const words = over === null ? NOT_AT_ONCE_WORDS : BID_OVER_WORDS
     return orders.reduce((soFar, one) => cancel(soFar, one, ts, words), step)
   }
   const { state } = step
@@ -451,7 +473,12 @@ function afterBid(
   // Nothing is listed, so every fill of this turn is part of what is held.
   const left = side === "yes" ? goal - position.qty : position.qty - goal
   const expiresTs = wholeSecond(Math.min(ts + TAKE_LIFE_MS + 999, spec.closeTs))
-  const isInTime = ts <= turn + everyMs - LAST_ORDER_MS && expiresTs > ts
+  // The limit is from before the bid. A look that comes long after it, as after a restart, would buy at odds that nobody has seen.
+  const isInTime =
+    over !== null &&
+    ts <= over + reactionMs + TURN_MS &&
+    ts <= turn + everyMs - LAST_ORDER_MS &&
+    expiresTs > ts
   if (limit !== undefined && left > 0 && isInTime)
     return place(
       {
