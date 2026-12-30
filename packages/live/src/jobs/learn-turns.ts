@@ -44,9 +44,9 @@ export interface LearnTurns {
 }
 
 export async function readTurns(store: DocumentStore): Promise<LearnTurns> {
-  const turns = new Map(
-    Object.entries((await document.load(store)).value ?? {})
-  )
+  // A store that is away fails for every series right after this, and then says so.
+  const saved = await document.load(store).catch(() => null)
+  const turns = new Map(Object.entries(saved?.value ?? {}))
   const remember = async (series: PastSeries, turn: Turn): Promise<void> => {
     turns.set(series, turn)
     await updateDocument(store, document, (saved) => ({

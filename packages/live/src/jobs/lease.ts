@@ -11,6 +11,9 @@
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
  *   nobody waits.
+ *
+ * Whoever leaves without a turn and comes back under the same name within `KEPT_MS` has
+ * waited all the time. Otherwise a job that never gets there in one run would never get there.
  */
 import { randomUUID } from "node:crypto"
 
@@ -35,6 +38,8 @@ const LOOK_AGAIN_MS = 5 * SECOND
 const WANTED_MS = 3 * LOOK_AGAIN_MS
 /** A little longer than a whole run of learning. The jobs that wait still have time for a day of data after it. */
 export const LEASE_PATIENCE_MS = 300 * SECOND
+/** How long the time stays known at which a job came that left without a turn. It holds nobody up. */
+const KEPT_MS = 3_600 * SECOND
 /** How long a job reads that takes turns before it looks whether somebody waits. */
 export const TURN_MS = 120 * SECOND
 
@@ -43,7 +48,7 @@ interface Place {
   name: string
   /** Whoever has the earliest one is next. */
   since: number
-  /** The place is lost at this moment, unless it is renewed. */
+  /** Nobody else is held up from this moment on, unless the place is renewed. */
   until: number
 }
 
@@ -108,16 +113,18 @@ export async function takeLease(
   return lease
 }
 
-/** Everybody who waits at `now`, the next one first. */
+/** Everybody who waits, and who has left within `KEPT_MS`. The one who came first is the first. */
 function lineAt(saved: Saved | null, now: number): Place[] {
   if (!saved) return []
   const { line = [], wantedUntil } = saved
-  const isKnown = line.some(({ until }) => until >= wantedUntil)
-  return [
-    // Somebody of a version without a line.
-    ...(isKnown ? [] : [{ name: "unnamed", since: 0, until: wantedUntil }]),
-    ...line.toSorted((a, b) => a.since - b.since),
-  ].filter(({ until }) => until > now)
+  const places = line.toSorted((a, b) => a.since - b.since)
+  // Somebody of a version without a line has renewed the word that they wait.
+  if (!line.some(({ until }) => until >= wantedUntil))
+    places.unshift({ name: "unnamed", since: 0, until: wantedUntil })
+  return places.filter(
+    ({ name, until }, i) =>
+      until > now - KEPT_MS && (name !== "unnamed" || i === 0)
+  )
 }
 
 const withLine = (saved: Omit<Saved, "wantedUntil">, line: Place[]): Saved => ({
@@ -139,7 +146,9 @@ async function take(
   const line = lineAt(value, now)
   const own = line.find(({ name }) => name === place?.name) ?? place
   const others = line.filter((one) => one !== own)
-  if (others.some(({ since }) => !own || since < own.since)) return null
+  const isBefore = (one: Place): boolean =>
+    one.until > now && (!own || one.since < own.since)
+  if (others.some(isBefore)) return null
   const mine = withLine({ holder: randomUUID(), until }, others)
   const version = await document.replace(store, mine, etag)
   if (version === null) return null
@@ -176,6 +185,8 @@ export interface WaitForLease {
   clock: Clock
   /** When the lease runs out by itself. */
   until: number
+  /** The same in every run, so that the next one keeps the place of this one. */
+  name?: string
   signal?: AbortSignal
 }
 
@@ -185,10 +196,10 @@ export async function waitForLease({
   job,
   clock,
   until,
+  name = randomUUID(),
   signal,
 }: WaitForLease): Promise<Lease | null> {
   const since = clock.now()
-  const name = randomUUID()
   for (;;) {
     const now = clock.now()
     const place = { name, since, until: now + WANTED_MS }
@@ -214,18 +225,28 @@ export interface Turns extends Lease {
   next(): Promise<void>
 }
 
-/** Waits for the first turn like `waitForLease`. */
-export async function takeTurns(request: WaitForLease): Promise<Turns | null> {
-  const { store, job, clock } = request
+/**
+ * Waits for the first turn like `waitForLease`. Null when it did not come, or when another
+ * run of the same job (`name`) is not done yet: between two turns it is still at work.
+ */
+export async function takeTurns(
+  request: WaitForLease & { name: string }
+): Promise<Turns | null> {
+  const { store, job, clock, name, until } = request
+  const run = await takeLease(store, name, clock.now(), until)
+  if (!run) return null
   let lease = await waitForLease(request)
-  if (!lease) return null
+  if (!lease) {
+    await run.release()
+    return null
+  }
   let began = clock.now()
   return {
     async next() {
       const now = clock.now()
       if (lease && now - began < TURN_MS) return
       const { value } = await documentOf(job).load(store)
-      if (lease && lineAt(value, now).length === 0) return
+      if (lease && !lineAt(value, now).some(({ until }) => until > now)) return
       await lease?.release()
       lease = await waitForLease(request)
       if (!lease) throw new TurnLost("Other jobs took the rest of the time.")
@@ -233,7 +254,7 @@ export async function takeTurns(request: WaitForLease): Promise<Turns | null> {
     },
     async release() {
       await lease?.release()
-      lease = null
+      await run.release()
     },
   }
 }

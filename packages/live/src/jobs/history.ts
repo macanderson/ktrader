@@ -312,6 +312,7 @@ export async function runHistory(
     const held = await takeTurns({
       store,
       job: KALSHI_LEASE,
+      name: "history",
       clock,
       until: end + LEASE_MARGIN_MS,
       signal,

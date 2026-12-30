@@ -293,6 +293,93 @@ describe("learn", () => {
     expect(new Set(hourly.map(({ from }) => from)).size).toBe(hourly.length)
   })
 
+  it("learns from saved days while another job reads from Kalshi", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const { load, asked } = fakePast(SHORT)
+    const saved: BarsLoader["saved"] = async (request) => {
+      if (request.series !== "KXETH15M" || request.from > MIDNIGHT) return null
+      const to = Math.min(request.to, MIDNIGHT)
+      return { bars: await fakePast(SHORT).load({ ...request, to }), to }
+    }
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 30 * MINUTE)
+    const request = { store, load: Object.assign(load, { saved }), viewer }
+    const until = NOW + 10 * MINUTE
+    expect(await learn({ ...request, clock, until })).toMatchObject({
+      state: "busy",
+      problem: null,
+    })
+    expect((await readTrust(store, "KXETH15M"))?.through).toBe(MIDNIGHT)
+    expect((await readStrategies(store, viewer, "KXETH15M"))?.through).toBe(
+      MIDNIGHT
+    )
+    expect(asked).toEqual([])
+  })
+
+  it("gives every series its turn when a run has time for one step", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const past = fakePast(SHORT)
+    let until = 0
+    const slow: BarsLoader = (request) => {
+      clock.pass(150 * SECOND)
+      return past.load(request)
+    }
+    const next = async () => {
+      past.asked.length = 0
+      until = clock.now() + 280 * SECOND
+      await learn({ store, load: slow, viewer, clock, until })
+      clock.pass(MINUTE)
+      return [...new Set(past.asked.map(({ series }) => series))]
+    }
+    const served: string[] = []
+    for (const _ of PAST_SERIES) served.push(...(await next()))
+    // What earns money first comes first, and nobody comes twice before all had a turn.
+    expect(served).toEqual(PAST_SERIES)
+    expect(await next()).toEqual([PAST_SERIES[0]])
+  })
+
+  it("starts with the next series after a run that was cut off", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const stuck: string[] = []
+    for (let run = 0; run < 3; run++) {
+      const stop = new AbortController()
+      const load: BarsLoader = ({ series }) => {
+        stuck.push(series)
+        stop.abort()
+        return Promise.reject(new Error("The request was stopped."))
+      }
+      const until = clock.now() + MINUTE
+      const { signal } = stop
+      await learn({ store, load, viewer, clock, until, signal })
+      clock.pass(MINUTE)
+    }
+    expect(stuck).toEqual(PAST_SERIES.slice(0, 3))
+  })
+
+  it("reads what has nothing to catch up with once an hour while another series is behind", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const past = fakePast(SHORT)
+    const down: BarsLoader = (request) =>
+      request.series === "KXSOL15M"
+        ? Promise.reject(new Error("Kalshi answered 503."))
+        : past.load(request)
+    const run = async () => {
+      past.asked.length = 0
+      const until = clock.now() + 10 * MINUTE
+      await learn({ store, load: down, viewer, clock, until })
+      return past.asked.filter(({ series }) => series === "KXBTC15M").length
+    }
+    expect(await run()).toBeGreaterThan(0)
+    clock.pass(15 * MINUTE)
+    expect(await run()).toBe(0)
+    clock.pass(46 * MINUTE)
+    expect(await run()).toBe(1)
+  })
+
   it("tells the strategies too which results are still to come", async () => {
     const store = blobLike()
     const { load } = fakePast({ ...SHORT, missing: [NOW - 20 * SECOND] })

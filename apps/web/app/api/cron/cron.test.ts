@@ -213,6 +213,7 @@ describe("what a run leaves behind", () => {
       event: "job_run",
       name: "news",
       status: 200,
+      kalshi: { bulk: { asked: 0, refused: 0 }, quick: { asked: 0 } },
       did: { words: "fine" },
     })
     expect(logError).not.toHaveBeenCalled()

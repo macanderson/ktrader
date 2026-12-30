@@ -76,6 +76,19 @@ describe("vercel.json", () => {
     expect(nights?.schedule).toBe("2,17,32,47 * * * *")
   })
 
+  it("starts the archive as often as the other jobs that read in bulk, on minutes of its own", () => {
+    // An hourly run that found others reading waited a whole hour for its next chance.
+    const minutes = ["history", "nights", "archive"].flatMap(
+      (job) =>
+        settings.crons
+          .find(({ path }) => path.endsWith(`/${job}`))
+          ?.schedule.split(" ")[0]
+          ?.split(",") ?? []
+    )
+    expect(minutes).toHaveLength(12)
+    expect(new Set(minutes).size).toBe(12)
+  })
+
   it("tests the strategies twice an hour, after the data has its new day", () => {
     const scores = settings.crons.find(({ path }) => path.endsWith("/scores"))
     expect(scores?.schedule).toBe("27,57 * * * *")

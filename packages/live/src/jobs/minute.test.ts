@@ -195,6 +195,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       waiting: 0,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: null,
     })
     const minute = await readMinutes(store, CLOSE, CLOSE)
@@ -251,6 +252,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       waiting: 1,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: null,
     })
     // The result was saved all the same.

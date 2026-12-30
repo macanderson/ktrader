@@ -325,6 +325,7 @@ export async function runArchive(
     const held = await takeTurns({
       store,
       job: KALSHI_LEASE,
+      name: "archive",
       clock,
       until: end + LEASE_MARGIN_MS,
       signal,

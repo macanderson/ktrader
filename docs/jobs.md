@@ -162,7 +162,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    counted from its first answer without a result. Time in which the job did not
    run, or Kalshi did not answer, does not count, so the results of an outage are
    looked up after it. The report counts the contracts that were given up as
-   `gaveUp`, and the repair job asks about them once more.
+   `gaveUp`, and the repair job asks about them once more. `tapesGivenUp` counts those
+   that have their result but not all of their trades. They never get order sizes.
 
    This step has 30 seconds, and stops then even in the middle of a request. Results
    come first. A busy contract has more trades than fit in one run, so what was read
