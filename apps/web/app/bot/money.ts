@@ -234,6 +234,17 @@ export function settingsNow({
   }
 }
 
+/** Whether the settings hold a smallest or a largest trade, as a sum or as a share of the account. */
+export const hasBounds = ({
+  minTrade,
+  maxTrade,
+  shares = {},
+}: Pick<BotMoney, "minTrade" | "maxTrade" | "shares">): boolean =>
+  minTrade > 0 ||
+  maxTrade !== null ||
+  shares.minTrade !== undefined ||
+  shares.maxTrade !== undefined
+
 /** The smallest and the largest trade as one sentence: sums, shares of the account, or none. */
 export function boundsSentence({
   minTrade,

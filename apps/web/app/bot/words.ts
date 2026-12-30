@@ -8,6 +8,7 @@
  */
 import type {
   BotState,
+  EdgeStatus,
   OrderStatus,
   OwnChoice,
   RunMode,
@@ -79,6 +80,7 @@ import {
 import {
   boundsSentence,
   followsSentence,
+  hasBounds,
   type MoneySettings,
   settingsNow,
   sizingSentence,
@@ -281,15 +283,27 @@ export function edgeWords({
         value: orders,
         note: "Older ones count less",
       },
-      {
-        label: "Stakes are at",
-        value: edge.follows ? sharePercent(edge.share) : "100%",
-        note: edge.follows
-          ? "Of the size by your settings"
-          : "They do not follow the measured edge",
-      },
+      stakeFigure(edge),
     ],
     lines: [edge.sentence, setting],
+  }
+}
+
+/** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
+function stakeFigure({ follows, share }: EdgeStatus): Figure {
+  const label = "Stakes are at"
+  if (!follows)
+    return {
+      label,
+      value: "100%",
+      note: "They do not follow the measured edge",
+    }
+  // With none of the edge the bot still buys one contract on a signal: it never stops measuring.
+  if (share <= 0) return { label, value: "1 contract", note: "On each signal" }
+  return {
+    label,
+    value: share >= 1 ? "100%" : sharePercent(share),
+    note: "Of the size by your settings",
   }
 }
 
@@ -299,7 +313,8 @@ export function edgeWords({
  *
  * A limit that is a share of the account shows the sum that the share comes to
  * right now, by the bot's last word, with the share below it. Until the bot has
- * worked it out, the share itself is the value.
+ * read the share, its sum is still the one from before, and the share is what
+ * was asked for. While no bot has reported, the share itself is the value.
  */
 export function limitLine(
   reading: Pick<BotReading, "control" | "status">,
@@ -313,9 +328,12 @@ export function limitLine(
     name === null ? undefined : settingsNow({ control }).money.shares?.[name]
   if (name !== null && share !== undefined) {
     const words = shareWords(name, share)
+    if (status === null) return { value: words, note: null }
+    const sum = inForce === null ? NO_LIMIT : limitWords(field, inForce)
+    if (isBehind(reading)) return { value: sum, note: `You asked for ${words}` }
     return inForce === null
       ? { value: words, note: null }
-      : { value: limitWords(field, inForce), note: words }
+      : { value: sum, note: words }
   }
   return {
     value: inForce === null ? NO_LIMIT : limitWords(field, inForce),
@@ -776,11 +794,22 @@ function startMoneyWords({
   ]
 }
 
-/** How the settings size a trade: the way to size, whether the stake follows the measured edge, and the bounds of a trade. */
-const sizeWords = (money: MoneySettings): string =>
-  [sizingSentence(money.sizing), followsSentence(money), boundsSentence(money)]
+/**
+ * How the settings size a trade: the way to size, whether the stake follows the
+ * measured edge, and the bounds of a trade. A size that is the same each time
+ * needs no word about bounds that are not there.
+ */
+function sizeWords(money: MoneySettings): string {
+  const { kind } = money.sizing
+  const isSame = kind === "dollars" || kind === "contracts"
+  return [
+    sizingSentence(money.sizing),
+    followsSentence(money),
+    isSame && !hasBounds(money) ? "" : boundsSentence(money),
+  ]
     .filter((sentence) => sentence !== "")
     .join(" ")
+}
 
 /** The loss limits that are amounts of money, with the words that name each within a sentence. */
 const LOSSES: readonly [name: LossShare, where: string][] = [

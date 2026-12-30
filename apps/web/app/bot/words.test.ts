@@ -773,6 +773,16 @@ describe("what an action will do", () => {
     expect(startReal(REAL_LIMITS, shared)[1]).toBe(
       `${BY_THE_EDGE} A trade is 10% of the account at most. It stops for the day after losing 20% of the account when the day began.`
     )
+    // A size that is the same each time needs no word about bounds that are not there.
+    const twenty = {
+      ...REAL_MONEY,
+      sizing: { kind: "contracts", contracts: 20 },
+    } as const
+    expect(
+      startReal({ ...REAL_LIMITS, maxOrderContracts: 20 }, twenty)[1]
+    ).toBe(
+      "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
+    )
     // Where the stake does not follow the measured edge, nothing says that it does.
     const fixed = { ...REAL_MONEY, edge: { ...DEFAULT_EDGE, follows: false } }
     expect(startReal(REAL_LIMITS, fixed)[1]).toBe(
@@ -1309,6 +1319,25 @@ describe("a limit as the Setup tab lists it", () => {
     })
   })
 
+  it("says what the bot goes by until it has read a share, and the share as what was asked for", () => {
+    const money = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
+    // The settings are newer than the bot's last word.
+    const control = { money, limits: PAPER_LIMITS, revision: NOW }
+    const before = (maxDailyLoss: number | null) =>
+      limitLine(
+        reading({ money, limits: limited({ maxDailyLoss }) }, control),
+        daily
+      )
+    expect(before(500_000_000)).toEqual({
+      value: "$500.00",
+      note: "You asked for 20% of the account when the day began",
+    })
+    expect(before(null)).toEqual({
+      value: "No limit",
+      note: "You asked for 20% of the account when the day began",
+    })
+  })
+
   it("is no share where the size in the rule trades", () => {
     const money = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
     const demo = reading(null, { mode: "demo", money, limits: PAPER_LIMITS })
@@ -1376,9 +1405,18 @@ describe("the measured edge on the Setup tab", () => {
       value: "−$6.00",
       amount: -6_000_000,
     })
-    expect(lost?.figures[2]?.value).toBe("less than 1%")
-    const all = words({ edge: { ...edge, share: 1, measured: 1.1 } })
-    expect(all?.figures[2]?.value).toBe("more than 99%")
+    // With none of the edge the bot still buys one contract on a signal.
+    expect(lost?.figures[2]).toEqual({
+      label: "Stakes are at",
+      value: "1 contract",
+      note: "On each signal",
+    })
+    const stakes = (share: number) =>
+      words({ edge: { ...edge, share, measured: share } })?.figures[2]?.value
+    expect(stakes(1)).toBe("100%")
+    // Close to an end is not the end.
+    expect(stakes(0.999)).toBe("more than 99%")
+    expect(stakes(0.001)).toBe("less than 1%")
     // Orders fade, so there can be less than one of them.
     const faded = words({ edge: { ...edge, orders: 0.25 } })
     expect(faded?.figures[1]?.value).toBe("Less than 1")

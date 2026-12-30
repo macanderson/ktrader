@@ -1080,11 +1080,8 @@ function Settings({
               These apply from the next start.
             </p>
           )}
-          <section aria-labelledby="bot-next-trade-now" className="grid gap-2">
-            <h3
-              id="bot-next-trade-now"
-              className="eyebrow text-muted-foreground"
-            >
+          <div className="grid gap-2">
+            <h3 className="eyebrow text-muted-foreground">
               The next trade with these settings
             </h3>
             <NextTrades
@@ -1098,7 +1095,7 @@ function Settings({
               rule={rule}
               first={worth === null ? "An account of" : "The account now"}
             />
-          </section>
+          </div>
         </div>
       ) : (
         <OldBot problem={OLD_BOT} commit={reading.commit} />

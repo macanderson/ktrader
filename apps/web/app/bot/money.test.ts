@@ -16,6 +16,7 @@ import type { MoneySettings } from "./api"
 import { SUMS_ONLY } from "./limits"
 import {
   boundsSentence,
+  hasBounds,
   boundWords,
   exampleWords,
   followsSentence,
@@ -391,6 +392,17 @@ describe("the trading settings as they are typed", () => {
         shares: { maxTrade: 0.1 },
       })
     ).toBe("A trade is $10.00 at least and 10% of the account at most.")
+
+    // Whether there is a bound at all: a sum or a share, at either end.
+    expect(hasBounds(USUAL)).toBe(false)
+    expect(hasBounds({ minTrade: 10 * DOLLAR, maxTrade: null })).toBe(true)
+    expect(hasBounds({ minTrade: 0, maxTrade: 250 * DOLLAR })).toBe(true)
+    for (const shares of [{ minTrade: 0.01 }, { maxTrade: 0.1 }])
+      expect(hasBounds({ minTrade: 0, maxTrade: null, shares })).toBe(true)
+    // A share of something else bounds no trade.
+    expect(
+      hasBounds({ minTrade: 0, maxTrade: null, shares: { maxDailyLoss: 0.2 } })
+    ).toBe(false)
 
     expect(boundWords("minTrade", USUAL, "None")).toEqual({ value: "None" })
     expect(boundWords("maxTrade", USUAL, "No cap")).toEqual({ value: "No cap" })

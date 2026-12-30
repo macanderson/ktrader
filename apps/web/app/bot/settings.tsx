@@ -248,7 +248,7 @@ export function ChangeSettings({
                 </p>
               )}
             </fieldset>
-            {/* Only a size by the edge follows the measure. The other sizes are the ones that were typed. */}
+            {/* Only a size by the edge follows the measured edge. The other sizes are the ones that were typed. */}
             {mayBeShare && texts.sizing === "kelly" && (
               <fieldset className="grid gap-4 sm:grid-cols-2">
                 <legend className="mb-3 font-medium">Measured edge</legend>
@@ -297,11 +297,8 @@ export function ChangeSettings({
           </form>
           {/* Outside the live region below: it changes with every key, and nobody wants that read out. */}
           {parsed.ok && (
-            <section
-              aria-labelledby="bot-next-trade"
-              className="grid gap-2 text-ui"
-            >
-              <h3 id="bot-next-trade" className="font-medium">
+            <div className="grid gap-2 text-ui">
+              <h3 className="font-medium">
                 The next trade with these settings
               </h3>
               <NextTrades
@@ -321,7 +318,7 @@ export function ChangeSettings({
                       : "The account now"
                 }
               />
-            </section>
+            </div>
           )}
           <div aria-live="polite" className="grid gap-2 text-ui">
             {notes.map((note) => (
