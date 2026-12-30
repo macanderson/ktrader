@@ -3,9 +3,11 @@
  *
  * 1. `readCandidateTests`: no document, a sound one, and each one that cannot be used
  * 2. `addCandidateGaps`, `wasLeftOutOn`: days in a row are one gap
- * 3. `candidateDayWaitsFor`: how long a day waits for a part, and for which
+ * 3. `candidateDayWaitsFor`, `candidatePartWaitsUntil`: how long a day waits for a part,
+ *    and for which
  * 4. `ongoingCandidateGaps`: what somebody should look at
  * 5. `daysLeftOutOf`: the days on which one candidate took no round
+ * 6. `candidateTestsListProblem`: tests that are not those of the list
  */
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { JUDGE_FORM } from "@ktrader/core/watch/candidate-judge"
@@ -18,8 +20,10 @@ import {
   CANDIDATE_GRACE_MS,
   CANDIDATE_PATIENCE_MS,
   candidateDayWaitsFor,
+  candidatePartWaitsUntil,
   CANDIDATES_ACCEPTED,
   candidateTestsDocument,
+  candidateTestsListProblem,
   daysLeftOutOf,
   GAP_IN_WORDS,
   ongoingCandidateGaps,
@@ -307,6 +311,94 @@ describe("candidateDayWaitsFor", () => {
       fresh
     )
   })
+})
+
+describe("candidatePartWaitsUntil", () => {
+  const dayEnd = (PLACE + 1) * DAY
+  const one = part("ONE")
+
+  it("is a week after the end of the day for a part that was at hand the day before", () => {
+    expect(candidatePartWaitsUntil(one, [], PLACE)).toBe(dayEnd + 7 * DAY)
+    // A gap that ended a day earlier, one of another part and one that begins later.
+    for (const gaps of [
+      addCandidateGaps([], PLACE - 2, [one]),
+      addCandidateGaps([], PLACE - 1, [part("ONE", "nightly")]),
+      addCandidateGaps([], PLACE, [one]),
+    ])
+      expect(candidatePartWaitsUntil(one, gaps, PLACE)).toBe(dayEnd + 7 * DAY)
+  })
+
+  it("is half a day after the end of the day while the gap of the part runs", () => {
+    const sinceYesterday = addCandidateGaps([], PLACE - 1, [one])
+    const forThreeDays = [PLACE - 3, PLACE - 2, PLACE - 1].reduce<
+      CandidateGap[]
+    >((gaps, place) => addCandidateGaps(gaps, place, [one]), [])
+    expect(forThreeDays).toHaveLength(1)
+    for (const gaps of [sinceYesterday, forThreeDays])
+      expect(candidatePartWaitsUntil(one, gaps, PLACE)).toBe(dayEnd + DAY / 2)
+  })
+
+  it("is the first moment at which the day is taken without the part", () => {
+    const coming: LackingPart = { ...one, canCome: true }
+    for (const gaps of [[], addCandidateGaps([], PLACE - 1, [one])]) {
+      const until = candidatePartWaitsUntil(one, gaps, PLACE)
+      expect(candidateDayWaitsFor([coming], gaps, PLACE, until - 1)).toBe(
+        coming
+      )
+      expect(candidateDayWaitsFor([coming], gaps, PLACE, until)).toBeNull()
+    }
+  })
+})
+
+describe("candidateTestsListProblem", () => {
+  const NOT_WRITTEN_OVER =
+    "Nothing is judged until that is put right, and the document is not written over. Whoever removes it has every candidate judged again from its entry, on the saved days."
+  const entry = (place: number, hash = `hash-${place.toString()}`) => ({
+    place,
+    hash,
+  })
+
+  it("has nothing to say while every test belongs to the entry at its place", () => {
+    const entries = [entry(1), entry(2), entry(3)]
+    // The judge has not met the third entry yet.
+    for (const tests of [[], [judged(1)], [judged(1), judged(2)]])
+      expect(candidateTestsListProblem(entries, { judged: tests })).toBeNull()
+    expect(candidateTestsListProblem([], { judged: [] })).toBeNull()
+  })
+
+  it.each<[string, { place: number; hash: string }[], number[], string]>([
+    [
+      "a list that was cut short",
+      [entry(1)],
+      [1, 2],
+      "The list of candidates ends before place 2, and a test was kept for that place.",
+    ],
+    [
+      "an entry that was exchanged",
+      [entry(1), entry(2, "another")],
+      [1, 2],
+      "The entry at place 2 is not the one that its test was kept for.",
+    ],
+    [
+      "an entry at another place",
+      [entry(2), entry(1)],
+      [1, 2],
+      "The entry at place 1 is not the one that its test was kept for.",
+    ],
+    [
+      "tests that are out of their order",
+      [entry(1), entry(2)],
+      [2, 1],
+      "The tests of the candidates are out of order at place 1.",
+    ],
+  ])(
+    "says of %s what is wrong, and that the document is not written over",
+    (_, entries, places, sentence) => {
+      expect(
+        candidateTestsListProblem(entries, { judged: places.map(judged) })
+      ).toBe(`${sentence} ${NOT_WRITTEN_OVER}`)
+    }
+  )
 })
 
 describe("ongoingCandidateGaps", () => {

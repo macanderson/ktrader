@@ -176,6 +176,31 @@ describe("runCandidates: which day it takes", () => {
     expect(record?.judged[0]?.test.seen).toBe(12)
   })
 
+  it("reads nothing of a series before a candidate that names it has entered", async () => {
+    const plain = blobLike()
+    const days = [windowsOf(0), windowsOf(1), windowsOf(2)]
+    await saveDays(plain, ONE.id, days)
+    await saveDays(plain, OTHER.id, days)
+    await writeDown(plain, momentOf(0), wish(ALWAYS))
+    await writeDown(
+      plain,
+      momentOf(2, HOUR),
+      wish(ALWAYS, { series: [OTHER.series] })
+    )
+    const { store, asked } = listening(plain)
+
+    expect((await judge(store, momentOf(3, 5 * MINUTE))).did).toEqual(
+      tookDays(3)
+    )
+
+    const shards = (await loadDataset(plain, OTHER.id))?.shards ?? []
+    expect(
+      shardsAmong(asked).filter((name) => name.includes(`/${OTHER.id}/`))
+    ).toEqual([`datasets/shards/${OTHER.id}/${shards[2]?.name ?? ""}`])
+    const { record } = await readCandidateTests(plain)
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([24, 4])
+  })
+
   it("lets an entry that it meets later count from its entry on, and never from before where the judge stands", async () => {
     const store = blobLike()
     const days = [windowsOf(0), windowsOf(1), windowsOf(2)]
@@ -645,6 +670,30 @@ describe("runCandidates: a part that is not at hand", () => {
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([4, 4])
   })
 
+  it("does not wait for the series of a candidate whose test has ended", async () => {
+    const store = blobLike()
+    // Two markets of one series close at 00:45: the test of its candidate ends there.
+    const twin = { ...windowAt(momentOf(0, 3 * WINDOW)), ticker: "TWIN" }
+    const others = [windowsOf(0), windowsOf(1), windowsOf(2)]
+    // And the history job saves no further day of that series.
+    await saveDays(store, ONE.id, [[...windowsOf(0), twin]])
+    await saveDays(store, OTHER.id, others)
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    await writeDown(
+      store,
+      momentOf(0),
+      wish(ALWAYS, { series: [OTHER.series] })
+    )
+
+    const report = await judge(store, momentOf(3, 5 * MINUTE))
+
+    expect(report.did).toEqual({ ...tookDays(3), stopped: [1] })
+    expect(report).not.toHaveProperty("failed")
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([])
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([2, 24])
+  })
+
   describe("when the saved days of one series do not come", () => {
     const days = Array.from({ length: 9 }, (_, day) => windowsOf(day, 2))
     const OTHER_GAP = {
@@ -729,15 +778,21 @@ describe("runCandidates: a part that is not at hand", () => {
       const store = blobLike()
       await saveDays(store, ONE.id, days, { through: 1 })
       await saveDays(store, OTHER.id, days, { through: 1 })
+      const [first, last] = [SERIES, OTHER.series].sort()
+      // The candidate at the first place names the series that comes last.
       await writeDown(
         store,
         momentOf(0),
-        wish(ALWAYS, { series: [OTHER.series, SERIES] })
+        wish(ALWAYS, { series: [last ?? ""] })
+      )
+      await writeDown(
+        store,
+        momentOf(0),
+        wish(ALWAYS, { series: [first ?? ""] })
       )
 
       const { did } = await judge(store, momentOf(2, 5 * MINUTE))
 
-      const [first] = [SERIES, OTHER.series].sort()
       expect(did.waitsFor).toEqual(waitsWith(1, "no_days", first))
     })
   })
@@ -1201,11 +1256,11 @@ describe("runCandidates: its time, and other runs", () => {
   it("stops before its time is over, and the next run carries on", async () => {
     const plain = await fiveDays()
     const clock = clockAt(NOW)
-    // Every saved day takes a hundred seconds to read.
+    // Every saved day takes 95 seconds to read.
     const slow: DocumentStore = {
       ...plain,
       async read(name) {
-        if (name.startsWith("datasets/shards/")) clock.pass(100 * SECOND)
+        if (name.startsWith("datasets/shards/")) clock.pass(95 * SECOND)
         return plain.read(name)
       },
     }
@@ -1213,11 +1268,11 @@ describe("runCandidates: its time, and other runs", () => {
     const report = await judge(slow, clock)
 
     // One read to see that there is a day, and one for each of the two days it took:
-    // 300 of its 300 seconds, and it stops 15 seconds before the end.
+    // 285 of its 300 seconds. It begins no day in its last 15 seconds.
     expect(report.did).toEqual({ ...tookDays(2), state: "behind" })
     expect(report.left).toBe(BEHIND)
     expect(report).not.toHaveProperty("failed")
-    expect(report.tookMs).toBe(300 * SECOND)
+    expect(report.tookMs).toBe(285 * SECOND)
     expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(2))
 
     expect((await judge(plain, clock)).did).toEqual(tookDays(3))
@@ -1282,6 +1337,30 @@ describe("runCandidates: its time, and other runs", () => {
 
     await other?.release()
     expect((await judge(store, NOW)).did).toEqual(tookDays(5))
+  })
+
+  it("looks again where the judge stands once it has the lease", async () => {
+    const plain = await fiveDays()
+    const whole = await wholeTests()
+    let isDone = false
+    // Another run takes all five days and gives the lease back, after this one has seen
+    // that there is a day to take and before it has the lease.
+    const late: DocumentStore = {
+      ...plain,
+      async compareAndSwap(name, body, expected) {
+        if (name === LEASE_DOCUMENT && !isDone) {
+          isDone = true
+          await plain.write(TESTS_DOCUMENT, whole ?? "")
+        }
+        return plain.compareAndSwap(name, body, expected)
+      },
+    }
+
+    const report = await judge(late, NOW)
+
+    expect(isDone).toBe(true)
+    expect(report.did).toEqual(tookDays(0))
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(whole)
   })
 
   it("gives the lease back, so the next run can start at once", async () => {
@@ -1373,12 +1452,13 @@ describe("runCandidates: its time, and other runs", () => {
     await isGone
 
     expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(2))
-    // The dead run holds the others up until its time is over, and no longer.
-    expect((await judge(plain, NOW)).did).toEqual({
-      ...tookDays(0),
-      state: "busy",
-    })
-    expect((await judge(plain, NOW + 331 * SECOND)).did).toEqual(tookDays(3))
+    // The dead run holds the others up until half a minute after its time, and no longer.
+    for (const now of [NOW, NOW + 330 * SECOND - 1])
+      expect((await judge(plain, now)).did).toEqual({
+        ...tookDays(0),
+        state: "busy",
+      })
+    expect((await judge(plain, NOW + 330 * SECOND)).did).toEqual(tookDays(3))
     expect(await stored(plain, TESTS_DOCUMENT)).toBe(await wholeTests())
   })
 
