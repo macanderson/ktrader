@@ -13,7 +13,7 @@ import { scoresFromDatabase } from "@/app/lab/load"
 
 import type { Show } from "./address"
 import { journalFromDatabase } from "./load"
-import { openDatabase } from "./sources"
+import { openSources } from "./sources"
 
 /** The Journal page. Null when no database is connected. */
 export async function cachedJournal(
@@ -24,7 +24,7 @@ export async function cachedJournal(
 ): Promise<JournalPage | null> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 900, expire: 3600 })
-  return journalFromDatabase(() => openDatabase(sample), quarter, {
+  return journalFromDatabase(await openSources(sample), quarter, {
     show,
     before,
   })
@@ -37,5 +37,5 @@ export async function cachedScores(
 ): Promise<Scores | null> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 900, expire: 3600 })
-  return scoresFromDatabase(() => openDatabase(sample), quarter)
+  return scoresFromDatabase(await openSources(sample), quarter)
 }

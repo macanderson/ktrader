@@ -154,7 +154,7 @@ describe("the readers, after the jobs have run", () => {
   })
 
   it("loadJournal gives the Journal page its score, entries and size classes", async () => {
-    const page = await loadJournal(db, OPENED)
+    const page = await loadJournal(db, store, OPENED)
     // The same rows as in file storage, now from Postgres.
     const recent = await loadRecentJournal(store, END, 15)
     expect(page.ts).toBe(recent.ts)
@@ -183,7 +183,7 @@ describe("the readers, after the jobs have run", () => {
       ["retail", 4_500],
     ])
 
-    const trades = await loadJournal(db, OPENED, {
+    const trades = await loadJournal(db, store, OPENED, {
       entries: { ticker: WINDOW, limit: 3 },
     })
     expect(trades.entries).toHaveLength(3)
@@ -197,7 +197,7 @@ describe("the readers, after the jobs have run", () => {
 
   it("loadJournal keeps the sealed weeks shut until they are opened", async () => {
     for (const now of [OPENED - DAY, OPENED - 1]) {
-      const page = await loadJournal(db, now)
+      const page = await loadJournal(db, store, now)
       // The predictions are listed as they were written. What came of them is not.
       expect(page.entries).toHaveLength(200)
       expect(page.entries.every((entry) => entry.outcome === null)).toBe(true)
@@ -210,7 +210,7 @@ describe("the readers, after the jobs have run", () => {
       expect(page.tiers).toEqual([])
 
       // Asking for the finished window by name does not open it either.
-      const named = await loadJournal(db, now, {
+      const named = await loadJournal(db, store, now, {
         entries: { ticker: WINDOW, settled: true, limit: 3 },
       })
       expect(named.entries).toHaveLength(3)
@@ -219,7 +219,7 @@ describe("the readers, after the jobs have run", () => {
       expect(JSON.stringify(named)).not.toContain("settledAt")
     }
     // The same rows, one millisecond later.
-    const open = await loadJournal(db, OPENED)
+    const open = await loadJournal(db, store, OPENED)
     expect(open.score?.n).toBe(1)
     expect(open.picks?.all.contracts).toBe(1)
     expect(open.tiers).toHaveLength(4)
@@ -228,7 +228,7 @@ describe("the readers, after the jobs have run", () => {
   })
 
   it("loadScores gives the Lab page one line for every source of odds", async () => {
-    const { scores, score, bins, scored } = await loadScores(db, OPENED)
+    const { scores, score, bins, scored } = await loadScores(db, store, OPENED)
     expect(scored).toBe(1)
     expect(scores?.map(({ source }) => source).sort()).toEqual([
       "blended",
@@ -239,23 +239,25 @@ describe("the readers, after the jobs have run", () => {
     expect(bins).toHaveLength(1)
 
     // Every minute of the window instead of one: still one result.
-    const every = await loadScores(db, OPENED, {
+    const every = await loadScores(db, store, OPENED, {
       secondsLeft: { min: 0, max: 900 },
     })
     expect(every.scored).toBe(10)
     expect(every.score?.days).toBe(1)
     // Nothing of that kind has finished, and nothing is that new.
     const nothing = { scores: null, score: null, bins: [], scored: 0 }
-    expect(await loadScores(db, OPENED, { kind: "range" })).toEqual(nothing)
-    expect((await loadScores(db, OPENED + 2 * DAY, { days: 1 })).scores).toBe(
-      null
+    expect(await loadScores(db, store, OPENED, { kind: "range" })).toEqual(
+      nothing
     )
+    expect(
+      (await loadScores(db, store, OPENED + 2 * DAY, { days: 1 })).scores
+    ).toBe(null)
 
     // Until the weeks are opened the sealed window is not even read.
-    expect(await loadScores(db, OPENED - DAY)).toEqual(nothing)
-    expect(await loadScores(db, OPENED - 1)).toEqual(nothing)
+    expect(await loadScores(db, store, OPENED - DAY)).toEqual(nothing)
+    expect(await loadScores(db, store, OPENED - 1)).toEqual(nothing)
     expect(
-      await loadScores(db, OPENED - 1, {
+      await loadScores(db, store, OPENED - 1, {
         days: 365,
         secondsLeft: { min: 0, max: 900 },
       })
@@ -293,7 +295,7 @@ describe("the readers, after the jobs have run", () => {
 
   it("loadFlowHistory gives the Flow page the size classes day by day", async () => {
     // The window is one of the sealed weeks, so it only shows from the day they are opened.
-    const flow = await loadFlowHistory(db, SEALED_UNTIL)
+    const flow = await loadFlowHistory(db, store, SEALED_UNTIL)
     // 30 trading days in New York, the one of the 27th of December included.
     expect(flow.from).toBe(Date.UTC(2026, 10, 28, 5))
     expect(flow.totals.find(({ tier }) => tier === "retail")).toMatchObject({
@@ -309,7 +311,7 @@ describe("the readers, after the jobs have run", () => {
     // The made-up market has small orders only.
     expect(flow.whales).toEqual([])
     expect(
-      (await loadFlowHistory(db, SEALED_UNTIL, { kind: "above" })).totals
+      (await loadFlowHistory(db, store, SEALED_UNTIL, { kind: "above" })).totals
     ).toEqual([])
   })
 
@@ -319,7 +321,7 @@ describe("the readers, after the jobs have run", () => {
       SEALED_UNTIL - DAY,
       SEALED_UNTIL - 1,
     ])
-      expect(await loadFlowHistory(db, now)).toMatchObject({
+      expect(await loadFlowHistory(db, store, now)).toMatchObject({
         totals: [],
         days: [],
         whales: [],
@@ -399,7 +401,7 @@ describe("loadJournal, on rows of its own", () => {
     const empty = await openTestDatabase()
     try {
       await ensureSchema(empty.db)
-      expect(await loadJournal(empty.db, END)).toEqual({
+      expect(await loadJournal(empty.db, memoryStore(), END)).toEqual({
         score: null,
         bins: [],
         picks: null,
@@ -408,7 +410,7 @@ describe("loadJournal, on rows of its own", () => {
         tiers: [],
         ts: null,
       })
-      expect(await loadFlowHistory(empty.db, END)).toEqual({
+      expect(await loadFlowHistory(empty.db, memoryStore(), END)).toEqual({
         // Midnight in New York, 29 days before the one that began the 28th.
         from: Date.UTC(2026, 10, 29, 5),
         totals: [],
@@ -444,13 +446,15 @@ describe("loadJournal, on rows of its own", () => {
       )
       expect(copied.status).toBe("done")
 
-      const month = await loadJournal(other.db, END)
+      const month = await loadJournal(other.db, memoryStore(), END)
       expect(month.score?.n).toBe(1)
       expect(month.tiers).toMatchObject([{ tier: "whale", markets: 1 }])
       // The list is not cut off by the days: it has pages of its own.
       expect(month.entries).toHaveLength(2)
 
-      const longer = await loadJournal(other.db, END, { days: 60 })
+      const longer = await loadJournal(other.db, memoryStore(), END, {
+        days: 60,
+      })
       expect(longer.score?.n).toBe(2)
       expect(longer.tiers).toMatchObject([{ tier: "whale", markets: 2 }])
     } finally {
@@ -492,7 +496,7 @@ describe("a contract that was settled between yes and no", () => {
         ])
         await flushJournal(rows, END, () => Promise.resolve(other.db))
 
-        const page = await loadJournal(other.db, END)
+        const page = await loadJournal(other.db, memoryStore(), END)
         // Before the migration the note is still in file storage.
         const lines = withPayouts(page.entries, await notedPayouts(rows))
         const found = Object.fromEntries(
@@ -672,9 +676,12 @@ describe("the sealed weeks, on rows of their own", () => {
       expect(copied.status).toBe("done")
 
       const read = async (now: number) => {
-        const page = await loadJournal(other.db, now, { days: 60 })
+        const page = await loadJournal(other.db, memoryStore(), now, {
+          days: 60,
+        })
         return {
-          scored: (await loadScores(other.db, now, { days: 60 })).scored,
+          scored: (await loadScores(other.db, memoryStore(), now, { days: 60 }))
+            .scored,
           n: page.score?.n,
           markets: page.tiers[0]?.markets,
           held: page.entries
@@ -757,7 +764,10 @@ describe("loadFlowHistory and the sealed weeks", () => {
 
   /** What a reading shows, as the tickers behind it: 90 days back, to reach every market. */
   async function shown(now: number) {
-    const flow = await loadFlowHistory(own.db, now, { days: 90, orders: 500 })
+    const flow = await loadFlowHistory(own.db, memoryStore(), now, {
+      days: 90,
+      orders: 500,
+    })
     const [total, ...others] = flow.totals
     expect(others).toEqual([])
     const days = flow.days.reduce((sum, { markets }) => sum + markets, 0)
@@ -783,9 +793,14 @@ describe("loadFlowHistory and the sealed weeks", () => {
   })
 
   it("leaves the day out that holds nothing but sealed markets", async () => {
-    const { days } = await loadFlowHistory(own.db, SEALED_UNTIL - 1, {
-      days: 90,
-    })
+    const { days } = await loadFlowHistory(
+      own.db,
+      memoryStore(),
+      SEALED_UNTIL - 1,
+      {
+        days: 90,
+      }
+    )
     expect(days.map(({ day }) => day)).toEqual([
       "2026-12-20",
       "2026-12-16",
@@ -800,13 +815,22 @@ describe("loadFlowHistory and the sealed weeks", () => {
         days: all.length,
         whales: [...all].sort(),
       })
-    const { days } = await loadFlowHistory(own.db, SEALED_UNTIL, { days: 90 })
+    const { days } = await loadFlowHistory(
+      own.db,
+      memoryStore(),
+      SEALED_UNTIL,
+      { days: 90 }
+    )
     expect(days.map(({ day }) => day)).toContain("2026-12-28")
   })
 
   it("adds up the same markets in the totals as in the days", async () => {
     // 30 trading days back from the 10th of January is the 12th of December.
-    const flow = await loadFlowHistory(own.db, Date.UTC(2027, 0, 10, 17))
+    const flow = await loadFlowHistory(
+      own.db,
+      memoryStore(),
+      Date.UTC(2027, 0, 10, 17)
+    )
     expect(flow.from).toBe(Date.UTC(2026, 11, 12, 5))
     expect(flow.totals).toMatchObject([{ tier: "whale", markets: 6 }])
     expect(flow.days.map(({ day, markets }) => [day, markets])).toEqual([

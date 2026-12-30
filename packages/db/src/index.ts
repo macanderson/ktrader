@@ -117,6 +117,7 @@ export {
   type PredictionQuery,
   type TierDay,
 } from "./journal-queries"
+export { type PackedDay, readPackedDay } from "./journal-packed"
 export type { LeftOut } from "./left-out"
 export { type JournalFiles, journalFiles } from "./journal-files"
 export {

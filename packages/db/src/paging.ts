@@ -40,7 +40,7 @@ export function olderThan(
   id: Column,
   cursor: string | null | undefined
 ): SQL | undefined {
-  const position = decode(cursor)
+  const position = readCursor(cursor)
   if (!position) return undefined
   return sql`(${ts}, ${id}) < (${sql.param(position.ts, ts)}, ${sql.param(position.id, id)})`
 }
@@ -60,7 +60,8 @@ export function toPage<T>(
 const encode = ({ ts, id }: Position): string =>
   Buffer.from(`${ts}:${id}`).toString("base64url")
 
-function decode(cursor: string | null | undefined): Position | null {
+/** The row that a page comes after. Null for the first page, and for a cursor that cannot be read. */
+export function readCursor(cursor: string | null | undefined): Position | null {
   const [, digits, id] =
     /^(\d+):(.+)$/s.exec(Buffer.from(cursor ?? "", "base64url").toString()) ??
     []

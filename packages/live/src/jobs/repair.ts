@@ -10,11 +10,16 @@
  *
  * "jobs/repair.json" remembers how far it has looked, so every contract gets one
  * more chance and not one a day for ever.
+ *
+ * After that it moves the oldest days of the journal out of the database, when
+ * `JOURNAL_KEEP_DAYS` says how many stay: `packages/db/src/journal-packed.ts`. It is done here
+ * because the database is awake, and because no day may go that was not looked at.
  */
 import type { Db } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import { isMoment, shape } from "@ktrader/db/check"
 import { listUnresolved, oldestUncopied } from "@ktrader/db/journal"
+import { freeSpace, keptDays, packOldDays } from "@ktrader/db/journal-packed"
 
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -31,6 +36,8 @@ const DAYS_BACK = 45
 const STEP_MS = DAY
 /** Another stretch only starts with this much time left. */
 const STEP_NEEDS_MS = 20 * SECOND
+/** A day is read, saved, read back and removed: another one only starts with this much time left. */
+const PACK_NEEDS_MS = 40 * SECOND
 /** Contracts for one run. The minute job has half a minute for its list, and the newest results are on it too. */
 const MOST_AT_ONCE = 1_000
 
@@ -47,6 +54,8 @@ const document = jsonDocument<RepairState>("jobs/repair.json", (saved) =>
 export interface RepairRequest extends JobTools {
   /** The permanent journal. Null when there is none. */
   openDb: () => Promise<Db | null>
+  /** How many days of the journal stay in it. Null: all of them. `JOURNAL_KEEP_DAYS` unless said otherwise. */
+  keepDays?: number | null
 }
 
 export interface RepairDid {
@@ -57,6 +66,10 @@ export interface RepairDid {
   events: number
   contracts: number
   problem: string | null
+  /** The days of the journal that this run moved to file storage: "2026-12-28". */
+  packed: string[]
+  /** Why old days could not be moved. */
+  packProblem: string | null
 }
 
 export async function runRepair(
@@ -70,17 +83,45 @@ export async function runRepair(
     events: 0,
     contracts: 0,
     problem: null,
+    packed: [],
+    packProblem: null,
   }
+  const keepDays =
+    request.keepDays === undefined ? keptDays() : request.keepDays
   const done = (left: string | null = null) =>
     reportOf("repair", request, startedTs, {
       did,
       left,
       missing: did.state === "no_database" ? ["database"] : [],
       failed:
-        did.problem === null
-          ? null
-          : `Missing results could not be looked for. ${did.problem}`,
+        [
+          did.problem &&
+            `Missing results could not be looked for. ${did.problem}`,
+          did.packProblem &&
+            `Old days of the journal could not be moved out of the database. ${did.packProblem}`,
+        ]
+          .filter((line) => line !== null)
+          .join(" ") || null,
     })
+  /** False when there was no time for all of it. */
+  const pack = async (db: Db, until: number): Promise<boolean> => {
+    try {
+      const { packed, isDone } = await packOldDays(
+        db,
+        store,
+        until,
+        () =>
+          signal?.aborted !== true &&
+          request.deadline - clock.now() >= PACK_NEEDS_MS
+      )
+      did.packed = packed.map((day) => new Date(day).toISOString().slice(0, 10))
+      if (packed.length > 0) await freeSpace(db)
+      return isDone
+    } catch (error) {
+      did.packProblem = sentenceOf(error)
+      return true
+    }
+  }
   if (store.kind === "memory") {
     did.state = "no_file_storage"
     return done("The repair needs file storage. Nothing was read.")
@@ -93,7 +134,7 @@ export async function runRepair(
     // Predictions that still wait to be copied are not in the database yet: they would be passed over.
     const oldest = await oldestUncopied(store)
     const newest = Math.min(startedTs - AFTER_MS, oldest ?? Infinity)
-    if (through >= newest) return done()
+    if (through >= newest && keepDays === null) return done()
 
     const db = await request.openDb()
     if (!db) {
@@ -125,6 +166,14 @@ export async function runRepair(
         through: Math.max(through, saved?.through ?? 0),
       }))
       did.through = through
+    }
+    if (keepDays !== null && did.state === "up_to_date") {
+      // The last predictions of a day can be about contracts that close a day later.
+      const until = Math.min(startedTs - keepDays * DAY, through - DAY)
+      if (!(await pack(db, until)))
+        return done(
+          "There are older days left to move out of the database. The next run carries on."
+        )
     }
   } catch (error) {
     did.state = "behind"

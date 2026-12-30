@@ -19,7 +19,7 @@ import type { HeldBack } from "@/lib/records"
 import { logError } from "@/server/log"
 
 import type { JournalRequest, Show } from "./address"
-import { quarterOf, type Sources } from "./sources"
+import { type Permanent, quarterOf, type Sources } from "./sources"
 
 export interface JournalRead {
   /** Null when there is not one prediction to show. */
@@ -63,13 +63,13 @@ export type ReadDatabase = (
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function journalFromDatabase(
-  openDb: Sources["openDb"],
+  { openDb, store }: Permanent,
   quarter: number,
   { show, before }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
-  return loadJournal(db, quarter, {
+  return loadJournal(db, store, quarter, {
     entries: {
       limit: MOST,
       cursor: before,
@@ -83,7 +83,7 @@ export async function readJournal(
   sources: Sources,
   request: JournalRequest,
   fromDatabase: ReadDatabase = (quarter, asked) =>
-    journalFromDatabase(sources.openDb, quarter, asked)
+    journalFromDatabase(sources, quarter, asked)
 ): Promise<JournalRead> {
   const { now, store } = sources
   const problems: string[] = []

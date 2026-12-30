@@ -6,8 +6,11 @@
 import type { MarketKind, Micros, SizeTier } from "@ktrader/core"
 import { SIZE_TIERS } from "@ktrader/core"
 import { and, eq, gt, lte, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/pg-core"
 
+import type { DocumentStore } from "./blob"
 import type { Db } from "./client"
+import { withPacked } from "./journal-packed"
 import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import { outcomes, tierResults } from "./schema"
 
@@ -37,39 +40,37 @@ export interface TierTotalsQuery {
 /** Largest size first. A class without a single order in the stretch is left out. */
 export async function sumTiers(
   db: Db,
+  store: DocumentStore,
   { from, to, kind, leftOut }: TierTotalsQuery = {}
 ): Promise<TierTotal[]> {
-  const spent = sql`(${tierResults.yes} + ${tierResults.no})`
-  const total = (value: typeof tierResults.yes | typeof tierResults.orders) =>
+  const tiers = alias(tierResults, "tiers")
+  const spent = sql`(${tiers.yes} + ${tiers.no})`
+  const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
-  const measured = sql`filter (where ${tierResults.after60s} is not null)`
+  const measured = sql`filter (where ${tiers.after60s} is not null)`
   const rows = await db
     .select({
-      tier: tierResults.tier,
+      tier: tiers.tier,
       markets: sql`count(*)`.mapWith(Number),
-      orders: total(tierResults.orders),
-      yes: total(tierResults.yes),
-      no: total(tierResults.no),
-      profit: total(tierResults.profit),
+      orders: total(tiers.orders),
+      yes: total(tiers.yes),
+      no: total(tiers.no),
+      profit: total(tiers.profit),
       after60s: sql<
         number | null
-      >`(sum(${tierResults.after60s} * ${spent}) ${measured} / nullif(sum(${spent}) ${measured}, 0))::float8`,
+      >`(sum(${tiers.after60s} * ${spent}) ${measured} / nullif(sum(${spent}) ${measured}, 0))::float8`,
     })
-    .from(tierResults)
-    .leftJoin(outcomes, eq(outcomes.ticker, tierResults.ticker))
+    .from(await withPacked(db, store, "tierResults", { from, to }, "tiers"))
+    .leftJoin(outcomes, eq(outcomes.ticker, tiers.ticker))
     .where(
       and(
-        from === undefined ? undefined : gt(tierResults.closeTs, from),
-        to === undefined ? undefined : lte(tierResults.closeTs, to),
+        from === undefined ? undefined : gt(tiers.closeTs, from),
+        to === undefined ? undefined : lte(tiers.closeTs, to),
         kind && eq(outcomes.kind, kind),
-        without(
-          leftOut,
-          seriesOfTicker(tierResults.ticker),
-          tierResults.closeTs
-        )
+        without(leftOut, seriesOfTicker(tiers.ticker), tiers.closeTs)
       )
     )
-    .groupBy(tierResults.tier)
+    .groupBy(tiers.tier)
   return rows.sort(
     (a, b) => SIZE_TIERS.indexOf(b.tier) - SIZE_TIERS.indexOf(a.tier)
   )
