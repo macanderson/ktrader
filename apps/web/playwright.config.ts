@@ -46,6 +46,10 @@ export default defineConfig({
     trace: "retain-on-failure",
     // Its own test allows it: see `e2e/offline.e2e.ts`.
     serviceWorkers: "block",
+    // The browser in CI rounds the width of every letter, and one on another machine may not.
+    // The same line then has another width, and a page that fits here is too wide in CI. So all
+    // of them round.
+    launchOptions: { args: ["--font-render-hinting=full"] },
   },
   projects: [
     { name: "phone", use: { ...devices["Pixel 7"] } },
