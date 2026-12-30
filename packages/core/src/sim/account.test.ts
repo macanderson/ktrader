@@ -1566,6 +1566,48 @@ describe("an account and the run it belongs to", () => {
   })
 })
 
+/**
+ * A run over a year of windows once took minutes: what every market cost grew with the
+ * number of markets before it. Counted in processor time, because a clock would also
+ * count what other programs take.
+ */
+describe("the cost of an account", () => {
+  const cpuTime = (): number => {
+    const { process } = globalThis as unknown as {
+      process: { cpuUsage(): { user: number; system: number } }
+    }
+    const { user, system } = process.cpuUsage()
+    return (user + system) / 1_000
+  }
+  /** One window after the other. The odds are right as often as they say, so the stakes stay. */
+  const windows = (count: number): MarketBars[] =>
+    Array.from({ length: count }, (_, i) =>
+      sixty({
+        ticker: `TEST-${i}`,
+        openTs: OPEN + i * 15 * MINUTE,
+        result: i % 5 < 3 ? "yes" : "no",
+      })
+    )
+  const costOf = (count: number): number => {
+    const markets = windows(count)
+    const from = cpuTime()
+    const { trades } = trade(EVERY_TURN, markets, {
+      ...DEFAULT_ACCOUNT,
+      mostContracts: 100,
+    })
+    const cost = cpuTime() - from
+    // Every window trades, or the test says nothing.
+    expect(trades).toBe(count)
+    return cost / count
+  }
+
+  it("costs at most three times as much for each market of a run that is eight times as long", () => {
+    // The first run also pays for getting the code ready, so the cheaper of two counts.
+    const short = Math.min(costOf(2_500), costOf(2_500))
+    expect(costOf(20_000)).toBeLessThan(3 * short)
+  }, 120_000)
+})
+
 describe("the months of an account", () => {
   it("say what it was worth when each began and ended", () => {
     // Sixty days from 28 December: 4 in December, 31 in January, 25 in February.

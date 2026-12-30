@@ -5,7 +5,7 @@
  *
  * `parity.test.ts` has the everyday cases, `parity-differences.test.ts` what differs.
  */
-import { DOLLAR } from "@ktrader/core"
+import { DEFAULT_EDGE, DOLLAR } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { expect, it } from "vitest"
 
@@ -61,6 +61,35 @@ it.each([
       { between: "line" }
     )
     expect(bot.orders[0]).toMatchObject({ book: "ask", price: 5_800, qty, fee })
+    expectSame(bot.orders, backtest.orders)
+    expect(bot.end).toBe(backtest.account.end)
+  },
+  LONG
+)
+
+/*
+ * As a new bot is set: the stakes follow the edge that the trades bring in. The odds of these days
+ * are right about as often as they say, so the edge would never fall far. The prior of five orders
+ * lets a few lost windows lower the stakes.
+ */
+it(
+  "sends the same orders while the stakes of both follow the measured edge",
+  async () => {
+    const settings = halfKelly(100)
+    const { backtest, bot } = await runBoth(
+      quarterDay,
+      EVERY_MINUTE,
+      {
+        ...settings,
+        money: {
+          ...settings.money,
+          edge: { ...DEFAULT_EDGE, follows: true, priorOrders: 5 },
+        },
+      },
+      { between: "line" }
+    )
+    // The edge moved the stakes, or the two could not differ in it.
+    expect(backtest.account.edge?.lowest).toBeLessThan(0.9)
     expectSame(bot.orders, backtest.orders)
     expect(bot.end).toBe(backtest.account.end)
   },
