@@ -28,6 +28,12 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
   with, 200 more a second. Archived candles cost 50 a market, a page of trades or a
   chart 10. Stay below 40 a second. The scheduled jobs plan with 38 between them
   (`docs/jobs.md`).
+- For any coin: `official_index.py` (the index, one value a second),
+  `window_quotes.py` (5-minute and 15-minute markets and their quotes),
+  `window_tapes.py` (their trades) and `ladders.py` (price-level ladders). They share
+  one pace through `kalshi_api.py`, however many run side by side.
+  `test_fetch.py` checks them without the network.
+- `GET /historical/trades` reads `ticker` and ignores `series_ticker` without a word.
 - Batch candles reach back about 45 to 57 days. After that only the slower archive
   has them.
 - Kalshi does not publish past order books. Whatever is not recorded live is lost.
