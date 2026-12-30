@@ -1,0 +1,13 @@
+# Runs ktrader-recorder-releases.service every minute, unless the last one is still at it.
+# Not when a minute begins, because the bot next door decides then, and not at second 40,
+# when the bot looks for its own new versions.
+
+[Unit]
+Description=ktrader recorder, look for new versions every minute
+
+[Timer]
+OnCalendar=*:*:15
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

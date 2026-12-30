@@ -464,7 +464,7 @@ test.describe("Bot", () => {
       "Until you stop it"
     )
     // What is only on paper is not on this side.
-    await expect(panel(main, "90-day paper run")).toHaveCount(0)
+    await expect(panel(main, "Paper run")).toHaveCount(0)
     await show(main, "History")
     await expect(panel(main, "Commands")).toContainText(
       "Start until you stop it"
@@ -587,7 +587,7 @@ test.describe("Bot", () => {
     await expect(start).toContainText(
       "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
-    // The 90-day run is on paper only.
+    // The paper run is on paper only.
     await expect(start.getByLabel("What it trades")).toHaveCount(0)
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
@@ -922,7 +922,7 @@ test.describe("Bot", () => {
     await expect(record).toContainText("Sent5")
   })
 
-  test("starts the 90-day run from the same button, after saying what that does", async ({
+  test("starts the paper run from the same button, after saying what that does", async ({
     page,
     context,
   }) => {
@@ -930,7 +930,7 @@ test.describe("Bot", () => {
     const main = await open(page)
     await show(main, "Setup")
     // Without a run there is no panel for it, so nothing looks like a second account.
-    await expect(panel(main, "90-day paper run")).toHaveCount(0)
+    await expect(panel(main, "Paper run")).toHaveCount(0)
     await main.getByRole("button", { name: "Stop the bot" }).click()
     const stop = page.getByRole("dialog", { name: "Stop the bot" })
     await stop.getByRole("button", { name: "Stop the bot" }).click()
@@ -940,27 +940,27 @@ test.describe("Bot", () => {
     const choice = start.getByLabel("What it trades")
     // It trades the assigned strategy unless the owner picks the run.
     await expect(choice).toHaveValue("strategy")
-    await choice.selectOption({ label: "The 90-day run" })
+    await choice.selectOption({ label: "The paper run" })
     await expect(start).toContainText(
       "This opens a new paper account with $10,000 in place of the one on this page."
     )
     await expect(start).toContainText(
-      "a profit of $2,554 or more after 90 days"
+      "judged after 1,000, 2,500 and 5,000 orders"
     )
     // The run has an end of its own.
     await expect(start.getByLabel("How long it may trade")).toHaveCount(0)
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
-      path: `${SCREENS}/${test.info().project.name}/bot-start-90-days.png`,
+      path: `${SCREENS}/${test.info().project.name}/bot-start-paper-run.png`,
     })
     await start.getByRole("button", { name: "Start the bot" }).click()
     await expect(start).toHaveCount(0)
     await expect(panel(main, "Bot status")).toContainText(
-      "On the 90-day run, with paper money. 90 of 90 days are left."
+      "On the paper run, with paper money. No order has its result yet."
     )
     await show(main, "Setup")
-    const run = panel(main, "90-day paper run")
-    await expect(run).toContainText("90 of 90 days left")
+    const run = panel(main, "Paper run")
+    await expect(run).toContainText("No verdict ends the run.")
     // Its limits and its size are fixed.
     await expect(panel(main, "Limits")).toBeVisible()
     await expect(
@@ -969,14 +969,14 @@ test.describe("Bot", () => {
     await expect(
       main.getByRole("button", { name: "Change settings" })
     ).toHaveCount(0)
-    await looksRight(page, "bot-90-days-begun")
+    await looksRight(page, "bot-paper-run-begun")
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
-    ).toContainText("Start the 90-day run")
+    ).toContainText("Start the paper run")
   })
 
-  test("shows how the 90-day run stands, and goes on with it after a stop", async ({
+  test("shows how the paper run stands, and goes on with it after a stop", async ({
     page,
     context,
   }) => {
@@ -984,28 +984,33 @@ test.describe("Bot", () => {
     const main = await open(page)
     await show(main, "Setup")
     const status = panel(main, "Bot status")
-    const run = panel(main, "90-day paper run")
+    const run = panel(main, "Paper run")
     await expect(status).toContainText(
-      "On the 90-day run, with paper money. 78 of 90 days are left."
+      "On the paper run, with paper money. 1,200 of 2,500 orders for the next verdict."
     )
-    await expect(run).toContainText("78 of 90 days left")
-    await expect(run).toContainText("+$310.00")
-    await expect(run).toContainText("$2,244.00 short of the $2,554 it needs")
-    await expect(run).toContainText("$3,489.00 left before it stops at $3,609")
+    await expect(run).toContainText("Next verdict at 2,500 orders")
+    await expect(run).toContainText("+$600.00")
+    // Half a cent a contract is less than the line.
+    const verdicts = run.getByRole("list", { name: "Verdicts" })
+    await expect(verdicts.getByRole("listitem")).toHaveCount(1)
+    await expect(verdicts).toContainText("Missed")
+    await expect(verdicts).toContainText(
+      "1,000 orders on 100 days. +0.50¢ a contract"
+    )
     // The page has one place to start and to stop.
     await expect(run.getByRole("button")).toHaveCount(0)
-    await looksRight(page, "bot-90-days")
+    await looksRight(page, "bot-paper-run")
     await run.screenshot({
-      path: `${SCREENS}/${test.info().project.name}/bot-90-days-panel.png`,
+      path: `${SCREENS}/${test.info().project.name}/bot-paper-run-panel.png`,
     })
     await main.getByRole("button", { name: "Stop the bot" }).click()
     const stop = page.getByRole("dialog", { name: "Stop the bot" })
     await expect(stop).toContainText(
-      "The days of the 90-day run go on. The next start can go on with it."
+      "The next start can go on with the paper run."
     )
     await stop.getByRole("button", { name: "Stop the bot" }).click()
     await expect(stop).toHaveCount(0)
-    await expect(status).toContainText("The 90-day run is waiting")
+    await expect(status).toContainText("The paper run is waiting")
   })
 
   test("moves both bots to a new version after saying what is in it", async ({
@@ -1032,9 +1037,9 @@ test.describe("Bot", () => {
     await expect(window.getByLabel("Strategy with real money")).toHaveValue(
       "keep"
     )
-    await expect(window).not.toContainText("ends a 90-day run")
+    await expect(window).not.toContainText("ends a paper run")
     await paper.selectOption({ index: 1 })
-    await expect(window).toContainText("ends a 90-day run")
+    await expect(window).toContainText("ends a paper run")
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-move.png`,

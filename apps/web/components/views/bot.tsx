@@ -8,7 +8,6 @@ import {
   runPnl,
   usesMoney,
 } from "@ktrader/core/bot"
-import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
 import { accountValue } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
@@ -28,6 +27,7 @@ import {
   cents,
   contracts,
   dayOfYear,
+  decimal,
   dollars,
   signedDollars,
   timeOfDay,
@@ -66,6 +66,7 @@ import {
   askedWords,
   checkWords,
   commandWords,
+  eachWords,
   headline,
   limitChangeWords,
   logWords,
@@ -73,12 +74,13 @@ import {
   momentWords,
   OLD_BOT,
   ORDER_WORDS,
-  PAPER_RUN_STATES,
   paperRunWords,
   priceWords,
   type Reported,
   strategyNow,
   updateCommand,
+  VERDICT_WORDS,
+  verdictWords,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
@@ -224,9 +226,7 @@ export function BotView({
         )}
         {tab === "setup" && (
           <div className="grid gap-10">
-            {reading.side === "paper" && (
-              <PaperRun reading={reading} now={now} />
-            )}
+            {reading.side === "paper" && <PaperRun reading={reading} />}
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
@@ -351,11 +351,11 @@ function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
-  const run = paperRunOf(reading, now)
+  const run = paperRunOf(reading)
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
     priceWords(status, now),
-    run?.state === "running" ? `90-day run: ${run.daysLeft} days left` : null,
+    run === null ? null : "On the paper run",
   ].filter((fact) => fact !== null)
   return (
     <section
@@ -925,44 +925,60 @@ function OldBot({
 }
 
 /**
- * The 90-day paper run while the bot's commands hold one: how it stands against its
- * two lines. The start of the bot is what begins it, goes on with it and ends it.
+ * The paper run while the bot's commands hold one: what it has shown so far, and
+ * every verdict as it was given. The start of the bot is what begins it and goes on
+ * with it.
  */
-function PaperRun({ reading, now }: { reading: BotReading; now: number }) {
-  const run = paperRunOf(reading, now)
+function PaperRun({ reading }: { reading: BotReading }) {
+  const run = paperRunOf(reading)
   if (run === null) return null
+  const { record } = run
   return (
     <Panel
-      title="90-day paper run"
-      description="One frozen rule, one paper account, and two lines that do not move"
+      title="Paper run"
+      description="One frozen rule and one paper account, judged again and again"
     >
       <div className="grid gap-6 rounded-xl border bg-card p-5 md:p-7">
         <StatRow>
           <StatTile
-            label="90-day run"
-            value={PAPER_RUN_STATES[run.state]}
+            label="Orders with a result"
+            value={record && decimal(record.totals.orders, 0)}
             note={
-              run.state === "running"
-                ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
-                : null
+              record && `Next verdict at ${decimal(record.nextLook, 0)} orders`
             }
           />
           <StatTile
             label="Profit"
             value={run.isOpen ? signedDollars(run.profit) : null}
             direction={directionOf(run.profit)}
-            note={
-              run.toPass > 0
-                ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-                : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-            }
+            note={record && eachWords(record.totals)}
           />
           <StatTile
-            label="Below its best point"
-            value={run.isOpen ? dollars(run.fall) : null}
-            note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
+            label="Largest fall"
+            value={record && dollars(record.fall)}
+            note="From its best point"
           />
         </StatRow>
+        {record && record.verdicts.length > 0 && (
+          <ol aria-label="Verdicts" className="grid gap-4 border-t pt-5">
+            {record.verdicts.map((verdict, index) => (
+              <li
+                key={`${verdict.ts} ${verdict.result}`}
+                className="grid gap-1"
+              >
+                <p className="font-medium">{VERDICT_WORDS[verdict.result]}</p>
+                {verdictWords(verdict, index === 0).map((line) => (
+                  <p
+                    key={line}
+                    className="max-w-[62ch] text-ui text-muted-foreground tabular-nums"
+                  >
+                    {line}
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ol>
+        )}
         <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
           {paperRunWords(run, reading).map((line) => (
             <p key={line}>{line}</p>
@@ -1047,13 +1063,13 @@ function Limits({
   const isAlone =
     knowsOpenEnds(status) ||
     ((status?.mode ?? control.mode) === "paper" && knowsMoney(status))
-  const isFixed = paperRunOf(reading, now) !== null
+  const isFixed = paperRunOf(reading) !== null
   return (
     <Panel
       title="Limits"
       description={
         isFixed
-          ? "Fixed for the 90-day run"
+          ? "Fixed for the paper run"
           : isAlone
             ? "What the bot goes by: your limits and no others"
             : "What the bot goes by: the stricter of yours and its own ceilings"

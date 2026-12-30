@@ -1,10 +1,9 @@
 /**
- * The 90-day paper run: one frozen rule, one paper account and two lines that were
- * set before it began. The owner accepted the lines on 29 December 2026. They are
- * not moved while a run is on.
+ * The paper run: one frozen rule and one paper account. It has no end of its own.
+ * `paper-record.ts` judges it after set numbers of orders, and it goes on after
+ * every verdict, also after a deep fall (the owner's decision of 29 December 2026).
  *
- * It passes with enough profit at the end, and it stops early when it falls too far
- * from its best point. It says nothing about real money: that has checks of its own.
+ * It says nothing about real money: that has checks of its own.
  */
 import type { BotControl, BotPlan } from "../bot"
 import { DEFAULT_MONEY, PAPER_LIMITS } from "../money"
@@ -12,21 +11,13 @@ import type { BotMoney } from "../money"
 import type { RiskLimits } from "../orders"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
-import { CONTRACT, cost, DOLLAR, priceFromCents } from "../units"
-import type { Micros } from "../units"
-
-const DAY_MS = 24 * 3_600_000
+import { DOLLAR } from "../units"
 
 export const PAPER_RUN = {
-  days: 90,
   /** In every order. */
   contracts: 100,
-  /** What the paper account starts with. After the largest fall it still pays for two full windows, so cash never decides. */
+  /** What the paper account starts with. */
   bankroll: 10_000 * DOLLAR,
-  /** The profit after fees that it needs at the end. */
-  passProfit: 2_554 * DOLLAR,
-  /** It stops when it is this far below its best point. */
-  stopFall: 3_609 * DOLLAR,
 } as const
 
 const rule: Rule = {
@@ -45,16 +36,16 @@ export const PAPER_RUN_PLAN: Extract<BotPlan, { kind: "rule" }> = {
   checksum: "r1-0775dd047fd7e11d9416153f8c41",
 }
 
-/** The fall from the best point is the only loss that ends the run. */
+/** No loss ends the run. Only the cash of its account decides whether an order still fits. */
 export const PAPER_RUN_LIMITS = {
   ...PAPER_LIMITS,
   maxOrderContracts: PAPER_RUN.contracts,
   // Every turn of one window. No contract costs more than a dollar with its fee.
   maxMarketLoss: rule.maxEntries * PAPER_RUN.contracts * DOLLAR,
-  maxOpenLoss: PAPER_RUN.bankroll,
-  maxDailyLoss: PAPER_RUN.bankroll,
-  maxTotalLoss: PAPER_RUN.bankroll,
-  maxDrawdown: PAPER_RUN.stopFall,
+  maxOpenLoss: null,
+  maxDailyLoss: null,
+  maxTotalLoss: null,
+  maxDrawdown: null,
 } satisfies RiskLimits
 
 /** The money settings that open its account. The size of the trades is the rule's. */
@@ -65,7 +56,7 @@ export const paperRunMoney = (openedTs: number): BotMoney => ({
   sizing: { kind: "contracts", contracts: PAPER_RUN.contracts },
 })
 
-/** When the 90-day run in these commands began. Null when they hold none. */
+/** When the paper run in these commands began. Null when they hold none. */
 export const paperRunStart = ({
   mode,
   plan,
@@ -80,68 +71,10 @@ export const paperRunStart = ({
     ? money.openedTs
     : null
 
-export type PaperRunState =
-  | "running"
-  /** The 90 days are over, with enough profit. */
-  | "passed"
-  /** The 90 days are over, without it. */
-  | "missed"
-  /** It fell as far as it may. */
-  | "stopped"
-
-export interface PaperRunProgress {
-  state: PaperRunState
-  endsTs: number
-  /** Days that are left, the one under way included. */
-  daysLeft: number
-  /** Profit that is still missing. 0 when there is enough. */
-  toPass: Micros
-  /** How much further it may fall. */
-  toStop: Micros
-}
-
-/** What the smallest order costs, before its fee. */
-const SMALLEST_ORDER = cost(
-  priceFromCents(rule.filters.price.min),
-  PAPER_RUN.contracts * CONTRACT
-)
-
 /**
- * How the run stands. An order is only sent when its whole loss still fits above
- * the stop line, so the fall comes to rest just before the line. That is why the run
- * has stopped as soon as not even the smallest order fits.
- *
- * @param profit After fees, since the paper account was opened.
- * @param fall How far that profit is below its best point.
+ * Whether this run began with the lines from before 30 December 2026: 90 days, a
+ * sum in dollars, and a fall that ends it. It goes on with its limits until the
+ * next start, which begins a new run.
  */
-export function judgePaperRun({
-  startedTs,
-  now,
-  profit,
-  fall,
-}: {
-  startedTs: number
-  now: number
-  profit: Micros
-  fall: Micros
-}): PaperRunProgress {
-  const endsTs = startedTs + PAPER_RUN.days * DAY_MS
-  const toStop = Math.max(0, PAPER_RUN.stopFall - fall)
-  const isOver = !(now < endsTs)
-  return {
-    // Asked this way round, a number that is broken never passes.
-    state: !(toStop >= SMALLEST_ORDER)
-      ? "stopped"
-      : !isOver
-        ? "running"
-        : profit >= PAPER_RUN.passProfit
-          ? "passed"
-          : "missed",
-    endsTs,
-    daysLeft: isOver
-      ? 0
-      : Math.min(PAPER_RUN.days, Math.ceil((endsTs - now) / DAY_MS)),
-    toPass: Math.max(0, PAPER_RUN.passProfit - profit),
-    toStop,
-  }
-}
+export const hasOldLines = ({ limits }: Pick<BotControl, "limits">): boolean =>
+  limits.maxDrawdown !== null

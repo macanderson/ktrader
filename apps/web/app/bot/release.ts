@@ -139,13 +139,13 @@ export function strategiesToPick(release: BotRelease): NewStrategy[] {
 
 /** What a move does, a paragraph each. */
 export const MOVE_WORDS: readonly string[] = [
-  "The new version starts next to the old one, and both bots trade on until it is ready. Then the trading moves over within seconds. What they hold, your settings and a 90-day run stay as they are.",
+  "The new version starts next to the old one, and both bots trade on until it is ready. Then the trading moves over within seconds. What they hold, your settings and a paper run stay as they are.",
   "If the new version would trade a strategy differently from before, that bot buys nothing more until you stop it and start it again. The page says so then.",
 ]
 
 /** The same for the way back. */
 export const BACK_WORDS: readonly string[] = [
-  "The version before starts next to the one that trades, and both bots trade on until it is ready. Then the trading moves over within seconds. What they hold, your settings and a 90-day run stay as they are.",
+  "The version before starts next to the one that trades, and both bots trade on until it is ready. Then the trading moves over within seconds. What they hold, your settings and a paper run stay as they are.",
   "You can move to the new version again at any time.",
 ]
 
@@ -157,7 +157,7 @@ export function pickWords(
   const lines = [
     paper === null
       ? null
-      : "A new strategy on paper ends a 90-day run that is under way, for good, and opens a new paper account.",
+      : "A new strategy on paper ends a paper run that is under way, for good, and opens a new paper account.",
     real === null
       ? null
       : "The bot with real money trades the new strategy as soon as the move is done, or from its next start when it is off.",
