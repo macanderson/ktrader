@@ -60,7 +60,6 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/backtest/shards/set/part",
     "/api/kalshi/check",
     "/api/agent/turn",
-    "/api/agent/approvals",
     "/api/capabilities/bot_start/more",
     "/api/mcp/more",
     "/api/start",
@@ -277,7 +276,7 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
         ).not.toEqual(PASS)
   })
 
-  it("takes the programs' token for the capabilities, and nowhere an approval is given", () => {
+  it("takes the programs' token for the capabilities, and nowhere else", () => {
     for (const pathname of ADDRESSES.program) {
       expect(ask(pathname, { lock }), pathname).toEqual(refused(lock))
       expect(ask(pathname, { lock, hasAgentToken: true }), pathname).toEqual(

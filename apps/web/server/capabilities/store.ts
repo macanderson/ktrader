@@ -1,28 +1,45 @@
-/** Where the requests for approval are kept: one document for each account in file storage. */
+/**
+ * Where the log of what agents changed is kept, for each account in file storage.
+ *
+ * `approvals.json` is the list of the newest. `changes/` beside it is the record: pages of
+ * `FILED_AT_ONCE` older entries. A page is written once, and nothing here changes one or
+ * removes it.
+ */
 import {
   type Approval,
   type Approvals,
   parseApprovals,
+  toFile,
 } from "@ktrader/capabilities/approval"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db/documents"
 
-const nameOf = ({ userId }: Viewer): string => `agent/${userId}/approvals.json`
+const folderOf = ({ userId }: Viewer): string => `agent/${userId}/`
+const nameOf = (viewer: Viewer): string => `${folderOf(viewer)}approvals.json`
 const documentOf = (viewer: Viewer) =>
   jsonDocument(nameOf(viewer), parseApprovals)
 
-const damaged = (viewer: Viewer): Error =>
+const recordOf = (viewer: Viewer): string => `${folderOf(viewer)}changes/`
+const pageOf = (viewer: Viewer, page: string) =>
+  jsonDocument(`${recordOf(viewer)}${page}.json`, parseApprovals)
+
+/** The store lists names from A to Z. Counting down to this makes that newest first. */
+const LAST_MOMENT = 999_999_999_999_999
+const pageNamed = ({ askedTs, id }: Approval): string =>
+  `${String(LAST_MOMENT - askedTs).padStart(15, "0")}-${id}`
+
+const damaged = (name: string): Error =>
   new Error(
-    `The list of approvals cannot be read. Repair ${nameOf(viewer)} in file storage, or move it away.`
+    `The list of changes cannot be read. Repair ${name} in file storage, or move it away.`
   )
 
-/** Rejects when the store does not answer or the list is damaged: nobody should approve on a guess. */
+/** Rejects when the store does not answer or the list is damaged: then no change can be written down, and none is made. */
 export async function readApprovals(
   store: DocumentStore,
   viewer: Viewer
 ): Promise<Approvals> {
   const { value, etag } = await documentOf(viewer).load(store)
-  if (value === null && etag !== null) throw damaged(viewer)
+  if (value === null && etag !== null) throw damaged(nameOf(viewer))
   return value ?? []
 }
 
@@ -33,7 +50,7 @@ export const changeApprovals = (
   change: (approvals: Approvals) => Approvals | null
 ): Promise<void> =>
   updateDocument(store, documentOf(viewer), (saved, isDamaged) => {
-    if (isDamaged) throw damaged(viewer)
+    if (isDamaged) throw damaged(nameOf(viewer))
     return change(saved ?? [])
   })
 
@@ -41,3 +58,82 @@ export const approvalWith = (
   approvals: Approvals,
   id: string
 ): Approval | null => approvals.find((one) => one.id === id) ?? null
+
+/**
+ * Moves the oldest entries that are over from the list into the record, once there are many.
+ * An entry leaves the list only after it was read back from the record. When this stops
+ * half-way it is in both, and never in none.
+ */
+export async function fileOld(
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number
+): Promise<void> {
+  const old = toFile(await readApprovals(store, viewer), now)
+  const last = old.at(-1)
+  if (!last) return
+  const name = pageNamed(last)
+  const page = pageOf(viewer, name)
+  await page.replace(store, old, null)
+  // Another call can have written this page a moment ago, with other entries on it.
+  const { value } = await page.load(store)
+  if (value === null) throw damaged(`${recordOf(viewer)}${name}.json`)
+  const onPage = new Set(value.map(({ id }) => id))
+  await changeApprovals(store, viewer, (approvals) =>
+    approvals.filter(({ id }) => !onPage.has(id))
+  )
+}
+
+export interface ChangesPage {
+  /** Oldest first, as they were written. */
+  approvals: Approvals
+  /** The page before this one. Null when there is none. */
+  older: string | null
+}
+
+/** The page of the record called `page`, or the list when that is null. Null when there is no such page. */
+export async function readChanges(
+  store: DocumentStore,
+  viewer: Viewer,
+  page: string | null
+): Promise<ChangesPage | null> {
+  // Before the names: what is filed in between is then shown twice and not left out.
+  const approvals =
+    page === null
+      ? await readApprovals(store, viewer)
+      : await readPage(store, viewer, page)
+  if (approvals === null) return null
+  return { approvals, older: await pageBefore(store, viewer, page) }
+}
+
+async function readPage(
+  store: DocumentStore,
+  viewer: Viewer,
+  page: string
+): Promise<Approvals | null> {
+  // It comes from a request, and must not name a document outside of this folder.
+  if (!/^\d{15}-[\w-]+$/.test(page)) return null
+  const { value, etag } = await pageOf(viewer, page).load(store)
+  if (value === null && etag !== null)
+    throw damaged(`${recordOf(viewer)}${page}.json`)
+  return value
+}
+
+/** The page that comes after `page` in the order of the names, so the next older one. */
+async function pageBefore(
+  store: DocumentStore,
+  viewer: Viewer,
+  page: string | null
+): Promise<string | null> {
+  const folder = recordOf(viewer)
+  let next: string | null = null
+  do {
+    const found = await store.list(folder, next)
+    for (const { name } of found.documents) {
+      const other = name.slice(folder.length).replace(/\.json$/, "")
+      if (page === null || other > page) return other
+    }
+    next = found.next
+  } while (next !== null)
+  return null
+}
