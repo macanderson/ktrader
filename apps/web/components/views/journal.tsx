@@ -20,7 +20,6 @@ import { SizeTierLabel } from "@ktrader/ui/kit/size-tier"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   compactDollars,
-  cents,
   dayOfYear,
   decimal,
   odds,
