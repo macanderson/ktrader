@@ -401,8 +401,11 @@ export async function changeBotControl(
  * not: then the bot trades `defaultPlan` with the money and the limits of a first
  * start, in a new paper account.
  *
- * On paper the first start also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
- * in place of limits that nobody chose. Limits that the owner chose stay.
+ * A start without money settings also sets them: `DEFAULT_MONEY` on paper and
+ * `REAL_MONEY` with real money, with `PAPER_LIMITS` or `REAL_LIMITS` in place of
+ * limits that nobody chose. Limits that the owner chose stay. The real-money bot
+ * has its settings from the beginning, so this is for commands from before there
+ * were any, and for the start after one that an older bot took them out of.
  *
  * On paper, whether a stop also sells is chosen at each stop, so a start goes back to holding.
  * Otherwise a loss limit or the end of the permission would sell much later, too.
@@ -431,11 +434,18 @@ export const armBot = (
     ...(!withMoney && { money: null }),
     ...(withMoney &&
       current.money === null &&
-      current.mode === "paper" &&
-      usesMoney(current) && {
-        money: DEFAULT_MONEY,
-        ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
-      }),
+      usesMoney(current) &&
+      (current.mode === "live"
+        ? {
+            money: { ...REAL_MONEY },
+            ...(hasDefaultLimits(current.limits) && {
+              limits: { ...REAL_LIMITS },
+            }),
+          }
+        : {
+            money: DEFAULT_MONEY,
+            ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+          })),
   }))
 
 /**

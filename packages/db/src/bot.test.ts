@@ -1054,6 +1054,46 @@ describe("the bot for real money", () => {
     )
   })
 
+  it("gets its money settings back at the start after one that an older bot took them out of", async () => {
+    // An older bot cannot read money settings, so its start removes them, and each trade has the size in the rule.
+    await armBot(store, real, NOW, null, false)
+    expect(await read(real)).toMatchObject({ money: null, limits: REAL_LIMITS })
+    await armBot(store, real, NOW + 1, null)
+    expect(await read(real)).toMatchObject({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+  })
+
+  it("keeps the limits that its owner chose when a start sets the money settings", async () => {
+    const limits = { ...REAL_LIMITS, maxDailyLoss: 60_000_000 }
+    await armBot(store, real, NOW, null, false)
+    await setBotLimits(store, real, NOW + 1, limits)
+    await armBot(store, real, NOW + 2, null)
+    expect(await read(real)).toMatchObject({ money: REAL_MONEY, limits })
+    // Limits that nobody chose make way for the ones that real money starts with.
+    await armBot(store, real, NOW + 3, null, false)
+    await setBotLimits(store, real, NOW + 4, DEFAULT_LIMITS)
+    await armBot(store, real, NOW + 5, null)
+    expect(await read(real)).toMatchObject({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+    // Settings that are there stay as they are.
+    const settings = {
+      bankroll: 0,
+      sizing: { kind: "contracts", contracts: 10 },
+      minTrade: 0,
+      maxTrade: null,
+    } as const
+    await setBotMoney(store, real, NOW + 6, settings, limits, false)
+    await armBot(store, real, NOW + 7, null)
+    expect(await read(real)).toMatchObject({
+      money: { ...settings, openedTs: 0 },
+      limits,
+    })
+  })
+
   it("never opens an account: that one is at Kalshi", async () => {
     await armBot(store, real, NOW, null)
     const settings = {
