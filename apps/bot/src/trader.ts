@@ -184,6 +184,7 @@ import {
 import type { NewOrder } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
+import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { withinBook } from "@ktrader/core/rules/within-book"
 import {
   NEW_RULE_STATE,
@@ -262,6 +263,7 @@ import {
   settleEdge,
 } from "./edge"
 import {
+  atStake,
   heldByBot,
   heldByLeg,
   legOfOrder,
@@ -3221,6 +3223,47 @@ export class Trader {
     }
   }
 
+  /**
+   * What a strategy may buy on a market: the owner's stake, times the share that it
+   * gets there. One result pays or takes everything that the account holds on a
+   * market. So the stake also counts what other strategies hold and have on order
+   * there, and what a person bought by hand.
+   *
+   * @param tally What names the measured edge of the strategy.
+   * @param view What the strategy sees: its own position.
+   * @param held What the account holds there.
+   */
+  private stakeOf(
+    { draft, now }: Look,
+    run: TradedRun,
+    { leg, share, tally }: { leg: TradedLeg; share: number; tally: string },
+    view: MarketView,
+    held: Position
+  ): EntrySizer | undefined {
+    const money = moneyOf(this.control)
+    const sizes = sizesOf(run)
+    if (money === null) return shareSizer(ruleSizer(sizes), share)
+    const { ticker } = held
+    const worth = accountValue(draft.account.cash, openPositions(draft.account))
+    const { share: edge } = this.edgeOf(draft, tally, now)
+    if (leg.id !== null) {
+      const others = openOrders(draft.ledger).filter(
+        (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id
+      )
+      return moneySizer(
+        money,
+        worth,
+        { edge, share, held: atStake(held, others) },
+        sizes
+      )
+    }
+    const stake = moneySizer(money, worth, { edge, share }, sizes)
+    const byHand = unowned(held, draft.shares, ticker)
+    return byHand.qty === 0
+      ? stake
+      : sizedWith(stake, together(view.position, byHand))
+  }
+
   /** The book of a market as the next order of this look finds it. Null when there is none. */
   private bookFor({ draft }: Look, view: MarketView): Book | null {
     const book = this.books.get(view.spec.ticker) ?? null
@@ -3272,26 +3315,7 @@ export class Trader {
         }
         if (view.position.qty === 0) continue
       }
-      // The stake is the owner's, times the share that this strategy gets on this market.
-      const stake =
-        money === null
-          ? shareSizer(ruleSizer(sizes), share)
-          : moneySizer(
-              money,
-              accountValue(draft.account.cash, openPositions(draft.account)),
-              { edge: this.edgeOf(draft, tally, now).share, share },
-              sizes
-            )
-      // What the account holds there and no strategy bought is bought already, for every strategy that asks.
-      const byNone = unowned(
-        draft.account.positions[ticker],
-        leg.id === null ? draft.shares : draft.parts,
-        ticker
-      )
-      const wanted =
-        byNone.qty === 0
-          ? stake
-          : sizedWith(stake, together(view.position, byNone))
+      const wanted = this.stakeOf(look, run, { leg, share, tally }, view, held)
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
       // without what the orders before it will take. A run that counts keeps the size in its rule.
       const sizer =

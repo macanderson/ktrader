@@ -253,7 +253,12 @@ limits and the same check of the cash as a real order, and it names the limit th
   log has the reason.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
-  smallest and the largest trade are for one order, so they are not multiplied.
+  smallest and the largest trade are for one order, so they are not multiplied. When two
+  of them buy the same side of one market, one result pays or takes both. So a stake by
+  the edge also counts what the others hold there and have on order: each strategy gets its
+  part, and all of them together no more than one whole stake (`stakeQty`). Two strategies
+  with a half each both buy. With a whole stake each, the second one gets what the first
+  left.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.

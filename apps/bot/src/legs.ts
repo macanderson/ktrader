@@ -16,6 +16,7 @@ import type {
   OrderRequest,
   Position,
   Rule,
+  Side,
 } from "@ktrader/core"
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
@@ -397,6 +398,38 @@ export const ordersOfLeg = (
     (one) =>
       one.ticker === ticker && (leg === null || legOfOrder(run, one) === leg)
   )
+
+/**
+ * The most that one result can take on each side of a market, at cost: what the
+ * account holds there, and what orders on their way can still buy, at their
+ * limits. An order that first closes the other side counts with what is left of
+ * it. Null for a side where nothing is held and nothing is bought. For the stake
+ * of a strategy where others trade too (`held` of `StakeShares`).
+ *
+ * @param orders The open orders on this market that the asking strategy did not send. Its own are replaced by the one it asks for.
+ */
+export function atStake(
+  held: Position,
+  orders: readonly Order[]
+): Record<Side, Micros | null> {
+  const on = (side: Side): Micros | null => {
+    const sign = side === "yes" ? 1 : -1
+    const { qty, cost } = orders
+      .filter(({ book }) => (book === "bid") === (side === "yes"))
+      .map((order): Position => {
+        const left = order.qty - order.filledQty
+        const each = side === "yes" ? order.price : PRICE_ONE - order.price
+        return {
+          ...flatPosition(held.ticker),
+          qty: sign * left,
+          cost: each * left,
+        }
+      })
+      .reduce(together, held)
+    return qty * sign > 0 ? cost : null
+  }
+  return { yes: on("yes"), no: on("no") }
+}
 
 /** Whether an order can only make a position smaller. */
 export const closes = (
