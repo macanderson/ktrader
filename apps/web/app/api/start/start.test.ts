@@ -54,6 +54,19 @@ function setup(change: Partial<StartSources> = {}) {
 const fails = () => Promise.reject(new Error("https://user:secret@store"))
 const never = () => new Promise<never>(() => undefined)
 
+/** A promise that a test settles by hand, at the moment it chooses. */
+function byHand<T>() {
+  const settle: {
+    resolve: (value: T) => void
+    reject: (reason: Error) => void
+  } = { resolve: () => undefined, reject: () => undefined }
+  const promise = new Promise<T>((resolve, reject) => {
+    settle.resolve = resolve
+    settle.reject = reject
+  })
+  return { promise, ...settle }
+}
+
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
@@ -212,7 +225,7 @@ describe("createStart", () => {
     })
 
     it("gives up on a load that never ends, and lets no late answer of it count", async () => {
-      const slow = Promise.withResolvers<{
+      const slow = byHand<{
         events: CalendarEvent[]
         statuses: SourceStatus[]
       }>()
@@ -239,7 +252,7 @@ describe("createStart", () => {
     })
 
     it("lets a late failure of a load it gave up on change nothing", async () => {
-      const slow = Promise.withResolvers<never>()
+      const slow = byHand<never>()
       const calendar = vi
         .fn<StartSources["calendar"]>()
         .mockReturnValueOnce(slow.promise)
