@@ -161,7 +161,8 @@ aws cloudformation create-change-set --profile ktrader --region us-east-2 \
   --parameters \
     ParameterKey=Commit,UsePreviousValue=true \
     ParameterKey=ImageId,UsePreviousValue=true \
-    ParameterKey=AlarmEmail,ParameterValue="you@example.com"
+    ParameterKey=AlarmEmail,ParameterValue="you@example.com" \
+    ParameterKey=AlarmCopyEmail,ParameterValue=""
 aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
   --stack-name ktrader-recorder --change-set-name bot-alarm \
   --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
@@ -171,8 +172,12 @@ It may add `Alarms` and `NoHeartbeat` and change `Role`, `Recordings` and
 `RecordingsPolicy`, each with `False`. If it lists `Server`, stop: the recorder
 and the bot run there.
 
+`AlarmCopyEmail` is a second address that gets the same messages, or empty. Each
+address opens a link of its own before anything arrives there.
+
 To try the alarm without stopping the bot, stop only the sign of life. The
-message comes after about five minutes, and another one after the second command:
+message comes after five to seven minutes, and another one after the second
+command:
 
 ```bash
 sudo systemctl stop ktrader-bot-heartbeat.timer

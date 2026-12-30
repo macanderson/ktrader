@@ -162,7 +162,7 @@ the Blob store, the health page keeps talking about the server: delete it.
 
 A change to the bucket in `apps/recorder/deploy/aws/stack.yaml` reaches AWS only
 when the stack is updated. Make a change set first and read it. Keep `Commit` and
-`ImageId` as they are ("Use existing value"), and `AlarmEmail` too once it is set:
+`ImageId` as they are ("Use existing value"), and both alarm addresses too once they are set:
 an empty one removes the alarm. For a change to the bucket it may list
 `Recordings` and `RecordingsPolicy` with `Replacement: False` and nothing else.
 If it lists `Server`, stop: the recorder is running there, and the paper bot may be too
