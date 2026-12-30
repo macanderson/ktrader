@@ -841,7 +841,6 @@ const isLegStatus = shape<LegStatus>({
   edge: orNull(isEdgeStatus),
 })
 
-/** The details are optional, and a bot of any age may leave them out. */
 const isPingReport = shape<PingReport>({
   sinceTs: isMoment,
   opened: isCount,
@@ -850,6 +849,7 @@ const isPingReport = shape<PingReport>({
   slowestMs: isCount,
 })
 
+/** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
 ): value is BotStatus & BotStatusDetails => isStatus(value)

@@ -45,7 +45,7 @@ afterAll(() => test.close())
 beforeEach(async () => {
   store = blobLike()
   await test.postgres.exec(
-    "delete from ktrader.predictions; delete from ktrader.outcomes;"
+    "delete from ktrader.predictions; delete from ktrader.outcomes; delete from ktrader.packed_days;"
   )
 })
 
@@ -146,6 +146,35 @@ describe("the old days of the journal", () => {
     expect(report.did).toMatchObject({ state: "up_to_date", packed: [] })
     expect(report.left).toMatch(/^There are more old days to move/)
     expect(await left()).toEqual(["ONE", "TWO", "THREE"])
+  })
+
+  it("make the job fail in every run when their space cannot be used again", async () => {
+    // A login that may read and write rows, and no more.
+    await test.postgres.exec(`
+      create role writer;
+      grant usage on schema ktrader to writer;
+      grant select, insert, update, delete on all tables in schema ktrader to writer;
+      set session authorization writer;`)
+    try {
+      const first = await makeRoom(DUE)
+      expect(first.did.packed).toEqual(["2026-12-28", "2026-12-29"])
+      // Also in the hours in which there is no day to move.
+      const second = await makeRoom(DUE + HOUR)
+      expect(second.did.packed).toEqual([])
+      for (const { failed, did } of [first, second]) {
+        expect(did.packProblem).toContain("to writer")
+        expect(failed).toBe(
+          `Making room in the database failed. ${did.packProblem}`
+        )
+      }
+      // Without the setting nothing leaves, and nobody has to do anything.
+      expect((await makeRoom(DUE + HOUR, { keepDays: null })).failed).toBe(
+        undefined
+      )
+    } finally {
+      await test.postgres.exec("reset session authorization")
+    }
+    expect((await makeRoom(DUE + HOUR)).failed).toBeUndefined()
   })
 
   it("stay where they are when they cannot be saved, and the job has failed", async () => {

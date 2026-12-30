@@ -47,6 +47,8 @@ export const DATABASE_PROBLEM =
   "The permanent journal did not answer, so scores and older predictions are missing. Load the page again in a minute. If it stays like this, check the database of this deployment."
 export const STORAGE_PROBLEM =
   "File storage did not answer, so the newest minutes are missing. Load the page again in a minute."
+export const OLD_DAYS_PROBLEM =
+  "File storage did not answer, and predictions this old are kept there. Load the page again in a minute."
 
 const isShown = (show: Show, { prediction }: JournalLine): boolean => {
   if (show === "calls") return prediction.verdict.kind === "trade"
@@ -91,6 +93,7 @@ export async function readJournal(
     problems.push(DATABASE_PROBLEM)
     return null
   })
+  if (page?.oldDaysMissing) problems.push(OLD_DAYS_PROBLEM)
   // In the permanent journal every minute is a page of its own, so the list of
   // all of them is not mixed with file storage: it would not fit together.
   const wantsRecent =

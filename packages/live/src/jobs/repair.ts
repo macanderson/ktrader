@@ -19,7 +19,12 @@ import type { Db } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import { isMoment, shape } from "@ktrader/db/check"
 import { listUnresolved, oldestUncopied } from "@ktrader/db/journal"
-import { freeSpace, keptDays, packOldestDay } from "@ktrader/db/journal-packed"
+import {
+  freeSpace,
+  keptDays,
+  packOldestDay,
+  spaceProblem,
+} from "@ktrader/db/journal-packed"
 
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -170,7 +175,9 @@ export async function runRepair(
       // The last predictions of a day can be about contracts that close a day later.
       const until = Math.min(startedTs - keepDays * DAY, through - DAY)
       try {
-        if (!(await pack(db, until)))
+        const isDone = await pack(db, until)
+        did.packProblem = await spaceProblem(db)
+        if (!isDone)
           return done(
             "There are more old days to move out of the database. The next run carries on."
           )

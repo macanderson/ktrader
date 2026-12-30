@@ -84,6 +84,12 @@ describe("a lab that cannot be read", () => {
     expect(withoutDatabase.problems).toEqual([SCORES_PROBLEM])
     expect(withoutDatabase.weights).toHaveLength(2)
 
+    const { store } = await sampleSources("failed")
+    const withoutStorage = await readLab({ ...stored, store })
+    expect(withoutStorage.problems).toEqual([WEIGHTS_PROBLEM])
+    expect(withoutStorage.scores).toEqual((await readLab(stored)).scores)
+    expect(withoutStorage.scores).not.toBeNull()
+
     const nothing = await readLab(await sampleSources("failed"))
     expect(nothing.scores).toBeNull()
     expect(nothing.weights).toEqual([])

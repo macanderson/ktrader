@@ -1,5 +1,5 @@
 import { flushJournal, memoryStore, recordMinute } from "@ktrader/db"
-import type { Db } from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
@@ -136,6 +136,17 @@ describe("the history of the Flow page and the sealed weeks", () => {
       "2026-12-16",
       "2026-12-05",
     ])
+  })
+
+  it("needs no file storage for what the database has", async () => {
+    const down: DocumentStore = {
+      ...store,
+      read: () => Promise.reject(new Error("No answer.")),
+      list: () => Promise.reject(new Error("No answer.")),
+    }
+    expect(await readFlowHistory(db, down, OPENED)).toEqual(
+      await readFlowHistory(db, store, OPENED)
+    )
   })
 
   it("crosses to the browser as plain data", async () => {

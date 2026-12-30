@@ -3,7 +3,7 @@
  * the free plan also counts what is sent, so a page should keep the answers for a
  * while instead of asking on every visit.
  *
- * Old days are not in Postgres any more but packed in the document store. Whoever reads
+ * Old days can be packed in the document store and not in Postgres any more. Whoever reads
  * predictions, size classes or orders takes them from there too: `journal-packed.ts`.
  */
 import {
@@ -38,7 +38,13 @@ import { alias } from "drizzle-orm/pg-core"
 import type { DocumentStore } from "./blob"
 import { isMoment } from "./check"
 import type { Db } from "./client"
-import { allSince, newestOf, type Source, withPacked } from "./journal-packed"
+import {
+  allSince,
+  inPostgres,
+  newestOf,
+  type Source,
+  withPacked,
+} from "./journal-packed"
 import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import {
   newestFirst,
@@ -97,41 +103,45 @@ export async function listPredictions(
   const size = pageSize(query.limit, 5_000)
   const made = alias(predictions, "made")
   const columns = getTableColumns(made)
-  const rows = await newestOf(
-    store,
-    "predictions",
-    { cursor, size, from, to },
-    (source) =>
-      db
-        .select({
-          prediction: {
-            ...columns,
-            features:
-              query.features === false
-                ? sql<number[]>`'{}'::float8[]`
-                : columns.features,
-          },
-          outcome: outcomes,
-        })
-        .from(source("made"))
-        .leftJoin(outcomes, eq(outcomes.ticker, made.ticker))
-        .where(
-          and(
-            olderThan(made.ts, made.ticker, cursor),
-            from === undefined ? undefined : gte(made.ts, from),
-            to === undefined ? undefined : lt(made.ts, to),
-            kind && eq(made.kind, kind),
-            ticker === undefined ? undefined : eq(made.ticker, ticker),
-            query.trades ? eq(made.verdict, "trade") : undefined,
-            query.settled ? isNotNull(outcomes.ticker) : undefined,
-            secondsLeft && madeWith(made, secondsLeft),
-            without(query.leftOut, made.seriesTicker, made.closeTs)
-          )
+  const read = (source: Source) =>
+    db
+      .select({
+        prediction: {
+          ...columns,
+          features:
+            query.features === false
+              ? sql<number[]>`'{}'::float8[]`
+              : columns.features,
+        },
+        outcome: outcomes,
+      })
+      .from(source("made"))
+      .leftJoin(outcomes, eq(outcomes.ticker, made.ticker))
+      .where(
+        and(
+          olderThan(made.ts, made.ticker, cursor),
+          from === undefined ? undefined : gte(made.ts, from),
+          to === undefined ? undefined : lt(made.ts, to),
+          kind && eq(made.kind, kind),
+          ticker === undefined ? undefined : eq(made.ticker, ticker),
+          query.trades ? eq(made.verdict, "trade") : undefined,
+          query.settled ? isNotNull(outcomes.ticker) : undefined,
+          secondsLeft && madeWith(made, secondsLeft),
+          without(query.leftOut, made.seriesTicker, made.closeTs)
         )
-        .orderBy(...newestFirst(made.ts, made.ticker))
-        .limit(size + 1),
-    ({ prediction }) => ({ ts: prediction.ts, id: prediction.ticker })
-  )
+      )
+      .orderBy(...newestFirst(made.ts, made.ticker))
+      .limit(size + 1)
+  const rows = query.trades
+    ? await read(inPostgres("predictions"))
+    : await newestOf(
+        db,
+        store,
+        "predictions",
+        { cursor, size, from, to },
+        read,
+        ({ prediction }) => ({ ts: prediction.ts, id: prediction.ticker })
+      )
   return toPage(
     rows.map(({ prediction, outcome }) => ({
       prediction: toPrediction(prediction),
@@ -191,6 +201,7 @@ export async function listSettledPicks(
   const made = alias(predictions, "made")
   const { ticker, ts, model, blended, seriesTicker, closeTs } = made
   const rows = await allSince(
+    db,
     store,
     "predictions",
     from,
@@ -359,6 +370,7 @@ export async function listTierDays(
   /** When the newest market that counts closed, up to a moment. */
   const newestUntil = async (to?: number): Promise<number | undefined> => {
     const [newest] = await newestOf(
+      db,
       store,
       "tierResults",
       { size: 0, to },
@@ -386,7 +398,7 @@ export async function listTierDays(
   const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
   const measured = sql`filter (where ${tiers.after60s} is not null)`
-  const source = await withPacked(store, "tierResults", {
+  const source = await withPacked(db, store, "tierResults", {
     from,
     to: newest,
   })
@@ -433,6 +445,7 @@ export async function listWhaleOrders(
   const size = pageSize(limit)
   const orders = alias(whaleOrders, "orders")
   const rows = await newestOf(
+    db,
     store,
     "whaleOrders",
     { cursor, size },

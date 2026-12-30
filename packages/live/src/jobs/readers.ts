@@ -6,7 +6,8 @@
  * the job's last run. A loader that takes a database reads Postgres, which only
  * changes every quarter of an hour: a page should keep its answer that long
  * instead of asking on every visit. It takes the store as well, because the old days
- * of Postgres are packed there (`packages/db/src/journal-packed.ts`).
+ * of Postgres can be packed there (`packages/db/src/journal-packed.ts`). It asks the store
+ * for nothing that Postgres still has, so it works while file storage is down.
  *
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
  *
@@ -45,6 +46,7 @@ import {
   listSettledPicks,
   listTierDays,
   listWhaleOrders,
+  OldDaysError,
   payoutsOf,
   readMinutes,
   SCORED_SECONDS_LEFT,
@@ -267,6 +269,11 @@ export interface JournalPage extends Pick<Scores, "score" | "bins"> {
   entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
   next: string | null
+  /**
+   * True when `entries` is empty because it needs days that are packed in file storage, and
+   * those could not be read. Everything else on the page is there.
+   */
+  oldDaysMissing: boolean
   /** How the picks turned out, over the same days as the score. Null until one has a result. */
   picks: PickRecord | null
   /** Largest size first, over the same days as the score. Sealed contracts are not counted. */
@@ -295,6 +302,9 @@ export async function loadJournal(
       features: false,
       kind,
       ...entries,
+    }).catch((error: unknown) => {
+      if (error instanceof OldDaysError) return null
+      throw error
     }),
     sumTiers(db, store, {
       from: now - days * DAY,
@@ -303,7 +313,7 @@ export async function loadJournal(
     }),
     listPredictions(db, store, { limit: 1, features: false }),
   ])
-  const lines = listed.rows.map(withoutSealed(now))
+  const lines = (listed?.rows ?? []).map(withoutSealed(now))
   const open = lines.flatMap(({ prediction, outcome, held }) =>
     outcome || held ? [] : [prediction.ticker]
   )
@@ -312,7 +322,8 @@ export async function loadJournal(
     bins: scores.bins,
     picks,
     entries: withPayouts(lines, await payoutsOf(db, [...new Set(open)])),
-    next: listed.next,
+    next: listed?.next ?? null,
+    oldDaysMissing: listed === null,
     tiers,
     ts: newest.rows[0]?.prediction.ts ?? null,
   }
