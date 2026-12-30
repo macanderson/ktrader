@@ -123,7 +123,7 @@ A missing or damaged `control.json` reads as off. A damaged one also loses what 
 chose: the strategy, the trade size and the limits. Until each of them is saved again,
 `control.json` names the missing ones under `lost`, and a start is refused with a reason
 that the page shows. This is the same with real money and on paper, so a start never
-trades the standard settings in place of the owner's. A stop always works. The 90-day
+trades the standard settings in place of the owner's. A stop always works. The paper
 run can start as well, because it brings settings of its own.
 
 ### Commands
@@ -132,18 +132,18 @@ The Bot page and the Strategies page call these functions of `@ktrader/db`. Each
 changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "real"` or
 `"paper"`) and raises its `revision`.
 
-| Function                                                       | What it does                                                                                                                 |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a 90-day run |
-| `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                      |
-| `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a 90-day run                                          |
-| `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                     |
-| `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                   |
-| `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the 90-day run, or lets it go on. See "The 90-day paper run"                                         |
-| `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                   |
-| `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                    |
-| `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                               |
-| `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                          |
+| Function                                                       | What it does                                                                                                                |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a paper run |
+| `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                     |
+| `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a paper run                                          |
+| `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                    |
+| `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                  |
+| `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                |
+| `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                  |
+| `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                   |
+| `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                              |
+| `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                         |
 
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
@@ -417,44 +417,43 @@ ends a run when the plan's rule changes under it. So a result that counts was
 made by the rule that was frozen, and by nothing else. The checksum is in the
 `run` line of the signal log and in `status.rule`.
 
-### The 90-day paper run
+### The paper run
 
-The Bot page can start one long run on paper that is judged by lines nobody moves
-while it is on. The owner chose the lines. They are in
-`packages/core/src/go-live/paper-run.ts`, with the plan, the limits and the function
-that judges the run (`judgePaperRun`).
+The Bot page can start one long run on paper that is judged again and again and has no
+end of its own. The plan, the money and the limits are in
+`packages/core/src/go-live/paper-run.ts`. The lines and the counting are in
+`paper-record.ts` beside it.
 
-|         |                                                                         |
-| ------- | ----------------------------------------------------------------------- |
-| Rule    | Learned odds in every minute, 100 contracts an order, a run that counts |
-| Account | A new paper account with $10,000                                        |
-| Passes  | With a profit of $2,554 or more after 90 days                           |
-| Stops   | At a fall of $3,609 from its best point                                 |
+|           |                                                                         |
+| --------- | ----------------------------------------------------------------------- |
+| Rule      | Learned odds in every minute, 100 contracts an order, a run that counts |
+| Account   | A new paper account with $10,000                                        |
+| Verdicts  | After 1,000, 2,500 and 5,000 orders, then after every 5,000             |
+| Passes    | With more than 1.00¢ a contract after fees                              |
+| Deep fall | $3,609 below its best point. Written down once as a verdict of its own  |
 
-- **The stop line decides, and nothing else.** The account is larger than the stop
-  line and all that can be open at once, so the cash never runs out first. The limit
-  for one market is $1,300, which fits 13 buys of 100 contracts at any price. The
-  limits for the day, for everything open and for the whole run are the size of the account.
-- **Starting and ending.** "Start the 90-day run" opens its paper account and starts the
-  bot in one step. The 90 days count from then, and days on which the bot is stopped count
-  too. A stop does not end the run: the same button lets it go on. The run ends when the
-  bot is started on its strategy, or when another strategy is assigned. Both open a normal
-  paper account, and the page asks first.
-- **Its books go on** over every stop and start. Any other run starts its profit and its
-  best point anew.
-- **It comes to rest just before the stop line.** An order that could take the fall past
-  $3,609 is refused. A rule that counts keeps its size, so the order is not made
-  smaller. With less than $100 left the bot buys only what is cheap enough to fit. When
-  not even 100 contracts at the lowest price fit, the run counts as stopped, and
-  the bot switches itself off.
-- **After 90 days** the bot ends the run by itself. What it still holds goes to the
-  result, and that can still change whether the run passed.
-- **A run that is over is never taken up again.** Its button then begins another one,
-  with a new account and 90 new days.
+- **No verdict ends the run.** A later one can show that an earlier one was wrong. That
+  is how the owner learns how many orders and days a strategy needs.
+- **A verdict is written once and never worked out again.** It holds the orders, the
+  contracts, the days, the profit a contract with its margin, the largest fall and the
+  lines it went by. It also has the orders since the verdict before by themselves.
+- **Whole markets count, once they have their result.** All orders of one market win or
+  lose together. So a verdict comes with the first market that reaches its number. An
+  order that bought nothing does not count.
+- **The margin goes by days**, because trades of one day are not independent.
+- **No loss ends the run or refuses an order.** Only the cash of the account does. The
+  limit for one market is $1,300, which fits 13 buys of 100 contracts at any price.
+- **Starting and ending.** "Start the bot" with "The paper run" opens its account and
+  starts the bot in one step. After a stop, the same choice lets the run go on. The run
+  ends when the bot is started on its strategy, or when another strategy is assigned.
+  Both open a normal paper account, and the page asks first.
+- **Its books go on** over every stop, start and new version of the bot. They are in the
+  bot's state as `paperRecord`, and the status has a summary.
+- **A run with older lines** still has a limit for its fall. It is not counted. The next
+  start of the paper run begins a new one in its place.
 - **While it is on**, the page changes neither the limits nor the trading settings.
-- **An older bot** would trade the plan in the account there is. So the page starts the
-  run only with a bot that names its account in `paperOpenedTs`, and shows the
-  command that updates it.
+- **An older bot** cannot count the run. So the page starts it only with a bot that
+  reports `paperRecord`, and shows the command that updates it.
 
 ## The Bot page
 
@@ -463,11 +462,11 @@ everything on the page is about that one. The status and its numbers stay at the
 Below it one of three tabs is open. The address keeps the bot and the tab
 (`?side=paper&tab=history`), and changing the bot keeps the tab.
 
-| Tab     | Holds                                                                                                                                                         |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                       |
-| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                                                             |
-| Setup   | What the owner decides: the 90-day run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
+| Tab     | Holds                                                                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                      |
+| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                                                            |
+| Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
 `apps/web/components/strategy-results` names the version that this bot trades and shows

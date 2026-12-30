@@ -108,7 +108,7 @@ export interface StrategiesRead {
   strategies: { id: string; name: string; note: string; rows: StrategyRow[] }[]
   /** The owner's saved rules, and rules that a bot traded or was given and that are nowhere else. */
   own: StrategyRow[]
-  /** True while the paper bot is on the 90-day run, which any other strategy ends. */
+  /** True while the paper bot is on the paper run, which any other strategy ends. */
   isPaperRun: boolean
   problems: string[]
 }
