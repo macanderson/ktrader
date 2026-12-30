@@ -36,6 +36,7 @@ import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
 import { backtestProblem, replayRun } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
+import { priceIsGone } from "./gone"
 import { replayMarket } from "./replay"
 import type { Fit, ReplaySettings } from "./replay"
 import { joinDays, summarize, summarizeDays, tallyDays } from "./stats"
@@ -665,30 +666,27 @@ export interface MissedOrders {
 }
 
 /**
- * What a late order to get in finds where bars cannot say. They have one price
- * each, and a second is far less than a bar.
+ * Takes away the orders of one market that find their price gone, and counts them.
  *
  * The replay prices an order on a straight line between two bars, and inside a bar
  * every order that trades at once fills. So a second later it pays nearly the price
- * it saw. On the order book a price that is on its way has often moved a step by
- * then. An order with room for that step still fills, and a cent more on every fill
- * is asked elsewhere. An order that allows no more than the price it saw does not
- * fill, and what it would have bought can be the best of a rule's trades.
+ * it saw. `priceIsGone` says where that is too kind: an order to get in that allows
+ * no more than the price it saw buys nothing when the next price of the bars is
+ * beyond it, or when nobody is left on that side. What it would have bought can be
+ * the best of a rule's trades.
  *
- * So here such an order buys nothing when the next price of the bars is beyond its
- * limit, or when nobody is left on that side. That is the hard case. The bars show
- * that a price moved, not when, and this counts every such move as one that came
- * before the order: live, part of these orders still fill. The rule looks again
- * later and may buy at the price of that moment. The order does not count as one of
- * the orders that a rule that buys in turns may send: the replay treats it as never
- * sent. Orders that wait, orders with room and orders that get out of a trade are
- * left as the replay has them.
+ * The rule looks again later and may buy at the price of that moment. The order
+ * does not count as one of the orders that a rule that buys in turns may send: the
+ * replay treats it as never sent. Orders that wait, orders with room and orders
+ * that get out of a trade are left as the replay has them: with room an order pays
+ * the price on the replay's line, which is the price that is there.
  */
 function goneFor(
-  { openTs, stepMs, bid, ask, result }: MarketBars,
+  market: MarketBars,
   fees: FeeSchedule,
   missed: MissedOrders
 ): Fit {
+  const { openTs, stepMs, result } = market
   return (
     { book, price: limit, qty, postOnly },
     ts,
@@ -698,22 +696,18 @@ function goneFor(
     const buysYes = book === "bid"
     const getsOut = buysYes ? held.qty < 0 : held.qty > 0
     if (hasArrived || postOnly || getsOut) return qty
-    // The last bar that had ended when the rule decided, and the one after it.
+    // The last bar that had ended when the rule decided.
     const bar = Math.floor((ts - openTs) / stepMs) - 1
-    const offered = buysYes ? ask : bid
-    const [seen, next] = [offered[bar], offered[bar + 1]]
-    if (!seen || next === undefined) return qty
-    const hasRoom = buysYes ? limit > seen : limit < seen
-    const isGone = next === 0 || (buysYes ? next > limit : next < limit)
-    if (hasRoom || !isGone) return qty
+    if (!priceIsGone(market, book, limit, bar)) return qty
 
-    const paid = buysYes ? seen : PRICE_ONE - seen
+    // Only an order at the price it saw finds it gone, so its limit is that price.
+    const paid = buysYes ? limit : PRICE_ONE - limit
     const won = result === (buysYes ? "yes" : "no")
     missed.orders += 1
     missed.qty += qty
     missed.paper +=
       (won ? PRICE_ONE - paid : -paid) * qty -
-      feeOnFill(book, seen, qty, fees, "taker")
+      feeOnFill(book, limit, qty, fees, "taker")
     return 0
   }
 }
@@ -728,8 +722,10 @@ export interface LaterFills {
 /**
  * The same run with every order reaching the exchange later, a second if not said
  * otherwise. An order to get in that allows no more than the price it saw buys
- * nothing where that price was gone by the next bar: see `goneFor`. The money of a
- * run is left out, as in every check.
+ * nothing where that price was gone by the next bar (`priceIsGone`): that is the
+ * hard case, because bars show that a price moved and not when. An order with room
+ * fills at the price that is there. The money of a run is left out, as in every
+ * check.
  */
 export function laterFills(input: BacktestInput, laterMs = 1_000): LaterFills {
   const { own, on } = replayOf(

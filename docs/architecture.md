@@ -207,9 +207,17 @@ it is no new try.
   worst one, and the later half of the days against the earlier half. Then what a contract
   made over the 30 days up to each day, and whether the newest 30 days made less than the
   days before them by more than chance allows. A day counts as one observation here too.
-- **Fills.** The same run with every order a second later, and the same trades with every
-  fill a cent worse. The second is worked out on the trades, because the rule decided on
-  the price it saw.
+- **Fills.** The same run with every order a second later (`laterFills`), and the same
+  trades with every fill a cent worse. Bars have one price each, so a second later the
+  replay finds nearly the price the rule saw. On the order book a price that is on its way
+  has often moved a step by then. So in the later run an order to get in that allows no
+  more than the price it saw buys nothing where the next price of the bars is beyond it,
+  or where nobody is left on that side (`priceIsGone` in `sim/gone.ts`). The rule looks
+  again later. The run counts those orders and says what they would have made at the price
+  they saw. This is the hard case: bars show that a price moved, not when, and live part
+  of these orders still fill. An order with room for the move fills at the price that is
+  there. What is left is measured by the whole profit, because fewer orders fill. A cent
+  worse is worked out on the trades, because the rule decided on the price it saw.
 
 `runBacktest` keeps only its newest 200 trades. The checks need all of them and take them
 from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals
@@ -218,9 +226,10 @@ earned, and a test holds the two together. With one run on signals a day old the
 take about three times as long as the backtest.
 
 The Backtest page shows them below the money, under "Can it be trusted?", each as one
-question with its answer: holds, fails or open. The answers are per contract, because
-they are about the rule and not about the money: a result that is counted again with
-other money keeps them. The worker posts the result first and then goes on to the checks,
+question with its answer: holds, fails or open. The numbers are per contract, or of the
+rule at its own size, because they are about the rule and not about the money: a result
+that is counted again with other money keeps them. A weak result under the hard case of
+the later run is open, not failed. The worker posts the result first and then goes on to the checks,
 which arrive as a message of their own (`checks`), so no number of the result waits for
 them. The page keeps that worker until they are there and takes them only from the worker
 of the last result. When they cannot be worked out, the page says so and the result

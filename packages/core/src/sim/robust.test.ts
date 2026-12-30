@@ -985,6 +985,32 @@ describe("laterFills", () => {
     expect(missed).toEqual(NOTHING_MISSED)
   })
 
+  it("fills an order that may pay up to 10¢ more, at the price that is there", () => {
+    const upToTen = ruleWith({ order: { kind: "take", maxSlippage: 10 } })
+    // On the way from 50¢ to 75¢ a second and a quarter is half a cent: the order pays 51¢.
+    const fast = inputOf(upToTen, moving([73, 75]))
+    expect(everyTrade(fast).map(({ entryPrice }) => entryPrice)).toEqual([
+      5_000, 5_000, 5_000,
+    ])
+    expect(laterFills(fast).missed).toEqual(NOTHING_MISSED)
+    expect(paid(laterFills(fast).trades)).toEqual([
+      [5_100, WIN - CENT * CONTRACT],
+      [5_100, WIN - CENT * CONTRACT],
+      [5_100, WIN - CENT * CONTRACT],
+    ])
+    // On the way to 55¢ it is a tenth of a cent: the order still pays 50¢.
+    const slow = inputOf(upToTen, moving([53, 55]))
+    expect(laterFills(slow).missed).toEqual(NOTHING_MISSED)
+    expect(paid(laterFills(slow).trades)).toEqual([
+      [5_000, WIN],
+      [5_000, WIN],
+      [5_000, WIN],
+    ])
+    // The same order with no room buys nothing at 50¢ in either market.
+    for (const input of [fast, slow])
+      expect(laterFills({ ...input, rule: ruleWith() }).missed.orders).toBe(3)
+  })
+
   it("counts a price as gone when nobody is left to sell", () => {
     const input = inputOf(ruleWith(), moving([98, 0]))
     expect(laterFills(input)).toEqual({

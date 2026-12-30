@@ -21,6 +21,7 @@ import type { Locator, Page } from "@playwright/test"
 import type { BacktestSetup, Refusal, RunTicket } from "../lib/backtest/api"
 import { PATHS } from "../lib/backtest/api"
 import { checkLines, checksSummary } from "../lib/backtest/checks"
+import { strategyOf } from "../lib/backtest/results"
 import { SAMPLE_DATASET } from "../lib/backtest/testing"
 import {
   DATABASE,
@@ -122,7 +123,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await open(page, sample.origin)
   const form = settings(page)
   await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
-  await expect(form.getByLabel("Rule")).toHaveValue("version:learned-odds@1")
+  await expect(form.getByLabel("Rule")).toHaveValue(`version:${strategy.id}`)
   await expect(form.getByLabel("Start with")).toHaveValue("100")
   await expect(form.getByLabel("Largest order")).toHaveValue("2000")
   await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
@@ -153,7 +154,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const verdict = result(page)
   const money = moneyOf(first)
   await expect(
-    verdict.getByRole("heading", { name: "Learned odds, version 1" })
+    verdict.getByRole("heading", { name: strategyOf(opening).title })
   ).toBeVisible()
   await expect(verdict.getByText("$100 became")).toBeVisible()
   await expect(
