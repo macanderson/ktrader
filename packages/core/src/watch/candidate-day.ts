@@ -3,7 +3,14 @@
  * series, and hands its rounds to candidate-judge.ts in the order of their closes.
  *
  * A candidate is replayed as the bot would trade it (`playWindow`), at one contract an
- * order, with the trust that our own odds had when the market opened.
+ * order, with the trust that our own odds had when the market opened, and out of the
+ * market around news when its rule asks for that. A saved day holds less than a bot
+ * sees, so a replay is not all that a bot would have traded (more: sim/replay.ts):
+ *  - The rule looks once a minute, at the end of a bar. A bot looks all the time.
+ *  - An order meets the price that the rule saw, as if every move inside a bar came
+ *    after it. That is the kind end.
+ *  - An order fills whole. The bars do not say how much was on offer.
+ *  - Every series charges the usual fees (`STANDARD_FEES`).
  *
  * What counts is decided before a replay, and never by what a market did:
  *  - A market counts by its opening alone (`countsInRound`).
@@ -84,6 +91,8 @@ export interface RuleNeeds {
   numbers: Numbers
   /** Whether it reads how far those odds were trusted. */
   trust: boolean
+  /** Whether it stays out around scheduled news. */
+  news: boolean
 }
 
 /**
@@ -91,18 +100,22 @@ export interface RuleNeeds {
  * reads. Nothing else of a rule reads our odds at one contract an order: an exit on
  * a reversal asks the entry's signal again.
  */
-export function needsOf({ entry }: Pick<Rule, "entry">): RuleNeeds {
+export function needsOf({
+  entry,
+  filters,
+}: Pick<Rule, "entry" | "filters">): RuleNeeds {
+  const news = filters.skipNews
   switch (entry.kind) {
     case "edge":
       // Only both odds together are moved by the trust (`combine`).
-      return { numbers: entry.numbers, trust: entry.odds === "blended" }
+      return { numbers: entry.numbers, trust: entry.odds === "blended", news }
     case "price_move":
     case "bitcoin_move":
     case "leader":
     case "last_window":
     case "big_orders":
     case "always":
-      return { numbers: undefined, trust: false }
+      return { numbers: undefined, trust: false, news }
   }
 }
 
@@ -110,17 +123,20 @@ export function needsOf({ entry }: Pick<Rule, "entry">): RuleNeeds {
  * The rules that the markets of a series are left out for on one day:
  *  - `every`: all of them.
  *  - `nightly`: those that go by the nightly numbers.
+ *  - `skips_news`: those that stay out around scheduled news.
  *  - `fixed_trust`, `nightly_trust`: those that read the trust in the odds of the
  *    fixed or of the nightly numbers.
  */
-export type LeftOutFor = "every" | "nightly" | "fixed_trust" | "nightly_trust"
+export type LeftOutFor =
+  "every" | "nightly" | "skips_news" | "fixed_trust" | "nightly_trust"
 
 export const isLeftOutFor = (
   leftOut: readonly LeftOutFor[],
-  { numbers, trust }: RuleNeeds
+  { numbers, trust, news }: RuleNeeds
 ): boolean =>
   leftOut.includes("every") ||
   (numbers === "nightly" && leftOut.includes("nightly")) ||
+  (news && leftOut.includes("skips_news")) ||
   (trust &&
     leftOut.includes(numbers === "nightly" ? "nightly_trust" : "fixed_trust"))
 
@@ -140,6 +156,11 @@ export interface SeriesDay {
    * behind them. Asked only for a rule that reads it (`RuleNeeds.trust`).
    */
   trustIn: (numbers: Numbers, openTs: number) => Trust
+  /**
+   * Whether a moment lay in the quiet time around scheduled news, as far as a bot knew
+   * at that moment. Asked only for a rule that stays out then (`RuleNeeds.news`).
+   */
+  isQuiet: (ts: number) => boolean
 }
 
 /** How long a bar of a judged market lasts. Part of `JUDGE_FORM`: a rule decides at the end of each. */
@@ -301,8 +322,12 @@ export function judgeDay(
             : []
           const named = [{ id: plan.bodyHash, rule: plan.rule }]
           made =
-            playWindow(market, named, () => trust).trades.get(plan.bodyHash) ??
-            []
+            playWindow(
+              market,
+              named,
+              () => trust,
+              plan.needs.news ? day.isQuiet : undefined
+            ).trades.get(plan.bodyHash) ?? []
           replayed.set(key, made)
         }
         trades.push(...made)

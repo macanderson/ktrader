@@ -470,8 +470,12 @@ describe("runCandidates: what a candidate's test comes to", () => {
     await writeDown(store, momentOf(0), wish(ALWAYS))
     const first = await judge(store, momentOf(1), { judged: endsTheFirst })
     expect(first.did).toEqual({ ...tookDays(1), found: [1], stopped: [1] })
-    // The same rule for a harder claim, and the same rule on a series of its own.
-    await writeDown(store, momentOf(1), wish(ALWAYS, { line: 100 }))
+    // The same rule with another highest price, and the same rule on another series.
+    const copyOfIt: Rule = {
+      ...ALWAYS,
+      filters: { ...ALWAYS.filters, price: { min: 1, max: 98 } },
+    }
+    await writeDown(store, momentOf(1), wish(copyOfIt))
     await writeDown(
       store,
       momentOf(1),

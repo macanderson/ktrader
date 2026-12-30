@@ -81,18 +81,21 @@ const FULL: Trust = PARTS.map(() => ({ share: 1, error: 0 }))
 const day = (
   series: string,
   markets: readonly MarketBars[],
-  more: Partial<Pick<SeriesDay, "lengthMs" | "leftOut" | "trustIn">> = {}
+  more: Partial<Omit<SeriesDay, "series" | "markets">> = {}
 ): SeriesDay => ({
   series,
   lengthMs: WINDOW,
   markets,
   leftOut: [],
   trustIn: noTrust,
+  isQuiet: () => false,
   ...more,
 })
 
 /** Buys one YES contract at once and holds it to the result. */
 const ALWAYS = ruleWith()
+/** The same, and stays out around scheduled news. */
+const SKIPS_NEWS = ruleWith({ filters: { skipNews: true } })
 
 const plan = (
   place: number,
@@ -122,13 +125,17 @@ const judgeList = (
 const tradesOf = (
   rule: Rule,
   markets: readonly MarketBars[],
-  trust: Trust = []
+  trust: Trust = [],
+  isQuiet?: SeriesDay["isQuiet"]
 ): CandidateRound["trades"] =>
   markets.flatMap(
     (one) =>
-      playWindow(one, [{ id: "by-hand", rule }], () => trust).trades.get(
-        "by-hand"
-      ) ?? []
+      playWindow(
+        one,
+        [{ id: "by-hand", rule }],
+        () => trust,
+        isQuiet
+      ).trades.get("by-hand") ?? []
   )
 
 /** The same candidates after these rounds, one close after the other, by the judge itself. */
@@ -238,26 +245,43 @@ describe("what a replay of a rule reads", () => {
     edge("blended"),
     edge("model", "nightly"),
     edge("blended", "nightly"),
+    SKIPS_NEWS,
   ]
 
   it("is the trust for a rule that goes by both odds, and the nightly numbers for one that asks for them", () => {
-    expect(needsOf(edge("model"))).toEqual({ numbers: undefined, trust: false })
+    const news = false
+    expect(needsOf(edge("model"))).toEqual({
+      numbers: undefined,
+      trust: false,
+      news,
+    })
     expect(needsOf(edge("blended"))).toEqual({
       numbers: undefined,
       trust: true,
+      news,
     })
     expect(needsOf(edge("model", "nightly"))).toEqual({
       numbers: "nightly",
       trust: false,
+      news,
     })
     expect(needsOf(edge("blended", "nightly"))).toEqual({
       numbers: "nightly",
       trust: true,
+      news,
     })
     const others = SAMPLE_RULES.filter(({ rule }) => rule.entry.kind !== "edge")
     expect(new Set(others.map(({ rule }) => rule.entry.kind)).size).toBe(6)
     for (const { rule } of others)
-      expect(needsOf(rule)).toEqual({ numbers: undefined, trust: false })
+      expect(needsOf(rule)).toMatchObject({ numbers: undefined, trust: false })
+  })
+
+  it("is the calendar for a rule of any kind that stays out around news", () => {
+    for (const { rule } of SAMPLE_RULES)
+      for (const skipNews of [true, false])
+        expect(
+          needsOf({ ...rule, filters: { ...rule.filters, skipNews } })
+        ).toEqual({ ...needsOf(rule), news: skipNews })
   })
 
   it("is what the replay reads: without it a rule trades the same, and with it another way", () => {
@@ -286,11 +310,15 @@ describe("what a replay of a rule reads", () => {
         JSON.stringify(tradesOf(rule, withoutNightly, FULL)) ===
           JSON.stringify(usual)
       ).toBe(needs.numbers !== "nightly")
+      expect(
+        JSON.stringify(tradesOf(rule, markets, FULL, () => true)) ===
+          JSON.stringify(usual)
+      ).toBe(!needs.news)
+      expect(usual.length).toBeGreaterThan(0)
     }
-    // Every kind of need was among them.
-    expect(
-      new Set(rules.map((rule) => JSON.stringify(needsOf(rule)))).size
-    ).toBe(4)
+    // Every need was asked for by some, and not by others.
+    for (const key of ["numbers", "trust", "news"] as const)
+      expect(new Set(rules.map((rule) => needsOf(rule)[key])).size).toBe(2)
   })
 
   it("leaves a rule out by what it reads", () => {
@@ -299,14 +327,16 @@ describe("what a replay of a rule reads", () => {
       fixed: needsOf(edge("blended")),
       model: needsOf(edge("model", "nightly")),
       nightly: needsOf(edge("blended", "nightly")),
+      news: needsOf(SKIPS_NEWS),
     }
     const out = (leftOut: LeftOutFor[]): string[] =>
       Object.entries(needs).flatMap(([name, one]) =>
         isLeftOutFor(leftOut, one) ? [name] : []
       )
     expect(out([])).toEqual([])
-    expect(out(["every"])).toEqual(["plain", "fixed", "model", "nightly"])
+    expect(out(["every"])).toEqual(Object.keys(needs))
     expect(out(["nightly"])).toEqual(["model", "nightly"])
+    expect(out(["skips_news"])).toEqual(["news"])
     expect(out(["fixed_trust"])).toEqual(["fixed"])
     expect(out(["nightly_trust"])).toEqual(["nightly"])
   })
@@ -324,7 +354,10 @@ describe("what a replay of a rule reads", () => {
     // Left out for other rules than this one.
     expect(
       isLeftOutOn(both, [
-        { series: "ONE", leftOut: ["nightly", "fixed_trust", "nightly_trust"] },
+        {
+          series: "ONE",
+          leftOut: ["nightly", "skips_news", "fixed_trust", "nightly_trust"],
+        },
       ])
     ).toBe(false)
   })
@@ -808,6 +841,7 @@ describe("one day of the judge", () => {
         }),
       }),
       plan(5, { bodyHash: "always", series: ["TWO"] }),
+      plan(6, { bodyHash: "news", rule: SKIPS_NEWS }),
     ]
     const start = plans.map(({ place }) => candidate(place))
     /** The places that took a round when ONE is left out for these rules. */
@@ -827,13 +861,14 @@ describe("one day of the judge", () => {
       })
       return judged.flatMap(({ place, test }) => (test.seen > 0 ? [place] : []))
     }
-    expect(took([])).toEqual([1, 2, 3, 4, 5])
+    expect(took([])).toEqual([1, 2, 3, 4, 5, 6])
     // The first one names TWO as well, and still takes no round there.
     expect(took(["every"])).toEqual([5])
-    expect(took(["nightly"])).toEqual([1, 2, 5])
-    expect(took(["fixed_trust"])).toEqual([1, 3, 4, 5])
-    expect(took(["nightly_trust"])).toEqual([1, 2, 4, 5])
-    expect(took(["fixed_trust", "nightly_trust"])).toEqual([1, 4, 5])
+    expect(took(["nightly"])).toEqual([1, 2, 5, 6])
+    expect(took(["skips_news"])).toEqual([1, 2, 3, 4, 5])
+    expect(took(["fixed_trust"])).toEqual([1, 3, 4, 5, 6])
+    expect(took(["nightly_trust"])).toEqual([1, 2, 4, 5, 6])
+    expect(took(["fixed_trust", "nightly_trust"])).toEqual([1, 4, 5, 6])
   })
 
   it("goes on with the next day as if the day that was left out had not been", () => {
@@ -914,6 +949,37 @@ describe("one day of the judge", () => {
       ACCEPTED
     )
     expect(asked).toEqual(["nightly"])
+  })
+
+  it("keeps a rule that skips news out of the market in the quiet time, and asks for no other", () => {
+    const markets = [market(0, "yes"), market(1, "yes")]
+    const asked: number[] = []
+    /** News is due all through the first window. */
+    const isQuiet = (ts: number): boolean => {
+      asked.push(ts)
+      return ts <= closesAt(0)
+    }
+    const days = [day("ONE", markets, { isQuiet })]
+    const [always] = judgeList([candidate(1)], [plan(1)], days, ACCEPTED)
+    expect(asked).toEqual([])
+    const [skips] = judgeList(
+      [candidate(1)],
+      [plan(1, { bodyHash: "news", rule: SKIPS_NEWS })],
+      days,
+      ACCEPTED
+    )
+    expect(asked.length).toBeGreaterThan(0)
+    // Two rounds each. The first of the second one is even: the rule bought nothing.
+    expect([always?.test.seen, skips?.test.seen]).toEqual([2, 2])
+    const [second] = judgeList(
+      [candidate(1)],
+      [plan(1)],
+      [day("ONE", markets.slice(1))],
+      ACCEPTED
+    )
+    expect(skips?.test.parts).toEqual(second?.test.parts)
+    expect(wealthOf(always)).toBeGreaterThan(wealthOf(skips))
+    expect(wealthOf(skips)).toBeGreaterThan(1)
   })
 
   it("replays a body once in each market, for every candidate that has it", () => {
