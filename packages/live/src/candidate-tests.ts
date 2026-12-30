@@ -11,8 +11,9 @@
  * It follows from the list and the saved days, with one exception: a day whose data
  * did not come in time was taken without the candidates that read it, and `gaps` says
  * so. If the document is lost, the judge starts every candidate again at its entry and
- * reads the saved days from there. A document that is there and cannot be used is
- * never written over: the judge stops and says so.
+ * reads the saved days from there. So it does with tests that were counted in another
+ * way (`candidateTestsDocument`). A document that is damaged, or that belongs to another
+ * list, is never written over: the judge stops and says so.
  */
 import type { LeftOutFor } from "@ktrader/core/watch/candidate-day"
 import type { CandidateTest } from "@ktrader/core/watch/candidate"
@@ -33,6 +34,7 @@ import {
   type Check,
   exactly,
   isAmount,
+  isBoolean,
   isCount,
   isId,
   isMoment,
@@ -42,6 +44,7 @@ import {
   oneOf,
   orMissing,
   orNull,
+  shape,
 } from "@ktrader/db/check"
 
 import type {
@@ -57,10 +60,10 @@ export const dateOf = (place: number): string =>
   new Date(place * DAY).toISOString().slice(0, 10)
 
 /**
- * The share of all candidates that earn their place that may be false, in the long run
- * (`candidateBar`). It stands in for the owner's number, which no setting holds yet.
- * The document remembers the number that its tests were kept with, and tests of two
- * numbers are never mixed: the judge stops when this one changes.
+ * The share of all that earns a place that may be false, in the long run
+ * (`candidateBar`): one in ten, the owner's number of 30 December 2026. No setting holds
+ * it. The document remembers the number that its tests were kept with, and a change of
+ * it begins every test anew (`candidateTestsDocument`).
  */
 export const CANDIDATES_ACCEPTED = 0.1
 
@@ -113,6 +116,7 @@ const isJudged = exactly<JudgedCandidate>({
     exactly<CandidateEarned>({
       ts: isMoment,
       found: isCount,
+      isNew: isBoolean,
       wealth: isAmount,
       bar: isAmount,
     })
@@ -152,10 +156,11 @@ const isRecord = exactly<CandidateTestsRecord>({
   waits: orMissing(exactly<CandidateWait>({ day: isDay, since: isMoment })),
 })
 
-export const candidateTestsDocument: JsonDocument<CandidateTestsRecord> =
-  jsonDocument("watch/candidate-tests.json", (saved) =>
-    isRecord(saved) ? saved : null
-  )
+/** What every version of the judge writes, whatever else its document holds. */
+const isCounted = shape<Pick<CandidateTestsRecord, "form" | "accepted">>({
+  form: isText,
+  accepted: isOdds,
+})
 
 /** Tests that no entry has been added to. */
 export const startCandidateTests = (): CandidateTestsRecord => ({
@@ -165,6 +170,23 @@ export const startCandidateTests = (): CandidateTestsRecord => ({
   judged: [],
   gaps: [],
 })
+
+/**
+ * Tests of another form, or for another accepted share, read as tests that no entry has
+ * been added to. Rounds and places that were counted in two ways cannot be mixed, and no
+ * saved day is ever taken away, so the judge takes every candidate again from its entry.
+ * Its first write goes over the old tests. A place that was earned in the old way is
+ * gone unless the candidate earns it in the new one.
+ */
+export const candidateTestsDocument: JsonDocument<CandidateTestsRecord> =
+  jsonDocument("watch/candidate-tests.json", (saved) => {
+    if (
+      isCounted(saved) &&
+      (saved.form !== JUDGE_FORM || saved.accepted !== CANDIDATES_ACCEPTED)
+    )
+      return startCandidateTests()
+    return isRecord(saved) ? saved : null
+  })
 
 const NOT_WRITTEN_OVER =
   "Nothing is judged until that is put right, and the document is not written over. Whoever removes it has every candidate judged again from its entry, on the saved days."
@@ -176,17 +198,11 @@ const NOT_WRITTEN_OVER =
  * that day has come.
  */
 function recordProblem({
-  form,
-  accepted,
   through,
   judged,
   gaps,
   waits,
 }: CandidateTestsRecord): string | null {
-  if (form !== JUDGE_FORM)
-    return `The stored tests of the candidates were counted in the form ${form}, and this version counts in the form ${JUDGE_FORM}.`
-  if (accepted !== CANDIDATES_ACCEPTED)
-    return `The stored tests of the candidates were kept for an accepted share of ${accepted.toString()}, and it is ${CANDIDATES_ACCEPTED.toString()} now. Tests of two shares cannot be mixed.`
   if (through !== null && through % DAY !== 0)
     return "The stored tests of the candidates end at a moment that is no midnight."
   const end = through ?? -Infinity
@@ -206,6 +222,9 @@ function recordProblem({
     )
   )
     return "The stored tests of the candidates hold rounds of a candidate and do not say when its last one closed."
+  const finds = judged.flatMap(({ earned }) => earned ?? [])
+  if (finds.length > 0 && !finds.some(({ isNew }) => isNew))
+    return "The stored tests of the candidates hold places that were earned, and none that was the first of its idea."
   if (gaps.some(({ first, last }) => first > last))
     return "The stored tests of the candidates hold a gap that ends before it begins."
   if (gaps.some(({ last }) => isLater((last + 1) * DAY)))

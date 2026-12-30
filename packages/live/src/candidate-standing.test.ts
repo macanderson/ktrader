@@ -215,7 +215,13 @@ describe("the test of one candidate, in plain words", () => {
       last: momentOf(4, WINDOW),
       // It lost since: the place is not taken back.
       test: testWith(0.5, 400),
-      earned: { ts: momentOf(0, 20 * WINDOW), found: 0, wealth: 31, bar: 27 },
+      earned: {
+        ts: momentOf(0, 20 * WINDOW),
+        found: 0,
+        isNew: true,
+        wealth: 31,
+        bar: 27,
+      },
     }
 
     expect(
@@ -232,6 +238,7 @@ describe("the test of one candidate, in plain words", () => {
         wealth: 31,
         needed: 27,
         foundBefore: 0,
+        isNewIdea: true,
       },
       ended: null,
     })
@@ -267,23 +274,29 @@ describe("the test of one candidate, in plain words", () => {
     }
   )
 
-  it("keeps the place of a candidate whose test ended after it had earned it", async () => {
+  it("tells a candidate as ended when a round broke a limit after it had earned its place, and still shows the place", async () => {
     const entry = await entryOf(wish(ALWAYS))
     const one: JudgedCandidate = {
       ...startJudgedCandidate(entry, null),
       last: momentOf(6, WINDOW),
       test: testWith(80, 500),
-      earned: { ts: momentOf(0, 20 * WINDOW), found: 0, wealth: 31, bar: 27 },
+      earned: {
+        ts: momentOf(0, 20 * WINDOW),
+        found: 0,
+        isNew: false,
+        wealth: 31,
+        bar: 27,
+      },
       stopped: { ts: momentOf(6, WINDOW), why: "below_least" },
     }
 
     expect(
       candidateTestTold(entry, one, NOTHING_KEPT, 1, ACCEPTED)
     ).toMatchObject({
-      state: "earned",
+      state: "ended",
       needs: 27,
       wayToItsPlace: 1,
-      earned: { at: told(momentOf(0, 20 * WINDOW)) },
+      earned: { at: told(momentOf(0, 20 * WINDOW)), isNewIdea: false },
       ended: { at: told(momentOf(6, WINDOW)), why: "below_least" },
     })
   })
@@ -611,6 +624,7 @@ describe("the tests of a list", () => {
           earned: {
             ts: momentOf(2, 8 * WINDOW),
             found: 0,
+            isNew: true,
             wealth: 40,
             bar: candidateBar(1, 0, ACCEPTED),
           },
@@ -640,9 +654,10 @@ describe("the tests of a list", () => {
       // Written down, and the judge has not come to it.
       "not_met",
     ])
-    // One was found, so the others need half of what their place asks alone.
-    expect(standing.tests?.[1]?.needs).toBe(candidateBar(2, 1, ACCEPTED))
+    // One was found, so a rule of another idea needs half of what its place asks alone.
     expect(standing.tests?.[2]?.needs).toBe(candidateBar(3, 1, ACCEPTED))
+    // The second repeats it: it buys the other side of the same series at any price.
+    expect(standing.tests?.[1]?.needs).toBe(candidateBar(2, 0, ACCEPTED))
     expect(standing.tests?.[1]?.wayToItsPlace).toBe(0)
     expect(JSON.parse(JSON.stringify(standing))).toEqual(standing)
   })

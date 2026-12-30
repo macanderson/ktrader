@@ -24,6 +24,7 @@ import {
   candidatePlanOf,
   judgeDay,
   needsOf,
+  repeatsOf,
 } from "@ktrader/core/watch/candidate-day"
 import type {
   CandidatePlan,
@@ -117,7 +118,7 @@ interface Standing {
   record: CandidateTestsRecord
   /** The version of the document that `record` was read from. Null while there is none. */
   etag: string | null
-  /** By place. */
+  /** By place, for every entry of the list. */
   planOf: ReadonlyMap<number, CandidatePlan>
 }
 
@@ -352,12 +353,18 @@ export async function runCandidates(
       }
       const day = await readDay(standing, place)
       if (!day) break
-      const { record } = standing
+      const { record, planOf } = standing
       const next: CandidateTestsRecord = {
         form: record.form,
         accepted: record.accepted,
         through: (place + 1) * DAY,
-        judged: judged(record.judged, day.plans, day.days, record.accepted),
+        judged: judged(
+          record.judged,
+          day.plans,
+          day.days,
+          record.accepted,
+          repeatsOf([...planOf.values()])
+        ),
         gaps: addCandidateGaps(record.gaps, place, day.lacking),
       }
       let etag = await candidateTestsDocument.replace(

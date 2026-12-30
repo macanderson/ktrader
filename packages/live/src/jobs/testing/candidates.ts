@@ -6,7 +6,11 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { candidatePlanOf, judgeDay } from "@ktrader/core/watch/candidate-day"
+import {
+  candidatePlanOf,
+  judgeDay,
+  repeatsOf,
+} from "@ktrader/core/watch/candidate-day"
 import type {
   CandidatePlan,
   SeriesDay,
@@ -160,12 +164,14 @@ export const judgedByHand = (
   start: readonly JudgedCandidate[] = entries.map((entry) =>
     startJudgedCandidate(entry, null)
   )
-): JudgedCandidate[] =>
-  days.reduce<JudgedCandidate[]>(
+): JudgedCandidate[] => {
+  const plans = entries.map(planOf)
+  return days.reduce<JudgedCandidate[]>(
     (judged, day) =>
-      judgeDay(judged, entries.map(planOf), day, CANDIDATES_ACCEPTED),
+      judgeDay(judged, plans, day, CANDIDATES_ACCEPTED, repeatsOf(plans)),
     [...start]
   )
+}
 
 /** What a document holds, byte for byte. Null while there is none. */
 export const stored = async (

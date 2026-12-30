@@ -1,7 +1,8 @@
 /**
  * The tests of the stored tests of the candidate rules, in these parts:
  *
- * 1. `readCandidateTests`: no document, a sound one, and each one that cannot be used
+ * 1. `readCandidateTests`: no document, a sound one, one that was counted in another way,
+ *    and each one that cannot be used
  * 2. `candidateTestsListProblem`: tests that are not those of the list
  */
 import {
@@ -59,7 +60,13 @@ const END = (PLACE + 2) * DAY
 const withFirst = (changes: Partial<JudgedCandidate>): CandidateTestsRecord =>
   sound({ judged: [{ ...judged(1), ...changes }, judged(2)] })
 
-const earnedAt = (ts: number) => ({ ts, found: 0, wealth: 30, bar: 20 })
+const earnedAt = (ts: number, isNew = true) => ({
+  ts,
+  found: 0,
+  isNew,
+  wealth: 30,
+  bar: 20,
+})
 
 /** A store that holds this as the document, whatever it is. */
 async function storeWith(document: unknown): Promise<DocumentStore> {
@@ -148,11 +155,14 @@ describe("readCandidateTests", () => {
       },
       "cannot be read",
     ],
-    ["another form", sound({ form: "j0" }), "in the form j0"],
+    ["no form", { ...sound(), form: undefined }, "cannot be read"],
     [
-      "another accepted share",
-      sound({ accepted: 0.2 }),
-      "accepted share of 0.2",
+      "a place that was earned without a word on its idea",
+      withFirst({
+        last: END,
+        earned: { ...earnedAt(END), isNew: undefined },
+      } as unknown as Partial<JudgedCandidate>),
+      "cannot be read",
     ],
     [
       "an end that is no midnight",
@@ -198,6 +208,11 @@ describe("readCandidateTests", () => {
       "a test that ended without a round",
       withFirst({ last: null, stopped: { ts: END, why: "more_contracts" } }),
       "do not say when its last one closed",
+    ],
+    [
+      "a place of an idea that nobody earned one for before",
+      withFirst({ last: END, earned: earnedAt(END, false) }),
+      "none that was the first of its idea",
     ],
     [
       "a gap that ends before it begins",
@@ -248,6 +263,42 @@ describe("readCandidateTests", () => {
       expect(etag).not.toBeNull()
       expect(problem).toContain(words)
       expect(problem).toContain("is not written over")
+    }
+  )
+
+  it.each<[string, unknown]>([
+    ["in an earlier form", sound({ form: "j1" })],
+    [
+      // The first form did not say whether a find was the first of its idea.
+      "in an earlier form, with a place that was earned",
+      {
+        ...sound({ form: "j1" }),
+        judged: [
+          {
+            ...judged(1),
+            last: END,
+            earned: { ts: END, found: 0, wealth: 30, bar: 20 },
+          },
+        ],
+      },
+    ],
+    [
+      "in a form that this version does not know",
+      { form: "j9", accepted: CANDIDATES_ACCEPTED, rounds: "elsewhere" },
+    ],
+    ["for another accepted share", sound({ accepted: 0.2 })],
+  ])(
+    "begins anew when the tests were counted %s, and names the version to write over",
+    async (_, document) => {
+      const store = await storeWith(document)
+      const { record, etag, problem } = await readCandidateTests(store)
+      expect(record).toEqual(startCandidateTests())
+      expect(problem).toBeNull()
+      expect(etag).not.toBeNull()
+      expect(
+        await candidateTestsDocument.replace(store, sound(), etag)
+      ).not.toBeNull()
+      expect((await readCandidateTests(store)).record).toEqual(sound())
     }
   )
 

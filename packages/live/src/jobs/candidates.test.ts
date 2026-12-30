@@ -22,6 +22,7 @@ import {
   JUDGE_FORM,
   startJudgedCandidate,
 } from "@ktrader/core/watch/candidate-judge"
+import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
 import { rehashed } from "@ktrader/core/watch/testing"
 import type { DocumentStore } from "@ktrader/db"
@@ -459,6 +460,39 @@ describe("runCandidates: what a candidate's test comes to", () => {
     )
     expect(record?.judged).toEqual([afterOne?.[0], goesOn[1]])
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([8, 16])
+  })
+
+  it("counts a rule that is entered twice as one idea in the bar of the others, also when the test of the first has ended", async () => {
+    const store = blobLike()
+    const won = (day: number) => windowsOf(day, 40, { result: "yes" })
+    await saveDays(store, ONE.id, [won(0), won(1)])
+    await saveDays(store, OTHER.id, [won(0), won(1)])
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    const first = await judge(store, momentOf(1), { judged: endsTheFirst })
+    expect(first.did).toEqual({ ...tookDays(1), found: [1], stopped: [1] })
+    // The same rule for a harder claim, and the same rule on a series of its own.
+    await writeDown(store, momentOf(1), wish(ALWAYS, { line: 100 }))
+    await writeDown(
+      store,
+      momentOf(1),
+      wish(ALWAYS, { series: [OTHER.series] })
+    )
+
+    const second = await judge(store, momentOf(2, 5 * MINUTE))
+
+    expect(second.did).toEqual({ ...tookDays(1), found: [2, 3] })
+    const [, copy, other] =
+      (await readCandidateTests(store)).record?.judged ?? []
+    expect(copy?.earned).toMatchObject({
+      found: 0,
+      isNew: false,
+      bar: candidateBar(2, 0, CANDIDATES_ACCEPTED),
+    })
+    expect(other?.earned).toMatchObject({
+      found: 1,
+      isNew: true,
+      bar: candidateBar(3, 1, CANDIDATES_ACCEPTED),
+    })
   })
 
   it("has no day to take once every test has ended, and takes up again with a new entry", async () => {
@@ -1265,7 +1299,7 @@ describe("runCandidates: something lost or broken", () => {
   it("never writes over stored tests that it cannot use", async () => {
     const store = await underWay()
     const sound = JSON.parse((await stored(store, TESTS_DOCUMENT)) ?? "") as {
-      form: string
+      through: number
     }
 
     await store.write(TESTS_DOCUMENT, "{")
@@ -1273,19 +1307,38 @@ describe("runCandidates: something lost or broken", () => {
       `The stored tests of the candidates cannot be read. ${NOT_WRITTEN_OVER}`
     )
 
-    await store.write(TESTS_DOCUMENT, JSON.stringify({ ...sound, form: "j0" }))
-    expect(await refused(store)).toBe(
-      `The stored tests of the candidates were counted in the form j0, and this version counts in the form ${JUDGE_FORM}. ${NOT_WRITTEN_OVER}`
-    )
-
     await store.write(
       TESTS_DOCUMENT,
-      JSON.stringify({ ...sound, accepted: 0.2 })
+      JSON.stringify({ ...sound, through: sound.through + 1 })
     )
     expect(await refused(store)).toBe(
-      `The stored tests of the candidates were kept for an accepted share of 0.2, and it is ${CANDIDATES_ACCEPTED.toString()} now. Tests of two shares cannot be mixed. ${NOT_WRITTEN_OVER}`
+      `The stored tests of the candidates end at a moment that is no midnight. ${NOT_WRITTEN_OVER}`
     )
   })
+
+  it.each([{ form: "j1" }, { accepted: 0.2 }])(
+    "judges every candidate again from its entry when its tests were counted with %o, and writes over them",
+    async (other) => {
+      const store = await underWay()
+      expect((await judge(store, NOW)).did).toEqual(tookDays(1))
+      const before = (await stored(store, TESTS_DOCUMENT)) ?? ""
+      // The old tests say that the first candidate has its place.
+      const old = JSON.parse(before) as { judged: JudgedCandidate[] }
+      const judged = old.judged.map((one) => ({
+        ...one,
+        earned: { ts: one.last, found: 0, wealth: 99, bar: 20 },
+      }))
+      await store.write(
+        TESTS_DOCUMENT,
+        JSON.stringify({ ...old, judged, ...other })
+      )
+
+      const report = await judge(store, NOW)
+
+      expect(report.did).toEqual(tookDays(2))
+      expect(await stored(store, TESTS_DOCUMENT)).toBe(before)
+    }
+  )
 
   it("judges every candidate again from its entry when the stored tests were removed", async () => {
     const store = await underWay()
