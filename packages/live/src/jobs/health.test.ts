@@ -1,3 +1,16 @@
+/**
+ * The tests of `jobsHealth`, in these parts, then `saveRun`:
+ *
+ * 1. a job without a good run: failing, stopped, never run
+ * 2. work that falls behind although the runs end well: the saved days, the nightly
+ *    numbers, the nightly tests, the test of a setup
+ * 3. the watch: its three hours, a sign that has not taken a saved day, a sign that
+ *    read nothing
+ * 4. the judge of the candidates: its three hours, a day that it has not taken, what
+ *    it leaves out
+ * 5. days that lack events, results that cannot be looked up, the journal, no file
+ *    storage
+ */
 import type { MarketBars } from "@ktrader/core"
 import { prediction } from "@ktrader/core/records/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"

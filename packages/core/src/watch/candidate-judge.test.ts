@@ -1,3 +1,16 @@
+/**
+ * Tests of candidate-judge.ts. In this order:
+ *  1. "the name of this judge": `JUDGE_FORM`.
+ *  2. "the room for the fees of one contract": `FEE_ROOM` against the fees of a replay.
+ *  3. "a candidate as the judge first meets it": `startJudgedCandidate`.
+ *  4. "what counts for a candidate": `countsInRound`.
+ *  5. "the evidence of one round": `leastOfRound`, `evidenceOfRound`, each way a test ends.
+ *  6. "one moment of the judge": `foundAmong`, `judgeMoment`.
+ *  7. "how far a candidate is on its way to its place": `wayToItsPlace`.
+ *  8. "the tests as the second witness of the list": `judgedListProblem`.
+ *  9. "a search among rules that share every result, judged moment by moment": who
+ *     earns a place when most rules of a search have no edge.
+ */
 import { describe, expect, it } from "vitest"
 
 import { STANDARD_FEES, feeOnFill } from "../risk/account"
