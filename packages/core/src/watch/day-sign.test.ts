@@ -1,3 +1,16 @@
+/**
+ * The tests of day-sign.ts. A map, because the file is long. Every series is made up.
+ *
+ *  1. where a day stands among the days of its kind in the window: two examples by hand
+ *  2. the days that only fill the past
+ *  3. days that come twice, out of order or not at all
+ *  4. a rule: its ranges, and the run length for several signs
+ *  5. the program that rehearsed this sign: REHEARSED holds what that program gave, day by day
+ *  6. on made-up days that can change places: even places, and why the promise is only counted
+ *  7. when the level falls: a break and a slide, with a gap and without
+ *  8. when the kinds of day come in runs: more days refused, more breaks missed
+ *  9. a sign that was stored: JSON and back
+ */
 import { describe, expect, it } from "vitest"
 
 import { createRandom } from "../testing/random"
@@ -63,15 +76,22 @@ const KINDS = ["quiet", "middle", "wild"]
  * without a reading. Days of one kind can change places while `shape` is 1.
  *
  * @param shape What each day's value is multiplied by. Its argument counts the days from 0.
+ * @param stay The chance that a day simply keeps the kind of the day before, so that kinds come in runs. 0: every day draws its kind anew.
  */
 function madeUp(
   seed: number,
   days: number,
-  shape: (at: number) => number = () => 1
+  shape: (at: number) => number = () => 1,
+  stay = 0
 ): SignDay[] {
   const random = createRandom(seed)
+  let last = 0
   return Array.from({ length: days }, (_, at) => {
-    const kind = Math.floor(random.uniform() * 3)
+    const kind =
+      stay > 0 && at > 0 && random.uniform() < stay
+        ? last
+        : Math.floor(random.uniform() * 3)
+    last = kind
     const value =
       (0.4 + 0.15 * kind) * Math.exp(0.15 * random.normal()) * shape(at)
     return day(at + 1, random.uniform() < 0.03 ? null : value, KINDS[kind])
@@ -83,12 +103,14 @@ function rang(
   rule: DaySignRule,
   series: number,
   days: number,
-  shape: (at: number) => number
+  shape: (at: number) => number,
+  stay = 0
 ): number {
   let count = 0
-  for (let seed = 1; seed <= series; seed++)
-    if (after(feed({ ...rule, seed }, madeUp(seed, days, shape))).alarms > 0)
-      count++
+  for (let seed = 1; seed <= series; seed++) {
+    const steps = feed({ ...rule, seed }, madeUp(seed, days, shape, stay))
+    if (after(steps).alarms > 0) count++
+  }
   return count
 }
 
@@ -440,6 +462,51 @@ describe("when the level falls", () => {
     expect(
       rang({ ...rule, gapDays: 28, fillDays: 84 }, 40, 500, slide)
     ).toBeGreaterThanOrEqual(38)
+  })
+})
+
+describe("when the kinds of day come in runs", () => {
+  /** A day keeps the kind of the day before nine times in ten. */
+  const STAY = 0.9
+  const GAP: DaySignRule = { ...WEEKS, gapDays: 28, fillDays: 84 }
+
+  /** Of the days after the filling that had a reading: the share with too few days of their kind. */
+  function refusedShare(rule: DaySignRule, stay: number): number {
+    let counted = 0
+    let tooFew = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const days = madeUp(seed, 1000, () => 1, stay)
+      for (const { outcome } of feed({ ...rule, seed }, days)) {
+        if (outcome === "counted") counted++
+        if (outcome === "too_few_same") tooFew++
+      }
+    }
+    return tooFew / (counted + tooFew)
+  }
+
+  it("refuses many more days, and about twice as many with a gap", () => {
+    expect(refusedShare(WEEKS, 0)).toBeLessThan(0.02)
+    expect(refusedShare(GAP, 0)).toBeLessThan(0.02)
+    const without = refusedShare(WEEKS, STAY)
+    expect(without).toBeGreaterThan(0.1)
+    expect(refusedShare(GAP, STAY)).toBeGreaterThan(1.5 * without)
+  })
+
+  it("misses about half of the breaks at a long run length without a gap", () => {
+    const sixYears = daySignRunLength(6, 1)
+    const halved = (at: number): number => (at >= 300 ? 0.5 : 1)
+    const without = rang(
+      { ...WEEKS, runLength: sixYears },
+      40,
+      500,
+      halved,
+      STAY
+    )
+    expect(without).toBeGreaterThanOrEqual(10)
+    expect(without).toBeLessThanOrEqual(28)
+    expect(
+      rang({ ...GAP, runLength: sixYears }, 40, 500, halved, STAY)
+    ).toBeGreaterThanOrEqual(34)
   })
 })
 

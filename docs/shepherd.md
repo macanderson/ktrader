@@ -164,6 +164,8 @@ Rules that every use of the watch keeps:
   for a reason that is no loss does not end in an alarm. The window has two prices, and the header of that
   file says both: the promise of the run length is proven for a place among all values and only counted for a
   window, and what the sign sees depends on its gap, the days right before a day that its window leaves out.
+  A gap is chosen on real days, by a rule that was written down first. Made-up days look better with a gap
+  whatever it costs, because they cannot show a level that moves for a reason that is no loss.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
 

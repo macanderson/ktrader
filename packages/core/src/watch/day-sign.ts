@@ -12,9 +12,20 @@
  * of the window. Without a gap the window takes in a new level within days. A break
  * then gives evidence for a few days only, so a long run length can miss it, and a slow
  * slide is mostly missed: the window slides along. With a gap the days after a break are
- * read against days before it for longer, and a smaller fall and a slide show. The
- * price of a gap is that a level that moves for a reason that is no loss looks like a
- * fall sooner. day-sign.test.ts shows both on made-up days.
+ * read against days before it for longer, and a smaller fall and a slide show.
+ * day-sign.test.ts shows both on made-up days.
+ *
+ * Where the kinds of day come in runs, a window holds fewer days of the day's kind.
+ * The sign then refuses more days, and without a gap it misses about every second
+ * break at a long run length (day-sign.test.ts).
+ *
+ * A gap has two prices, and made-up days show only the first. A window that leaves out
+ * the recent days holds still fewer days of the day's kind when kinds come in runs, and
+ * about twice as many days are refused. The second price is a level that moves for a
+ * reason that is no loss: with a gap it looks like a fall sooner, as it does for a
+ * place among all values. Only real days show how often that happens. So a gap is
+ * chosen by a rule that is written down before those days are read (docs/shepherd.md),
+ * never because made-up days look better with it.
  *
  * The window has a second price, and it is part of what this sign promises. While the
  * days of one kind can change places, each day's place is spread evenly between 0 and
