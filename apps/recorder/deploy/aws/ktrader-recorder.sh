@@ -50,6 +50,9 @@ secrets() {
 build() {
   docker build -f "$CODE/apps/recorder/deploy/Dockerfile" -t ktrader-recorder "$CODE"
   docker image prune -f >/dev/null
+  # The layers of old builds are no images. Left alone, they fill the disk update by update.
+  docker builder prune -f --filter until=168h >/dev/null ||
+    say "the layers of old builds could not be removed. The update goes on."
 }
 
 setup() {
