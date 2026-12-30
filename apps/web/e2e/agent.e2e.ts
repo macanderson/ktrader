@@ -82,10 +82,8 @@ const card = (): ApprovalCard => ({
   ],
   via: "app",
   askedTs: Date.now(),
-  endsTs: Date.now() + 10 * MINUTE,
-  state: "waiting",
-  byAgent: false,
-  outcome: null,
+  state: "done",
+  outcome: "Started the bot with real money.",
 })
 
 /** Answers the turns with these, one after the other, and keeps what was sent. */
@@ -115,66 +113,28 @@ const say = async (page: Page, text: string): Promise<void> => {
 const openAgent = (page: Page) =>
   page.getByRole("button", { name: "Agent" }).click()
 
-test("asks before it starts the bot with real money, and takes a click for an answer", async ({
-  page,
-}) => {
-  const request = card()
-  await answers(page, [
+test("shows what it did, and keeps the conversation", async ({ page }) => {
+  const asked = await answers(page, [
     { type: "tool", id: "1", title: "Start the bot", state: "started" },
-    { type: "approval", approval: request },
+    { type: "approval", approval: card() },
     { type: "tool", id: "1", title: "Start the bot", state: "done" },
-    end("Shall I start it?"),
+    end("It is on."),
   ])
-  const answered: unknown[] = []
-  await page.route("**/api/agent/approvals", async (route) => {
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { approvals: [] } })
-    answered.push(route.request().postDataJSON())
-    return route.fulfill({
-      json: { ...request, state: "done", outcome: "Started the bot." },
-    })
-  })
   await openPractice(page, "/")
   await openAgent(page)
   await say(page, "Turn on the live money trade bot")
-  const asks = page.getByRole("region", { name: "Start the bot" })
-  await expect(asks).toContainText("Waits for your answer")
-  await expect(asks).toContainText("Real money, on your Kalshi account")
-  expect(answered).toEqual([])
-  await asks.getByRole("button", { name: "Approve" }).click()
-  await expect(asks).toContainText("Started the bot.")
-  await expect(asks.getByRole("button")).toHaveCount(0)
-  expect(answered).toEqual([{ id: "request-1", approves: true }])
-})
-
-test("sends the card along with the owner's own words", async ({ page }) => {
-  const request = card()
-  const asked = await answers(
-    page,
-    [{ type: "approval", approval: request }, end("Shall I start it?")],
-    [
-      {
-        type: "approval",
-        approval: { ...request, state: "done", outcome: "Started the bot." },
-      },
-      { type: "event", text: "The owner approved it." },
-      end("It is on."),
-    ]
-  )
-  await openPractice(page, "/")
-  await openAgent(page)
-  await say(page, "Turn on the live money trade bot")
-  await expect(page.getByText("Shall I start it?")).toBeVisible()
-  await say(page, "Yes, go ahead")
-  await expect(page.getByText("It is on.")).toBeVisible()
-  expect(asked.map(({ shown }) => shown)).toEqual([[], ["request-1"]])
-  await expect(page.getByRole("region", { name: "Start the bot" })).toHaveCount(
-    1
-  )
+  const done = page.getByRole("region", { name: "Start the bot" })
+  await expect(done).toContainText("Started the bot with real money.")
+  // Nothing waits for a click.
+  await expect(done.getByRole("button")).toHaveCount(0)
+  await done.getByText("Details").click()
+  await expect(done).toContainText("Real money, on your Kalshi account")
+  expect(asked).toHaveLength(1)
   // The conversation is still there after the page was loaded again.
   await page.reload()
   await openAgent(page)
   await expect(page.getByText("It is on.")).toBeVisible()
+  await expect(done).toHaveCount(1)
 })
 
 for (const colorScheme of SCHEMES)

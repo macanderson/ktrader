@@ -21,8 +21,6 @@ import { CHANGES, READERS } from "./handlers"
 const API = path.resolve(import.meta.dirname, "..", "..", "app", "api")
 
 const ROUTES: Record<string, CapabilityName[] | string> = {
-  "agent/approvals":
-    "Only the owner answers a request. approvals_list reads them.",
   "agent/turn": "It is the agent.",
   capabilities: "It is the list itself.",
   "capabilities/[name]": "It is the way in to all of them.",

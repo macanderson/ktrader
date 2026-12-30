@@ -19,9 +19,6 @@
       "maxDuration": 800,
       "supportsCancellation": true
     },
-    "app/api/agent/approvals/route.ts": {
-      "maxDuration": 300
-    },
     "app/api/capabilities/[name]/route.ts": {
       "maxDuration": 800
     },

@@ -3,16 +3,17 @@
  * get them. In this order:
  *
  * 1. the empty list
- * 2. a request: what its card shows, and that only the owner's yes writes
+ * 2. a candidate: what its card shows, and that it is written at once
  * 3. the list: newest first, in plain words, page by page
- * 4. what is refused before the owner is asked, and what a line may be
- * 5. two requests at once, and a rule that was written down while its request waited
+ * 4. what is refused, and what a line may be
+ * 5. two at once, of two rules and of one
  * 6. a list that cannot be trusted, a rule by its name, a time that no date holds
  * 7. who may use the two capabilities
  * 8. how the test of each candidate stands: its own test on every page, tests that
  *    cannot be shown, a list with a problem of its own, a candidate that the judge's
  *    job has taken rounds for, and an answer that is too long for a model
  */
+import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { isChange } from "@ktrader/capabilities/registry"
 import { defaultPlan, type Rule } from "@ktrader/core"
 import { FAVORITES, FAVORITES_PAY_MORE } from "@ktrader/core/rules/favorites"
@@ -53,10 +54,8 @@ import { beforeEach, expect, it } from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { approve } from "./approve"
 import { waitingTold } from "./candidates"
 import { type Asker, forModel, invoke } from "./invoke"
-import { WITHOUT_ASKING } from "./may-call"
 import { plainRule } from "./plain"
 import { readApprovals } from "./store"
 
@@ -133,26 +132,15 @@ const list = async (input: object = {}): Promise<Listed> => {
   return answer.value.value as Listed
 }
 
-/**
- * Asks for a candidate and answers with the id of the request. Fails the test when it was refused.
- *
- * @param via The door. A second request through the same door in the same conversation takes the place of the first (`ask` in `@ktrader/capabilities/approval`).
- */
-const ask = async (
+/** Writes a candidate and answers with its card. Fails the test when it was refused. */
+const write = async (
   input: object,
   via: Asker["via"] = asker.via
-): Promise<string> => {
+): Promise<ApprovalCard> => {
   const answer = await invoke("candidate_write", input, { ...asker, via })
-  if (!answer.ok || answer.value.kind !== "asked")
+  if (!answer.ok || !answer.value.approval)
     throw new Error(JSON.stringify(answer))
-  return answer.value.approval.id
-}
-
-/** What came of the owner's yes, as the card says it. */
-const yesTo = async (id: string) => {
-  const done = await approve(id, "button", asker)
-  if (!done.ok) throw new Error(JSON.stringify(done))
-  return done.value
+  return answer.value.approval
 }
 
 it("lists nothing before the first candidate, and names where a rule can be replayed", async () => {
@@ -195,15 +183,10 @@ it("says from when a waiting series can be named, once that day is set", () => {
   ])
 })
 
-it("only asks, and shows the owner everything that the entry will hold", async () => {
-  const answer = await invoke(
-    "candidate_write",
-    wish(FAVORITES, { series: [OTHER, ONE], lineCents: 1.5 }),
-    asker
+it("shows everything that the entry holds", async () => {
+  const { summary, details } = await write(
+    wish(FAVORITES, { series: [OTHER, ONE], lineCents: 1.5 })
   )
-  if (!answer.ok || answer.value.kind !== "asked")
-    throw new Error(JSON.stringify(answer))
-  const { summary, details } = answer.value.approval
 
   expect(summary).toMatch(/can never be changed or taken out/)
   expect(
@@ -221,26 +204,15 @@ it("only asks, and shows the owner everything that the entry will hold", async (
     "Has to make",
     "Claim",
   ])
-  // Nothing is written down by asking.
-  expect((await list()).listed).toBe(0)
-  // A second one through the same door takes its place: one candidate waits at a time.
-  await ask(wish(LEARNED_ODDS))
-  expect(
-    (await readApprovals(tools.store, OWNER)).map(({ state }) => state)
-  ).toEqual(["replaced", "waiting"])
-  expect(forModel("candidate_write", answer.value)).toMatch(
-    /waiting for the owner/
-  )
+  expect((await list()).listed).toBe(1)
 })
 
-/** The details of the card that a request shows, by their labels. */
+/** The details of the card, by their labels. It empties the list first: a rule is written once. */
 const cardOf = async (input: object): Promise<Record<string, string>> => {
-  const answer = await invoke("candidate_write", input, asker)
-  if (!answer.ok || answer.value.kind !== "asked")
-    throw new Error(JSON.stringify(answer))
-  return Object.fromEntries(
-    answer.value.approval.details.map((one) => [one.label, one.value])
-  )
+  tools = testTools()
+  asker = { ...asker, tools }
+  const { details } = await write(input)
+  return Object.fromEntries(details.map((one) => [one.label, one.value]))
 }
 
 it("names a rule on the card as the list will name it", async () => {
@@ -289,14 +261,12 @@ it("shows the rule on the card as the entry will hold it, and not as it was type
   expect(card.Rule).toBe(plainRule(held))
   expect(card["Hash of the rule, whatever its size"]).toBe(bodyHash(held))
 
-  await yesTo(await ask(wish(typed), "cli"))
   expect((await list()).candidates[0]?.rule).toBe(card.Rule)
 })
 
-it("writes the entry down by the owner's yes, at the time of the yes", async () => {
-  const id = await ask(wish(FAVORITES))
+it("writes the entry down at once, in the agent's name", async () => {
   tools.clock.now = NOW + 3 * MINUTE
-  const card = await yesTo(id)
+  const card = await write(wish(FAVORITES))
 
   expect(card).toMatchObject({
     state: "done",
@@ -311,11 +281,11 @@ it("writes the entry down by the owner's yes, at the time of the yes", async () 
     ts: NOW + 3 * MINUTE,
     series: [ONE],
     line: 0,
-    by: { kind: "person", id: OWNER.userId },
+    by: { kind: "agent", id: OWNER.userId },
   })
 
   // A cent and a half is stored as a whole `Price`, never as a fraction of a dollar.
-  await yesTo(await ask(wish(LEARNED_ODDS, { lineCents: 1.5 })))
+  await write(wish(LEARNED_ODDS, { lineCents: 1.5 }))
   expect((await readCandidateList(tools.store)).entries[1]?.line).toBe(150)
 })
 
@@ -326,7 +296,7 @@ it("lists the newest first, in plain words, a page at a time", async () => {
     LEARNED_ODDS,
   ].entries()) {
     tools.clock.now = NOW + i * MINUTE
-    await yesTo(await ask(wish(rule, { lineCents: i })))
+    await write(wish(rule, { lineCents: i }))
   }
   const all = await list()
 
@@ -336,7 +306,7 @@ it("lists the newest first, in plain words, a page at a time", async () => {
   expect(all.candidates[2]).toEqual({
     place: 1,
     written: new Date(NOW).toISOString(),
-    by: "a signed-in person",
+    by: "an agent",
     claim: wish(FAVORITES).claim,
     strategy: `version:${versionOf(FAVORITES)?.id ?? ""}`,
     rule: plainRule(FAVORITES),
@@ -372,9 +342,9 @@ it("names the catalog's version of a rule, whatever its size, and none for a rul
     entry: { kind: "edge", minEdge: 7, odds: "blended" },
   }
   expect(versionOf(own)).toBeNull()
-  await yesTo(await ask(wish(larger)))
+  await write(wish(larger))
   tools.clock.now = NOW + MINUTE
-  await yesTo(await ask(wish(own)))
+  await write(wish(own))
 
   const [second, first] = (await list()).candidates
   expect(first).toMatchObject({
@@ -393,7 +363,7 @@ it("comes to an end page by page, also in a list that was changed by hand", asyn
     LEARNED_ODDS,
   ].entries()) {
     tools.clock.now = NOW + i * MINUTE
-    await yesTo(await ask(wish(rule)))
+    await write(wish(rule))
   }
   // The second entry is gone, so the places are 1 and 3.
   const { value } = await candidateListDocument.load(tools.store)
@@ -413,8 +383,8 @@ it("comes to an end page by page, also in a list that was changed by hand", asyn
   expect(places).toEqual([3, 1])
 })
 
-it("refuses before the owner is asked what could not be written down", async () => {
-  await yesTo(await ask(wish(FAVORITES)))
+it("refuses what could not be written down", async () => {
+  await write(wish(FAVORITES))
   const cases: [object, number, string, RegExp][] = [
     [wish(FAVORITES), 409, "listed", /place 1\b/],
     [
@@ -442,7 +412,7 @@ it("refuses before the owner is asked what could not be written down", async () 
       "bad_line",
       /two decimals at most/,
     ],
-    // A yes to these would end in a write that the store refuses, or in an entry
+    // These would end in a write that the store refuses, or in an entry
     // that no engine can read.
     [
       wish(LEARNED_ODDS, { claim: "It wins.\0More." }),
@@ -487,7 +457,7 @@ it("refuses before the owner is asked what could not be written down", async () 
     })
     expect(!answer.ok && answer.refusal.error, reason).toMatch(words)
   }
-  // Only the first one was ever asked.
+  // Only the first one was ever written down.
   expect(await readApprovals(tools.store, OWNER)).toHaveLength(1)
 
   for (const input of [
@@ -513,37 +483,34 @@ it("takes every line of whole hundredths of a cent, however a computer spells it
   }
 })
 
-it("lets two requests that wait both be answered with yes, in any order", async () => {
-  const first = await ask(wish(FAVORITES))
-  const second = await ask(wish(LEARNED_ODDS), "cli")
-
-  expect(await yesTo(second)).toMatchObject({
-    state: "done",
-    outcome: expect.stringMatching(/place 1\b/) as string,
-  })
-  expect(await yesTo(first)).toMatchObject({
-    state: "done",
-    outcome: expect.stringMatching(/place 2\b/) as string,
-  })
+it("writes two at once, each at its own place", async () => {
+  const cards = await Promise.all([
+    write(wish(FAVORITES)),
+    write(wish(LEARNED_ODDS), "cli"),
+  ])
+  expect(cards.map(({ state }) => state)).toEqual(["done", "done"])
+  expect((await list()).candidates.map(({ place }) => place)).toEqual([2, 1])
 })
 
-it("writes nothing when the rule was written down while its request waited", async () => {
-  const first = await ask(wish(FAVORITES))
-  const same = await ask(
-    wish(FAVORITES, { claim: "It wins more often." }),
-    "cli"
-  )
-  await yesTo(first)
-
-  expect(await yesTo(same)).toMatchObject({
-    state: "failed",
-    outcome: expect.stringMatching(/written down already.*place 1\b/) as string,
+it("writes one rule once, however often it is sent", async () => {
+  await write(wish(FAVORITES))
+  expect(
+    await invoke(
+      "candidate_write",
+      wish(FAVORITES, { claim: "It wins more often." }),
+      { ...asker, via: "cli" }
+    )
+  ).toMatchObject({
+    ok: false,
+    refusal: {
+      error: expect.stringMatching(/written down already.*place 1\b/) as string,
+    },
   })
   expect((await list()).listed).toBe(1)
 })
 
-it("says that the stored list cannot be trusted, and asks for nothing then", async () => {
-  await yesTo(await ask(wish(FAVORITES)))
+it("says that the stored list cannot be trusted, and writes nothing then", async () => {
+  await write(wish(FAVORITES))
   await tools.store.write("watch/candidates.json", "{")
 
   expect(await list()).toMatchObject({
@@ -565,13 +532,11 @@ it("takes a rule by its name as well as a new one", async () => {
   // goes the same way through `ruleMeant`, whose own tests have a database.
   const version = versionOf(LEARNED_ODDS)
   if (!version) throw new Error("The catalog has this rule.")
-  await yesTo(
-    await ask({
-      series: [ONE],
-      claim: "It earns.",
-      strategy: `version:${version.id}`,
-    })
-  )
+  await write({
+    series: [ONE],
+    claim: "It earns.",
+    strategy: `version:${version.id}`,
+  })
   expect((await list()).candidates[0]).toMatchObject({
     place: 1,
     strategy: `version:${version.id}`,
@@ -584,11 +549,11 @@ it("takes a rule by its name as well as a new one", async () => {
     { series: [ONE], claim: "It earns.", rule: defaultPlan().rule },
     { ...asker, via: "cli" }
   )
-  expect(answer).toMatchObject({ ok: true, value: { kind: "asked" } })
+  expect(answer).toMatchObject({ ok: true, value: { kind: "done" } })
 })
 
 it("shows a list with its problem when an entry holds a time that no date can hold", async () => {
-  await yesTo(await ask(wish(FAVORITES)))
+  await write(wish(FAVORITES))
   const { value } = await candidateListDocument.load(tools.store)
   const entries = (value?.entries ?? []).map((entry) => ({
     ...entry,
@@ -601,7 +566,7 @@ it("shows a list with its problem when an entry holds a time that no date can ho
   expect(shown.candidates[0]).toMatchObject({ place: 1, written: null })
 })
 
-it("needs the owner for the writing, and an account that may backtest for both", async () => {
+it("needs an account that may backtest", async () => {
   // The list is one document for the whole deployment: ktrader's own research. When
   // this test fails because members may backtest, three things come first. Give the
   // list an owner, or every member reads it and writes into it. Its tests are numbers
@@ -611,7 +576,6 @@ it("needs the owner for the writing, and an account that may backtest for both",
   // "Performance numbers").
   expect(isChange("candidate_write")).toBe(true)
   expect(isChange("candidates_list")).toBe(false)
-  expect(WITHOUT_ASKING).toContain("candidates_list")
 
   const member = { userId: "somebody", role: "member" } as const
   for (const [name, input] of [
@@ -646,7 +610,7 @@ async function threeWrittenDown() {
     LEARNED_ODDS,
   ].entries()) {
     tools.clock.now = NOW + i * MINUTE
-    await yesTo(await ask(wish(rule)))
+    await write(wish(rule))
   }
   return (await readCandidateList(tools.store)).entries
 }
@@ -831,12 +795,10 @@ it("says everything but the candidates before them, so that an answer that is cu
   for (let more = 1; more <= 22; more++) {
     tools.clock.now = NOW + more * MINUTE
     const price = { ...FAVORITES.filters.price, min: 70 + more }
-    await yesTo(
-      await ask(
-        wish(
-          { ...FAVORITES, filters: { ...FAVORITES.filters, price } },
-          { claim }
-        )
+    await write(
+      wish(
+        { ...FAVORITES, filters: { ...FAVORITES.filters, price } },
+        { claim }
       )
     )
   }
@@ -863,15 +825,13 @@ it("says everything but the candidates before them, so that an answer that is cu
 it("lists a candidate with the rounds that the judge's job counted for it", async () => {
   // The series of the made-up saved days is one that a candidate can name.
   expect([ONE, OTHER]).toContain(SAVED.series)
-  // Written down at the first midnight of the made-up days, by the owner's yes.
+  // Written down at the first midnight of the made-up days.
   tools.clock.now = momentOf(0)
-  await yesTo(
-    await ask({
-      rule: ALWAYS,
-      series: [SAVED.series],
-      claim: "It makes more than nothing a contract.",
-    })
-  )
+  await write({
+    rule: ALWAYS,
+    series: [SAVED.series],
+    claim: "It makes more than nothing a contract.",
+  })
   await saveDays(tools.store, SAVED.id, [windowsOf(0), windowsOf(1)])
   expect((await list()).candidates[0]?.test).toEqual(notMet(1))
 
