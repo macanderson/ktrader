@@ -456,11 +456,12 @@ export type LeaseAnswer =
  * are read back before anything is sent. `fresh` makes the state of a bot that
  * has never run.
  *
- * @param abandoned A lease that the caller has seen unchanged for a whole lease
- *   time. Its holder renews it far more often than that, so the holder is gone,
- *   whatever the end of the lease says: a clock that ran ahead can have written a
- *   time that is hours away. Such a lease counts as run out, as long as it is
- *   still the one in the store.
+ * @param abandoned A lease whose holder is gone, whatever its end says. Either the
+ *   caller has seen it unchanged for a whole lease time, and a holder renews it far
+ *   more often than that: a clock that ran ahead can have written an end that is
+ *   hours away. Or a service ended its holder before it started the caller
+ *   (`apps/bot/src/restart-place.ts`). Such a lease counts as run out, as long as it
+ *   is still the one in the store.
  */
 export async function takeBotLease(
   store: DocumentStore,

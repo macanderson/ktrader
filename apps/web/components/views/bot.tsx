@@ -232,6 +232,7 @@ export function BotView({
             hasReport={reading.status !== null}
             counts={reading.status?.counts}
             speed={reading.status?.speed}
+            clockGapMs={reading.status?.clockGapMs}
             commit={reading.commit}
             record={history?.record ?? null}
             failed={failed}

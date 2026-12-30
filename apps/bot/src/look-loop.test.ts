@@ -13,9 +13,10 @@ const settle = async (): Promise<void> => {
 function loopWith(nextTurn: (ts: number) => number | null = () => null) {
   const step = new StepClock(OPEN)
   const looks: number[] = []
-  const state = { isOver: false, running: 0, most: 0, takesMs: 0 }
+  const state = { isOver: false, running: 0, most: 0, takesMs: 0, setMs: 0 }
   const loop = lookLoop({
-    clock: { now: step.now, ...step.timers },
+    // The timers run on whatever somebody sets the clock to.
+    clock: { now: () => step.now() + state.setMs, ...step.timers },
     async look(now) {
       looks.push(now - OPEN)
       state.running += 1
@@ -99,6 +100,22 @@ describe("the look loop", () => {
     await pass(400)
     expect(looks).toEqual([0, 250, 333])
   })
+
+  it.each([
+    ["back", -600_000],
+    ["ahead", 600_000],
+  ])(
+    "goes on when the clock is set %s by ten minutes during a look",
+    async (_way, setMs) => {
+      const { looks, state, pass } = loopWith()
+      state.takesMs = 10
+      await pass(LOOK_EVERY_MS + 5)
+      expect(state.running).toBe(1)
+      state.setMs = setMs
+      await pass(1_000)
+      expect(looks.length).toBeGreaterThanOrEqual(5)
+    }
+  )
 
   it("ends when the trader is gone", async () => {
     const { ended, state, pass } = loopWith()

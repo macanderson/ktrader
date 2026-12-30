@@ -3,22 +3,32 @@ import { SPEED_KEYS } from "@ktrader/core/records/speed"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 
-import { secondsWords, speedName, speedWords } from "@/app/bot/speed-words"
+import {
+  clockWords,
+  secondsWords,
+  speedName,
+  speedWords,
+} from "@/app/bot/speed-words"
 import { DataTable } from "@/components/data-table"
 
 /** How late the bot's numbers were when it decided, and how long its orders took. A step that nobody measured has no row. */
 export function SpeedPanel({
   speed,
+  clockGapMs,
 }: {
   /** Undefined from a bot that has not measured anything yet. */
   speed: BotStatusDetails["speed"]
+  /** Undefined while the clock of the bot's computer is right. */
+  clockGapMs: BotStatusDetails["clockGapMs"]
 }) {
+  const clock = clockWords(clockGapMs)
   const rows = SPEED_KEYS.flatMap((key) => {
     const measured = speed?.day[key]
     return measured ? [{ key, ...speedName(key), ...measured }] : []
   })
   return (
     <Panel title="How fast it is" description="The last 24 hours">
+      {clock && <p className="mb-4 max-w-[80ch] text-ui">{clock}</p>}
       {speed === undefined || rows.length === 0 ? (
         <EmptyState
           size="small"

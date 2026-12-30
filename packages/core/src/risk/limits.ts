@@ -29,6 +29,7 @@ import { DOLLAR, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import {
   flatPosition,
+  freeCash,
   marketRisk,
   openPositions,
   pnlOnDay,
@@ -575,9 +576,7 @@ function lossProblem(
     if (limit !== null && !(loss <= limit))
       return `This could bring the loss ${where} to ${dollars(loss)}. The limit is ${dollars(limit)}.`
 
-  // Whatever can be lost has to be there: as cash, or already paid for what is held.
-  const paid = open.reduce((sum, { cost }) => sum + cost, 0)
-  return everything <= account.cash + paid
+  return freeCash(account, everything) >= 0
     ? null
     : `${dollars(wholeCents(account.cash))} in cash does not cover this order and the others that are open.`
 }

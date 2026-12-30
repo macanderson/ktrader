@@ -39,6 +39,16 @@ describe("saving the live log", () => {
     expect(saves).toBe(2)
   })
 
+  it("goes on saving after the clock was set back", async () => {
+    const store = memoryStore()
+    const { log, say } = open(store)
+    say("One", 1)
+    await log.flush(600_000)
+    say("Two", 2)
+    await log.flush(1_000)
+    expect(await texts(store)).toEqual(["One", "Two"])
+  })
+
   it("saves what is left when the process ends", async () => {
     const store = memoryStore()
     const { log, say } = open(store)

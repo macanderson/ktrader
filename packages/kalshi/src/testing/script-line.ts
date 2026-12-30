@@ -46,11 +46,11 @@ export class ScriptLine {
     this.events?.onPong(text)
   }
 
-  /** The line ends. With a status when Kalshi turned it down. */
-  drop(refusal: number | null = null): void {
+  /** The line ends. With a status when Kalshi turned it down, and the time that Kalshi says it is. */
+  drop(refusal: number | null = null, theirTs: number | null = null): void {
     const { events } = this
     this.events = null
-    events?.onClose(refusal)
+    events?.onClose(refusal, theirTs)
   }
 
   /** The commands so far, as "add_markets A+B". Pass names to shorten the tickers. */

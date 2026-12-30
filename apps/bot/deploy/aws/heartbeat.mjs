@@ -185,6 +185,15 @@ export const speedOf = ({ real, paper }) => ({
   paper: paper?.speed ?? null,
 })
 
+/**
+ * How far Kalshi's clock is ahead of the server's, in milliseconds, for the server's
+ * health file. Null while they agree. Both bots run in one process, so either can say it.
+ *
+ * @param {Awaited<ReturnType<typeof readStatuses>>} statuses
+ */
+export const clockGapOf = ({ real, paper }) =>
+  real?.clockGapMs ?? paper?.clockGapMs ?? null
+
 /** @param {string[]} args */
 async function run([command]) {
   const store = openDocuments(process.env)
@@ -200,7 +209,10 @@ async function run([command]) {
   try {
     const answer = await news(store, statuses, await text(process.stdin), now)
     const speed = speedOf(statuses)
-    process.stdout.write(`${JSON.stringify({ ...answer, speed })}\n`)
+    const clockGapMs = clockGapOf(statuses)
+    process.stdout.write(
+      `${JSON.stringify({ ...answer, speed, clockGapMs })}\n`
+    )
   } catch (error) {
     process.stderr.write(`No messages this time: ${reasonOf(error)}\n`)
   }

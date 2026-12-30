@@ -214,6 +214,9 @@ export async function runBot(run: BotRun): Promise<BotResult> {
         advance: (at) => {
           gateway.advance(at)
         },
+        setBack: (ms) => {
+          gateway.setBack(ms)
+        },
       }
     }
 

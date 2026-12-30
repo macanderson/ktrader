@@ -221,6 +221,7 @@ describe("a restart in the middle of a window", () => {
   )
 })
 
+// The replay hands the trader the wrong time. A process corrects it first: "the clock of the bot's computer" in start.test.ts.
 describe("a clock that is wrong", () => {
   it.each([
     ["ahead", 1_000, 2],

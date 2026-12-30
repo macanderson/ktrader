@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 import {
   accountOf,
   booksOf,
+  isNewStart,
   nextSizes,
   runIdOf,
   shardOf,
@@ -61,6 +62,27 @@ describe("how a run sizes its orders", () => {
     expect(nextSizes({ ...ended, comeback }, 1)).toEqual({})
     const sizes = { hundredths: true, withinBook: true } as const
     expect(nextSizes({ ...ended, comeback, sizes }, 1)).toEqual(sizes)
+  })
+})
+
+describe("whether the owner has started the bot again", () => {
+  const ended = { ...run, endedTs: 500 }
+
+  it("is told by the start that the run had used up, whatever the clocks said", () => {
+    const used = { ...ended, usedArmedTs: 900 }
+    expect(isNewStart(used, 900)).toBe(false)
+    // Dated before the end of the run by a clock that was right.
+    expect(isNewStart(used, 400)).toBe(true)
+    expect(isNewStart(used, 901)).toBe(true)
+  })
+
+  it("is told by the dates when an older version of the bot ended the run", () => {
+    expect(isNewStart(ended, 500)).toBe(false)
+    expect(isNewStart(ended, 501)).toBe(true)
+    // Read back from a document in which the date is no number.
+    const broken = { ...old([]), run: { ...ended, usedArmedTs: "soon" } }
+    const { books } = booksOf(broken)
+    expect(books.run).not.toHaveProperty("usedArmedTs")
   })
 })
 

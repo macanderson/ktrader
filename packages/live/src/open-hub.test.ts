@@ -148,6 +148,29 @@ describe("openHub", SLOW, () => {
     await findStrike()
   })
 
+  it("puts the clock that it is given right", async () => {
+    const { now } = testClock(NOON + 5 * MINUTE)
+    const exchange = await MockExchange.start({ now })
+    cleanups.push(() => exchange.stop())
+    exchange.floor.addMarket(windowSpec(NOON))
+    // Ten minutes ahead: Kalshi would refuse a key that signs by this clock.
+    const base = (): number => now() + 10 * MINUTE
+    let ahead = 0
+    const clock = { ...systemClock, now: () => base() + ahead }
+    const hub = openHub({
+      credentials: exchange.credentials,
+      hosts: exchange.hosts,
+      clock,
+      measure: { base, isKnown: () => ahead !== 0, set: (ms) => (ahead = ms) },
+    })
+    cleanups.push(() => hub.stop())
+    hub.start()
+    // What is left is the time that the answer took on its way.
+    await eventually(() =>
+      expect(Math.abs(ahead + 10 * MINUTE)).toBeLessThan(MINUTE)
+    )
+  })
+
   it("opens another coin's feed with that coin's index and its own contracts", async () => {
     const ether = upDownOf("KXETH15M")
     if (!ether) throw new Error("Ether's series is not listed")

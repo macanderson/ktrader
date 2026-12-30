@@ -498,6 +498,34 @@ describe("Connection", () => {
     await eventually(() => expect(connection.isOpen).toBe(true))
   })
 
+  it.each([-600_000, 600_000])(
+    "signs by Kalshi's time on a computer whose clock is %i ms off",
+    async (offMs) => {
+      const news = listenTo("market_lifecycle_v2", { byMarket: false })
+      const clock = testClock(NOON)
+      const exchange = await MockExchange.start({ now: clock.now })
+      const connection = new Connection({
+        url: exchange.hosts.socket,
+        credentials: exchange.credentials,
+        channels: [news.channel],
+        now: () => clock.now() + offMs,
+        timing: { ...QUICK, refusedMs: 1e9 },
+      })
+      running.push(exchange, connection)
+      connection.start()
+      // The first signature is turned down, and that answer says what time it is.
+      await eventually(() => expect(connection.isOpen).toBe(true))
+      await eventually(() => expect(connection.clockGapMs).not.toBeNull())
+      expect(connection.clockGapMs).toBeCloseTo(-offMs, -3)
+      // From then on it is known from the messages.
+      exchange.tellsTime = false
+      exchange.disconnect()
+      await eventually(() => expect(news.heard).toContain("break"))
+      await eventually(() => expect(connection.isOpen).toBe(true))
+      expect(exchange.connections).toBe(2)
+    }
+  )
+
   it("goes on without a channel the key may not read", async () => {
     const index = listenTo("cfbenchmarks_value", { byMarket: false })
     const news = listenTo("market_lifecycle_v2", { byMarket: false })
@@ -693,16 +721,28 @@ describe("Connection, message by message", () => {
   const BOOKS = "orderbook_delta"
   const TIMING = { answerMs: 1_000, spacingMs: 50, tickMs: 50 }
 
-  function script(channels: Channel[]) {
+  /** @param isCorrected Whether what the connection measures moves the caller's clock. */
+  function script(channels: Channel[], isCorrected = false) {
     const clock = new StepClock(NOON)
     const line = new ScriptLine()
+    /** What the caller's clock was moved by. Null until it was. */
+    let ahead: number | null = null
+    const shown = (): number => clock.now() + (ahead ?? 0)
+    const measure = {
+      base: clock.now,
+      isKnown: () => ahead !== null,
+      set: (ms: number) => {
+        ahead = ms
+      },
+    }
     /** What `asOfTs` was at every answer to a ping. */
     const answers: (number | null)[] = []
     const connection = new Connection({
       url: "wss://script.test",
       credentials: { keyId: "script", privateKey: KEY },
       channels,
-      now: clock.now,
+      now: shown,
+      ...(isCorrected && { measure }),
       // The longest pause each time.
       random: () => 1,
       dial: line.dial,
@@ -731,6 +771,7 @@ describe("Connection, message by message", () => {
     }
     return {
       clock,
+      shown,
       line,
       connection,
       wait,
@@ -878,8 +919,8 @@ describe("Connection, message by message", () => {
     /** Kalshi's clock minus ours. */
     const GAPS = [-5_000, 0, 5_000]
 
-    function opened() {
-      const test = script([])
+    function opened(isCorrected = false) {
+      const test = script([], isCorrected)
       test.connection.start()
       test.line.open()
       return test
@@ -905,16 +946,20 @@ describe("Connection, message by message", () => {
       expect(connection.delayMs).toBeLessThanOrEqual(100)
     })
 
-    it.each(GAPS)(
-      "is never too late on a line with delays of any length, at %i ms between the clocks",
-      (gapMs) => {
+    it.each(
+      GAPS.flatMap((gapMs) =>
+        [false, true].map((isCorrected) => ({ gapMs, isCorrected }))
+      )
+    )(
+      "is never too late on a line with delays of any length, at $gapMs ms between the clocks, on a corrected clock: $isCorrected",
+      ({ gapMs, isCorrected }) => {
         for (let seed = 1; seed <= 100; seed++) {
           let state = seed
           const below = (limit: number): number => {
             state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
             return Math.floor((state / 4_294_967_296) * limit)
           }
-          const { clock, line, connection, wait } = opened()
+          const { clock, shown, line, connection, wait } = opened(isCorrected)
           let [there, back] = [0, 0]
           /** When the last thing that has arrived left Kalshi. By our clock, which only the test can know. */
           let trulyTs = clock.now()
@@ -948,12 +993,19 @@ describe("Connection, message by message", () => {
                 line.hear({ type: "hello", msg: {}, sending_ts_ms })
               })
             }
-            const provenTs = connection.provenTs ?? 0
-            expect(provenTs, `seed ${seed}`).toBeLessThanOrEqual(trulyTs)
+            // How old it is counts, and that is the same by every clock.
+            const age = shown() - (connection.provenTs ?? 0)
+            const least = clock.now() - trulyTs
+            expect(age, `seed ${seed}`).toBeGreaterThanOrEqual(least)
             // Once a question was answered, not much is given away either.
-            if (step > 60) worst = Math.max(worst, trulyTs - provenTs)
+            if (step > 60) worst = Math.max(worst, age - least)
           }
           expect(worst, `seed ${seed}`).toBeLessThan(1_000)
+          if (isCorrected)
+            expect(
+              Math.abs(shown() - clock.now() - gapMs),
+              `seed ${seed}`
+            ).toBeLessThan(100)
         }
       }
     )
@@ -972,6 +1024,185 @@ describe("Connection, message by message", () => {
         expect(Math.abs(least)).toBeLessThanOrEqual(Math.abs(gapMs))
         expect(Math.abs(least - gapMs)).toBeLessThanOrEqual(60)
       }
+    })
+
+    it.each([-600_000, -5_000, 0, 5_000, 600_000])(
+      "corrects the clock of its caller when Kalshi's is %i ms ahead, and dates everything by it",
+      (gapMs) => {
+        const { clock, shown, line, connection, wait, say } = opened(true)
+        connection.ping()
+        wait(80)
+        line.pong()
+        wait(20)
+        // One message can have a wrong date. The caller's clock waits until three say the same.
+        say(40, gapMs)
+        say(40, gapMs)
+        expect(shown()).toBe(clock.now())
+        say(40, gapMs)
+        expect(Math.abs(shown() - clock.now() - gapMs)).toBeLessThanOrEqual(100)
+        // Nothing is left to correct, so the next measurement does not take it back.
+        expect(connection.clockGapMs).toBeCloseTo(0)
+        expect(connection.heardTs).toBe(shown())
+        const before = shown()
+        wait(1_000)
+        say(40, gapMs)
+        expect(Math.abs(shown() - before - 1_000)).toBeLessThanOrEqual(1)
+        const leftTs = clock.now() - 40 + gapMs
+        const proven = [connection.provenTs, connection.dated(leftTs)]
+        for (const ts of proven) {
+          const age = shown() - (ts ?? 0)
+          expect(age).toBeGreaterThanOrEqual(40)
+          expect(age).toBeLessThanOrEqual(143)
+        }
+        expect(connection.asOfTs).toBe(leftTs)
+      }
+    )
+
+    it("corrects the clock of its caller already when Kalshi turns the line down and says the time", () => {
+      const { clock, shown, line, connection, wait } = script([], true)
+      connection.start()
+      line.drop(401, clock.now() - 600_000)
+      expect(shown()).toBe(clock.now() - 600_000)
+      // To the second, so a small difference says nothing.
+      wait(50)
+      expect(line.dialed).toBe(2)
+      line.drop(401, clock.now() - 603_000)
+      expect(shown()).toBe(clock.now() - 600_000)
+    })
+
+    it("does not take the time from an outage once it is known, only from a refused key", () => {
+      const { clock, shown, line, connection, wait, say } = opened(true)
+      connection.ping()
+      line.pong()
+      wait(10)
+      for (let n = 0; n < 3; n++) say(5)
+      expect(shown()).toBe(clock.now())
+      const oldTs = clock.now() - 120_000
+      line.drop(503, oldTs)
+      for (let n = 0; n < 20; n++) {
+        const { dialed } = line
+        while (line.dialed === dialed) wait(100)
+        line.drop(n % 2 === 0 ? 502 : 429, oldTs)
+        expect(shown()).toBe(clock.now())
+      }
+      wait(10_000)
+      line.drop(401, clock.now() - 120_000)
+      expect(shown()).toBe(clock.now() - 120_000)
+    })
+
+    it("tells when its caller's clock goes back, because what that had dated has no date any more", () => {
+      const { line, connection, wait, say } = opened(true)
+      const ask = (gapMs: number): void => {
+        connection.ping()
+        line.pong()
+        wait(10)
+        for (let n = 0; n < 3; n++) say(5, gapMs)
+      }
+      ask(5_000)
+      expect(connection.setBacks).toBe(0)
+      // Kalshi's clock was set back, or this computer's ahead.
+      line.drop()
+      wait(100)
+      line.open()
+      ask(1_000)
+      wait(50)
+      expect(connection.setBacks).toBe(1)
+    })
+
+    describe("on a line that says the time once a second", () => {
+      const HOUR = 3_600_000
+
+      function talking() {
+        const test = opened(true)
+        const { clock, shown, line, connection, wait, say } = test
+        /** A second with a ping, its answer 60 ms later, and at its end a message that left 30 ms before. */
+        const second = (aheadMs = 0): void => {
+          connection.ping()
+          wait(60)
+          line.pong()
+          wait(890)
+          connection.ping()
+          wait(40)
+          line.pong()
+          wait(10)
+          say(30, aheadMs)
+        }
+        return {
+          ...test,
+          second,
+          offMs: () => shown() - clock.now(),
+          ageMs: () => shown() - (connection.provenTs ?? 0),
+          /** How far the time that Kalshi is said to have is from the right one. */
+          asOfOffMs: () => (connection.asOfTs ?? 0) - clock.now(),
+        }
+      }
+
+      it.each(
+        [HOUR, -HOUR, 60_000, -5_000].flatMap((wrongMs) =>
+          [0, 1, 2, 60].map((before) => ({ wrongMs, before }))
+        )
+      )(
+        "does not believe one that is $wrongMs ms off, after $before that were right",
+        ({ wrongMs, before }) => {
+          const { second, offMs, ageMs, asOfOffMs } = talking()
+          for (let n = 0; n < before; n++) second()
+          second(wrongMs)
+          expect(offMs()).toBe(0)
+          for (let n = 0; n < 5; n++) {
+            second()
+            expect(offMs()).toBe(0)
+          }
+          // Whatever is dated from now on is dated right.
+          expect(ageMs()).toBeLessThanOrEqual(120)
+          expect(Math.abs(asOfOffMs())).toBeLessThanOrEqual(120)
+        }
+      )
+
+      it.each([HOUR, -HOUR])(
+        "believes Kalshi when its clock is moved by %i ms for good, after a new line at the latest",
+        (movedMs) => {
+          const { line, wait, second, offMs, ageMs } = talking()
+          for (let n = 0; n < 60; n++) second()
+          let seconds = 0
+          while (Math.abs(offMs() - movedMs) > 100) {
+            expect(++seconds).toBeLessThan(60)
+            const { dialed } = line
+            second(movedMs)
+            // Nothing is dated younger than it is on the way there.
+            expect(ageMs()).toBeGreaterThanOrEqual(30)
+            if (line.dialed === dialed) continue
+            line.open()
+            wait(50)
+          }
+          // Ahead: the third message. Back: every message seems to be an hour old, which may as well be true, so another line has to say it.
+          expect(line.dialed).toBe(movedMs > 0 ? 1 : 2)
+          expect(ageMs()).toBeLessThanOrEqual(120)
+        }
+      )
+
+      it("knows how late messages are that wait at Kalshi, and ends the line only when all of them do", () => {
+        const { line, connection, wait, say, second, offMs } = talking()
+        for (let n = 0; n < 5; n++) second()
+        /** Seconds in which every message has waited for four, while the answers to the pings go past them. */
+        const waiting = (seconds: number): void => {
+          for (let n = 0; n < seconds; n++) {
+            connection.ping()
+            wait(60)
+            line.pong()
+            wait(940)
+            say(4_000)
+          }
+        }
+        for (let n = 0; n < 5; n++) {
+          waiting(25)
+          expect(connection.delayMs).toBeGreaterThan(3_500)
+          expect(offMs()).toBe(0)
+          second()
+        }
+        expect(line.dialed).toBe(1)
+        waiting(32)
+        expect(connection.isOpen).toBe(false)
+      })
     })
 
     it("does not say that the clocks agree when nobody can tell", () => {

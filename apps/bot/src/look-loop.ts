@@ -47,7 +47,9 @@ export function lookLoop(options: LookLoopOptions): LookLoop {
         resolve()
       }
       const at = (ts: number): void => {
-        cancels.push(clock.after(Math.max(0, ts - clock.now()), go))
+        // The clock can be set back during a look. Then `ts` lies far ahead, and the bot would stand still until it comes.
+        const wait = Math.min(ts - clock.now(), LOOK_EVERY_MS)
+        cancels.push(clock.after(Math.max(0, wait), go))
       }
       at(Math.min(started + LOOK_EVERY_MS, nextTurn(started) ?? Infinity))
       hurry = () => {

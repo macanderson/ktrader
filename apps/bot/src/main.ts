@@ -15,6 +15,7 @@ import { createMinuteHistories } from "@ktrader/live/history"
 import { quickRest } from "@ktrader/live/jobs/kalshi"
 import { openHub } from "@ktrader/live/open-hub"
 
+import { timePassed } from "./clock"
 import { runBot } from "./start"
 
 const rest = quickRest()
@@ -28,6 +29,7 @@ process.exit(
     rest,
     readMinutes: createMinuteHistories(rest),
     clock: systemClock,
+    passed: timePassed(),
     signals: process,
   })
 )

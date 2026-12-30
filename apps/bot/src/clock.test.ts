@@ -1,0 +1,206 @@
+import { StepClock } from "@ktrader/kalshi/testing/step-clock"
+import { describe, expect, it } from "vitest"
+
+import { kalshiClock, timePassed } from "./clock"
+
+const NOON = Date.UTC(2026, 11, 30, 12)
+const MINUTE = 60_000
+
+/** A computer that a test lets run, sleep and set. Every number is in milliseconds. */
+function computer() {
+  const clock = new StepClock(NOON)
+  let set = 0
+  let slept = 0
+  /** `ran` has parts of a millisecond, as the real one does. */
+  const ran = (): number => clock.now() - NOON + 1_000.4
+  const wall = { ...clock.timers, now: () => clock.now() + slept + set }
+  return {
+    wall,
+    passed: timePassed({
+      wall: wall.now,
+      ran,
+      // Tenths of a second are enough to see that nobody relies on this one.
+      up: () => Math.floor((ran() + slept) / 100) * 100,
+    }),
+    pass: (ms: number): void => {
+      clock.runUntil(clock.now() + ms)
+    },
+    sleep: (ms: number): void => {
+      slept += ms
+    },
+    set: (ms: number): void => {
+      set += ms
+    },
+    /** What a clock that was always right shows. */
+    truth: (): number => clock.now() + slept,
+  }
+}
+
+describe("the time that passes", () => {
+  it("does not care what somebody sets the computer's clock to", () => {
+    const { passed, pass, set } = computer()
+    const start = passed()
+    for (const ms of [10 * MINUTE, -30 * MINUTE, 100, -100, 700]) {
+      set(ms)
+      pass(1_000)
+    }
+    expect(passed() - start).toBeCloseTo(5_000)
+  })
+
+  it("counts the time that the computer slept, exactly when its clock is right after it", () => {
+    const { passed, pass, sleep, set } = computer()
+    const start = passed()
+    pass(500)
+    passed()
+    sleep(90_123)
+    expect(passed() - start).toBeCloseTo(90_623)
+    // Somebody sets the clock while it sleeps: then only the rough count is left.
+    sleep(60_000)
+    set(10 * MINUTE)
+    expect(Math.abs(passed() - start - 150_623)).toBeLessThan(200)
+    pass(5_000)
+    expect(Math.abs(passed() - start - 155_623)).toBeLessThan(200)
+  })
+})
+
+function setUp() {
+  const machine = computer()
+  return { ...machine, clock: kalshiClock(machine.wall, machine.passed) }
+}
+
+describe("the bot's clock before Kalshi's time is known", () => {
+  it("is the computer's, and follows it when somebody sets it", () => {
+    const { clock, wall, pass, set } = setUp()
+    for (const ms of [0, 10 * MINUTE, -20 * MINUTE]) {
+      set(ms)
+      pass(1_000)
+      expect(clock.now()).toBe(wall.now())
+      expect(clock.gapMs()).toBe(0)
+    }
+  })
+
+  it("stands still for a small step back", () => {
+    const { clock, wall, pass, set } = setUp()
+    pass(1_000)
+    const before = clock.now()
+    set(-1_500)
+    pass(500)
+    expect(clock.now()).toBe(before)
+    pass(1_500)
+    expect(clock.now()).toBe(wall.now())
+  })
+
+  it("lets nobody wait for longer than asked", async () => {
+    const { clock, pass } = setUp()
+    let isDone = false
+    const waited = clock.known(5_000).then(() => (isDone = true))
+    pass(4_999)
+    await Promise.resolve()
+    expect(isDone).toBe(false)
+    pass(1)
+    await waited
+    expect(isDone).toBe(true)
+  })
+})
+
+describe("the bot's clock once Kalshi's time is known", () => {
+  it.each([-10 * MINUTE, -2_000, 0, 2_000, 10 * MINUTE])(
+    "shows it on a computer whose clock is %i ms off",
+    async (offMs) => {
+      const { clock, wall, pass, set, truth } = setUp()
+      set(offMs)
+      const known = clock.known(5_000)
+      clock.measure.set(truth() - clock.measure.base())
+      await known
+      await clock.known(5_000)
+      pass(5_000)
+      expect(clock.now()).toBe(truth())
+      expect(clock.gapMs()).toBe(truth() - wall.now())
+    }
+  )
+
+  it("does not move when somebody sets the computer's clock, and never goes back", () => {
+    const { clock, pass, set, truth, wall } = setUp()
+    clock.measure.set(0)
+    // The last one puts it right again.
+    for (const ms of [-10 * MINUTE, 40 * MINUTE, -3_000, -(27 * MINUTE)]) {
+      const before = clock.now()
+      set(ms)
+      expect(clock.now()).toBe(before)
+      pass(20)
+      expect(Math.abs(clock.now() - truth())).toBeLessThanOrEqual(1)
+      expect(clock.gapMs()).toBe(clock.now() - wall.now())
+    }
+  })
+
+  it("follows the small corrections that a computer with the right time makes all day", () => {
+    const { clock, pass, set, wall } = setUp()
+    clock.measure.set(0)
+    for (let step = 0; step < 100; step++) {
+      set(step % 3 === 0 ? -20 : 15)
+      pass(1_000)
+      expect(clock.now()).toBe(wall.now())
+    }
+  })
+
+  it("goes on by as much as the computer slept, so that a lease of before the sleep has run out", () => {
+    const { clock, pass, sleep, truth } = setUp()
+    clock.measure.set(0)
+    pass(1_000)
+    clock.now()
+    sleep(120_000)
+    expect(clock.now()).toBe(truth())
+  })
+
+  it("stands still for a small correction and goes back for a large one, which every part of the bot hears of", () => {
+    const { clock, pass } = setUp()
+    clock.measure.set(1_500)
+    expect(clock.now()).toBe(NOON + 1_500)
+    clock.measure.set(1_460)
+    pass(30)
+    expect(clock.now()).toBe(NOON + 1_500)
+    pass(30)
+    expect(clock.now()).toBe(NOON + 1_520)
+    clock.measure.set(-1_000)
+    expect(clock.now()).toBe(NOON + 60 - 1_000)
+  })
+
+  it.each([
+    { first: 0, other: 60 * MINUTE },
+    { first: 60 * MINUTE, other: 0 },
+  ])(
+    "does not go back and forth between two connections that differ: $first and $other",
+    ({ first, other }) => {
+      const { clock, pass, truth } = setUp()
+      const { measure } = clock
+      measure.set(first)
+      measure.set(other)
+      // The computer's clock is right, so the connection that agrees with it is.
+      for (let n = 0; n < 600; n++) {
+        pass(100)
+        measure.set(n % 2 === 0 ? first : other)
+        expect(clock.now()).toBe(truth())
+      }
+    }
+  )
+
+  it("follows a connection that says something else once nobody has said the same as before for ten seconds", () => {
+    const { clock, pass, truth } = setUp()
+    const { measure } = clock
+    measure.set(0)
+    for (let second = 0; second < 10; second++) {
+      measure.set(5_000)
+      expect(clock.now()).toBe(truth())
+      pass(1_000)
+    }
+    measure.set(5_000)
+    expect(clock.now()).toBe(truth() + 5_000)
+  })
+
+  it("shows whole milliseconds, because every time that is saved has to be one", () => {
+    const { clock } = setUp()
+    clock.measure.set(2_000.4)
+    expect(clock.now()).toBe(NOON + 2_000)
+    expect(Number.isInteger(clock.measure.base())).toBe(true)
+  })
+})

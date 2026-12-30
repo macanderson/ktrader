@@ -21,7 +21,7 @@ export interface VenueOptions {
   demoKey: KalshiCredentials | null
   /** The key that may trade with real money, or one sentence that says why there is none. */
   tradeKey: TradeKey
-  /** For tests: a stand-in for the exchange on this computer, and its timing. */
+  /** `now` is the clock of the process, which goes by Kalshi's time. The rest is for tests: a stand-in for the exchange on this computer, and its timing. */
   gateway?: Pick<GatewayOptions, "hosts" | "timing" | "now">
 }
 
@@ -68,6 +68,9 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           },
           advance: (ts) => {
             gateway.advance(ts)
+          },
+          setBack: (ms) => {
+            gateway.setBack(ms)
           },
         }
       }

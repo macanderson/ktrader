@@ -24,7 +24,7 @@ was learned last.
 
 | Watcher                                         | What it looks at                                                        | What it does                                                                    |
 | ----------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| systemd on the server                           | The processes of the bot and the recorder                               | Starts them again 10 seconds after any end but exit code 78                     |
+| systemd on the server                           | The processes of the bot and the recorder                               | Starts the bot again after 2 seconds and the recorder after 10, not on exit 78  |
 | The bot's sign of life, once a minute           | The age of the status of both bots in the store                         | Tells AWS only while both are fresh                                             |
 | The messages of the bot's server, once a minute | What both bots say about their run, their permission, and why they halt | Sends an e-mail for each new event, one message each                            |
 | The AWS alarm `NoHeartbeat`                     | The sign of life                                                        | Sends an e-mail after five minutes without one, and one when back               |
@@ -51,7 +51,8 @@ change of the stack or of the address.
 
 | What happens                            | What the bot does                                                                                                                      |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| The process dies or the server restarts | It starts again by itself and takes over its books once the lease has run out, 90 seconds at most                                      |
+| The process dies                        | The server starts it again, and it goes on with its books as soon as it is up                                                          |
+| The whole server dies without a warning | The bot starts with the server and takes over its books once the lease has run out, 90 seconds at most                                 |
 | Two copies run                          | The lease in the store lets one trade. The other one waits                                                                             |
 | An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                                        |
 | An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it                         |
@@ -77,14 +78,15 @@ change of the stack or of the address.
 
 ### Prices
 
-| What happens             | What ktrader does                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------ |
-| Kraken or Bitstamp stops | The index is estimated from what is left, and the page names the source                    |
-| The official index stops | The estimate takes its place, and the health line says how old the last one is             |
-| The clock is set back    | Prices from before are thrown away, and the difference to Kalshi's clock is measured again |
+| What happens             | What ktrader does                                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kraken or Bitstamp stops | The index is estimated from what is left, and the page names the source                                                                         |
+| The official index stops | The estimate takes its place, and the health line says how old the last one is                                                                  |
+| The clock is set back    | A bot goes by Kalshi's time and trades on. Elsewhere prices from before are thrown away, and the difference to Kalshi's clock is measured again |
 
-Kalshi refuses every signed request whose time is more than 30 seconds off. So a key
-that is suddenly refused can be a wrong clock.
+Kalshi refuses every signed request whose time is more than 30 seconds off. The bots and
+every live connection sign by Kalshi's time. Elsewhere a key that is suddenly refused can
+be a wrong clock.
 
 ### The recorder
 

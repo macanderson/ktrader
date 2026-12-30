@@ -61,6 +61,10 @@ export interface TradedRun extends SavedRun {
   sizes?: SizeChoices
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
+  /** `armedTs` of the owner's start that it goes by: the last one that came while it was on. */
+  armedTs?: number
+  /** The same at its end: that start begins no other run. See `isNewStart`. */
+  usedArmedTs?: number
   /** `tenthsChecksum` of the rule at the start. Only for a rule that `needsTenths`, and never from a bot before that name. */
   tenths?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
@@ -263,29 +267,30 @@ function signalLinesOf(
   return Object.fromEntries([...saved, ...watched])
 }
 
-/**
- * The last run as it was saved. A mark for the way back that cannot be read counts
- * as a new one: the bot reads the exchange at once.
- */
-function runOf(saved: BotSaved["run"]): TradedRun | null {
-  if (saved === null) return null
-  // What the strategies of the run made is read with the same care: a number that is none would end up in the status.
-  const kept: unknown = (saved as TradedRun).gains
-  const run: TradedRun =
-    kept === undefined ? saved : { ...saved, gains: gainsOf(kept) ?? {} }
-  const { comeback } = run as { comeback?: unknown }
-  if (comeback === undefined) return run
-  const { tries, nextTs } = isRecord(comeback) ? comeback : {}
+/** A mark for the way back that cannot be read counts as a new one: the bot reads the exchange at once. */
+function comebackOf(saved: unknown): Comeback {
+  const { tries, nextTs } = isRecord(saved) ? saved : {}
   const isRead =
     typeof tries === "number" &&
     Number.isSafeInteger(tries) &&
     tries >= 0 &&
     typeof nextTs === "number" &&
     Number.isFinite(nextTs)
-  return {
-    ...run,
-    comeback: isRead ? { tries, nextTs } : { tries: 0, nextTs: 0 },
+  return isRead ? { tries, nextTs } : { tries: 0, nextTs: 0 }
+}
+
+/** The last run as it was saved. What only the trader knows of was not checked yet, and a number that is none would end up in the status. */
+function runOf(saved: BotSaved["run"]): TradedRun | null {
+  if (saved === null) return null
+  const run: TradedRun = { ...saved }
+  const { gains, comeback, armedTs, usedArmedTs }: Record<string, unknown> = {
+    ...saved,
   }
+  if (gains !== undefined) run.gains = gainsOf(gains) ?? {}
+  if (comeback !== undefined) run.comeback = comebackOf(comeback)
+  if (!Number.isFinite(armedTs)) delete run.armedTs
+  if (!Number.isFinite(usedArmedTs)) delete run.usedArmedTs
+  return run
 }
 
 /**
@@ -373,9 +378,21 @@ export const nextSizes = (
   last: TradedRun | null,
   armedTs: number | null
 ): SizeChoices =>
-  last?.comeback && (armedTs ?? 0) <= (last.endedTs ?? 0)
+  last?.comeback && !isNewStart(last, armedTs ?? 0)
     ? sizesOf(last)
     : NEW_RUN_SIZES
+
+/**
+ * Whether the owner's start of `armedTs` came after the end of `run`. The two can be dated
+ * by different clocks, or by one that was set back in between. So the dates are compared
+ * only when an older version of the bot ended the run: it did not note which start that
+ * run had used up.
+ */
+export const isNewStart = (
+  { endedTs, usedArmedTs }: TradedRun,
+  armedTs: number
+): boolean =>
+  usedArmedTs === undefined ? armedTs > (endedTs ?? 0) : armedTs !== usedArmedTs
 
 /** What a run brought by itself, and its fees. Only while no later run has started: then its row is put aside. */
 export function gainOfRun(

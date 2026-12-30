@@ -39,6 +39,8 @@ export interface WatchOptions {
   exchanges?: readonly Exchange[]
   /** The platform's own WebSocket unless given. */
   WebSocket?: SocketConstructor
+  /** Dates every price: `VenueQuote.seenTs`. The device's clock unless given. */
+  now?: () => number
 }
 
 export interface ExchangeWatch {
@@ -66,6 +68,7 @@ const SLOW_CLOCK_MS = -1_000
 const DELAYS_KEPT = 50
 
 function watchOne(exchange: Exchange, options: WatchOptions) {
+  const { now = Date.now } = options
   let quote: VenueQuote | null = null
   let last: number | null = null
   let halted: string | null = null
@@ -78,8 +81,9 @@ function watchOne(exchange: Exchange, options: WatchOptions) {
     subscribe: exchange.subscribe,
     silenceMs: exchange.silenceMs,
     WebSocket: options.WebSocket ?? globalThis.WebSocket,
+    now,
     onMessage(message) {
-      lastTs = Date.now()
+      lastTs = now()
       const event = exchange.read(message)
       if (!event) return
       switch (event.kind) {
@@ -136,7 +140,7 @@ function watchOne(exchange: Exchange, options: WatchOptions) {
       return { ...feed, state: "down", note: `${problem} Trying again.` }
     if (!quote || delayMs === null)
       return { ...feed, state: "connecting", note: null }
-    const age = Date.now() - quote.seenTs
+    const age = now() - quote.seenTs
     if (age > OLD_MS)
       return {
         ...feed,

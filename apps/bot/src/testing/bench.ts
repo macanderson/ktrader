@@ -280,6 +280,9 @@ export function bench(start = OPEN + 60_000): Bench {
       advance: (ts) => {
         gateway.advance(ts)
       },
+      setBack: (ms) => {
+        gateway.setBack(ms)
+      },
     }
   }
 
