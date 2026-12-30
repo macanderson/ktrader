@@ -4,8 +4,10 @@ import { createRandom } from "../testing/random"
 import {
   addEvidence,
   alarmShare,
+  DOUBT_TIMES_SHORTER,
   eDetectorLevel,
   isAlarm,
+  isInDoubt,
   roundEvidence,
   roundsAYear,
   runLengthFor,
@@ -117,6 +119,55 @@ describe("the guarantee", () => {
       expect(alarm).toBeGreaterThan(0)
       expect(alarm).toBeLessThanOrEqual(rounds / runLength)
     }
+  })
+
+  it('holds for "in doubt" with a line ten times lower: chance crosses it at most ten times as often', () => {
+    expect(DOUBT_TIMES_SHORTER).toBe(10)
+    for (const [rounds, runLength] of [
+      [9, 160],
+      [9, 40],
+    ] as const) {
+      let doubt = 0
+      let alarm = 0
+      for (const [ups, chance] of everyWay(rounds)) {
+        let detector = startEDetector(1)
+        let doubted = false
+        let rang = false
+        for (const up of ups) {
+          detector = addEvidence(detector, [withIt(up)])
+          doubted ||= isInDoubt(detector, runLength)
+          rang ||= isAlarm(detector, runLength)
+          // Whatever rings is in doubt as well: the mark never lags the alarm.
+          expect(
+            isAlarm(detector, runLength) && !isInDoubt(detector, runLength)
+          ).toBe(false)
+        }
+        if (doubted) doubt += chance
+        if (rang) alarm += chance
+      }
+      expect(doubt).toBeGreaterThan(alarm)
+      expect(doubt).toBeLessThanOrEqual(
+        (rounds * DOUBT_TIMES_SHORTER) / runLength
+      )
+      expect(alarm).toBeLessThanOrEqual(rounds / runLength)
+    }
+  })
+
+  it('puts the line of "in doubt" at exactly a tenth of the run length', () => {
+    expect(isInDoubt(startEDetector(1), 1_000)).toBe(false)
+    expect(isInDoubt(after([99.9]), 1_000)).toBe(false)
+    expect(isInDoubt(after([100]), 1_000)).toBe(true)
+    expect(isInDoubt(after([1_000]), 1_000)).toBe(true)
+    expect(isAlarm(after([100]), 1_000)).toBe(false)
+  })
+
+  it('has no line of its own for "in doubt" where a tenth of the run length says nothing', () => {
+    // A tenth of 5 is 0.5, and a detector stands at 0.6 after evidence against a change.
+    expect(isInDoubt(after([0.6]), 5)).toBe(false)
+    expect(isInDoubt(after([4.9]), 5)).toBe(false)
+    expect(isInDoubt(after([5]), 5)).toBe(true)
+    expect(isInDoubt(after([1]), 10)).toBe(false)
+    expect(isInDoubt(after([1.1]), 11)).toBe(true)
   })
 
   it("holds for the average of parts that bet against each other", () => {
