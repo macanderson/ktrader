@@ -12,6 +12,7 @@ import {
   partFill,
   partOf,
   partResult,
+  type Parts,
   partsOf,
   sellable,
   together,
@@ -160,7 +161,8 @@ describe("a plan of several strategies", () => {
       `${run}-btc-BTC15-1-1`,
       `${run}-eth-ETH15-1-1`,
     ])
-    const { positions } = trader.state?.account ?? { positions: {} }
+    const positions: Partial<Record<string, Position>> =
+      trader.state?.account.positions ?? {}
     expect(positions[bitcoin.ticker]?.qty).toBe(CONTRACT)
     expect(positions[ether.ticker]?.qty).toBe(2 * CONTRACT)
     // Each strategy remembers a market under its own name.
@@ -242,7 +244,8 @@ describe("a plan of several strategies", () => {
       )
     )
     await desk.run(5_000)
-    const { positions } = trader.state?.account ?? { positions: {} }
+    const positions: Partial<Record<string, Position>> =
+      trader.state?.account.positions ?? {}
     expect(positions[bitcoin.ticker]?.qty).toBe(4 * CONTRACT)
     expect(positions[ether.ticker]?.qty).toBe(2 * CONTRACT)
   })
@@ -267,7 +270,8 @@ describe("a plan of several strategies", () => {
       },
     })
     await desk.run(5_000)
-    const { positions } = trader.state?.account ?? { positions: {} }
+    const positions: Partial<Record<string, Position>> =
+      trader.state?.account.positions ?? {}
     expect(positions[bitcoin.ticker]?.qty).toBe(10 * CONTRACT)
     expect(positions[ether.ticker]?.qty).toBe(3 * CONTRACT)
     // With money settings each strategy also says how much of its own edge arrived.
@@ -680,7 +684,7 @@ describe("what each strategy holds", () => {
 
   it("finds what the account holds and no strategy bought", () => {
     const parts = { "BTC15-1": { "r1-a": held(CONTRACT, 500_000) } }
-    const of = (account: Position | undefined, own = parts): Position =>
+    const of = (account: Position | undefined, own: Parts = parts): Position =>
       unowned(account, own, "BTC15-1")
     // A person bought two more by hand, at 60 cents each.
     expect(of(held(3 * CONTRACT, 1_700_000))).toEqual(

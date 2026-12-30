@@ -291,7 +291,9 @@ describe("the chain of the signal log", () => {
         },
       ],
     }
-    const bought: SignalLine = { ...signal(2), leg: "eth" }
+    const signalled = signal(2)
+    if (signalled.kind !== "signal") throw new Error("This is no signal.")
+    const bought: SignalLine = { ...signalled, leg: "eth" }
     const first = chainSignal(NO_SIGNALS, run)
     const second = chainSignal({ seq: first.seq, hash: first.hash }, bought)
     expect(checkSignals([first, second])).toMatchObject({ ok: true, count: 2 })
