@@ -691,7 +691,8 @@ function goneFor(
     { book, price: limit, qty, postOnly },
     ts,
     held,
-    ...[, hasArrived]
+    _entries,
+    hasArrived
   ) => {
     const buysYes = book === "bid"
     const getsOut = buysYes ? held.qty < 0 : held.qty > 0
