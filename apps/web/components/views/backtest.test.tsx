@@ -58,7 +58,7 @@ describe("the result of a backtest", () => {
 
   it("says what the account could not buy", () => {
     expect(words(sampleBacktest)).toContain(
-      "13 trades were left out, because the account did not have the money for one contract."
+      "13 trades were left out, because the account did not have the money for a hundredth of a contract."
     )
   })
 
