@@ -420,6 +420,49 @@ describe("the signal log in the store", () => {
     ).rejects.toThrow(SignalConflict)
   })
 
+  it("reads the newest lines without listing the whole log", async () => {
+    const entries = chain(2 * SEGMENT + 7)
+    await appendSignals(store, owner, entries)
+    const read = store.read.bind(store)
+    const names: string[] = []
+    store.read = (name) => {
+      names.push(name)
+      return read(name)
+    }
+    store.list = () => Promise.reject(new Error("The log was listed."))
+    // From the last lines of the second file on, without knowing where the log ends.
+    expect(await readSignals(store, owner, 2 * SEGMENT - 1)).toEqual(
+      entries.slice(2 * SEGMENT - 2)
+    )
+    expect(names).not.toContain("bot/owner/signals/0000000001.jsonl")
+    expect(names.length).toBeLessThanOrEqual(6)
+    names.length = 0
+    expect(await readSignals(store, owner, 2, 5)).toEqual(entries.slice(1, 5))
+    expect(names).toEqual(["bot/owner/signals/0000000001.jsonl"])
+  })
+
+  it("reads many files of a long log at once, and keeps their order", async () => {
+    const entries = chain(6 * SEGMENT + 1)
+    await appendSignals(store, owner, entries)
+    const read = store.read.bind(store)
+    let running = 0
+    let most = 0
+    store.read = async (name) => {
+      most = Math.max(most, ++running)
+      // The first ones answer last.
+      const turns = 10 - Number(/(\d+)\.jsonl$/.exec(name)?.[1]) / SEGMENT
+      for (let turn = 0; turn < turns; turn++) await Promise.resolve()
+      const found = await read(name)
+      running--
+      return found
+    }
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: true,
+      count: entries.length,
+    })
+    expect(most).toBeGreaterThan(1)
+  })
+
   it("shows a damaged file to the check as it is", async () => {
     const entries = chain(5)
     await appendSignals(store, owner, entries)

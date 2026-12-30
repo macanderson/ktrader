@@ -57,6 +57,7 @@ import {
   shape,
 } from "./check"
 import { type BotOwner, botFolder } from "./bot-owner"
+import { chunks } from "./rows"
 
 /** Lines in one file. */
 export const SEGMENT = 200
@@ -369,9 +370,80 @@ export async function appendSignals(
   }
 }
 
+/** Files of the log that are read side by side. One after another, a log of some years would take many minutes. */
+const FILES_AT_ONCE = 20
+/** The same where the end of the log is not known: some of these reads find nothing. */
+const FILES_AHEAD = 4
+
+/** One file of the log by the number of its first line, or null when it is not there. */
+interface SignalFile {
+  first: number
+  body: Uint8Array | null
+}
+
+/** Every file from the one with line `from` to the one with line `to`. Stops at the first one that is missing. */
+async function readFrom(
+  store: DocumentStore,
+  owner: BotOwner,
+  from: number,
+  to: number
+): Promise<SignalFile[]> {
+  const files: SignalFile[] = []
+  for (let first = firstOf(from); first <= to;) {
+    const some: number[] = []
+    for (; some.length < FILES_AHEAD && first <= to; first += SEGMENT)
+      some.push(first)
+    const found = await readFiles(store, owner, some)
+    files.push(...found)
+    if (found.some(({ body }) => body === null)) break
+  }
+  const end = files.findIndex(({ body }) => body === null)
+  return end < 0 ? files : files.slice(0, end)
+}
+
+const readFiles = (
+  store: DocumentStore,
+  owner: BotOwner,
+  firsts: readonly number[]
+): Promise<SignalFile[]> =>
+  Promise.all(
+    firsts.map(async (first) => ({
+      first,
+      body: (await store.read(nameOf(owner, first)))?.body ?? null,
+    }))
+  )
+
+/** Every file there is, also behind a hole. */
+async function readAll(
+  store: DocumentStore,
+  owner: BotOwner
+): Promise<SignalFile[]> {
+  const firsts: number[] = []
+  let next: string | null = null
+  do {
+    const page = await store.list(signalsOf(owner), next)
+    for (const { name } of page.documents) {
+      const first = Number(
+        name.slice(signalsOf(owner).length, -".jsonl".length)
+      )
+      if (Number.isInteger(first)) firsts.push(first)
+    }
+    next = page.next
+  } while (next !== null)
+  firsts.sort((a, b) => a - b)
+  const files: SignalFile[] = []
+  for (const some of chunks(firsts, FILES_AT_ONCE))
+    files.push(...(await readFiles(store, owner, some)))
+  return files
+}
+
 /**
  * The lines from number `from` to number `to`, both included, as they are in
  * the store. Damaged lines come back as they are, for `checkSignals` to find.
+ *
+ * All of them are looked up in the store's list, so that a missing file does not
+ * hide the ones after it. A part is read by the names of its files: the list grows
+ * with every day, and the Bot page asks for the newest lines each time.
  */
 export async function readSignalLines(
   store: DocumentStore,
@@ -379,28 +451,18 @@ export async function readSignalLines(
   from = 1,
   to = Number.MAX_SAFE_INTEGER
 ): Promise<unknown[]> {
-  const names: string[] = []
-  let next: string | null = null
-  do {
-    const page = await store.list(signalsOf(owner), next)
-    names.push(...page.documents.map(({ name }) => name))
-    next = page.next
-  } while (next !== null)
-  names.sort()
-  const lines: unknown[] = []
-  for (const name of names) {
-    const first = Number(name.slice(signalsOf(owner).length, -".jsonl".length))
-    if (!Number.isInteger(first)) continue
-    if (first > to || first + SEGMENT - 1 < from) continue
-    const found = await store.read(name)
-    if (!found) continue
-    for (const [index, line] of linesOf(found.body).entries()) {
-      // A line is where its number says, whatever the line itself claims.
-      const seq = first + index
-      if (seq >= from && seq <= to) lines.push(line)
-    }
-  }
-  return lines
+  const isWhole = from <= 1 && to === Number.MAX_SAFE_INTEGER
+  const files = isWhole
+    ? await readAll(store, owner)
+    : await readFrom(store, owner, Math.max(1, from), to)
+  return files.flatMap(({ first, body }) =>
+    // A line is where its number says, whatever the line itself claims.
+    body === null
+      ? []
+      : linesOf(body).filter(
+          (_, index) => first + index >= from && first + index <= to
+        )
+  )
 }
 
 /** The lines that are sound, for showing them. Use `checkSignalLog` to know whether they are all there. */
