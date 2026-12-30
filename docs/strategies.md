@@ -184,15 +184,16 @@ from before the scores.
 Every strategy of the catalog is tested on every saved dataset without anybody asking
 (`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
 each strategy and coin from those tests, and a line without one shows the newest backtest
-of that coin. A strategy's own section and the Bot page show the newer of the two and say
-which it is.
+of that coin. Among equal K Profit Scores the one that made more stands first (`byKProfit`).
+A strategy's own section and the Bot page show the newer of the two and say which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
 a set they share one cash balance and one stake on a market, and the stake of each follows
 the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
-them together, on the days for which every one of them has data. The scores job does this
-for the setups of the card "Our best setup", which shows the scores. `docs/bot.md` says how a
-bot trades a set, and `apps/bot/src/parity-set.test.ts` holds the orders of the two together.
+them together on the days of the first one, and another one joins on the first day of its
+data. The scores job does this for the setups of the card "Our best setup", which shows the
+scores. `docs/bot.md` says how a bot trades a set, and `apps/bot/src/parity-set.test.ts` holds
+the orders of the two together.
 
 ## How a rule buys
 

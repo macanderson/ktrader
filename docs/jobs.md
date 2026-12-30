@@ -342,9 +342,15 @@ sentence that says why, in place of numbers.
   `bodyHash` of its rule.
 - **Sets** are in `strategies/<userId>/scores/sets.json`, each under its `setKey`: the
   strategies, their series, and their shares. So a set that changes is another line, and
-  the line of the old one goes. Only days that every strategy of the set has data for are
-  tested, and the line says from when to when. A setup of one strategy with a whole stake is
-  no set: the strategy's own line says what it makes.
+  the line of the old one goes.
+- **Every setup is a set here**, also one of a single strategy, beside that strategy's own
+  line. All are tested on the same newest days (`SET_DAYS`), so that their scores can be
+  compared. Those are the days of the setup's first strategy. One whose data begins later
+  joins on its first day, and the line says when (`joined`, `runSetBacktest` in the core).
+- **Older bots.** `setsOf` adds what a bot with an older engine trades of each setup, because
+  its card shows the scores of that.
+- **`SET_SCORING`** is for the sets what `SCORING` is for the strategies: raise it when the
+  same days would give a set other results than before.
 
 ## The watch job
 

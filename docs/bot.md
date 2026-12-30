@@ -150,10 +150,13 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 
 The card "Our best setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
 setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
-scores of its nightly test and how many days of prices they come from, which can be other days for
-each. The highest K Profit Score stands first. While one setup has no scores, all of them stand in
-the order of the list. Nothing else depends on the scores. `readSetupTests` in
-`apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the agent's `bot_status`.
+scores of its nightly test (`docs/jobs.md`, "The scores job") and the days of prices that they come
+from, and names a strategy that is in the test only from a later day on. A bot with an older engine
+gets the scores of the versions that it would trade. The highest K Profit Score stands first, and
+among equal ones the setup that made more (`byKProfit` in `packages/core/src/account.ts`). While one
+setup has no scores, all of them stand in the order of the list. Nothing else depends on the scores.
+`readSetupTests` in `apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the
+agent's `bot_status`.
 
 Each setup has one button, which sends the strategies that the card shows (`commandOfSetup` in
 `apps/web/app/bot/setups.ts`):
