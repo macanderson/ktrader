@@ -67,7 +67,7 @@ export function sampleDays({
 
 export const SAMPLE_DATASET = "sample-15m"
 
-/** Saves these days as a dataset whose days that end after `lockedFrom` are locked. */
+/** Saves these days as a dataset of their kind, whose days that end after `lockedFrom` are locked. */
 export async function publishSample(
   store: DocumentStore,
   days: readonly MarketBars[][],
@@ -76,6 +76,7 @@ export async function publishSample(
   /** How many events a day lacks, by its place in the list. The others lack none. */
   missingEvents: Readonly<Record<number, number>> = {}
 ): Promise<DatasetManifest> {
+  const kind = days.flat()[0]?.kind ?? "updown"
   const shards = []
   for (const [at, markets] of days.entries())
     shards.push({
@@ -86,8 +87,8 @@ export async function publishSample(
     store,
     {
       id,
-      title: "Sample contracts",
-      kind: "updown",
+      title: kind === "updown" ? "Sample contracts" : "Sample hourly levels",
+      kind,
       stepMs: MINUTE,
       lockedFrom,
       source: "Made up for a test.",
