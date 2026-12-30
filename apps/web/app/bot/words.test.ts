@@ -781,7 +781,7 @@ describe("what could not be read", () => {
         reading({}, off),
       ]) {
         const one = { ...damaged, lost }
-        expect(runningWords(one, NOW)).toBeNull()
+        expect(runningWords(one)).toBeNull()
         expect(actionWords("arm", one, NOW)).toEqual([lostWords(lost)])
       }
     // The form starts from the standard settings, and says so.

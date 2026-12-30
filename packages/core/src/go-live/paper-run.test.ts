@@ -6,7 +6,6 @@ import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { DOLLAR } from "../units"
 import {
   hasOldLines,
-  PAPER_RUN,
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
   paperRunMoney,

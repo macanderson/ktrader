@@ -543,8 +543,7 @@ export function runningWords(
   reading: Pick<
     BotReading,
     "control" | "controlProblem" | "lost" | "permission" | "status"
-  >,
-  now: number
+  >
 ): string | null {
   const { control, controlProblem, lost = [], permission, status } = reading
   if (controlProblem !== null && controlProblem !== "missing") return null

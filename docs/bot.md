@@ -115,7 +115,7 @@ A missing or damaged `control.json` reads as off. A damaged one also loses what 
 chose: the strategy, the trade size and the limits. Until each of them is saved again,
 `control.json` names the missing ones under `lost`, and a start is refused with a reason
 that the page shows. This is the same with real money and on paper, so a start never
-trades the standard settings in place of the owner's. A stop always works. The 90-day
+trades the standard settings in place of the owner's. A stop always works. The paper
 run can start as well, because it brings settings of its own.
 
 ### Commands
