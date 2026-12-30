@@ -146,8 +146,8 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
         rows = batch(api, live) if len(live) else []
         # The live tier forgets a market some time after the cutoff has passed it.  Then the archive has it.
         moved = part["settlement_ts"].fillna(part["close_time"]) < cutoff
-        for market in part[moved & ~part["ticker"].isin({r[0] for r in rows})].itertuples(index=False):
-            rows += archived(api, market)
+        for got in markets.map(lambda market: archived(api, market), part[moved & ~part["ticker"].isin({r[0] for r in rows})].itertuples(index=False)):
+            rows += got
         frame = pd.concat([*mine, rows_to_frame(rows)[list(CANDLE_COLUMNS)]], ignore_index=True).drop_duplicates(["ticker", "end_period_ts"])
         if len(frame):
             atomic_write_parquet(frame.sort_values(["end_period_ts", "ticker"]), o.out_dir / series / f"{day}.parquet")
@@ -158,7 +158,8 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
                 handle.write(json.dumps(line) + "\n")
             print(series, json.dumps(line), f"{asked:,} markets in {(time.monotonic() - began) / 60:.0f} min, {api.told()}", flush=True)
 
-    with ThreadPoolExecutor(o.workers) as pool:
+    # Two days at a time, each with many markets side by side: a stop then loses minutes and not hours.
+    with ThreadPoolExecutor(2) as pool, ThreadPoolExecutor(o.workers) as markets:
         for _ in pool.map(one, days):
             pass
 
