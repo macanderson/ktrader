@@ -15,6 +15,10 @@ Type=simple
 # Fetches the keys from Parameter Store into memory (/run).
 ExecStartPre=/usr/local/bin/ktrader-bot secrets %i
 ExecStartPre=-/usr/bin/docker rm -f ktrader-bot-%i
+# The journal: the books and the signal log, saved here before an order leaves. Both
+# places share it, so the one that takes over finds what the other wrote last.
+# The bot runs as user 1000 in its container.
+ExecStartPre=/usr/bin/install -d -m 700 -o 1000 -g 1000 /var/lib/ktrader-bot-journal
 # Node reads the keys itself. Given to Docker as settings, they would be written
 # into Docker's own files on the disk.
 ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
@@ -22,6 +26,8 @@ ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
   --cap-drop ALL --security-opt no-new-privileges \
   --memory 768m --ulimit nofile=65536 --log-driver none \
   --volume /run/ktrader/bot-%i.env:/run/ktrader/bot.env:ro \
+  --volume /var/lib/ktrader-bot-journal:/journal \
+  --env BOT_JOURNAL_DIR=/journal \
   ktrader-bot:%i \
   node --env-file=/run/ktrader/bot.env --import tsx src/main.ts
 # SIGTERM ends it cleanly. It takes up to 30 seconds to cancel what waits, then it saves and gives the lease back.

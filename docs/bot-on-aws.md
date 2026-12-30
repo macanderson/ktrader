@@ -31,7 +31,8 @@ nothing more: see "On the recorder's server".
 - When one of the two bots shows no sign of life for five minutes, AWS sends an e-mail,
   and another one when it is back. The server itself sends one when a bot ends its run,
   halts, or starts again by itself: see "Messages".
-- Nothing on the disk is worth keeping. A new server goes on with the same books.
+- The newest books are on the server's encrypted disk for a moment before they are in
+  the Blob store: see "The journal". A new server without that disk goes on all the same.
 
 ## What it costs
 
@@ -197,6 +198,49 @@ command:
 sudo systemctl stop ktrader-bot-heartbeat.timer
 sudo systemctl start ktrader-bot-heartbeat.timer
 ```
+
+## The journal
+
+The bot saves its books and the lines of its signal log before an order leaves. In the
+Blob store that takes a few hundred milliseconds. So the service gives the container one
+folder on the server's disk, `/var/lib/ktrader-bot-journal`, and names it in
+`BOT_JOURNAL_DIR`. A save is done once the disk has it, and the copy to the Blob store
+follows right after. The rest of the container's file system stays read-only. Without the
+setting the bot saves in the Blob store first, as on any other computer.
+
+- The lease stays in the Blob store. The bot opens nothing new unless the store has
+  confirmed a lease that holds for at least 35 seconds more. With less than that, every
+  save waits for the store.
+- When the store shows another holder, the bot stops opening and writes nothing there.
+- After a crash the next process reads the last holder's file, if that is newer than the
+  copy. Both places, a and b, share the folder.
+- Without the old disk the bot asks Kalshi for the orders it sent since the last copy and
+  takes them in before it takes the lease. When Kalshi does not answer, it waits and asks
+  again. Lines of the signal log that were never copied are lost with the disk, and so are
+  paper orders, because no exchange knows them.
+- When the disk cannot be written to, the bot says so and saves in the Blob store before
+  each order, as it does without a journal.
+- Going back to a version that does not know the journal is safe after a clean stop:
+  then the Blob store has everything. After a crash, first start a version that knows it
+  once. An older one would not see what was not copied yet.
+- The server does not know this when it puts the version from before back by itself, after
+  a new one did not trade. That matters once, on the first move to a version with a
+  journal: if it is put back after a crash, look at Kalshi for orders that the Bot page
+  does not show.
+
+The bot looks at once when a price of a market it follows changes, at the exact end of
+each turn, and every quarter of a second in any case. For each order its log has one line
+with the event `order_times`. The field `times` holds five moments in milliseconds:
+
+| Field        | When                                                 |
+| ------------ | ---------------------------------------------------- |
+| `priceTs`    | The newest price that the decision could see came in |
+| `decidedTs`  | The decision was made                                |
+| `savedTs`    | The books with the order in them were saved          |
+| `sentTs`     | The order was handed over to be sent                 |
+| `answeredTs` | The exchange had answered. Empty when no answer came |
+
+`packages/db/src/journal-store.ts` says at its top what happens in every case.
 
 ## Messages
 
