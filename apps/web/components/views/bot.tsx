@@ -1104,7 +1104,9 @@ function Strategy({ reading }: { reading: BotReading }) {
       {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
       {!isChosen && (
         <p className="text-ui text-muted-foreground">
-          Nothing is assigned yet, so the first start takes this one.
+          {reading.lost?.includes("plan")
+            ? "This is the standard strategy. The one that you chose is lost, so assign it again."
+            : "Nothing is assigned yet, so the first start takes this one."}
         </p>
       )}
       {other !== null && (

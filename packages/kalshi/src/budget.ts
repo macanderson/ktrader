@@ -11,10 +11,19 @@ export interface TokenBudget {
   correct(remaining: number): void
 }
 
-export interface BudgetOptions {
+export interface Pace {
   /** The most that can be saved up. */
   capacity: number
   perSecond: number
+}
+
+export interface BudgetOptions extends Pace {
+  /**
+   * Holds what was saved up back from going out all at once: `capacity` is the most
+   * at one moment, and `perSecond` how fast the rest follows. For savings that are
+   * larger than what Kalshi takes from one address at a time.
+   */
+  burst?: Pace
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
@@ -58,41 +67,61 @@ async function untilAborted(
 export function createBudget({
   capacity,
   perSecond,
+  burst,
   now = Date.now,
   sleep = wait,
 }: BudgetOptions): TokenBudget {
-  let tokens = capacity
+  // A request takes its tokens out of every one of these.
+  const buckets = [{ capacity, perSecond }, ...(burst ? [burst] : [])].map(
+    (pace) => ({ ...pace, tokens: pace.capacity })
+  )
+  const most = Math.min(...buckets.map((bucket) => bucket.capacity))
   let countedTs = now()
   let line: Promise<unknown> = Promise.resolve()
 
   const refill = (): void => {
     const ts = now()
-    const earned = (Math.max(0, ts - countedTs) / 1_000) * perSecond
-    tokens = Math.min(capacity, tokens + earned)
+    const seconds = Math.max(0, ts - countedTs) / 1_000
+    for (const bucket of buckets)
+      bucket.tokens = Math.min(
+        bucket.capacity,
+        bucket.tokens + seconds * bucket.perSecond
+      )
     countedTs = ts
   }
+
+  /** How long until every bucket holds `cost`. Zero when they all do. */
+  const msUntil = (cost: number): number =>
+    Math.max(
+      ...buckets.map((bucket) =>
+        bucket.tokens >= cost
+          ? 0
+          : Math.ceil(((cost - bucket.tokens) / bucket.perSecond) * 1_000)
+      )
+    )
 
   const serve = async (cost: number, signal?: AbortSignal): Promise<void> => {
     signal?.throwIfAborted()
     refill()
-    while (tokens < cost) {
-      await sleep(Math.ceil(((cost - tokens) / perSecond) * 1_000), signal)
+    for (let ms = msUntil(cost); ms > 0; ms = msUntil(cost)) {
+      await sleep(ms, signal)
       refill()
     }
-    tokens -= cost
+    for (const bucket of buckets) bucket.tokens -= cost
   }
 
   return {
     take(cost, signal) {
-      // More than the bucket holds would wait for ever.
-      const turn = line.then(() => serve(Math.min(cost, capacity), signal))
+      // More than a bucket holds would wait for ever.
+      const turn = line.then(() => serve(Math.min(cost, most), signal))
       // Someone giving up must not hold up those behind.
       line = turn.catch(() => undefined)
       return signal ? untilAborted(turn, signal) : turn
     },
     correct(remaining) {
       refill()
-      tokens = Math.min(tokens, remaining)
+      for (const bucket of buckets)
+        bucket.tokens = Math.min(bucket.tokens, remaining)
     },
   }
 }

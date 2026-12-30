@@ -2,6 +2,7 @@
  * The parts of the desk that the pages read with `useDesk`. Each one holds only
  * what its page shows, so that a change anywhere else leaves the page alone.
  */
+import { oldestQuoteAge } from "@ktrader/core/market"
 import type {
   ContractView,
   Desk,
@@ -45,6 +46,22 @@ export function marketGroups(
     .map((group) => ({ ...group, contracts: group.contracts.filter(wanted) }))
     .filter(({ contracts }) => contracts.length > 0)
 }
+
+/**
+ * How long ago the oldest of the prices that the Markets page lists was last
+ * known to be right, in whole seconds rounded up. Null when it lists no price.
+ */
+export function oldestPrice(desk: Desk, kind: GroupKind): number | null {
+  const quotes = marketGroups(desk, kind).flatMap(({ contracts }) =>
+    contracts.flatMap(({ quote }) => quote ?? [])
+  )
+  const age = oldestQuoteAge(quotes, desk.ts)
+  return age === null ? null : Math.max(1, Math.ceil(age / 1_000))
+}
+
+/** "Every price was confirmed in the last 3 seconds." */
+export const priceAgeWords = (seconds: number): string =>
+  `Every price was confirmed in the last ${seconds === 1 ? "second" : `${seconds} seconds`}.`
 
 /** When each listed hour ends, soonest first. */
 export const hourCloses = ({ hours }: Desk): number[] =>

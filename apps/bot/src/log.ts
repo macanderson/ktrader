@@ -1,10 +1,12 @@
 /**
  * Log lines for whoever runs the bot: one JSON object on each line, with one plain
- * sentence in it. Never a key.
+ * sentence in it. Never a key: every message goes through `redact`.
  *
  * {"ts":"2026-12-28T15:00:00.000Z","level":"warn","event":"prices","botId":"owner","runId":null,"message":"..."}
  */
 import type { LiveEvent } from "@ktrader/core"
+
+import { redact } from "./redact"
 
 export type Level = "info" | "warn" | "error"
 
@@ -48,11 +50,14 @@ export type LogEvent =
   | "inputs_read"
   | "settings"
   | "unhandled"
+  | "crashed"
 
 export interface LogAbout {
   event: LogEvent
   /** Null when the line is not about a run. */
   runId?: string | null
+  /** More for whoever looks for the cause, such as where in the code it went wrong. Only in the log. */
+  detail?: string
 }
 
 export type Log = (level: Level, message: string, about: LogAbout) => void
@@ -68,15 +73,23 @@ export const jsonLog =
     botId: () => string | null,
     write: (line: string) => void = toStandardOutput
   ): Log =>
-  (level, message, { event, runId = null }) => {
+  (level, message, { event, runId = null, detail }) => {
     const ts = new Date(now()).toISOString()
-    const line = { ts, level, event, botId: botId(), runId, message }
+    const line = {
+      ts,
+      level,
+      event,
+      botId: botId(),
+      runId,
+      message: redact(message),
+      ...(detail !== undefined && { detail: redact(detail) }),
+    }
     write(`${JSON.stringify(line)}\n`)
   }
 
-/** What went wrong, as one sentence. */
+/** What went wrong, as one sentence without a key in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+  redact(error instanceof Error ? error.message || error.name : String(error))
 
 /** The same words, ending like a sentence. */
 export const sentence = (text: string): string =>

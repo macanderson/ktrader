@@ -24,7 +24,7 @@ import {
 import type { Frame } from "@ktrader/kalshi/wire"
 
 import { familyOf } from "./families"
-import { SECOND, tickerOf } from "./format"
+import { HOUR, SECOND, tickerOf } from "./format"
 import type { GapCause, Line, Raw } from "./format"
 import { Gaps, WHOLE } from "./gaps"
 import { restartGapId } from "./journal"
@@ -92,6 +92,11 @@ const ASK_EVERY = 5 * SECOND
 /** Books that stay missing this long mean the connection is of no use. */
 const GIVE_UP = 30 * SECOND
 const RESTART_AT_MOST_EVERY = 60 * SECOND
+/**
+ * A family whose books stay missing while others arrive gets a new connection
+ * this often at most. Each one costs every other family a gap.
+ */
+const RESTART_FOR_ONE_EVERY = HOUR
 /** After a book that differs, changes are counted this long. */
 const COUNT_AFTER = SECOND
 
@@ -110,6 +115,8 @@ export class ContractRecorder {
   private askedTs = -Infinity
   private missingSince: number | null = null
   private restartedTs = -Infinity
+  /** When a new connection was last made because of a family's missing books. */
+  private readonly restartedFor = new Map<string, number>()
   private verifiedTs: number
 
   constructor(private readonly options: ContractOptions) {
@@ -359,12 +366,20 @@ export class ContractRecorder {
 
   /**
    * Messages were lost, or may have been: every book is in doubt from `fromTs`
-   * on and has to be read again.
+   * on and has to be read again. This is written down also while a gap is open:
+   * with a gap of its own for another cause, and by repeating the open one when
+   * books had already been read again since.
    */
   lose(cause: GapCause, fromTs: number | null): void {
     const now = this.options.now()
-    for (const gaps of this.gaps.values()) gaps.begin(WHOLE, cause, fromTs, now)
-    for (const market of this.markets.values()) market.book = null
+    const trusted = new Set<string>()
+    for (const market of this.markets.values()) {
+      if (market.book) trusted.add(market.family)
+      market.book = null
+    }
+    for (const [family, gaps] of this.gaps)
+      if (!gaps.begin(WHOLE, cause, fromTs, now) && trusted.has(family))
+        gaps.repeat(WHOLE, cause, fromTs, now)
     this.askAgain(now)
   }
 
@@ -376,7 +391,7 @@ export class ContractRecorder {
     const now = this.options.now()
     this.listedFamilies.clear()
     for (const gaps of this.gaps.values())
-      if (!gaps.has(WHOLE)) gaps.begin(NEWS, cause, fromTs, now)
+      if (!gaps.has(WHOLE, cause)) gaps.begin(NEWS, cause, fromTs, now)
   }
 
   /** The list of a family's markets was read from Kalshi just now. */
@@ -425,9 +440,11 @@ export class ContractRecorder {
     this.missingSince ??= now
     if (
       now - this.missingSince >= GIVE_UP &&
-      now - this.restartedTs >= RESTART_AT_MOST_EVERY
+      now - this.restartedTs >= RESTART_AT_MOST_EVERY &&
+      this.mayRestartFor(missing, now)
     ) {
       this.restartedTs = now
+      for (const ticker of missing) this.restartedFor.set(familyOf(ticker), now)
       this.missingSince = null
       log(
         "warn",
@@ -498,6 +515,21 @@ export class ContractRecorder {
           link.hasBook(market.ticker)
       )
       .map(({ ticker }) => ticker)
+  }
+
+  /** Whether a new connection may bring these books. No when it just failed to, while other books arrive. */
+  private mayRestartFor(missing: readonly string[], now: number): boolean {
+    const othersArrive = [...this.markets.values()].some(
+      (market) => market.book && this.matters(market, now)
+    )
+    return (
+      !othersArrive ||
+      missing.some(
+        (ticker) =>
+          now - (this.restartedFor.get(familyOf(ticker)) ?? -Infinity) >=
+          RESTART_FOR_ONE_EVERY
+      )
+    )
   }
 
   private askAgain(now: number): void {

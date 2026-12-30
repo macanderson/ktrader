@@ -10,6 +10,8 @@ import {
   hourAt,
   hourCloses,
   marketGroups,
+  oldestPrice,
+  priceAgeWords,
   windowSpecs,
 } from "./parts"
 import { createSettingsStore } from "./settings"
@@ -104,6 +106,23 @@ describe("the parts of the desk the pages read", () => {
     for (const { contracts } of marketGroups(desk, "calls"))
       for (const { score } of contracts)
         expect(score.verdict.kind).toBe("trade")
+  })
+
+  it("say how old the oldest price on Markets is", () => {
+    const desk = practicePage().desk()
+    const later = { ...desk, ts: desk.ts + 7 * SECOND }
+    const age = oldestPrice(later, "all") ?? 0
+    expect(age).toBeGreaterThanOrEqual(7)
+    expect(age).toBeGreaterThanOrEqual(oldestPrice(later, "updown") ?? 0)
+    expect(
+      oldestPrice({ ...desk, current: null, next: null, hours: [] }, "all")
+    ).toBeNull()
+    expect(priceAgeWords(1)).toBe(
+      "Every price was confirmed in the last second."
+    )
+    expect(priceAgeWords(7)).toBe(
+      "Every price was confirmed in the last 7 seconds."
+    )
   })
 
   it("find the chosen hour, or the one trading now when that is gone", () => {

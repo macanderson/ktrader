@@ -108,7 +108,8 @@ happen, with the trades and the index of the same second. It only reads. It runs
 writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`, and `docs/recorder-on-aws.md` for AWS). On
 Vercel a scheduled job starts a shift every five minutes, each shift records eleven minutes so that two
 always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). The server on AWS keeps
-every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged.
+every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged. The server on AWS
+fetches a new version by itself when a merge changes the recorder, and starts it in a quiet minute.
 
 ## From price to verdict
 
@@ -482,6 +483,10 @@ and a store that is down can be told apart. The answer to the browser never says
   `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
   the error and what caused it, outermost first, with a `code` where there is one.
   Postgres says `28P01` for a wrong password and `42P01` for a missing table.
+- **Refused changes.** When an account asks for a change that it does not include, such
+  as a command for a bot, one line has the `event` `request_refused` with the `account`
+  and the `reason`. The list of commands on the Bot page belongs to one account, so
+  nobody else can write into it.
 - **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
   value of every secret setting. The part of the address behind the question mark,
   the body and the values of a query are left out. A new secret setting has to be

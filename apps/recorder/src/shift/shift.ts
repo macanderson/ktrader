@@ -130,8 +130,6 @@ interface StreamState {
   parts: number
   lines: number
   partTs: number | null
-  /** The gap of the whole stream that is open, if one is. */
-  gap: LineOf<"gap"> | null
   /** The markets being recorded, as their `follow` lines said. */
   followed: Map<string, LineOf<"follow">>
   onStart: () => void
@@ -189,7 +187,6 @@ export class Shift {
       log,
       verifyMs: options.verifyMs,
       listMs: options.listMs,
-      onLoss: this.forget,
     })
     this.index = new IndexFeed({
       ...link,
@@ -240,25 +237,6 @@ export class Shift {
     this.frozenTs ??
     (this.lastNow = Math.max(this.lastNow, this.options.clock.now()))
 
-  /**
-   * Order book messages were lost. The recorder marks that with a gap, unless
-   * a gap of the whole family is open already: then it writes nothing, and a
-   * book that was read again since that gap began would go on as if nothing
-   * had happened. Alone that is put right within moments, by the next whole
-   * book. Joined with other shifts it must not be vouched for, so the open gap
-   * is said again, from the last order book message that is known to be good.
-   */
-  private readonly forget = (): void => {
-    if (this.provenTs === null) return
-    for (const stream of this.streams.values())
-      if (stream.gap)
-        this.write(stream.stream, {
-          ...stream.gap,
-          seenTs: this.now(),
-          fromTs: this.provenTs,
-        })
-  }
-
   /** Every line of every feed goes through here. */
   private readonly write = (name: string, written: Line): void => {
     let line = written
@@ -281,23 +259,17 @@ export class Shift {
         line.t === "delta"
       )
         this.provenTs = line.seenTs
-      else if (line.t === "gap" && line.scope === undefined) {
-        // Said again by `forget`: it stands as it is.
-        if (stream.gap?.id !== line.id) {
-          if (
-            line.carried === undefined &&
-            line.fromTs !== null &&
-            this.provenTs !== null &&
-            line.fromTs > this.provenTs
-          )
-            // Since the last order book message a change may have been missed without a trace.
-            line = { ...line, fromTs: this.provenTs }
-          const { carried: _, ...gap } = line
-          stream.gap = gap
-        }
-      } else if (line.t === "resume") {
-        if (stream.gap?.id === line.id) stream.gap = null
-      } else if (line.t === "follow") stream.followed.set(line.ticker, line)
+      else if (
+        line.t === "gap" &&
+        line.scope === undefined &&
+        line.carried === undefined &&
+        line.fromTs !== null &&
+        this.provenTs !== null &&
+        line.fromTs > this.provenTs
+      )
+        // Since the last order book message a change may have been missed without a trace.
+        line = { ...line, fromTs: this.provenTs }
+      else if (line.t === "follow") stream.followed.set(line.ticker, line)
       else if (line.t === "unfollow") stream.followed.delete(line.ticker)
     }
     stream.texts.push(JSON.stringify(line))
@@ -317,7 +289,6 @@ export class Shift {
       parts: 0,
       lines: 0,
       partTs: null,
-      gap: null,
       followed: new Map(),
       onStart,
     })

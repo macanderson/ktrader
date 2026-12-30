@@ -66,6 +66,15 @@ sealed weeks, which follows its own plan.
   delete at any time. So nothing outside it may link to it or need it, and a rule or a warning never lives only there.
   Delete an item from `handoff/` in the pull request that finishes it. Finished plans are deleted, not kept.
   An agent's own handoff note is something else: see "Saved work".
+- **Decisions.** Read the decision records (ADRs) before you design something:
+  `node scripts/adr.mjs list`. One that is accepted binds you. Record every decision of
+  the owner, and every one of your own that is costly to undo, in the pull request that
+  carries it out: `node scripts/adr.mjs new "Title"`. Never pick a number yourself. A
+  record on `main` is never changed or deleted: `node scripts/adr.mjs supersede 7 "Title"`.
+  A record keeps its date and status, unlike the rest of `docs/`. A decision that may not
+  be public goes to `macanderson/ktrader-data`. `docs/adr/0001-record-decisions-as-adrs.md`
+  says when one is needed. A reviewer asks for the record that is missing. Copy this
+  rule into the prompt of every agent you start.
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
   environment variables only. A customer's Kalshi key is kept encrypted through

@@ -121,8 +121,8 @@ in_use() { # The places that start with the server: one, unless a move was cut o
   done | paste -sd ' ' -
 }
 image() { cat "$STATE/images/ktrader-bot:$1"; }
-none() { # Nothing of this kind was called.
-  if grep -E "$1" "$CALLS"; then
+none() { # Nothing of this kind was called, or is in the file that is named.
+  if grep -E "$1" "${2:-$CALLS}"; then
     echo "This must not happen here."
     exit 1
   fi
@@ -331,6 +331,57 @@ passes "$third"
 /usr/local/bin/ktrader-bot update "$third"
 none "docker build"
 is "$(image a)" "$third"
+is "$(in_use)" a
+
+echo "The same update again moves nothing."
+again() {
+  : >"$CALLS"
+  /usr/local/bin/ktrader-bot update "$1" >"$folder/said"
+  cat "$folder/said"
+}
+stays() { # It said so, and touched neither a bot nor an image.
+  is "$(grep -c "nothing to do" "$folder/said")" 1
+  is "$(in_use)" a
+  is "$(image a)" "$third"
+  none "systemctl (start|stop|enable|disable)|docker (pull|build|tag)"
+}
+again "$third"
+stays
+
+echo "Neither does one that waited while another one made the same update."
+exec 8>/run/ktrader/release.lock
+flock 8
+again "$third" 8>&- &
+waiting=$!
+# It has reached the lock once it waits there.
+until grep -q -- "-> .*FLOCK" /proc/locks; do
+  kill -0 "$waiting"
+  /usr/bin/sleep 0.1
+done
+test ! -s "$CALLS"
+exec 8>&-
+wait "$waiting"
+stays
+
+echo "Nor does a commit that changes nothing about the bot."
+git -C "$main" checkout --quiet -b side "$third"
+page=$(commit docs/page "Another page of the docs")
+git -C "$main" checkout --quiet main
+git -C "$main" merge --quiet -m "Bring the page to main" side
+again "$page"
+stays
+
+echo "The same update does move when the bots do not trade, or when nobody can tell."
+for doubt in idle mute stopped; do
+  other=b
+  [[ $(in_use) == a ]] || other=a
+  touch "$STATE/$doubt"
+  # What comes of the move is tested further down.
+  again "$third" || true
+  rm "$STATE/$doubt"
+  none "nothing to do" "$folder/said"
+  grep -q "systemctl start ktrader-bot@$other" "$CALLS"
+done
 is "$(in_use)" a
 
 echo "A move that was cut off half way leaves one place in use."
