@@ -79,7 +79,7 @@ it("has a capability for every address of the app", () => {
     else for (const name of names) expect(isCapabilityName(name)).toBe(true)
 })
 
-it("has one for every command of the bot, and each waits for a yes", () => {
+it("has one for every command of the bot, and each is written down as a change", () => {
   for (const name of Object.values(COMMANDS))
     expect(Object.hasOwn(CHANGES, name), name).toBe(true)
 })

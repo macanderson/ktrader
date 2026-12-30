@@ -7,8 +7,8 @@ import { isObject, route } from "../../../../server/http"
 export const maxDuration = 300
 
 /**
- * Uses one capability. What changes something is only written down here and waits for the
- * owner: the answer then says `asked`.
+ * Uses one capability. The answer says `done`, or `asked` for a change that waits for the
+ * owner's yes.
  */
 export const POST = route(
   {

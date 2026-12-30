@@ -22,6 +22,7 @@ const card: ApprovalCard = {
   askedTs: 0,
   endsTs: 600_000,
   state: "waiting",
+  byAgent: false,
   outcome: null,
 }
 const after = (thread: Thread, ...sent: TurnSent[]): Thread =>

@@ -15,15 +15,15 @@
  * any mandate is read:
  *
  * - giving or changing a permission, also its own,
- * - starting or stopping a bot or itself, also by a setting that works as a stop,
- * - choosing what a bot with real money trades,
  * - moving money out,
- * - changing what was recorded.
+ * - changing or removing what was recorded.
  *
  * The owner asked for these locks on 30 December 2026. They bind agents and take
  * nothing from a signed-in person, who can do all of it. So the rule "The owner's
  * choices" in AGENTS.md, which removes a lock that protects the owner from the owner,
- * does not remove them. Only the owner loosens one.
+ * does not remove them. Only the owner loosens one, and has done so once: starting and
+ * stopping a bot, the strategy of a bot with real money, and settings that work as a stop
+ * were locked too, until the owner opened them to agents. The mandate decides them now.
  *
  * docs/shepherd.md has the reasons.
  *
@@ -65,12 +65,11 @@ export const CAPABILITY_EFFECTS = [
 export type CapabilityEffect = (typeof CAPABILITY_EFFECTS)[number]
 
 /** The locked effects. A capability with one of them is for a signed-in person only. */
-export const PERSON_ONLY: readonly CapabilityEffect[] = [
-  "power",
+export const PERSON_ONLY = [
   "permission",
   "money",
   "record",
-]
+] as const satisfies readonly CapabilityEffect[]
 
 /** One number that a setting sets. A switch is a measure that is 0 or 1. */
 export interface CapabilityMeasure {
@@ -78,13 +77,6 @@ export interface CapabilityMeasure {
   id: string
   /** What a person reads in the middle of a sentence, like "the largest order". */
   title: string
-  /**
-   * Where the setting works as a stop: at `at`, and beyond it on that side, the bot
-   * opens nothing new. An agent may move a setting neither into that zone, which is a
-   * stop, nor out of it, which is a start. Null for a measure that stops nothing at any
-   * value.
-   */
-  stop: { at: number; side: "below" | "above" } | null
 }
 
 export interface Capability {
@@ -155,8 +147,6 @@ export interface CapabilityCall {
   bot: { id: string; realMoney: boolean } | null
   /** What it would set, by the measure's id. Null switches a measure off. A measure that is left out stays as it is. */
   values: Readonly<Record<string, number | null>>
-  /** What each of those measures is set to now, as stored. */
-  before: Readonly<Record<string, number | null>>
 }
 
 export interface CallRefusal {
@@ -174,7 +164,7 @@ export interface CallRefusal {
 }
 
 const isLocked = (effect: CapabilityEffect): boolean =>
-  PERSON_ONLY.includes(effect)
+  (PERSON_ONLY as readonly CapabilityEffect[]).includes(effect)
 
 /** "Start the bot" as it reads in the middle of a sentence. */
 const inSentence = (title: string): string =>
@@ -188,22 +178,6 @@ const own = <Value>(
 
 const isRange = ({ min, max }: MandateRange): boolean =>
   Number.isFinite(min) && Number.isFinite(max) && min <= max
-
-/** Whether the bot opens nothing new with the measure at this value. */
-const isStop = (
-  { stop }: CapabilityMeasure,
-  value: number | null | undefined
-): boolean =>
-  stop !== null &&
-  typeof value === "number" &&
-  (stop.side === "below" ? value <= stop.at : value >= stop.at)
-
-/** Whether the range holds a value at which the measure works as a stop. */
-const reachesStop = (
-  { stop }: CapabilityMeasure,
-  { min, max }: MandateRange
-): boolean =>
-  stop !== null && (stop.side === "below" ? min <= stop.at : max >= stop.at)
 
 const ID = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/
 
@@ -224,11 +198,6 @@ export function capabilityProblem({
     return `${id} chooses what a bot trades, so it acts on one bot.`
   const ids = measures.map((measure) => measure.id)
   if (new Set(ids).size !== ids.length) return `${id} names a measure twice.`
-  const loose = measures.find(
-    ({ stop }) => stop !== null && !Number.isFinite(stop.at)
-  )
-  if (loose !== undefined)
-    return `${id} has to say at which number ${loose.id} works as a stop.`
   return null
 }
 
@@ -263,47 +232,11 @@ export function mandateProblem(
       return `None of the capabilities in this mandate sets ${id}.`
     if (!isRange(range))
       return `The range for ${measure.title} needs a lowest and a highest number, in that order.`
-    if (reachesStop(measure, range))
-      return `The range for ${measure.title} reaches the value at which it stops the bot. Only a signed-in person stops a bot, so leave that value out.`
   }
   return null
 }
 
 type Agent = Extract<Caller, { kind: "agent" }>
-
-/**
- * The lock that a setting can run into: a value at which the bot opens nothing new is a
- * stop, and a change away from such a value is a start. Null when the call does neither.
- */
-function stopOrStart(
-  { title, measures }: Capability,
-  { values, before }: CapabilityCall
-): CallRefusal | null {
-  for (const measure of measures) {
-    const value = own(values, measure.id)
-    if (value === undefined || measure.stop === null) continue
-    const now = own(before, measure.id)
-    if (now === undefined)
-      return {
-        code: "bad_call",
-        reason: `${title} has to say what ${measure.title} is set to now.`,
-        measureId: measure.id,
-      }
-    if (isStop(measure, value))
-      return {
-        code: "person_required",
-        reason: `With that value for ${measure.title} the bot stops opening anything new. Only a signed-in person stops a bot. Open ktrader to do that.`,
-        measureId: measure.id,
-      }
-    if (isStop(measure, now))
-      return {
-        code: "person_required",
-        reason: `As ${measure.title} is set now, the bot opens nothing new, and this change would let it trade again. Only a signed-in person starts a bot. Open ktrader to do that.`,
-        measureId: measure.id,
-      }
-  }
-  return null
-}
 
 /** Whether the mandate is in force at `now` and covers this capability and this bot for this agent. */
 function covers(
@@ -398,15 +331,6 @@ export function callProblem(
       code: "person_required",
       reason: `Only a signed-in person can do this. Open ktrader to ${inSentence(title)}.`,
     }
-  // Only a bot that is known to trade on paper passes. A strategy capability that names no bot is refused too.
-  if (effect === "strategy" && call.bot?.realMoney !== false)
-    return {
-      code: "person_required",
-      reason:
-        "Only a signed-in person chooses what a bot with real money trades. Open ktrader to choose it there.",
-    }
-  const lock = stopOrStart(capability, call)
-  if (lock !== null) return lock
   // An agent without any mandate has to be able to ask for one.
   if (effect === "ask") return null
 

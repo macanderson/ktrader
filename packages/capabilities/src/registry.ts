@@ -10,10 +10,11 @@ import { ruleSchema } from "@ktrader/core/rules/schema"
 import { z } from "zod"
 
 import {
-  type Asking,
   asksFirst,
   capability,
   type CapabilityContract,
+  changes,
+  type Changing,
   type Listed,
   listed,
 } from "./capability"
@@ -460,10 +461,9 @@ export const CAPABILITIES = {
   bot_start: capability({
     title: "Start the bot",
     description:
-      "Asks the owner to start a bot on the strategy assigned to it. Nothing starts until the owner approves. While the bot on paper is on the paper run, this ends that run for good: to go on with it use bot_start_paper_run.",
+      "Starts a bot on the strategy assigned to it. While the bot on paper is on the paper run, this ends that run for good: to go on with it use bot_start_paper_run.",
     needs: "practice_bot",
     effect: "power",
-    saidAs: ["turn", "on", "trade", "trading", "enable", "launch"],
     input: z.strictObject({
       side,
       minutes: z
@@ -477,11 +477,9 @@ export const CAPABILITIES = {
   }),
   bot_stop: capability({
     title: "Stop the bot",
-    description:
-      "Asks the owner to stop a bot. For an emergency tell the owner that Stop on the Bot page works at once.",
+    description: "Stops a bot. It opens nothing new until it is started again.",
     needs: "practice_bot",
     effect: "power",
-    saidAs: ["turn", "off", "halt", "disable"],
     input: z.strictObject({
       side,
       sells: z
@@ -494,20 +492,17 @@ export const CAPABILITIES = {
   }),
   bot_set_limits: capability({
     title: "Change the limits",
-    description:
-      "Asks the owner to change one or more limits of a bot. The others stay.",
+    description: "Changes one or more limits of a bot. The others stay.",
     needs: "practice_bot",
     effect: "setting",
-    saidAs: ["set", "limit", "update"],
     input: z.strictObject({ side, limits }),
   }),
   bot_set_money: capability({
     title: "Change the size of the trades",
     description:
-      "Asks the owner to change how much a bot puts into each trade and, on paper, to open a new account. What is left out stays.",
+      "Changes how much a bot puts into each trade and, on paper, opens a new account. What is left out stays.",
     needs: "practice_bot",
     effect: "setting",
-    saidAs: ["set", "money", "update"],
     input: z.strictObject({
       side,
       sizing: sizing.optional(),
@@ -555,37 +550,33 @@ export const CAPABILITIES = {
   bot_start_paper_run: capability({
     title: "Start the paper run",
     description:
-      "Asks the owner to start the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
+      "Starts the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
     effect: "power",
-    saidAs: ["begin"],
     input: nothing,
   }),
   bot_assign_strategy: capability({
     title: "Assign a strategy",
     description:
-      "Asks the owner to put a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
+      "Puts a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    saidAs: ["use", "switch", "change"],
     input: z.strictObject({ side, strategy }),
   }),
   bot_assign_strategies: capability({
     title: "Assign several strategies",
     description:
-      "Asks the owner to put several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
+      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    saidAs: ["use", "switch", "change", "set"],
     input: z.strictObject({ side, strategies }),
   }),
   bot_start_over: capability({
     title: "Start over on paper",
     description:
-      "Asks the owner to start the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status for paper, each with the input for this. It ends the run there is.",
+      "Starts the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status for paper, each with the input for this. It ends the run there is.",
     needs: "practice_bot",
     effect: "power",
-    saidAs: ["restart", "begin", "again", "reset", "best", "setup"],
     input: z
       .strictObject({
         strategy: strategy.optional(),
@@ -616,10 +607,9 @@ export const CAPABILITIES = {
   bot_move: capability({
     title: "Move the bots to another version",
     description:
-      "Asks the owner to move both bots to a version that is ready on their server. bot_status lists the ready ones.",
+      "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
     needs: "practice_bot",
     effect: "power",
-    saidAs: ["update", "upgrade"],
     input: z.strictObject({
       commit: z.string().regex(/^[0-9a-f]{40}$/),
       paper: z
@@ -662,10 +652,9 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Asks the owner to change the bankroll that suggestions are sized for, or how careful they are.",
+      "Changes the bankroll that suggestions are sized for, or how careful they are.",
     needs: "signed_in",
     effect: "setting",
-    saidAs: ["save", "update", "set"],
     input: z
       .strictObject({
         bankrollDollars: z.number().positive().max(10_000_000).optional(),
@@ -698,7 +687,7 @@ export const CAPABILITIES = {
     description:
       "Asks the owner to start one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
     needs: "signed_in",
-    effect: "power",
+    effect: "record",
     saidAs: ["start"],
     input: z.strictObject({
       job: z.enum([
@@ -716,9 +705,9 @@ export const CAPABILITIES = {
     }),
   }),
   approvals_list: capability({
-    title: "List what waits for approval",
+    title: "List the changes by agents",
     description:
-      "What was asked of the owner lately and what came of it. Only the owner can approve, in the web app.",
+      "The changes that agents made or asked for lately, and what came of each. Only the owner can approve one that waits, in the web app.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -736,11 +725,15 @@ export type NamesWith<E> = {
     : never
 }[CapabilityName]
 
-/** Those that only write down a request, and those that answer at once. */
-export type ChangeName = NamesWith<Asking>
+/** Those that change something, and those that only answer. */
+export type ChangeName = NamesWith<Changing>
 export type ReaderName = Exclude<CapabilityName, ChangeName>
 
 export const isChange = (name: CapabilityName): name is ChangeName =>
+  changes(CAPABILITIES[name].effect)
+
+/** Whether an agent can only ask for it, and the owner decides. */
+export const needsYes = (name: CapabilityName): boolean =>
   asksFirst(CAPABILITIES[name].effect)
 
 export const isCapabilityName = (name: string): name is CapabilityName =>

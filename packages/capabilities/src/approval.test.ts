@@ -5,6 +5,7 @@ import {
   ask,
   type Approvals,
   type Asked,
+  cardOf,
   decline,
   parseApprovals,
   settle,
@@ -15,10 +16,10 @@ import {
 const NOW = 1_800_000_000_000
 const asked = (id: string, over: Partial<Asked> = {}): Asked => ({
   id,
-  capability: "bot_start",
-  input: { side: "real", minutes: null },
-  summary: "Start the bot with real money.",
-  details: [{ label: "Strategy", value: "Early edge" }],
+  capability: "bot_clear_order",
+  input: { side: "real", clientId: "order-1" },
+  summary: "Give up an order of the bot with real money.",
+  details: [{ label: "Market", value: "KXBTC15M" }],
   via: "app",
   conversation: "talk",
   askedTs: NOW,
@@ -59,11 +60,31 @@ describe("approvals", () => {
 
   it("replaces an older request about the same thing, and no other", () => {
     let list = ask([], asked("a"))
-    list = ask(list, asked("b", { input: { side: "paper", minutes: null } }))
+    list = ask(
+      list,
+      asked("b", { input: { side: "paper", clientId: "order-1" } })
+    )
     list = ask(list, asked("c", { conversation: "another" }))
-    list = ask(list, asked("d", { input: { side: "real", minutes: 60 } }))
+    list = ask(
+      list,
+      asked("d", { input: { side: "real", clientId: "order-1", minutes: 60 } })
+    )
     expect(states(list)).toEqual(["replaced", "waiting", "waiting", "waiting"])
     expect(take(list, "a", claim("x"))).toBeNull()
+  })
+
+  it("shows which change an agent made itself", () => {
+    const own = asked("a", { capability: "bot_start", input: {} })
+    const list = ask([], own)
+    expect(cardOf(list[0]!, NOW)).toMatchObject({ byAgent: false })
+    const by = { claim: "agent", by: null, now: NOW }
+    const taken = take(list, "a", by) ?? []
+    expect(parseApprovals(JSON.parse(JSON.stringify(taken)))).toEqual(taken)
+    const end = { claim: "agent", ok: true, outcome: "Started." }
+    const [done] = settle(taken, "a", end)
+    expect(cardOf(done!, NOW)).toMatchObject({ state: "done", byAgent: true })
+    const [approved] = take(ask([], asked("b")), "b", claim("owner")) ?? []
+    expect(cardOf(approved!, NOW)).toMatchObject({ byAgent: false })
   })
 
   it("does not take what was declined", () => {
