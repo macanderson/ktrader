@@ -33,8 +33,10 @@ export interface SentOrder {
   qty: number
 }
 
-/** One buy, with what became of it. */
+/** One order that left, with what became of it. */
 export interface BuyOrder extends SentOrder {
+  /** Whether it sold what was held. */
+  isSale: boolean
   filledQty: number
   /** The average price of what filled, as a YES price. Null when nothing did. */
   filledAt: number | null
@@ -94,6 +96,7 @@ export function ordersOfBacktest(
               book: order.book,
               price: order.price,
               qty,
+              isSale: false,
               filledQty: 0,
               filledAt: null,
               fee: 0,
@@ -121,6 +124,8 @@ export function ordersOfBacktest(
           const order = orders.findLast((one) => one.ticker === market.ticker)
           if (!order) return
           order.filledQty += qty
+          // A rule that buys in turns never sells. Any other one holds one side, and what makes that less is a sale.
+          order.isSale = rule.every === undefined && before.qty * change < 0
           order.filledAt = change > 0 ? paid : PRICE_ONE - paid
           order.fee += after.fees - before.fees
         },
