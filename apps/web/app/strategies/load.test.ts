@@ -1,10 +1,4 @@
-import {
-  DEFAULT_LIMITS,
-  planFor,
-  REAL_LIMITS,
-  REAL_MONEY,
-  type Rule,
-} from "@ktrader/core"
+import { DEFAULT_LIMITS, planFor, type Rule } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { PRICE_ONE } from "@ktrader/core/units"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -189,9 +183,13 @@ describe("the Strategies page", () => {
     const { viewer } = tools.real
     await store.write(`${botFolder(viewer)}control.json`, "{ not json")
     // The size and the limits are back, the strategy is not.
-    const { bankroll, sizing, minTrade, maxTrade } = REAL_MONEY
-    const money = { bankroll, sizing, minTrade, maxTrade }
-    await setBotMoney(store, viewer, NOW, money, REAL_LIMITS, false)
+    const money = {
+      bankroll: 0,
+      sizing: { kind: "contracts", contracts: 3 },
+      minTrade: 0,
+      maxTrade: null,
+    } as const
+    await setBotMoney(store, viewer, NOW, money, DEFAULT_LIMITS, false)
     const assigned = async () =>
       (await readStrategiesPage(tools)).strategies
         .flatMap(({ rows }) => rows)
