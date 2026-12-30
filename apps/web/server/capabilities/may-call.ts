@@ -33,6 +33,7 @@ export const WITHOUT_ASKING: readonly ReaderName[] = [
   "chart_draw",
   "journal_read",
   "lab_read",
+  "watch_read",
   "strategies_list",
   "strategy_read",
   "backtest_setup",

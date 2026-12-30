@@ -207,6 +207,13 @@ Rules that every use of the watch keeps:
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
+- **How the signs stand is read with the capability `watch_read`**, by the agent, MCP, the command line and
+  HTTP alike. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
+  begun, fills its past or watches, how far its level is on its way to the alarm, whether it is in doubt, on
+  which days it rang, what its newest days measured and how many of them in a row had no reading. It reads only
+  what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
+  of the answer. The numbers are worked out from Kalshi's prices: the capability needs an account that may read
+  the journal.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
@@ -221,7 +228,9 @@ Rules that every use of the watch keeps:
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
   too few days of its kind does, because it joins the window.
 
-Two levels come from one detector with two run lengths: "in doubt" and "faded". What follows either one is a
+Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
+read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
+its line at most that many times as often: it is a mark to look at, and no message. What follows either one is a
 setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner
 can set that a strategy opens nothing new once its alarm has rung. That is the owner's standing order, carried
 out by the bot, and no act of an agent.
