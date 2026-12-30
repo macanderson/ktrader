@@ -6,7 +6,7 @@ import {
 } from "@ktrader/core/rules/learned-odds"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { summarizeDays, tallyDays } from "@ktrader/core/sim/stats"
-import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
@@ -347,9 +347,13 @@ describe("advanceStrategies", () => {
     while (await advanceStrategies(store, ME, "KXBTCD", load, NOW));
     const record = await readStrategies(store, ME, "KXBTCD")
     expect(record?.through).toBe(CLOSE)
-    expect(record?.versions.map(({ hash }) => hash)).toEqual([
-      bodyHash(PATIENT_FAVORITE),
-    ])
+    const hourly = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "above"
+    )
+    expect(hourly.map(({ hash }) => hash)).toContain(bodyHash(PATIENT_FAVORITE))
+    expect(record?.versions.map(({ hash }) => hash)).toEqual(
+      hourly.map(({ hash }) => hash)
+    )
     const stats = summarizeDays(record?.versions[0]?.days ?? [])
     expect(stats).toMatchObject({ trades: 2 * 45 * 24, avgPaid: 7_900 })
     expect(await store.read(DOCUMENT)).toBeNull()

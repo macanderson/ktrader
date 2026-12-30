@@ -1,16 +1,21 @@
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { HistoryDid } from "@ktrader/live/jobs/history"
+import { readEarlierDays } from "@ktrader/live/earlier-days"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
+import type { EarlierDaysDid } from "@ktrader/live/jobs/earlier-days"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
 import type { NewsDid } from "@ktrader/live/jobs/news"
+import { NIGHTLY_COINS } from "@ktrader/live/jobs/nights"
 import type { NightsDid } from "@ktrader/live/jobs/nights"
 import { loadNews } from "@ktrader/live/jobs/readers"
 import type { JobReport } from "@ktrader/live/jobs/report"
 import type { RepairDid } from "@ktrader/live/jobs/repair"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import type { Hub } from "@ktrader/live/hub"
+import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { openHub } = vi.hoisted(() => ({
@@ -264,6 +269,29 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
     })
+  })
+
+  it("go on with the days before learning began once the nights are there, and that never fails the run", async () => {
+    const store = blobLike()
+    connect(store)
+    const midnight = Date.UTC(2026, 11, 28)
+    for (const { id } of NIGHTLY_COINS)
+      await rememberNights(store, { nights: { [id]: midnight } })
+    await leaveNightlyTrust(store, "KXBTC15M", midnight)
+    const { status, report } = await call<EarlierDaysDid>("nights")
+    expect(status).toBe(200)
+    expect(report.failed).toBeUndefined()
+    expect(report.did).toMatchObject({
+      state: "up_to_date",
+      earlier: {},
+      problem: "Kalshi's chart of the Bitcoin index did not load.",
+    })
+    expect(report.left).toBe(
+      "There are earlier days left to learn from. The next run carries on."
+    )
+    // The next run tries the same day again.
+    const { failures } = (await readEarlierDays(store)).KXBTC15M ?? {}
+    expect(failures).toBe(1)
   })
 
   it("do nothing without file storage", async () => {

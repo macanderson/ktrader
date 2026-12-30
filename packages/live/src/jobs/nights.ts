@@ -13,6 +13,7 @@
  * "jobs/nights.json" remembers how far each coin has come (`NightsState`).
  */
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset } from "@ktrader/db"
@@ -20,6 +21,7 @@ import { COINS, coinOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 
 import { startFor } from "../bars"
+import { neededForEarlierDays } from "../earlier-days"
 import {
   listIndexDays,
   readIndexDay,
@@ -53,7 +55,7 @@ const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** How long the job asks again for a day that a source does not give. After that it goes on without that source, so that no coin is stuck for good. */
 const PATIENCE_MS = DAY
-/** Days of the index that stay: what the next night rests on, and a few to spare. */
+/** Days of the index that stay: what the next night rests on, and a few to spare. Beside them those that `jobs/earlier-days.ts` needs next. */
 const DAYS_KEPT = 80
 
 /** The coins that get their nights: every one with numbers of its own, Bitcoin first. */
@@ -175,7 +177,12 @@ export async function runNights(
       if (added > 0) did.nights[id] = added
       await rememberNights(store, { nights: { [id]: newest } })
       one.state = "learned"
-      await removeIndexDays(store, id, newest - (DAYS_KEPT - 1) * DAY)
+      await removeIndexDays(
+        store,
+        id,
+        newest - (DAYS_KEPT - 1) * DAY,
+        await neededForEarlierDays(store, id)
+      )
     }
     // Every coin gets the day that has just ended before one that is new goes back in time.
     for (const most of [1, Infinity])
@@ -224,19 +231,30 @@ async function workFor(
   coin: Coin,
   newest: number
 ): Promise<Work> {
-  const [saved, days] = await Promise.all([
-    readNights(store, coin.id),
-    listIndexDays(store, coin.id),
-  ])
+  const saved = await readNights(store, coin.id)
   const first = saved
     ? saved.through + DAY
     : await firstNight(store, coin, newest)
-  const known = new Set(days)
-  const missing: number[] = []
-  if (first <= newest)
-    for (let to = newest; to > first - DAYS_BEHIND_A_NIGHT * DAY; to -= DAY)
-      if (!known.has(to)) missing.push(to)
+  const missing = await missingDays(store, coin, first, newest)
   return { coin, first, missing, state: "open" }
+}
+
+/**
+ * The days of the index that the nights from `first` to `last` rest on and that are not
+ * saved, by their last midnight, the newest first.
+ */
+export async function missingDays(
+  store: DocumentStore,
+  coin: Coin,
+  first: number,
+  last: number
+): Promise<number[]> {
+  const known = new Set(await listIndexDays(store, coin.id))
+  const missing: number[] = []
+  if (first <= last)
+    for (let to = last; to > first - DAYS_BEHIND_A_NIGHT * DAY; to -= DAY)
+      if (!known.has(to)) missing.push(to)
+  return missing
 }
 
 /**
@@ -268,13 +286,30 @@ async function learnCoin(
   { coin, first }: Work,
   newest: number
 ): Promise<number> {
-  const model = modelOf(coin.id)
   // When only the note of a night was lost, there is nothing to learn.
-  if (!model || first > newest) return 0
+  if (!modelOf(coin.id) || first > newest) return 0
+  const nights = await nightsFrom(store, coin, first, newest)
+  await addNights(store, coin.id, nights)
+  if (nights.at(-1)?.ts !== newest)
+    throw new Error(
+      "The index hardly moved, so there was nothing to learn from it."
+    )
+  return nights.length
+}
+
+/** The nights from `first` to `last`, learned from the saved days of the coin's index. */
+export async function nightsFrom(
+  store: DocumentStore,
+  coin: Coin,
+  first: number,
+  last: number
+): Promise<ModelNight[]> {
+  const model = modelOf(coin.id)
+  if (!model) return []
   const from = first - DAYS_BEHIND_A_NIGHT * DAY
-  const days = await readIndexDays(store, coin.id, from, newest)
+  const days = await readIndexDays(store, coin.id, from, last)
   if (!days) {
-    for (let to = from + DAY; to <= newest; to += DAY)
+    for (let to = from + DAY; to <= last; to += DAY)
       if (!(await readIndexDay(store, coin.id, to)))
         await removeIndexDay(store, coin.id, to)
     throw new Error(
@@ -282,12 +317,5 @@ async function learnCoin(
     )
   }
   const moved = days.flatMap((day) => day.moved)
-  const moves = { from: from + MINUTE, moved }
-  const nights = learnNights(model, moves, first, newest)
-  await addNights(store, coin.id, nights)
-  if (nights.at(-1)?.ts !== newest)
-    throw new Error(
-      "The index hardly moved, so there was nothing to learn from it."
-    )
-  return nights.length
+  return learnNights(model, { from: from + MINUTE, moved }, first, last)
 }

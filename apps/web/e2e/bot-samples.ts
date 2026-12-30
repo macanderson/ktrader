@@ -34,6 +34,8 @@ import {
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
+  type BacktestStats,
+  type Rule,
 } from "@ktrader/core"
 import {
   countMarket,
@@ -82,6 +84,8 @@ import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
 import type { BotOwner, BotSide } from "../app/bot/side"
+import type { RunView } from "../lib/backtest/api"
+import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
@@ -932,6 +936,7 @@ async function writeResults(
   store: DocumentStore,
   viewer: Viewer
 ): Promise<void> {
+  await writeScoredRun(store, viewer)
   const through = BOT_SAMPLE_NOW - HOUR
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
@@ -955,11 +960,68 @@ async function writeResults(
   }
 }
 
+/** The owner's saved rule, "My patient one": the paper bot's rule with a longer wait. */
+const ownRule = (): Rule => ({ ...defaultPlan().rule, cooldown: 120 })
+
+/** The newest backtest of the saved rule in the record of runs, with the money that it made and its K scores. */
+async function writeScoredRun(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<void> {
+  const start = 100 * DOLLAR
+  const run: RunView = {
+    id: "trial-2",
+    ts: BOT_SAMPLE_NOW - 5 * HOUR,
+    datasetVersion: "1",
+    ruleHash: "sample",
+    rule: ownRule(),
+    reaction: { kind: "bot", delayMs: 250 },
+    locked: false,
+    from: BOT_SAMPLE_NOW - 30 * 24 * HOUR,
+    to: BOT_SAMPLE_NOW,
+    end: {
+      kind: "result",
+      ts: BOT_SAMPLE_NOW - 5 * HOUR,
+      stats: trialStats(140),
+      verdict: "could_be_luck",
+      account: {
+        start,
+        end: 140 * DOLLAR,
+        days: 30,
+        kScores: {
+          profit: 62,
+          safety: 48,
+          days: 90,
+          paths: 2_000,
+          start,
+          low: 30 * DOLLAR,
+          middle: 1_740 * DOLLAR,
+          high: 4_000 * DOLLAR,
+          profitable: 0.91,
+          dead: 0,
+          fall: 0.47,
+        },
+      },
+    },
+  }
+  await store.write(
+    recordName(viewer, "sample"),
+    JSON.stringify({ runs: [run] })
+  )
+}
+
+const trialStats = (net: number): BacktestStats => ({
+  ...{ trades: 400, markets: 380, days: 30, net, margin: 110, t: 2.4 },
+  ...{ winRate: 0.62, avgPaid: 5_900, pnl: net * 40_000 },
+  ...{ fees: 4 * DOLLAR, maxDrawdown: 9 * DOLLAR },
+  ...{ worstDay: -5 * DOLLAR, bestDay: 6 * DOLLAR },
+})
+
 /** A saved rule with two backtests, and a run of each bot: one on a strategy version, one on a rule without a name. */
 async function writeStrategyRecords(viewer: Viewer): Promise<Db> {
   const { db } = await openPostgres()
   const every = defaultPlan().rule
-  const own = { ...every, cooldown: 120 }
+  const own = ownRule()
   await saveRule(
     db,
     viewer,
@@ -978,12 +1040,7 @@ async function writeStrategyRecords(viewer: Viewer): Promise<Db> {
       rule: own,
       reaction: { kind: "bot", delayMs: 250 },
       locked: false,
-      stats: {
-        ...{ trades: 400, markets: 380, days: 30, net, margin: 110, t: 2.4 },
-        ...{ winRate: 0.62, avgPaid: 5_900, pnl: net * 40_000 },
-        ...{ fees: 4 * DOLLAR, maxDrawdown: 9 * DOLLAR },
-        ...{ worstDay: -5 * DOLLAR, bestDay: 6 * DOLLAR },
-      },
+      stats: trialStats(net),
       verdict: net > 0 ? "could_be_luck" : "loses",
     })
   const unnamed = findVersion("learned-odds@4")

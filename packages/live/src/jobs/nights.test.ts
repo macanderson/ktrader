@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { rememberEarlierDays } from "../earlier-days"
 import { listIndexDays, readIndexDays, saveIndexDay } from "../index-days"
 import type { IndexDay } from "../index-days"
 import { addNights, readNights, readNightsState } from "../nights"
@@ -353,6 +354,33 @@ describe("runNights", () => {
     const days = await listIndexDays(store, "ETH")
     expect(days).toHaveLength(80)
     expect(days.at(-1)).toBe(NIGHT + 4 * DAY)
+  })
+
+  it("keeps the older days that the next earlier day rests on", async () => {
+    const [ether] = ETHER
+    if (!ether) return
+    const store = await lastNight(ETHER)
+    // The next one begins here. Its own night needs days up to then, and that of its first window one more behind.
+    const begins = NIGHT - 100 * DAY
+    const oldest = begins - DAYS_BEHIND_A_NIGHT * DAY
+    for (let to = oldest - 2 * DAY; to <= begins + 2 * DAY; to += DAY)
+      await saveIndexDay(store, ether.id, dayOf(ether, to))
+    const reached = { from: begins + DAY, empty: 0, failures: 0 }
+    await rememberEarlierDays(store, "KXETH15M", reached)
+    const clock = clockAt(NOW)
+    const oldDays = async (): Promise<number[]> => {
+      await run(store, clock, index(clock).openIndex)
+      const days = await listIndexDays(store, ether.id)
+      return days.filter((to) => to < NIGHT - 79 * DAY)
+    }
+    const kept = await oldDays()
+    expect([kept[0], kept.at(-1)]).toEqual([oldest, begins])
+    expect(kept).toHaveLength(DAYS_BEHIND_A_NIGHT + 1)
+
+    // From the first day of the series there is nowhere to go on to.
+    await rememberEarlierDays(store, "KXETH15M", { ...reached, empty: 7 })
+    clock.pass(DAY)
+    expect(await oldDays()).toEqual([])
   })
 
   it("leaves Kalshi to the job that is reading there", async () => {

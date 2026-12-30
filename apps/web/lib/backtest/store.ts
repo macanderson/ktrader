@@ -284,6 +284,7 @@ export function createBench({
           start: result.account.settings.start,
           end: result.account.end,
           days: result.account.days,
+          kScores: result.account.kScores,
         },
       }),
     })

@@ -176,6 +176,7 @@ describe("an account that trades a rule", () => {
         { ts: OPEN + 15 * MINUTE, worth: 100 * DOLLAR + 3 * WIN },
       ],
       range: null,
+      kScores: null,
     })
   })
 
@@ -2105,6 +2106,11 @@ describe("drawing the days again", () => {
     expect(drawDays(3, saying(0.4))).toEqual([1, 2, 0])
   })
 
+  it("draws as many days as are wanted, out of the days there are", () => {
+    expect(drawDays(3, saying(0.4), 5)).toEqual([1, 2, 0, 1, 2])
+    expect(drawDays(10, saying(0.55), 2)).toEqual([5, 6])
+  })
+
   /** A day that makes the account this many times what it was, whatever it was. */
   const grows =
     (times: number): DayOutcome =>
@@ -2160,11 +2166,15 @@ describe("drawing the days again", () => {
     expect(first.range).not.toBeNull()
     expect(again.range).toEqual(first.range)
     expect(other.range).not.toEqual(first.range)
+    expect(first.kScores).not.toBeNull()
+    expect(again.kScores).toEqual(first.kScores)
+    expect(first.kScores?.start).toBe(account.start)
     // Without a seed the run uses the same one every time.
     const [plain, same] = [trade(BUY, days, account), trade(BUY, days, account)]
     expect(plain.range).toEqual(same.range)
     // Nothing else depends on the seed.
-    expect({ ...other, range: null }).toEqual({ ...first, range: null })
+    const undrawn = { range: null, kScores: null }
+    expect({ ...other, ...undrawn }).toEqual({ ...first, ...undrawn })
 
     const { low, middle, high, profitable, paths } = first.range ?? {
       low: 0,

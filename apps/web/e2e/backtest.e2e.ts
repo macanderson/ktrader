@@ -190,7 +190,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(
     verdict.getByRole("heading", { name: strategyOf(opening).title })
   ).toBeVisible()
-  await expect(verdict.getByText("$100 became")).toBeVisible()
+  await expect(verdict.getByText("$100 became", { exact: true })).toBeVisible()
   await expect(
     verdict.getByText(plainDollars(money.end), { exact: true })
   ).toBeVisible()
@@ -311,7 +311,9 @@ test("works the same result out for other money, and counts no new try", async (
   await form.getByLabel("Start with").fill("2500")
   await again.click()
   const verdict = result(page)
-  await expect(verdict.getByText("$2,500 became")).toBeVisible()
+  await expect(
+    verdict.getByText("$2,500 became", { exact: true })
+  ).toBeVisible()
   const { end } = moneyOf(
     expected(1, { ...DEFAULT_ACCOUNT, start: 2_500 * DOLLAR })
   )
@@ -335,7 +337,9 @@ test("works the same result out for other money, and counts no new try", async (
   )
   await again.click()
   await expect(verdict).not.toContainText("Stakes followed the measured edge")
-  await expect(verdict.getByText("$2,500 became")).toBeVisible()
+  await expect(
+    verdict.getByText("$2,500 became", { exact: true })
+  ).toBeVisible()
   await expect(form).toContainText("This will be run number 2 on this data.")
   await page.screenshot({
     path: testInfo.outputPath("other-money.png"),
@@ -350,7 +354,9 @@ test("practices on made-up contracts without storage", async ({
   await page.goto(`${bare.origin}/backtest?practice`)
   await expect(main(page).getByText(/are made up for a test/)).toBeVisible()
   await runButton(page).click()
-  await expect(result(page).getByText("$100 became")).toBeVisible()
+  await expect(
+    result(page).getByText("$100 became", { exact: true })
+  ).toBeVisible()
   await expect(settings(page).getByRole("alert")).toHaveCount(0)
   await expect(settings(page)).toContainText(
     "This will be run number 2 on this data."
