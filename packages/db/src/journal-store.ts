@@ -34,6 +34,9 @@
  *   and nothing is sent. `ROOM_MS` is longer than an order can be on its way: Kalshi
  *   takes a request up to 30 seconds after its signature. So no order of this
  *   process arrives after the next one has read the books.
+ * - First move: for `FIRST_MOVE_MS` after the books of a bot without a journal were
+ *   taken over, every save waits too. The server may put that older version back,
+ *   and it reads nothing but the Blob store.
  * - Taken by somebody else: the Blob store refuses the copy and shows another
  *   holder. From then on this process writes nothing there. Its next save answers
  *   as it does after any lost lease, and `mayOpen` is false at once.
@@ -98,6 +101,9 @@ import { type JournalFiles, journalFiles } from "./journal-files"
 /** How much of the confirmed lease has to be left for a save that does not wait. Kalshi's 30 seconds, and some for clocks that differ. */
 export const ROOM_MS = 35_000
 
+/** How long the server may put the version from before back after a move: longer than the 10 minutes that a click lasts. */
+export const FIRST_MOVE_MS = 600_000
+
 /** What `recover` may need to know about books that may be incomplete. */
 export interface LostJournal {
   owner: BotOwner
@@ -144,6 +150,8 @@ interface Mark {
   holder: string
   seq: number
   savedTs: number
+  /** When a journal took over from a bot without one. Missing for books that never had such a bot. */
+  since?: number
 }
 
 /** The parts of `state.json` that matter here. All others are passed on as they are. */
@@ -168,7 +176,12 @@ const isStateText = shape<StateText>({
     outbox: listOf(isSignalEntry),
   }),
   journal: orMissing(
-    shape<Mark>({ holder: isId, seq: isAmount, savedTs: isMoment })
+    shape<Mark>({
+      holder: isId,
+      seq: isAmount,
+      savedTs: isMoment,
+      since: orMissing(isMoment),
+    })
   ),
 })
 
@@ -263,6 +276,8 @@ interface Held {
   /** The same end on the steady clock. Setting the computer's clock back does not move it. */
   confirmedBy: number
   readonly tail: LogTail
+  /** The mark's `since`. */
+  readonly since: number | undefined
   /** The Blob store's log holds another line where one of ours should go. */
   conflict: SignalConflict | null
   isCopying: boolean
@@ -461,7 +476,8 @@ class BotJournal {
     if (await this.completedNow(holder, expected)) return null
     this.names.add(holder)
     const seq = ++this.seq
-    const next = this.version(state, seq, outbox)
+    const since = this.takenFromPlain(expected)
+    const next = this.version(state, seq, outbox, since)
     // Without the file the Blob store has these books all the same.
     await this.keep(holder, next)
     // Measured from before the asking, so that a slow answer adds nothing.
@@ -487,6 +503,7 @@ class BotJournal {
       pending: null,
       ...ends,
       tail: { last: null },
+      since,
       conflict: null,
       isCopying: false,
       isLost: false,
@@ -519,7 +536,8 @@ class BotJournal {
     const next = this.version(
       state,
       seq,
-      state.signalBreak ? state.signals.outbox : changes.lines
+      state.signalBreak ? state.signals.outbox : changes.lines,
+      held.since
     )
     const isKept = await this.keep(held.holder, next)
     if (held.isLost) return null
@@ -540,6 +558,7 @@ class BotJournal {
       !isKept ||
       isReleased ||
       reach !== held.copiedReach ||
+      this.isFirstMove(held) ||
       // Looked at after the flush: that can take long, too.
       !this.hasRoom(held)
     ) {
@@ -554,6 +573,17 @@ class BotJournal {
     // The lines are in the outbox of what was copied, so whoever comes next adds them if this process does not.
     if (isReleased && this.held === held) this.held = null
     return localTag(seq)
+  }
+
+  private isFirstMove({ since }: Held): boolean {
+    return since !== undefined && this.options.now() - since < FIRST_MOVE_MS
+  }
+
+  /** The mark's `since` for a lease taken over the version `expected` in the Blob store. */
+  private takenFromPlain(expected: string | null): number | undefined {
+    if (expected === null || this.seen?.etag !== expected) return undefined
+    const { journal, lease } = this.seen.state
+    return journal?.holder === lease.holder ? journal.since : this.options.now()
   }
 
   /** The lines that wait once `state` is saved. */
@@ -584,10 +614,11 @@ class BotJournal {
   private version(
     state: StateText,
     seq: number,
-    outbox: readonly SignalEntry[]
+    outbox: readonly SignalEntry[],
+    since: number | undefined
   ): string {
     const { holder } = state.lease
-    const journal: Mark = { holder, seq, savedTs: this.options.now() }
+    const journal: Mark = { holder, seq, savedTs: this.options.now(), since }
     const signals = { ...state.signals, outbox }
     return JSON.stringify({ ...state, signals, journal })
   }
