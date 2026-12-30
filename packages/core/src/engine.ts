@@ -64,6 +64,43 @@ export type Intent =
   | { kind: "place"; request: Omit<OrderRequest, "clientId"> }
   | { kind: "cancel"; clientId: string; reason: string }
 
+/** What the account has on an exchange that is not the one of this gateway. */
+export interface CashPlace {
+  /** The number of that exchange: `MarketSpec.shard`. */
+  shard: number
+  cash: Micros
+  /** When that cash last changed, by Kalshi's clock and in whole seconds. */
+  changedTs: number
+}
+
+/** Cash that went from one exchange of the account to another, whoever asked for it. */
+export interface CashTransfer {
+  id: string
+  /** The name that whoever asked for it gave it. Null for one without. */
+  clientId: string | null
+  from: number
+  to: number
+  amount: Micros
+  status: "pending" | "complete" | "failed"
+  /** In whole seconds. */
+  createdTs: number
+}
+
+/** Moves cash between the exchanges of one account. Nothing here can take money out of the account. */
+export interface CashMover {
+  /** The newest hundred transfers, the newest first. */
+  transfers(): Promise<CashTransfer[]>
+  /**
+   * Asks for `amount` from the exchange `from` to come to the exchange of this gateway.
+   * The same `clientId` never moves anything twice. Null when it was taken in, or had
+   * been before: `transfers` says how it ends. One sentence when it was refused.
+   * Throws when nobody knows whether it arrived.
+   */
+  bring(
+    move: Pick<CashTransfer, "from" | "amount"> & { clientId: string }
+  ): Promise<string | null>
+}
+
 /**
  * Somewhere orders can go: the paper account, Kalshi's demo exchange or the real one.
  *
@@ -97,7 +134,9 @@ export interface OrderGateway {
   positions(): Promise<Position[]>
   balance(): Promise<Micros>
   /** Cash of the same account that `balance` leaves out, because the exchange keeps it where orders here cannot use it. A gateway without such a place, as on paper, leaves this out. */
-  cashElsewhere?(): Promise<Micros>
+  cashElsewhere?(): Promise<CashPlace[]>
+  /** Brings that cash here. Only for real money, and only in the main account: every other gateway leaves this out. */
+  readonly cashMover?: CashMover
   /** Calls back for every fill exactly once, and before the order that contains it. Returns the unsubscribe function. */
   onFill(listener: (fill: Fill) => void): () => void
   /** Calls back for every change of an order placed here, also after `place` has answered. */

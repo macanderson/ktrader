@@ -41,6 +41,8 @@ export type LogEvent =
   | "order_not_sent"
   | "exchange_reread"
   | "exchange_changed"
+  | "cash_moved"
+  | "cash_not_moved"
   | "position_taken"
   | "hand_trade"
   | "result_without_value"

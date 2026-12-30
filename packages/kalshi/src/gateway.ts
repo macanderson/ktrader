@@ -21,6 +21,8 @@ import type { Agent } from "node:http"
 
 import { PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
 import type {
+  CashMover,
+  CashPlace,
   Fill,
   Micros,
   Order,
@@ -164,6 +166,7 @@ export class KalshiGateway implements OrderGateway {
   /** As it was given. Null means the main account, and nobody asked for a check. */
   private readonly given: number | null
   private readonly subaccount: number
+  readonly cashMover?: CashMover
   /** The check of the key against `given`. Null until it is asked for, and after it failed. */
   private fit: Promise<void> | null = null
   private readonly portfolio: Portfolio
@@ -239,7 +242,13 @@ export class KalshiGateway implements OrderGateway {
       timeoutMs: this.timing.answerMs,
       tries: 2,
     })
-    this.portfolio = new Portfolio(rest, shard, subaccount)
+    const portfolio = new Portfolio(rest, shard, subaccount)
+    this.portfolio = portfolio
+    if (mode === "live" && subaccount === 0)
+      this.cashMover = {
+        transfers: () => this.reading(() => portfolio.transfers()),
+        bring: (move) => portfolio.bring(move),
+      }
     this.log = new OrderLog(this.now, {
       fill: (fill) => {
         // Until the start is over they belong to an earlier run.
@@ -792,7 +801,7 @@ export class KalshiGateway implements OrderGateway {
     return this.reading(() => this.portfolio.balance())
   }
 
-  cashElsewhere(): Promise<Micros> {
+  cashElsewhere(): Promise<CashPlace[]> {
     return this.reading(() => this.portfolio.cashElsewhere())
   }
 

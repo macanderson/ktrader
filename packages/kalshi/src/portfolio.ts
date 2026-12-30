@@ -5,7 +5,15 @@
  * needs a signature.
  */
 import { CONTRACT, formatQtyWire } from "@ktrader/core"
-import type { Micros, Order, OrderRequest, Position } from "@ktrader/core"
+import type {
+  CashMover,
+  CashPlace,
+  CashTransfer,
+  Micros,
+  Order,
+  OrderRequest,
+  Position,
+} from "@ktrader/core"
 
 import { wait } from "./budget"
 import {
@@ -19,16 +27,23 @@ import { isOk, KalshiError, worthRetrying } from "./rest"
 import type { Answer, Call, KalshiRest } from "./rest"
 import {
   asRow,
+  optional,
   readMoney,
   readNumber,
   readRows,
+  readSeconds,
   readText,
   readTime,
+  WireError,
 } from "./wire"
 import type { Row } from "./wire"
 
 /** The exchange that lists Kalshi's crypto markets, for whoever has not seen one yet. Afterwards `MarketSpec.shard` of the market counts. */
 export const CRYPTO_SHARD = 2
+
+const TRANSFERS = "/portfolio/intra_exchange_instance_transfers"
+/** Kalshi's name for the account that trades event contracts. Its other one is for perpetuals. */
+const EVENTS = "event_contract"
 
 export class Portfolio {
   /** Left out, Kalshi would mean exchange 0 when writing and all subaccounts when reading. */
@@ -139,7 +154,7 @@ export class Portfolio {
    * Cash of our subaccount on Kalshi's other exchanges. No order here can use it:
    * Kalshi takes only what lies on the exchange of the order's market.
    */
-  async cashElsewhere(): Promise<Micros> {
+  async cashElsewhere(): Promise<CashPlace[]> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")
     return readRows(body, "subaccount_balances")
       .filter(
@@ -147,7 +162,58 @@ export class Portfolio {
           readNumber(row, "subaccount_number") === this.subaccount &&
           readNumber(row, "exchange_index") !== this.shard
       )
-      .reduce((sum, row) => sum + readMoney(row, "balance"), 0)
+      .map((row) => ({
+        shard: readNumber(row, "exchange_index"),
+        cash: readMoney(row, "balance"),
+        changedTs: readSeconds(row, "updated_ts"),
+      }))
+  }
+
+  /** The newest hundred moves of cash between Kalshi's exchanges, the newest first. Those to and from the account for perpetuals are none. */
+  async transfers(): Promise<CashTransfer[]> {
+    const body = await this.rest.read(TRANSFERS, { query: { limit: 100 } })
+    return readRows(body, "transfers")
+      .filter((row) =>
+        ["source", "destination"].every((end) => readText(row, end) === EVENTS)
+      )
+      .map(transferFrom)
+  }
+
+  /**
+   * Moves cash of the main account from another of Kalshi's exchanges to this one:
+   * https://docs.kalshi.com/api-reference/portfolio/intra-account-transfer. Both ends
+   * are named here and nowhere else, so nothing that calls this can send money to
+   * another place. In a numbered subaccount Kalshi takes no `client_transfer_id`, so a
+   * lost answer could move the money twice there: that one is turned away. So is this
+   * exchange as the source: Kalshi reads that as a move between subaccounts.
+   */
+  async bring({
+    clientId,
+    from,
+    amount,
+  }: Parameters<CashMover["bring"]>[0]): Promise<string | null> {
+    if (this.subaccount !== 0 || from === this.shard)
+      throw new Error("Cash moves between the exchanges of the main account.")
+    const answer = await this.rest.send({
+      method: "POST",
+      path: "/portfolio/intra_exchange_instance_transfer",
+      body: {
+        client_transfer_id: clientId,
+        source: EVENTS,
+        destination: EVENTS,
+        source_exchange_shard: from,
+        destination_exchange_shard: this.shard,
+        // In hundredths of a cent.
+        amount: Math.floor(amount / 100),
+      },
+    })
+    // 409: Kalshi took one with this name in before.
+    if (isOk(answer) || answer.status === 409) return null
+    if (worthRetrying(answer))
+      throw new KalshiError(answer.message, answer.status, answer.code)
+    return answer.status === 403
+      ? `The bot's key may not move cash: at Kalshi it needs the scope "write" or "write::transfer". ${answer.message}`
+      : answer.message
   }
 
   /** The subaccounts that the key may use. A key that is locked to one is shown only that one. */
@@ -232,4 +298,19 @@ export class Portfolio {
 function accepted(answer: Answer): Answer {
   if (isOk(answer)) return answer
   throw new KalshiError(answer.message, answer.status, answer.code)
+}
+
+function transferFrom(row: Row): CashTransfer {
+  const status = readText(row, "status")
+  if (status !== "pending" && status !== "complete" && status !== "failed")
+    throw new WireError(`A transfer has the unknown status "${status}".`)
+  return {
+    id: readText(row, "transfer_id"),
+    clientId: optional(readText, row, "client_transfer_id"),
+    from: readNumber(row, "source_exchange_shard"),
+    to: readNumber(row, "destination_exchange_shard"),
+    amount: readMoney(row, "amount"),
+    status,
+    createdTs: readSeconds(row, "created_ts"),
+  }
 }

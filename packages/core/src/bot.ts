@@ -978,6 +978,10 @@ export interface BotStatusDetails {
   worth?: Micros
   /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it. Left out while there is none or nobody could ask. */
   cashElsewhere?: Micros
+  /** True for a bot that brings that cash to its own exchange during a run with real money, and that can read `moveCash` in the money settings. An older one takes settings with it for damaged and stays off. */
+  movesCash?: boolean
+  /** Why such a bot leaves that cash where it is, in one or two sentences. Left out while it is on its way or about to be. */
+  cashStuck?: string
   /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Without a run it is about the strategy that is assigned. Null when there is none, and for several strategies at once: each has its own in `legs`. */
   edge?: EdgeStatus | null
   /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
@@ -1075,6 +1079,11 @@ export const knowsOpenEnds = (
 export const knowsShares = (
   status: Pick<BotStatusDetails, "shares"> | null
 ): boolean => status === null || status.shares === true
+
+/** Whether a bot can read the setting for the cash on Kalshi's other exchanges. */
+export const knowsMoveCash = (
+  status: Pick<BotStatusDetails, "movesCash"> | null
+): boolean => status === null || status.movesCash === true
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({

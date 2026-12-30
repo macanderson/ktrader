@@ -100,7 +100,14 @@ export interface BotMoney {
   shares?: MoneyShares
   /** How the Kelly stake follows the edge that the bot's own trades bring in: `edge-track.ts`. Settings without it follow the edge the way a new account does. */
   edge?: EdgeFollowing
+  /** False for a bot that leaves the cash on Kalshi's other exchanges where it is. Left out, it brings that cash to the exchange of its markets while a run with real money is under way. */
+  moveCash?: boolean
 }
+
+/** Whether these settings let the bot bring the cash on Kalshi's other exchanges to the exchange that it trades on. */
+export const movesCash = (
+  money: Pick<BotMoney, "moveCash"> | null
+): boolean => money?.moveCash !== false
 
 /** How these settings follow the measured edge. */
 export const edgeFollowing = ({

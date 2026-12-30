@@ -30,6 +30,7 @@ import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
+import type { CashBooks } from "./cash-moves"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
@@ -130,6 +131,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   groups: string[]
   /** Which of Kalshi's exchanges these books are about: `MarketSpec.shard` of the markets that the bot trades. Read it with `shardOf`. Left out until the bot went to another one than `CRYPTO_SHARD`. */
   shard?: number
+  /** The cash that the bot brings to that exchange from the others: `cash-moves.ts`. Left out until there is something to note, and always on paper. */
+  cashMoves?: CashBooks
   /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
   edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
@@ -162,6 +165,7 @@ type Unread = Record<
   | "signalOf"
   | "groups"
   | "shard"
+  | "cashMoves"
   | "edge"
   | "counts"
   | "speed",
@@ -199,6 +203,27 @@ const isText = (value: unknown): value is string => typeof value === "string"
 
 const isShard = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+
+const isOpenMove = (value: unknown): value is CashBooks["open"] =>
+  isRecord(value) &&
+  typeof value.id === "string" &&
+  [value.from, value.to].every(isShard) &&
+  [value.amount, value.decidedTs].every(Number.isSafeInteger)
+
+/** What the bot noted about moves of cash. A note that cannot be read is left out: Kalshi's list of the transfers says what happened. */
+function cashBooksOf(value: unknown): CashBooks | null {
+  if (!isRecord(value)) return null
+  const { open, seen, left } = value
+  return {
+    open: isOpenMove(open) ? open : null,
+    seen: isText(seen) ? seen : null,
+    left: Object.fromEntries(
+      Object.entries(isRecord(left) ? left : {}).filter(
+        (one): one is [string, number] => Number.isSafeInteger(one[1])
+      )
+    ),
+  }
+}
 
 const isLimitChange = (value: unknown): value is LimitChange =>
   isRecord(value) && typeof value.ts === "number" && isRecord(value.limits)
@@ -332,12 +357,14 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
-  const { shard, ...others } = more
+  const { shard, cashMoves, ...others } = more
+  const moves = cashBooksOf(cashMoves)
   const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
       ...others,
       ...(isShard(shard) && { shard }),
+      ...(moves && { cashMoves: moves }),
       run: runOf(saved.run),
       unsaved,
       pastRuns,
