@@ -1,0 +1,156 @@
+/**
+ * Where the bot and the backtest differ on purpose, at the pace of the real bot: it
+ * looks four times a second, and an order needs a quarter of a second. The backtest
+ * gives every order the price of one second after its decision. Each test pins the size
+ * of one difference on made-up markets, so that a change of it is noticed.
+ */
+import type { Rule } from "@ktrader/core"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { describe, expect, it } from "vitest"
+
+import {
+  decisionsOf,
+  HALF_KELLY,
+  linesOf,
+  missingIn,
+  runBoth,
+  SAME_SECOND,
+  TEN_CONTRACTS,
+} from "./testing/replay-compare"
+import { madeUpDays } from "./testing/replay-markets"
+
+const ruleOf = (id: string): Rule => {
+  const version = STRATEGY_VERSIONS.find((one) => one.id === id)
+  if (!version) throw new Error(`There is no ${id} in the catalog.`)
+  return version.rule
+}
+const EVERY_MINUTE = ruleOf("learned-odds@2")
+const LONG = 240_000
+const DOLLARS = 1e6
+
+describe("a day of 96 windows, bought every minute", () => {
+  const day = madeUpDays({ seed: 1 })
+
+  it(
+    "sends the same 716 orders, and pays $1.11 less because it is there sooner",
+    async () => {
+      const { backtest, bot } = await runBoth(
+        day,
+        EVERY_MINUTE,
+        TEN_CONTRACTS,
+        { between: "line" }
+      )
+      expect(bot.orders).toHaveLength(716)
+      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+      const other = bot.orders.filter(
+        ({ filledAt }, i) => filledAt !== backtest.fills[i]?.price
+      )
+      expect(other).toHaveLength(42)
+      // The price moves a sixtieth of its way in a second, so it is never far off.
+      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(1.1068, 4)
+    },
+    LONG
+  )
+
+  it(
+    "decides the same with stakes that follow the money, and sizes them within half a percent",
+    async () => {
+      const { backtest, bot } = await runBoth(day, EVERY_MINUTE, HALF_KELLY, {
+        between: "line",
+      })
+      expect(bot.orders).toHaveLength(222)
+      expect(decisionsOf(bot.orders)).toEqual(decisionsOf(backtest.orders))
+      // Another price paid is another amount of money, and that is another size later on.
+      const off = bot.orders.map(({ qty }, i) =>
+        Math.abs(qty - (backtest.orders[i]?.qty ?? 0))
+      )
+      const all = bot.orders.reduce((sum, { qty }) => sum + qty, 0)
+      expect(off.reduce((sum, qty) => sum + qty, 0) / all).toBeLessThan(0.005)
+      expect(bot.end / backtest.account.end).toBeCloseTo(1, 2)
+    },
+    LONG
+  )
+})
+
+it(
+  "misses an order whose price has moved past its limit, where the backtest buys at the worse price",
+  async () => {
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1, windows: 24 }),
+      EVERY_MINUTE,
+      TEN_CONTRACTS,
+      { between: "line" },
+      SAME_SECOND
+    )
+    expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+    expect(bot.orders).toHaveLength(175)
+    expect(backtest.fills).toHaveLength(175)
+    const worse = bot.orders.map(({ book, price }, i) => {
+      const paid = backtest.fills[i]?.price ?? price
+      return book === "bid" ? paid > price : paid < price
+    })
+    expect(worse.filter(Boolean)).toHaveLength(6)
+    // It misses exactly those, and gets every other one at the price of the backtest.
+    expect(bot.orders.map(({ filledQty }) => filledQty === 0)).toEqual(worse)
+  },
+  LONG
+)
+
+describe("a rule that may buy at any moment", () => {
+  const quarterDay = madeUpDays({ seed: 1, windows: 24 })
+  const ONCE = ruleOf("learned-odds@1")
+
+  it(
+    "sends the same orders while a price holds for its whole minute",
+    async () => {
+      const { backtest, bot } = await runBoth(quarterDay, ONCE, HALF_KELLY)
+      expect(bot.orders).toHaveLength(24)
+      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+      expect(bot.end).toBe(backtest.account.end)
+    },
+    LONG
+  )
+
+  it(
+    "buys up to a minute earlier in 4 of 24 windows when the price moves inside a minute",
+    async () => {
+      const { backtest, bot } = await runBoth(quarterDay, ONCE, TEN_CONTRACTS, {
+        between: "line",
+      })
+      const [tested, sent] = [backtest.orders, bot.orders].map(linesOf)
+      expect(bot.orders).toHaveLength(24)
+      expect(missingIn(tested ?? [], sent ?? [])).toBe(4)
+      for (const { ticker, ts, lateMs } of bot.orders) {
+        const other = backtest.orders.find((one) => one.ticker === ticker)
+        expect(ts + lateMs).toBeLessThanOrEqual((other?.ts ?? 0) + 1_000)
+      }
+    },
+    LONG
+  )
+})
+
+it(
+  "puts out a waiting order again seconds after the last one ended, where the backtest sits out a minute or two",
+  async () => {
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1, kind: "above" }),
+      ruleOf("patient-favorite@1"),
+      TEN_CONTRACTS
+    )
+    expect(backtest.orders).toHaveLength(30)
+    expect(bot.orders).toHaveLength(35)
+    // The first order of every market is the same.
+    const firstOf = (orders: readonly { ticker: string }[]) =>
+      orders.filter(
+        ({ ticker }, i) =>
+          orders.findIndex((one) => one.ticker === ticker) === i
+      )
+    expect(linesOf(firstOf(bot.orders) as typeof bot.orders)).toEqual(
+      linesOf(firstOf(backtest.orders) as typeof backtest.orders)
+    )
+    // On these markets it buys the same number of times.
+    expect(bot.orders.filter(({ filledQty }) => filledQty > 0)).toHaveLength(24)
+    expect(backtest.fills).toHaveLength(24)
+  },
+  LONG
+)

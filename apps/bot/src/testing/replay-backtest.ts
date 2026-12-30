@@ -25,7 +25,7 @@ import type { Days } from "./replay-markets"
 /** One order to get in, from either side. */
 export interface SentOrder {
   ticker: string
-  /** When it was decided. */
+  /** The full minute it was decided for, or the moment itself for a backtest. A bot tells it by its own clock. */
   ts: number
   book: "bid" | "ask"
   /** Its limit, as a YES price. */

@@ -78,6 +78,8 @@ export interface BotRun {
   /** Every look is asked for twice in the same moment. */
   looksTwice?: boolean
   restart?: Restart
+  /** Other times than the bot has on its own, for example a shorter lease. */
+  timing?: TraderOptions["timing"]
   /** Puts something between the bot and its documents, for example a delay. */
   storeOf?: (store: DocumentStore) => DocumentStore
   /** For a store that takes its time: moves the timers of the test by so many milliseconds. */
@@ -145,7 +147,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       const place = gateway.place.bind(gateway)
       gateway.place = (request) => {
         const market = markets.find(({ ticker }) => ticker === request.ticker)
-        const decided = decidedAt(request.clientId) ?? clock
+        const decided = decidedAt(request.clientId) ?? clockAt(clock)
         const late = sinceTurn(MINUTE, market?.closeTs ?? 0, decided)
         orders.set(request.clientId, {
           clientId: request.clientId,
@@ -195,6 +197,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       shiftEndsTs: null,
       engine,
       open: open(holder),
+      ...(run.timing ? { timing: run.timing } : {}),
       trace: (line) => {
         trace.push({ ...line, ts: clock })
       },
@@ -208,10 +211,10 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   }
 
   let bot: ReturnType<typeof start> | null = start()
-  /** When this order was written into the books, in true time. */
+  /** When this order was written into the books, by the bot's own clock. */
   const decidedAt = (clientId: string): number | null => {
     const order: Order | undefined = bot?.trader.state?.ledger[clientId]?.order
-    return order ? order.createdTs - clockAheadMs : null
+    return order ? order.createdTs : null
   }
 
   await changeBotControl(documents, OWNER, clockAt(clock), () => ({
