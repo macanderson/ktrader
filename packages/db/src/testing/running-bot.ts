@@ -37,7 +37,7 @@ export interface RunningBot {
   documents: Record<string, unknown>
 }
 
-/** What the older bot did next, after a restart of its own: `apps/bot/src/running-bot.compat.test.ts`. */
+/** What the older bot did next on paper, after a restart of its own: `apps/bot/src/running-bot.compat.test.ts`. */
 export interface RunningPaperBot extends RunningBot {
   /** The odds of YES that its engine gave on both markets. */
   odds: number
@@ -55,6 +55,25 @@ export interface RunningPaperBot extends RunningBot {
   end: { runId: string; state: string; cash: number; pnlRun: number }
 }
 
+/** The same with real money. Its stand-in exchange already had the orders in the `ledger` of its state. */
+export interface RunningRealBot extends RunningBot {
+  odds: number
+  /** Minute by minute after `leftAt`: the market that ended, what was on offer in cents, and what the bot sent to the exchange. */
+  minutes: {
+    settles?: [ticker: string, result: "yes" | "no"]
+    prices: [ticker: string, bid: number, ask: number, contracts: number][]
+    orders: { ticker: string; book: string; price: number; qty: number }[]
+  }[]
+  end: {
+    runId: string
+    state: string
+    cash: number
+    pnlRun: number
+    /** What the exchange says the account holds. */
+    held: Record<string, number>
+  }
+}
+
 const saved = (side: "paper" | "real"): unknown =>
   JSON.parse(
     readFileSync(new URL(`running-bot/${side}.json`, import.meta.url), "utf8")
@@ -62,7 +81,8 @@ const saved = (side: "paper" | "real"): unknown =>
 
 export const runningPaperBot = (): RunningPaperBot =>
   saved("paper") as RunningPaperBot
-export const runningRealBot = (): RunningBot => saved("real") as RunningBot
+export const runningRealBot = (): RunningRealBot =>
+  saved("real") as RunningRealBot
 
 /** Puts the documents into a store as the older bot left them. */
 export async function leaveDocuments(

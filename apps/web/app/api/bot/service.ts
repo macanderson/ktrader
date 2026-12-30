@@ -29,6 +29,7 @@ import {
   knowsMoney,
   knowsShares,
   knowsOpenEnds,
+  planFor,
   planProblem,
   type Rule,
   type RunMode,
@@ -71,6 +72,7 @@ import {
   saveOwnTrade,
   setBotLimits,
   setBotMoney,
+  startOver,
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
@@ -595,6 +597,13 @@ function parseCommand(
         ? { kind: "assign", strategy }
         : BAD_REQUEST
     }
+    case "start_over": {
+      const { strategy } = sent
+      // With real money there is no account to open: it is the one at Kalshi.
+      return side === "paper" && isStrategyRef(strategy)
+        ? { kind: "start_over", strategy }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -614,6 +623,7 @@ function parseCommand(
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
   assign: false,
+  start_over: false,
   limits: false,
   money: false,
   paper_run: false,
@@ -699,6 +709,26 @@ function mustKnowRules(
     const gap = engineGap(status, rule)
     if (gap !== null) throw new Refused("old_bot", oldForStrategy(gap))
   }
+}
+
+/** The rule that a command names. */
+async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
+  const rule = await ruleOf(strategy, tools)
+  if (rule === null)
+    throw new Refused(
+      "no_such_strategy",
+      "This strategy is not there any more. Load the page again and choose another one."
+    )
+  return rule
+}
+
+/** A paper account trades paper money. A bot that is set to another place stays there. */
+function mustBeOnPaper({ mode }: BotControl, what: string): void {
+  if (mode !== "paper")
+    throw new Refused(
+      "not_paper",
+      `${what} is for paper money, and this bot is set to trade with ${mode === "live" ? "real money" : MODE_WORDS[mode]}.`
+    )
 }
 
 /** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
@@ -792,11 +822,7 @@ async function carryOut(
     case "paper_run": {
       const control = await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
-      if (control.mode !== "paper")
-        throw new Refused(
-          "not_paper",
-          `The paper run is for paper money, and this bot is set to trade with ${control.mode === "live" ? "real money" : MODE_WORDS[control.mode]}.`
-        )
+      mustBeOnPaper(control, "The paper run")
       const problem = planProblem(PAPER_RUN_PLAN)
       if (problem !== null) throw new Refused("bad_plan", problem)
       if (!keepsPaperRun({ status }))
@@ -812,15 +838,24 @@ async function carryOut(
       break
     }
     case "assign": {
-      const rule = await ruleOf(command.strategy, tools)
-      if (rule === null)
-        throw new Refused(
-          "no_such_strategy",
-          "This strategy is not there any more. Load the page again and choose another one."
-        )
+      const rule = await ruleNamed(command.strategy, tools)
       mustKnowRules(await readBotStatus(store, viewer), [rule])
       await controlNow(store, viewer)
       await assignRule(store, viewer, now, rule)
+      break
+    }
+    case "start_over": {
+      const rule = await ruleNamed(command.strategy, tools)
+      const problem = planProblem(planFor(rule))
+      if (problem !== null) throw new Refused("bad_plan", problem)
+      mustBeOnPaper(await controlNow(store, viewer), "A new paper account")
+      const status = await readBotStatus(store, viewer)
+      // The change holds money settings, limits that are off, and a permission without an end.
+      if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
+      if (!knowsOpenEnds(status))
+        throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
+      mustKnowRules(status, [rule])
+      await startOver(store, viewer, now, rule)
       break
     }
     case "clear": {

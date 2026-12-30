@@ -20,7 +20,12 @@ import type {
   Refusal,
 } from "./api"
 import { expectsTurn, waitsForResult } from "./reading"
-import { positionWords, startStrategyName, untilWords } from "./words"
+import {
+  NEW_ACCOUNT_OPENS,
+  positionWords,
+  startStrategyName,
+  untilWords,
+} from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
 export type Reply<T> =
@@ -116,6 +121,8 @@ export const doneWords = (
           : knowsOpenEnds(reading.status)
             ? `${startStrategyName(reading)} is assigned. The bot changes over within seconds.`
             : `${startStrategyName(reading)} is assigned. The bot ends its run, and trades it once you start it again.`
+      case "start_over":
+        return `The bot is started on ${startStrategyName(reading)}. ${NEW_ACCOUNT_OPENS}`
       case "stop":
         // What the bot's commands say now, which is not always what was asked for.
         return command.sells === undefined

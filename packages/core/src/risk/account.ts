@@ -9,7 +9,7 @@
  * rounding from one fill of an order to the next, so they are recorded, not
  * worked out again.
  */
-import { cashChange, tradeFee } from "../fees"
+import { cashChange, feePerContract, tradeFee } from "../fees"
 import type { Liquidity } from "../fees"
 import { paidFor } from "../market"
 import type { Ending, FeeSchedule } from "../market"
@@ -20,6 +20,13 @@ import type { Micros, Price, Qty } from "../units"
 
 /** What the Bitcoin series charge: 7% of price × (1 − price) for an order that trades at once. */
 export const STANDARD_FEES: FeeSchedule = { kind: "quadratic", multiplier: 1 }
+
+/**
+ * What the market with this ticker charges. Kalshi can change it at any time, for a
+ * series or for one event. Undefined for a market that nobody knows: the orders on it
+ * are counted with the usual fees.
+ */
+export type FeesOf = (ticker: string) => FeeSchedule | undefined
 
 /**
  * Room for rounding. Every fill can cost up to a hundredth of a cent more than
@@ -60,6 +67,26 @@ export function feeOnFill(
   const direction = book === "bid" ? -1 : 1
   const fee = tradeFee(price, qty, schedule, liquidity)
   return direction * price * qty - cashChange(price, qty, fee, direction)
+}
+
+/** The most that rounding takes from one fill, or gives back with it: a hundredth of a cent of the balance and a millionth of a dollar of the fee. */
+const MOST_ROUNDED: Micros = 101
+
+/**
+ * How much of a fill's fee is rounding. In micro-dollars, and no whole number. On an
+ * order of a hundredth of a contract it is up to a cent for each contract, which says
+ * nothing about the price or the odds. Below zero for a fill with which Kalshi gives
+ * back what it had rounded away on earlier fills of the order.
+ *
+ * What is more than rounding can take is a fee that the market charges and that
+ * `schedule` does not know yet. That part is no rounding.
+ */
+export function roundingIn(
+  { price, qty, maker, fee }: Pick<Fill, "price" | "qty" | "maker" | "fee">,
+  schedule: FeeSchedule
+): number {
+  const exact = feePerContract(price, schedule, maker ? "maker" : "taker") * qty
+  return Math.min(MOST_ROUNDED, Math.max(-MOST_ROUNDED, fee - exact))
 }
 
 /** What `part` of `held` contracts cost, rounded down. Done in two steps, so that no number gets too large to be exact. */
@@ -369,30 +396,34 @@ export type OpenOrder = Order & {
  * The most one market can still lose from here: the worse of the two results,
  * with every open order filled that would hurt in it. Every order is counted at
  * the full fee, although a waiting order usually pays none.
+ *
+ * @param fees What this market charges.
  */
 export function marketRisk(
   position: Pick<Position, "qty" | "cost">,
-  orders: readonly Omit<RiskOrder, "ticker">[]
+  orders: readonly Omit<RiskOrder, "ticker">[],
+  fees: FeeSchedule
 ): Micros {
-  const counted = worstCase(position, whatCanTrade(position.qty, orders))
+  const counted = worstCase(position, whatCanTrade(position.qty, orders), fees)
   if (!orders.some(({ reduceOnly }) => reduceOnly === true)) return counted
   // An order that only closes never counts for more than one that can also open.
   // Counted in parts it would now and then, by a fee that is rounded up twice.
   const plain = orders.map((order) => ({ ...order, reduceOnly: false }))
-  return Math.min(counted, worstCase(position, whatCanTrade(0, plain)))
+  return Math.min(counted, worstCase(position, whatCanTrade(0, plain), fees))
 }
 
 /** The worse of the two results, with every part filled that would hurt in it. */
 function worstCase(
   position: Pick<Position, "qty" | "cost">,
-  parts: readonly OpenPart[]
+  parts: readonly OpenPart[],
+  fees: FeeSchedule
 ): Micros {
   let ifYes = position.cost - Math.max(0, position.qty) * PRICE_ONE
   let ifNo = position.cost - Math.max(0, -position.qty) * PRICE_ONE
   for (const part of parts) {
     const { book, price, open, after } = part
     const fee = (at: Price): Micros =>
-      tradeFee(at, open, STANDARD_FEES, "taker") + roomFor(open)
+      tradeFee(at, open, fees, "taker") + roomFor(open)
     const sign = book === "bid" ? 1 : -1
     if (after === null) {
       // A bid loses its price when NO wins and gains the rest when YES does. An offer is the mirror image.
@@ -500,9 +531,11 @@ function whatCanTrade(
   return parts
 }
 
+/** The most that everything open can still lose, each market at the fees that it charges. */
 export function totalRisk(
   positions: readonly Position[],
-  orders: readonly RiskOrder[]
+  orders: readonly RiskOrder[],
+  feesOf: FeesOf
 ): Micros {
   const tickers = new Set([
     ...positions.map((position) => position.ticker),
@@ -513,7 +546,8 @@ export function totalRisk(
       marketRisk(
         positions.find((position) => position.ticker === ticker) ??
           flatPosition(ticker),
-        orders.filter((order) => order.ticker === ticker)
+        orders.filter((order) => order.ticker === ticker),
+        feesOf(ticker) ?? STANDARD_FEES
       )
     )
   )

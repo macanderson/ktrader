@@ -1,4 +1,4 @@
-import { DOLLAR } from "@ktrader/core/units"
+import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { MAX_TRADE_FIELD, SIZING_FIELDS } from "../../app/bot/money"
@@ -46,6 +46,21 @@ describe("the registry", () => {
   it("starts every setting with a value that it accepts itself", () => {
     for (const field of SETTING_FIELDS)
       expect(isValid(field, field.default), field.key).toBe(true)
+  })
+
+  it("ends no amount before the number that can still be counted exactly", () => {
+    const ends = SETTING_FIELDS.flatMap((field) =>
+      field.type === "money" || field.type === "percent"
+        ? [[field.key, field.max]]
+        : []
+    )
+    expect(ends).toEqual([
+      ["bankroll", MOST_CASH],
+      ["risk", Number.MAX_SAFE_INTEGER],
+      ["maxTrade", MOST_CASH],
+    ])
+    for (const [key, most] of ends)
+      expect(Number.isSafeInteger(most), String(key)).toBe(true)
   })
 
   it("starts with $100, and with the share of the Kelly stake that the bot starts with", () => {
@@ -121,6 +136,8 @@ describe("money", () => {
     ["25.", 25 * DOLLAR],
     ["1", DOLLAR],
     ["10,000,000", 10_000_000 * DOLLAR],
+    ["10,000,000.01", 10_000_000 * DOLLAR + DOLLAR / 100],
+    ["9,007,199,254.74", MOST_CASH],
   ])("reads %s", (typed, value) => {
     expect(parseAmount(field, typed)).toEqual({ value })
   })
@@ -132,8 +149,10 @@ describe("money", () => {
     ["1e3", "Enter an amount such as 1,000 or 250.50."],
     ["2.505", "Enter at most 2 digits after the point."],
     ["0.99", "Enter at least $1."],
-    ["10000000.01", "Enter at most $10,000,000."],
-    ["9".repeat(40), "Enter at most $10,000,000."],
+    // Where sums can no longer be counted to the cent.
+    ["9007199254.75", "Enter at most $9,007,199,254.74."],
+    ["10,000,000,000", "Enter at most $9,007,199,254.74."],
+    ["9".repeat(40), "Enter at most $9,007,199,254.74."],
   ])("says what is wrong with %j", (typed, problem) => {
     expect(parseAmount(field, typed)).toEqual({ problem })
   })
@@ -156,6 +175,15 @@ describe("money that may be left out", () => {
     expect(parseAmount(field, "0")).toEqual({
       problem: "Enter at least $0.01.",
     })
+  })
+
+  it("may be as large as sums can be counted, and storage gives it back", () => {
+    expect(parseAmount(field, "9,007,199,254.74")).toEqual({ value: MOST_CASH })
+    expect(validSettings({ maxTrade: MOST_CASH, bankroll: MOST_CASH })).toEqual(
+      { maxTrade: MOST_CASH, bankroll: MOST_CASH }
+    )
+    const more = MOST_CASH + DOLLAR / 100
+    expect(validSettings({ maxTrade: more, bankroll: more })).toEqual({})
   })
 })
 

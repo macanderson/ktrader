@@ -17,15 +17,15 @@ import { feePerContract, tradeFee } from "./fees"
 import type { FeeSchedule, MarketSpec, Side } from "./market"
 import type { OrderRequest, Position, RiskLimits } from "./orders"
 import type { Account } from "./risk/account"
-import {
-  drawdown,
-  openAccount,
-  openPositions,
-  pnlOnDay,
-  STANDARD_FEES,
-  totalPnl,
-} from "./risk/account"
+import { openAccount, openPositions, STANDARD_FEES } from "./risk/account"
 import { fitOrder } from "./risk/fit"
+import {
+  bookedBase,
+  bookedLosses,
+  followMoney,
+  inRealMoney,
+} from "./risk/loss-base"
+import type { LossBase, LostSoFar } from "./risk/loss-base"
 import type { Rule } from "./rule"
 import type { EntrySizer } from "./rules/signal"
 import {
@@ -40,6 +40,7 @@ import {
   CONTRACT,
   cost,
   DOLLAR,
+  MOST_QTY,
   opposite,
   PRICE_ONE,
   priceFromCents,
@@ -130,10 +131,11 @@ export const DEFAULT_MONEY: BotMoney = {
 }
 
 /**
- * The limits that go with `DEFAULT_MONEY`. None of them is an amount of money:
- * the owner sets those, as sums or as shares of the account. What is left says
- * how old a price may be, how close to the close the bot still buys, and how
- * many orders it sends.
+ * The limits that go with `DEFAULT_MONEY`. None of them is an amount of money or a
+ * number of orders: the owner sets those, and an amount can be a share of the
+ * account. What is left says how old a price may be, and how close to the close the
+ * bot still buys. Only a start that opens an account writes them, the first one or
+ * the next one after a paper run. A bot that has limits keeps the ones it has.
  */
 export const PAPER_LIMITS: RiskLimits = {
   maxOrderContracts: null,
@@ -142,8 +144,8 @@ export const PAPER_LIMITS: RiskLimits = {
   maxDailyLoss: null,
   maxTotalLoss: null,
   maxDrawdown: null,
-  maxOrdersPerMinute: 60,
-  maxOpenOrders: 20,
+  maxOrdersPerMinute: null,
+  maxOpenOrders: null,
   maxQuoteAgeMs: 5_000,
   minSecondsToClose: 5,
 }
@@ -157,19 +159,8 @@ export const REAL_MONEY: BotMoney = {
   maxTrade: null,
 }
 
-/** The limits that go with `REAL_MONEY`. The owner can set each of them or take it away. */
-export const REAL_LIMITS: RiskLimits = {
-  maxOrderContracts: null,
-  maxMarketLoss: null,
-  maxOpenLoss: null,
-  maxDailyLoss: null,
-  maxTotalLoss: null,
-  maxDrawdown: null,
-  maxOrdersPerMinute: null,
-  maxOpenOrders: null,
-  maxQuoteAgeMs: 5_000,
-  minSecondsToClose: 5,
-}
+/** The limits that go with `REAL_MONEY`: the same as on paper, so that paper shows what real money would do. */
+export const REAL_LIMITS: RiskLimits = { ...PAPER_LIMITS }
 
 /** Whether settings start a new paper account: when they ask for one, or for another amount of money. */
 export const opensAccount = (
@@ -229,8 +220,8 @@ const SAMPLE_RULES: Record<
   },
 }
 
-/** The contracts that one order may hold at least, when a preset is asked for in sums. */
-const MOST_CONTRACTS = 10_000
+/** The lowest price that Kalshi takes, a tenth of a cent. */
+const LOWEST_PRICE: Price = 10
 
 /**
  * A whole set of sizes and loss limits. The limits that are no amounts of money
@@ -300,9 +291,11 @@ export function moneyPreset(
         limits.maxOrderContracts &&
         Math.max(
           limits.maxOrderContracts,
-          MOST_CONTRACTS,
-          // Enough for the largest trade, also at ten cents a contract.
-          Math.ceil((10 * of(shares.max)) / DOLLAR)
+          // All that the largest trade can buy, however little a contract costs.
+          Math.min(
+            Math.ceil(of(shares.max) / cost(LOWEST_PRICE, CONTRACT)),
+            Math.floor(MOST_QTY / CONTRACT)
+          )
         ),
       maxMarketLoss: of(shares.market),
       maxOpenLoss: of(shares.open),
@@ -319,7 +312,7 @@ export const accountValue = (
   open: readonly Pick<Position, "cost">[]
 ): Micros => open.reduce((sum, one) => sum + one.cost, cash)
 
-/** What the account was worth at the moments that the shares count from. */
+/** What the account was worth at the moments that the shares count from, in the money that is there now. */
 export interface AccountWorth {
   /** Right now: the cash, and what is open at what it cost. */
   now: Micros
@@ -335,14 +328,73 @@ export interface AccountWorth {
  * The worth of an account now and at the three moments that its losses are
  * counted from. Profit moves the worth cent for cent, so each of them is the
  * worth now with the profit since then taken back out.
+ *
+ * @param kept What the losses are measured against once money moved (`followMoney`).
  */
-export function accountWorth(account: Account, now: number): AccountWorth {
+export function accountWorth(
+  account: Account,
+  now: number,
+  kept: LossBase | null = null
+): AccountWorth {
   const worth = accountValue(account.cash, openPositions(account))
+  // The day may have changed since it was kept.
+  const base =
+    followMoney(kept, account, account, now) ?? bookedBase(account, now)
   return {
     now: worth,
-    dayStart: worth - pnlOnDay(account, now),
-    runStart: worth - totalPnl(account),
-    best: worth + drawdown(account),
+    dayStart: inRealMoney(base, worth, base.day.worth),
+    runStart: inRealMoney(base, worth, base.run),
+    best: inRealMoney(base, worth, base.best),
+  }
+}
+
+/**
+ * What was lost so far, for each loss limit in the way that it was set. A sum counts
+ * every cent as it was booked. A share counts in the money that is there now, so
+ * money that is paid in or taken out alone never brings a loss nearer to its limit.
+ */
+export function lossesCounted(
+  account: Account,
+  money: Pick<BotMoney, "shares"> | null,
+  worth: AccountWorth,
+  now: number
+): LostSoFar {
+  const shares = money?.shares ?? {}
+  const booked = bookedLosses(account, now)
+  return {
+    day:
+      shares.maxDailyLoss === undefined
+        ? booked.day
+        : worth.dayStart - worth.now,
+    total:
+      shares.maxTotalLoss === undefined
+        ? booked.total
+        : worth.runStart - worth.now,
+    best:
+      shares.maxDrawdown === undefined ? booked.best : worth.best - worth.now,
+  }
+}
+
+/**
+ * The limits as they stand beside the losses that were booked. A part of a booked
+ * loss went out with the money, and a share does not count it any more. So the books
+ * may show that much more before the limit is reached.
+ */
+export function limitsBeside(
+  booked: LostSoFar,
+  limits: RiskLimits,
+  counted: LostSoFar
+): RiskLimits {
+  const beside = (
+    limit: Micros | null,
+    name: keyof LostSoFar
+  ): Micros | null =>
+    limit === null ? null : limit + Math.max(0, booked[name] - counted[name])
+  return {
+    ...limits,
+    maxDailyLoss: beside(limits.maxDailyLoss, "day"),
+    maxTotalLoss: beside(limits.maxTotalLoss, "total"),
+    maxDrawdown: beside(limits.maxDrawdown, "best"),
   }
 }
 
@@ -427,7 +479,12 @@ export interface StakeShares {
  * A new way to size is a new field here. What a field means never changes.
  */
 export interface SizeChoices {
-  /** To the hundredth of a contract, and one hundredth at least, also where the size in the rule trades. Absent: whole contracts, and a stake below one contract buys nothing. */
+  /**
+   * To the hundredth of a contract, and one hundredth at least, also where the size in
+   * the rule trades. Cash that does not cover an order buys the part that it covers.
+   * Absent: whole contracts, a stake below one contract buys nothing, and the size in a
+   * rule is bought whole or not at all.
+   */
   hundredths?: true
   /** A Kelly stake follows the measured edge the way the money settings say. Absent: it never does. */
   followsEdge?: true
@@ -495,6 +552,9 @@ export interface StakeCase {
  * the price the rule saw, so the largest trade is counted at the most the order
  * may pay. Then no fill makes the trade larger than the owner set.
  *
+ * No size is above `MOST_QTY`, where the dollars that it pays out can no longer be
+ * counted. An order for more could not be checked, so it would not go out at all.
+ *
  * A Kelly stake is what one result may cost, however many trades it takes to get
  * there. So what is already held on the same side of the same contract comes off
  * it. Without that, a rule that buys every minute would bet it many times over.
@@ -548,7 +608,8 @@ export function stakeQty(
     maxTrade === null
       ? Infinity
       : buys(maxTrade, sizes.boundAtLimit ? eachAtMost : each)
-  const qty = Math.min(Math.max(wanted, least), most)
+  const countable = Math.floor(MOST_QTY / step) * step
+  const qty = Math.min(Math.max(wanted, least), most, countable)
   return qty >= 1 ? qty : 0
 }
 

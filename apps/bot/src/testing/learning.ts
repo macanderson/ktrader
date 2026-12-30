@@ -1,19 +1,28 @@
 /** What the nightly learning leaves in the store, for a test that needs it there. */
 import { PARTS } from "@ktrader/core/learning/trust"
+import type { Learned } from "@ktrader/core/learning/trust"
 import type { DocumentStore } from "@ktrader/db"
 
-/** Leaves what was learned about Bitcoin's 15-minute contracts from everything that closed by `through`. */
-export async function leaveLearning(
-  store: DocumentStore,
-  through: number
-): Promise<void> {
-  const evidence = PARTS.map(() => ({ weight: 1, pull: 0, luck: 0 }))
-  await store.write(
-    "trust/KXBTC15M.json",
-    JSON.stringify({
-      through,
-      learned: { first: 1, day: 1, before: evidence, today: evidence },
-      nights: [],
-    })
-  )
+const evidence = PARTS.map(() => ({ weight: 1, pull: 0, luck: 0 }))
+/** One day long ago, which says nothing about our odds. */
+const NOTHING_NEW: Learned = {
+  first: 1,
+  day: 1,
+  before: evidence,
+  today: evidence,
 }
+
+/**
+ * Leaves what was learned about the contracts of one series from everything that
+ * closed by `through`. Bitcoin's 15-minute ones unless another series is named.
+ */
+export const leaveLearning = (
+  store: DocumentStore,
+  through: number,
+  learned: Learned = NOTHING_NEW,
+  series = "KXBTC15M"
+): Promise<unknown> =>
+  store.write(
+    `trust/${series}.json`,
+    JSON.stringify({ through, learned, nights: [] })
+  )

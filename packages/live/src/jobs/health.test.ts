@@ -162,6 +162,21 @@ describe("jobsHealth", () => {
     ])
   })
 
+  it("names the coins whose nightly numbers are old", async () => {
+    const nights = (of: Record<string, number>) =>
+      store.write("jobs/nights.json", JSON.stringify({ nights: of, stuck: {} }))
+    const yesterday = TODAY - 24 * HOUR
+    // The night of today is there minutes after midnight. Three hours later somebody should look.
+    await nights({ BTC: yesterday, ETH: yesterday })
+    expect((await look(TODAY + 2 * HOUR)).late).not.toContain("nights")
+    await nights({ BTC: TODAY, ETH: yesterday, SOL: yesterday - 24 * HOUR })
+    const health = await look()
+    expect(health.late).toEqual(["nights"])
+    expect(health.problems).toEqual([
+      "The nightly numbers of Ethereum, Solana are old. The oldest are from 2026-12-26 00:00 UTC.",
+    ])
+  })
+
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {
     const shard = async (dayEnd: number, missingEvents?: number) => ({
       ...(await saveShard(store, "btc-15m", [windowAt(dayEnd)])),

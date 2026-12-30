@@ -345,6 +345,30 @@ describe("the parts of a rule", () => {
       )
   })
 
+  it("say a large size so that it can be read, and money in dollars and cents", () => {
+    expect(
+      say("Size", { size: { kind: "contracts", contracts: 250_000 } })
+    ).toBe("250,000 contracts")
+    expect(say("Size", { size: { kind: "dollars", dollars: 1_234.5 } })).toBe(
+      "$1,234.50"
+    )
+    expect(say("Size", { size: { kind: "dollars", dollars: 0.5 } })).toBe(
+      "$0.50"
+    )
+    const size = { kind: "kelly", fraction: 1.5 } as const
+    expect(
+      say("Size", { size: { ...size, bankroll: 2_000_000, cap: null } })
+    ).toBe("1.5 times the Kelly stake for a bankroll of $2,000,000")
+  })
+
+  it("say a large number of buys so that it can be read", () => {
+    expect(say("How often", { maxEntries: 1_200, cooldown: 1 })).toBe(
+      "Up to 1,200 times per contract, 1 s apart"
+    )
+    const turns = { every: 30, maxEntries: 1_200, cooldown: 0 }
+    expect(say("How often", turns)).toContain("up to 1,200 orders per contract")
+  })
+
   it("say how often", () => {
     expect(say("How often")).toBe("Once per contract")
     expect(say("How often", { maxEntries: 3, cooldown: 120 })).toBe(

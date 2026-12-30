@@ -37,6 +37,24 @@ describe("EquityChart beside a table of its own", () => {
   })
 })
 
+describe("EquityChart at zero", () => {
+  const caption = (pnl: number, start?: number) =>
+    /<figcaption.*?<\/figcaption>/.exec(
+      renderToStaticMarkup(
+        <EquityChart points={[{ ts: OPEN, pnl }]} start={start} />
+      )
+    )?.[0] ?? ""
+
+  it("gives an amount that reads as nothing no colour of a win or a loss", () => {
+    for (const pnl of [0, 4_000, -4_000]) {
+      expect(caption(pnl)).toContain(">$0.00<")
+      expect(caption(pnl)).not.toMatch(/text-(up|down)/)
+    }
+    expect(caption(6_000)).toMatch(/text-up[^>]*>\+\$0\.01</)
+    expect(caption(-6_000)).toMatch(/text-down[^>]*>−\$0\.01</)
+  })
+})
+
 describe("EquityChart of an account", () => {
   it("says what the account was worth, without a sign", () => {
     const markup = renderToStaticMarkup(

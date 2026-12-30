@@ -24,7 +24,7 @@ import {
   recordResult,
   totalRisk,
 } from "../risk/account"
-import type { Account } from "../risk/account"
+import type { Account, FeesOf } from "../risk/account"
 import type { LiveEvent } from "../stream"
 import { isValidPrice } from "../ticks"
 import type { Price, Qty } from "../units"
@@ -202,7 +202,8 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     const orders = open
       .filter((one) => one.order.status === "resting")
       .map((one) => one.order)
-    return totalRisk(held, [...orders, order]) > account.cash + paid
+    const feesOf: FeesOf = (ticker) => markets.get(ticker)?.spec.fees
+    return totalRisk(held, [...orders, order], feesOf) > account.cash + paid
       ? "There is not enough cash."
       : null
   }

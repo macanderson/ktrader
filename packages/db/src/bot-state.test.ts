@@ -1,4 +1,4 @@
-import { CONTRACT, DOLLAR } from "@ktrader/core"
+import { CONTRACT, DOLLAR, MOST_QTY, type SignalLine } from "@ktrader/core"
 import { openAccount, recordFill } from "@ktrader/core/risk/account"
 import { noteFill, startOrder } from "@ktrader/core/risk/order-machine"
 import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
@@ -6,7 +6,7 @@ import { market } from "@ktrader/core/sim/testing"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
-import { NO_SIGNALS } from "./bot-signals"
+import { chainSignal, NO_SIGNALS } from "./bot-signals"
 import {
   type BotSaved,
   readBotState,
@@ -331,6 +331,41 @@ describe("the bot's saved state", () => {
       etag,
       problem: null,
     })
+  })
+
+  it("is saved with an order as large as contracts can be counted, because a bot that cannot save sends nothing", async () => {
+    const line: SignalLine = {
+      kind: "signal",
+      ts: NOW,
+      runId: "r1",
+      ticker: TICKER,
+      closeTs: NOW + 300_000,
+      side: "yes",
+      reason: "A test.",
+      quote: { ts: NOW, bid: 100, bidQty: 0, ask: 200, askQty: 0 },
+      book: null,
+      model: 0.5,
+      blended: 0.5,
+      index: 50_000,
+      order: {
+        clientId: "r1-T-1",
+        book: "bid",
+        price: 100,
+        qty: MOST_QTY,
+        expiresTs: null,
+      },
+      refused: null,
+    }
+    const entry = chainSignal(NO_SIGNALS, line)
+    const head = { seq: entry.seq, hash: entry.hash }
+    const { signals } = fresh()
+    const saved: BotSaved = {
+      ...busy(),
+      lease,
+      signals: { ...signals, head, outbox: [entry] },
+    }
+    await replaceBotState(store, owner, saved, null)
+    expect((await readBotState(store, owner)).saved).toEqual(saved)
   })
 
   it("keeps what a turn that bids first has decided, at every moment of the turn", async () => {

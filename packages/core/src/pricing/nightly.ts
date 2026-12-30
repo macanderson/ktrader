@@ -20,6 +20,7 @@
  * Nothing here reads a clock or a store. A scheduled job keeps the minutes and
  * the nights and hands them over as data, the way the trust is handed over.
  */
+import type { MarketBars } from "../backtest"
 import type { Learned } from "../learning/trust"
 import { leastSquares } from "../math/least-squares"
 import { squaredMoves } from "../readings"
@@ -338,8 +339,45 @@ export const modelOn = (
   { hours, minutes, horizons }: ModelNight
 ): CoinModel => ({ ...model, hours, minutes, horizons })
 
-/** Where the numbers behind a rule's odds come from: `"nightly"`, or left out for the fixed ones and for a rule without odds. */
-export const numbersOf = ({
-  entry,
-}: Pick<Rule, "entry">): "nightly" | undefined =>
+/** Where the numbers behind the odds come from. Undefined for the coin's fixed ones. */
+export type Numbers = "nightly" | undefined
+
+/** What a rule asks for. A rule that reads no odds of ours asks for nothing. */
+export const numbersOf = ({ entry }: Pick<Rule, "entry">): Numbers =>
   entry.kind === "edge" ? entry.numbers : undefined
+
+/**
+ * A past market with the odds from the numbers of each night in place of the usual
+ * ones. Null when they are not at hand. One that has them in place already is given
+ * back as it is.
+ */
+export function onNightly(market: MarketBars): MarketBars | null {
+  if (market.numbers === "nightly") return market
+  const { nightly, ...bars } = market
+  return nightly ? { ...bars, ...nightly, numbers: "nightly" } : null
+}
+
+/**
+ * Past markets with the odds from these numbers in place. Every test of a rule starts
+ * here, with `numbersOf` the rule. It does no harm to call this twice.
+ *
+ * A market whose odds from these numbers are not at hand has none. Odds from other
+ * numbers would make it a test of another strategy.
+ */
+export const marketsWith = (
+  numbers: Numbers,
+  markets: readonly MarketBars[]
+): MarketBars[] =>
+  markets.map((market) => {
+    if (market.numbers === numbers) return market
+    const known = numbers === "nightly" ? onNightly(market) : null
+    if (known) return known
+    const { numbers: _, nightly: __, ...bars } = market
+    return {
+      ...bars,
+      odds: new Uint16Array(bars.odds.length),
+      expectedMove: null,
+      lastWindowSd: null,
+      ...(numbers && { numbers }),
+    }
+  })

@@ -6,9 +6,10 @@ import type { BarsLoader } from "../bars"
 import { PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { rememberNights } from "../nights"
 import { readStrategies } from "../strategies"
-import { fakePast } from "../testing/fake-past"
-import { readLearned, readTrust } from "../trust"
+import { fakePast, windowAt } from "../testing/fake-past"
+import { beginNightlyTrust, readLearned, readTrust } from "../trust"
 import { BULK_PACE } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { learn } from "./learn"
@@ -79,6 +80,69 @@ describe("learn", () => {
       await takeLease(store, KALSHI_LEASE, clock.now(), clock.now() + 1)
     ).not.toBeNull()
   }, 240_000)
+
+  it("learns from the odds of the nightly numbers too, without reading anything twice", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const { load, asked } = fakePast({ ours: 0.3, nightly: 0.7 })
+    const request = { store, load, viewer, clock, until: NOW + 10 * MINUTE }
+    const nightly = (series: string) => readTrust(store, series, "nightly")
+    await rememberNights(store, { nights: { BTC: MIDNIGHT, ETH: MIDNIGHT } })
+    // One coin's trust has begun with its saved days. The other one's has not.
+    const saved = async function* () {
+      yield await Promise.resolve({
+        bars: [windowAt(MIDNIGHT, 0.3, 0.7)],
+        through: MIDNIGHT,
+      })
+    }
+    await beginNightlyTrust(store, "KXBTC15M", saved())
+    expect((await learn(request)).state).toBe("up_to_date")
+    expect((await nightly("KXBTC15M"))?.through).toBe(NOW - 20 * SECOND)
+    expect(await nightly("KXETH15M")).toBeNull()
+
+    // A window later, one look at Kalshi serves both, and the strategies as well.
+    asked.length = 0
+    clock.pass(15 * MINUTE)
+    await learn({ ...request, until: clock.now() + 10 * MINUTE })
+    const closeTs = NOW - 20 * SECOND + 15 * MINUTE
+    expect((await nightly("KXBTC15M"))?.through).toBe(closeTs)
+    expect(asked.filter(({ series }) => series === "KXBTC15M")).toEqual([
+      { series: "KXBTC15M", from: closeTs, to: closeTs },
+    ])
+  })
+
+  it("waits with the nightly odds of a day until its night is there", async () => {
+    const store = blobLike()
+    // Half past midnight, and the job that learns the nights has failed.
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const clock = clockAt(MIDNIGHT + 31 * MINUTE)
+    const { load } = fakePast({ nightly: 0.7 })
+    const saved = async function* () {
+      const through = MIDNIGHT - HOUR
+      yield await Promise.resolve({
+        bars: [windowAt(through, 0.5, 0.7)],
+        through,
+      })
+    }
+    await beginNightlyTrust(store, "KXBTC15M", saved())
+    await rememberNights(store, { nights: { BTC: MIDNIGHT - 24 * HOUR } })
+    const run = () =>
+      learn({ store, load, viewer, clock, until: clock.now() + 10 * MINUTE })
+    const through = async () => [
+      (await readTrust(store, "KXBTC15M"))?.through,
+      (await readTrust(store, "KXBTC15M", "nightly"))?.through,
+    ]
+    await run()
+    expect(await through()).toEqual([MIDNIGHT + 30 * MINUTE, MIDNIGHT])
+    await rememberNights(store, { nights: { BTC: MIDNIGHT } })
+    clock.pass(MINUTE)
+    await run()
+    expect(await through()).toEqual([
+      MIDNIGHT + 30 * MINUTE,
+      MIDNIGHT + 30 * MINUTE,
+    ])
+  })
 
   it("says how many markets were settled between yes and no", async () => {
     const past = fakePast(SHORT)

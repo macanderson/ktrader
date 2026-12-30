@@ -9,7 +9,14 @@
 import type { RiskLimits } from "@ktrader/core"
 import type { MoneyShares, ShareName } from "@ktrader/core/money"
 import { SHARE_NAMES } from "@ktrader/core/money"
-import { DOLLAR, parseFixed } from "@ktrader/core/units"
+import { contractsText } from "@ktrader/core/orders"
+import {
+  CONTRACT,
+  DOLLAR,
+  MOST_CASH,
+  MOST_QTY,
+  parseFixed,
+} from "@ktrader/core/units"
 import { delay, dollars } from "@ktrader/ui/lib/format"
 
 export type LimitKey = keyof RiskLimits
@@ -21,7 +28,14 @@ export type LossShare = Exclude<ShareName, "minTrade" | "maxTrade">
 export const isLossShare = (key: LimitKey): key is LossShare =>
   (SHARE_NAMES as readonly string[]).includes(key)
 
-type Unit = "dollars" | "count" | "percent" | "seconds" | "seconds_as_ms"
+type Unit =
+  | "dollars"
+  | "count"
+  /** Contracts, to the hundredth: Kalshi takes no smaller part. The bot reads 0.25 for a quarter of one. */
+  | "contracts"
+  | "percent"
+  | "seconds"
+  | "seconds_as_ms"
 
 /** A number that is typed into a form of the Bot page. */
 export interface AmountField {
@@ -31,7 +45,12 @@ export interface AmountField {
   /** One line below the field. */
   hint: string
   kind: Unit
-  /** The least and the most that can be asked for, in the unit the bot reads. */
+  /**
+   * The least and the most that can be asked for, in the unit the bot reads. The
+   * numbers are the owner's (ADR 0002), so the most is no opinion: it is what can
+   * still be counted exactly, and what every bot that runs can read (`isLimits` and
+   * `isMoney` in packages/db/src/bot.ts).
+   */
   min: number
   max: number
 }
@@ -43,8 +62,6 @@ export interface LimitField extends AmountField {
 /** What the page calls a limit that is not set. */
 export const NO_LIMIT = "No limit"
 
-const MOST_DOLLARS = 1_000_000 * DOLLAR
-
 const money = (key: LimitKey, label: string, hint: string): LimitField => ({
   key,
   label,
@@ -53,7 +70,7 @@ const money = (key: LimitKey, label: string, hint: string): LimitField => ({
   kind: "dollars",
   // A loss limit of nothing stops the bot at once. The stop button is for that.
   min: 10_000,
-  max: MOST_DOLLARS,
+  max: MOST_CASH,
 })
 
 const count = (key: LimitKey, label: string, hint: string): LimitField => ({
@@ -63,7 +80,7 @@ const count = (key: LimitKey, label: string, hint: string): LimitField => ({
   hint,
   kind: "count",
   min: 1,
-  max: 10_000,
+  max: Number.MAX_SAFE_INTEGER,
 })
 
 /** Every limit, in the order the page lists them. */
@@ -74,7 +91,9 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
       "Most contracts in one order",
       "On paper, a larger order is made smaller to fit."
     ),
-    max: 1_000_000,
+    kind: "contracts",
+    min: 1 / CONTRACT,
+    max: MOST_QTY / CONTRACT,
   },
   money("maxMarketLoss", "Loss on one market", "The most one market may lose."),
   money(
@@ -110,7 +129,7 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
     hint: "No order goes out on a price older than this.",
     kind: "seconds_as_ms",
     min: 100,
-    max: 60_000,
+    max: Number.MAX_SAFE_INTEGER,
   },
   {
     key: "minSecondsToClose",
@@ -119,13 +138,14 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
     hint: "No new position with less time than this left.",
     kind: "seconds",
     min: 0,
-    max: 3_600,
+    max: Number.MAX_SAFE_INTEGER,
   },
 ]
 
 const DECIMALS: Record<Unit, number> = {
   dollars: 2,
   count: 0,
+  contracts: 2,
   percent: 2,
   seconds: 0,
   seconds_as_ms: 3,
@@ -135,10 +155,14 @@ const DECIMALS: Record<Unit, number> = {
 const SCALE: Record<Unit, number> = {
   dollars: DOLLAR / 100,
   count: 1,
+  contracts: 1 / CONTRACT,
   percent: 1,
   seconds: 1,
   seconds_as_ms: 1,
 }
+/** The number that the bot reads. Contracts are divided: 29 x 0.01 is a hair off 0.29. */
+const fromTyped = (kind: Unit, units: number): number =>
+  kind === "contracts" ? units / CONTRACT : units * SCALE[kind]
 
 /** A limit as it is typed: "25", "2.5", "0.25". Trailing zeros are left off. */
 export function limitText({ kind }: AmountField, value: number): string {
@@ -159,6 +183,8 @@ export function limitWords(field: AmountField, value: number | null): string {
       return dollars(value)
     case "count":
       return value.toLocaleString("en-US")
+    case "contracts":
+      return contractsText(Math.round(value * CONTRACT))
     case "percent":
       return `${limitText(field, value)}%`
     case "seconds":
@@ -168,22 +194,37 @@ export function limitWords(field: AmountField, value: number | null): string {
   }
 }
 
-const amountWords = (field: AmountField, value: number): string =>
-  `${field.unit === "$" ? "$" : ""}${limitText(field, value)}${field.unit === "s" ? " seconds" : field.unit === "%" ? "%" : ""}`
+/** The least or the most of a field as a sentence says it: "$0.01", "2,147,483,647", "0.1 seconds". */
+function amountWords(field: AmountField, value: number): string {
+  const [whole, rest] = limitText(field, value).split(".")
+  const number = [Number(whole).toLocaleString("en-US"), rest]
+    .filter((part) => part !== undefined)
+    .join(".")
+  return `${field.unit === "$" ? "$" : ""}${number}${field.unit === "s" ? " seconds" : field.unit === "%" ? "%" : ""}`
+}
 
 /** Why a value cannot be this limit. Null when it can. */
 export function limitProblem(
   field: AmountField,
   value: unknown
 ): string | null {
-  if (!Number.isSafeInteger(value)) return "Enter a number."
-  const amount = value as number
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return "Enter a number."
+  const amount = value
+  // First, because a number above the most can be too large to be exact.
+  if (amount > field.max)
+    return `Enter at most ${amountWords(field, field.max)}.`
+  // Contracts are whole hundredths of one. Everything else is a whole number of the bot's units.
+  if (
+    field.kind === "contracts"
+      ? amount !== Math.round(amount * CONTRACT) / CONTRACT
+      : !Number.isSafeInteger(amount)
+  )
+    return "Enter a number."
   if (amount < field.min)
     return field.kind === "dollars" && field.min > 0
       ? `Enter at least ${amountWords(field, field.min)}. To keep the bot from trading, stop it.`
       : `Enter at least ${amountWords(field, field.min)}.`
-  if (amount > field.max)
-    return `Enter at most ${amountWords(field, field.max)}.`
   return null
 }
 
@@ -199,15 +240,19 @@ export function parseLimit(
   try {
     units = parseFixed(text, decimals)
   } catch {
+    if (!/^\d+(\.\d+)?$/.test(text))
+      return { problem: "Enter a number, such as 25 or 2.5." }
+    // Either too many digits after the point, or a number that is too large to be exact.
+    const beyond = text.split(".")[1]?.slice(decimals) ?? ""
     return {
-      problem: !/^\d+(\.\d+)?$/.test(text)
-        ? "Enter a number, such as 25 or 2.5."
+      problem: !/[1-9]/.test(beyond)
+        ? `Enter at most ${amountWords(field, field.max)}.`
         : decimals === 0
           ? "Enter a whole number."
           : `Enter at most ${decimals} digits after the point.`,
     }
   }
-  const value = units * SCALE[field.kind]
+  const value = fromTyped(field.kind, units)
   const problem = limitProblem(field, value)
   return problem === null ? { value } : { problem }
 }

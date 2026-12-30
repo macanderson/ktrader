@@ -754,6 +754,39 @@ test.describe("Bot", () => {
     problems.length = 0
   })
 
+  test("starts over on our best setup with one click", async ({
+    page,
+    context,
+  }) => {
+    // It is on with other limits than those of a first start.
+    await ask(context, "running", true)
+    const main = await open(page)
+    const best = panel(main, "Our best setup")
+    await expect(best).toContainText("It opens a new paper account with $100.")
+    await expect(best).toContainText("at 50% of the Kelly stake")
+    await expect(best).toContainText("There is no limit on a loss.")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-best-setup.png`,
+      fullPage: true,
+    })
+    await best
+      .getByRole("button", { name: "Start over with $100 on this strategy" })
+      .click()
+    // It runs from now on, so there is nothing left to offer.
+    await expect(best).toHaveCount(0)
+    await expect(main).toContainText(
+      "The new account opens within seconds, or once everything the old one holds has its result."
+    )
+    await expect(
+      main.getByRole("button", { name: "Stop the bot" })
+    ).toBeVisible()
+    await show(main, "History")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Start over with $100 on Learned odds")
+  })
+
   test("starts, changes limits and stops, each after saying what it will do", async ({
     page,
     context,
@@ -1135,6 +1168,12 @@ test.describe("Bot", () => {
   }) => {
     await ask(context, "off")
     const main = await open(page)
+    // The server would refuse the one click, so there is none.
+    const best = panel(main, "Our best setup")
+    await expect(best).toContainText(
+      "The bot on your server is too old for this setup."
+    )
+    await expect(best.getByRole("button")).toHaveCount(0)
     await show(main, "Setup")
     const settings = panel(main, "Trading settings")
     await expect(settings).toContainText(
