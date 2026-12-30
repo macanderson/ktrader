@@ -10,6 +10,7 @@ import {
   usesMoney,
 } from "@ktrader/core/bot"
 import { accountValue, DEFAULT_MONEY } from "@ktrader/core/money"
+import { contractsText } from "@ktrader/core/orders"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -26,7 +27,6 @@ import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   ago,
   cents,
-  contracts,
   dayOfYear,
   decimal,
   dollars,
@@ -65,6 +65,7 @@ import {
   sizingWords,
   worthOf,
 } from "@/app/bot/money"
+import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
 import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
@@ -422,7 +423,7 @@ function Status({
       <StatRow className="border-t pt-5">
         <StatTile
           label="Today"
-          value={signedDollars(status.pnlToday)}
+          value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
           note={
             limits.maxDailyLoss === null
@@ -432,13 +433,13 @@ function Status({
         />
         <StatTile
           label="This run"
-          value={signedDollars(runPnl(status))}
+          value={signedPaidDollars(runPnl(status))}
           direction={directionOf(runPnl(status))}
-          note={`Fees ${dollars(status.feesTotal)}`}
+          note={`Fees ${paidDollars(status.feesTotal)}`}
         />
         <StatTile
           label="At risk"
-          value={dollars(status.atRisk)}
+          value={paidDollars(status.atRisk)}
           note={
             limits.maxOpenLoss === null
               ? "No limit"
@@ -588,9 +589,9 @@ function orderWords(order: Order): { title: string; detail: string } {
   const filled =
     order.filledQty === 0
       ? "Nothing filled."
-      : `${contracts(order.filledQty)} of ${contracts(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${dollars(order.fees)}.`
+      : `${contractsText(order.filledQty)} of ${contractsText(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${paidDollars(order.fees)}.`
   return {
-    title: `${verb} ${contracts(order.qty)} ${sideOn(order.ticker, side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
+    title: `${verb} ${contractsText(order.qty)} ${sideOn(order.ticker, side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
     detail: `${ORDER_WORDS[order.status]}. ${filled}${order.error ? ` ${order.error}` : ""}`,
   }
 }

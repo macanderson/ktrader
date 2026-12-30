@@ -39,6 +39,7 @@ import {
   edgeFollowing,
   moneyWarnings,
 } from "@ktrader/core/money"
+import { contractsText } from "@ktrader/core/orders"
 import {
   bodyHash,
   type CatalogVersion,
@@ -52,12 +53,10 @@ import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
   cents,
-  contracts,
   dayOfYear,
   decimal,
   dollars,
   signedCents,
-  signedDollars,
   timeOfDay,
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
@@ -90,6 +89,7 @@ import {
   sizingSentence,
   worthOf,
 } from "./money"
+import { paidDollars, signedPaidDollars } from "./small-money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
 import type { BotSide } from "./side"
@@ -140,7 +140,7 @@ export const SIDE_WORDS: Record<BotSide, string> = {
 
 /** "10 contracts", "1 contract", "2.5 contracts". */
 export const contractWords = (qty: number): string =>
-  `${contracts(qty)} ${qty === 100 ? "contract" : "contracts"}`
+  `${contractsText(qty)} ${qty === 100 ? "contract" : "contracts"}`
 
 /** "45 minutes", "4 hours", "1 day": a length of time as it was chosen. */
 export function spanWords(ms: number): string {
@@ -278,8 +278,8 @@ export function edgeWords({
     figures: [
       {
         label: "Trades made",
-        value: signedDollars(edge.made),
-        note: `The strategy expected ${dollars(edge.expected)}`,
+        value: signedPaidDollars(edge.made),
+        note: `The strategy expected ${paidDollars(edge.expected)}`,
         amount: edge.made,
       },
       {
@@ -1075,7 +1075,7 @@ export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
     case "fill":
       return {
         title: `Filled ${contractWords(line.qty)} for the signal in line ${line.signal}`,
-        detail: `YES price ${cents(line.price)}, fee ${dollars(line.fee)}, ${line.maker ? "as the order that waited" : "as the order that took"}.`,
+        detail: `YES price ${cents(line.price)}, fee ${paidDollars(line.fee)}, ${line.maker ? "as the order that waited" : "as the order that took"}.`,
       }
     case "order":
       return {

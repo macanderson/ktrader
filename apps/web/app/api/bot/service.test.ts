@@ -545,7 +545,7 @@ describe("a command", () => {
     [{ ...DEFAULT_LIMITS, maxDailyLoss: 0 }, "Loss in a day"],
     [{ ...DEFAULT_LIMITS, maxDailyLoss: -5_000_000 }, "Loss in a day"],
     [
-      { ...DEFAULT_LIMITS, maxOrderContracts: 2.5 },
+      { ...DEFAULT_LIMITS, maxOrderContracts: 2.505 },
       "Most contracts in one order",
     ],
     [{ ...DEFAULT_LIMITS, maxTotalLoss: "100" }, "Loss in the whole run"],

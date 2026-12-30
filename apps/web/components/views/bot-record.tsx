@@ -1,6 +1,7 @@
 "use client"
 
 import type { RunMode } from "@ktrader/core"
+import { contractsText } from "@ktrader/core/orders"
 import type {
   BotTrade,
   PriceRange,
@@ -21,12 +22,9 @@ import { Segmented } from "@ktrader/ui/kit/segmented"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   cents,
-  contracts,
   dayOfYear,
   decimal,
-  dollars,
   percent,
-  signedDollars,
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
@@ -35,6 +33,7 @@ import * as React from "react"
 
 import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
 import { comparedWords } from "@/app/bot/live-words"
+import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { resultWords } from "@/app/bot/turn-words"
 import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
@@ -67,7 +66,7 @@ function Money({ amount }: { amount: number }) {
       )}
     >
       <DirectionMark direction={direction} className="size-2" />
-      {signedDollars(amount)}
+      {signedPaidDollars(amount)}
     </span>
   )
 }
@@ -232,14 +231,15 @@ function Recent({
             wideOnly: true,
             cell: (trade) => (
               <span className="whitespace-nowrap">
-                {contracts(trade.qty)} {sideOf(trade)} at {cents(trade.price)}
+                {contractsText(trade.qty)} {sideOf(trade)} at{" "}
+                {cents(trade.price)}
               </span>
             ),
           },
           {
             head: "Paid",
             numeric: true,
-            cell: ({ paid }) => dollars(paid),
+            cell: ({ paid }) => paidDollars(paid),
           },
           // No column for somebody who has never bought by hand.
           ...(own.length === 0
@@ -295,7 +295,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
         <StatTile
           size="large"
           label="Profit"
-          value={signedDollars(trades.net)}
+          value={signedPaidDollars(trades.net)}
           direction={directionOf(trades.net)}
           note="After fees"
         />
@@ -321,11 +321,13 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
         <StatRow>
           <StatTile
             label="Average win"
-            value={known(trades.averageWin, (won) => signedDollars(won))}
+            value={known(trades.averageWin, (won) => signedPaidDollars(won))}
           />
           <StatTile
             label="Average loss"
-            value={known(trades.averageLoss, (lost) => signedDollars(-lost))}
+            value={known(trades.averageLoss, (lost) =>
+              signedPaidDollars(-lost)
+            )}
           />
           <StatTile
             label="Profit factor"
@@ -334,12 +336,12 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           />
           <StatTile
             label="Best trade"
-            value={known(best?.pnl ?? null, (pnl) => signedDollars(pnl))}
+            value={known(best?.pnl ?? null, (pnl) => signedPaidDollars(pnl))}
             note={best && tickerName(best.ticker)}
           />
           <StatTile
             label="Worst trade"
-            value={known(worst?.pnl ?? null, (pnl) => signedDollars(pnl))}
+            value={known(worst?.pnl ?? null, (pnl) => signedPaidDollars(pnl))}
             note={worst && tickerName(worst.ticker)}
           />
           <StatTile
@@ -354,16 +356,16 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
       </Group>
       <Group title="Money traded">
         <StatRow>
-          <StatTile label="Total paid" value={dollars(trades.paid)} />
+          <StatTile label="Total paid" value={paidDollars(trades.paid)} />
           <StatTile
             label="Average trade"
-            value={known(trades.averagePaid, (paid) => dollars(paid))}
+            value={known(trades.averagePaid, (paid) => paidDollars(paid))}
           />
           <StatTile
             label="Largest trade"
-            value={known(trades.largestPaid, (paid) => dollars(paid))}
+            value={known(trades.largestPaid, (paid) => paidDollars(paid))}
           />
-          <StatTile label="Fees" value={dollars(trades.fees)} />
+          <StatTile label="Fees" value={paidDollars(trades.fees)} />
           <StatTile
             label="Return"
             value={known(trades.returnOnPaid, (share) => percent(share, 1))}
@@ -386,7 +388,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           <StatTile
             label="Contracts filled"
             value={known(orders.fillRate, (rate) => percent(rate, 1))}
-            note={`${contracts(orders.filledQty)} of ${contracts(orders.qty)} contracts`}
+            note={`${contractsText(orders.filledQty)} of ${contractsText(orders.qty)} contracts`}
           />
         </StatRow>
       </Group>
@@ -489,7 +491,7 @@ export function Runs({
               head: "Contracts",
               numeric: true,
               wideOnly: true,
-              cell: ({ qty }) => contracts(qty),
+              cell: ({ qty }) => contractsText(qty),
             },
             {
               head: "Profit",

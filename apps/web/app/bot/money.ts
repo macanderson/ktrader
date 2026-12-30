@@ -121,7 +121,7 @@ export const SIZING_FIELDS: Record<
     choice: "The same number of contracts each time",
     label: "Contracts in each trade",
     unit: null,
-    hint: "Whole contracts, at least 1.",
+    hint: "Whole contracts, at least 1. The other ways to size a trade also buy a part of a contract.",
     kind: "count",
     min: 1,
     max: 1_000_000,
