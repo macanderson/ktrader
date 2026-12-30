@@ -18,7 +18,7 @@ import {
 } from "@ktrader/db"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Env } from "./config"
 import type { FiveTimes } from "./order-times"
@@ -32,6 +32,7 @@ import {
   LOOK_MS,
   onEther,
   processWith,
+  settle,
   sharedStore,
   START,
   TICKER,
@@ -74,6 +75,21 @@ async function expectCleanEnd(bot: Started): Promise<void> {
   )
 }
 
+const folders: string[] = []
+/** A folder on the real disk for the journal of one test. */
+async function journalFolder(): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), "bot-start-"))
+  folders.push(folder)
+  return folder
+}
+afterEach(async () => {
+  // The processes of a test are never stopped, so one can still be writing there.
+  await settle()
+  for (const folder of folders.splice(0))
+    await rm(folder, { recursive: true, force: true })
+})
+
+/** Waits for work on the real disk. The made-up time stands still, unless `meanwhile` moves it. */
 const until = async (
   check: () => boolean,
   meanwhile: () => Promise<void> = () => Promise.resolve()
@@ -751,17 +767,11 @@ describe("the shutdown", () => {
 })
 
 describe("a process that a service starts in the place of the last one", () => {
-  let folder: string
-  beforeEach(async () => {
-    folder = await mkdtemp(join(tmpdir(), "bot-place-"))
-  })
-  afterEach(() => rm(folder, { recursive: true, force: true }))
-
   /** The first process, which waits for a good price. From then on the shared store takes none of its saves, so nobody tells it anything. */
   async function cutOff() {
     const store = sharedStore()
     let isCutOff = false
-    const env = { BOT_JOURNAL_DIR: folder, BOT_PLACE: "x-a" }
+    const env = { BOT_JOURNAL_DIR: await journalFolder(), BOT_PLACE: "x-a" }
     const mine: DocumentStore = {
       ...store,
       compareAndSwap: (...about) =>
@@ -791,8 +801,7 @@ describe("a process that a service starts in the place of the last one", () => {
     await until(
       () =>
         two.events().filter((event) => event === "lease_taken").length === 2,
-      // No time passes, so a process that waited for the lease would never get here. Counting how
-      // much passed would count how slow this computer's disk is.
+      // No time passes, so a process that waited for the lease would never get here.
       () => two.wait(0)
     )
     // Both see a price to buy at.
@@ -830,14 +839,7 @@ describe("a process that a service starts in the place of the last one", () => {
 })
 
 describe("the way from a price to an order", () => {
-  const folders: string[] = []
-  afterEach(async () => {
-    for (const one of folders.splice(0))
-      await rm(one, { recursive: true, force: true })
-  })
   const STORE_MS = 400
-
-  /** Waits for work on the real disk. The made-up time stands still, unless `meanwhile` moves it. */
 
   /** On, with a price that is no good. From now on the shared store takes `STORE_MS` for every save. */
   async function waitingForAPrice(env: Env): Promise<Started> {
@@ -864,9 +866,9 @@ describe("the way from a price to an order", () => {
     bot.lines.find(({ event }) => event === "order_times")?.times
 
   it("takes no time at all with a journal, however slow the shared store is", async () => {
-    const folder = await mkdtemp(join(tmpdir(), "bot-start-"))
-    folders.push(folder)
-    const bot = await waitingForAPrice({ BOT_JOURNAL_DIR: folder })
+    const bot = await waitingForAPrice({
+      BOT_JOURNAL_DIR: await journalFolder(),
+    })
     // Between two looks, so that only the price can start the next one.
     await bot.wait(100)
     await new Promise((done) => setTimeout(done, 50))
