@@ -47,6 +47,19 @@ const second = ((): Days => {
   return { all: [...good.slice(0, -traded.length), ...traded], traded }
 })()
 
+/** One series on which the nightly odds were good until this day and are wrong now. The other odds stay good. */
+const halfWrong = ((): Days => {
+  const [good, bad] = [0.65, 0.1].map((right) =>
+    madeUpDays({ seed: 4, windows: 32, right })
+  )
+  if (!good || !bad) throw new Error("There are no days.")
+  const traded = good.traded.map((market, i) => ({
+    ...market,
+    nightly: bad.traded[i]?.nightly,
+  }))
+  return { all: [...good.all.slice(0, -traded.length), ...traded], traded }
+})()
+
 /** Half of the Kelly stake. The tests count as five orders, so a few trades move a stake by a lot. */
 const halfKelly = (start: number): AccountSettings => {
   const settings = accountWith({ kind: "kelly", fraction: 0.5 }, start)
@@ -118,6 +131,33 @@ it(
       { lastShare: 1, edge: { lowest: 0.25 } },
       { lastShare: 0, edge: { lowest: 0 } },
     ])
+  },
+  LONG
+)
+
+it(
+  "sends the same hundredths for a strategy that fell to nothing, also where another one holds the same side",
+  async () => {
+    const both = await run(
+      [
+        { id: "all", rule: EVERY_PRICE, days: halfWrong, share: 1 },
+        { id: "fav", rule: FAVORITES, days: halfWrong, share: 1 },
+      ],
+      halfKelly(100)
+    )
+    expectSame(both)
+    expect(both.backtest.account.parts).toMatchObject([
+      { lastShare: 1 },
+      { lastShare: 0, edge: { lowest: 0 } },
+    ])
+    const holds = new Set<string>()
+    let besides = 0
+    for (const { leg, ticker, book, qty, filledQty } of both.bot.orders) {
+      const side = `${ticker} ${book}`
+      if (leg === "fav" && qty === 1 && holds.has(side)) besides++
+      if (leg === "all" && filledQty > 0) holds.add(side)
+    }
+    expect(besides).toBe(2)
   },
   LONG
 )
