@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
 import kalshi_api  # noqa: E402
 import ladders  # noqa: E402
+import near_ladder  # noqa: E402
 import official_index  # noqa: E402
 import window_quotes  # noqa: E402
 from kalshi_api import Budget, Kalshi, Refused  # noqa: E402
@@ -112,3 +113,20 @@ def test_a_long_ladder_is_asked_for_until_its_end() -> None:
 
     assert len(ladders.event_candles(Api(), "S", "E", 0, 3600, 1)) == 3
     assert starts == [0, 1200, 2400]
+
+
+def test_the_names_of_the_nearest_strikes() -> None:
+    names = near_ladder.levels(76_747.72, [["100", "0.01"]], 2)
+    assert names == ["76499.99", "76599.99", "76699.99", "76799.99", "76899.99", "76999.99"][: len(names)]
+    assert {"76599.99", "76699.99", "76799.99", "76899.99"} <= set(names)
+    assert {"67.4999", "67.7499", "67.9999", "68.2499"} <= set(near_ladder.levels(67.78, [["0.25", "0.0001"]], 2))
+    assert len(near_ladder.levels(1700, [["10", "0.01", "9"]], 2)) == 20
+
+
+def test_two_strikes_on_each_side_of_the_15_minute_strike() -> None:
+    close = pd.Timestamp("2026-10-01T12:00Z")
+    windows = pd.DataFrame({"window_ticker": ["W"], "window_strike": [0.0712], "close_time": [close]})
+    names = [f"KXDOGED-26OCT0108-T{x}" for x in ("0.0649999", "0.0699999", "0.0709999", "0.0719999", "0.0729999", "0.0799999")]
+    markets = pd.DataFrame({"ticker": names, "event_ticker": "KXDOGED-26OCT0108", "strike_type": "custom", "floor_strike": np.nan, "close_time": close,
+                            "result": "no", "expiration_value": 0.07, "volume": 1.0, "source": "live", "settlement_ts": close})
+    assert list(near_ladder.nearest(markets, windows, 2)["floor_strike"]) == [0.0699999, 0.0709999, 0.0719999, 0.0729999]
