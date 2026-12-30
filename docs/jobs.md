@@ -107,9 +107,16 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
 1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
    for a series and `advanceStrategies` for its strategies, which use the prices that
-   were just read. It does so for `KXBTC15M` and `KXBTCD`, round after round until
+   were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
+   `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
+   coins (`packages/kalshi/src/coin-rows.ts`). It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
+
+   Each series learns from its own results and keeps its own document. A series
+   that cannot be read waits for the next run and the others go on: the report
+   names it in `problem` ("KXETH15M: Kalshi answered 404."). When nothing could be
+   read and every attempt failed the same way, the sentence stands alone.
 
    Learning begins 45 days back, or a day after the end of Kalshi's archive when that
    is later. The archive gives prices for one contract at a time, and six hours of
@@ -176,12 +183,21 @@ is in the server's environment only, never in the repository.
 
 ## The history job
 
-`runHistory` in `jobs/history.ts`. It builds the two datasets a backtest can run on:
+`runHistory` in `jobs/history.ts`. It builds the datasets a backtest can run on:
+Bitcoin's two, and one for the up-or-down series of every other coin in the list of
+coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
+dataset by itself.
 
 | Id           | Series     | Kind     | Title                  |
 | ------------ | ---------- | -------- | ---------------------- |
 | `btc-15m`    | `KXBTC15M` | `updown` | Bitcoin, 15 minutes    |
 | `btc-hourly` | `KXBTCD`   | `above`  | Bitcoin, hourly levels |
+| `eth-15m`    | `KXETH15M` | `updown` | Ethereum, 15 minutes   |
+| `sol-15m`    | `KXSOL15M` | `updown` | Solana, 15 minutes     |
+| `xrp-15m`    | `KXXRP15M` | `updown` | XRP, 15 minutes        |
+
+A coin's contracts are priced with that coin's own index, and its strikes and
+results keep the decimals of the coin's row.
 
 - One shard per dataset and UTC day, through `createBarsLoader`, `saveShard` and
   `publishDataset`. A day is saved three hours after it ended, when its results are
@@ -205,6 +221,10 @@ is in the server's environment only, never in the repository.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
   rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
   them, it catches up with those days by itself.
+- **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
+  dataset waits for the next run and the others go on. The report names it in
+  `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
+  nothing after it could be saved either.
 
 ## The repair job
 
@@ -221,9 +241,11 @@ contracts that have a prediction in the database (see "What is stored where").
 ## The archive job
 
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
-for about seven weeks. The archive saves them before that, for:
-
-`KXBTC15M`, `KXBTCD`, `KXBTC`, `KXETH15M`, `KXSOL15M`, `KXXRP15M`, `KXCRYPTOLEAD15M`.
+for about seven weeks. The archive saves them before that, for `ARCHIVE_SERIES`:
+Bitcoin's three (`KXBTC15M`, `KXBTCD`, `KXBTC`), then for every other coin in the
+list of coins its up-or-down series and its hourly price levels (`KXETH15M` and
+`KXETHD`, `KXSOL15M` and `KXSOLD`, `KXXRP15M` and `KXXRPD`), and `KXCRYPTOLEAD15M`.
+A coin that is added to the list is archived by itself.
 
 - One compressed document per series and UTC day, with every market that closed
   in it: strikes, result, the number it settled on, volume, and for every minute
@@ -233,6 +255,10 @@ for about seven weeks. The archive saves them before that, for:
   begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
 - A series that had no market on any day of a run is named in the report under
   `empty`. A name Kalshi does not know looks the same.
+- A series that Kalshi refuses is asked once in a run and then left for the next
+  one, and the other series go on. The report names it in `problem`
+  ("KXETHD: Kalshi answered 404."). Without this the refused series would have the
+  oldest day in every run, and nothing else would be saved.
 - The sealed weeks are saved like any other day, because they would be gone
   otherwise. `readArchiveDay` gives nobody a sealed day before it is opened.
 - **Tidying up.** Eight hours after a minute of the journal was written, `flushJournal`

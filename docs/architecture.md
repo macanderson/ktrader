@@ -102,6 +102,36 @@ official index is never republished, and nobody but the account holder sees it w
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
 
+**More coins.** The coins and their up-or-down series are data and nothing else:
+one row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts`
+(Bitcoin, Ether, Solana and XRP, each with a 15-minute series). A row has the id of
+the coin's official index, how many decimals a result has, and the series whose
+events draw the index of the past. Tickers, links, datasets, what the app learns,
+the archive and the live side follow from the rows, so another coin or a series of
+another length is a row and no code. A hub is about one series and its coin
+(`createHub({ of })`): the coin's own index, its own contracts, and its own estimate
+from the exchanges' price of that coin. Bitcoin's hub also carries Bitcoin's hourly
+contracts. Each series learns from its own results and keeps its own weights
+(`trust/<series>.json`). A series without two weeks of results of its own has no
+weights. Its odds stay Kalshi's price, so a rule that buys on an edge of those
+odds buys nothing there. Nothing is borrowed from Bitcoin.
+
+**The bot's desk.** The bot follows several series through one desk
+(`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
+one stream that reads like a single hub's. The desk follows Bitcoin's 15-minute
+series always and the series that the runs that are on name
+(`apps/bot/src/follow.ts`), so a coin's hub opens when a run trades it and closes
+when the run is over. All hubs share one allowance of requests at Kalshi. A plan of
+one rule trades Bitcoin's series only, whatever else the desk follows.
+
+Bitcoin's estimate from the exchanges was checked against what its contracts
+settled on, so Bitcoin is traded on it while the official index is away. No other
+coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
+traded on its official index alone: its engine never hears the estimate, and while
+the index has not come for five seconds the desk gives no view of the coin's
+contracts and one sentence that says why (`desk.problem`). So nothing is bought on
+a price that nobody vouches for.
+
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices
 for an index, a fair value, a derived work or a trading algorithm without consent.
