@@ -89,15 +89,11 @@ export function createBudget({
     countedTs = ts
   }
 
-  /** What a request takes out of a bucket. More than it holds would wait for ever. */
-  const shareOf = (cost: number, bucket: Pace): number =>
-    Math.min(cost, bucket.capacity)
-
-  /** How long until every bucket holds its share of `cost`. Zero when they all do. */
+  /** How long until every bucket holds `cost`, or is full: to wait for more would last for ever. Zero when they all do. */
   const msUntil = (cost: number): number =>
     Math.max(
       ...buckets.map((bucket) => {
-        const missing = shareOf(cost, bucket) - bucket.tokens
+        const missing = Math.min(cost, bucket.capacity) - bucket.tokens
         return missing <= 0
           ? 0
           : Math.ceil((missing / bucket.perSecond) * 1_000)
@@ -111,7 +107,8 @@ export function createBudget({
       await sleep(ms, signal)
       refill()
     }
-    for (const bucket of buckets) bucket.tokens -= shareOf(cost, bucket)
+    // All of it, also what a bucket never holds. That falls below zero, and the next request waits for it.
+    for (const bucket of buckets) bucket.tokens -= cost
   }
 
   return {
