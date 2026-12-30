@@ -24,6 +24,7 @@ import {
   followsEdge,
   moneyPreset,
   PAPER_LIMITS,
+  REAL_LIMITS,
   REAL_MONEY,
   SHARE_NAMES,
 } from "@ktrader/core/money"
@@ -153,7 +154,7 @@ export const PRESET_NAMES: readonly { name: MoneyPreset; label: string }[] = [
 
 /** What the presets set, said below their buttons. */
 export const PRESET_WORDS =
-  "No limits is what a new account starts with: half of the Kelly stake, no smallest and no largest trade, and no loss limit. Steady sets a quarter of the Kelly stake, a largest trade of 10% of the account, and a loss limit of 20% a day. Bold sets half of the Kelly stake, a largest trade of 25%, and a loss limit of 50% a day. All in sets the whole Kelly stake, and a trade and a loss up to the whole account."
+  "No limits is what a new account starts with: half of the Kelly stake, no smallest and no largest trade, and no loss limit. Steady sets a quarter of the Kelly stake, a largest trade of 10% of the account, and a loss limit of 20% a day. Bold sets half of the Kelly stake, a largest trade of 25%, and a loss limit of 50% a day. All in sets the whole Kelly stake, and a trade and a loss up to the whole account. Each of these three also sets a smallest trade and the other loss limits, and the fields show all of it."
 
 /** The number of a sizing in the unit of its field. */
 function amountOf(sizing: MoneySizing): number {
@@ -218,16 +219,18 @@ export function sizingSentence(sizing: MoneySizing): string {
   }
 }
 
-/** The settings and limits there are. Before the first arm on paper they are what that arm would set. */
+/** The settings and limits there are. While none are stored they are what the next start sets. */
 export function settingsNow({
   control: { mode, money, limits },
 }: {
   control: Pick<BotControl, "mode" | "money" | "limits">
 }): { money: BotMoney; limits: RiskLimits } {
-  if (mode === "live") return { money: money ?? REAL_MONEY, limits }
+  const isReal = mode === "live"
+  // Limits that nobody chose make way for the ones that go with the first settings.
+  const first = isReal ? REAL_LIMITS : PAPER_LIMITS
   return {
-    money: money ?? DEFAULT_MONEY,
-    limits: money === null && hasDefaultLimits(limits) ? PAPER_LIMITS : limits,
+    money: money ?? (isReal ? REAL_MONEY : DEFAULT_MONEY),
+    limits: money === null && hasDefaultLimits(limits) ? first : limits,
   }
 }
 
@@ -282,15 +285,18 @@ export function boundWords(
 /**
  * What the account behind the page is worth: its cash and what is open at cost,
  * by the bot's last word. Before the bot has said anything, a paper account is
- * worth what it starts with. Null for real money that the bot has not read yet.
+ * worth what it starts with. Null for real money while the bot reports nothing in it.
  */
 export function worthOf({
   side,
   status,
   control,
 }: Pick<BotReading, "side" | "status" | "control">): Micros | null {
-  if (status) return accountValue(status.cash, status.positions)
-  return side === "paper" ? settingsNow({ control }).money.bankroll : null
+  if (!status)
+    return side === "paper" ? settingsNow({ control }).money.bankroll : null
+  const worth = accountValue(status.cash, status.positions)
+  // An account at Kalshi that the bot has not read yet looks empty here. So nothing is no size to work from.
+  return side === "real" && worth <= 0 ? null : worth
 }
 
 /** One line of the example: an account of some size, and what the settings make of the example there. */

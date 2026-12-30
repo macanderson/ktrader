@@ -82,6 +82,7 @@ import {
   type MoneySettings,
   settingsNow,
   sizingSentence,
+  worthOf,
 } from "./money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
 import { shortCommit } from "./release"
@@ -250,10 +251,10 @@ export function edgeWords({
   const { follows, priorOrders, halfLifeDays } = edgeFollowing(money)
   const setting =
     money.sizing.kind !== "kelly"
-      ? "Only a size by the edge follows the measure. Your trades have the size you set."
+      ? "Only a size by the edge follows the measured edge. Your trades have the size you set."
       : follows
         ? `The strategy's own estimate counts for ${priorOrders.toLocaleString("en-US")} settled ${priorOrders === 1 ? "order" : "orders"}, and a result counts half after ${halfLifeDays.toLocaleString("en-US")} ${halfLifeDays === 1 ? "day" : "days"}.`
-        : "Stakes do not follow the measure. The bot keeps it all the same, so you can see how the strategy does."
+        : "Stakes do not follow the measured edge. The bot measures it all the same, so you can see how the strategy does."
   const edge = status?.edge
   if (!edge)
     return {
@@ -285,7 +286,7 @@ export function edgeWords({
         value: edge.follows ? sharePercent(edge.share) : "100%",
         note: edge.follows
           ? "Of the size by your settings"
-          : "They do not follow the measure",
+          : "They do not follow the measured edge",
       },
     ],
     lines: [edge.sentence, setting],
@@ -743,9 +744,10 @@ const LOOK_FIRST: Record<RunMode, string> = {
 
 /** What a start does to the trading settings, and what is wrong with them. Nothing where the size in the rule trades. */
 function startMoneyWords({
+  side,
   control,
   status,
-}: Pick<BotReading, "control" | "status">): string[] {
+}: Pick<BotReading, "side" | "control" | "status">): string[] {
   if (!knowsMoney(status))
     return control.money === null
       ? []
@@ -761,7 +763,12 @@ function startMoneyWords({
       : hasDefaultLimits(control.limits)
         ? [`${first} The limits change with them. ${lossWords(money, limits)}`]
         : [`${first} The limits stay as they are.`]),
-    ...moneyWarnings(money, limits),
+    // Held against what the account is worth, where the bot or the settings say what that is.
+    ...moneyWarnings(
+      money,
+      limits,
+      worthOf({ side, control, status }) ?? undefined
+    ),
   ]
 }
 
@@ -811,11 +818,21 @@ function lossWords(money: MoneySettings, limits: Limits): string {
   return `The bot may lose ${list}.`
 }
 
-/** What each trade puts at stake, and what may be lost in a day before the bot stops itself. Said before a start with real money. */
-function stakeWords(control: BotReading["control"]): string {
+/**
+ * How each trade is sized, and what ends a day. Said before a start with real
+ * money. The sizes are left out where the line about a first start says them, and
+ * where the size in the rule trades.
+ */
+function stakeWords({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): string {
   const { money, limits } = settingsNow({ control })
   const { maxOrderContracts } = limits
-  const size = usesMoney(control) ? `${sizeWords(money)} ` : ""
+  const size =
+    usesMoney(control) && knowsMoney(status) && control.money !== null
+      ? `${sizeWords(money)} `
+      : ""
   const order =
     maxOrderContracts === null
       ? ""
@@ -851,7 +868,7 @@ export function actionWords(
           control.mode === "live"
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
-          control.mode === "live" ? stakeWords(control) : null,
+          control.mode === "live" ? stakeWords(reading) : null,
           paperRunStart(control) === null
             ? null
             : `This ends the 90-day run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
