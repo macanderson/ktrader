@@ -31,6 +31,7 @@ import {
   seriesName,
   setName,
   shareWords,
+  stakeWords,
 } from "./plan-words"
 import { readingOf } from "./reading"
 import { doneWords } from "./store"
@@ -344,6 +345,57 @@ describe("what a change of the strategies will do", () => {
       }).at(-1)
     ).toBe(
       "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
+    )
+  })
+})
+
+describe("the share of a coin in words", () => {
+  const market = { series: "KXETH15M", share: 0.25, grows: true as const }
+  const told = (share: number, follows = true): LegStatus => ({
+    id: "eth",
+    strategy: "body",
+    markets: [market],
+    pnl: 0,
+    fees: 0,
+    edge: {
+      share,
+      measured: share,
+      orders: 3,
+      contracts: 3,
+      expected: 1,
+      made: 1,
+      follows,
+      sentence: "",
+    },
+  })
+
+  it("says where a part that grows began, and where it is now", () => {
+    expect(stakeWords(market)).toBe("25% of the stake to start")
+    expect(stakeWords(market, told(0.44))).toBe(
+      "25% of the stake to start, 44% now"
+    )
+    expect(stakeWords(market, told(1))).toBe(
+      "25% of the stake to start, a whole stake now"
+    )
+    expect(stakeWords(market, told(0))).toBe(
+      "25% of the stake to start, nothing now"
+    )
+    // While the stakes do not follow, it stays where it began.
+    expect(stakeWords(market, told(0.9, false))).toBe(
+      "25% of the stake to start, 25% now"
+    )
+    // A run that trades another share says nothing about this one.
+    expect(stakeWords({ ...market, share: 0.5 }, told(0.9))).toBe(
+      "50% of the stake to start"
+    )
+  })
+
+  it("says the share alone of a part that does not grow", () => {
+    expect(stakeWords({ series: "KXETH15M", share: 0.25 })).toBe(
+      "25% of the stake"
+    )
+    expect(stakeWords({ ...market, share: 2 }, told(1))).toBe(
+      "200% of the stake"
     )
   })
 })

@@ -6,7 +6,13 @@
 import type { Micros, Rule } from "@ktrader/core"
 import { moneyOf } from "@ktrader/core/bot"
 import { DEFAULT_MONEY } from "@ktrader/core/money"
-import type { LegStatus, PlanLeg, PlanMarket } from "@ktrader/core/plan-legs"
+import { sharePercent } from "@ktrader/core/edge-track"
+import {
+  growsFrom,
+  type LegStatus,
+  type PlanLeg,
+  type PlanMarket,
+} from "@ktrader/core/plan-legs"
 import {
   bodyHash,
   findVersion,
@@ -34,6 +40,31 @@ export const seriesName = (series: string): string => marketName(series)
 /** "50%" for half the stake. One decimal at most, and none where it would be a zero. */
 export const shareWords = (share: number): string =>
   `${Number((share * 100).toFixed(1))}%`
+
+/**
+ * The share of one coin of a strategy: "25% of the stake", and for a part that
+ * grows where it began, with where it is now once the bot's run says so: "25% of
+ * the stake to start, 44% now".
+ */
+export function stakeWords(
+  market: PlanMarket,
+  told: LegStatus | null = null
+): string {
+  const { series, share, grows } = market
+  const words = `${shareWords(share)} of the stake`
+  if (growsFrom(market) === 1) return words
+  const isRunning = told?.markets.some(
+    (one) => one.series === series && one.share === share && one.grows === grows
+  )
+  // A strategy has one reading, of its first part that grows. It is also right for a part that began at the same share.
+  const read = told?.markets.find((one) => growsFrom(one) < 1)
+  const edge = isRunning && read?.share === share ? told?.edge : null
+  if (!edge) return `${words} to start`
+  const now = edge.follows ? edge.share : share
+  const nowWords =
+    now >= 1 ? "a whole stake" : now <= 0 ? "nothing" : sharePercent(now)
+  return `${words} to start, ${nowWords} now`
+}
 
 /** "Bitcoin, Ethereum, and Solana". */
 export const listed = (names: readonly string[]): string =>

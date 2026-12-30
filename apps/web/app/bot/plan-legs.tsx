@@ -5,7 +5,7 @@ import {
   madeWords,
   runningLeg,
   seriesName,
-  shareWords,
+  stakeWords,
 } from "./plan-words"
 
 /**
@@ -29,16 +29,16 @@ export function PlanLegs({
           <li key={id} className="grid gap-2 rounded-xl border bg-card p-4">
             <p className="font-medium">{legName(rule)}</p>
             <dl className="divide-y text-ui">
-              {markets.map(({ series, share }) => (
+              {markets.map((market) => (
                 <div
-                  key={series}
+                  key={market.series}
                   className="flex items-baseline justify-between gap-4 py-1.5"
                 >
                   <dt className="text-muted-foreground">
-                    {seriesName(series)}
+                    {seriesName(market.series)}
                   </dt>
                   <dd className="figure font-medium">
-                    {shareWords(share)} of the stake
+                    {stakeWords(market, told)}
                   </dd>
                 </div>
               ))}

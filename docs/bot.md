@@ -293,6 +293,17 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   cent for each fill. On a hundredth of a contract that is up to a cent for each contract.
   The account pays it. The measure takes the price and the fee from before rounding, because
   the edge of a contract does not depend on the size of its order.
+- **A part that grows** (`grows` on a market of a set) starts at its share and reads
+
+      share = (tests x start + made) / (tests + expected), between 0 and 1
+
+  and the stake is multiplied by that in place of the share times the measure. So it grows to a
+  whole stake while its trades bring in what the rule expects, falls to nothing while they do
+  not, and fades back to where it began. With a start of 1 it is the line above. While the
+  stakes do not follow the edge, it keeps its starting share. A bot without `grows` in its
+  status takes a plan with the field for damaged, so the server refuses it for one. A strategy
+  with several coins that grow from different shares tells of the first in its status.
+
 - **The tests weigh as much as 1,000 orders** (`priorOrders`) that brought in all of the edge
   the rule expects. Without them a few results would decide, because one result is many
   times larger than one edge.
@@ -324,7 +335,7 @@ rule's size also trades while `money` is null.
 **An older bot.** A bot from before there were money settings, from before a limit could
 be switched off, or from before an amount could be a share of the account, takes a
 document that has them for a damaged one and goes off. A bot says in its status what it
-knows (`money`, `openEnds`, `shares`, and its `engine`). For an older one the page writes
+knows (`money`, `openEnds`, `shares`, `sets`, `grows`, and its `engine`). For an older one the page writes
 nothing it cannot read, and shows the command that brings the bot to the commit the web
 app itself runs. Its form then takes sums only, and the presets fill in sums for the
 account value typed there. A strategy that needs a newer engine than the bot has is not
@@ -385,6 +396,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
 | `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
+| `grows`                                                           | True for a bot that knows a part of a set that grows                                                   |
 | `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot |
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
 | `openOrders`, `positions`                                         | As the books have them                                                                                 |

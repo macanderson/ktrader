@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
-import { NumberField, SelectField } from "@ktrader/ui/kit/field"
+import { NumberField, SelectField, SwitchField } from "@ktrader/ui/kit/field"
 import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
@@ -21,6 +21,7 @@ import {
   type EditLeg,
   parseEdit,
   strategyChoices,
+  withGrows,
   withPercent,
   withSeries,
   withStrategy,
@@ -198,6 +199,17 @@ export function ChangeStrategies({
                           change(key, (was) => withPercent(was, line, percent))
                         }
                       />
+                      {/* A whole stake or more has nothing to grow to. */}
+                      {market.percent !== null && market.percent < 100 && (
+                        <SwitchField
+                          label="Grows while its own trades prove it"
+                          checked={market.grows === true}
+                          onChange={(grows) =>
+                            change(key, (was) => withGrows(was, line, grows))
+                          }
+                          className="sm:col-span-2"
+                        />
+                      )}
                     </div>
                   ))}
                 </li>

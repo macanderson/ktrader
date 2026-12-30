@@ -228,6 +228,11 @@ A strategy can name the share of the stake that the editor of a set starts it wi
 (`startShare` in the catalog). It is only where the form starts. The share is the owner's
 setting.
 
+A share below the whole stake can also grow (`PlanMarket.grows`). Then it is where the stake
+starts, and the strategy's own trades take it up to a whole stake or down to nothing: see
+"Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
+(`BEST_SETUPS`) every part below a whole stake grows.
+
 ## The results of a strategy
 
 The Strategies, Bot and Backtest pages show one block for a strategy
