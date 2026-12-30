@@ -195,7 +195,8 @@ export function createEngine(inputs: EngineInputs): Engine {
         trades.add(event.prints, event.completeFrom, event.readAt)
         break
       case "index":
-        addTick(event.tick)
+        // Another coin's index says nothing here, however close the two prices are.
+        if ((event.coin ?? BITCOIN) === coin) addTick(event.tick)
         break
       case "health":
         feeds = event.feeds

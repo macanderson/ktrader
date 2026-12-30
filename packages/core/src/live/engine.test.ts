@@ -298,6 +298,12 @@ describe("another coin", () => {
   })
   const etherQuote = (seconds: number): LiveEvent =>
     quote(seconds, 60, 61, { ticker: ether.ticker })
+  /** A reading of another coin's index than Bitcoin's names its coin. */
+  const tickOf = (coin: string, seconds: number, value: number): LiveEvent => ({
+    type: "index",
+    tick: { ts: at(seconds), value, source: "official" },
+    coin,
+  })
 
   function numbersOf(coin: string): CoinModel {
     const model = modelOf(coin)
@@ -327,7 +333,7 @@ describe("another coin", () => {
 
   it("prices a window of Ether with Ether's numbers", () => {
     const engine = start({ coin: "ETH", closes: etherHistory })
-    play(engine, hello(200), markets(ether), tick(200, 3_004))
+    play(engine, hello(200), markets(ether), tickOf("ETH", 200, 3_004))
     const { desk } = engine.read(at(200.5))
 
     const own = oddsOf(ether, etherHistory, 3_004, numbersOf("ETH"))
@@ -348,7 +354,13 @@ describe("another coin", () => {
   it("trades Ether on Ether's odds once results have backed them", () => {
     const learned = { KXETH15M: learnedWith(0.5, 0.02, OPEN) }
     const engine = start({ coin: "ETH", closes: etherHistory, learned })
-    play(engine, hello(200), markets(ether), tick(200, 3_020), etherQuote(200))
+    play(
+      engine,
+      hello(200),
+      markets(ether),
+      tickOf("ETH", 200, 3_020),
+      etherQuote(200)
+    )
     const { score, fair } = current(engine.read(at(200)).desk)
     expect(fair).toEqual(
       oddsOf(ether, etherHistory, 3_020, numbersOf("ETH")).fair
@@ -379,7 +391,7 @@ describe("another coin", () => {
     play(engine, hello(0), markets(unknown))
     play(
       engine,
-      ...range(0, 200).map((s) => tick(s, 50_300)),
+      ...range(0, 200).map((s) => tickOf("NOPE", s, 50_300)),
       quote(200, 60, 61, { ticker: unknown.ticker })
     )
     const { desk } = engine.read(at(200))
@@ -407,6 +419,24 @@ describe("another coin", () => {
     expect(engine.features(unknown.ticker, at(200))).toBeNull()
   })
 
+  it("drops a reading of another coin's index, and takes its own", () => {
+    // Bitcoin's engine hears a reading that says it is Ether's.
+    const bitcoins = start()
+    play(bitcoins, hello(200), markets(window), tickOf("ETH", 200, 50_300))
+    expect(bitcoins.read(at(200)).desk.index).toBeNull()
+    // Ether's engine hears one that names no coin: that is Bitcoin's.
+    const ethers = start({ coin: "ETH", closes: etherHistory })
+    play(ethers, hello(200), markets(ether), tick(200, 3_004))
+    expect(ethers.read(at(200)).desk.index).toBeNull()
+    expect(ethers.view(ether.ticker, at(200))?.model ?? null).toBeNull()
+
+    play(bitcoins, tick(201, 50_300))
+    play(ethers, tickOf("ETH", 201, 3_004))
+    expect(bitcoins.read(at(201)).desk.index?.value).toBe(50_300)
+    expect(ethers.read(at(201)).desk.index?.value).toBe(3_004)
+    expect(ethers.view(ether.ticker, at(201))?.model).toBeGreaterThan(0.5)
+  })
+
   it("has no odds for a market about another coin than its own", () => {
     // An engine follows one index. Bitcoin's says nothing about Ether, even where the strike would fit.
     const other = market({ ticker: ether.ticker, coin: "ETH" })
@@ -424,7 +454,7 @@ describe("another coin", () => {
     expect(engine.features(other.ticker, at(200))).toBeNull()
     // The other way round: Ether's engine has nothing to say about a Bitcoin market.
     const ethers = start({ coin: "ETH", learned })
-    play(ethers, hello(200), markets(other, window), tick(200, 50_300))
+    play(ethers, hello(200), markets(other, window), tickOf("ETH", 200, 50_300))
     play(ethers, quote(200, 60, 61), etherQuote(200))
     expect(ethers.view(other.ticker, at(200))?.model).toBeGreaterThan(0.8)
     expect(ethers.view(window.ticker, at(200))?.model).toBeNull()

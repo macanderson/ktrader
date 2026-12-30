@@ -65,7 +65,11 @@ export type LiveEvent =
       completeFrom?: CompleteFrom
       readAt?: TradesReadAt
     }
-  | { type: "index"; tick: IndexTick }
+  /**
+   * One reading of a coin's index. `coin` is the coin's symbol: "ETH". Left out it
+   * is Bitcoin's. An engine takes the readings of its own coin and drops the rest.
+   */
+  | { type: "index"; tick: IndexTick; coin?: string }
   | { type: "health"; feeds: FeedHealth[] }
   /** Last event before the server closes the connection on purpose. */
   | { type: "bye"; reason: string }

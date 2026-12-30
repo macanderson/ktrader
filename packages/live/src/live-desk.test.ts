@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { Sink } from "./feed"
 import { createHub } from "./hub"
+import type { Listener } from "./hub"
 import { createDesk } from "./live-desk"
 import type { Desk } from "./live-desk"
 import { fakeKalshi } from "./testing/fake-kalshi"
@@ -377,6 +378,49 @@ describe("a coin whose official index is away", SLOW, () => {
       spec: { ticker: ETHER[0] },
       model: null,
     })
+  })
+
+  it("does not take a reading of another coin's index for its own", () => {
+    vi.setSystemTime(NOON + 5 * MINUTE)
+    /** Hubs that say only what this test tells them to. */
+    const say = new Map<string, Listener>()
+    const desk = createDesk({
+      inputs: {
+        learned: {},
+        events: [],
+        settings: { bankroll: 100 * DOLLAR, risk: "standard" },
+      },
+      openHub: (of) => ({
+        of,
+        start: () => undefined,
+        stop: () => undefined,
+        snapshot: () => [],
+        on(listener) {
+          say.set(of.series, listener)
+          return () => undefined
+        },
+      }),
+    })
+    running.push(desk)
+    desk.start()
+    desk.follow(["KXETH15M"])
+    const reading = (coin?: string): LiveEvent => {
+      const now = Date.now()
+      return {
+        type: "index",
+        tick: { ts: now, provenTs: now, value: 3_000, source: "official" },
+        ...(coin !== undefined && { coin }),
+      }
+    }
+    const NOT_YET =
+      "Ethereum's official index has not arrived yet. The bot opens nothing on Ethereum's contracts until the index arrives."
+
+    // One that names no coin is Bitcoin's.
+    say.get("KXETH15M")?.(reading())
+    say.get("KXETH15M")?.(reading("BTC"))
+    expect(desk.problem("KXETH15M", Date.now())).toBe(NOT_YET)
+    say.get("KXETH15M")?.(reading("ETH"))
+    expect(desk.problem("KXETH15M", Date.now())).toBeNull()
   })
 
   it("is traded while the index arrives, and no longer five seconds after it stops", async () => {
