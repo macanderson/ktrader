@@ -26,7 +26,10 @@ import type {
 } from "@ktrader/core/watch/candidate-day"
 import { isLeftOutFor, needsOf } from "@ktrader/core/watch/candidate-day"
 import type { CandidateTest } from "@ktrader/core/watch/candidate"
-import { JUDGE_FORM } from "@ktrader/core/watch/candidate-judge"
+import {
+  JUDGE_FORM,
+  judgedListProblem,
+} from "@ktrader/core/watch/candidate-judge"
 import type {
   CandidateEarned,
   CandidateStop,
@@ -226,6 +229,18 @@ function recordProblem({
   return null
 }
 
+/**
+ * Why these tests are not those of this list, in one sentence with what follows from
+ * it. Null when every test belongs to the entry at its place (`judgedListProblem`).
+ */
+export function candidateTestsListProblem(
+  entries: Parameters<typeof judgedListProblem>[0],
+  { judged }: Pick<CandidateTestsRecord, "judged">
+): string | null {
+  const problem = judgedListProblem(entries, judged)
+  return problem === null ? null : `${problem} ${NOT_WRITTEN_OVER}`
+}
+
 export interface CandidateTestsRead {
   /** Null while there are none, and when they cannot be used. */
   record: CandidateTestsRecord | null
@@ -295,6 +310,17 @@ export function addCandidateGaps(
   return next
 }
 
+/** Until when the UTC day `place` waits for a part that can still come. From then on the day is taken without it. */
+export const candidatePartWaitsUntil = (
+  part: Part,
+  gaps: readonly CandidateGap[],
+  place: number
+): number =>
+  (place + 1) * DAY +
+  (wasLeftOutOn(gaps, place - 1, part)
+    ? CANDIDATE_GRACE_MS
+    : CANDIDATE_PATIENCE_MS)
+
 /**
  * The part that the UTC day `place` still waits for at `now`. Null when the day can be
  * taken: with everything at hand, or without what did not come in time.
@@ -306,13 +332,7 @@ export const candidateDayWaitsFor = (
   now: number
 ): LackingPart | null =>
   lacking.find(
-    (part) =>
-      part.canCome &&
-      now <
-        (place + 1) * DAY +
-          (wasLeftOutOn(gaps, place - 1, part)
-            ? CANDIDATE_GRACE_MS
-            : CANDIDATE_PATIENCE_MS)
+    (part) => part.canCome && now < candidatePartWaitsUntil(part, gaps, place)
   ) ?? null
 
 /**

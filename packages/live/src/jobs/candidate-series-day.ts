@@ -1,0 +1,163 @@
+/**
+ * Reads what the judge of the candidates (`candidates.ts`) needs of one series on
+ * one UTC day from the store: its finished markets, and what of them is not at hand.
+ *
+ * Everything here is decided before a market of the day is replayed, and from what the
+ * store holds alone. What a series can lack on a day (`CandidateGapReason`):
+ *  - the watch waits with it (`watchWaitsUntil`): nothing of it is read;
+ *  - its saved day: the history job is not past it, or a listed shard cannot be read;
+ *  - the odds of the nightly numbers, for a rule that goes by them;
+ *  - the trust in our odds at the open of every market, for a rule that reads it.
+ * Each comes with whether it can still come, which is what the judge waits on
+ * (`candidateDayWaitsFor`).
+ *
+ * A day that the history job is past and that has no shard is a day without markets,
+ * as for the watch job (`watch.ts`). A list of saved days that was lost reads the
+ * same: that job tells of it for every series whose sign has begun.
+ */
+import type { MarketBars } from "@ktrader/core"
+import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
+import type { LeftOutFor, SeriesDay } from "@ktrader/core/watch/candidate-day"
+import type { DatasetShard, DocumentStore } from "@ktrader/db"
+import { loadDataset, readShard, unpackBars } from "@ktrader/db"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
+
+import { PAST_SERIES } from "../bars"
+import type { CandidateGapReason, LackingPart } from "../candidate-tests"
+import { watchWaitsUntil } from "../gap-signs"
+import { keptTrustOn, readTrust } from "../trust"
+import type { TrustState } from "../trust"
+import { DATASETS } from "./history"
+import type { HistoryState } from "./history"
+
+const DAY = 86_400_000
+
+/** The UTC day that a shard holds, in days since 1970: its markets close after that midnight and by the next. */
+const placeOf = ({ to }: Pick<DatasetShard, "to">): number =>
+  Math.ceil(to / DAY) - 1
+
+/** What other jobs have written that a day of the judge rests on. */
+export interface CandidateUpstream {
+  history: HistoryState
+  /** By `Coin.id`: `NightsState.nights`. A coin that is not in it has no nightly numbers. */
+  nights: Readonly<Record<string, number>>
+}
+
+/** What the candidates of one day read of one series. */
+export interface CandidateWants {
+  /** The odds of the nightly numbers. */
+  nightly: boolean
+  /** The trust in the odds of the fixed numbers, and in those of the nightly ones. */
+  fixedTrust: boolean
+  nightlyTrust: boolean
+}
+
+export interface CandidateSeriesRead {
+  day: SeriesDay
+  /** What is not at hand of the series on this day, in the order `LeftOutFor` lists them. */
+  lacking: LackingPart[]
+}
+
+/**
+ * The markets of one series that closed on the UTC day `place`, and what of them is not
+ * at hand. Read the history state before this is called: the list of saved days that
+ * is read here is then at least as far along.
+ */
+export async function readCandidateSeriesDay(
+  store: DocumentStore,
+  { history, nights }: CandidateUpstream,
+  series: string,
+  place: number,
+  wants: CandidateWants
+): Promise<CandidateSeriesRead> {
+  const dayStart = place * DAY
+  const dayEnd = dayStart + DAY
+  const lacking: LackingPart[] = []
+  const lack = (
+    who: LeftOutFor,
+    why: CandidateGapReason,
+    canCome: boolean
+  ): void => {
+    lacking.push({ series, who, why, canCome })
+  }
+  const trusts = new Map<Numbers, TrustState>()
+  const read = (markets: readonly MarketBars[]): CandidateSeriesRead => ({
+    lacking,
+    day: {
+      series,
+      markets,
+      leftOut: [...new Set(lacking.map(({ who }) => who))],
+      trustIn(numbers, openTs) {
+        const trust = trusts.get(numbers)
+        const kept = trust ? keptTrustOn(trust, openTs) : null
+        // `judgeDay` asks for no candidate that is left out, so this is a bug here.
+        if (!kept)
+          throw new Error(
+            `The judge of the candidates was asked for a trust of ${series} that it had found missing.`
+          )
+        return kept
+      },
+    },
+  })
+
+  const until = watchWaitsUntil(series)
+  if (until === null || dayStart < until) {
+    lack("every", "watch_waits", false)
+    return read([])
+  }
+  const plan = DATASETS.find((one) => one.series === series)
+  if (!plan) {
+    // The door of the list opens only series that are saved, so this one was dropped since.
+    lack("every", "no_days", false)
+    return read([])
+  }
+  if ((history.through[plan.id] ?? 0) < dayEnd) {
+    lack("every", "no_days", true)
+    return read([])
+  }
+  const manifest = await loadDataset(store, plan.id)
+  const markets: MarketBars[] = []
+  for (const shard of manifest?.shards ?? []) {
+    if (placeOf(shard) !== place) continue
+    const packed = manifest && (await readShard(store, manifest, shard))
+    if (!packed) {
+      // Never a part of a day: a candidate would have a round of half its markets.
+      lack("every", "no_days", true)
+      return read([])
+    }
+    markets.push(...unpackBars(packed))
+  }
+  if (markets.length === 0) return read(markets)
+
+  // A coin gets nightly numbers only when the code gives it a model: none come by waiting.
+  const hasNights = nights[coinOfTicker(series)?.id ?? ""] !== undefined
+  if (wants.nightly && !markets.every(hasNightlyOdds))
+    lack(
+      "nightly",
+      "no_nightly_odds",
+      hasNights && (history.nightly?.[plan.id] ?? 0) < dayEnd
+    )
+  const lastClose = markets.reduce(
+    (last, { closeTs }) => Math.max(last, closeTs),
+    -Infinity
+  )
+  const kinds = [
+    { numbers: undefined, who: "fixed_trust", isWanted: wants.fixedTrust },
+    { numbers: "nightly", who: "nightly_trust", isWanted: wants.nightlyTrust },
+  ] as const
+  for (const { numbers, who, isWanted } of kinds) {
+    if (!isWanted) continue
+    // Learning goes on for these series only (`jobs/learn.ts`).
+    const isFollowed =
+      PAST_SERIES.includes(series) && (numbers === undefined || hasNights)
+    const trust = await readTrust(store, series, numbers)
+    // `advanceStrategies` never replays past the trust either.
+    if (!trust || trust.through < lastClose) lack(who, "no_trust", isFollowed)
+    else if (markets.some(({ openTs }) => !keptTrustOn(trust, openTs)))
+      // The trust is past the day and no longer keeps its night: it will not come back.
+      lack(who, "no_trust", false)
+    else trusts.set(numbers, trust)
+  }
+  return read(markets)
+}
