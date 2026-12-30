@@ -81,125 +81,114 @@ describe.each([
 ])(
   "a person trades by hand on a market the bot follows$name",
   ({ restart }) => {
-    it.fails(
-      "buys less when a person bought the same side, and the trade by hand is not the strategy's",
-      async () => {
-        const { desk, trader: old } = await started(dollars(100), TEN)
-        const runId = old.state?.run?.id
-        byHand(desk, "buys", 5)
-        const trader = maybeRestart(desk, old, restart)
-        // The books hold what the account holds, and the run holds nothing of it.
-        await desk.until(() => {
-          expect(positionOf(trader, A)).toBe(5 * CONTRACT)
-        })
-        expect(ownContracts(trader, A)).toBe(0)
-        await stillRunning(desk, runId)
+    it("buys less when a person bought the same side, and the trade by hand is not the strategy's", async () => {
+      const { desk, trader: old } = await started(dollars(100), TEN)
+      const runId = old.state?.run?.id
+      // The rule puts YES at 95%, so the bot's own order has an edge to measure.
+      desk.setOdds(A, 0.95)
+      byHand(desk, "buys", 5)
+      const trader = maybeRestart(desk, old, restart)
+      // The books hold what the account holds, and the run holds nothing of it.
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(5 * CONTRACT)
+      })
+      expect(ownContracts(trader, A)).toBe(0)
+      await stillRunning(desk, runId)
 
-        await turn(desk, 13, 86, 88)
-        await desk.until(() => {
-          expect(sent(desk)).toHaveLength(1)
-        })
-        await settled(desk, trader)
-        // $10 may be at risk on this market, and the person's five contracts are part of it.
-        expect(sent(desk)).toEqual([{ contracts: 5, cents: 98 }])
-        expect(positionOf(trader, A)).toBe(10 * CONTRACT)
-        expect(ownContracts(trader, A)).toBe(5)
-        // The measure of the edge has the bot's own five contracts, and nothing of the person's.
-        expect(trader.state?.edge.open[A]?.[runId ?? ""]).toMatchObject({
-          qty: 5 * CONTRACT,
-        })
+      await turn(desk, 13, 86, 88)
+      await desk.until(() => {
+        expect(sent(desk)).toHaveLength(1)
+      })
+      await settled(desk, trader)
+      // $10 may be at risk on this market, and the person's five contracts are part of it.
+      expect(sent(desk)).toEqual([{ contracts: 5, cents: 98 }])
+      expect(positionOf(trader, A)).toBe(10 * CONTRACT)
+      expect(ownContracts(trader, A)).toBe(5)
+      // The measure of the edge has the bot's own five contracts, and nothing of the person's.
+      expect(trader.state?.edge.open[A]?.[runId ?? ""]).toMatchObject({
+        qty: 5 * CONTRACT,
+        mixed: false,
+      })
 
-        desk.settle(A, "yes")
-        await desk.until(() => {
-          expect(ownProfit(trader)).toBe(5 * dollars(0.12) - fee(88, 5))
-        })
-        await settled(desk, trader)
-        expect(turnedDown(desk)).toEqual([])
-        await stillRunning(desk, runId)
-      }
-    )
+      desk.settle(A, "yes")
+      await desk.until(() => {
+        expect(ownProfit(trader)).toBe(5 * dollars(0.12) - fee(88, 5))
+      })
+      await settled(desk, trader)
+      expect(turnedDown(desk)).toEqual([])
+      await stillRunning(desk, runId)
+    })
 
-    it.fails(
-      "judges the bot's order by the result when a person sold its contracts before",
-      async () => {
-        const { desk, trader: old } = await started(dollars(100), TEN)
-        const runId = old.state?.run?.id
-        await turn(desk, 13, 86, 88)
-        await desk.until(() => {
-          expect(positionOf(old, A)).toBe(10 * CONTRACT)
-        })
-        await settled(desk, old)
-        byHand(desk, "sells", 10)
-        const trader = maybeRestart(desk, old, restart)
-        // The account holds nothing there any more. The run still has its ten contracts to be judged.
-        await desk.until(() => {
-          expect(positionOf(trader, A)).toBe(0)
-        })
-        await settled(desk, trader)
-        expect(ownContracts(trader, A)).toBe(10)
-        await stillRunning(desk, runId)
+    it("judges the bot's order by the result when a person sold its contracts before", async () => {
+      const { desk, trader: old } = await started(dollars(100), TEN)
+      const runId = old.state?.run?.id
+      await turn(desk, 13, 86, 88)
+      await desk.until(() => {
+        expect(positionOf(old, A)).toBe(10 * CONTRACT)
+      })
+      await settled(desk, old)
+      byHand(desk, "sells", 10)
+      const trader = maybeRestart(desk, old, restart)
+      // The account holds nothing there any more. The run still has its ten contracts to be judged.
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(0)
+      })
+      await settled(desk, trader)
+      expect(ownContracts(trader, A)).toBe(10)
+      await stillRunning(desk, runId)
 
-        desk.settle(A, "yes")
-        await desk.until(() => {
-          expect(ownProfit(trader)).toBe(10 * dollars(0.12) - fee(88, 10))
-        })
-        // The cash is the exchange's: it paid nothing for contracts that were sold.
-        await settled(desk, trader)
-        await stillRunning(desk, runId)
-      }
-    )
+      desk.settle(A, "yes")
+      await desk.until(() => {
+        expect(ownProfit(trader)).toBe(10 * dollars(0.12) - fee(88, 10))
+      })
+      // The cash is the exchange's: it paid nothing for contracts that were sold.
+      await settled(desk, trader)
+      await stillRunning(desk, runId)
+    })
   }
 )
 
 describe("a person trades by hand", () => {
-  it.fails(
-    "holds the other side: the bot buys its signal, and the books say what the exchange says",
-    async () => {
-      const { desk, trader } = await started(dollars(100), TEN)
-      const runId = trader.state?.run?.id
-      byHand(desk, "sells", 5)
-      await desk.until(() => {
-        expect(positionOf(trader, A)).toBe(-5 * CONTRACT)
-      })
-      await turn(desk, 13, 86, 88)
-      await desk.until(() => {
-        expect(sent(desk)).toEqual([{ contracts: 10, cents: 98 }])
-      })
-      await settled(desk, trader)
-      // The exchange nets the two.
-      expect(desk.held(A)).toBe(5 * CONTRACT)
-      expect(positionOf(trader, A)).toBe(5 * CONTRACT)
-      expect(ownContracts(trader, A)).toBe(10)
-      await stillRunning(desk, runId)
-    }
-  )
+  it("holds the other side: the bot buys its signal, and the books say what the exchange says", async () => {
+    const { desk, trader } = await started(dollars(100), TEN)
+    const runId = trader.state?.run?.id
+    byHand(desk, "sells", 5)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(-5 * CONTRACT)
+    })
+    await turn(desk, 13, 86, 88)
+    await desk.until(() => {
+      expect(sent(desk)).toEqual([{ contracts: 10, cents: 98 }])
+    })
+    await settled(desk, trader)
+    // The exchange nets the two.
+    expect(desk.held(A)).toBe(5 * CONTRACT)
+    expect(positionOf(trader, A)).toBe(5 * CONTRACT)
+    expect(ownContracts(trader, A)).toBe(10)
+    await stillRunning(desk, runId)
+  })
 
-  it.fails(
-    "on a market that the bot does not follow: only the cash moves",
-    async () => {
-      const { desk, trader } = await started(dollars(100), TEN)
-      const { floor } = desk.exchange
-      const runId = trader.state?.run?.id
-      await turn(desk, 13, 86, 88)
-      await desk.until(() => {
-        expect(positionOf(trader, A)).toBe(10 * CONTRACT)
-      })
-      await settled(desk, trader)
-      const before = ownProfit(trader)
-      // A market of another hour, which nobody told the bot about.
-      const other = windowSpec(NOON + 3_600_000)
-      floor.addMarket({ ...other, openTs: NOON })
-      floor.setBook(other.ticker, { bid: [[4_000, ALL]], ask: [[4_200, ALL]] })
-      floor.byHand(other.ticker, "bid", 4_200, 20 * CONTRACT)
-      await desk.until(() => {
-        expect(trader.state?.account.cash).toBe(floor.cash)
-      })
-      expect(Object.keys(trader.state?.account.positions ?? {})).toEqual([A])
+  it("on a market that the bot does not follow: only the cash moves", async () => {
+    const { desk, trader } = await started(dollars(100), TEN)
+    const { floor } = desk.exchange
+    const runId = trader.state?.run?.id
+    await turn(desk, 13, 86, 88)
+    await desk.until(() => {
       expect(positionOf(trader, A)).toBe(10 * CONTRACT)
-      expect(ownProfit(trader)).toBe(before)
-      await stillRunning(desk, runId)
-    }
-  )
+    })
+    await settled(desk, trader)
+    const before = ownProfit(trader)
+    // A market of another hour, which nobody told the bot about.
+    const other = windowSpec(NOON + 3_600_000)
+    floor.addMarket({ ...other, openTs: NOON })
+    floor.setBook(other.ticker, { bid: [[4_000, ALL]], ask: [[4_200, ALL]] })
+    floor.byHand(other.ticker, "bid", 4_200, 20 * CONTRACT)
+    await settled(desk, trader)
+    expect(Object.keys(trader.state?.account.positions ?? {})).toEqual([A])
+    expect(positionOf(trader, A)).toBe(10 * CONTRACT)
+    expect(ownProfit(trader)).toBe(before)
+    await stillRunning(desk, runId)
+  })
 
   it("cancels the bot's waiting bid: the bot buys at once what the bid left, as that order does", async () => {
     const { desk, trader } = await started(dollars(100), {

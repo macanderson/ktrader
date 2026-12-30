@@ -17,7 +17,7 @@
  */
 import type { Agent } from "node:http"
 
-import { PRICE_ONE } from "@ktrader/core"
+import { PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
 import type {
   Fill,
   Micros,
@@ -132,6 +132,15 @@ const GROUP_STOPPED =
 const GROUP_IS_CLOSED = new Set<string | null>([
   "exceeded_order_group_contracts_limit",
   "order_group_not_found",
+])
+
+/**
+ * Kalshi's codes for an order that the cash does not pay for. The second one is
+ * for an account that never had money on the exchange of that market.
+ */
+const LACKS_MONEY = new Set<string | null>([
+  "insufficient_balance",
+  "insufficient_shard_balance",
 ])
 
 export class KalshiGateway implements OrderGateway {
@@ -405,7 +414,12 @@ export class KalshiGateway implements OrderGateway {
         this.log.learn(record, verdict)
         break
       case "refused":
-        this.log.refuse(record, answer.message)
+        this.log.refuse(
+          record,
+          LACKS_MONEY.has(answer.code)
+            ? `${SHORT_OF_CASH} ${answer.message}`
+            : answer.message
+        )
         if (GROUP_IS_CLOSED.has(answer.code) && groupId === this.groupId)
           this.block(GROUP_STOPPED)
         break

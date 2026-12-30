@@ -77,6 +77,7 @@ import {
   asksNewAccount,
   canonicalJson,
   checksumLike,
+  CENT,
   COMES_BACK,
   CONTRACT,
   contractsText,
@@ -90,11 +91,13 @@ import {
   expectedEdge,
   followsEdge,
   isOlder,
+  isShortOfCash,
   limitsInForce,
   moneyOf,
   moneySizer,
   permission,
   planProblem,
+  PRICE_ONE,
   QUOTE_AFTER_MS,
   readEdge,
   stakeOf,
@@ -224,6 +227,7 @@ import {
   shareFill,
   shareResult,
   withCash,
+  withoutHandProfit,
   withPosition,
 } from "./books"
 import type { RunGain } from "./books"
@@ -512,6 +516,14 @@ const AGAIN_MS = 2_000
 const HOUR_MS = 3_600_000
 /** How long the exchange may take to pay a result out. Until then it shows less cash than the books. */
 const PAYOUT_MS = 5 * 60_000
+/** Kalshi answers the question for the balance once a second. */
+const CASH_MS = 1_000
+/** How long before a turn the balance is asked for, so that the turn decides with the cash that is there. */
+const CASH_AHEAD_MS = 2_000
+/** The exchange tells its cash to a hundredth of a cent. */
+const CASH_STEP: Micros = 100
+/** What the order check keeps free beside an order's price and fee, for a fee that is rounded up. */
+const CASH_ROOM: Micros = 10_000
 const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
@@ -722,6 +734,17 @@ export class Trader {
   private readonly lastFillAt = new Map<string, number>()
   /** When a trade or a result was last booked. */
   private bookedAt = -Infinity
+  /** When something happened that makes the cash at the exchange worth asking for at once: a trade, a result, a refusal for lack of money. */
+  private cashWantedAt = -Infinity
+  /** When the exchange last refused an order for lack of money. Null once a balance that was asked for after that has arrived. */
+  private shortAt: number | null = null
+  /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
+  private apartSince: number | null = null
+  /** By order that opens: the rule's memory of its market before that order, so that a refusal for lack of money gives the turn back. */
+  private readonly tries = new Map<
+    string,
+    { memory: string; before: RuleState }
+  >()
   /** By market: why the last sale of what is held did not go out. `key` is the reason without its numbers. */
   private readonly unsold = new Map<string, { key: string; words: string }>()
   private readonly checksums = new Map<string, string>()
@@ -1469,7 +1492,7 @@ export class Trader {
           const { positions, askedAt } = news
           if (this.venueState === "ready")
             look.list = { positions, since: askedAt, from: news }
-          this.takeCash(look, news.cash, news.askedAt)
+          this.takeCash(look, news.cash, news.askedAt, news.positions)
           const tickers = this.comparable(look, news.positions, news.askedAt)
           const problem = positionMismatch(
             draft.account,
@@ -1481,7 +1504,19 @@ export class Trader {
           const { differedAt } = this
           if (problem === null) this.differedAt = null
           else if (differedAt === null) this.differedAt = news.askedAt
-          else if (differedAt !== news.askedAt) look.mismatch ??= problem
+          else if (differedAt !== news.askedAt) {
+            // Books that are the bot's own, on paper, can only differ by a fault. An account at an exchange has an owner who trades there too.
+            if (draft.mode === "paper") look.mismatch ??= problem
+            else {
+              for (const theirs of differences(
+                draft.account,
+                news.positions,
+                tickers
+              ))
+                this.takeByHand(look, theirs)
+              this.differedAt = null
+            }
+          }
           if (problem === null) this.unmatched = null
           if (problem !== null) {
             const { positionsMs, recheckMs } = this.timing
@@ -1545,19 +1580,88 @@ export class Trader {
   }
 
   /**
-   * Money that the owner paid in or took out. The cash at the exchange can only be
-   * compared while nothing is open. Less than the books say can also be a result
-   * that is not paid out yet, so that has to stay for a while.
+   * The cash is the exchange's cash. Money is paid in and taken out at any time,
+   * and a person trades by hand on the same account, so the books take the
+   * exchange's number whenever it is newer than everything they booked: with or
+   * without a position.
+   *
+   * Three moments have to pass first, because then the two numbers are not about
+   * the same trades. Something was booked after the question. An order of the
+   * bot may still trade. Or the two hold something else on a market: a result
+   * that one of them has paid out and the other not, or a trade by hand that the
+   * books have not taken yet. That last wait ends by itself after a while, and it
+   * does not count after a refusal for lack of money: then the exchange has said
+   * that the books' number is wrong.
    */
   private takeCash(
-    { draft, now, held }: Look,
+    look: Look,
     cash: Micros | null,
-    askedAt: number
+    askedAt: number,
+    theirs: readonly Position[]
   ): void {
-    if (cash === null || cash === draft.account.cash) return
-    if (!isClean(draft, held) || this.bookedAt > askedAt) return
-    if (cash < draft.account.cash && now - this.bookedAt < PAYOUT_MS) return
+    const { draft, held } = look
+    if (cash === null) return
+    const wasShort = this.shortAt !== null && askedAt >= this.shortAt
+    if (wasShort) this.shortAt = null
+    if (this.bookedAt > askedAt) return
+    const isApart = this.holdsApart(look, theirs)
+    // The exchange tells its cash to a hundredth of a cent, and the books count finer. Books that say the same are left alone.
+    const { cash: mine } = draft.account
+    if (
+      cash === mine ||
+      cash === mine - (((mine % CASH_STEP) + CASH_STEP) % CASH_STEP)
+    )
+      return
+    const isBusy = held.length > 0 || openOrders(draft.ledger).length > 0
+    if (!wasShort && (isBusy || isApart)) return
     draft.account = withCash(draft.account, cash)
+    look.hasNews = true
+  }
+
+  /** Whether the books and the exchange hold something else on a market that the bot follows, and have not done so for long. */
+  private holdsApart(
+    { draft, now }: Look,
+    theirs: readonly Position[]
+  ): boolean {
+    const mine = new Map(
+      openPositions(draft.account).map(({ ticker, qty }) => [ticker, qty])
+    )
+    const held = new Map(theirs.map(({ ticker, qty }) => [ticker, qty]))
+    const followed = [...held.keys()].filter(
+      (ticker) => draft.markets[ticker] !== undefined || this.specs.has(ticker)
+    )
+    const isApart = [...new Set([...mine.keys(), ...followed])].some(
+      (ticker) => (mine.get(ticker) ?? 0) !== (held.get(ticker) ?? 0)
+    )
+    if (!isApart) this.apartSince = null
+    else this.apartSince ??= now
+    return this.apartSince !== null && now - this.apartSince < PAYOUT_MS
+  }
+
+  /**
+   * The books take what the account holds on a market that the bot follows,
+   * after a person traded there by hand. The run goes on. What the run's own
+   * orders bought stays the run's, at the prices they paid, and is judged by the
+   * result: the trade by hand changes what the account holds and its cash, and
+   * nothing of the strategy's record.
+   */
+  private takeByHand(look: Look, theirs: Position): void {
+    const { draft, now } = look
+    const { ticker } = theirs
+    const spec = draft.markets[ticker] ?? this.specs.get(ticker)
+    if (!spec) return
+    const mine = draft.account.positions[ticker]?.qty ?? 0
+    draft.account = withPosition(draft.account, theirs)
+    draft.markets = { ...draft.markets, [ticker]: spec }
+    this.lastFillAt.set(ticker, now)
+    this.bookedAt = now
+    this.cashWantedAt = now
+    look.hasNews = true
+    const words = `On ${ticker} the account holds ${theirs.qty / CONTRACT} contracts and the bot's books held ${mine / CONTRACT}: somebody traded there by hand. The books now hold what the account holds, and the bot goes on.`
+    this.trace(look, "order", ticker, words)
+    look.after.push(() => {
+      this.say("info", "hand_trade", words)
+    })
   }
 
   /** The markets on which the books and the exchange can be compared right now: open, and with nothing on its way. */
@@ -1589,7 +1693,13 @@ export class Trader {
     const { ticker, clientId } = fill
     const spec = draft.markets[ticker]
     if (!spec) {
-      look.mismatch ??= `A trade on ${ticker} was reported. The bot has no order on that market.`
+      const words = `A trade on ${ticker} was reported. The bot has no order on that market.`
+      // On paper only the bot trades, so this is a fault. At an exchange the cash and the positions are read from the account itself.
+      if (draft.mode === "paper") look.mismatch ??= words
+      else {
+        this.cashWantedAt = now
+        this.trace(look, "order", ticker, words, "warn")
+      }
       return
     }
     const before = draft.account
@@ -1638,6 +1748,7 @@ export class Trader {
     }
     this.lastFillAt.set(ticker, now)
     this.bookedAt = now
+    this.cashWantedAt = now
     look.hasNews = true
     const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
     this.trace(
@@ -1677,6 +1788,18 @@ export class Trader {
    */
   private credit(look: Look, before: Account, gains: readonly RunGain[]): void {
     const { draft, now } = look
+    // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
+    if (draft.mode !== "paper") {
+      const own = gains.reduce((sum, { pnl }) => sum + pnl, 0)
+      const byHand = totalPnl(draft.account) - totalPnl(before) - own
+      if (byHand !== 0)
+        draft.account = withoutHandProfit(
+          draft.account,
+          before.peak,
+          byHand,
+          now
+        )
+    }
     const { run, account } = draft
     if (run && !isPast(draft, run)) {
       const own = gains.find(({ runId }) => runId === run.id)
@@ -1826,6 +1949,9 @@ export class Trader {
     this.remember(look, after)
     if (!isOver(after) || (before && isOver(before))) return
     this.countEnd(look, after)
+    if (after.status === "rejected" && isShortOfCash(after.error))
+      this.ranShort(look, after)
+    this.tries.delete(after.clientId)
     if (after.filledQty < after.qty)
       this.trace(
         look,
@@ -1853,6 +1979,36 @@ export class Trader {
         .map((one) => (one === watched ? { ...one, isOver: true } : one))
         .filter(isWatched),
     }
+  }
+
+  /**
+   * The exchange refused an order because the cash did not pay for it: money was
+   * taken out, or a person bought something, since the books last heard. That is
+   * no fault and ends nothing. The balance is asked for at once, and the rule
+   * gets its turn back, so that it buys what the cash covers while the turn is
+   * still open.
+   */
+  private ranShort(look: Look, order: Order): void {
+    const { draft, now } = look
+    this.shortAt = now
+    this.cashWantedAt = now
+    const tried = this.tries.get(order.clientId)
+    const state = tried === undefined ? undefined : draft.rules[tried.memory]
+    if (tried !== undefined && state !== undefined) {
+      const { entries, pausedUntil, attempt } = tried.before
+      draft.rules = {
+        ...draft.rules,
+        [tried.memory]: { ...state, entries, pausedUntil, attempt },
+      }
+    }
+    this.trace(
+      look,
+      "order",
+      order.ticker,
+      "The exchange refused the order for lack of money. The bot reads the balance and sizes the order again.",
+      "warn",
+      this.runOf(draft, order.clientId)
+    )
   }
 
   /** Adds to the counts, for one market. In a run of several strategies `leg` names the one that the count is about. */
@@ -1969,9 +2125,16 @@ export class Trader {
     // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
     const { shown } = look
     if (!shown) return
-    if (shown.cash !== null && isClean(draft, look.held))
+    if (
+      shown.cash !== null &&
+      shown.positions !== null &&
+      draft.mode !== "paper"
+    )
+      this.takeCash(look, shown.cash, now, shown.positions)
+    else if (shown.cash !== null && isClean(draft, look.held))
       draft.account = withCash(draft.account, shown.cash)
-    if (shown.positions !== null)
+    // At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
+    if (shown.positions !== null && draft.mode === "paper")
       look.mismatch ??= positionMismatch(
         draft.account,
         shown.positions,
@@ -2019,6 +2182,7 @@ export class Trader {
       const before = draft.account
       draft.account = recordResult(before, ticker, result, ts)
       this.bookedAt = now
+      this.cashWantedAt = now
       draft.edge = settleEdge(
         draft.edge,
         ticker,
@@ -2947,7 +3111,9 @@ export class Trader {
         view.quoteAgeMs > look.limits.maxQuoteAgeMs
       const waitsFor = isOld
         ? "old_price"
-        : (this.venue?.gateway.problem ?? this.positionsProblem) !== null
+        : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
+            // An order was refused for lack of money, and the balance that says what is there is on its way.
+            this.shortAt !== null
           ? "exchange"
           : null
       const isWaiting =
@@ -3011,7 +3177,11 @@ export class Trader {
         const command =
           leg.id !== null && isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
-        const { request } = command
+        const afforded =
+          isEntry && isAlone
+            ? this.afford(look, view, command)
+            : { command, short: null }
+        const { request } = afforded.command
         const check = checkOrder(
           request,
           this.contextOf(look, spec, view.quoteAgeMs)
@@ -3030,7 +3200,7 @@ export class Trader {
               look,
               view,
               request,
-              refusal,
+              (check.ok ? null : afforded.short) ?? refusal,
               leg,
               !check.ok && check.forMoney
             )
@@ -3040,11 +3210,12 @@ export class Trader {
           continue
         }
         // An id that was used before is never sent again, whatever asks for it.
-        const ledger = startOrder(draft.ledger, command, now)
+        const ledger = startOrder(draft.ledger, afforded.command, now)
         if (ledger === null) continue
         draft.ledger = ledger
         draft.markets = { ...draft.markets, [ticker]: spec }
         if (!request.reduceOnly) {
+          this.tries.set(request.clientId, { memory, before })
           this.signal(look, view, request, leg.id)
           this.count(look, spec, leg.id, "ordered")
           // A rule without turns looks all the time, so only its looks that buy are measured.
@@ -3174,6 +3345,73 @@ export class Trader {
       `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(fitted.qty)}. ${why}`
     )
     return { ...command, request: smaller }
+  }
+
+  /**
+   * An order that opens, made to fit the cash that is there. `fit` has made it
+   * as small as the limits ask. When not even that goes for money, one contract
+   * is tried, and the most that it may pay comes down, cent by cent, to what the
+   * cash covers: never below the price that is offered right now, because below
+   * that nothing can be bought. Kalshi's documents do not say which price it
+   * holds back for an order, so the bot counts the order's own limit and the fee
+   * at that price.
+   *
+   * `short` says in dollars and cents why nothing can be bought, when the cash
+   * does not pay for one contract at the price on offer.
+   */
+  private afford(
+    look: Look,
+    view: MarketView,
+    command: NewOrder
+  ): { command: NewOrder; short: string | null } {
+    const { request } = command
+    const { spec, quoteAgeMs } = view
+    const context = this.contextOf(look, spec, quoteAgeMs)
+    const fits = (one: OrderRequest): boolean => checkOrder(one, context).ok
+    if (fits(request)) return { command, short: null }
+    // Only the cash is this step's business. What a limit of the owner's refuses stays refused.
+    const { account } = context
+    const rich = withCash(account, account.cash + request.qty * PRICE_ONE)
+    if (!checkOrder(request, { ...context, account: rich }).ok)
+      return { command, short: null }
+    // First fewer contracts at the same price, as many as the cash covers.
+    const fewer = fitOrder(request, context)
+    if (fewer.ok && fewer.qty >= CONTRACT)
+      return {
+        command: { ...command, request: { ...request, qty: fewer.qty } },
+        short: null,
+      }
+    // A bid buys YES and pays more as its price goes up. An offer buys NO and pays more as its price goes down.
+    const up = request.book === "bid" ? 1 : -1
+    const offered = request.book === "bid" ? view.ask : view.bid
+    const one = { ...request, qty: Math.min(request.qty, CONTRACT) }
+    if (offered === null || (request.price - offered) * up < 0)
+      return { command, short: null }
+    for (
+      let price = request.price;
+      (price - offered) * up >= 0;
+      price -= up * CENT
+    ) {
+      const cheaper = { ...one, price }
+      if (!fits(cheaper)) continue
+      if (price !== request.price)
+        this.trace(
+          look,
+          "order",
+          spec.ticker,
+          `The most that the order may pay came down to what the cash covers: ${dollarWords(look.draft.account.cash)} is there.`
+        )
+      return { command: { ...command, request: cheaper }, short: null }
+    }
+    const { cash } = look.draft.account
+    const cost = stakeOf({ ...one, price: offered }, spec.fees)
+    return {
+      command,
+      short:
+        cash < cost + CASH_ROOM
+          ? `${dollarWords(cash)} is there. One contract costs ${dollarWords(cost)} with its fee, and the bot keeps one cent of room for rounding.`
+          : null,
+    }
   }
 
   /** Something held was to be sold and is not. Said once for each reason, and part of the status until a sale goes out. */
@@ -3863,7 +4101,7 @@ export class Trader {
     const venue = this.venue
     const isOpen = this.venueState === "ready" || this.venueState === "watching"
     if (!isOpen || !venue) return
-    if (this.isDue("positions", now, this.timing.positionsMs)) {
+    if (this.isCashDue(draft, now)) {
       if (this.isAskingPositions)
         this.missedPositions("The last question has no answer yet.")
       const ask = ++this.positionAsk
@@ -3914,6 +4152,38 @@ export class Trader {
         }
       )
     }
+  }
+
+  /**
+   * Whether the cash and the positions are asked for now. As often as always,
+   * and beside that at once after a trade, a result or a refusal for lack of
+   * money, and a moment before each turn of the rules: an order is sized from
+   * the cash that is there when it is decided. Never more often than the
+   * exchange answers, and not while a question is on its way.
+   */
+  private isCashDue(draft: Books, now: number): boolean {
+    const { positionsMs } = this.timing
+    if (this.isDue("positions", now, positionsMs)) return true
+    // On paper the books are the bot's own, and nobody else moves their cash.
+    if (draft.mode === "paper") return false
+    const last = this.asked.get("positions") ?? -Infinity
+    if (this.isAskingPositions || now - last < Math.min(CASH_MS, positionsMs))
+      return false
+    const { run } = draft
+    const turns = (run ? this.tradedMarkets(run) : []).flatMap(
+      ({ leg, spec }) => {
+        const { every } = leg.rule
+        if (every === undefined || now >= spec.closeTs) return []
+        const everyMs = every * 1_000
+        return [now - sinceTurn(everyMs, spec.closeTs, now) + everyMs]
+      }
+    )
+    const next = Math.min(...turns)
+    const isBeforeTurn =
+      next - now <= CASH_AHEAD_MS && last < next - CASH_AHEAD_MS
+    if (this.cashWantedAt <= last && !isBeforeTurn) return false
+    this.asked.set("positions", now)
+    return true
   }
 
   /* Saving */

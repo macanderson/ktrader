@@ -174,12 +174,46 @@ export function newRunAccount(account: Account, now: number): Account {
   return { ...fresh, results, settled, trades, fillIds }
 }
 
-/** The same books with the cash that the exchange shows. Only for books with nothing open: then cash is all there is. */
+/**
+ * The same books with the cash that the exchange shows. Money that was paid in
+ * or taken out is no profit and no loss: what was booked stays, what is held
+ * stays at its cost, and the sum that the books started from moves.
+ */
 export function withCash(account: Account, cash: number): Account {
-  const { days, fees, peak } = account
-  const fresh = openAccount(cash, { days, fees, peak })
-  const { results, settled, trades, fillIds, positions } = account
+  const { days, fees, peak, positions } = account
+  // Only what is still held was paid for out of the cash. A market with its result has been paid out.
+  const held = Object.fromEntries(
+    openPositions(account).map((position) => [position.ticker, position])
+  )
+  const fresh = openAccount(cash, { days, fees, peak, positions: held })
+  const { results, settled, trades, fillIds } = account
   return { ...fresh, positions, results, settled, trades, fillIds }
+}
+
+/**
+ * The books without a profit that no order of the bot made. A person traded by
+ * hand on a market that the bot follows, and the books booked what the account
+ * holds there. That sum is neither the strategy's profit nor its loss, so it
+ * comes off the day it was booked on and goes to the sum that the books
+ * started from. The cash stays what it is.
+ *
+ * @param peak The best point before that booking.
+ */
+export function withoutHandProfit(
+  account: Account,
+  peak: number,
+  byHand: number,
+  now: number
+): Account {
+  const day = newYorkDay(now)
+  const days = { ...account.days, [day]: (account.days[day] ?? 0) - byHand }
+  const booked = Object.values(days).reduce((sum, one) => sum + one, 0)
+  return {
+    ...account,
+    start: account.start + byHand,
+    days,
+    peak: Math.max(peak, booked),
+  }
 }
 
 /**

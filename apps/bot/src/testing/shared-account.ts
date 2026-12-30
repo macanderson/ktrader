@@ -144,9 +144,12 @@ export async function settled(desk: Desk, trader: Trader): Promise<void> {
     const { cash, positions } = desk.exchange.floor.account(0)
     const books = trader.state?.account
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
-    expect(books?.cash).toBe(cash)
+    // The exchange tells its cash to a hundredth of a cent.
+    expect(Math.abs((books?.cash ?? NaN) - cash)).toBeLessThan(100)
+    // A market that the bot does not follow is not in its books, whatever a person holds there.
     for (const { ticker, qty } of positions)
-      expect(books?.positions[ticker]?.qty ?? 0).toBe(qty)
+      if (trader.state?.markets[ticker] !== undefined)
+        expect(books?.positions[ticker]?.qty ?? 0).toBe(qty)
     for (const { ticker, qty } of Object.values(books?.positions ?? {}))
       if (!books?.results[ticker])
         expect(positions.find((one) => one.ticker === ticker)?.qty ?? 0).toBe(
