@@ -17,7 +17,7 @@ import {
   versionName,
   versionOf,
 } from "./catalog"
-import { engineNeeded } from "./version"
+import { ENGINE_VERSION, engineNeeded } from "./version"
 
 /**
  * Every version with the checksum of how this code trades it and the hash that
@@ -327,6 +327,16 @@ describe("the best setup", () => {
   it("has a version for every bot, also for one of the first engine", () => {
     for (const status of [null, {}, { engine: 1 }])
       expect(bestFor(status)).not.toBeNull()
+  })
+
+  it("puts the nightly numbers before the fixed ones", () => {
+    expect(bestFor({ engine: ENGINE_VERSION })?.version.id).toBe(
+      "learned-odds@10"
+    )
+    expect(bestFor({ engine: 1 })).toMatchObject({
+      version: { id: "learned-odds@5" },
+      better: { id: "learned-odds@10" },
+    })
   })
 
   it("is the best that the bot's engine can trade, and names a better one that needs a newer bot", () => {

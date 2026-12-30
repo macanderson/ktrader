@@ -217,6 +217,15 @@ describe("our best setup", () => {
     )
   })
 
+  it("says of a strategy on nightly numbers that it waits for the first ones", () => {
+    const linesOf = (id: string) =>
+      setupWords(reading({ enabled: false }), NOW, bestFor(STATUS, [id]))?.lines
+    const waits =
+      "It buys nothing until the first nightly numbers are there, and begins by itself then."
+    expect(linesOf("learned-odds@10")).toContain(waits)
+    expect(linesOf("learned-odds@5")).not.toContain(waits)
+  })
+
   it("asks to move an older bot first, and does not promise what that bot cannot do", () => {
     const old = { shares: undefined, engine: undefined }
     // The same strategy for both, so this is about the bot alone.
