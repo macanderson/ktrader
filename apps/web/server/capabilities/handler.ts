@@ -1,7 +1,7 @@
 /**
  * What does the work behind a capability. A reader answers at once. A change comes in two
  * halves: `prepare` says what would happen and changes nothing, `run` does it. The only
- * caller of `run` is `approve.ts`, with a request that the owner said yes to.
+ * caller of `run` is `carry.ts`.
  */
 import type { Approval } from "@ktrader/capabilities/approval"
 import type {

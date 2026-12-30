@@ -165,6 +165,13 @@ export {
   payoutsOf,
 } from "./payouts"
 export {
+  type DeletedRun,
+  deletePaperRun,
+  listDeletedRuns,
+  withoutDeleted,
+  withoutRuns,
+} from "./deleted-runs"
+export {
   type AccountScope,
   type Operator,
   type OperatorScope,

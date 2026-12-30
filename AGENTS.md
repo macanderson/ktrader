@@ -113,13 +113,16 @@ as a click in an outside account, goes into an issue and does not hold up the me
 for real money and for paper alike.
 
 - A bot that runs keeps its version, its strategy, its settings and its run. It gets
-  another one only when a person signed in to the web app chooses it there.
-- Only that person starts, stops or restarts a run, or changes a strategy. No agent,
-  deploy, migration, timer or script does it for them. That person may also do it by hand
-  in a terminal with `pnpm bot:run` and `pnpm bot:update`. An agent never runs either.
+  another one only when a person chooses it in the web app, or when an agent changes it
+  through a capability (`docs/agent.md`).
+- An agent may start, stop and restart a run, move a bot to another version, choose its
+  strategies and set its money and limits, with real money and on paper, without a yes for
+  each (the owner's decision of 30 December 2026). It does so as an act of its own that is
+  written down, never as a side effect: no merge, deploy, migration, timer or script does it.
+  `pnpm bot:run` and `pnpm bot:update` write nothing down, so an agent uses the capabilities.
 - A strategy version that was published never changes. A change is a new version.
 - What a running bot reads and writes stays readable for it: documents, tables, addresses
-  and keys. Add first, move the bot by the owner's click, and remove only when no bot
+  and keys. Add first, move the bot by a choice in the app, and remove only when no bot
   runs the old version.
 - The web app can always reach those controls. A change that could take them away, or that
   moves or restarts the bot's server, waits for a time that the owner picks.
@@ -188,7 +191,7 @@ cannot show it, do not merge.
   of 28 December 2026). It is never an input to a trading rule or a page.
 - **Orders.** Only `apps/bot` may place one, through an `OrderGateway`. The web app
   never does. The owner's bot trades exactly what the owner's settings and the
-  assigned strategy say, with real money and on paper: the owner starts it, and no
+  assigned strategy say, with real money and on paper: the owner or an agent starts it, and no
   limit, ceiling, switch or gate of the code's own stands in between (the owner's
   decision of 29 December 2026). Do not add one, and do not add texts that argue
   against real money. Say plainly what a strategy made in its tests and how sure
@@ -197,8 +200,14 @@ cannot show it, do not merge.
   ends, it opens nothing new and may only close what the customer holds. Never place
   a real order in a test, a script or a check.
 - **Agent.** Whatever the backend can do has a capability in `packages/capabilities`, and
-  the agent, MCP and the CLI get it from there. A change to money or a bot only becomes a
-  request. Never give a model, a tool or a token a way to answer one (`docs/agent.md`).
+  the agent, MCP and the CLI get it from there. A change to a bot happens at once and is written
+  down. A permission, moving money out, and a change to what was recorded only become a request.
+  Never give a model, a tool or a token a way to answer one (`docs/agent.md`). To read or run
+  the live app from a cloud session: `node apps/cli/bin/ktrader.mjs help`.
+- **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
+  on paper can be deleted whole by a person, a run on an exchange never (the owner's decision of
+  30 December 2026). Whatever counts, shows or trains on the signal log goes through `withoutRuns`
+  in `packages/db/src/deleted-runs.ts`, or data of a deleted run comes back.
 - **The owner's choices.** Never add a limit, a lock, a waiting time, a warning or a text whose purpose is to
   protect the owner from the owner's own choices, and remove one where you find it (the owner's decision of
   30 December 2026). Sizes and limits that the owner sets are the owner's settings, and they follow the account

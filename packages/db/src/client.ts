@@ -167,6 +167,7 @@ const hashOf = ({ sql: text }: Migration): string =>
  * a market without odds of our own gets no row.
  * 0011 makes the table of what a market settled between yes and no paid. Until it is
  * there, `payouts.ts` keeps that in the document store.
+ * 0012 lets a person delete a run on paper. Until it is there nothing was deleted.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -175,6 +176,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0009_predictions_no_model",
   "0010_validate_predictions_no_model",
   "0011_market_payouts",
+  "0012_deleted_runs",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

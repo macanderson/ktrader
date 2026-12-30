@@ -26,12 +26,12 @@ const STATES = {
 }
 const VIA = {
   app: null,
-  mcp: "Asked by another agent, over MCP",
-  cli: "Asked from the command line",
-  http: "Asked by another program",
+  mcp: "by another agent, over MCP",
+  cli: "from the command line",
+  http: "by another program",
 }
 
-/** What the owner is asked to say yes to, with everything it rests on. */
+/** A change that the owner is asked to say yes to, or that the agent made, with everything it rests on. */
 export function Approval({
   approval,
   onAnswer,
@@ -42,7 +42,8 @@ export function Approval({
 }) {
   const now = useClock()
   const [isSending, setSending] = React.useState(false)
-  const { id, title, summary, details, via, endsTs, outcome } = approval
+  const { id, title, summary, details, via, byAgent, endsTs, outcome } =
+    approval
   const state =
     approval.state === "waiting" && now !== null && now >= endsTs
       ? "expired"
@@ -75,7 +76,9 @@ export function Approval({
       </h3>
       <p className="mt-0.5 text-ui">{summary}</p>
       {VIA[via] !== null && (
-        <p className="mt-0.5 text-xs text-muted-foreground">{VIA[via]}.</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {byAgent ? "Changed" : "Asked"} {VIA[via]}.
+        </p>
       )}
       {details.length > 0 && (
         <details open={waits} className="mt-2 text-ui">

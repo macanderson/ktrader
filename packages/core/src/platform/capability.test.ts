@@ -27,23 +27,17 @@ const AGENT: Caller = { kind: "agent", accountId: ACCOUNT, agentId: "agent-1" }
 const PAPER = { id: "bot-paper", realMoney: false }
 const REAL = { id: "bot-real", realMoney: true }
 
-/** The largest order: at 0 the bot buys nothing. */
 const LARGEST: CapabilityMeasure = {
   id: "maxOrderContracts",
   title: "the largest order",
-  stop: { at: 0, side: "below" },
 }
-/** How close to the end the bot still buys: at 900 seconds a 15-minute market has no time left. */
 const CLOSEST: CapabilityMeasure = {
   id: "minSecondsToClose",
   title: "the time left before the end",
-  stop: { at: 900, side: "above" },
 }
-/** A measure that stops nothing at any value. */
 const FASTEST: CapabilityMeasure = {
   id: "maxOrdersPerMinute",
   title: "the orders in a minute",
-  stop: null,
 }
 
 /** One made-up capability for an effect. A setting sets the three measures above. */
@@ -94,16 +88,15 @@ const EVERYTHING = mandate({
   ),
 })
 
-/** A call of a capability, for the paper bot where it acts on a bot. The measures stand at 10 before it. */
+/** A call of a capability, for the paper bot where it acts on a bot. */
 const call = (
-  { onBot, measures }: Capability,
+  { onBot }: Capability,
   values: Record<string, number | null> = {},
   changes: Partial<CapabilityCall> = {}
 ): CapabilityCall => ({
   accountId: ACCOUNT,
   bot: onBot ? PAPER : null,
   values,
-  before: Object.fromEntries(measures.map(({ id }) => [id, 10])),
   ...changes,
 })
 
@@ -115,8 +108,8 @@ const code = (
 ): string | null => callProblem(caller, what, made, mandates, NOW)?.code ?? null
 
 describe("the locks", () => {
-  it("are the four effects that only a person has", () => {
-    expect(PERSON_ONLY).toEqual(["power", "permission", "money", "record"])
+  it("are the three effects that only a person has", () => {
+    expect(PERSON_ONLY).toEqual(["permission", "money", "record"])
   })
 
   it.each(PERSON_ONLY)(
@@ -151,81 +144,52 @@ describe("the locks", () => {
       "setting bot-paper",
       "setting bot-real",
       "strategy bot-paper",
+      "strategy bot-real",
+      "power bot-paper",
+      "power bot-real",
     ])
   })
 
-  it("keeps the strategy of a bot with real money with a person", () => {
-    const strategy = capability("strategy")
-    const allowed = [mandate({ capabilities: [strategy.id] })]
-    expect(code(AGENT, strategy, call(strategy), allowed)).toBeNull()
-    const real = call(strategy, {}, { bot: REAL })
-    expect(code(AGENT, strategy, real, allowed)).toBe("person_required")
-    expect(code(PERSON, strategy, real, [])).toBeNull()
+  it("leaves the start and the strategy of a bot with real money to the mandate", () => {
+    for (const effect of ["power", "strategy"] as const) {
+      const one = capability(effect)
+      const real = call(one, {}, { bot: REAL })
+      const allowed = mandate({ capabilities: [one.id], ranges: {} })
+      expect(code(AGENT, one, real, [allowed])).toBeNull()
+      expect(code(AGENT, one, real, [])).toBe("no_mandate")
+      expect(code(AGENT, one, real, [{ ...allowed, bots: [PAPER.id] }])).toBe(
+        "no_mandate"
+      )
+      expect(code(PERSON, one, real, [])).toBeNull()
+    }
   })
 
-  it("refuses an agent a strategy capability that names no bot", () => {
+  it("lets an agent set a value that stops the bot when the mandate has it in range", () => {
+    const stop = call(SETTING, { [LARGEST.id]: 0 })
+    const range = { min: 0, max: 50, off: false }
+    const allowed = mandate({ ranges: { [LARGEST.id]: range } })
+    expect(mandateProblem(allowed, ALL)).toBeNull()
+    expect(code(AGENT, SETTING, stop, [allowed])).toBeNull()
+    expect(code(AGENT, SETTING, stop)).toBe("outside_range")
+  })
+
+  it("wants every strategy capability to act on one bot", () => {
     const loose = capability("strategy", { onBot: false })
     expect(capabilityProblem(loose)).toBe(
       "do_strategy chooses what a bot trades, so it acts on one bot."
     )
-    expect(code(AGENT, loose, call(loose), [EVERYTHING])).toBe(
-      "person_required"
-    )
-  })
-})
-
-describe("a setting that works as a stop", () => {
-  it.each<[string, Record<string, number>]>([
-    ["the largest order at 0", { maxOrderContracts: 0 }],
-    ["the largest order below 0", { maxOrderContracts: -1 }],
-    ["the time left at the length of the market", { minSecondsToClose: 900 }],
-    ["the time left above it", { minSecondsToClose: 3_600 }],
-  ])("is a stop for an agent: %s", (_name, values) => {
-    const refusal = callProblem(
-      AGENT,
-      SETTING,
-      call(SETTING, values),
-      [EVERYTHING],
-      NOW
-    )
-    expect(refusal?.code).toBe("person_required")
-    expect(refusal?.measureId).toBe(Object.keys(values)[0])
-    expect(code(PERSON, SETTING, call(SETTING, values), [])).toBeNull()
-  })
-
-  it("is a start when an agent moves it away from such a value", () => {
-    const stopped = { before: { maxOrderContracts: 0 } }
-    const made = call(SETTING, { maxOrderContracts: 5 }, stopped)
-    const refusal = callProblem(AGENT, SETTING, made, [EVERYTHING], NOW)
-    expect(refusal?.code).toBe("person_required")
-    expect(refusal?.reason).toContain("Only a signed-in person starts a bot.")
-    // Taking the limit away is a start as well.
-    const freed = call(SETTING, { maxOrderContracts: null }, stopped)
-    expect(code(AGENT, SETTING, freed, [EVERYTHING])).toBe("person_required")
-    expect(code(PERSON, SETTING, made, [])).toBeNull()
-  })
-
-  it("needs to know what the measure is set to now", () => {
-    const blind = call(SETTING, { maxOrderContracts: 5 }, { before: {} })
-    expect(code(AGENT, SETTING, blind)).toBe("bad_call")
-    // A measure that stops nothing needs no value from before.
-    const free = call(SETTING, { maxOrdersPerMinute: 5 }, { before: {} })
-    expect(code(AGENT, SETTING, free)).toBeNull()
-  })
-
-  it("leaves every other value to the mandate", () => {
-    expect(code(AGENT, SETTING, call(SETTING, { maxOrderContracts: 1 }))).toBe(
-      null
-    )
-    expect(
-      code(AGENT, SETTING, call(SETTING, { minSecondsToClose: 899 }))
-    ).toBe("outside_range")
   })
 })
 
 describe("a mandate", () => {
   it("is needed for everything but asking", () => {
-    for (const effect of ["read", "study", "setting", "strategy"] as const) {
+    for (const effect of [
+      "read",
+      "study",
+      "setting",
+      "strategy",
+      "power",
+    ] as const) {
       const one = capability(effect)
       expect(code(AGENT, one, call(one), [])).toBe("no_mandate")
     }
@@ -330,7 +294,6 @@ describe("the range of a measure", () => {
     const odd: CapabilityMeasure = {
       id: "constructor",
       title: "it",
-      stop: null,
     }
     const setting = capability("setting", { measures: [odd] })
     const made = call(setting, { constructor: 1 })
@@ -368,7 +331,13 @@ describe("what a person can give", () => {
     expect(
       mandateProblem(
         mandate({
-          capabilities: ["do_ask", "do_read", "do_study", "do_strategy"],
+          capabilities: [
+            "do_ask",
+            "do_read",
+            "do_study",
+            "do_strategy",
+            "do_power",
+          ],
           ranges: {},
         }),
         ALL
@@ -418,16 +387,6 @@ describe("what a person can give", () => {
       { ranges: { [FASTEST.id]: { min: 9, max: 1, off: false } } },
       "The range for the orders in a minute needs a lowest and a highest number, in that order.",
     ],
-    [
-      "a range that reaches a stop from above",
-      { ranges: { [LARGEST.id]: { min: 0, max: 50, off: false } } },
-      "The range for the largest order reaches the value at which it stops the bot. Only a signed-in person stops a bot, so leave that value out.",
-    ],
-    [
-      "a range that reaches a stop from below",
-      { ranges: { [CLOSEST.id]: { min: 60, max: 900, off: false } } },
-      "The range for the time left before the end reaches the value at which it stops the bot. Only a signed-in person stops a bot, so leave that value out.",
-    ],
   ])("is refused with %s", (_name, changes, sentence) => {
     expect(mandateProblem(mandate(changes), ALL)).toBe(sentence)
   })
@@ -449,13 +408,6 @@ describe("a capability as it is declared", () => {
       "a measure twice",
       { measures: [FASTEST, FASTEST] },
       "do_setting names a measure twice.",
-    ],
-    [
-      "a stop without a number",
-      {
-        measures: [{ ...LARGEST, stop: { at: Number.NaN, side: "below" } }],
-      },
-      "do_setting has to say at which number maxOrderContracts works as a stop.",
     ],
   ])("is refused with %s", (_name, changes, sentence) => {
     expect(capabilityProblem(capability("setting", changes))).toBe(sentence)

@@ -3,7 +3,8 @@
  * `pnpm bot:run` on the owner's computer runs it on the bot's server, inside the
  * version that trades, so it writes only what that bot reads. It makes the same
  * change of the control document as the button on the Bot page: `armBot` and
- * `stopBot`. Only a person runs it: see "Merge by yourself" in AGENTS.md.
+ * `stopBot`. It writes nothing on the list of commands, so an agent uses the capabilities
+ * `bot_start` and `bot_stop` instead (`docs/agent.md`).
  */
 import process from "node:process"
 

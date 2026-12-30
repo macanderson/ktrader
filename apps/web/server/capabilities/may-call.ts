@@ -4,7 +4,11 @@
  * agents. Only somebody signed in to the web app is a person.
  */
 import { CAPABILITIES } from "@ktrader/capabilities/registry"
-import type { CapabilityName, ReaderName } from "@ktrader/capabilities/registry"
+import type {
+  CapabilityName,
+  ChangeName,
+  ReaderName,
+} from "@ktrader/capabilities/registry"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import {
   callProblem,
@@ -19,11 +23,12 @@ import type { Answer } from "../http"
 import { no } from "./handler"
 
 /**
- * What the owner lets every program that they connected do without asking: look, and run a
- * backtest. Each name stands here by hand, so a new capability is not covered until
- * somebody adds it. `may-call.test.ts` refuses one that changes something.
+ * What the owner lets every program that they connected do without asking: look, run a
+ * backtest, start and stop the bots, choose what they trade, and change settings. Each name
+ * stands here by hand, so a new capability is not covered until somebody adds it. Core
+ * refuses the locked effects whatever stands here, and `may-call.test.ts` checks both.
  */
-export const WITHOUT_ASKING: readonly ReaderName[] = [
+export const WITHOUT_ASKING: readonly (ReaderName | ChangeName)[] = [
   "markets_list",
   "market_read",
   "coin_history",
@@ -47,16 +52,26 @@ export const WITHOUT_ASKING: readonly ReaderName[] = [
   "system_health",
   "kalshi_check",
   "approvals_list",
+  "bot_start",
+  "bot_stop",
+  "bot_set_limits",
+  "bot_set_money",
+  "bot_start_paper_run",
+  "bot_assign_strategy",
+  "bot_assign_strategies",
+  "bot_start_over",
+  "bot_move",
+  "settings_save",
 ]
 
 type Via = ApprovalCard["via"]
 
 const mandateFor = (viewer: Viewer, via: Via): Mandate => ({
-  id: `reads-${via}`,
+  id: `owner-${via}`,
   accountId: viewer.userId,
   agentId: via,
   givenBy: viewer.userId,
-  purpose: "Answer the owner's questions and run the backtests they ask for.",
+  purpose: "Answer the owner's questions, run backtests, and run the bots.",
   capabilities: WITHOUT_ASKING,
   bots: ["real", "paper"],
   ranges: {},
@@ -65,7 +80,7 @@ const mandateFor = (viewer: Viewer, via: Via): Mandate => ({
   endedTs: null,
 })
 
-/** A contract as core's rule reads it. It has no measures: every number that would be set is shown to the owner first. */
+/** A contract as core's rule reads it. It has no measures: the owner lets their programs set any number that the input allows. */
 export const declared = (name: CapabilityName): Capability => {
   const { title, effect, input } = CAPABILITIES[name]
   return {
@@ -87,7 +102,6 @@ const callOf = (
     ? { id: String(input.side), realMoney: input.side !== "paper" }
     : null,
   values: {},
-  before: {},
 })
 
 /** Why a program may not do this at once, or may not ask for it. Null when it may. */

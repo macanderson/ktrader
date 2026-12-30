@@ -1,6 +1,7 @@
 /**
- * What makes it impossible for a program to change anything by itself: nothing but the two
- * routes that need the owner's own page can reach the code that carries a change out.
+ * What makes it impossible for a program to give the owner's yes: nothing but the two
+ * routes that need the owner's own page can reach the code that says it. And every change
+ * goes through `carry.ts`, which checks who asks and writes down what came of it.
  */
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
@@ -20,8 +21,13 @@ const MAY_APPROVE = [
 ]
 /** Who may import the handlers that change something. */
 const MAY_CHANGE = [
-  "apps/web/server/capabilities/approve.ts",
+  "apps/web/server/capabilities/carry.ts",
   // Only prepares: the test below reads it.
+  "apps/web/server/capabilities/invoke.ts",
+]
+/** Who may import `carry.ts`: the owner's yes, and an agent's own change. */
+const MAY_CARRY = [
+  "apps/web/server/capabilities/approve.ts",
   "apps/web/server/capabilities/invoke.ts",
 ]
 
@@ -57,6 +63,9 @@ it("lets only the owner's page and the owner's message approve", () => {
 })
 
 it("keeps the changes away from everything else", () => {
+  expect(thatMatch(/(?:from|import\()\s*"[^"]*\/carry"/).sort()).toEqual(
+    MAY_CARRY
+  )
   expect(
     thatMatch(/import[^"]*\bCHANGES\b[^"]*from "\.\/handlers"/).sort()
   ).toEqual(MAY_CHANGE)
@@ -80,10 +89,14 @@ it("keeps the changes away from everything else", () => {
   ])
 })
 
-it("has no way to carry a change out where programs come in", () => {
+it("carries out for a program only its own change, and never in the owner's name", () => {
   const invoke = texts.get("apps/web/server/capabilities/invoke.ts") ?? ""
   expect(invoke).toContain("change.prepare(")
   expect(invoke).not.toMatch(/\.run\b|\brun\s*[(}:,]|\btake\b|\bsettle\b/)
+  expect(invoke.match(/\bcarry\(/g)).toHaveLength(1)
+  expect(invoke).toContain("by: null")
+  expect(invoke).toContain("asking: false")
+  expect(invoke).not.toContain("personProblem")
 })
 
 it("refuses programs and other sites where an approval is given", () => {
@@ -100,7 +113,7 @@ it("refuses programs and other sites where an approval is given", () => {
 it("gives a model no tool that answers a request", () => {
   for (const { name, effect } of listAll()) {
     if (/approv|confirm|answer/.test(name)) expect(effect, name).toBe("read")
-    // Whatever the bot does goes through a yes.
+    // Whatever a bot is told is a change, so it is written down.
     if (name.startsWith("bot_") && effect === "read")
       expect(name).toMatch(/^bot_(status|history|activity)$/)
   }

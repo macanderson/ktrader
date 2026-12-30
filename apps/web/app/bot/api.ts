@@ -50,6 +50,7 @@ export const PATHS = {
   /** Both bots in one answer. It takes no `side`. */
   accounts: "/api/bot/accounts",
   ownTrades: "/api/bot/own-trades",
+  deleteRun: "/api/bot/runs/delete",
 } as const
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */
@@ -386,6 +387,9 @@ export type RefusalReason =
   | "not_paper"
   | "paper_run"
   | "no_such_order"
+  | "no_such_run"
+  | "run_open"
+  | "no_database"
   | "no_such_strategy"
   | "bad_price"
   | "not_lost"

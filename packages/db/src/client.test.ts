@@ -192,6 +192,7 @@ describe("ensureSchema", () => {
       "bot_orders",
       "bot_runs",
       "consents",
+      "deleted_runs",
       "members",
       "saved_rules",
       "settings",

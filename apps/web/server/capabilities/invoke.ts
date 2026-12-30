@@ -1,8 +1,8 @@
 /**
  * The one way in for the agent, MCP, the CLI and any other program: checks the name, the
- * account and the input, and answers. A capability that changes something only gets a
- * request written down here. Nothing in this file can carry one out: that is
- * `approve.ts`, and `boundary.test.ts` sees to it that no program's way in imports it.
+ * account and the input, and answers. Every change is written down first. One that needs
+ * the owner's yes then waits, and only `approve.ts` carries it out: `boundary.test.ts` sees
+ * to it that no program's way in imports that. Every other change happens here, at once.
  */
 import {
   type ApprovalCard,
@@ -16,11 +16,13 @@ import {
   CAPABILITIES,
   isCapabilityName,
   isChange,
+  needsYes,
 } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
 
 import { mayUse } from "./access"
+import { carry } from "./carry"
 import { type Change, type Context, no, type Reader, yes } from "./handler"
 import { CHANGES, READERS } from "./handlers"
 import { agentProblem } from "./may-call"
@@ -33,7 +35,8 @@ export interface Asker extends Context {
 }
 
 export type Outcome =
-  | { kind: "done"; value: unknown }
+  /** `approval` is the entry of a change that was made at once. */
+  | { kind: "done"; value: unknown; approval?: ApprovalCard }
   /** Written down for the owner. Nothing has happened. */
   | { kind: "asked"; approval: ApprovalCard }
 
@@ -58,7 +61,7 @@ export async function invoke(
     viewer: asker.viewer,
     via: asker.via,
     now: asker.tools.now(),
-    asking: isChange(name),
+    asking: needsYes(name),
   })
   if (refused) return refused
 
@@ -75,7 +78,7 @@ export async function invoke(
     return no(
       503,
       "no_file_storage",
-      "There is no file storage, so nothing can be written down for approval. Connect a Blob store and deploy again."
+      "There is no file storage, so no change can be written down. Connect a Blob store and deploy again."
     )
   const askedTs = asker.tools.now()
   const id = asker.tools.newId()
@@ -93,8 +96,41 @@ export async function invoke(
     made = next.find((one) => one.id === id)
     return next
   })
-  if (!made) throw new Error("A request for approval was not written down.")
-  return yes({ kind: "asked", approval: cardOf(made, askedTs) })
+  if (!made) throw new Error("A change was not written down.")
+  if (needsYes(name))
+    return yes({ kind: "asked", approval: cardOf(made, askedTs) })
+  return makeIt(id, asker)
+}
+
+/** Makes a change that needs no yes. */
+async function makeIt(id: string, asker: Asker): Promise<Answer<Outcome>> {
+  const { viewer, via, tools } = asker
+  const one = await carry(
+    id,
+    {
+      by: null,
+      problemOf: (name, input) => {
+        const now = tools.now()
+        const asks = { viewer, via, now, asking: false }
+        const refused = agentProblem(name, input, asks)
+        return refused && !refused.ok ? refused.refusal.error : null
+      },
+    },
+    asker
+  )
+  const { state, outcome, summary, details } = one ?? {}
+  if (!one || state !== "done")
+    return no(
+      409,
+      "not_done",
+      outcome ??
+        "A newer change of the same thing came in between, so this one was not made."
+    )
+  return yes({
+    kind: "done",
+    value: { done: outcome, summary, details },
+    approval: cardOf(one, tools.now()),
+  })
 }
 
 /** The most that a model is given of one answer. Everything it reads is paid for again in each later step. */

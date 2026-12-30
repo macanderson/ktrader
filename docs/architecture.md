@@ -452,7 +452,7 @@ for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
 ## The agent
 
-`docs/agent.md` describes it, with MCP, the command line and the approval of changes.
+`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and what waits for a yes.
 
 ## Records and learning
 

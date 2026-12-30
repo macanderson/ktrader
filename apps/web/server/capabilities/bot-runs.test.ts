@@ -32,7 +32,6 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { approve } from "./approve"
 import { type Asker, invoke } from "./invoke"
 import { limitNow } from "./plain"
 
@@ -70,7 +69,7 @@ const control = async (
   owner: typeof PAPER | typeof REAL = PAPER
 ): Promise<BotControl> => (await readBotControl(tools.store, owner)).control
 
-/** @param owner Whose commands a yes hands back. */
+/** Makes a change, and answers with its card. @param owner Whose commands `stored` hands back. */
 async function card(
   name: string,
   input: object,
@@ -78,17 +77,13 @@ async function card(
 ) {
   const answer = await invoke(name, input, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
-  if (answer.value.kind !== "asked") throw new Error("It was not asked for.")
-  const { id, summary, details } = answer.value.approval
+  const { approval } = answer.value
+  if (approval?.state !== "done") throw new Error("It was not done.")
+  const { summary, details } = approval
   return {
     summary,
     said: Object.fromEntries(details.map((one) => [one.label, one.value])),
-    yes: async () => {
-      expect(await approve(id, "button", asker)).toMatchObject({
-        value: { state: "done" },
-      })
-      return control(owner)
-    },
+    stored: () => control(owner),
   }
 }
 
@@ -110,39 +105,39 @@ describe("while the bot is on the paper run", () => {
 
   it("says that a start on a strategy ends the run, and what holds then", async () => {
     await stopBot(tools.store, PAPER, NOW - 500)
-    const { said, yes } = await card("bot_start", { side: "paper" })
+    const { said, stored } = await card("bot_start", { side: "paper" })
     expect(said["Paper run"]).toBe(ENDS)
-    const after = await yes()
+    const after = await stored()
     expect(after.limits).toEqual(PAPER_LIMITS)
     expect(after.money?.bankroll).toBe(DEFAULT_MONEY.bankroll)
     expectSame(said, after)
   })
 
   it("says that another strategy ends the run, and names the frozen one", async () => {
-    const { said, yes } = await card("bot_assign_strategy", {
+    const { said, stored } = await card("bot_assign_strategy", {
       side: "paper",
       strategy: STRATEGY,
     })
     expect(said["Paper run"]).toBe(ENDS)
     expect(said["Strategy now"]).not.toBe(said.Strategy)
-    expectSame(said, await yes())
+    expectSame(said, await stored())
   })
 
   it("goes on with the run in the same account", async () => {
     await stopBot(tools.store, PAPER, NOW - 500)
-    const { summary, said, yes } = await card("bot_start_paper_run", {})
+    const { summary, said, stored } = await card("bot_start_paper_run", {})
     expect(summary).toMatch(/goes on with the paper run/)
     expect(said).not.toHaveProperty("Paper account")
-    expect((await yes()).money?.openedTs).toBe(NOW - 1_000)
+    expect((await stored()).money?.openedTs).toBe(NOW - 1_000)
   })
 
   it("begins a new run in place of an old one, and says so", async () => {
     await changeBotControl(tools.store, PAPER, NOW - 500, () => ({
       limits: { ...PAPER_RUN_LIMITS, maxDrawdown: 1_000_000 },
     }))
-    const { said, yes } = await card("bot_start_paper_run", {})
+    const { said, stored } = await card("bot_start_paper_run", {})
     expect(said["Paper account"]).toBe(OPENS_PAPER_RUN)
-    expect((await yes()).money).toMatchObject({
+    expect((await stored()).money).toMatchObject({
       bankroll: PAPER_RUN.bankroll,
       openedTs: NOW,
     })
@@ -159,24 +154,26 @@ describe("while the bot is on the paper run", () => {
   })
 
   it("says that starting over ends the run", async () => {
-    const { said, yes } = await card("bot_start_over", { strategy: STRATEGY })
+    const { said, stored } = await card("bot_start_over", {
+      strategy: STRATEGY,
+    })
     expect(said["Paper account"]).toBe(ENDS)
-    expectSame(said, await yes())
+    expectSame(said, await stored())
   })
 
   it("says that several strategies end the run", async () => {
-    const { said, yes } = await card("bot_assign_strategies", {
+    const { said, stored } = await card("bot_assign_strategies", {
       side: "paper",
       strategies: SET,
     })
     expect(said["Paper run"]).toBe(ENDS)
-    expectSame(said, await yes())
+    expectSame(said, await stored())
   })
 })
 
 describe("several strategies", () => {
   it("shows each with its coin, its share and whether the share grows, and stores that", async () => {
-    const { said, yes } = await card("bot_assign_strategies", {
+    const { said, stored } = await card("bot_assign_strategies", {
       side: "paper",
       strategies: SET,
     })
@@ -184,7 +181,7 @@ describe("several strategies", () => {
     expect(said["Trades 2"]).toBe(
       "Ethereum: 25% of the stake to start, then up or down with what it earns"
     )
-    const { plan } = await yes()
+    const { plan } = await stored()
     if (plan?.kind !== "set") throw new Error("No set was stored.")
     expect(plan.legs.map(({ id, markets }) => ({ id, markets }))).toEqual([
       { id: "btc", markets: [{ series: "KXBTC15M", share: 1 }] },
@@ -229,11 +226,11 @@ describe("several strategies", () => {
       BEST_SETUPS.map(({ name }) => name)
     )
     for (const [index, setup] of BEST_SETUPS.entries()) {
-      const { said, yes } = await card(
+      const { said, stored } = await card(
         "bot_start_over",
         bestSetups.setups[index]?.inputOfBotStartOver ?? {}
       )
-      const after = await yes()
+      const after = await stored()
       expect(after.plan).toEqual(
         planOfSetup(setup, { engine: 99, sets: true, grows: true })?.plan
       )
@@ -273,10 +270,10 @@ describe("several strategies", () => {
         inputOfBotAssignStrategies: several,
       } = bestSetups.setups[index] ?? {}
       const before = await control(REAL)
-      const { yes } = one
+      const { stored } = one
         ? await card("bot_assign_strategy", one, REAL)
         : await card("bot_assign_strategies", several ?? {}, REAL)
-      expect(await yes()).toEqual({
+      expect(await stored()).toEqual({
         ...before,
         plan: planOfSetup(setup, NEWEST)?.plan,
         revision: Math.max(before.revision + 1, NOW),
@@ -315,16 +312,14 @@ describe("several strategies", () => {
   })
 
   it("keeps what the bot has when it is sent back as bot_status shows it", async () => {
-    await (
-      await card("bot_assign_strategies", { side: "paper", strategies: SET })
-    ).yes()
+    await card("bot_assign_strategies", { side: "paper", strategies: SET })
     const before = await control()
     const read = await invoke("bot_status", { side: "paper" }, asker)
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
     const { trades } = read.value.value as {
       trades: { id: string; ref: string; markets: object[] }[]
     }
-    const { yes } = await card("bot_assign_strategies", {
+    const { stored } = await card("bot_assign_strategies", {
       side: "paper",
       strategies: trades.map(({ id, ref, markets }) => ({
         id,
@@ -332,7 +327,7 @@ describe("several strategies", () => {
         markets,
       })),
     })
-    expect((await yes()).plan).toEqual(before.plan)
+    expect((await stored()).plan).toEqual(before.plan)
   })
 
   it("refuses a coin that the rule was not made for", async () => {
@@ -352,7 +347,7 @@ describe("several strategies", () => {
     })
   })
 
-  it("refuses a bot that is too old for it, before anybody is asked", async () => {
+  it("refuses a bot that is too old for it", async () => {
     await writeBotStatus(tools.store, PAPER, botStatus("paper"))
     expect(
       await invoke(
@@ -370,15 +365,15 @@ it("says that a paper run takes the place of the account there is", async () => 
 })
 
 it("says what a first start sets, and nothing about a paper run", async () => {
-  const { said, yes } = await card("bot_start", { side: "paper" })
+  const { said, stored } = await card("bot_start", { side: "paper" })
   expect(said).not.toHaveProperty("Paper run")
-  expectSame(said, await yes())
+  expectSame(said, await stored())
 })
 
 it("starts over with a new account, until the owner stops it", async () => {
-  const { said, yes } = await card("bot_start_over", { strategy: STRATEGY })
+  const { said, stored } = await card("bot_start_over", { strategy: STRATEGY })
   expect(said["Paper account"]).toMatch(/takes the place/)
-  const after = await yes()
+  const after = await stored()
   expect(after).toMatchObject({ enabled: true, armedUntil: null })
   expectSame(said, after)
 })
