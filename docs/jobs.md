@@ -336,19 +336,33 @@ sentence that says why, in place of numbers.
 `runWatch` in `jobs/watch.ts`. It gives each gap sign of the watch the UTC days that the
 history job has saved since the sign's last one, oldest first, and writes the signs down in
 `watch/gap-signs.json`. It asks Kalshi for nothing, it changes nothing that a bot reads, and
-an alarm stops nothing: the report names the series and the day under `rang`.
+an alarm stops nothing.
 
 - **The signs** are `GAP_SIGNS` in `gap-signs.ts`, each with every one of its numbers and the
   first day that it scores. A sign without a first day takes no day, and nothing of its series
   is read. `docs/shepherd.md` section 2 says what a gap sign is and why its numbers are fixed
   before its first day.
 - **A day is taken once.** The top of `watch.ts` says which markets a day holds, and why a
-  second run, two runs at once or a market that the store gains later change nothing.
+  second run, two runs at once or a market that the store gains later change nothing. A run
+  asks what is left a second time once it holds the lease, so it counts nothing that another
+  run took while it was on its way.
 - **The document follows from the saved days.** When it is lost or damaged, the next runs read
-  every saved day again and come to the same signs. `rang` then lists alarms of days long
-  past, so whoever tells somebody about an alarm keeps a record of what was told.
-- **A saved day that cannot be read** stops its series for this run and the others go on. A
-  sign never takes a day that measured nothing because a file was missing.
+  every saved day again and come to the same signs.
+- **The record of the alarms is `SavedGapSign.alarms` in the document.** `rang` in the report
+  is the log of one run and no record: a run that is cut off after a write names nothing, and
+  a lost document has its old alarms named again when its days are read anew. Nothing tells
+  the owner of an alarm yet. Whatever does reads the document, and keeps a mark of its own
+  for what it told.
+- **A run that could not feed a sign has failed,** also when it fed the others: every sign
+  is what the job is there for. Its series stops for this run, the others go on, and the
+  sentence names the dataset. `/api/jobs/health` names the job when that has lasted three
+  hours.
+- **A saved day that cannot be read** is such a failure. A sign never takes a day that
+  measured nothing because a file was missing.
+- **A list of saved days that is gone or damaged** is one too, for a sign that has taken
+  days. The history job writes a new list with the next day that it saves, and the sign
+  goes on from there. A day that the new list does not name is then taken as a day without
+  a market: the sign loses what that day would have told it, and nothing else.
 
 ## The repair job
 
@@ -455,8 +469,14 @@ interface JobsHealth {
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
-  a test of the strategies by more than 36 behind its dataset. The watch is late when a gap
-  sign has two or more saved days left to take (`gapDaysLeft` in `jobs/watch.ts`).
+  a test of the strategies by more than 36 behind its dataset.
+- The watch is late as well when a gap sign is silent for a reason that no run notices
+  (`silentSigns` in `jobs/health.ts`). A saved day that it has not taken ended more than
+  four days ago, while its dataset is not behind: time and no count of days, because the
+  history job saves several days at once after a day without a market and while it catches
+  up. Or its newest three days in a row gave it nothing (`gapSignBlindDays` in
+  `gap-signs.ts`): too few of the saved markets carry our odds, or too few days are of one
+  kind. Such a sign takes every day and can never ring.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
