@@ -1,0 +1,170 @@
+// Segments: files of raw lines, compressed while they are written.
+//
+// Line: `<receive time, ns since 1970>\t<frame as Kalshi sent it>\n`. Kalshi's JSON has
+// no raw newline. Lines of our own have `"type":"tape"`.
+//
+// `x.open` is being written. `x.tsv.zst` is complete. `x.cut.tsv.zst` was left by a
+// crash: readable up to the last sync, its zstd stream has no end.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+const (
+	segmentLength = 5 * time.Minute
+	// A crash loses at most this much. The other node has it.
+	syncEvery = time.Second
+	openEnd   = ".open"
+	doneEnd   = ".tsv.zst"
+	cutEnd    = ".cut.tsv.zst"
+)
+
+type frame struct {
+	at   int64
+	data []byte
+}
+
+type segment struct {
+	file  *os.File
+	buf   *bufio.Writer
+	enc   *zstd.Encoder
+	path  string
+	until int64
+	lines int64
+}
+
+type tapeWriter struct {
+	dir, stream string
+	seg         *segment
+	lastSync    int64
+	closed      func(path string)
+}
+
+// segmentName sorts by time. The folder is the key in the bucket, below the node.
+func segmentName(stream string, at int64) string {
+	t := time.Unix(0, at).UTC()
+	return fmt.Sprintf("date=%s/hour=%s/stream=%s/%d", t.Format("2006-01-02"), t.Format("15"), stream, at)
+}
+
+func (w *tapeWriter) write(f frame) error {
+	if w.seg != nil && f.at >= w.seg.until {
+		if err := w.close(); err != nil {
+			return err
+		}
+	}
+	if w.seg == nil {
+		if err := w.open(f.at); err != nil {
+			return err
+		}
+	}
+	var stamp [20]byte
+	line := append(strconv.AppendInt(stamp[:0], f.at, 10), '\t')
+	for _, part := range [][]byte{line, f.data, {'\n'}} {
+		if _, err := w.seg.enc.Write(part); err != nil {
+			return err
+		}
+	}
+	w.seg.lines++
+	return w.syncIfDue(f.at)
+}
+
+func (w *tapeWriter) syncIfDue(now int64) error {
+	if w.seg == nil || now-w.lastSync < int64(syncEvery) {
+		return nil
+	}
+	w.lastSync = now
+	if err := w.seg.enc.Flush(); err != nil {
+		return err
+	}
+	if err := w.seg.buf.Flush(); err != nil {
+		return err
+	}
+	return w.seg.file.Sync()
+}
+
+func (w *tapeWriter) open(at int64) error {
+	path := filepath.Join(w.dir, segmentName(w.stream, at)+openEnd)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	buf := bufio.NewWriterSize(file, 1<<20)
+	enc, err := zstd.NewWriter(buf, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedDefault))
+	if err != nil {
+		file.Close()
+		return err
+	}
+	step := int64(segmentLength)
+	w.seg = &segment{file: file, buf: buf, enc: enc, path: path, until: at - at%step + step}
+	w.lastSync = at
+	return nil
+}
+
+func (w *tapeWriter) close() error {
+	s := w.seg
+	if s == nil {
+		return nil
+	}
+	w.seg = nil
+	for _, step := range []func() error{s.enc.Close, s.buf.Flush, s.file.Sync, s.file.Close} {
+		if err := step(); err != nil {
+			s.file.Close()
+			return err
+		}
+	}
+	done := strings.TrimSuffix(s.path, openEnd) + doneEnd
+	if err := os.Rename(s.path, done); err != nil {
+		return err
+	}
+	w.closed(done)
+	return nil
+}
+
+// recoverSegments returns every file that waits for the bucket, those of a crash included.
+// Call it before anything is written.
+func recoverSegments(dir string) ([]string, error) {
+	var found []string
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if strings.HasSuffix(path, openEnd) {
+			cut := strings.TrimSuffix(path, openEnd) + cutEnd
+			if err := os.Rename(path, cut); err != nil {
+				return err
+			}
+			path = cut
+		}
+		if strings.HasSuffix(path, doneEnd) {
+			found = append(found, path)
+		}
+		return nil
+	})
+	return found, err
+}
+
+// note is a line of our own: what happened to the recording itself.
+func note(at time.Time, event string, fields map[string]any) frame {
+	row := map[string]any{"type": "tape", "event": event}
+	for name, value := range fields {
+		row[name] = value
+	}
+	data, err := json.Marshal(row)
+	if err != nil {
+		data = []byte(`{"type":"tape","event":"unwritable note"}`)
+	}
+	return frame{at.UnixNano(), data}
+}

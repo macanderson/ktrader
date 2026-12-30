@@ -1,0 +1,251 @@
+// tape records everything Kalshi says in public about every market. README.md has the
+// format, the settings and the limits.
+//
+// Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
+// connection. segment.go files on disk. store.go the bucket. report.go health. main.go
+// joins them.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// badSettings is sysexits' EX_CONFIG. systemd does not start the process again after it.
+const badSettings = 78
+
+type settings struct {
+	creds                     credentials
+	bucket, region, node, dir string
+	books                     int
+	combos                    bool
+	indexes                   []string
+	port                      int
+}
+
+func readSettings(env func(string) string) (settings, error) {
+	var problems []error
+	need := func(name string) string {
+		value := strings.TrimSpace(env(name))
+		if value == "" {
+			problems = append(problems, fmt.Errorf("%s is missing", name))
+		}
+		return value
+	}
+	number := func(name string, usual, least, most int) int {
+		text := strings.TrimSpace(env(name))
+		if text == "" {
+			return usual
+		}
+		n, err := strconv.Atoi(text)
+		if err != nil || n < least || n > most {
+			problems = append(problems, fmt.Errorf("%s must be a number from %d to %d", name, least, most))
+		}
+		return n
+	}
+	s := settings{
+		bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), node: need("TAPE_NODE"), dir: need("TAPE_DIR"),
+		books: number("TAPE_BOOK_CONNECTIONS", 16, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
+		combos: env("TAPE_COMBOS") != "false",
+	}
+	for _, id := range strings.Split(env("TAPE_INDEX_IDS"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			s.indexes = append(s.indexes, id)
+		}
+	}
+	s.creds.id = need("KALSHI_API_KEY_ID")
+	if text := need("KALSHI_PRIVATE_KEY"); text != "" {
+		key, err := parseKey(text)
+		if err != nil {
+			problems = append(problems, err)
+		}
+		s.creds.key = key
+	}
+	return s, errors.Join(problems...)
+}
+
+func main() {
+	log.SetFlags(0)
+	set, err := readSettings(os.Getenv)
+	if err != nil {
+		log.Print(err)
+		os.Exit(badSettings)
+	}
+	if err := record(set); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func record(set settings) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	aws, err := config.LoadDefaultConfig(ctx, config.WithRegion(set.region))
+	if err != nil {
+		return err
+	}
+	old, err := recoverSegments(set.dir)
+	if err != nil {
+		return err
+	}
+	bucket := &store{client: s3.NewFromConfig(aws), bucket: set.bucket, dir: set.dir,
+		prefix: "tape/v1/node=" + set.node + "/", queue: make(chan string, 1<<16)}
+	// The last files are sent after ctx has ended.
+	sending, giveUp := context.WithCancel(context.Background())
+	defer giveUp()
+	var senders sync.WaitGroup
+	for range 8 {
+		senders.Go(func() { bucket.run(sending) })
+	}
+	for _, path := range old {
+		bucket.add(path)
+	}
+
+	books := make([]*line, set.books)
+	for i := range books {
+		books[i] = newLine(fmt.Sprintf("books-%02d", i), set.creds)
+	}
+	of := func(ticker string) *line { return books[shardOf(ticker, len(books))] }
+	life := func(e envelope) {
+		switch e.Msg.Event {
+		case "created", "activated":
+			of(e.Msg.Ticker).follow(e.Msg.Ticker)
+		case "determined", "settled":
+			of(e.Msg.Ticker).forget(e.Msg.Ticker)
+		}
+	}
+	// A line for each busy channel, so that a burst in one delays no other.
+	single := func(name string, channels ...map[string]any) *line {
+		l := newLine(name, set.creds)
+		l.channels = channels
+		return l
+	}
+	on := func(channel string) map[string]any { return map[string]any{"channels": []string{channel}} }
+	news := single("life", on("market_lifecycle_v2"))
+	news.onLife = life
+	lines := append([]*line{news, single("trades", on("trade")), single("ticker", on("ticker"))}, books...)
+	if set.combos {
+		combos := single("life-combos", on("multivariate_market_lifecycle"))
+		combos.onLife = life
+		lines = append(lines, combos)
+	}
+	if len(set.indexes) > 0 {
+		index := on("cfbenchmarks_value_5hz")
+		index["index_ids"] = set.indexes
+		lines = append(lines, single("index", index))
+	}
+
+	var running sync.WaitGroup
+	broken := make(chan error, len(lines))
+	for i, l := range lines {
+		running.Go(func() {
+			sleep(ctx, time.Duration(i)*200*time.Millisecond)
+			l.run(ctx)
+		})
+		running.Go(func() {
+			w := &tapeWriter{dir: set.dir, stream: l.name, closed: bucket.add}
+			if err := drain(l.frames, w); err != nil {
+				broken <- fmt.Errorf("%s cannot be written: %w", l.name, err)
+				stop()
+				// Keeps the line from hanging on a full queue while it ends.
+				for range l.frames {
+				}
+			}
+		})
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	lists := map[string]time.Duration{"exclude": 10 * time.Minute}
+	if set.combos {
+		lists["only"] = time.Hour
+	}
+	for mve, every := range lists {
+		go keepListing(ctx, client, mve, every, of)
+	}
+	go everyHour(ctx, func() {
+		for _, l := range books {
+			l.refresh()
+		}
+	})
+	go report(ctx, set, lines, bucket)
+
+	running.Wait()
+	close(bucket.queue)
+	// systemd kills after 90 seconds. What is left over, the next start sends.
+	late := time.AfterFunc(60*time.Second, giveUp)
+	senders.Wait()
+	late.Stop()
+	select {
+	case err := <-broken:
+		return err
+	default:
+		return nil
+	}
+}
+
+// drain writes frames until the channel is closed, and syncs while it is quiet.
+func drain(frames <-chan frame, w *tapeWriter) error {
+	tick := time.NewTicker(syncEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				return w.close()
+			}
+			if err := w.write(f); err != nil {
+				return err
+			}
+		case now := <-tick.C:
+			at := now.UnixNano()
+			if w.seg != nil && at >= w.seg.until {
+				if err := w.close(); err != nil {
+					return err
+				}
+			}
+			if err := w.syncIfDue(at); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// keepListing finds what the news did not say. Markets that ended leave by their news only:
+// a list that is cut short must not stop a recording.
+func keepListing(ctx context.Context, client *http.Client, mve string, every time.Duration, of func(string) *line) {
+	for {
+		count := 0
+		began := time.Now()
+		err := listMarkets(ctx, client, mve, 300*time.Millisecond, func(page []market) {
+			count += len(page)
+			for _, m := range page {
+				of(m.Ticker).follow(m.Ticker)
+			}
+		})
+		log.Printf("list %s: %d markets in %s, problem: %v", mve, count, time.Since(began).Round(time.Second), err)
+		if !sleep(ctx, every) {
+			return
+		}
+	}
+}
+
+func everyHour(ctx context.Context, run func()) {
+	for {
+		now := time.Now()
+		if !sleep(ctx, now.Truncate(time.Hour).Add(time.Hour).Sub(now)) {
+			return
+		}
+		run()
+	}
+}
