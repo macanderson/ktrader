@@ -3,8 +3,9 @@
 set -euxo pipefail
 dnf install -y git golang
 
-useradd --system --home-dir /var/lib/ktrader-tape --shell /sbin/nologin tape
-install -d -o tape -g tape -m 0700 /var/lib/ktrader-tape /var/lib/ktrader-tape/files
+# Not "tape": Amazon Linux has a group of that name for tape drives, and useradd then stops.
+useradd --system --user-group --home-dir /var/lib/ktrader-tape --shell /sbin/nologin ktrader-tape
+install -d -o ktrader-tape -g ktrader-tape -m 0700 /var/lib/ktrader-tape /var/lib/ktrader-tape/files
 
 # The repository is public. go.sum pins every library by its hash.
 # Amazon's build of Go fetches libraries and newer versions of Go straight from their
@@ -45,7 +46,7 @@ After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-User=tape
+User=ktrader-tape
 Environment=TAPE_NODE=${node} TAPE_BUCKET=${bucket} AWS_REGION=${region}
 Environment=TAPE_DIR=/var/lib/ktrader-tape/files
 Environment=TAPE_INDEX_IDS=all
@@ -79,7 +80,7 @@ After=ktrader-tape.service
 
 [Service]
 Type=oneshot
-User=tape
+User=ktrader-tape
 Environment=TAPE_NODE=${node} AWS_REGION=${region}
 ExecStart=/usr/local/bin/ktrader-tape-heartbeat
 TimeoutStartSec=50

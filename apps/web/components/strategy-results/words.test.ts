@@ -47,13 +47,18 @@ const stats = (more: Partial<BacktestStats> = {}): BacktestStats => ({
   ...more,
 })
 
-const traded = (each: BacktestStats): Traded => ({ each, tradesADay: null })
+const traded = (each: BacktestStats): Traded => ({
+  each,
+  tradesADay: null,
+  recent: [],
+})
 
 const followed = (more?: Partial<BacktestStats>): OnCoin["followed"] => ({
   stats: stats(more),
   from: OCT_5,
   through: DEC_5,
   tradesADay: 9.8,
+  recent: [],
 })
 
 /** What a strategy did on Bitcoin's contracts. */

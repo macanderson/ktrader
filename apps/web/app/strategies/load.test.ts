@@ -39,7 +39,7 @@ import { fill, outcome, trial } from "@ktrader/db/testing/samples"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import type { BotTools } from "../api/bot/service"
+import { type BotTools, readBot, sendCommand } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
@@ -757,6 +757,68 @@ describe("a bot that trades several strategies at once", () => {
       })),
     })
     expect(await refsWith("trading")).toEqual(both)
+  })
+
+  it("proposes a better version of a strategy on duty, and moves the bot only by the press", async () => {
+    const store = blobStore()
+    const { db } = test
+    const tools = toolsFor("proposals", store, () => Promise.resolve(db))
+    const { viewer } = tools.paper
+    const better = findVersion("learned-odds@12")
+    if (!better) throw new Error("No version 12 in the catalog.")
+    await saveStrategies(store, tools.real.viewer, "KXBTC15M", {
+      through: NOW,
+      versions: [
+        [bodyHash(FAVORITES), 15] as const,
+        [better.hash, 16] as const,
+      ].map(([hash, wins]) => ({
+        hash,
+        from: NOW - 30 * DAY,
+        days: sampleDays(NOW, 30, 20, 7_000, () => wins),
+      })),
+    })
+    await assignSet(store, viewer, NOW, LEGS)
+    const plan = async () => {
+      const answer = await readBot(tools.paper)
+      return answer.ok ? answer.value.control.plan : null
+    }
+    const before = await plan()
+
+    const { proposals, strategies } = await readStrategiesPage(tools)
+    // The real-money bot trades version 5, which has no test here.
+    expect(proposals).toMatchObject([
+      { side: "paper", coins: [{ name: "Bitcoin" }] },
+    ])
+    const recent = strategies
+      .flatMap(({ rows }) => rows)
+      .find(({ ref }) => ref === `version:${better.id}`)
+      ?.coins.find(({ series }) => series === "KXBTC15M")?.followed?.recent
+    // Today is one of the days, and nothing of it is followed yet.
+    expect(recent?.map(({ days, stats }) => [days, stats.trades])).toEqual([
+      [7, 120],
+      [28, 540],
+      [90, 600],
+    ])
+    // Reading the page, as often as anyone likes, leaves the bot as it is.
+    await readStrategiesPage(tools)
+    expect(await plan()).toEqual(before)
+
+    const [proposal] = proposals
+    if (!proposal) throw new Error("Nothing was proposed.")
+    expect(await sendCommand(tools.paper, proposal.command)).toMatchObject({
+      ok: true,
+    })
+    const after = await plan()
+    if (after?.kind !== "set") throw new Error("The set is gone.")
+    expect(after.legs.map(({ id, rule }) => [id, bodyHash(rule)])).toEqual([
+      ["btc", better.hash],
+      ["eth", bodyHash(EVERY_MINUTE)],
+    ])
+    expect(after.legs.map(({ markets }) => markets)).toEqual(
+      LEGS.map(({ markets }) => markets)
+    )
+    // The better version is on duty now, so there is nothing left to propose.
+    expect((await readStrategiesPage(tools)).proposals).toEqual([])
   })
 
   it("says which bots can trade one more strategy beside the one that somebody chose", async () => {

@@ -131,7 +131,7 @@ export const BOT_SCENES = [
   "new",
   /** File storage that does not answer. */
   "failed",
-  /** Four months into the paper run, with its first verdict. Another one was over when it began. No database. */
+  /** Four months into the paper run, with its first verdict and the followed days of every strategy. Another one was over when it began. No database. */
   "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
@@ -886,6 +886,7 @@ async function writeScene(
     })
   }
   if (scene === "proof") {
+    await writeFollowed(store, viewer)
     await writeBotStatus(store, viewer, RUNNING)
     const begun = BOT_SAMPLE_NOW - 120 * 24 * HOUR
     clock.now = begun
@@ -1022,18 +1023,26 @@ async function writeScene(
   }
 }
 
-/**
- * What every strategy version would have made on each coin. Bitcoin's contracts were
- * followed for 45 days and the other coins' for 14, each coin with numbers of its own:
- * the later a coin stands in the list, the fewer trades it has and the fewer of them won.
- * One version is new, and nothing is known about it yet.
- */
+/** Backtests, a night's tests and the followed days: what the Strategies page shows. */
 async function writeResults(
   store: DocumentStore,
   viewer: Viewer
 ): Promise<void> {
   await writeScoredRun(store, viewer)
   await writeNightlyTests(store, viewer)
+  await writeFollowed(store, viewer)
+}
+
+/**
+ * What every strategy version would have made on each coin. Bitcoin's contracts were
+ * followed for 45 days and the other coins' for 14, each coin with numbers of its own:
+ * the later a coin stands in the list, the fewer trades it has and the fewer of them won.
+ * One version is new, and nothing is known about it yet.
+ */
+async function writeFollowed(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<void> {
   const through = BOT_SAMPLE_NOW - HOUR
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
