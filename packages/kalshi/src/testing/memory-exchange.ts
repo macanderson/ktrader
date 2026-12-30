@@ -90,7 +90,33 @@ export interface AccountView {
   orders: MockOrder[]
   fills: MockFill[]
   positions: Position[]
+  /** On the exchange of these markets. */
   cash: Micros
+  /** On Kalshi's main exchange. */
+  elsewhere: Micros
+}
+
+/** Kalshi's exchanges by number: the main one, and the one that the crypto markets trade on. */
+export const MAIN_EXCHANGE = 0
+export const CRYPTO_EXCHANGE = 2
+
+/** Money that moves from one of Kalshi's exchanges to another, inside the account. */
+export interface MockTransfer {
+  id: string
+  clientId: string | null
+  from: number
+  to: number
+  amount: Micros
+  status: "pending" | "complete" | "failed"
+  createdTs: number
+}
+
+/** Money that the owner paid in or took out. */
+export interface MockPayment {
+  id: string
+  kind: "deposit" | "withdrawal"
+  amount: Micros
+  createdTs: number
 }
 
 type Levels = Map<Price, Qty>
@@ -101,7 +127,16 @@ export class MemoryExchange {
   readonly groups = new Map<string, MockGroup>()
   /** `trading`: cancels still work. `exchange`: nothing does. */
   paused: "trading" | "exchange" | null = null
+  /** The money on the exchange of these markets. Orders spend this and nothing else. */
   cash: Micros = 1_000_000_000
+  /** The money on Kalshi's main exchange. No order here can spend it. */
+  elsewhere: Micros = 0
+  /** False for an account that never had money on the exchange of these markets. Kalshi answers such an account in another way. */
+  isFunded = true
+  /** What becomes of a transfer that is asked for from now on. */
+  transferring: MockTransfer["status"] = "complete"
+  readonly transfers: MockTransfer[] = []
+  readonly payments: MockPayment[] = []
 
   private readonly others = new Map<string, Record<BookSide, Levels>>()
   private readonly orders = new Map<string, MockOrder>()
@@ -169,7 +204,12 @@ export class MemoryExchange {
     const closing = this.closable(input)
     const qty = input.reduceOnly ? closing : input.qty
     const each = book === "bid" ? price : PRICE_ONE - price
-    if (each * (qty - closing) > this.cash)
+    const opening = qty - closing
+    if (opening > 0 && !this.isFunded)
+      throw new Refusal(404, "insufficient_shard_balance")
+    // Kalshi's documentation does not say what it holds back for an order. The harder case: the worst price and the fee at it.
+    const held = each * opening + tradeFee(each, opening, market.fees, "taker")
+    if (opening > 0 && held > this.cash)
       throw new Refusal(400, "insufficient_balance")
 
     const order: MockOrder = {
@@ -349,10 +389,95 @@ export class MemoryExchange {
     }
   }
 
-  /** The owner pays money in, or takes some out when it is below zero. */
-  deposit(amount: Micros): void {
-    this.cash += amount
+  /** The account as a test wants it before anything happens: so much on the exchange of these markets, so much on the main one. */
+  open(cash: Micros, elsewhere: Micros = 0): void {
+    this.cash = cash
+    this.elsewhere = elsewhere
     this.remember()
+  }
+
+  /** Somebody pays money in, or takes some out when it is below zero. On the exchange of these markets, unless another one is named. */
+  deposit(amount: Micros, shard: number = CRYPTO_EXCHANGE): void {
+    if (shard === CRYPTO_EXCHANGE) {
+      this.cash += amount
+      if (amount > 0) this.isFunded = true
+    } else this.elsewhere += amount
+    this.payments.push({
+      id: this.id("payment"),
+      kind: amount < 0 ? "withdrawal" : "deposit",
+      amount: Math.abs(amount),
+      createdTs: this.now(),
+    })
+    this.remember()
+  }
+
+  /** A person trades by hand: an order that fills at once or not at all, with an id that no program gave it. */
+  byHand(ticker: string, book: BookSide, price: Price, qty: Qty): MockOrder {
+    return this.place({
+      clientId: this.id("hand"),
+      ticker,
+      book,
+      price,
+      qty,
+      tif: "ioc",
+      postOnly: false,
+      reduceOnly: false,
+      expiresTs: null,
+      groupId: null,
+    })
+  }
+
+  /**
+   * Moves money between the main exchange and the exchange of these markets. A
+   * transfer that waits has left where it came from and has not arrived yet.
+   */
+  transfer(
+    input: Pick<MockTransfer, "clientId" | "from" | "to" | "amount">
+  ): MockTransfer {
+    const { clientId, from, to, amount } = input
+    const known = [MAIN_EXCHANGE, CRYPTO_EXCHANGE]
+    if (!known.includes(from) || !known.includes(to) || from === to)
+      throw new Refusal(400, "invalid_parameters", "exchange shard")
+    if (!Number.isSafeInteger(amount) || amount <= 0)
+      throw new Refusal(400, "invalid_parameters", "amount")
+    const isRepeat = this.transfers.some(
+      (one) =>
+        clientId !== null && one.clientId === clientId && one.from === from
+    )
+    if (isRepeat) throw new Refusal(409, "transfer_already_exists")
+    const there = from === CRYPTO_EXCHANGE ? this.cash : this.elsewhere
+    if (amount > there) throw new Refusal(400, "insufficient_balance")
+    const transfer: MockTransfer = {
+      id: this.id("transfer"),
+      clientId,
+      from,
+      to,
+      amount,
+      status: this.transferring,
+      createdTs: this.now(),
+    }
+    this.transfers.push(transfer)
+    if (transfer.status !== "failed") this.add(from, -amount)
+    if (transfer.status === "complete") this.add(to, amount)
+    this.remember()
+    return transfer
+  }
+
+  /** Every transfer that waits arrives. */
+  finishTransfers(): void {
+    for (const transfer of this.transfers) {
+      if (transfer.status !== "pending") continue
+      transfer.status = "complete"
+      this.add(transfer.to, transfer.amount)
+    }
+    this.remember()
+  }
+
+  private add(shard: number, amount: Micros): void {
+    if (shard === CRYPTO_EXCHANGE) {
+      this.cash += amount
+      if (amount > 0) this.isFunded = true
+    } else this.elsewhere += amount
   }
 
   /** The account as it was `lagMs` ago. Kalshi's reads can trail behind its own answers. */
@@ -360,7 +485,8 @@ export class MemoryExchange {
     this.expire()
     const ts = this.now() - lagMs
     const view = this.history.filter((past) => past.ts <= ts).at(-1)
-    return view ? { ...view, ts } : { ...EMPTY, cash: this.cash, ts }
+    const { cash, elsewhere } = this
+    return view ? { ...view, ts } : { ...EMPTY, cash, elsewhere, ts }
   }
 
   private side(ticker: string, side: BookSide): Levels {
@@ -482,11 +608,13 @@ export class MemoryExchange {
   }
 
   private remember(): void {
-    const { fills, cash } = this
+    const { fills, cash, elsewhere } = this
     const orders = [...this.orders.values()]
     const positions = [...this.positions.values()]
     const ts = this.now()
-    this.history.push(structuredClone({ ts, orders, fills, positions, cash }))
+    this.history.push(
+      structuredClone({ ts, orders, fills, positions, cash, elsewhere })
+    )
     // Nobody asks for anything older than a few minutes.
     if (this.history.length > 500) this.history.shift()
   }

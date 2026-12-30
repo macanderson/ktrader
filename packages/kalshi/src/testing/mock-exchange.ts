@@ -43,8 +43,14 @@ import {
   WireError,
 } from "../wire"
 import type { Row } from "../wire"
-import { MemoryExchange, Refusal } from "./memory-exchange"
-import type { MockFill, MockGroup, MockOrder } from "./memory-exchange"
+import { MAIN_EXCHANGE, MemoryExchange, Refusal } from "./memory-exchange"
+import type {
+  MockFill,
+  MockGroup,
+  MockOrder,
+  MockPayment,
+  MockTransfer,
+} from "./memory-exchange"
 
 const API = "/trade-api/v2"
 const SIGNATURE_LIFE = 30_000
@@ -132,6 +138,8 @@ export class MockExchange {
   readonly floor: MemoryExchange
   /** Everything asked over REST, oldest first. */
   readonly requests: MockRequest[] = []
+  /** Every request that the exchange itself said no to, with its code. Faults that a test asked for are not in it. */
+  readonly turnedDown: { call: string; code: string }[] = []
   /** Everything asked over the socket, oldest first. */
   readonly commands: Row[] = []
   /** A key made for this run. */
@@ -422,8 +430,10 @@ export class MockExchange {
     try {
       return this.route(call, url.searchParams, body ?? {})
     } catch (error) {
-      if (error instanceof Refusal)
+      if (error instanceof Refusal) {
+        this.turnedDown.push({ call, code: error.code })
         return refusal(error.status, error.code, error.details)
+      }
       if (error instanceof WireError)
         return refusal(400, "invalid_parameters", error.message)
       throw error
@@ -489,10 +499,53 @@ export class MockExchange {
       case "GET /markets/trades":
         return ok(page("trades", this.listTrades(query), query))
       case "GET /portfolio/balance": {
-        const { cash } = account()
-        const balance = Math.floor(cash / 10_000)
-        return ok({ balance, balance_dollars: money(cash).slice(0, -2) })
+        const { cash, elsewhere, ts } = account()
+        // Without an exchange Kalshi answers with the sum over all of them.
+        const asked = query.get("exchange_index")
+        const here =
+          asked === null
+            ? cash + elsewhere
+            : Number(asked) === SHARD
+              ? cash
+              : Number(asked) === MAIN_EXCHANGE
+                ? elsewhere
+                : 0
+        const shown = (amount: Micros): string => money(amount).slice(0, -2)
+        return ok({
+          balance: Math.floor(here / 10_000),
+          balance_dollars: shown(here),
+          updated_ts: Math.floor(ts / 1_000),
+          // Every exchange, the empty ones too.
+          balance_breakdown: [
+            { exchange_index: MAIN_EXCHANGE, balance: shown(elsewhere) },
+            { exchange_index: 1, balance: shown(0) },
+            { exchange_index: SHARD, balance: shown(cash) },
+          ],
+        })
       }
+      case "POST /portfolio/intra_exchange_instance_transfer": {
+        for (const end of ["source", "destination"])
+          if (readText(body, end) !== "event_contract")
+            throw new Refusal(400, "invalid_parameters", end)
+        const shard = (field: string): number =>
+          optional(readNumber, body, field) ?? MAIN_EXCHANGE
+        const transfer = floor.transfer({
+          clientId: optional(readText, body, "client_transfer_id"),
+          from: shard("source_exchange_shard"),
+          to: shard("destination_exchange_shard"),
+          // Kalshi takes this amount in hundredths of a cent.
+          amount: readNumber(body, "amount") * 100,
+        })
+        return ok({ transfer_id: transfer.id })
+      }
+      case "GET /portfolio/intra_exchange_instance_transfers": {
+        const rows = [...floor.transfers].reverse().map(transferRow)
+        return ok(page("transfers", rows, query))
+      }
+      case "GET /portfolio/deposits":
+        return ok(page("deposits", paymentRows(floor, "deposit"), query))
+      case "GET /portfolio/withdrawals":
+        return ok(page("withdrawals", paymentRows(floor, "withdrawal"), query))
       case "GET /portfolio/positions": {
         const ticker = query.get("ticker")
         const onlyHeld = query.get("count_filter") === "position"
@@ -1192,6 +1245,33 @@ const orderMessage = (order: MockOrder): Row => ({
   last_updated_ts_ms: order.updatedTs,
   ...(order.expiresTs !== null && { expiration_ts_ms: order.expiresTs }),
 })
+
+const transferRow = (transfer: MockTransfer): Row => ({
+  transfer_id: transfer.id,
+  ...(transfer.clientId !== null && { client_transfer_id: transfer.clientId }),
+  source: "event_contract",
+  destination: "event_contract",
+  source_exchange_shard: transfer.from,
+  destination_exchange_shard: transfer.to,
+  amount: money(transfer.amount).slice(0, -2),
+  status: transfer.status,
+  created_ts: Math.floor(transfer.createdTs / 1_000),
+})
+
+/** Deposits or withdrawals, the newest first. Kalshi names no exchange for either. */
+const paymentRows = (floor: MemoryExchange, kind: MockPayment["kind"]): Row[] =>
+  floor.payments
+    .filter((payment) => payment.kind === kind)
+    .reverse()
+    .map((payment) => ({
+      id: payment.id,
+      status: "applied",
+      type: "ach",
+      amount_cents: Math.round(payment.amount / 10_000),
+      fee_cents: 0,
+      created_ts: Math.floor(payment.createdTs / 1_000),
+      finalized_ts: Math.floor(payment.createdTs / 1_000),
+    }))
 
 const groupRow = (group: MockGroup): Row => ({
   id: group.id,
