@@ -47,6 +47,29 @@ describe("the practice", () => {
     expect(dataset?.runs[0]?.end?.kind).toBe("result")
   })
 
+  it("says how far the result can be trusted, a moment after the result", async () => {
+    const { bench, request, account } = page()
+    const done = ended(bench)
+    void bench.start(request, account)
+    await done
+    // The result is there first, and the practice goes on to its checks.
+    expect(bench.get().outcome?.checks).toBe("working")
+    const checks = await new Promise<unknown>((resolve) => {
+      const forget = bench.subscribe(() => {
+        const now = bench.get().outcome?.checks
+        if (now === "working" || now === undefined) return
+        forget()
+        resolve(now)
+      })
+    })
+    const { outcome } = bench.get()
+    expect(checks).not.toBeNull()
+    expect(outcome?.checks).toMatchObject({
+      real: outcome?.result.all,
+      luck: { runs: 1_000 },
+    })
+  })
+
   it("takes a stopped run out of the count", async () => {
     const { bench, request, account } = page()
     await bench.start(request, account)

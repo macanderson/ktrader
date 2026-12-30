@@ -4,8 +4,12 @@
  *
  * The page stays usable all the while. A run is stopped by ending its worker:
  * the replay itself is one call that cannot be interrupted from the inside.
+ *
+ * After its result a worker stays on for the checks of that result, and is ended
+ * when they arrive. The run itself is over by then, so the next one may start.
  */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
+import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type {
@@ -62,6 +66,12 @@ export interface Outcome {
   bar: TriesBar
   /** Why the result has no money in it, in words for the owner. */
   noMoney?: string
+  /**
+   * How far the result can be trusted. "working" while its worker is still at it,
+   * null when it could not be worked out. Other money changes no trade of the rule,
+   * so a result with other money keeps the checks it has.
+   */
+  checks: Checks | "working" | null
   /** Whether the server has the result. The run was counted when it started, either way. */
   saved: "saving" | "saved" | { problem: string }
 }
@@ -177,6 +187,8 @@ export function createBench({
     note: null,
   }
   let worker: WorkerLike | null = null
+  /** The worker of the last result, while it is still at the checks of that result. */
+  let checker: WorkerLike | null = null
   /** The note of a run that was stopped while the server was being asked, and which run that was. */
   let early: { run: number; note: Note } | null = null
   /** Counts the runs asked for, so that an answer for an earlier one is known as such. */
@@ -285,7 +297,24 @@ export function createBench({
     })
   }
 
-  function receive(ticket: RunTicket, message: FromWorker): void {
+  /**
+   * The last word of a worker that stayed on after its result: the checks, or null
+   * in their place. Only the worker of the last result is heard.
+   */
+  function endChecks(from: WorkerLike, checks: Checks | null): void {
+    from.terminate()
+    if (checker !== from) return
+    checker = null
+    const { outcome } = state
+    if (outcome?.checks === "working") set({ outcome: { ...outcome, checks } })
+  }
+
+  function receive(
+    from: WorkerLike,
+    ticket: RunTicket,
+    message: FromWorker
+  ): void {
+    if (message.type === "checks") return endChecks(from, message.checks)
     const { progress } = state
     const isCurrent =
       (progress.phase === "loading" || progress.phase === "running") &&
@@ -312,21 +341,29 @@ export function createBench({
       case "failed":
         return giveUp(ticket, "failed", message.problem)
       case "done": {
-        endWorker()
         const { result, bar, noMoney } = message
         const before = state.outcome
         // The server has this run already, or is being told about it.
-        if (isRecount && before)
+        if (isRecount && before) {
+          // The trades are those of before, and so are their checks.
+          endWorker()
           return set({
             progress: { phase: "idle" },
             outcome: { ...before, result, bar, noMoney },
             note: null,
           })
+        }
+        // The worker stays on for the checks. It is no longer the worker of a run,
+        // and the checks of the result before this one are no longer asked for.
+        checker?.terminate()
+        checker = worker
+        worker = null
         const outcome: Outcome = {
           ticket,
           result,
           bar,
           noMoney,
+          checks: "working",
           saved: "saving",
         }
         set({ progress: { phase: "idle" }, outcome, note: null })
@@ -360,9 +397,11 @@ export function createBench({
     }
     worker = started
     started.onmessage = ({ data }: MessageEvent<FromWorker>) =>
-      receive(ticket, data)
+      receive(started, ticket, data)
     started.onerror = () => {
-      if (worker === started) giveUp(ticket, "failed", BROKE_OFF)
+      if (worker === started) return giveUp(ticket, "failed", BROKE_OFF)
+      // It broke after its result, at the checks. The result stands without them.
+      endChecks(started, null)
     }
     const message: ToWorker = {
       type: "run",

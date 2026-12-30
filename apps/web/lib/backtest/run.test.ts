@@ -3,12 +3,15 @@ import { BOT_REACTION } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
+import type { BacktestInput } from "@ktrader/core/sim/backtest"
+import { runChecks } from "@ktrader/core/sim/robust"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { errorsForTries, triesBar } from "@ktrader/core/tries"
 import { packBars } from "@ktrader/db/bars"
 import { describe, expect, it } from "vitest"
 
 import type { DayView, RunTicket } from "./api"
+import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
 import { runTicket } from "./run"
 import { sampleDays } from "./testing"
@@ -97,12 +100,14 @@ function loader(fail: (day: DayView) => string | null = () => null) {
 async function run(
   ticket: RunTicket,
   load = loader(),
-  account = DEFAULT_ACCOUNT
+  account = DEFAULT_ACCOUNT,
+  checks?: boolean
 ): Promise<{ posted: FromWorker[]; load: ReturnType<typeof loader> }> {
   const posted: FromWorker[] = []
   await runTicket(ticket, account, {
     loadDay: (day) => load.loadDay(day),
     post: (message) => posted.push(structuredClone(message)),
+    checks,
   })
   return { posted, load }
 }
@@ -300,5 +305,87 @@ describe("runTicket", () => {
       type: "failed",
       problem: "A day of the data arrived damaged. Start the run again.",
     })
+  })
+})
+
+describe("the checks of a run", () => {
+  /** What the worker replays for a ticket on the open days, with the default money. */
+  const inputFor = (ticket: RunTicket): BacktestInput => ({
+    rule: ticket.run.rule,
+    reaction: ticket.run.reaction,
+    dataset: {
+      id: ticket.dataset.id,
+      version: ticket.dataset.version,
+      lockedFrom: ticket.dataset.lockedFrom,
+    },
+    markets: OPEN.flatMap((at) => SAMPLE[at] ?? []),
+    calendar: [],
+    locked: ticket.run.locked,
+    tried: ticket.tried,
+    account: DEFAULT_ACCOUNT,
+  })
+
+  it("follow the result, worked out on the same days", async () => {
+    const ticket = ticketFor(OPEN)
+    const { posted } = await run(ticket, loader(), DEFAULT_ACCOUNT, true)
+    expect(posted.map(({ type }) => type).slice(-3)).toEqual([
+      "running",
+      "done",
+      "checks",
+    ])
+    const expected = structuredClone(runChecks(inputFor(ticket)))
+    expect(expected.real.trades).toBe(42)
+    expect(posted.at(-1)).toEqual({
+      type: "checks",
+      runId: "run-1",
+      checks: expected,
+    })
+    // The checks count the trades that the result counts.
+    expect(resultOf(posted.slice(0, -1)).all).toEqual(expected.real)
+  })
+
+  it("are left out unless they are asked for", async () => {
+    const { posted } = await run(ticketFor(OPEN))
+    expect(posted.at(-1)?.type).toBe("done")
+    expect(posted.some(({ type }) => type === "checks")).toBe(false)
+  })
+
+  it("never follow a run that gave no result", async () => {
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    const { posted } = await run(
+      ticketFor(OPEN, { rule: needsOdds }),
+      loader(),
+      DEFAULT_ACCOUNT,
+      true
+    )
+    expect(posted.at(-1)?.type).toBe("failed")
+    expect(posted.some(({ type }) => type === "checks")).toBe(false)
+  })
+
+  it("are said to be missing when they cannot be worked out", async () => {
+    const posted: FromWorker[] = []
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    await postChecks(
+      "run-1",
+      { ...inputFor(ticketFor(OPEN)), rule: needsOdds },
+      (message) => posted.push(message)
+    )
+    expect(posted).toEqual([{ type: "checks", runId: "run-1", checks: null }])
+  })
+
+  it("leave the page a turn to show the result first", async () => {
+    const posted: FromWorker[] = []
+    const ended = postChecks("run-1", inputFor(ticketFor(OPEN)), (message) =>
+      posted.push(message)
+    )
+    // Everything that was already waiting goes first.
+    await Promise.resolve()
+    expect(posted).toEqual([])
+    await ended
+    expect(posted.map(({ type }) => type)).toEqual(["checks"])
   })
 })

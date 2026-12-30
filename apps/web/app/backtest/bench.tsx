@@ -30,6 +30,7 @@ import { createBench } from "@/lib/backtest/store"
 import { strategyOf } from "@/lib/backtest/results"
 import { ownerFetch } from "@/lib/owner/leave"
 
+import { TrustChecks } from "./checks"
 import { Controls } from "./controls"
 import { LockedWeeks } from "./locked-weeks"
 
@@ -189,6 +190,7 @@ export function Bench({
           />
         )
       }
+      checks={outcome && <TrustChecks checks={outcome.checks} />}
       controls={
         <div className="grid min-w-0 gap-4">
           {problems.map((problem) => (

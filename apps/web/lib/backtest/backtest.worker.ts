@@ -37,5 +37,6 @@ scope.onmessage = ({ data: { origin, ticket, account } }) => {
   void runTicket(ticket, account, {
     loadDay,
     post: (message) => scope.postMessage(message),
+    checks: true,
   })
 }

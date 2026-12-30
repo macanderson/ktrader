@@ -1,5 +1,6 @@
 /** What the Backtest page and its worker say to each other. */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
+import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type { RunTicket } from "./api"
@@ -39,3 +40,8 @@ export type FromWorker =
     }
   /** No result. `problem` says why, in words for the owner. */
   | { type: "failed"; runId: string; problem: string }
+  /**
+   * How far the result can be trusted. It follows `done` from the same worker, so
+   * no number of the result waits for it. Null when it could not be worked out.
+   */
+  | { type: "checks"; runId: string; checks: Checks | null }

@@ -96,6 +96,7 @@ export function createPractice(now: () => number): Practice {
                 { data } as MessageEvent<typeof data>
               )
           },
+          checks: true,
         })
       },
       terminate() {

@@ -2,7 +2,8 @@ import type { BacktestResult } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { ruleHash } from "@ktrader/core/rules/schema"
-import { ruleWith } from "@ktrader/core/sim/testing"
+import { runChecks } from "@ktrader/core/sim/robust"
+import { fairMarkets, ruleWith } from "@ktrader/core/sim/testing"
 import { summarize } from "@ktrader/core/sim/stats"
 import { triesBar } from "@ktrader/core/tries"
 import { describe, expect, it } from "vitest"
@@ -229,6 +230,16 @@ function setup({ hasWorkers = true } = {}) {
   }
 }
 
+/** The checks of a few made-up contracts. The bench only has to carry them. */
+const CHECKS = runChecks({
+  rule: RULE,
+  reaction: BOT_REACTION,
+  dataset: { id: "sample-15m", version: "v1", lockedFrom: Infinity },
+  markets: fairMarkets({ seed: 1, count: 8, bars: 15, stepMs: 60_000 }),
+  locked: false,
+  tried: 1,
+})
+
 const done = (runId = "run-1"): Extract<FromWorker, { type: "done" }> => ({
   type: "done",
   runId,
@@ -297,9 +308,11 @@ describe("the bench", () => {
       ticket: ticket("run-1"),
       result: RESULT,
       bar: triesBar(RESULT.all, 1),
+      checks: "working",
       saved: "saving",
     })
-    expect(worker.isRunning).toBe(false)
+    // The run is over. Its worker stays on for the checks of the result.
+    expect(worker.isRunning).toBe(true)
     // The server gets the summary and the verdict, under the run's own name.
     expect(reported).toEqual([
       {
@@ -767,5 +780,179 @@ describe("the same result with other money", () => {
     worker.post(done())
     look.bench.recount(more)
     expect(look.workers).toHaveLength(1)
+  })
+})
+
+describe("the checks of a result", () => {
+  const more = { ...DEFAULT_ACCOUNT, start: 5_000_000_000 }
+  const checks = (runId = "run-1"): FromWorker => ({
+    type: "checks",
+    runId,
+    checks: CHECKS,
+  })
+
+  it("come from the worker of the result, which is ended when they are there", async () => {
+    const { bench, begin, reported, changes } = setup()
+    const worker = await begin()
+    worker.post(done())
+    expect(bench.get().outcome?.checks).toBe("working")
+    expect(worker.isRunning).toBe(true)
+
+    const before = changes()
+    worker.post(checks())
+    expect(bench.get().outcome?.checks).toEqual(CHECKS)
+    expect(worker.isRunning).toBe(false)
+    expect(changes()).toBe(before + 1)
+    // The run was over before: it stays idle, and the server heard of one result.
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: null,
+    })
+    expect(reported.map(({ request }) => request.end.kind)).toEqual(["result"])
+  })
+
+  it("are missing, and the result stands, when the worker could not work them out or broke at them", async () => {
+    const failed = setup()
+    const worker = await failed.begin()
+    worker.post(done())
+    worker.post({ type: "checks", runId: "run-1", checks: null })
+    expect(failed.bench.get().outcome).toMatchObject({
+      result: RESULT,
+      checks: null,
+    })
+    expect(worker.isRunning).toBe(false)
+
+    const broken = setup()
+    const second = await broken.begin()
+    second.post(done())
+    second.crash()
+    expect(broken.bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      outcome: { result: RESULT, checks: null },
+      // The run did not break off: it had its result.
+      note: null,
+    })
+    expect(second.isRunning).toBe(false)
+    expect(broken.reported.map(({ request }) => request.end.kind)).toEqual([
+      "result",
+    ])
+  })
+
+  it("keep their place whichever comes first, they or the server's answer", async () => {
+    const early = setup()
+    const first = await early.begin()
+    first.post(done())
+    first.post(checks())
+    early.finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+    expect(early.bench.get().outcome).toMatchObject({
+      checks: CHECKS,
+      saved: "saved",
+    })
+
+    const late = setup()
+    const second = await late.begin()
+    second.post(done())
+    late.finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+    expect(late.bench.get().outcome).toMatchObject({
+      checks: "working",
+      saved: "saved",
+    })
+    second.post(checks())
+    expect(late.bench.get().outcome).toMatchObject({
+      checks: CHECKS,
+      saved: "saved",
+    })
+  })
+
+  it("stay with a result that is counted again with other money", async () => {
+    const { bench, begin, workers } = setup()
+    const first = await begin()
+    first.post(done())
+    first.post(checks())
+
+    bench.recount(more)
+    const second = workers[1]
+    second?.post({ ...done(), result: { ...RESULT, unfilled: 3 } })
+    expect(bench.get().outcome).toMatchObject({
+      result: { unfilled: 3 },
+      checks: CHECKS,
+    })
+    // The trades are the same, so this worker is not kept for their checks.
+    expect(second?.isRunning).toBe(false)
+  })
+
+  it("still arrive when the result was counted again in the meantime", async () => {
+    const { bench, begin, workers } = setup()
+    const first = await begin()
+    first.post(done())
+
+    bench.recount(more)
+    workers[1]?.post({ ...done(), result: { ...RESULT, unfilled: 3 } })
+    expect(bench.get().outcome).toMatchObject({
+      result: { unfilled: 3 },
+      checks: "working",
+    })
+    expect(first.isRunning).toBe(true)
+    first.post(checks())
+    expect(bench.get().outcome).toMatchObject({
+      result: { unfilled: 3 },
+      checks: CHECKS,
+    })
+    expect(first.isRunning).toBe(false)
+  })
+
+  it("still arrive when the next run was stopped or failed", async () => {
+    const { bench, begin } = setup()
+    const first = await begin()
+    first.post(done())
+
+    const second = await begin(OPEN, "run-2")
+    second.post({ type: "running", runId: "run-2" })
+    bench.stop()
+    expect(second.isRunning).toBe(false)
+    expect(first.isRunning).toBe(true)
+    first.post(checks())
+    expect(bench.get().outcome).toMatchObject({
+      ticket: ticket("run-1"),
+      checks: CHECKS,
+    })
+  })
+
+  it("are only taken from the worker of the last result", async () => {
+    const { bench, begin } = setup()
+    const first = await begin()
+    first.post(done())
+    const second = await begin(OPEN, "run-2")
+    second.post({ type: "running", runId: "run-2" })
+    // The first result is still shown, and its checks are still wanted.
+    expect(first.isRunning).toBe(true)
+
+    second.post(done("run-2"))
+    // Now the first result is gone, and nobody asks for its checks any more.
+    expect(first.isRunning).toBe(false)
+    first.post(checks())
+    first.crash()
+    expect(bench.get().outcome).toMatchObject({
+      ticket: ticket("run-2"),
+      checks: "working",
+    })
+    expect(bench.get().note).toBeNull()
+
+    second.post(checks("run-2"))
+    expect(bench.get().outcome?.checks).toEqual(CHECKS)
+    expect(second.isRunning).toBe(false)
+  })
+
+  it("do not make a worker of a run that is still under way give up", async () => {
+    const { bench, begin } = setup()
+    const first = await begin()
+    first.post(done())
+    const second = await begin(OPEN, "run-2")
+    first.post(checks())
+    expect(bench.get().outcome?.checks).toEqual(CHECKS)
+    expect(second.isRunning).toBe(true)
+    expect(bench.get().progress).toMatchObject({ phase: "loading" })
   })
 })

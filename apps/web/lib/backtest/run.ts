@@ -5,11 +5,13 @@
  */
 import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
 import { backtestProblem, runBacktest } from "@ktrader/core/sim/backtest"
+import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
 
 import type { DayView, RunTicket } from "./api"
 import { calendarOf } from "./calendar"
+import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
 
 /** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
@@ -19,6 +21,8 @@ export interface RunTools {
   /** One day's packed markets. Rejects with a sentence for the owner. */
   loadDay(day: DayView): Promise<Uint8Array>
   post(message: FromWorker): void
+  /** Whether to go on after the result and say how far it can be trusted, as `checks`. */
+  checks?: boolean
 }
 
 const wordsOf = (error: unknown, otherwise: string): string =>
@@ -36,7 +40,7 @@ function unpack(packed: Uint8Array): MarketBars[] {
 export async function runTicket(
   ticket: RunTicket,
   account: AccountSettings,
-  { loadDay, post }: RunTools
+  { loadDay, post, checks = false }: RunTools
 ): Promise<void> {
   const { run, days, dataset, tried } = ticket
   const runId = run.id
@@ -88,6 +92,7 @@ export async function runTicket(
 
   post({ type: "running", runId })
   const markets = byDay.flat()
+  let input: BacktestInput
   let result: BacktestResult
   let noMoney: string | undefined
   try {
@@ -99,7 +104,7 @@ export async function runTicket(
     const canRun = backtestProblem(run.rule, tested) === null
     if (canRun)
       noMoney = backtestProblem(run.rule, tested, account) ?? undefined
-    result = runBacktest({
+    input = {
       rule: run.rule,
       reaction: run.reaction,
       dataset,
@@ -108,7 +113,8 @@ export async function runTicket(
       locked: run.locked,
       tried,
       account: canRun && noMoney === undefined ? account : undefined,
-    })
+    }
+    result = runBacktest(input)
   } catch (error) {
     return post({
       type: "failed",
@@ -124,4 +130,5 @@ export async function runTicket(
     bar,
     ...(noMoney !== undefined && { noMoney }),
   })
+  if (checks) await postChecks(runId, input, post)
 }
