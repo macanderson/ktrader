@@ -447,11 +447,16 @@ export function verdictWords(verdict: PaperVerdict): string[] {
   ]
 }
 
-/** How far the run is from its next verdict. */
-const nextWords = ({ record }: PaperRunReading): string =>
-  record === null
-    ? "No order has its result yet"
-    : `${count(record.totals.orders)} of ${count(record.nextLook)} orders for the next verdict`
+/** `first`, and how far the run is from its next verdict where that is known. */
+const withNextVerdict = (
+  first: string,
+  { isOpen, record }: PaperRunReading
+): string =>
+  record !== null
+    ? `${first} ${count(record.totals.orders)} of ${count(record.nextLook)} orders for the next verdict.`
+    : isOpen === false
+      ? `${first} No order has its result yet.`
+      : first
 
 /** What the run needs from the owner. A paragraph each. */
 export function paperRunWords(
@@ -465,16 +470,21 @@ export function paperRunWords(
   const left = PAPER_RUN.bankroll + profit
   return [
     PAPER_RUN_TERMS,
+    ...(isOpen === null
+      ? [
+          "How the run stands is not known, because there is no status from the bot.",
+        ]
+      : []),
     ...(permission.ok
-      ? isOpen
-        ? []
-        : [
+      ? isOpen === false
+        ? [
             "Its paper account opens once everything the old one holds has its result.",
           ]
+        : []
       : [
-          isOpen
-            ? "The bot is stopped. The run goes on when you start it again."
-            : "Its paper account opens when you start the bot.",
+          isOpen === false
+            ? "Its paper account opens when you start the bot."
+            : "The bot is stopped. The run goes on when you start it again.",
         ]),
     ...(isOpen && left < PAPER_RUN.contracts * DOLLAR
       ? [
@@ -819,12 +829,13 @@ export function runningWords(
   const isOn =
     permission.ok &&
     (isPaused || status?.state === "running" || status?.state === "starting")
-  if (run !== null) {
-    const next = nextWords(run)
-    return isOn
-      ? `On the paper run, with ${money}. ${next}.`
-      : `The paper run is waiting until you start the bot. ${next}.`
-  }
+  if (run !== null)
+    return withNextVerdict(
+      isOn
+        ? `On the paper run, with ${money}.`
+        : "The paper run is waiting until you start the bot.",
+      run
+    )
   const { name, running } = strategyNow(reading)
   return isOn
     ? `Trades ${named(running ?? name)} with ${money}, ${untilWords(control)}.`
@@ -1043,7 +1054,10 @@ export function actionWords(
         return [
           ...(run !== null && !run.isOld
             ? [
-                `The bot goes on with the paper run in the same paper account. ${nextWords(run)}.`,
+                withNextVerdict(
+                  "The bot goes on with the paper run in the same paper account.",
+                  run
+                ),
               ]
             : [
                 OPENS_PAPER_RUN,

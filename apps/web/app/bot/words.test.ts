@@ -499,7 +499,7 @@ describe("the paper run", () => {
     control: Partial<BotControl> = {}
   ) => {
     const now = reading(
-      {
+      status && {
         paperOpenedTs: START,
         paperRecord: record,
         pnlTotal: 310 * DOLLAR,
@@ -613,8 +613,30 @@ describe("the paper run", () => {
     expect(line({ state: "off" }, { enabled: false })).toBe(
       "The paper run is waiting until you start the bot. 1,240 of 2,500 orders for the next verdict."
     )
-    expect(line({ paperRecord: null })).toContain(
-      "No order has its result yet."
+    // Its account is not open yet, so there is nothing to count.
+    expect(line({ paperOpenedTs: 0, paperRecord: null })).toBe(
+      "On the paper run, with paper money. No order has its result yet."
+    )
+  })
+
+  it("does not say that there is no result where nobody knows", () => {
+    // Without a status, as while file storage does not answer.
+    const { now, run } = begun(null)
+    expect(run).toMatchObject({ isOpen: null, profit: 0, record: null })
+    const goesOn =
+      "The bot goes on with the paper run in the same paper account."
+    expect(actionWords("paper_run", now, NOW)[0]).toBe(goesOn)
+    const unknown =
+      "How the run stands is not known, because there is no status from the bot."
+    expect(words(null)).toEqual([PAPER_RUN_TERMS, unknown])
+    expect(words(null, { armedUntil: 0 })).toEqual([
+      PAPER_RUN_TERMS,
+      unknown,
+      "The bot is stopped. The run goes on when you start it again.",
+    ])
+    // The bot does not count a run with the lines of before.
+    expect(runningWords(begun({ paperRecord: null }, OLD).now)).toBe(
+      "On the paper run, with paper money."
     )
   })
 

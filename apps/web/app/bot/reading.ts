@@ -82,13 +82,16 @@ export const choosesSale = ({
 
 /** The paper run as the page shows it. */
 export interface PaperRunReading {
-  /** False until the bot has opened the paper account of the run. Its books say nothing about the run before that. */
-  isOpen: boolean
+  /**
+   * False until the bot has opened the paper account of the run. Its books say nothing
+   * about the run before that. Null without a status, which would say it.
+   */
+  isOpen: boolean | null
   /** It began with the lines of before. The next start begins a new one. */
   isOld: boolean
   /** After fees, since the account was opened. */
   profit: number
-  /** What was counted so far, and the verdicts. Null while the bot has counted nothing for this run. */
+  /** What was counted so far, and the verdicts. Null while the account is not open or not known, and for a run that the bot does not count. */
   record: PaperRunSummary | null
 }
 
@@ -99,11 +102,13 @@ export function paperRunOf({
 }: Pick<BotReading, "control" | "status">): PaperRunReading | null {
   const startedTs = paperRunStart(control)
   if (startedTs === null) return null
-  const isOpen = status?.mode === "paper" && status.paperOpenedTs === startedTs
+  const isOld = hasOldLines(control)
+  if (status === null) return { isOpen: null, isOld, profit: 0, record: null }
+  const isOpen = status.mode === "paper" && status.paperOpenedTs === startedTs
   const record = isOpen ? (status.paperRecord ?? null) : null
   return {
     isOpen,
-    isOld: hasOldLines(control),
+    isOld,
     profit: isOpen ? status.pnlTotal : 0,
     record: record?.openedTs === startedTs ? record : null,
   }
