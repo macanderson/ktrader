@@ -106,7 +106,7 @@ const eachOf = (of: BotPlan): string =>
   of.kind === "rule"
     ? nameOf(of.rule)
     : of.legs
-        .map((leg) => `${nameOf(leg.rule)} (${legMarkets(leg)})`)
+        .map((leg) => `${nameOf(leg.rule)} on ${legMarkets(leg)}`)
         .join("; ")
 
 /** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
