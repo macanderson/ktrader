@@ -517,6 +517,10 @@ describe("the words of the K scores", () => {
       profit: "In the middle of 2,000 replays, $100 became $1,740 in 90 days.",
       safety:
         "91 of 100 replays ended above $100. 0 of 100 died. A typical one fell 47% from its high on the way.",
+      short: {
+        profit: "$100 became $1,740 in 90 days",
+        safety: "91 of 100 replays made money",
+      },
       warning: null,
     })
   })

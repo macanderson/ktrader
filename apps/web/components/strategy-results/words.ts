@@ -48,9 +48,19 @@ export function kScoreWords({
   profitable,
   dead,
   fall,
-}: KScores): { profit: string; safety: string; warning: string | null } {
+}: KScores): {
+  /** What each score is read from, in a few words. */
+  short: { profit: string; safety: string }
+  profit: string
+  safety: string
+  warning: string | null
+} {
   const of100 = (share: number): number => Math.round(share * 100)
   return {
+    short: {
+      profit: `${became(start, middle)} in ${counted(days, "day")}`,
+      safety: `${of100(profitable)} of 100 replays made money`,
+    },
     profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
     safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
     // One sentence at most: what speaks most against a low score.

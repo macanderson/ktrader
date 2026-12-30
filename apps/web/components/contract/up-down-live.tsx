@@ -76,7 +76,7 @@ export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
           </>
         }
         signals={
-          <Panel title="Signals" description="Newest first">
+          <Panel title="Signals">
             {/* Beside the call, the list has room for all its lines from the start: a new signal moves nothing under it. */}
             <div className={SIGNALS_ROOM}>
               {live.state === "ready" && live.alerts.length > 0 ? (
@@ -95,11 +95,8 @@ export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
           <>
             <Panel
               title="Flow this window"
-              description={
-                flow && flowFrom !== null
-                  ? `Net dollars by order size since ${timeOfDay(flowFrom)}`
-                  : "Net dollars by order size"
-              }
+              explain="Dollars on YES minus dollars on NO, by order size."
+              fact={flow && flowFrom !== null && `Since ${timeOfDay(flowFrom)}`}
               action={flow && <MoreLink href="/flow">Flow</MoreLink>}
             >
               {notice ? (

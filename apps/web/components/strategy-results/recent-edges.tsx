@@ -1,5 +1,6 @@
 /** The table "The last 7, 28, and 90 days" of one strategy: its test on each contract type, and under it what the bots bought. */
 import { edgeOf, RECENT_DAYS } from "@ktrader/core/strategy/recent"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { ScrollBox } from "@ktrader/ui/kit/scroll-box"
 import { cn } from "@ktrader/ui/lib/utils"
 
@@ -23,11 +24,13 @@ export function RecentEdges({ row }: { row: StrategyRow }) {
   if (groups.length === 0) return null
   return (
     <div className="grid gap-2">
-      <h3 className="font-medium">{TITLE}</h3>
-      <p className="max-w-[80ch] text-ui text-muted-foreground">
-        What one contract made after fees. Below each average is where the true
-        average most likely lies.
-      </p>
+      <div className="flex items-center gap-1">
+        <h3 className="font-medium">{TITLE}</h3>
+        <Explain about={TITLE}>
+          What one contract made after fees. Below each average is where the
+          true average most likely lies.
+        </Explain>
+      </div>
       <ScrollBox label={TITLE} className="border-y">
         <table className="w-full text-ui">
           <caption className="sr-only">

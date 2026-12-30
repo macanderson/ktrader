@@ -18,8 +18,10 @@ export interface SampleDays {
   /** 15-minute markets on each day, 96 at most. */
   perDay: number
   seed?: number
-  /** With odds of our own that are better than the prices, also by the numbers of each night. Without any when it is left out. */
+  /** With odds of our own that are better than the prices. Without any when it is left out. */
   withOdds?: boolean
+  /** The same odds by the numbers of each night too, which ktrader's newest strategies trade by. */
+  withNightlyOdds?: boolean
 }
 
 /** How far our odds lean from the price toward the result. */
@@ -53,6 +55,7 @@ export function sampleDays({
   perDay,
   seed = 7,
   withOdds = false,
+  withNightlyOdds = false,
 }: SampleDays): MarketBars[][] {
   const markets = fairMarkets({
     seed,
@@ -67,8 +70,8 @@ export function sampleDays({
         ...market,
         openTs: closeTs - LIFE,
         closeTs,
-        ...(withOdds && {
-          odds: knowingOdds(market, LEAN),
+        ...(withOdds && { odds: knowingOdds(market, LEAN) }),
+        ...(withNightlyOdds && {
           nightly: {
             odds: knowingOdds(market, NIGHTLY_LEAN),
             expectedMove: market.expectedMove,

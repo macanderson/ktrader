@@ -191,7 +191,7 @@ function Strategies({ rows }: { rows: StrategyHere[] }) {
   return (
     <Panel
       title="Strategies here"
-      description={rows.length > 0 && "Average for one contract after fees"}
+      explain="What one contract made on average, after fees: in the test, and in the trades of each bot."
       action={<MoreLink href="/strategies">All strategies</MoreLink>}
     >
       {rows.length === 0 ? (

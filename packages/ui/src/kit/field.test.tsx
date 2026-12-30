@@ -18,7 +18,7 @@ const attribute = (element: string, name: string): string | null =>
   new RegExp(` ${name}="([^"]*)"`).exec(element)?.[1] ?? null
 
 describe("Field", () => {
-  it("ties the control to its label and to its hint", () => {
+  it("ties the control to its label, and reads out the hint that stands behind the icon", () => {
     const markup = renderToStaticMarkup(
       <Field label="Name" hint="Up to 80 letters.">
         {(control) => <input {...control} />}
@@ -28,21 +28,36 @@ describe("Field", () => {
     const id = attribute(input, "id")
     expect(id).not.toBeNull()
     expect(attribute(tag(markup, "label"), "for")).toBe(id)
-    expect(attribute(input, "aria-describedby")).toBe(`${id}-note`)
-    expect(attribute(tag(markup, "p"), "id")).toBe(`${id}-note`)
+    expect(attribute(input, "aria-describedby")).toBe(`${id}-hint`)
+    expect(markup).toMatch(
+      new RegExp(`<span id="${id}-hint" class="sr-only">Up to 80 letters\\.<`)
+    )
+    expect(attribute(tag(markup, "button"), "aria-label")).toBe("About Name")
     expect(attribute(input, "aria-invalid")).toBeNull()
-    expect(markup).toContain("Up to 80 letters.")
+    // Nothing else takes room below the control.
+    expect(markup).not.toMatch(/<p[ >]/)
   })
 
-  it("says what is wrong in the hint's place, and marks the control", () => {
-    const markup = renderToStaticMarkup(
-      <Field label="Name" hint="Up to 80 letters." error="Give it a name.">
-        {(control) => <input {...control} />}
-      </Field>
-    )
-    expect(markup).toContain("Give it a name.")
-    expect(markup).not.toContain("Up to 80 letters.")
-    expect(attribute(tag(markup, "input"), "aria-invalid")).toBe("true")
+  it("shows what is wrong in the place of what follows from the value, and marks the control", () => {
+    const field = (error: string | null) =>
+      renderToStaticMarkup(
+        <Field
+          label="Name"
+          hint="Up to 80 letters."
+          fact="5 letters"
+          error={error}
+        >
+          {(control) => <input {...control} />}
+        </Field>
+      )
+    expect(field(null)).toMatch(/<p id="([^"]+)-note"[^>]*>5 letters</)
+    const wrong = field("Give it a name.")
+    expect(wrong).toMatch(/<p id="([^"]+)-note"[^>]*>Give it a name\.</)
+    expect(wrong).not.toContain("5 letters")
+    const input = tag(wrong, "input")
+    const id = attribute(input, "id")
+    expect(attribute(input, "aria-invalid")).toBe("true")
+    expect(attribute(input, "aria-describedby")).toBe(`${id}-note ${id}-hint`)
   })
 
   it("points at no line when there is none", () => {
@@ -50,7 +65,7 @@ describe("Field", () => {
       <Field label="Name">{(control) => <input {...control} />}</Field>
     )
     expect(attribute(tag(markup, "input"), "aria-describedby")).toBeNull()
-    expect(markup).not.toContain("<p")
+    expect(markup).not.toMatch(/<p[ >]/)
   })
 })
 
@@ -152,10 +167,8 @@ describe("TextField and SwitchField", () => {
     )
     const control = tag(markup, "span")
     expect(attribute(control, "aria-invalid")).toBe("true")
-    expect(attribute(control, "aria-describedby")).toBe(
-      attribute(tag(markup, "p"), "id")
-    )
+    const note = attribute(tag(markup, "p"), "id")
+    expect(attribute(control, "aria-describedby")?.split(" ")[0]).toBe(note)
     expect(markup).toContain("This signal never turns around.")
-    expect(markup).not.toContain("Whatever comes first.")
   })
 })

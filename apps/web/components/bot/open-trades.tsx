@@ -2,6 +2,7 @@
 
 import { contractsText } from "@ktrader/core/orders"
 import { Button } from "@ktrader/ui/components/button"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { cents, countdown, timeOfDay } from "@ktrader/ui/lib/format"
 import { callWord } from "@ktrader/ui/lib/words"
@@ -41,7 +42,7 @@ export function OpenTrades({
   return (
     <Panel
       title="Open trades"
-      description={
+      fact={
         (holdings.length > 0 || waiting.length > 0) &&
         [
           holdings.length > 0 && `${holdings.length} open`,
@@ -90,12 +91,17 @@ function HoldingRow({ holding, now }: { holding: Holding; now: number }) {
   return (
     <li className="grid gap-1 px-4 py-3">
       <div className="flex items-baseline justify-between gap-4">
-        <p className="min-w-0 font-semibold">
-          {contractsText(qty)} <SideMark kind={kind} side={side} />
-          <span className="block text-ui font-normal text-soft">
-            {tickerName(ticker)}
-          </span>
-        </p>
+        <div className="min-w-0">
+          <p className="flex items-center gap-1 font-semibold">
+            <span>
+              {contractsText(qty)} <SideMark kind={kind} side={side} />
+            </span>
+            {!isOver && (
+              <Explain about="this trade">{goalWords(holding)}</Explain>
+            )}
+          </p>
+          <p className="text-ui text-soft">{tickerName(ticker)}</p>
+        </div>
         <p className="shrink-0 text-right">
           {isOver ? (
             <span className="text-ui text-muted-foreground">
@@ -139,9 +145,6 @@ function HoldingRow({ holding, now }: { holding: Holding; now: number }) {
           <Fact label="Closes">{timeOfDay(closeTs)}</Fact>
         )}
       </dl>
-      {!isOver && (
-        <p className="text-xs text-muted-foreground">{goalWords(holding)}</p>
-      )}
     </li>
   )
 }

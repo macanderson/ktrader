@@ -12,6 +12,7 @@ import {
   eachDollars,
   plainDollars,
   rangeEach,
+  signedDollars,
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
@@ -135,6 +136,16 @@ export function proposalWords({ from, coins }: Proposal): string[] {
     ].join(" ")
   })
 }
+
+/** Both versions beside each other on each coin, in a few words: what `proposalWords` explains. */
+export const proposalSums = ({ coins }: Proposal): string[] =>
+  coins.flatMap((coin) => {
+    const days = PROPOSAL_DAYS.bar
+    const [to, from] = [edgeOf(coin.to, days), edgeOf(coin.from, days)]
+    return to && from
+      ? `${coin.name}, last ${days} days: ${signedDollars(to.pnl)} against ${signedDollars(from.pnl)}`
+      : []
+  })
 
 /** What the button of a proposal says. */
 export const moveWords = (side: BotSide): string =>

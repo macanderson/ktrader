@@ -125,7 +125,7 @@ function Ladder({
           ? `Bitcoin above a level at ${hourOfDay(hour.closeTs)}`
           : `Bitcoin between two prices at ${hourOfDay(hour.closeTs)}`
       }
-      description={
+      fact={
         <>
           Closes in{" "}
           <TimeLeft
@@ -163,7 +163,7 @@ function Landing({ hour: { closeTs, buckets } }: { hour: HourView }) {
   return (
     <Panel
       title={`Where ${hourOfDay(closeTs)} lands`}
-      description="The chance of each price range, read off the levels"
+      explain="The chance of each price range, read off the prices of the levels."
     >
       {buckets.length > 0 ? (
         <LandingChart buckets={buckets} price={price} />
@@ -193,7 +193,7 @@ function Locks({ hour: { locks, above, ranges } }: { hour: HourView }) {
   return (
     <Panel
       title="Contradicting prices"
-      description="Buy every contract of a set and it pays whatever Bitcoin does"
+      explain="Buy every contract of a set and it pays whatever Bitcoin does."
     >
       {locks.length === 0 ? (
         <EmptyState

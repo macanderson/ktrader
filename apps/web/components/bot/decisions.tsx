@@ -12,6 +12,7 @@ import {
   directionOf,
   HeavyArrow,
 } from "@ktrader/ui/kit/direction"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { NumberField } from "@ktrader/ui/kit/field"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
@@ -381,10 +382,10 @@ function Minutes({ commit }: { commit: string | null }) {
   const { title, description } = minuteWords(view)
   return (
     <section aria-label={title} className="border-t pt-5">
-      <h4 className="font-medium">{title}</h4>
-      <p className="mt-1 mb-4 max-w-[80ch] text-ui text-muted-foreground">
-        {description}
-      </p>
+      <div className="mb-3 flex items-center gap-1">
+        <h4 className="font-medium">{title}</h4>
+        <Explain about={title}>{description}</Explain>
+      </div>
       <ol className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-2">
         {cells.map((cell) => (
           <MinuteCell key={cell.turn} cell={cell} />

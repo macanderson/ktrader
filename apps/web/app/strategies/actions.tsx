@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
 import Link from "next/link"
@@ -24,6 +25,7 @@ import { doneWords } from "@/app/bot/store"
 import {
   moveWords,
   proposalTitle,
+  proposalSums,
   proposalWords,
 } from "@/components/strategy-results/recent-words"
 import { BOT_NAMES } from "@/components/strategy-results/words"
@@ -324,16 +326,15 @@ export function Proposals({
                 </p>
                 <h3 className="text-lg headline">{title}</h3>
               </div>
-              {proposalWords(proposal).map((words) => (
-                <p key={words} className="max-w-[75ch] text-ui">
-                  {words}
-                </p>
-              ))}
-              <p className="max-w-[75ch] text-ui text-muted-foreground">
-                {runEnds ??
-                  "Everything else stays: the other strategies, the coins, the shares, and the money settings. A bot that is on changes over by itself."}
-              </p>
-              <div>
+              <ul className="grid gap-1 text-ui tabular-nums">
+                {proposalSums(proposal).map((sums) => (
+                  <li key={sums}>{sums}</li>
+                ))}
+              </ul>
+              {runEnds !== null && (
+                <p className="max-w-[75ch] text-ui text-soft">{runEnds}</p>
+              )}
+              <div className="flex items-center gap-1.5">
                 <Button
                   disabled={busy !== null || isReading}
                   aria-label={`${moveWords(side)}: ${title}`}
@@ -347,6 +348,16 @@ export function Proposals({
                 >
                   {busy === key ? "Moving" : moveWords(side)}
                 </Button>
+                <Explain about="this proposal" isLong>
+                  {proposalWords(proposal).map((words) => (
+                    <p key={words}>{words}</p>
+                  ))}
+                  <p>
+                    Everything else stays: the other strategies, the coins, the
+                    shares, and the money settings. A bot that is on changes
+                    over by itself.
+                  </p>
+                </Explain>
               </div>
             </li>
           )

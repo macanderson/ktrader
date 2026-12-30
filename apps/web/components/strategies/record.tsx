@@ -44,7 +44,7 @@ export function TrackRecord({
   return (
     <Panel
       title="Live against the tests"
-      description="What the bots made, beside what the tests promised for the same trades"
+      explain="What the bots made, beside what the tests promised for the same trades. Each day is written down once: a test that is made again later changes nothing in it."
       action={
         <Segmented
           label="Whose money"

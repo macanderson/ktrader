@@ -32,7 +32,7 @@ export function LiveLog({ side }: { side: BotSide }) {
   return (
     <Panel
       title="Live log"
-      description="What the bot sees every minute, why it buys or passes, and its own messages, newest first"
+      explain="What the bot sees every minute, why it buys or passes, and its own messages, newest first."
       action={
         <Button
           variant="outline"

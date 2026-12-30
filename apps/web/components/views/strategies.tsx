@@ -1,5 +1,6 @@
 "use client"
 
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import {
   Collapsible,
   CollapsibleContent,
@@ -7,6 +8,7 @@ import {
 } from "@ktrader/ui/components/collapsible"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { plainDollars } from "@ktrader/ui/lib/format"
 import { ChevronDownIcon } from "lucide-react"
 
 import { Proposals } from "@/app/strategies/actions"
@@ -27,10 +29,35 @@ import { TrackRecord } from "@/components/strategies/record"
 import { Setups } from "@/components/strategies/setups"
 import { seriesOnShelves, shelvesOf } from "@/components/strategies/shelf"
 import { ShelfList } from "@/components/strategies/shelf-list"
-import { testWords } from "@/components/strategy-results/words"
+import {
+  K_PROFIT,
+  K_SAFETY,
+  testWords,
+} from "@/components/strategy-results/words"
 
 export function StrategiesHeader() {
-  return <PageHeader title="Strategies" />
+  return (
+    <PageHeader
+      title="Strategies"
+      details={
+        <>
+          <p>
+            What a bot can trade, by asset class, the best first. Each night
+            tests every strategy again with{" "}
+            {plainDollars(DEFAULT_ACCOUNT.start)} and the newest days.
+          </p>
+          <p>
+            Both scores run from 1 to 100, higher is better. The {K_PROFIT} says
+            how much the test made of the money, the {K_SAFETY} how surely.
+          </p>
+          <p>
+            A strategy that lost money, or that is more than a tenth behind the
+            best one of its contract type, is not offered.
+          </p>
+        </>
+      }
+    />
+  )
 }
 
 export const StrategiesSkeleton = () => (
@@ -86,7 +113,7 @@ export function StrategiesView({
       {proposals.length > 0 && (
         <Panel
           title="What the last days propose"
-          description="Another version of a strategy that a bot trades did surely better. A bot gets it when you press, and at no other time"
+          explain="Another version of a strategy that a bot trades did surely better. A bot gets it when you press, and at no other time."
         >
           <Proposals
             proposals={proposals}
@@ -111,7 +138,7 @@ function Own({
   return (
     <Panel
       title="Your own"
-      description="Rules that you committed on the Backtest page, and others that a bot has traded"
+      explain="Rules that you committed on the Backtest page, and others that a bot has traded."
       action={<MoreLink href="/backtest">Backtest</MoreLink>}
     >
       {rows.length === 0 ? (

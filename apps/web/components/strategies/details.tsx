@@ -5,6 +5,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@ktrader/ui/components/collapsible"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { ChevronDownIcon } from "lucide-react"
 
 import { AssignButtons, DeleteSaved } from "@/app/strategies/actions"
@@ -35,7 +36,18 @@ export function StrategyDetails({
   return (
     <div className="grid min-w-0 gap-5 rounded-xl border bg-card p-4 [--results-surface:var(--card)] md:p-6">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        {note !== null && <p className="max-w-[75ch] text-ui">{note}</p>}
+        {note !== null && (
+          <div className="flex max-w-[75ch] items-start gap-1 text-ui">
+            <p>{note}</p>
+            {rule.order.kind === "wait" && (
+              <Explain about="orders that wait">
+                Its orders wait, and a test cannot know whether they would have
+                been filled. Here one counts as filled only when a trade went
+                through its price.
+              </Explain>
+            )}
+          </div>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {savedId !== null && <DeleteSaved id={savedId} name={title} />}
           <TestLink strategy={ref} />
@@ -49,13 +61,6 @@ export function StrategyDetails({
       />
       <StrategyResults row={row} title={title} />
       <RecentEdges row={row} />
-      {rule.order.kind === "wait" && (
-        <p className="max-w-[75ch] text-ui text-muted-foreground">
-          Its orders wait, and a test cannot know whether they would have been
-          filled. Here one counts as filled only when a trade went through its
-          price.
-        </p>
-      )}
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
           The rule

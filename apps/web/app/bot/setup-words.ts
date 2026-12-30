@@ -288,29 +288,34 @@ export interface SetupWords {
   description: string
   /** What the button does, a sentence each. The same for every setup. */
   lines: string[]
+  /** What the button takes the place of: the one of `lines` that stands beside it. Null when it replaces nothing. */
+  replaces: string | null
   /** What a newer bot would do better, and what to press first. Null when there is nothing. */
   newer: string | null
   /** Whether the bot can read what it needs for a setup: what a start writes, or its own settings. */
   canTrade: boolean
 }
 
-/** What a start on a setup does to the bot on paper. */
-const startLines = ({ control, status }: BotReading): string[] => [
+/** What a setup takes the place of. Null for a bot that has no strategy yet. */
+const replacesWords = ({ side, control, status }: BotReading): string | null =>
+  side === "real"
+    ? control.plan &&
+      "The setup takes the place of every strategy that the bot has now."
+    : paperRunStart(control) === null
+      ? "It takes the place of the paper account on the Bot page. The trade record stays."
+      : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`
+
+/** What a start on a setup does to the bot on paper, besides `replacesWords`. */
+const startLines = ({ status }: BotReading): string[] => [
   `It opens a new paper account with ${START}.`,
   sizingSentence(DEFAULT_MONEY.sizing),
   ...(knowsShares(status) ? [followsSentence(DEFAULT_MONEY)] : []),
   `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
-  paperRunStart(control) === null
-    ? "It takes the place of the paper account on the Bot page. The trade record stays."
-    : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`,
   NEW_ACCOUNT_OPENS,
 ]
 
-/** What a setup changes for the bot with real money, in the words of the editor of its strategies. */
+/** The same for the bot with real money, in the words of the editor of its strategies. */
 const assignLines = (reading: BotReading): string[] => [
-  ...(reading.control.plan === null
-    ? []
-    : ["The setup takes the place of every strategy that the bot has now."]),
   // Commands from before there were settings have none, and then the size in the rule trades until the next start.
   ...(moneyOf(reading.control) === null
     ? []
@@ -393,6 +398,7 @@ export function setupWords(
     : canTrade
       ? "It is not ready on your server yet."
       : "Update the bot on its server first."
+  const replaces = replacesWords(reading)
   return {
     choices: ranked ?? choices,
     description: `The strategies that did best in our tests${
@@ -402,7 +408,11 @@ export function setupWords(
           ? ""
           : ", with all of their settings"
     }`,
-    lines: side === "real" ? assignLines(reading) : startLines(reading),
+    lines: [
+      ...(replaces === null ? [] : [replaces]),
+      ...(side === "real" ? assignLines(reading) : startLines(reading)),
+    ],
+    replaces,
     newer: news && `${news} ${first}`,
     canTrade,
   }

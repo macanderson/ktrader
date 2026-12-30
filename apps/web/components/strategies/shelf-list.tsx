@@ -1,26 +1,20 @@
 "use client"
 
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { Badge } from "@ktrader/ui/components/badge"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@ktrader/ui/components/collapsible"
-import { dayOfYear, plainDollars } from "@ktrader/ui/lib/format"
+import { dayOfYear } from "@ktrader/ui/lib/format"
 import { ChevronDownIcon } from "lucide-react"
 
 import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
 import { KScoreCell } from "@/components/strategy-results/k-scores"
-import { K_PROFIT, K_SAFETY } from "@/components/strategy-results/words"
 
 import { type Assigning, StrategyDetails } from "./details"
 import type { Shelf, ShelfLine, ShelfRow } from "./shelf"
-
-/** What the nights test and since when, below the list. */
-const nightWords = (testedTs: number | null): string =>
-  `Both scores run from 1 to 100, higher is better. The ${K_PROFIT} says how much its test made of the money, the ${K_SAFETY} how surely. Each night tests every strategy again with ${plainDollars(DEFAULT_ACCOUNT.start)} and the newest days. ${testedTs === null ? "No night has tested them yet." : `The newest test ran on ${dayOfYear(testedTs)}.`} A strategy that is more than a tenth behind the best one of its contract is not offered.`
 
 /** The strategies on offer, asset class by asset class, the best one first. A row opens to all that is known about it. */
 export function ShelfList({
@@ -41,8 +35,10 @@ export function ShelfList({
               {of.name}
             </h2>
             <p className="text-ui text-muted-foreground">
-              {rows.length} {rows.length === 1 ? "strategy" : "strategies"},
-              best first
+              {rows.length} {rows.length === 1 ? "strategy" : "strategies"},{" "}
+              {testedTs === null
+                ? "not tested yet"
+                : `tested ${dayOfYear(testedTs)}`}
             </p>
           </div>
           <ol className="divide-y border-y">
@@ -52,9 +48,6 @@ export function ShelfList({
           </ol>
         </section>
       ))}
-      <p className="max-w-[80ch] text-ui text-muted-foreground">
-        {nightWords(testedTs)}
-      </p>
     </div>
   )
 }

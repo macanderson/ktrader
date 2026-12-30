@@ -9,6 +9,7 @@ import type { Proposal } from "@/app/strategies/proposals"
 import {
   edgeCell,
   moveWords,
+  proposalSums,
   proposalTitle,
   proposalWords,
   recentGroups,
@@ -105,6 +106,10 @@ describe("a proposal in words", () => {
     )
     expect(words).toContain("Learned odds 4 lost $32.40 there.")
     expect(words).toContain("In the last 90 days: $22.40 against −$33.60.")
+    // The row itself only sets both sums against each other.
+    expect(proposalSums(proposal)).toEqual([
+      "Bitcoin, last 28 days: +$20.60 against −$32.40",
+    ])
     // A shorter test is not called one of 90 days.
     const short = proposal.coins.map((coin) => ({ ...coin, held: 41 }))
     expect(proposalWords({ ...proposal, coins: short })[0]).toContain(

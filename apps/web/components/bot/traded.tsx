@@ -80,7 +80,7 @@ export function Traded({
   return (
     <Panel
       title="What it trades"
-      description="What one contract made on average after fees, the bot against its test"
+      explain="What one contract made on average after fees: the bot against its test."
       action={<MoreLink href="/strategies">Strategies</MoreLink>}
     >
       {/* What the bot decides is read out. The prices would never stop. */}

@@ -49,6 +49,7 @@ export const sampleMarkets = (): MarketBars[][] =>
     days: OPEN_DAYS + LOCKED_DAYS,
     perDay: PER_DAY,
     withOdds: true,
+    withNightlyOdds: true,
   })
 
 export const HOURLY_SAMPLE = "sample-hourly"

@@ -6,6 +6,7 @@ import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { SelectField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import {
@@ -206,11 +207,8 @@ function Profit({
   return (
     <Panel
       title="Profit"
-      description={
-        run
-          ? `Dollars after fees. The run that started ${runWords(run)}`
-          : "Dollars after fees, since the run began"
-      }
+      fact={run && `Started ${runWords(run)}`}
+      explain="What one run made, in dollars after fees."
     >
       <div className={CHART_ROOM}>
         {orders === null ? (
@@ -304,7 +302,10 @@ function Orders({
   return (
     <Panel
       title="Orders"
-      description="Every order of a run with its reason, newest first"
+      fact={
+        run && ready?.runs.length === 1 && `The run started ${runWords(run)}`
+      }
+      explain="Every order of a run with its reason, newest first."
     >
       {ready && run && ready.runs.length > 1 && (
         <SelectField
@@ -318,11 +319,6 @@ function Orders({
           }))}
           className="mb-4 max-w-md"
         />
-      )}
-      {ready && run && ready.runs.length === 1 && (
-        <p className="mb-3 text-ui text-muted-foreground">
-          The run that started {runWords(run)}.
-        </p>
       )}
       {run && run.limitChanges.length > 0 && (
         <section aria-label="Limit changes of the run" className="mb-4">
@@ -417,18 +413,12 @@ function CheckResult({
           aria-hidden="true"
           className="mt-0.5 size-4 shrink-0 text-muted-foreground"
         />
-        <div>
-          <p className="font-medium">
-            {isChecking ? "Checking the chain" : "The chain is not checked yet"}
-          </p>
-          <p className="text-muted-foreground">
-            Every line of the log names the one before it. The check reads the
-            lines and proves that none was changed, added or taken away.
-          </p>
-        </div>
+        <p className="font-medium">
+          {isChecking ? "Checking the chain" : "The chain is not checked yet"}
+        </p>
       </div>
     )
-  const { ok, title, detail } = checkWords(check, written)
+  const { ok, title, detail, open } = checkWords(check, written)
   const Icon = ok ? CircleCheckIcon : CircleAlertIcon
   return (
     <div
@@ -442,8 +432,13 @@ function CheckResult({
         className={cn("mt-0.5 size-4 shrink-0", ok ? "text-up" : "text-down")}
       />
       <div>
-        <p className="font-medium">{title}</p>
-        <p className="text-muted-foreground">{detail}</p>
+        <div className="flex items-center gap-1">
+          <p className="font-medium">{title}</p>
+          {ok && <Explain about="the check">{detail}</Explain>}
+        </div>
+        {(!ok || open !== null) && (
+          <p className="text-muted-foreground">{ok ? open : detail}</p>
+        )}
         {check.checkpoint !== null && (
           <Button
             variant="outline"
@@ -484,7 +479,15 @@ function SignalLog({
   return (
     <Panel
       title="Signal log"
-      description="What the bot saw and did, line by line, newest first"
+      explain={
+        <>
+          <p>What the bot saw and did, line by line, newest first.</p>
+          <p>
+            Every line names the one before it. The check reads the lines and
+            proves that none was changed, added or taken away.
+          </p>
+        </>
+      }
       action={
         <Button
           variant="outline"
@@ -569,7 +572,7 @@ function Commands({
   return (
     <Panel
       title="Commands"
-      description="Everything the bot was told from this page, newest first"
+      explain="Everything the bot was told from this page, newest first."
     >
       {commands === null ? (
         <NotRead failed={failed} what="the commands">

@@ -12,6 +12,7 @@ import {
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { SwitchField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
@@ -40,6 +41,7 @@ import {
   limitLine,
   momentWords,
   OLD_BOT,
+  PAPER_RUN_TERMS,
   paperRunWords,
   SIDE_WORDS,
   strategyNow,
@@ -72,7 +74,7 @@ export function Stops({ reading, now }: { reading: BotReading; now: number }) {
   return (
     <Panel
       title="Distance to each stop"
-      description="What the run may still lose before the bot stops itself"
+      explain="What the run may still lose before the bot stops itself"
     >
       {stops === null ? (
         <EmptyState
@@ -142,10 +144,11 @@ export function PaperRun({ reading }: { reading: BotReading }) {
   const run = paperRunOf(reading)
   if (run === null) return null
   const { record } = run
+  const lines = paperRunWords(run, reading)
   return (
     <Panel
       title="Paper run"
-      description="One frozen rule and one paper account, judged again and again"
+      explain={`One frozen rule and one paper account, judged again and again. ${PAPER_RUN_TERMS}`}
     >
       <div className="grid gap-6 rounded-xl border bg-card p-5 md:p-7">
         <StatRow>
@@ -169,11 +172,13 @@ export function PaperRun({ reading }: { reading: BotReading }) {
           />
         </StatRow>
         {record && <Verdicts verdicts={record.verdicts} />}
-        <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
-          {paperRunWords(run, reading).map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
+        {lines.length > 0 && (
+          <div className="grid max-w-[62ch] gap-2 text-ui text-soft">
+            {lines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
+        )}
       </div>
     </Panel>
   )
@@ -220,7 +225,7 @@ export function Settings({
   return (
     <Panel
       title="Trading settings"
-      description="Yours to change. Only the strategy is fixed"
+      explain={`${SIDE_WORDS[reading.side]} These settings are yours to change. Only the strategy is fixed.`}
       action={
         isKnown && (
           <ChangeSettings reading={reading} now={now} onCommand={onCommand} />
@@ -249,9 +254,6 @@ export function Settings({
               note={most.note}
             />
           </StatRow>
-          <p className="max-w-[75ch] text-ui text-muted-foreground">
-            {SIDE_WORDS[reading.side]}
-          </p>
           {reading.control.money === null && (
             <p className="text-xs text-muted-foreground">
               These apply from the next start.
@@ -291,7 +293,15 @@ export function MeasuredEdge({ reading }: { reading: BotReading }) {
   return (
     <Panel
       title="Measured edge"
-      description="What the strategy's own trades made, held against what it expected of them"
+      explain={
+        <>
+          <p>
+            What the strategy&apos;s own trades made, held against what it
+            expected of them.
+          </p>
+          {words.about !== null && <p>{words.about}</p>}
+        </>
+      }
     >
       <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
         {words.figures.length > 0 && (
@@ -309,11 +319,9 @@ export function MeasuredEdge({ reading }: { reading: BotReading }) {
             ))}
           </StatRow>
         )}
-        <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
-          {words.lines.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
+        <p className="max-w-[62ch] text-ui text-muted-foreground">
+          {words.line}
+        </p>
       </div>
     </Panel>
   )
@@ -337,12 +345,11 @@ export function Limits({
   return (
     <Panel
       title="Limits"
-      description={
-        isFixed
-          ? "Fixed for the paper run"
-          : isAlone
-            ? "What the bot goes by: your limits and no others"
-            : "What the bot goes by: the stricter of yours and its own ceilings"
+      fact={isFixed && "Fixed for the paper run"}
+      explain={
+        isAlone
+          ? "What the bot goes by: your limits and no others."
+          : "What the bot goes by: the stricter of yours and its own ceilings."
       }
       action={
         // Where the trading settings count, the limits are part of them.
@@ -453,13 +460,18 @@ export function Strategy({
         <RuleSummary rule={plan.rule} />
         {moneyOf(control) !== null && knowsMoney(status) && (
           <p className="text-ui text-muted-foreground">
-            The size in this rule is not used. Your trading settings pick the
-            size of each trade.
+            Size: by your trading settings, not by this rule.
           </p>
         )}
         <dl className={ROWS}>
           <div className="grid gap-1 py-2.5">
-            <dt className="text-muted-foreground">Checksum</dt>
+            <dt className="flex items-center gap-1 text-muted-foreground">
+              Checksum
+              <Explain about="the checksum">
+                It names exactly what the rule decides. A rule with another
+                checksum is another rule.
+              </Explain>
+            </dt>
             <dd className="font-mono text-xs break-all">{checksum}</dd>
           </div>
           <div className="flex items-baseline justify-between gap-4 py-2.5">
@@ -479,10 +491,6 @@ export function Strategy({
             </div>
           )}
         </dl>
-        <p className="text-xs text-muted-foreground">
-          The checksum names exactly what the rule decides. A rule with another
-          checksum is another rule.
-        </p>
         {more}
       </div>
     </Panel>

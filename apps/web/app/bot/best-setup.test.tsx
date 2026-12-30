@@ -25,7 +25,7 @@ import {
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { BotReading, SetupTest, SetupTests } from "./api"
 import { BestSetup } from "./best-setup"
@@ -33,6 +33,8 @@ import { planEditLines } from "./plan-words"
 import { readingOf } from "./reading"
 import { setupWords } from "./setup-words"
 import { planOfSetup } from "./setups"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 const MINUTE = 60_000
@@ -146,16 +148,24 @@ const READY: BotRelease = {
   problem: null,
 }
 
-/** What the card reads out. Empty when there is none. */
-const card = (one: BotReading, tests: SetupTests | null = {}): string =>
-  renderToStaticMarkup(
-    <BestSetup
-      reading={one}
-      tests={tests}
-      now={NOW}
-      onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
-    />
+/** The setups as the Strategies page draws them for one bot. */
+const drawn = (one: BotReading, tests: SetupTests | null = {}): string => {
+  const words = setupWords(one, NOW, tests)
+  return renderToStaticMarkup(
+    <>
+      {words?.description}
+      <BestSetup
+        side={one.side}
+        words={words}
+        onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
+      />
+    </>
   )
+}
+
+/** What it reads out, with what stands behind the icons in its place. */
+const card = (one: BotReading, tests: SetupTests | null = {}): string =>
+  drawn(one, tests)
     .replace(/<[^>]*>/g, " ")
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
@@ -551,13 +561,9 @@ describe("our best setup with real money", () => {
   })
 
   it("gives each one a button that says whose money it is", () => {
-    const markup = renderToStaticMarkup(
-      <BestSetup
-        reading={real(OFF)}
-        tests={testsOf(...[scored(20, 90), scored(60, 10), scored(40, 50)])}
-        now={NOW}
-        onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
-      />
+    const markup = drawn(
+      real(OFF),
+      testsOf(...[scored(20, 90), scored(60, 10), scored(40, 50)])
     )
     const buttons = [
       ...markup.matchAll(/<button[^>]*aria-label="([^"]*)"[^>]*>([^<]*)</g),
@@ -572,8 +578,8 @@ describe("our best setup with real money", () => {
 
   it("says in the editor's words what the button does, and that a start is the owner's", () => {
     const off = card(real(OFF))
+    expect(drawn(real(OFF))).toContain('data-explain="What the button does"')
     for (const part of [
-      "What the button does",
       "The setup takes the place of every strategy that the bot has now.",
       "The bot trades the setup with the trading settings of the Bot page, which stay as they are.",
       ...planEditLines(real(OFF)).slice(0, -1),
@@ -703,12 +709,12 @@ describe("the K scores of our setups", () => {
       testsOf(scored(40, 70), scored(30, 80), scored(20, 60))
     )
     for (const part of [
-      "K Profit Score 40 out of 100",
-      "K Safety Score 70 out of 100",
-      "K Profit Score 30 out of 100",
-      "K Safety Score 80 out of 100",
-      "K Profit Score 20 out of 100",
-      "K Safety Score 60 out of 100",
+      "K Profit Score: 40 out of 100",
+      "K Safety Score: 70 out of 100",
+      "K Profit Score: 30 out of 100",
+      "K Safety Score: 80 out of 100",
+      "K Profit Score: 20 out of 100",
+      "K Safety Score: 60 out of 100",
       "$100 became $200 in 90 days.",
       // The days of New York, where the first one begins on the evening before.
       "These scores come from 61 days of prices, Oct 28 to Dec 28.",
@@ -783,13 +789,9 @@ describe("the K scores of our setups", () => {
   })
 
   it("give the first one the main button", () => {
-    const markup = renderToStaticMarkup(
-      <BestSetup
-        reading={OFF}
-        tests={testsOf(...[scored(20, 90), scored(60, 10), scored(40, 50)])}
-        now={NOW}
-        onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
-      />
+    const markup = drawn(
+      OFF,
+      testsOf(...[scored(20, 90), scored(60, 10), scored(40, 50)])
     )
     const buttons = [...markup.matchAll(/<button[^>]*>/g)].flatMap(([tag]) => {
       const [, name] =
@@ -827,7 +829,7 @@ describe("the K scores of our setups", () => {
         "The strategies that did best in our tests, with all of their settings"
       )
       // The others show theirs.
-      expect(text).toContain("K Profit Score 60 out of 100")
+      expect(text).toContain("K Profit Score: 60 out of 100")
       expect(count(text, "Start over with $100")).toBe(OFFERED.length)
     }
   )
@@ -851,7 +853,7 @@ describe("the K scores of our setups", () => {
       [keyOf(ALONE, { ...STATUS, ...BEFORE })]: scored(33, 44),
     }
     const text = card(older, own)
-    expect(text).toContain("K Profit Score 33 out of 100")
+    expect(text).toContain("K Profit Score: 33 out of 100")
     // One setup alone is in no order.
     expect(text).toContain("with all of their settings")
   })
