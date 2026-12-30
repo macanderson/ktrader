@@ -1,0 +1,388 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  type AccountBooks,
+  booksAgreement,
+  type BooksDifference,
+  compareAccount,
+  compareResults,
+  endedDays,
+  type MarketBooks,
+  MOST_DIFFERENCES,
+  type OrderBooks,
+  type Settlement,
+} from "./books-check"
+
+const HOUR = 60 * 60_000
+/** Noon in New York on 29 December 2026. */
+const NOON = Date.UTC(2026, 11, 29, 17)
+const DAY = "2026-12-29"
+const NOW = NOON + 24 * HOUR
+
+/** 10 contracts of YES at 40 cents, with a fee of 17 cents. */
+const order = (over: Partial<OrderBooks> = {}): OrderBooks => ({
+  orderId: "order-1",
+  ticker: "MARKET",
+  ts: NOON,
+  qty: 1_000,
+  value: 4_000_000,
+  fees: 170_000,
+  ...over,
+})
+const market = (over: Partial<MarketBooks> = {}): MarketBooks => ({
+  ticker: "MARKET",
+  held: 1_000,
+  result: "yes",
+  settledTs: NOON + HOUR,
+  closeTs: NOON + HOUR,
+  ...over,
+})
+const settlement = (over: Partial<Settlement> = {}): Settlement => ({
+  ticker: "MARKET",
+  ts: NOON + HOUR,
+  result: "yes",
+  held: 1_000,
+  paid: 10_000_000,
+  ...over,
+})
+
+const compare = (
+  booked: Partial<AccountBooks["booked"]>,
+  kalshi: Partial<AccountBooks["kalshi"]>,
+  days = [DAY]
+) =>
+  compareAccount(
+    days,
+    {
+      booked: { orders: [order()], markets: [market()], ...booked },
+      kalshi: { orders: [order()], settlements: [settlement()], ...kalshi },
+    },
+    NOW
+  )
+const differences = (
+  booked: Partial<AccountBooks["booked"]>,
+  kalshi: Partial<AccountBooks["kalshi"]>
+): BooksDifference[] | undefined => compare(booked, kalshi)[0]?.differences
+
+const about = { ticker: "MARKET", orderId: "order-1" }
+
+describe("the days that are over", () => {
+  it("are New York's, from the first one touched to the last one that ended", () => {
+    expect(endedDays(NOON - 48 * HOUR, NOON)).toEqual([
+      "2026-12-27",
+      "2026-12-28",
+    ])
+    expect(endedDays(NOON, NOON + HOUR)).toEqual([])
+  })
+
+  it("are complete over both changes of the clock", () => {
+    const spring = Date.UTC(2026, 2, 7, 17)
+    expect(endedDays(spring, spring + 72 * HOUR)).toEqual([
+      "2026-03-07",
+      "2026-03-08",
+      "2026-03-09",
+    ])
+    const autumn = Date.UTC(2026, 9, 31, 16)
+    expect(endedDays(autumn, autumn + 72 * HOUR)).toEqual([
+      "2026-10-31",
+      "2026-11-01",
+      "2026-11-02",
+    ])
+  })
+})
+
+describe("the account at Kalshi", () => {
+  it("agrees, and the day says what was compared", () => {
+    const totals = {
+      contracts: 1_000,
+      value: 4_000_000,
+      fees: 170_000,
+      payouts: 10_000_000,
+    }
+    expect(compare({}, {})).toEqual([
+      {
+        day: DAY,
+        comparedTs: NOW,
+        orders: 1,
+        markets: 1,
+        waiting: 0,
+        totals: { booked: totals, kalshi: totals },
+        differences: [],
+        more: 0,
+      },
+    ])
+  })
+
+  it("has a fill that ktrader lacks, and paid for its contracts as well", () => {
+    expect(
+      differences(
+        {
+          orders: [order({ qty: 600, value: 2_400_000, fees: 100_000 })],
+          markets: [market({ held: 600 })],
+        },
+        {}
+      )
+    ).toEqual([
+      { kind: "contracts", ...about, booked: 600, kalshi: 1_000 },
+      {
+        kind: "payout",
+        ticker: "MARKET",
+        orderId: null,
+        booked: 6_000_000,
+        kalshi: 10_000_000,
+      },
+    ])
+  })
+
+  it("has an order that ktrader lacks altogether, and paid for it", () => {
+    expect(differences({ orders: [], markets: [] }, {})).toEqual([
+      { kind: "contracts", ...about, booked: null, kalshi: 1_000 },
+      {
+        kind: "payout",
+        ticker: "MARKET",
+        orderId: null,
+        booked: null,
+        kalshi: 10_000_000,
+      },
+    ])
+  })
+
+  it("lacks an order that ktrader booked", () => {
+    expect(differences({}, { orders: [], settlements: [] })).toEqual([
+      { kind: "contracts", ...about, booked: 1_000, kalshi: null },
+      {
+        kind: "payout",
+        ticker: "MARKET",
+        orderId: null,
+        booked: 10_000_000,
+        kalshi: null,
+      },
+    ])
+  })
+
+  it("took another fee or another price, a cent or more apart", () => {
+    const kalshi = order({ fees: 180_000, value: 4_010_000 })
+    expect(differences({}, { orders: [kalshi] })).toEqual([
+      { kind: "value", ...about, booked: 4_000_000, kalshi: 4_010_000 },
+      { kind: "fee", ...about, booked: 170_000, kalshi: 180_000 },
+    ])
+    const near = order({ fees: 179_999, value: 4_009_999 })
+    expect(differences({}, { orders: [near] })).toEqual([])
+  })
+
+  it("names what adds up to a cent over the whole day", () => {
+    const both = (fees: number) => [
+      order({ fees }),
+      order({ fees, orderId: "order-2" }),
+    ]
+    expect(
+      differences(
+        { orders: both(170_000), markets: [] },
+        { orders: both(175_000), settlements: [] }
+      )
+    ).toEqual([
+      {
+        kind: "fee",
+        ticker: null,
+        orderId: null,
+        booked: 340_000,
+        kalshi: 350_000,
+      },
+    ])
+  })
+
+  it("paid what ktrader has no result for, a loss as well", () => {
+    const payout = { kind: "payout", ticker: "MARKET", orderId: null }
+    const open = [market({ result: null, settledTs: null })]
+    expect(differences({ markets: open }, {})).toEqual([
+      { ...payout, booked: null, kalshi: 10_000_000 },
+    ])
+    const lost = settlement({ result: "no", paid: 0 })
+    expect(differences({ markets: open }, { settlements: [lost] })).toEqual([
+      { ...payout, booked: null, kalshi: 0 },
+    ])
+    expect(differences({}, { settlements: [lost] })).toEqual([
+      { ...payout, booked: 10_000_000, kalshi: 0 },
+    ])
+  })
+
+  it("has not paid a payout that ktrader booked", () => {
+    expect(differences({}, { settlements: [] })).toEqual([
+      {
+        kind: "payout",
+        ticker: "MARKET",
+        orderId: null,
+        booked: 10_000_000,
+        kalshi: null,
+      },
+    ])
+    // Nothing was due for a loss.
+    expect(
+      differences({ markets: [market({ result: "no" })] }, { settlements: [] })
+    ).toEqual([])
+  })
+
+  it("counts contracts of NO and a market that ended in between", () => {
+    const sold = order({ qty: -1_000 })
+    const no = settlement({ held: -1_000, result: "no" })
+    const booked = {
+      orders: [sold],
+      markets: [market({ held: -1_000, result: "no" })],
+    }
+    expect(differences(booked, { orders: [sold], settlements: [no] })).toEqual(
+      []
+    )
+    const between = settlement({ result: 2_500, paid: 2_500_000 })
+    expect(
+      differences(
+        { markets: [market({ result: 2_500 })] },
+        { settlements: [between] }
+      )
+    ).toEqual([])
+  })
+
+  it("leaves what a person traded in the same market to that person", () => {
+    // The person bought 5 more by hand, or sold those of the bot.
+    for (const own of [
+      settlement({ held: 1_500, paid: 15_000_000 }),
+      settlement({ held: 0, paid: 0 }),
+      settlement({ held: null, paid: null }),
+    ])
+      expect(differences({}, { settlements: [own] })).toEqual([])
+  })
+
+  it("waits with a settlement that names no result and no amount", () => {
+    const open = settlement({ result: null, paid: null })
+    expect(compare({}, { settlements: [open] })).toMatchObject([
+      { waiting: 1, markets: 0, differences: [] },
+    ])
+  })
+
+  it("puts an order on the day of its first fill and a payout on the day it was settled", () => {
+    const late = {
+      orders: [order({ ts: NOON + 11 * HOUR })],
+      markets: [market({ settledTs: NOON + 13 * HOUR })],
+    }
+    const days = compare(
+      // ktrader heard of the fill a little later, on the next day.
+      { ...late, orders: [order({ ts: NOON + 12 * HOUR })] },
+      {
+        orders: late.orders,
+        settlements: [settlement({ ts: NOON + 13 * HOUR })],
+      },
+      [DAY, "2026-12-30"]
+    )
+    expect(days).toMatchObject([
+      { day: DAY, orders: 1, markets: 0, differences: [] },
+      { day: "2026-12-30", orders: 0, markets: 1, differences: [] },
+    ])
+  })
+
+  it("does not grow without end", () => {
+    const orders = Array.from({ length: MOST_DIFFERENCES + 3 }, (_, i) =>
+      order({ orderId: `order-${i}` })
+    )
+    const [day] = compare(
+      { orders: [], markets: [] },
+      { orders, settlements: [] }
+    )
+    expect(day?.differences).toHaveLength(MOST_DIFFERENCES)
+    expect(day?.more).toBe(3)
+  })
+})
+
+describe("the results that the bot on paper went by", () => {
+  const closeTs = NOON + HOUR
+  const results = (
+    booked: Partial<MarketBooks>,
+    result: "yes" | "no" | number | null
+  ) =>
+    compareResults(
+      [DAY],
+      [market(booked)],
+      [{ ticker: "MARKET", closeTs, result }],
+      NOW
+    )
+
+  it("agree with what Kalshi published", () => {
+    expect(results({}, "yes")).toEqual([
+      {
+        day: DAY,
+        comparedTs: NOW,
+        orders: 0,
+        markets: 1,
+        waiting: 0,
+        totals: null,
+        differences: [],
+        more: 0,
+      },
+    ])
+  })
+
+  it("differ, are missing here or are missing there", () => {
+    const result = { kind: "result", ticker: "MARKET", orderId: null }
+    expect(results({}, "no")[0]?.differences).toEqual([
+      { ...result, booked: 10_000, kalshi: 0 },
+    ])
+    expect(results({ result: null }, 2_500)[0]?.differences).toEqual([
+      { ...result, booked: null, kalshi: 2_500 },
+    ])
+    expect(results({}, null)[0]?.differences).toEqual([
+      { ...result, booked: 10_000, kalshi: null },
+    ])
+  })
+
+  it("wait for a market that nobody knows the result of, and leave other days alone", () => {
+    expect(results({ result: null }, null)).toMatchObject([
+      { waiting: 1, markets: 0, differences: [] },
+    ])
+    const other = [
+      { ticker: "MARKET", closeTs: NOON - 24 * HOUR, result: null },
+    ]
+    expect(compareResults([DAY], [market()], other, NOW)).toMatchObject([
+      { waiting: 0, markets: 0, differences: [] },
+    ])
+    expect(compareResults([DAY], [market()], [], NOW)).toMatchObject([
+      { markets: 0, differences: [] },
+    ])
+  })
+})
+
+describe("up to which day both sides agree", () => {
+  const bad: BooksDifference = {
+    kind: "fee",
+    ...about,
+    booked: 0,
+    kalshi: 10_000,
+  }
+  const day = (name: string, isGood = true) => ({
+    day: name,
+    differences: isGood ? [] : [bad],
+  })
+
+  it("is the newest day without a difference, with the days that have one", () => {
+    expect(
+      booksAgreement([
+        day("2026-12-29"),
+        day("2026-12-27", false),
+        day("2026-12-28"),
+      ])
+    ).toEqual({
+      comparedThrough: "2026-12-29",
+      through: "2026-12-29",
+      except: ["2026-12-27"],
+    })
+    expect(
+      booksAgreement([day("2026-12-28"), day("2026-12-29", false)])
+    ).toEqual({
+      comparedThrough: "2026-12-29",
+      through: "2026-12-28",
+      except: ["2026-12-29"],
+    })
+  })
+
+  it("is not known before a day was compared or while none agrees", () => {
+    expect(booksAgreement([])).toBeNull()
+    expect(booksAgreement([day("2026-12-29", false)])?.through).toBeNull()
+  })
+})
