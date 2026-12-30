@@ -21,7 +21,7 @@
  * This file also says with which series the whole watch waits, and until when
  * (`WATCH_WAITS`, `watchWaitsUntil`). The signs begin by it (`gapSignsOf`), and the
  * list of candidate rules takes no entry for such a series (`candidateSeriesOf` in
- * candidate-store.ts).
+ * candidate-door.ts).
  */
 import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
@@ -95,7 +95,7 @@ const FIRST_DAY = Date.UTC(2026, 11, 30)
  * to move a rule before that test has run. The wait ends on the day after the test.
  * Write that day here only when the test has run, and never by taking the row out:
  * this one line begins Bitcoin's gap sign and opens the series for candidate rules
- * (`candidateSeriesOf` in candidate-store.ts). gap-signs.test.ts refuses a day before
+ * (`candidateSeriesOf` in candidate-door.ts). gap-signs.test.ts refuses a day before
  * 18 January 2027.
  */
 const WATCH_WAITS: Readonly<Record<string, number | null>> = {

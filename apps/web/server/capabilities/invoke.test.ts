@@ -6,7 +6,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
-import { candidateSeriesOf } from "@ktrader/live/candidate-store"
+import { candidateSeriesOf } from "@ktrader/live/candidate-door"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {

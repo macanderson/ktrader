@@ -18,11 +18,13 @@ import type {
   CandidateEntry,
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
-import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
 import {
   candidateSeriesOf,
-  type CandidateWritten,
   type WaitingSeries,
+} from "@ktrader/live/candidate-door"
+import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
+import {
+  type CandidateWritten,
   wouldWriteCandidateDown,
   writeCandidateDown,
 } from "@ktrader/live/candidate-store"

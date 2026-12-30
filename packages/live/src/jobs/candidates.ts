@@ -105,7 +105,7 @@ const LEFT: Record<CandidatesDid["state"], string | null> = {
     "The judge of the candidates needs file storage. Nothing was read.",
 }
 
-/** A moment as its date and time: "2027-01-18, 00:00 UTC". As `momentWords` in `candidate-store.ts`, for a moment that a date always holds. */
+/** A moment as its date and time: "2027-01-18, 00:00 UTC". As `momentWords` in `candidate-door.ts`, for a moment that a date always holds. */
 const momentWords = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", ", ")} UTC`
 
