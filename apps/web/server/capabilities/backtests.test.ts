@@ -11,6 +11,13 @@ import { NOW, OWNER, testTools } from "../testing/tools"
 import { type Asker, invoke } from "./invoke"
 
 const DAY = 24 * 3_600_000
+/** One that half the Kelly stake buys, so that there is an account to score. */
+const RULE = ruleWith({ entry: { kind: "edge", minEdge: 0, odds: "model" } })
+const SCORED = {
+  outOf: 100,
+  kProfitScore: expect.any(Number) as number,
+  kSafetyScore: expect.any(Number) as number,
+}
 
 it("replays a rule on the server and says what it made of the money", async () => {
   const tools = testTools()
@@ -18,8 +25,8 @@ it("replays a rule on the server and says what it made of the money", async () =
   await publishSample(
     tools.store,
     sampleDays({
-      firstDay: today - 10 * DAY,
-      days: 10,
+      firstDay: today - 40 * DAY,
+      days: 40,
       perDay: 24,
       withOdds: true,
     }),
@@ -29,7 +36,7 @@ it("replays a rule on the server and says what it made of the money", async () =
   const run = async (input: object) => {
     const answer = await invoke(
       "backtest_run",
-      { dataset: SAMPLE_DATASET, rule: ruleWith(), ...input },
+      { dataset: SAMPLE_DATASET, rule: RULE, ...input },
       asker
     )
     if (!answer.ok) throw new Error(answer.refusal.error)
@@ -39,7 +46,8 @@ it("replays a rule on the server and says what it made of the money", async () =
     kind: "done",
     value: {
       isSaved: true,
-      account: { startDollars: 100 },
+      whyFewerDaysWereTested: null,
+      account: { startDollars: 100, kScores: SCORED },
       checks: { summary: expect.stringMatching(/checks/) as string },
     },
   })
@@ -69,11 +77,43 @@ it("replays a rule on the server and says what it made of the money", async () =
             runsThatCount: 2,
             newestRuns: [
               { end: { account: { startDollars: 250 } } },
-              { end: { account: { startDollars: 100 } } },
+              // The pages read the scores from what is saved.
+              { end: { account: { startDollars: 100, kScores: SCORED } } },
             ],
           },
         ],
       },
+    },
+  })
+})
+
+it("says that a rule with nightly numbers has no day to be tested on yet", async () => {
+  const tools = testTools()
+  const today = Math.floor(NOW / DAY) * DAY
+  await publishSample(
+    tools.store,
+    sampleDays({
+      firstDay: today - 3 * DAY,
+      days: 3,
+      perDay: 24,
+      withOdds: true,
+    }),
+    today
+  )
+  const rule = ruleWith({
+    entry: { kind: "edge", minEdge: 0, odds: "model", numbers: "nightly" },
+  })
+  expect(
+    await invoke(
+      "backtest_run",
+      { dataset: SAMPLE_DATASET, rule },
+      { viewer: OWNER, tools, via: "cli", conversation: null }
+    )
+  ).toMatchObject({
+    refusal: {
+      error: expect.stringContaining(
+        "none of these days has them yet"
+      ) as string,
     },
   })
 })

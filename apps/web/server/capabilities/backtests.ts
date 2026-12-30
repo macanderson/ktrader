@@ -5,7 +5,7 @@
  */
 import type { InputOf } from "@ktrader/capabilities/registry"
 import type { AccountResult, AccountSettings, Rule } from "@ktrader/core"
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import type { MoneySizing } from "@ktrader/core/money"
 import type { Checks } from "@ktrader/core/sim/robust"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
@@ -126,12 +126,7 @@ export const accountOf = ({
 })
 
 const plainAccount = (made: AccountResult) => ({
-  ...plainMoney({
-    start: made.settings.start,
-    end: made.end,
-    days: made.days,
-    kScores: made.kScores,
-  }),
+  ...plainMoney(runMoneyOf(made)),
   size: sizingSentence(made.settings.money.sizing),
   tradingDays: made.tradingDays,
   trades: made.trades,
@@ -193,7 +188,7 @@ export async function runHere(
     })
     return no(422, "no_result", problem)
   }
-  const { result, bar, noMoney } = end
+  const { result, bar, noMoney, fewerDays = null } = end
   const { account: made } = result
   const lines = checked.flatMap((one) => checkLines(one, result.verdict))
   // The result counts from here on, so it is written down before anybody sees it.
@@ -204,7 +199,7 @@ export async function runHere(
       stats: result.all,
       verdict: result.verdict,
       ...(made && {
-        account: { start: made.settings.start, end: made.end, days: made.days },
+        account: runMoneyOf(made),
       }),
     },
   })
@@ -212,6 +207,7 @@ export async function runHere(
     dataset: dataset.title,
     rule: plainRule(run.rule),
     days: days.length,
+    whyFewerDaysWereTested: fewerDays,
     isLockedLook: run.locked,
     verdict: result.verdict,
     runsSoFar: bar.tries,
