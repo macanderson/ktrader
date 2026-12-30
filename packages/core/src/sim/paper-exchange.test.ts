@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Book, MarketSpec, Print, Side } from "../market"
+import { PAPER_LIMITS } from "../money"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
@@ -9,6 +10,7 @@ import {
   recordResult,
   STANDARD_FEES,
 } from "../risk/account"
+import { checkOrder } from "../risk/limits"
 import type { LiveEvent } from "../stream"
 import { createRandom } from "../testing/random"
 import { DOLLAR } from "../units"
@@ -1074,6 +1076,69 @@ describe("any sequence of events", () => {
       )
     }
     expect(trades).toBeGreaterThan(1_000)
+  })
+
+  it("has the money for every order that the limits let go", () => {
+    // The bot asks `checkOrder` before it sends. Refused here for want of money, an order would use up its turn.
+    const random = createRandom(5)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    const answers = { taken: 0, refused: 0 }
+    for (let run = 0; run < 60; run++) {
+      const specs = [1, 2].map((multiplier) =>
+        market({
+          ticker: `TEST-${multiplier}`,
+          fees: { kind: "quadratic", multiplier },
+        })
+      )
+      const paper = createPaperExchange({
+        account: openAccount((1 + pick(4_000)) * (DOLLAR / 100)),
+        delayMs: DELAY,
+      })
+      paper.push({ type: "markets", markets: specs }, START)
+      for (let i = 0; i < 40; i++) {
+        const now = START + i * 5_000
+        for (const { ticker } of specs) {
+          const middle = 500 + 100 * pick(90)
+          const book: Book = {
+            ticker,
+            ts: now,
+            bids: [{ price: middle - 100, qty: 1 + pick(3_000) }],
+            asks: [{ price: middle + 100, qty: 1 + pick(3_000) }],
+          }
+          paper.push({ type: "book", book }, now)
+        }
+        const spec = specs[pick(2)] ?? market()
+        const request = requestWith({
+          clientId: `run-${i}`,
+          ticker: spec.ticker,
+          book: pick(2) === 0 ? "bid" : "ask",
+          price: 100 * (2 + pick(97)),
+          qty: 1 + pick(2_500),
+          postOnly: false,
+          // It is still there when the next one is sent.
+          expiresTs: now + 9_000,
+        })
+        const check = checkOrder(request, {
+          now,
+          spec,
+          quoteAgeMs: 0,
+          account: paper.account(),
+          orders: paper.openOrders(),
+          sentTimes: [],
+          limits: PAPER_LIMITS,
+          feesOf: (ticker) => specs.find((one) => one.ticker === ticker)?.fees,
+        })
+        paper.place(request, now)
+        const answer = ordersIn(paper.advance(now + DELAY)).find(
+          ({ clientId }) => clientId === request.clientId
+        )
+        expect(check.ok || check.forMoney).toBe(true)
+        expect(answer?.error === "There is not enough cash.").toBe(!check.ok)
+        answers[check.ok ? "taken" : "refused"]++
+      }
+    }
+    expect(answers.taken).toBeGreaterThan(500)
+    expect(answers.refused).toBeGreaterThan(200)
   })
 })
 

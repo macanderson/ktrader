@@ -138,7 +138,7 @@ describe("the Strategies page", () => {
     )
     expect(found.problems).toEqual([])
     expect(found.own).toEqual([])
-    expect(found.isPaperRun).toBe(false)
+    expect(found.paperRunEnds).toBeNull()
     const rows = found.strategies.flatMap((one) => one.rows)
     expect(rows.map(({ ref }) => ref)).toEqual(
       STRATEGY_VERSIONS.map(({ id }) => `version:${id}`)
@@ -506,7 +506,9 @@ describe("the Strategies page", () => {
     const store = blobStore()
     const tools = toolsFor("proof", store, () => Promise.resolve(null))
     await startPaperRun(store, tools.paper.viewer, NOW, true)
-    expect((await readStrategiesPage(tools)).isPaperRun).toBe(true)
+    expect((await readStrategiesPage(tools)).paperRunEnds).toContain(
+      "This ends the paper run, which cannot be taken up again"
+    )
   })
 
   it("shows nothing as assigned while the owner's choice is lost, so that it can be assigned again", async () => {

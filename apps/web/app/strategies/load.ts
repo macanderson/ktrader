@@ -7,7 +7,6 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
-import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
@@ -41,7 +40,7 @@ import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
-import { stakeWords } from "../bot/plan-words"
+import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading } from "../bot/api"
 import { readRecord } from "../../lib/backtest/server/record"
@@ -139,8 +138,8 @@ export interface StrategiesRead {
   strategies: { id: string; name: string; note: string; rows: StrategyRow[] }[]
   /** The owner's saved rules, and rules that a bot traded or was given and that are nowhere else. */
   own: StrategyRow[]
-  /** True while the paper bot is on the paper run, which any other strategy ends. */
-  isPaperRun: boolean
+  /** What any other strategy does to the paper run that the paper bot is on (`endsPaperRunWords`). Null while it is on none. */
+  paperRunEnds: string | null
   /** How many strategies each bot trades, or will from its next start on. 1 for a bot that nobody can read. */
   strategiesOn: Record<BotSide, number>
   /** True for a bot that was given a strategy and can trade another one beside it. */
@@ -464,7 +463,7 @@ export interface StrategyResult {
   /** "Learned odds 2: every minute". */
   title: string
   row: StrategyRow
-  isPaperRun: boolean
+  paperRunEnds: string | null
   strategiesOn: Record<BotSide, number>
   canAdd: Record<BotSide, boolean>
   problems: string[]
@@ -490,7 +489,7 @@ export async function readStrategiesPage(
   const {
     strategies,
     own,
-    isPaperRun,
+    paperRunEnds,
     strategiesOn,
     canAdd,
     testedTs,
@@ -499,7 +498,7 @@ export async function readStrategiesPage(
   return {
     strategies,
     own,
-    isPaperRun,
+    paperRunEnds,
     strategiesOn,
     canAdd,
     testedTs,
@@ -516,14 +515,21 @@ export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
 ): Promise<(StrategyResult | null)[]> {
-  const { byHash, assigned, isPaperRun, strategiesOn, canAdd, problems } =
+  const { byHash, assigned, paperRunEnds, strategiesOn, canAdd, problems } =
     await readEverything(bots)
   const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
   // One rule on two coins is one strategy.
   return [...new Set(hashes)].map((hash) => {
     const row = hash === null ? undefined : byHash.get(hash)
     return row
-      ? { title: titleOf(row), row, isPaperRun, strategiesOn, canAdd, problems }
+      ? {
+          title: titleOf(row),
+          row,
+          paperRunEnds,
+          strategiesOn,
+          canAdd,
+          problems,
+        }
       : null
   })
 }
@@ -659,8 +665,7 @@ async function readEverything(
   return {
     strategies,
     own,
-    isPaperRun:
-      readings.paper !== null && paperRunStart(readings.paper.control) !== null,
+    paperRunEnds: readings.paper && endsPaperRunWords(readings.paper),
     strategiesOn: {
       paper: assigned.paper?.length ?? 1,
       real: assigned.real?.length ?? 1,

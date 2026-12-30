@@ -486,10 +486,11 @@ restart goes on with them. A new run starts its own count.
 
 `halted` means the bot opens nothing new until something changes. After a limit for the
 run, that is a new start by the owner. After the loss limit of the day, it is the next day.
-When other books were asked for, it is the result of what the old ones still hold. With saved
-books that cannot be read, somebody has to look at them. After books that do not match the
-exchange, an order without an answer, a stop by the exchange or a signal log that was
-changed, the state is `starting` and not `halted`: the bot reads the exchange again and goes
+With saved books that cannot be read, somebody has to look at them. The page calls it
+"Stopped itself", so it is never the state of a bot that only waits. When other books were
+asked for, the state is `starting` until everything the old ones hold has its result. After
+books that do not match the exchange, an order without an answer, a stop by the exchange or a
+signal log that was changed, it is `starting` too: the bot reads the exchange again and goes
 on by itself. See "After an error".
 
 ## Permission, runs and the frozen rule
@@ -551,14 +552,18 @@ end of its own. The plan, the money and the limits are in
   lose together. So a verdict comes with the first market that reaches its number. An
   order that bought nothing does not count.
 - **The margin goes by days**, because trades of one day are not independent.
-- **No loss ends the run or refuses an order.** Only the cash of the account does. The
-  limit for one market is $1,300, which fits 13 buys of 100 contracts at any price.
+- **No loss ends the run or refuses an order.** Once the cash of the account does not pay
+  for 100 contracts, the bot buys as many as it does pay for. The limit for one market is
+  $1,300, which fits 13 buys of 100 contracts at any price.
 - **Starting and ending.** "Start the bot" with "The paper run" opens its account and
   starts the bot in one step. After a stop, the same choice lets the run go on. The run
   ends when the bot is started on its strategy, or when another strategy is assigned.
   Both open a normal paper account, and the page asks first.
 - **Its books go on** over every stop, start and new version of the bot. They are in the
   bot's state as `paperRecord`, and the status has a summary.
+- **After its end** the count and the verdicts stay, in the state and in the status as
+  `endedPaperRuns`: the newest ten runs that had a result. The page has them under
+  History. An older bot forgets them, and the page says so before it ends a run.
 - **A run with older lines** still has a limit for its fall. It is not counted. The next
   start of the paper run begins a new one in its place.
 - **While it is on**, the page changes neither the limits nor the trading settings.
@@ -575,7 +580,7 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 | Tab     | Holds                                                                                                                                                        |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                      |
-| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                                                            |
+| History | What is over: the trade record, every run, the paper runs that ended, profit, orders, the signal log, the live log, commands                                 |
 | Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
@@ -734,7 +739,7 @@ without them. For such a market the order counts from the next fill on.
 The loss of a day counts across runs. A run that starts after a loss on the
 same day starts that far below its best point, so a new start does not begin the
 day's limit anew. `pnlTotal` in the status counts that way too. `pnlRun` is the
-profit of the run alone, and the page shows that one as "This run".
+profit of the run alone and `feesRun` its fees, and the page shows those as "This run".
 
 **What counts to which run.** What an ended run still holds stays in the account when
 the next run starts before the result is in. The live log says so when the new run
@@ -1285,6 +1290,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
@@ -1303,8 +1309,9 @@ only.
   to then have arrived, so a steady price stays fresh. When no message comes, the
   feed pings Kalshi about once a second, and the answer moves that time on. When
   Kalshi does not answer, or has been silent about order books for 13 seconds,
-  prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) the order is
-  refused. The refusal is in the log.
+  prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) a buy is
+  refused, also one that only sets off what is held. The refusal is in the log. A
+  sale goes out at any age, so that the bot can always get out.
 - **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
   the answer left Kalshi after the question left the bot. An age is never younger than that
   proves, and it can come out older by about the time a ping takes there and back. The
@@ -1423,7 +1430,10 @@ that message.
 seconds, the bot goes by the computer's clock until it knows better. When that clock is set
 back, or the first measurement shows that it ran ahead, every wait moves back with it:
 `clockSetBack` in the trader and in the gateway, and `withoutFuture` for the pause of a
-rule. The live log gets one line, `clock_set_back`. A process that waits for another one's
+rule. An order keeps its date in the books, because the exchange goes by it. How long ago it
+left is worked out by `SentDates` (`apps/bot/src/sent-dates.ts`): for the orders in a minute,
+for one without an answer, and for one that waits as long as its rule says. The live log gets
+one line, `clock_set_back`. A process that waits for another one's
 lease does not go by the end that the lease names alone: a lease that nobody has renewed
 for a whole lease time, 90 seconds, has no holder any more, and the waiting process takes
 it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.

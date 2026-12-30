@@ -10,6 +10,7 @@ import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
 import {
   armBot,
+  assignRule,
   botFolder,
   memoryStore,
   readBotControl,
@@ -152,6 +153,52 @@ describe("the start of a run", () => {
     expect(trader.state?.run).toMatchObject({ endedTs: null, stopReason: null })
     expect(desk.exchange.floor.resting()).toHaveLength(1)
   })
+
+  const OTHER = ruleWith({ cooldown: 77 })
+  it.each<[string, (desk: Bench) => Promise<void>]>([
+    ["nothing else", () => Promise.resolve()],
+    ["a stop", ({ store, now }) => stopBot(store, OWNER, now)],
+    [
+      "another strategy",
+      ({ store, now }) => assignRule(store, OWNER, now, OTHER),
+    ],
+    [
+      "a stop and another strategy",
+      async ({ store, now }) => {
+        await stopBot(store, OWNER, now)
+        await assignRule(store, OWNER, now, OTHER)
+      },
+    ],
+  ])(
+    "is not lost when the bot was down and reads it together with %s",
+    async (name, change) => {
+      const desk = bench()
+      const trader = desk.trader("a")
+      desk.list(market())
+      desk.quote(TICKER, 48, 50)
+      await desk.arm(TAKE)
+      await desk.run(8_000)
+      const first = trader.state?.run
+      expect(first).toMatchObject({ endedTs: null })
+      desk.kill(trader)
+      await desk.run(10_000)
+      await change(desk)
+      await desk.run(10_000)
+      const armedTs = desk.now
+      await armBot(desk.store, OWNER, armedTs, null)
+      const next = desk.trader("b")
+      // The lease of the process that is gone has to run out first.
+      await desk.run(120_000)
+      const isOther = name.includes("strategy")
+      expect(next.state?.run).toMatchObject({
+        rule: isOther ? OTHER : TAKE,
+        endedTs: null,
+        armedTs,
+      })
+      expect(next.state?.run?.id === first?.id).toBe(!isOther)
+      expect((await desk.status())?.state).toBe("running")
+    }
+  )
 })
 
 describe("a run that ends over something the bot could not know", () => {

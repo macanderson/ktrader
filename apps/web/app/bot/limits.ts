@@ -126,7 +126,7 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
     key: "maxQuoteAgeMs",
     label: "Oldest price to act on",
     unit: "s",
-    hint: "No order goes out on a price older than this.",
+    hint: "Nothing is bought at a price older than this.",
     kind: "seconds_as_ms",
     min: 100,
     max: Number.MAX_SAFE_INTEGER,

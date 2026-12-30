@@ -41,6 +41,7 @@ import {
   coinsOf,
   legName,
   listed,
+  paperRunLeaves,
   planEditLines,
   shareWords,
 } from "./plan-words"
@@ -281,7 +282,7 @@ const startLines = ({ control, status }: BotReading): string[] => [
   `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
   paperRunStart(control) === null
     ? "It takes the place of the paper account on this page. The trade record stays."
-    : "It ends the paper run, which cannot be taken up again. The trade record stays.",
+    : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`,
   NEW_ACCOUNT_OPENS,
 ]
 

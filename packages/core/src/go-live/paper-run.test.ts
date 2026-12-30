@@ -21,8 +21,12 @@ describe("the plan of the paper run", () => {
       size: { kind: "contracts", contracts: 100 },
     })
     expect(PAPER_RUN_PLAN.counted).toBe(true)
-    // When this fails, the code trades the rule in another way than the run was started with.
+    // When one of these fails, the code trades the rule in another way than the run was started with.
+    // The books of the run go on over a new version of the bot, so its verdicts would mix the two.
     expect(PAPER_RUN_PLAN.checksum).toBe(ruleChecksum(PAPER_RUN_PLAN.rule))
+    expect(behaviourChecksum(PAPER_RUN_PLAN.rule)).toBe(
+      "r2-0c29a9f912de3202464da2dce105"
+    )
     expect(planProblem(PAPER_RUN_PLAN)).toBe(null)
   })
 
