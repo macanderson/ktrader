@@ -7,6 +7,7 @@ import {
   edgeBooksOf,
   forgetEdge,
   forgetUnbought,
+  leaveOut,
   NO_EDGE,
   noteBought,
   noteOpening,
@@ -163,6 +164,52 @@ describe("the edge that a rule expected of an order", () => {
       expected: 30 * CENT,
       // Six contracts pay $6.00: 6.00 - 3.00 + 0.40 - 0.28.
       made: 312 * CENT,
+    })
+  })
+
+  it("leaves a market out once the books took what the exchange holds there", () => {
+    // Ten contracts were bought with a known edge. Then the exchange showed twelve, and the books took them.
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = noteOpening(books, "r2-a", KEY, 3 * CENT)
+    const elsewhere = { ...fill("r2-a", 5, "r2"), ticker: "TEST-2" }
+    books = noteBought(books, elsewhere, false)
+    books = noteUnbought(books, "TEST-1", unbought("turn-1"))
+    const left = leaveOut(books, "TEST-1")
+    // The other market, the orders, and the signals without an order stay as they are.
+    expect(left.open).toEqual({ "TEST-2": books.open["TEST-2"] })
+    expect(left.signals).toBe(books.signals)
+    expect(left.orders).toBe(books.orders)
+    // Nothing is measured against the twelve contracts: nobody knows what two of them were expected to make.
+    const settled = settle(left, { r1: yes(12, 600, 21) })
+    // What counts there is the signal that no order went out for: one contract at 51.75 cents.
+    expect(readEdge(settled.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      contracts: 1,
+      expected: 3 * CENT,
+      made: 48.25 * CENT,
+    })
+    // A market that the books hold nothing of stays untouched.
+    expect(leaveOut(left, "TEST-1")).toBe(left)
+  })
+
+  it("measures a later run by its own orders on a market that was left out", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = leaveOut(books, "TEST-1")
+    // The next run buys four contracts there. It had not traded the market before.
+    books = noteOpening(books, "r2-a", KEY, 2 * CENT)
+    books = noteBought(books, fill("r2-a", 4, "r2"), false)
+    // A late fill of the first run does not make its market whole again: that run holds what the exchange showed.
+    books = noteBought(books, fill("r1-a", 1), true)
+    expect(books.open["TEST-1"]?.r1?.mixed).toBe(true)
+    books = settle(books, { r1: yes(13, 650, 23), r2: yes(4, 200, 7) })
+    // The four contracts cost $2.00 and 7 cents of fees, and YES pays $4.00.
+    expect(readEdge(books.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      contracts: 4,
+      expected: 8 * CENT,
+      made: 193 * CENT,
     })
   })
 

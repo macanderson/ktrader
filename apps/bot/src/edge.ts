@@ -13,7 +13,8 @@
  *
  * A market is measured whole or not at all. Where the rule had no odds for one of
  * the run's buys, or the run had bought there before anything was noted, nobody
- * can tell which contracts made what, so that market is left out.
+ * can tell which contracts made what, so that market is left out. So is a market
+ * where the books took what the exchange holds: `leaveOut`.
  *
  * A signal whose order did not leave for want of money counts too: as one contract
  * at the price the rule saw, held to the result. So a strategy that cannot trade
@@ -199,6 +200,22 @@ export function settleEdge(
 
 const isSide = (value: unknown): value is Side =>
   value === "yes" || value === "no"
+
+/**
+ * Leaves a market out of the measure: the books forget what every run bought there.
+ *
+ * For a market where the bot's books took what the exchange holds. The trades in
+ * between are not known, so what a run holds there is no longer what its noted
+ * orders bought, and nobody can tell what those contracts were expected to make.
+ * The position then counts for no tally. A later run that buys there is measured
+ * by its own orders. The signals that no order went out for stay: they never were
+ * about what is held.
+ */
+export function leaveOut(books: EdgeBooks, ticker: string): EdgeBooks {
+  if (books.open[ticker] === undefined) return books
+  const open = Object.entries(books.open).filter(([name]) => name !== ticker)
+  return { ...books, open: Object.fromEntries(open) }
+}
 
 /**
  * The books without the signals of markets that no result can come for any more.

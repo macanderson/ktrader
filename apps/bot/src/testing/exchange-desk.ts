@@ -114,6 +114,9 @@ export async function setUp(side: "demo" | "real" = "demo") {
   const traders: Trader[] = []
   let specs: MarketSpec[] = [first, second]
   const shown = new Map<string, [bid: number, ask: number, qty: number]>()
+  /** The odds of YES that a test has set, by market. Every trader's engine shows them. */
+  const odds = new Map<string, number>()
+  const engines: ReturnType<typeof plainEngine>[] = []
   for (const spec of specs) exchange.floor.addMarket(spec)
 
   const eventsOf = (ticker: string): LiveEvent[] => {
@@ -158,6 +161,11 @@ export async function setUp(side: "demo" | "real" = "demo") {
       shown.set(ticker, [bid * 100, ask * 100, qty])
       tell(eventsOf(ticker))
     },
+    /** Sets the odds of YES that a rule sees on one market. Until then a rule has none, and its orders are sent without an edge to measure. */
+    setOdds(ticker: string, model: number): void {
+      odds.set(ticker, model)
+      for (const one of engines) one.setOdds(ticker, model)
+    },
     /** The exchange decides a market, and the stream says so. */
     settle(ticker: string, result: "yes" | "no"): void {
       exchange.settle(ticker, result)
@@ -184,7 +192,10 @@ export async function setUp(side: "demo" | "real" = "demo") {
     /** A process with a trader in it. Its gateway talks to the stand-in exchange only. */
     trader(holder: string, options: Partial<TraderOptions> = {}): Trader {
       const switches = { allowDemo: !isReal }
-      const { engine } = plainEngine()
+      const made = plainEngine()
+      const { engine } = made
+      engines.push(made)
+      for (const [ticker, model] of odds) made.setOdds(ticker, model)
       const trader = fedWith(engine, {
         store,
         viewer: owner,

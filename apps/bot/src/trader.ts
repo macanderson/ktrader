@@ -203,6 +203,7 @@ import type { RunGain } from "./books"
 import {
   forgetEdge,
   forgetUnbought,
+  leaveOut,
   noteBought,
   noteOpening,
   noteUnbought,
@@ -2331,6 +2332,8 @@ export class Trader {
     // What is held there counts to the run that has just ended, as it does for books that kept no shares.
     if (position)
       draft.shares = { ...draft.shares, [ticker]: { [run.id]: position } }
+    // Nobody knows what these contracts were expected to make, so the market is not measured.
+    draft.edge = leaveOut(draft.edge, ticker)
     this.lastFillAt.set(ticker, now)
     this.bookedAt = now
     look.hasNews = true
