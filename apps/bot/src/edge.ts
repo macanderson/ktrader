@@ -49,8 +49,18 @@ export interface OpenEdge {
 export interface UnboughtSignal extends UnboughtContract {
   /** The tally that it will count in. */
   key: string
-  /** Names the signal among those of its market, so that it counts once: the turn it came in, or its side for a rule that does not buy in turns. */
+  /**
+   * Names the signal among those of its market, so that it counts once: the turn
+   * it came in, or its side for a rule that does not buy in turns. Where a bot
+   * trades several strategies at once, the strategy's name stands before it.
+   */
   id: string
+  /**
+   * Whether its rule buys in turns. A rule that does not asks until its order
+   * leaves, and the order that then buys is this same signal: so the signal gives
+   * way to it.
+   */
+  inTurns: boolean
   side: Side
   /** When its market closes. The signal waits for the result from then on, however often the bot's program starts again. */
   closeTs: number
@@ -183,7 +193,7 @@ export function settleEdge(
     // Without a result nobody knows what the contract would have made.
     if (result === null) break
     // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
-    if (isSide(signal.id) && bought.has(signal.key)) continue
+    if (!signal.inTurns && bought.has(signal.key)) continue
     tallies[signal.key] = addTrade(
       tallies[signal.key] ?? NO_TALLY,
       {
@@ -282,10 +292,24 @@ const isUnbought = (value: unknown): value is UnboughtSignal =>
   isRecord(value) &&
   typeof value.key === "string" &&
   typeof value.id === "string" &&
+  typeof value.inTurns === "boolean" &&
   isSide(value.side) &&
   isNumber(value.closeTs) &&
   isNumber(value.expected) &&
   isNumber(value.cost)
+
+/**
+ * A saved signal as it is read today. One from before signals said whether their
+ * rule buys in turns says it by its name: the name ends in the side for a rule
+ * that does not, and in the start of the turn for one that does.
+ */
+const withTurns = (value: unknown): unknown =>
+  isRecord(value) && value.inTurns === undefined && typeof value.id === "string"
+    ? {
+        ...value,
+        inTurns: !isSide(value.id.slice(value.id.lastIndexOf(" ") + 1)),
+      }
+    : value
 
 const only = <T>(
   value: unknown,
@@ -307,11 +331,19 @@ export function edgeBooksOf(value: unknown): EdgeBooks {
     isRecord(one) && Object.values(one).every(isOpen)
   const unbought = (one: unknown): one is UnboughtSignal[] =>
     Array.isArray(one) && one.every(isUnbought)
+  const signals = Object.fromEntries(
+    Object.entries(isRecord(value.signals) ? value.signals : {}).map(
+      ([ticker, saved]): [string, unknown] => [
+        ticker,
+        Array.isArray(saved) ? saved.map(withTurns) : saved,
+      ]
+    )
+  )
   return {
     tallies: only(value.tallies, isTally),
     orders: only(value.orders, isNoted),
     open: only(value.open, runs),
     // A bot from before signals were counted saved none.
-    signals: only(value.signals, unbought),
+    signals: only(signals, unbought),
   }
 }

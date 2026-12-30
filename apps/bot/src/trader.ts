@@ -78,6 +78,7 @@ import {
   checksumLike,
   COMES_BACK,
   CONTRACT,
+  contractsText,
   DAY_PAUSE,
   DEFAULT_EDGE,
   DOLLAR,
@@ -1830,7 +1831,7 @@ export class Trader {
         look,
         "order",
         after.ticker,
-        `Order over: ${after.status}, ${after.filledQty / CONTRACT} of ${after.qty / CONTRACT} filled.${after.error === null ? "" : ` ${sentence(after.error)}`}`,
+        `Order over: ${after.status}, ${contractsText(after.filledQty)} of ${contractsText(after.qty)} filled.${after.error === null ? "" : ` ${sentence(after.error)}`}`,
         after.status === "rejected" ? "warn" : "info",
         this.runOf(draft, after.clientId)
       )
@@ -2760,6 +2761,7 @@ export class Trader {
       key: tallyKey(run.mode, rule, leg ?? undefined),
       // Two strategies can come to the same market in the same turn.
       id: leg === null ? id : `${leg} ${id}`,
+      inTurns: every !== undefined,
       side,
       closeTs,
       ...contract,
@@ -3102,8 +3104,10 @@ export class Trader {
     const { spec, quoteAgeMs } = view
     const { request } = command
     const fitted = fitOrder(request, this.contextOf(look, spec, quoteAgeMs))
-    if (!fitted.ok || fitted.cut === null) return command
+    if (!fitted.ok || fitted.qty === request.qty) return command
     const smaller = { ...request, qty: fitted.qty }
+    // Only the room for rounding came off: no limit to name, and no smallest trade that it falls below.
+    if (fitted.cut === null) return { ...command, request: smaller }
     const why = sentence(fitted.cut)
     const cost = stakeOf(smaller, spec.fees)
     if (cost < minTrade) {
@@ -3121,7 +3125,7 @@ export class Trader {
       look,
       "order",
       spec.ticker,
-      `Made smaller to fit your limits: ${request.qty / CONTRACT} contracts became ${fitted.qty / CONTRACT}. ${why}`
+      `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(fitted.qty)}. ${why}`
     )
     return { ...command, request: smaller }
   }

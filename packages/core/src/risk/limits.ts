@@ -23,6 +23,7 @@ import type {
   RiskLimits,
   StopReason,
 } from "../orders"
+import { contractsText } from "../orders"
 import { isValidPrice } from "../ticks"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
@@ -469,7 +470,7 @@ function sizeProblem(
 ): string | null {
   return maxOrderContracts !== null &&
     request.qty > maxOrderContracts * CONTRACT
-    ? `The order is for ${request.qty / CONTRACT} contracts. The limit is ${maxOrderContracts}.`
+    ? `The order is for ${contractsText(request.qty)} contracts. The limit is ${contractsText(maxOrderContracts * CONTRACT)}.`
     : null
 }
 
@@ -547,8 +548,15 @@ function lossProblem(
   const paid = open.reduce((sum, { cost }) => sum + cost, 0)
   return everything <= account.cash + paid
     ? null
-    : `${dollars(account.cash)} in cash does not cover this order and the others that are open.`
+    : `${dollars(wholeCents(account.cash))} in cash does not cover this order and the others that are open.`
 }
+
+/** One cent of cash. */
+const A_CENT: Micros = DOLLAR / 100
+
+/** Money that is there, rounded down: half a cent must not read as the cent that would have paid for the order. */
+const wholeCents = (micros: Micros): Micros =>
+  Math.floor(micros / A_CENT) * A_CENT
 
 /** A sum in a reason, as the page writes one: "$0.53", "$1,026.99". */
 const dollars = (micros: Micros): string =>

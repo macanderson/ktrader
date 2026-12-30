@@ -298,6 +298,6 @@ export function edgeSentence(reading: EdgeReading, follows: boolean): string {
   if (!follows) return `${found}. Stakes do not follow it.`
   if (measured >= 1) return `${found}, so stakes are at 100%.`
   if (share <= 0)
-    return `${found}, so the bot buys one contract on a signal until they do.`
+    return `${found}, so the bot buys a hundredth of a contract on a signal until they do.`
   return `${found}, so stakes are at ${sharePercent(share)}.`
 }

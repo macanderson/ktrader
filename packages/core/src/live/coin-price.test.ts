@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { THRESHOLDS } from "../decide"
 import type { IndexTick } from "../market"
+import { modelOn } from "../pricing/nightly"
+import type { ModelNight } from "../pricing/nightly"
 import { settling } from "../pricing/settlement"
 import {
   createVolatility,
   HISTORY_MINUTES,
   returnVariance,
 } from "../pricing/volatility"
-import { modelOf } from "../pricing/volatility-coins"
+import { BITCOIN_MODEL, modelOf } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import { squaredMoves } from "../readings"
 import { createRandom } from "../testing/random"
@@ -623,5 +625,86 @@ describe("a coin's own numbers", () => {
     expect(price.volatility(T + 62_000)).toBeNull()
     expect(price.volatility(T + 30_000)).toBeNull()
     expect(price.windowBefore(T)).toBeNull()
+  })
+})
+
+describe("the numbers of each night", () => {
+  const midnight = Date.UTC(2026, 11, 28)
+  const DAY = 1_440 * MINUTE
+  /** A night after which every move is expected to be larger. */
+  const nightOf = (ts: number, more: number): ModelNight => ({
+    ts,
+    hours: BITCOIN_MODEL.hours,
+    minutes: BITCOIN_MODEL.minutes.map((minute) => minute * 1.1),
+    horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+      ...horizon,
+      weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+    })),
+  })
+  const first = nightOf(midnight - DAY, 0.3)
+  const second = nightOf(midnight, 0.6)
+  const nights = [first, second]
+  const closes = history(T, 3_000)
+  const withHistory = (): CoinPrice => {
+    const bitcoin = createCoinPrice()
+    bitcoin.addHistory(closes)
+    return bitcoin
+  }
+  const expected = (ts: number, night: ModelNight) =>
+    createVolatility(
+      closes.filter((minute) => minute.ts <= ts),
+      modelOn(BITCOIN_MODEL, night)
+    )
+
+  it("make the forecast of every moment that they hold for", () => {
+    const bitcoin = withHistory()
+    expect(bitcoin.volatility(T, nights)).toEqual(expected(T, second))
+    // Midnight itself belongs to the day that ends.
+    expect(bitcoin.volatility(midnight, nights)).toEqual(
+      expected(midnight, first)
+    )
+    expect(bitcoin.volatility(midnight + MINUTE, nights)).toEqual(
+      expected(midnight + MINUTE, second)
+    )
+    expect(bitcoin.volatility(midnight, [second])).toBeNull()
+    expect(bitcoin.volatility(T, [])).toBeNull()
+  })
+
+  it("leave the forecast from the coin's own numbers as it was", () => {
+    const bitcoin = withHistory()
+    const own = bitcoin.volatility(T)
+    expect(bitcoin.volatility(T, nights)?.levels).not.toEqual(own?.levels)
+    expect(bitcoin.volatility(T)).toBe(own)
+    expect(own).toEqual(createVolatility(closes))
+  })
+
+  it("count every minute that ends, like the coin's own", () => {
+    const bitcoin = withHistory()
+    const start = closes.at(-1)?.close ?? 0
+    for (const s of range(0, 60)) bitcoin.add(official(s, start + s))
+    const now = T + MINUTE
+    expect(bitcoin.volatility(now, nights)?.last).toEqual(
+      bitcoin.volatility(now)?.last
+    )
+    expect(bitcoin.volatility(now, nights)?.last.ts).toBe(now)
+    // A night that comes in the middle of the day holds from its own midnight on.
+    const late = nightOf(midnight, 0.9)
+    expect(bitcoin.volatility(now, [first, late])?.levels).not.toEqual(
+      bitcoin.volatility(now, nights)?.levels
+    )
+  })
+
+  it("measure the window before by what they expected at the open", () => {
+    const bitcoin = withHistory()
+    const own = bitcoin.windowBefore(T) ?? NaN
+    const move = bitcoin.windowBefore(T, nights) ?? NaN
+    const [fixed, nightly] = [createVolatility(closes), expected(T, second)]
+    if (!fixed || !nightly) throw new Error("There is history enough.")
+    const usual = (of: typeof fixed) =>
+      Math.sqrt(returnVariance(of, T, T + 15 * MINUTE))
+    expect(move / own).toBeCloseTo(usual(fixed) / usual(nightly), 10)
+    expect(bitcoin.windowBefore(T)).toBe(own)
+    expect(bitcoin.windowBefore(T, nights)).toBe(move)
+    expect(bitcoin.windowBefore(T, [])).toBeNull()
   })
 })

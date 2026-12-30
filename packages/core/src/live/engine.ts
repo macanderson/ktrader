@@ -35,6 +35,8 @@ import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
 import { planOf } from "../plan"
 import { fairValue } from "../pricing/fair-value"
+import { nightAt } from "../pricing/nightly"
+import type { ModelNight, NightlyNumbers } from "../pricing/nightly"
 import { forecastAverage, settling } from "../pricing/settlement"
 import type { AverageForecast } from "../pricing/settlement"
 import type { FairValue } from "../score"
@@ -78,6 +80,8 @@ export interface EngineInputs {
   closes: readonly MinuteClose[]
   /** What results have taught about our own odds, by series. Without it only Kalshi's price counts. */
   learned: Readonly<Record<string, Learned>>
+  /** What is learned every night, for the rules whose odds go by it. The desk never does. */
+  nightly?: NightlyNumbers
   events: readonly CalendarEvent[]
   settings: EngineSettings
 }
@@ -97,6 +101,8 @@ export type LiveView = Omit<MarketView, "position" | "orders"> & {
    * whoever decides on the minute waits until it is this one.
    */
   minuteTs?: number | null
+  /** Midnight UTC of the night whose numbers the odds were made with. Null when they are the coin's fixed ones. */
+  nightTs?: number | null
 }
 
 export interface Engine {
@@ -104,8 +110,14 @@ export interface Engine {
   /** Replaces what is given and keeps the rest. A new history is added to what was seen live. */
   update(inputs: Partial<EngineInputs>): void
   read(now: number): Reading
-  /** One contract as a trading rule sees it. Use it before the next `push`. Null when it is not followed. */
-  view(ticker: string, now: number): LiveView | null
+  /**
+   * One contract as a trading rule sees it. Use it before the next `push`. Null when it is not followed.
+   *
+   * @param numbers Where the numbers behind the odds come from (`numbersOf` a rule). With "nightly" the
+   *   fixed ones stand in, with the trust that belongs to them, until there is a night for the coin and
+   *   something was learned from the odds that it gives. `nightTs` says which ones it was.
+   */
+  view(ticker: string, now: number, numbers?: "nightly"): LiveView | null
   /** What the odds of one contract rest on, to save with a prediction. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
 }
@@ -120,7 +132,7 @@ interface Assessment {
 }
 
 export function createEngine(inputs: EngineInputs): Engine {
-  let { learned, events, settings } = inputs
+  let { learned, nightly, events, settings } = inputs
   const coin = inputs.coin ?? BITCOIN
   const price = createCoinPrice(modelOf(coin))
   const trades = createTrades()
@@ -165,8 +177,12 @@ export function createEngine(inputs: EngineInputs): Engine {
     return Number.isNaN(middle) ? null : middle
   }
 
-  function forecastAt(closeTs: number, ts: number): AverageForecast | null {
-    const volatility = price.volatility(ts)
+  function forecastAt(
+    closeTs: number,
+    ts: number,
+    nights?: readonly ModelNight[]
+  ): AverageForecast | null {
+    const volatility = price.volatility(ts, nights)
     return (
       volatility && forecastAverage(price.settlement(closeTs, ts), volatility)
     )
@@ -330,16 +346,26 @@ export function createEngine(inputs: EngineInputs): Engine {
     }
   }
 
-  /** Scores contracts at one moment. */
-  function assessor(now: number) {
+  /** The coin's nights, once there is one for `now` and the odds that they give have been learned from. */
+  function nightsFor(
+    { seriesTicker }: MarketSpec,
+    now: number
+  ): readonly ModelNight[] | undefined {
+    const nights = nightly?.learned[seriesTicker] && nightly.nights[coin]
+    return nights && nightAt(nights, now + indexAheadMs) ? nights : undefined
+  }
+
+  /** Scores contracts at one moment. With `nights` the odds rest on their numbers and on the trust that belongs to them. */
+  function assessor(now: number, nights?: readonly ModelNight[]) {
     const indexNow = now + indexAheadMs
     const index = indexAt(indexNow)
     const newsWindow = isQuiet(events, now)
     const sizes = sizesOf(settings)
     /** One exchange alone can be wrong without anyone noticing. */
     const isConfirmed = price.latest(indexNow)?.venues !== 1
+    const lessons = (nights && nightly?.learned) ?? learned
     const trusts = new Map(
-      Object.entries(learned).map(([series, known]) => [
+      Object.entries(lessons).map(([series, known]) => [
         series,
         trustAt(known, now),
       ])
@@ -350,7 +376,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     function forecast(closeTs: number): AverageForecast | null {
       const known = forecasts.get(closeTs)
       if (known !== undefined) return known
-      const made = index && forecastAt(closeTs, indexNow)
+      const made = index && forecastAt(closeTs, indexNow, nights)
       forecasts.set(closeTs, made)
       return made
     }
@@ -392,7 +418,8 @@ export function createEngine(inputs: EngineInputs): Engine {
           score: { ...score(known), market },
           plan: planOf(known, sides.get(ticker)),
         },
-        lastWindowSd: kind === "updown" ? price.windowBefore(openTs) : null,
+        lastWindowSd:
+          kind === "updown" ? price.windowBefore(openTs, nights) : null,
         isSound,
       }
     }
@@ -572,14 +599,16 @@ export function createEngine(inputs: EngineInputs): Engine {
     update(change) {
       if (change.closes) addHistory(change.closes)
       learned = change.learned ?? learned
+      nightly = change.nightly ?? nightly
       events = change.events ?? events
       settings = change.settings ?? settings
     },
     read,
-    view(ticker, now) {
+    view(ticker, now, numbers) {
       const spec = specs.get(ticker)
       if (!spec) return null
-      const { newsWindow, assess } = assessor(now)
+      const nights = numbers && nightsFor(spec, now)
+      const { newsWindow, assess } = assessor(now, nights)
       const { view, lastWindowSd, isSound } = assess(spec)
       const { score } = view
       const quote = quotes.get(ticker)
@@ -594,7 +623,8 @@ export function createEngine(inputs: EngineInputs): Engine {
         ...lateness(ticker, view.fair, now),
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
-        minuteTs: price.volatility(now + indexAheadMs)?.last.ts ?? null,
+        minuteTs: price.volatility(now + indexAheadMs, nights)?.last.ts ?? null,
+        nightTs: nightAt(nights ?? [], now + indexAheadMs)?.ts ?? null,
         lastWindowSd,
         newsWindow,
         past: {

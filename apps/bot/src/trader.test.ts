@@ -138,9 +138,9 @@ describe("the paper bot", () => {
 
     it("buys for that much money, and not the one contract in the rule", async () => {
       const { desk } = await afterOneTurn(settings())
-      // 50 cents and a fee of 1.75 cents go into $100 193 times.
+      // $100 pay for 193.23 contracts at 50 cents and a fee of 1.75.
       expect(await desk.status()).toMatchObject({
-        positions: [{ qty: 193 * CONTRACT }],
+        positions: [{ qty: 19_323 }],
         money: settings(),
         limits: PAPER_LIMITS,
       })
@@ -159,7 +159,7 @@ describe("the paper bot", () => {
       expect(await desk.status()).toMatchObject({
         runId,
         state: "running",
-        positions: [{ qty: 233 * CONTRACT }],
+        positions: [{ qty: 19_323 + 40 * CONTRACT }],
       })
     })
 
