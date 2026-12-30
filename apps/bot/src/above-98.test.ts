@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest"
 
 import { partOf } from "./legs"
 import { bench, market, OPEN } from "./testing/bench"
+import { HALF_KELLY, linesOf, runBoth } from "./testing/replay-compare"
+import { madeUpDays } from "./testing/replay-markets"
 
 const SERIES = { updown: "BTC15" } as const
 const FIRST = market({ ticker: "BTC15-1", seriesTicker: "BTC15" })
@@ -34,6 +36,11 @@ async function pass(
   }
 }
 
+/** The odds of UP by the numbers of a night, which are the only ones this rule reads. */
+const tonight = (desk: Desk, ticker: string, model: number): void => {
+  desk.setNight(ticker, { nightTs: OPEN - 60_000, model })
+}
+
 const orders = (desk: Desk): string[] =>
   desk.trail.filter((step) => step.startsWith("place "))
 
@@ -55,12 +62,14 @@ async function bothBuy(side: "yes" | "no") {
   const trader = desk.trader("a", { series: SERIES })
   desk.list(FIRST)
   desk.setOdds(FIRST.ticker, 0.9)
+  tonight(desk, FIRST.ticker, 0.9)
   desk.quote(FIRST.ticker, 84, 85)
   await desk.arm(ABOVE_98, { plan: { kind: "set", legs: LEGS } })
   await desk.run(5_000)
   const [bid, ask, odds] =
     side === "yes" ? [98.5, 98.6, 0.9999] : [1.4, 1.5, 0.0001]
   desk.setOdds(FIRST.ticker, odds)
+  tonight(desk, FIRST.ticker, odds)
   await pass(desk, 66_000, FIRST.ticker, bid, ask)
   const run = trader.state?.run?.id ?? ""
   expect(orders(desk)).toEqual([
@@ -105,7 +114,7 @@ describe("beside the first favorites", () => {
     const desk = bench()
     desk.trader("a", { series: SERIES })
     desk.list(FIRST)
-    desk.setOdds(FIRST.ticker, 0.999)
+    tonight(desk, FIRST.ticker, 0.999)
     desk.quote(FIRST.ticker, 98.9, 99)
     await desk.arm(ABOVE_98, {
       plan: { kind: "set", legs: [{ id: "top", rule: ABOVE_98, markets: on }] },
@@ -124,8 +133,8 @@ it("buys once in a window and again in the next one", async () => {
   const desk = bench()
   const trader = desk.trader("a", { series: SERIES })
   desk.list(FIRST)
-  desk.setOdds(FIRST.ticker, 0.999)
-  desk.setOdds(SECOND.ticker, 0.999)
+  tonight(desk, FIRST.ticker, 0.999)
+  tonight(desk, SECOND.ticker, 0.999)
   desk.quote(FIRST.ticker, 98.5, 98.6)
   await desk.arm(ABOVE_98)
   await pass(desk, WINDOW_MS - 70_000, FIRST.ticker, 98.5, 98.6)
@@ -137,3 +146,30 @@ it("buys once in a window and again in the next one", async () => {
     `place ${run}-BTC15-2-1`,
   ])
 })
+
+// `parity.test.ts` cannot hold this rule to its backtest: on its days nothing costs more than 98¢.
+it("sends in the bot what its backtest shows", async () => {
+  const days = madeUpDays({ seed: 1, windows: 8 })
+  /** From the eighth minute on UP costs 98.6¢, the night's odds say 99.5%, and UP wins. */
+  const traded = days.traded.map((one) => ({
+    ...one,
+    bid: one.bid.map((_, bar) => (bar < 7 ? 5_000 : 9_850)),
+    ask: one.ask.map((_, bar) => (bar < 7 ? 5_100 : 9_860)),
+    result: "yes" as const,
+    nightly: {
+      odds: new Uint16Array(one.odds.length).fill(9_950),
+      expectedMove: one.expectedMove,
+      lastWindowSd: one.lastWindowSd,
+    },
+  }))
+  const all = [...days.all.slice(0, -traded.length), ...traded]
+  const { backtest, bot } = await runBoth(
+    { all, traded },
+    ABOVE_98,
+    HALF_KELLY,
+    { between: "line" }
+  )
+  expect(bot.orders).toHaveLength(traded.length)
+  expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+  expect(bot.end).toBe(backtest.account.end)
+}, 240_000)
