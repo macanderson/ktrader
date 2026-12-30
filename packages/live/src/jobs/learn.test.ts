@@ -38,6 +38,7 @@ function clockAt(start: number): Clock & { pass(ms: number): void } {
 }
 
 describe("learn", () => {
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("catches up a day at a time, and then leaves Kalshi and the store alone", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
@@ -77,7 +78,7 @@ describe("learn", () => {
     expect(
       await takeLease(store, KALSHI_LEASE, clock.now(), clock.now() + 1)
     ).not.toBeNull()
-  })
+  }, 240_000)
 
   it("says how many markets were settled between yes and no", async () => {
     const past = fakePast(SHORT)
@@ -342,6 +343,7 @@ describe("learn", () => {
     )
   })
 
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("teaches each series from its own results, and saves each under its own name", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
@@ -367,7 +369,7 @@ describe("learn", () => {
     expect((await readTrust(store, "KXETH15M"))?.learned).not.toEqual(
       (await readTrust(store, "KXBTC15M"))?.learned
     )
-  })
+  }, 240_000)
 
   it("stops reading when its time is up", async () => {
     const store = blobLike()
