@@ -94,15 +94,30 @@ describe("vercel.json", () => {
     )
     expect(judge?.schedule).toBe("19,49 * * * *")
     const hour = Array.from({ length: 60 }, (_, minute) => minute)
-    /** The minutes of the hour on which a schedule starts. */
+    /** The minutes of the hour on which a schedule starts. It fails on a part that it cannot read, so that no minute is passed over. */
     const minutesOf = (schedule: string): number[] =>
       (schedule.split(" ")[0] ?? "").split(",").flatMap((part) => {
-        if (part === "*") return hour
-        const step = /^\*\/(\d+)$/.exec(part)
-        return step
-          ? hour.filter((minute) => minute % Number(step[1]) === 0)
-          : [Number(part)]
+        const read = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part)
+        if (!read)
+          throw new Error(
+            `Cannot read the minutes "${part}" of the schedule "${schedule}".`
+          )
+        const [, first, last, step] = read
+        const from = first === undefined ? 0 : Number(first)
+        // A lone minute is itself. With a step it begins a row to the end of the hour.
+        const to = Number(last ?? (first === undefined || step ? 59 : first))
+        const every = step === undefined ? 1 : Number(step)
+        return hour.filter(
+          (minute) =>
+            minute >= from && minute <= to && (minute - from) % every === 0
+        )
       })
+    expect(minutesOf("* * * * *")).toEqual(hour)
+    expect(minutesOf("*/20 * * * *")).toEqual([0, 20, 40])
+    expect(minutesOf("15-17,40 * * * *")).toEqual([15, 16, 17, 40])
+    expect(minutesOf("10-50/20 * * * *")).toEqual([10, 30, 50])
+    expect(minutesOf("19/20 * * * *")).toEqual([19, 39, 59])
+    expect(() => minutesOf("MON * * * *")).toThrow(/Cannot read/)
     const others = settings.crons
       .filter(({ path }) => !path.endsWith("/candidates"))
       .map(({ schedule }) => minutesOf(schedule))

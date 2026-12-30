@@ -32,6 +32,7 @@ import type { CandidateListRead } from "./candidate-store"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsListProblem,
+  dateOf,
   daysLeftOutOf,
   GAP_IN_WORDS,
   readCandidateTests,
@@ -46,10 +47,7 @@ import type {
 const DAY = 86_400_000
 
 /** A stored moment as text: "2026-12-30T00:15:00.000Z". `isMoment` holds it below the year 10000. */
-const momentOf = (ts: number): string => new Date(ts).toISOString()
-
-/** A UTC day, counted in days since 1970, as its date: "2026-12-30". */
-const dateOf = (place: number): string => momentOf(place * DAY).slice(0, 10)
+const isoOf = (ts: number): string => new Date(ts).toISOString()
 
 /** Why a test has ended (`CandidateStopReason`), as a sentence. */
 export const STOP_IN_WORDS: Readonly<Record<CandidateStopReason, string>> = {
@@ -119,11 +117,16 @@ export interface CandidateTestTold {
   /**
    * UTC days on which it took no round because a series of it was left out for its
    * rule (`daysLeftOutOf`): from the day of `countsFrom` to the last day that the judge
-   * took, or to the day on which its test ended. Null for a rule that this version
+   * took, or to the day on which its test ended. The day of `countsFrom` is counted
+   * whole, also when the entry came late in it. Null for a rule that this version
    * cannot read.
    */
   daysLeftOut: number | null
-  /** What keeps it from taking a round on the last day that the judge took. Empty when nothing does, and for a test that has ended. Also empty for a rule that this version cannot read. */
+  /**
+   * What kept it from taking a round on the last day that the judge took. Empty when
+   * nothing did, for a test that has ended, for a candidate that did not count yet on
+   * that day, and for a rule that this version cannot read.
+   */
   leftOutNow: CandidateLeftOutTold[]
 }
 
@@ -147,13 +150,13 @@ function leftOutNow(
   { through, gaps }: Kept,
   plan: NonNullable<ReturnType<typeof candidatePlanOf>>
 ): CandidateLeftOutTold[] {
-  const needs = needsOf(plan.rule)
+  const reads = needsOf(plan.rule)
   return gaps
     .filter(
       ({ series, who, last }) =>
         (last + 1) * DAY === through &&
         plan.series.includes(series) &&
-        isLeftOutFor([who], needs)
+        isLeftOutFor([who], reads)
     )
     .map(({ series, first, why }) => ({
       series,
@@ -198,7 +201,7 @@ export function candidateTestTold(
       wayToItsPlace: 0,
       earned: null,
       ended: null,
-      daysLeftOut: 0,
+      daysLeftOut: candidatePlanOf(entry) ? 0 : null,
       leftOutNow: [],
     }
   const { from, last, test, stopped, earned } = one
@@ -207,8 +210,8 @@ export function candidateTestTold(
   const lastTaken = kept.through === null ? -Infinity : kept.through / DAY - 1
   return {
     state: earned ? "earned" : stopped ? "ended" : "running",
-    countsFrom: momentOf(from),
-    lastRound: last === null ? null : momentOf(last),
+    countsFrom: isoOf(from),
+    lastRound: last === null ? null : isoOf(last),
     rounds: test.seen,
     roundsRefused: test.refused,
     wealth: candidateWealth(test),
@@ -220,13 +223,13 @@ export function candidateTestTold(
     wayToItsPlace:
       !earned && stopped ? null : wayToItsPlace(one, found, accepted),
     earned: earned && {
-      at: momentOf(earned.ts),
+      at: isoOf(earned.ts),
       wealth: earned.wealth,
       needed: earned.bar,
       foundBefore: earned.found,
     },
     ended: stopped && {
-      at: momentOf(stopped.ts),
+      at: isoOf(stopped.ts),
       why: stopped.why,
       inWords: STOP_IN_WORDS[stopped.why],
     },
@@ -238,7 +241,10 @@ export function candidateTestTold(
         Math.floor(from / DAY),
         stopped ? Math.min(lastTaken, dayOfClose(stopped.ts)) : lastTaken
       ),
-    leftOutNow: plan && !stopped ? leftOutNow(kept, plan) : [],
+    leftOutNow:
+      plan && !stopped && kept.through !== null && from < kept.through
+        ? leftOutNow(kept, plan)
+        : [],
   }
 }
 
@@ -249,16 +255,28 @@ const NOTHING_SHOWN = {
   tests: null,
 }
 
+/** Why no test is shown beside a list with a problem. What is wrong with the list is the list's own sentence. */
+export const LIST_COMES_FIRST =
+  "No test is shown while the list of candidates has a problem. The judge takes no day until the list is put right."
+
 /**
- * How the tests of these entries stand.
+ * How the tests of a list stand.
  *
- * @param entries The whole list, in its order: `readCandidateList`.
+ * A list with a problem shows no test, as the judge judges nobody of one
+ * (`runCandidates`): the tests fit a list by place and hash alone
+ * (`judgedListProblem`), so an entry whose rule was changed under its hash would be
+ * shown with the test of the rule that stood there before. A list that cannot be read
+ * holds no entry, and would read as a list that ends before its tests.
+ *
+ * @param list What `readCandidateList` gave: the whole list, in its order.
  * @param read What `readCandidateTests` gave.
  */
 export function candidateTestsStanding(
-  entries: readonly CandidateEntry[],
+  { entries, problem: listProblem }: CandidateListRead,
   { record, problem }: Pick<CandidateTestsRead, "record" | "problem">
 ): CandidateTestsStanding {
+  if (listProblem !== null)
+    return { ...NOTHING_SHOWN, problem: LIST_COMES_FIRST }
   if (problem !== null) return { ...NOTHING_SHOWN, problem }
   // No document yet: the judge has met nobody.
   const kept: CandidateTestsRecord = record ?? startCandidateTests()
@@ -302,5 +320,5 @@ export async function readCandidatesStanding(
 ): Promise<CandidatesStanding> {
   const tests = await readCandidateTests(store)
   const list = await readCandidateList(store)
-  return { list, ...candidateTestsStanding(list.entries, tests) }
+  return { list, ...candidateTestsStanding(list, tests) }
 }

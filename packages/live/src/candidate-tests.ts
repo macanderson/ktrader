@@ -56,6 +56,10 @@ import {
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
+/** A UTC day of the judge, counted in days since 1970, as its date: "2026-12-30". */
+export const dateOf = (place: number): string =>
+  new Date(place * DAY).toISOString().slice(0, 10)
+
 /**
  * The share of all candidates that earn their place that may be false, in the long run
  * (`candidateBar`). It stands in for the owner's number, which no setting holds yet.
@@ -90,7 +94,8 @@ export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
   watch_waits: "its markets are set aside for a test",
   no_days: "its saved day did not come or cannot be read",
   no_nightly_odds: "its markets have no odds of the nightly numbers",
-  no_trust: "the trust in our odds does not reach its day",
+  no_trust:
+    "the trust in our odds does not reach its day or no longer keeps it",
 }
 
 /** Whose rounds a part takes away (`LeftOutFor`), as a sentence about its series. */

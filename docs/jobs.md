@@ -400,9 +400,11 @@ what a candidate is, what a round is and what an earned place shows.
   that had closed by then (`judgeMoment` in `packages/core/src/watch/candidate-judge.ts`).
   A day is written down before the next is read. A run takes the days that are left one
   after the other, for as long as its time lasts.
-- **The tests follow from the list and the saved days.** The same list and the same saved
-  days give the same document, byte for byte. When it is lost, the next runs start every
-  candidate again at its entry and read the saved days from there.
+- **The tests follow from the list and from what was at hand for each day.** The same
+  list, the same saved days and, for the rules that read them, the same nightly odds and
+  the same trust, with the same parts left out, give the same document, byte for byte. When
+  it is lost, the next runs start every candidate again at its entry and read what the store
+  holds then.
 - **A document that cannot be used is never written over.** The run fails with a sentence
   that says why, and nobody is judged until that is put right: the stored tests cannot be
   read, they were kept in another form or with another accepted share (`JUDGE_FORM`,
@@ -424,18 +426,20 @@ what a candidate is, what a round is and what an earned place shows.
   one such series takes no round on that day, in none of its series: a round without one of
   them would be a test of another set of markets. The days are taken in their order for all
   candidates, so one part that never came would otherwise hold up every candidate for good.
-- **A day that was taken is not taken again** when its part comes later. That is the one
-  thing that does not follow from the saved days: after a lost document the next runs read
-  what the store holds then, so the new tests can differ in those days.
+- **A day that was taken is not taken again** when its part comes later. So the tests do
+  not follow from the store alone. After a lost document the next runs read what the store
+  holds then, and the new tests can differ on two kinds of days: those whose part came late,
+  which now count, and those whose nights the trust no longer keeps, which now do not
+  ("What a round cannot hold" below).
 - **A place that is earned** stays in the candidate's test with its moment and its numbers
   (`CandidateEarned`), and the test goes on. A test that a round ended (`CandidateStop`)
   keeps its numbers and takes no round any more. `found` and `stopped` in the report are the
-  log of one run and no record. Nothing tells the owner of either yet: `candidates_list`
+  log of one run and no record. No message tells the owner of either: `candidates_list`
   shows them (`candidate-standing.ts`).
-- **One day has to fit into one run.** The replay of one rule in one 15-minute market takes
-  about a ten-thousandth of a second of processor time, and candidates with one rule share
-  its replay. Nothing ends a candidate's test, so the work of a day and the document grow
-  with the list, and the record of the gaps grows by one line for each stretch of days.
+- **One day has to fit into one run.** Candidates with one rule share its replay (what one
+  replay costs: the head of `jobs/candidates.ts`). No test ends with time, only by a round
+  that breaks it, so the work of a day and the document grow with the list, and the record
+  of the gaps grows by one line for each stretch of days.
 - **What a round cannot hold.** A market that had no result when its day was saved is in no
   round. A day that the history job is past and that has no file is a day without markets,
   so a list of saved days that was lost reads as days without markets, as for the watch job.
@@ -732,4 +736,5 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 `apps/web` is the project's root directory on Vercel, so the file is
 `apps/web/vercel.json`. It has the crons of the table at the top, the time limit of
 every function (the same number each route exports as `maxDuration`), and
-`supportsCancellation` for `/api/stream`, so the stream hears when its reader is gone.
+`supportsCancellation` for `/api/stream` and `/api/agent/turn`, so each hears when its
+reader is gone.

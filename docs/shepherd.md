@@ -278,21 +278,23 @@ How a new rule earns its place:
    With each entry it tells how its test stands, as the judge last wrote it
    (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
    is on the way, when it earned its place or why its test ended, and the days on which it took no round.
+   Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
+   tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
+   stood there before.
    `candidate_write` writes an entry down, and it asks the owner each time like
-   every capability that reaches something saved: an entry is never taken back, and every later candidate has
-   to show more because of it.
+   every capability that reaches something saved: an entry is never taken back, and no later candidate has
+   to show less because of it, and most have to show more.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar for its place:
    `candidateBar` in `packages/core/src/watch/candidate.ts`. The bar rises with the place and falls with every
    candidate that earned its place before. Of all candidates that reach their bar, the share that are false
-   stays below a number that the owner sets, whatever the candidates have in common. The bar never falls
-   below what one test alone needs, which is one over that number. Without that floor a search that runs for
-   decades would in the end give a place to a candidate whose rounds speak against it. With it, each
-   candidate that in truth makes no more than its line gets a place with at most that probability, whatever
-   the others do. No setting holds the owner's number yet: `CANDIDATES_ACCEPTED` in
-   `packages/live/src/candidate-tests.ts` stands in for it, and the stored tests remember the number that they
-   were kept with.
+   is expected to be at most a number that the owner sets, whatever the candidates have in common. The bar
+   never falls below what one test alone needs, which is one over that number. Without that floor a search
+   that runs for decades would in the end give a place to a candidate whose rounds speak against it. With
+   it, each candidate that in truth makes no more than its line gets a place with at most that probability,
+   whatever the others do. `CANDIDATES_ACCEPTED` in `packages/live/src/candidate-tests.ts` stands in for the
+   owner's number, which no setting holds, and the stored tests remember the number that they were kept with.
 3. **Replayed forward.** From its entry on, the candidate is replayed on every finished market of its series,
    at one contract an order, as the bot would trade it. No bot is started for it, so nobody has to start one.
    `runCandidates` in `packages/live/src/jobs/candidates.ts` does it from the days that the history job saved,

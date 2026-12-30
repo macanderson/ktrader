@@ -23,7 +23,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
-import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
+import { dateOf, GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
@@ -241,10 +241,6 @@ async function silentSigns(
 
 const when = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
-
-/** A UTC day, counted in days since 1970, as its date: "2026-12-30". */
-const dateOf = (place: number): string =>
-  new Date(place * DAY).toISOString().slice(0, 10)
 
 /**
  * What is wrong with the judge of the candidates although its runs end well, one

@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest"
 import {
   candidateTestsStanding,
   candidateTestTold,
+  LIST_COMES_FIRST,
   readCandidatesStanding,
   STOP_IN_WORDS,
 } from "./candidate-standing"
@@ -118,6 +119,14 @@ describe("the test of one candidate, in plain words", () => {
     expect(
       candidateTestTold(second, null, NOTHING_KEPT, 1, ACCEPTED).needs
     ).toBe(candidateBar(2, 0, ACCEPTED) / 2)
+    // A rule that this version cannot read: what it lacks cannot be counted, met or not.
+    const later = {
+      ...second,
+      body: { ...second.body, entry: { kind: "of_a_later_version" } },
+    } as unknown as CandidateEntry
+    expect(
+      candidateTestTold(later, null, NOTHING_KEPT, 0, ACCEPTED)
+    ).toMatchObject({ state: "not_met", daysLeftOut: null, leftOutNow: [] })
   })
 
   it("tells the rounds, the wealth and the way of a candidate whose test runs", async () => {
@@ -456,6 +465,57 @@ describe("the days on which a candidate took no round", () => {
     ).toEqual([])
   })
 
+  it("counts the day of its entry whole, and no day before it", async () => {
+    // Written down ten minutes before the end of the made-up day 2.
+    const late = await entryOf(
+      wish(ALWAYS, { series: [ONE.series] }),
+      momentOf(3) - 10 * MINUTE
+    )
+    const one = startJudgedCandidate(late, null)
+    const leftOut = (first: number, last: number) =>
+      candidateTestTold(
+        late,
+        one,
+        { through: momentOf(10), gaps: [gap(ONE.series, first, last)] },
+        0,
+        ACCEPTED
+      ).daysLeftOut
+
+    expect(leftOut(2, 2)).toBe(1)
+    expect(leftOut(1, 1)).toBe(0)
+    expect(leftOut(0, 3)).toBe(2)
+  })
+
+  it("names nothing that keeps a candidate from a round on a day on which it did not count yet", async () => {
+    const gaps = [gap(ONE.series, 3, 9, "fixed_trust", "no_trust")]
+    const kept = { through: momentOf(10), gaps }
+    const toldFor = async (ts: number) => {
+      const entry = await entryOf(wish(BY_TRUST, { series: [ONE.series] }), ts)
+      return candidateTestTold(
+        entry,
+        startJudgedCandidate(entry, null),
+        kept,
+        0,
+        ACCEPTED
+      )
+    }
+
+    // Written down after the last day that the judge took: the gap may have ended by its first day.
+    expect(await toldFor(momentOf(10))).toMatchObject({
+      countsFrom: told(momentOf(10)),
+      daysLeftOut: 0,
+      leftOutNow: [],
+    })
+    expect((await toldFor(momentOf(12, 10 * MINUTE))).leftOutNow).toEqual([])
+    // Written down a millisecond before the end of that day: the judge read it for the day.
+    expect(await toldFor(momentOf(10) - 1)).toMatchObject({
+      daysLeftOut: 1,
+      leftOutNow: [
+        { series: ONE.series, since: "2026-12-23", why: "no_trust" },
+      ],
+    })
+  })
+
   it("counts a rule by what it reads", async () => {
     const kept = { through: momentOf(10), gaps: GAPS }
     // Reads none of our odds: only a series that is left out for every rule costs it a day.
@@ -511,10 +571,10 @@ describe("the tests of a list", () => {
   it("shows every candidate as not met while the judge has kept nothing", async () => {
     const entries = await listOf([wish(ALWAYS), wish(ALWAYS_NO)])
 
-    const standing = candidateTestsStanding(entries, {
-      record: null,
-      problem: null,
-    })
+    const standing = candidateTestsStanding(
+      { entries, problem: null },
+      { record: null, problem: null }
+    )
 
     expect(standing).toMatchObject({
       lastDay: null,
@@ -563,7 +623,10 @@ describe("the tests of a list", () => {
       ],
     }
 
-    const standing = candidateTestsStanding(entries, { record, problem: null })
+    const standing = candidateTestsStanding(
+      { entries, problem: null },
+      { record, problem: null }
+    )
 
     expect(standing).toMatchObject({
       lastDay: "2026-12-22",
@@ -603,19 +666,62 @@ describe("the tests of a list", () => {
     expect(standing.problem).toMatch(/cannot be read/)
   })
 
-  it("shows the tests beside a list that has a problem of its own, as long as they are its tests", async () => {
+  it("shows no test beside a list that cannot be read, and gives no second reason", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [windowsOf(0), windowsOf(1)])
     await writeDown(store, momentOf(0), wish(ALWAYS))
     await judge(store, momentOf(1, 5 * MINUTE))
     await store.write(LIST_DOCUMENT, "{")
 
-    // The list cannot be read: it holds no entry, and the test was kept for one.
     const lost = await readCandidatesStanding(store)
-    expect(lost.list).toMatchObject({ entries: [] })
-    expect(lost.list.problem).not.toBeNull()
-    expect(lost.tests).toBeNull()
-    expect(lost.problem).toMatch(/ends before place 1\b/)
+
+    expect(lost.list.entries).toEqual([])
+    expect(lost.list.problem).toMatch(/cannot be read/)
+    // Not "the list ends before place 1": it did not end, and whoever removed the
+    // tests on that advice would remove the one document that still holds each entry's hash.
+    expect(lost).toMatchObject({
+      lastDay: null,
+      found: null,
+      problem: LIST_COMES_FIRST,
+      tests: null,
+    })
+    // The list comes first, as for the judge, also when the tests cannot be read either.
+    await store.write(TESTS_DOCUMENT, "{")
+    expect((await readCandidateTests(store)).problem).toMatch(/cannot be read/)
+    expect((await readCandidatesStanding(store)).problem).toBe(LIST_COMES_FIRST)
+  })
+
+  it("shows no test beside a list whose entry was changed, also when its place and its hash still fit", async () => {
+    const store = blobLike()
+    await saveDays(store, ONE.id, [windowsOf(0), windowsOf(1)])
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    await judge(store, momentOf(1, 5 * MINUTE))
+    const { entries } = await readCandidateList(store)
+    const [entry] = entries
+    if (!entry) throw new Error("The entry was not written down.")
+    const other = await entryOf(wish(ALWAYS_NO))
+    // Another rule under the hashes of the first: the tests still fit by place and hash.
+    await store.write(
+      LIST_DOCUMENT,
+      JSON.stringify({ entries: [{ ...entry, body: other.body }] })
+    )
+
+    const changed = await readCandidatesStanding(store)
+
+    expect(changed.list.entries).toHaveLength(1)
+    expect(changed.list.problem).toMatch(/place 1\b/)
+    expect(changed).toMatchObject({
+      lastDay: null,
+      found: null,
+      problem: LIST_COMES_FIRST,
+      tests: null,
+    })
+    // The same tests are shown beside the list as it was written down.
+    await store.write(LIST_DOCUMENT, JSON.stringify({ entries }))
+    expect(await readCandidatesStanding(store)).toMatchObject({
+      problem: null,
+      tests: [{ state: "running", rounds: 8 }],
+    })
   })
 
   it("reads the tests before the list, so that no entry can be newer than the list", async () => {
@@ -640,10 +746,10 @@ describe("the tests of a list", () => {
 
     // The list was cut short, and then another entry took the first place.
     for (const entries of [[], [{ ...second, place: 1 }]]) {
-      const standing = candidateTestsStanding(entries, {
-        record,
-        problem: null,
-      })
+      const standing = candidateTestsStanding(
+        { entries, problem: null },
+        { record, problem: null }
+      )
       expect(standing).toMatchObject({
         lastDay: null,
         found: null,

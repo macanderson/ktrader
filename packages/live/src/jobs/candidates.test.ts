@@ -512,7 +512,7 @@ describe("runCandidates: a part that is not at hand", () => {
     day: number,
     why: CandidateGapReason = "no_nightly_odds",
     series = SERIES
-  ) => ({ place: placeAt(day), series, why })
+  ) => ({ day: placeAt(day), series, why })
   const waiting = (days: number, waitsFor: ReturnType<typeof waitsWith>) => ({
     ...tookDays(days),
     state: "waiting",
@@ -895,7 +895,7 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     expect(first.did).toEqual({
       ...tookDays(0),
       state: "waiting",
-      waitsFor: { place: placeAt(0), series: SERIES, why: "no_trust" },
+      waitsFor: { day: placeAt(0), series: SERIES, why: "no_trust" },
     })
     expect(await stored(store, TESTS_DOCUMENT)).toBeNull()
 

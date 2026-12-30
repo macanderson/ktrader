@@ -40,6 +40,7 @@ import {
   candidatePartWaitsUntil,
   candidateTestsDocument,
   candidateTestsListProblem,
+  dateOf,
   GAP_IN_WORDS,
   ongoingCandidateGaps,
   readCandidateTests,
@@ -79,7 +80,7 @@ export interface CandidatesDid {
   /** Parts of a series that were left out on those days, each day counted (`CandidateGap`). */
   leftOut: number
   /** What the next day waits for: the UTC day in days since 1970, and the first part that is not at hand. */
-  waitsFor: { place: number; series: string; why: CandidateGapReason } | null
+  waitsFor: { day: number; series: string; why: CandidateGapReason } | null
   /** What went wrong, or what a day has waited for too long. The run has failed then. */
   problem: string | null
 }
@@ -94,10 +95,8 @@ const LEFT: Record<CandidatesDid["state"], string | null> = {
     "The judge of the candidates needs file storage. Nothing was read.",
 }
 
-const dayOf = (place: number): string =>
-  new Date(place * DAY).toISOString().slice(0, 10)
-
-const momentOf = (ts: number): string =>
+/** A moment as its date and time: "2027-01-18, 00:00 UTC". As `momentWords` in `candidate-store.ts`, for a moment that a date always holds. */
+const momentWords = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", ", ")} UTC`
 
 /** Where the judge stands, with every entry of the list met. */
@@ -283,9 +282,9 @@ export async function runCandidates(
     const part = candidateDayWaitsFor(lacking, record.gaps, place, now)
     if (!part) return { plans, days, lacking }
     did.state = "waiting"
-    did.waitsFor = { place, series: part.series, why: part.why }
+    did.waitsFor = { day: place, series: part.series, why: part.why }
     if (now >= dayEnd + CANDIDATE_GRACE_MS)
-      did.problem = `The judge of the candidates waits with ${dayOf(place)} for ${part.series}: ${GAP_IN_WORDS[part.why]}. From ${momentOf(candidatePartWaitsUntil(part, record.gaps, place))} on it takes the day without the rules that read it.`
+      did.problem = `The judge of the candidates waits with ${dateOf(place)} for ${part.series}: ${GAP_IN_WORDS[part.why]}. From ${momentWords(candidatePartWaitsUntil(part, record.gaps, place))} on it takes the day without the rules that read it.`
     return null
   }
 

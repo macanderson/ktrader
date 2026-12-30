@@ -1,3 +1,20 @@
+/**
+ * The routes of the scheduled jobs, each called the way the scheduler calls it, with a
+ * made-up clock, no network and a store in memory. In this order:
+ *
+ * 1. helpers: `ROUTES` (a route is loaded anew for every test), `call`, `connect`
+ * 2. every route: without the secret, without storage
+ * 3. /api/cron/minute
+ * 4. /api/cron/news
+ * 5. /api/cron/repair
+ * 6. /api/cron/scores
+ * 7. /api/cron/candidates
+ * 8. /api/cron/watch
+ * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ *
+ * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
+ * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
+ */
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { HistoryDid } from "@ktrader/live/jobs/history"

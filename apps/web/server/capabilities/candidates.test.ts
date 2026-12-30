@@ -10,7 +10,8 @@
  * 6. a list that cannot be trusted, a rule by its name, a time that no date holds
  * 7. who may use the two capabilities
  * 8. how the test of each candidate stands: its own test on every page, tests that
- *    cannot be shown, and a candidate that the judge's job has taken rounds for
+ *    cannot be shown, a list with a problem of its own, a candidate that the judge's
+ *    job has taken rounds for, and an answer that is too long for a model
  */
 import { isChange } from "@ktrader/capabilities/registry"
 import { defaultPlan, type Rule } from "@ktrader/core"
@@ -25,6 +26,8 @@ import {
 import { candidateBar } from "@ktrader/core/watch/candidate"
 import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import { MOST_CLAIM_LENGTH } from "@ktrader/core/watch/candidate-list"
+import { LIST_COMES_FIRST } from "@ktrader/live/candidate-standing"
 import type {
   CandidatesStanding,
   CandidateTestTold,
@@ -600,8 +603,12 @@ it("shows a list with its problem when an entry holds a time that no date can ho
 
 it("needs the owner for the writing, and an account that may backtest for both", async () => {
   // The list is one document for the whole deployment: ktrader's own research. When
-  // this test fails because members may backtest, give the list an owner first, or
-  // every member reads it and writes into it.
+  // this test fails because members may backtest, three things come first. Give the
+  // list an owner, or every member reads it and writes into it. Its tests are numbers
+  // worked out from Kalshi's results: a member reads them only when the source rights
+  // table allows that use (`rightsProblem`). And they are results of rules on paper:
+  // the notice of CFTC Rule 4.41 stands beside them (`AGENTS.md`, "Source rights" and
+  // "Performance numbers").
   expect(isChange("candidate_write")).toBe(true)
   expect(isChange("candidates_list")).toBe(false)
   expect(WITHOUT_ASKING).toContain("candidates_list")
@@ -766,6 +773,90 @@ it("shows the list without a test, and says why, when the stored tests cannot be
     problem: expect.stringMatching(
       /place 1 is not the one that its test was kept for.*is not written over/
     ) as string,
+  })
+})
+
+it("shows no test beside a list that has a problem of its own", async () => {
+  const [first, second] = await threeWrittenDown()
+  if (!first || !second) throw new Error("The entries were not written down.")
+  await candidateTestsDocument.save(tools.store, {
+    ...startCandidateTests(),
+    through: Date.UTC(2026, 11, 30),
+    judged: [
+      {
+        ...startJudgedCandidate(first, null),
+        last: NOW + 20 * MINUTE,
+        test: testWith(2, 11),
+      },
+    ],
+  })
+  expect((await list()).candidates.map(({ test }) => test?.rounds)).toEqual([
+    0, 0, 11,
+  ])
+  const NOTHING = {
+    lastDay: null,
+    acceptedFalseShare: CANDIDATES_ACCEPTED,
+    found: null,
+    problem: LIST_COMES_FIRST,
+  }
+
+  // The rule of the second entry under the hashes of the first: the test that was kept
+  // for place 1 still fits by place and hash, and it is the test of another rule.
+  const { value } = await candidateListDocument.load(tools.store)
+  const entries = (value?.entries ?? []).map((entry) =>
+    entry.place === 1 ? { ...entry, body: second.body } : entry
+  )
+  await tools.store.write("watch/candidates.json", JSON.stringify({ entries }))
+  const changed = await list()
+  expect(changed.listed).toBe(3)
+  expect(changed.problem).toMatch(/place 1\b/)
+  expect(changed.candidates.map(({ place, test }) => [place, test])).toEqual([
+    [3, null],
+    [2, null],
+    [1, null],
+  ])
+  expect(changed.judged).toEqual(NOTHING)
+
+  // A list that cannot be read holds no entry. It did not end before its tests.
+  await tools.store.write("watch/candidates.json", "{")
+  const lost = await list()
+  expect(lost).toMatchObject({ listed: 0, candidates: [] })
+  expect(lost.problem).toMatch(/cannot be read/)
+  expect(lost.judged).toEqual(NOTHING)
+})
+
+it("says everything but the candidates before them, so that an answer that is cut for a model still holds it", async () => {
+  // More candidates with the longest claim than a model is given of one answer.
+  const claim = "x".repeat(MOST_CLAIM_LENGTH)
+  for (let more = 1; more <= 22; more++) {
+    tools.clock.now = NOW + more * MINUTE
+    const price = { ...FAVORITES.filters.price, min: 70 + more }
+    await yesTo(
+      await ask(
+        wish(
+          { ...FAVORITES, filters: { ...FAVORITES.filters, price } },
+          { claim }
+        )
+      )
+    )
+  }
+
+  // One fewer than the list holds: the page goes on.
+  const outcome = await invoke("candidates_list", { most: 21 }, asker)
+  if (!outcome.ok || outcome.value.kind !== "done")
+    throw new Error(JSON.stringify(outcome))
+  const whole = outcome.value.value as Listed
+  const text = forModel("candidates_list", outcome.value)
+
+  expect(whole).toMatchObject({ listed: 22, older: 2 })
+  expect(whole.candidates).toHaveLength(21)
+  expect(text.length).toBeLessThan(JSON.stringify(whole).length)
+  expect(text).toMatch(/\[Cut off here\. Ask for less to see the rest\.\]$/)
+  // What is cut off is the end of the candidates, and nothing else.
+  const head = text.slice(0, text.indexOf('"candidates":['))
+  expect(JSON.parse(`${head}"candidates":[]}`)).toEqual({
+    ...whole,
+    candidates: [],
   })
 })
 

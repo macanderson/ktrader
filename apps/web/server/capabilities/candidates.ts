@@ -2,9 +2,9 @@
  * The list of candidate rules behind its two capabilities (`docs/shepherd.md`, section 3).
  * `candidates_list` reads it, with how the test of each entry stands as the judge last
  * wrote it (`@ktrader/live/candidate-standing`). `candidate_write` asks the owner, and
- * the entry is written down by their yes: an entry is never taken back, and every later
- * candidate has to show more because of it, so it reaches what is already saved
- * (`registry.test.ts`).
+ * the entry is written down by their yes: an entry is never taken back, and no later
+ * candidate has to show less because of it and most have to show more, so it reaches
+ * what is already saved (`registry.test.ts`).
  *
  * Nothing here can assign a rule, start a bot or change what one trades, and nothing
  * here runs the judge or changes a test.
@@ -100,8 +100,22 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     const from = Math.max(0, upTo - most)
     const now = tools.now()
     const upOrDown = candidateSeriesOf("updown", now)
+    // The candidates come last: a model is given the beginning of a long answer only
+    // (`forModel`), and what is cut off is then the oldest of the page, never whether
+    // the list goes on, its problem or where the judge stands.
     return yes({
       listed: entries.length,
+      older: from > 0 ? from + 1 : null,
+      problem,
+      // What the judge last wrote (`runCandidates`). Whether it still runs: `system_health`.
+      judged,
+      // Empty for a kind of market on which no candidate is judged yet.
+      replayedOn: {
+        updown: upOrDown.open,
+        above: candidateSeriesOf("above", now).open,
+        range: candidateSeriesOf("range", now).open,
+      },
+      waitingForATest: waitingTold(upOrDown.waiting),
       candidates: entries
         .slice(from, upTo)
         // By where an entry stands, as its test is kept: `candidateTestsStanding`.
@@ -111,17 +125,6 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
           test: tests?.[from + at] ?? null,
         }))
         .reverse(),
-      older: from > 0 ? from + 1 : null,
-      problem,
-      // Empty for a kind of market on which no candidate is judged yet.
-      replayedOn: {
-        updown: upOrDown.open,
-        above: candidateSeriesOf("above", now).open,
-        range: candidateSeriesOf("range", now).open,
-      },
-      waitingForATest: waitingTold(upOrDown.waiting),
-      // What the judge last wrote (`runCandidates`). Whether it still runs: `system_health`.
-      judged,
     })
   },
 }
@@ -185,7 +188,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       const version = versionOf(held)
       // Not its place: another candidate may get that one first, and the yes holds all the same.
       return plan(
-        "Write a rule down as a candidate. The entry can never be changed or taken out, and every later candidate has to show more.",
+        "Write a rule down as a candidate. The entry can never be changed or taken out. No later candidate has to show less because of it, and most have to show more.",
         // As `candidates_list` will name it: by the catalog's version when the rule is one.
         detail("Strategy", version ? versionName(version) : name),
         detail("Rule", plainRule(held)),

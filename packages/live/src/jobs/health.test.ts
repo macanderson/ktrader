@@ -527,8 +527,8 @@ describe("jobsHealth", () => {
     ])
     expect((await look()).problems).toEqual([
       `The judge of the candidates leaves ${ONE.series} out since 2026-12-27: its saved day did not come or cannot be read. No candidate on it takes a round.`,
-      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day. The candidates on it that read the trust in the odds of the fixed numbers take no round.`,
-      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day. The candidates on it that read the trust in the odds of the nightly numbers take no round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day or no longer keeps it. The candidates on it that read the trust in the odds of the fixed numbers take no round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day or no longer keeps it. The candidates on it that read the trust in the odds of the nightly numbers take no round.`,
     ])
 
     // Thirty days, and then it is a fact of the candidate that `candidates_list` tells.
