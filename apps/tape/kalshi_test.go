@@ -13,7 +13,7 @@ import (
 func TestListsEveryPage(t *testing.T) {
 	var asked []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.URL.Query().Get("cursor")+"/"+r.URL.Query().Get("mve_filter"))
+		asked = append(asked, r.URL.Query().Get("cursor")+"/"+r.URL.Query().Get("mve_filter")+"/"+r.URL.Query().Get("status"))
 		if r.URL.Query().Get("cursor") == "" {
 			fmt.Fprint(w, `{"markets":[{"ticker":"A"}],"cursor":"two"}`)
 			return
@@ -23,12 +23,12 @@ func TestListsEveryPage(t *testing.T) {
 	defer server.Close()
 	kalshi := rest{client: server.Client(), url: server.URL, pace: &pacer{every: time.Millisecond}}
 	var got []string
-	err := kalshi.listMarkets(context.Background(), "only", func(page []market) {
+	err := kalshi.listMarkets(context.Background(), "unopened", "only", func(page []market) {
 		for _, m := range page {
 			got = append(got, m.Ticker)
 		}
 	})
-	if err != nil || !slices.Equal(got, []string{"A", "B"}) || !slices.Equal(asked, []string{"/only", "two/only"}) {
+	if err != nil || !slices.Equal(got, []string{"A", "B"}) || !slices.Equal(asked, []string{"/only/unopened", "two/only/unopened"}) {
 		t.Fatalf("got %v, asked %v, %v", got, asked, err)
 	}
 }
@@ -47,5 +47,29 @@ func TestAllListsShareOnePace(t *testing.T) {
 	}
 	if ahead := time.Until(p.next); ahead < 2*time.Hour {
 		t.Fatalf("turns do not queue: %s", ahead)
+	}
+}
+
+// A market that was made before the recorder started is in no news. When only open ones were
+// listed, a 15-minute window was followed up to ten minutes after it had opened.
+func TestAMarketIsFollowedBeforeItOpens(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"markets":[{"ticker":"%s"}],"cursor":""}`, r.URL.Query().Get("status"))
+	}))
+	defer server.Close()
+	kalshi := rest{client: server.Client(), url: server.URL, pace: &pacer{every: time.Millisecond}}
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	l := newLine("books-00", credentials{}, &pacer{})
+	var asked []string
+	keepListing(ctx, kalshi, "exclude", time.Hour, func(ticker string) *line {
+		asked = append(asked, ticker)
+		if len(asked) == 2 {
+			stop()
+		}
+		return l
+	})
+	if !slices.Equal(asked, []string{"open", "unopened"}) {
+		t.Fatalf("followed %v", asked)
 	}
 }
