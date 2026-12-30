@@ -116,13 +116,13 @@ Read the whole change against main, and the code around it. Change nothing. Repo
 
 You land the lane ${lane.id}: ${lane.title}
 What the agent before you reported: ${work ? JSON.stringify(work) : "nothing, it ended early. Finish its work first."}
-Its folder is still there: \`${P} take ${lane.id}\` names it again and changes nothing in it.
+Its folder is still there: \`${P} take ${lane.id}\` names it again and changes nothing in it. When somebody saved more of the lane since, that comes in a folder of its own: it belongs to the lane too.
 What the review found: ${findings === null ? "the review did not end. Review the change yourself first." : JSON.stringify(findings)}
 
 1. Fix every finding, or answer it on the pull request with the reason why it is none. Push, and wait until all checks are green again.
 2. When a pull request is up to date with main, has all checks green on its last commit and no open thread, merge it (squash, with the head commit pinned). When main moved, merge main in and wait again.
 3. Update the notes of this lane on the branch handoff of macanderson/ktrader-data: the first word of "Status:" is done when it is.
-4. Give the lane back: \`${P} done ${lane.id} "what came out"\` when nothing is left that an agent can do, else \`${P} free ${lane.id} "what is missing, and why"\`.`,
+4. Give the lane back: \`${P} done ${lane.id} "what came out"\` when nothing is left that an agent can do, else \`${P} free ${lane.id} "what is missing, and why"\`. When \`done\` is refused, it says which work is left: finish that, and add \`--drop\` only for what you have read and nobody needs.`,
       { label: `land ${lane.id}`, phase: "Land", schema: LANDED }
     )
     return {
