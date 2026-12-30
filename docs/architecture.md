@@ -24,17 +24,20 @@ flowchart LR
   core["@ktrader/core<br/>odds, signals, rules, simulator"] -.-> worker & cron & bot
 ```
 
-| Package           | Owns                                                                                  | May import                    |
-| ----------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
-| `packages/core`   | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
-| `packages/kalshi` | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
-| `packages/feeds`  | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
-| `packages/live`   | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
-| `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
-| `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
-| `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
+| Package                 | Owns                                                                                  | May import                    |
+| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
+| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
+| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
+| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
+| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
+| `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
+| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
+| `packages/capabilities` | What the backend can do, as contracts. The rules of an approval                       | core                          |
+| `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
+| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
+| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
+| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
+| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry

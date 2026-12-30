@@ -22,6 +22,8 @@ export const MAY_IMPORT = {
   contracts: ["core", "kalshi", "feeds"],
   billing: ["core", "db"],
   vault: ["core", "db", "kalshi"],
+  capabilities: ["core"],
+  agent: [],
   "platform-tests": [
     "core",
     "kalshi",
@@ -33,18 +35,30 @@ export const MAY_IMPORT = {
     "vault",
   ],
 
-  web: ["core", "kalshi", "feeds", "db", "live", "ui", "billing", "vault"],
+  web: [
+    "core",
+    "kalshi",
+    "feeds",
+    "db",
+    "live",
+    "ui",
+    "billing",
+    "vault",
+    "capabilities",
+    "agent",
+  ],
   bot: ["core", "kalshi", "feeds", "db", "live", "contracts", "vault"],
   recorder: ["core", "kalshi", "feeds", "db", "live"],
   engine: ["core", "kalshi", "feeds", "db", "live", "contracts"],
   stream: ["core", "db"],
+  cli: [],
 
   "eslint-config": [],
   "typescript-config": [],
 }
 
 /** An app is a process of its own. No other workspace imports one, not even in a test. */
-export const APPS = ["web", "bot", "recorder", "engine", "stream"]
+export const APPS = ["web", "bot", "recorder", "engine", "stream", "cli"]
 
 /** The settings of the tools, which every workspace shares. */
 const TOOLS = ["eslint-config", "typescript-config"]

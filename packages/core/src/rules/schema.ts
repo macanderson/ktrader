@@ -222,7 +222,8 @@ function makesSense(rule: Rule, context: z.RefinementCtx): void {
   for (const [field, message] of contradictions(rule))
     context.addIssue({ code: "custom", path: field.split("."), message })
 }
-const ruleSchema = fields.superRefine(makesSense)
+/** For whoever has to say in JSON Schema what a rule looks like. `parseRule` is still what decides. */
+export const ruleSchema = fields.superRefine(makesSense)
 const oldRuleSchema = oldFields.superRefine(makesSense)
 
 const has = <K extends string>(
