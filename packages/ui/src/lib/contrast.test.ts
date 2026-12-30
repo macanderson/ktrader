@@ -73,6 +73,10 @@ const MARKS: [string, string[]][] = ["background", "card"].flatMap(
     ["size-mid", [surface]],
     ["size-whale", [surface]],
     ["size-mega", [surface]],
+    ["line-1", [surface]],
+    ["line-2", [surface]],
+    ["line-3", [surface]],
+    ["line-4", [surface]],
   ]
 )
 

@@ -23,6 +23,7 @@ import { deploymentLock } from "../lib/owner/deployment"
 import { refusalFor } from "../lib/owner/lock"
 import type { LockState, OwnerRefusal } from "../lib/owner/lock"
 import {
+  carriesAgentToken,
   carriesJobSecret,
   SESSION_COOKIE,
   verifySession,
@@ -85,6 +86,19 @@ export async function requireOwnerOrJob(): Promise<Response | null> {
   if (refusal === null) return null
   const authorization = (await headers()).get("authorization")
   return (await carriesJobSecret(authorization, process.env))
+    ? null
+    : refuse(refusal)
+}
+
+/**
+ * The same for the capabilities, which the owner's own programs may also use with
+ * `AGENT_ACCESS_TOKEN`: the CLI, and other agents over MCP.
+ */
+export async function requireOwnerOrProgram(): Promise<Response | null> {
+  const refusal = await ownerRefusal()
+  if (refusal === null) return null
+  const authorization = (await headers()).get("authorization")
+  return (await carriesAgentToken(authorization, process.env))
     ? null
     : refuse(refusal)
 }

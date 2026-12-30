@@ -1,0 +1,737 @@
+/**
+ * Everything that ktrader's backend can do for its owner. The key is the name of the
+ * agent's tool, the MCP tool, the CLI command and the last part of the HTTP address.
+ *
+ * To add one: add it here, bind it in `apps/web/server/capabilities/handlers.ts` (the
+ * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
+ * route or reader it covers. Nothing else has to change.
+ */
+import { ruleSchema } from "@ktrader/core/rules/schema"
+import { z } from "zod"
+
+import {
+  type Asking,
+  asksFirst,
+  capability,
+  type CapabilityContract,
+  type Listed,
+  listed,
+} from "./capability"
+import { chartInput, coin } from "./chart"
+
+const side = z
+  .enum(["real", "paper"])
+  .describe("Which bot: the one with real money or the one on paper.")
+const ticker = z.string().min(1).max(60).describe("A market ticker.")
+const nothing = z.strictObject({})
+const strategy = z
+  .string()
+  .regex(/^(?:version|saved|run|trial):[^\s]+$/)
+  .max(200)
+  .describe('A strategy as strategies_list names it in "ref".')
+/** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
+const strategies = z
+  .array(
+    z.strictObject({
+      id: z
+        .string()
+        .regex(/^[a-z0-9]{1,8}$/)
+        .nullable()
+        .default(null)
+        .describe(
+          "The id that bot_status shows for a strategy the bot has already: it keeps its record. Null for a new one."
+        ),
+      strategy: z
+        .string()
+        .regex(/^(?:version|saved|run|trial|plan):[^\s]+$/)
+        .max(200)
+        .describe(
+          'A "ref" of strategies_list, or of a strategy in bot_status.'
+        ),
+      markets: z
+        .array(
+          z.strictObject({
+            series: z
+              .string()
+              .regex(/^[\w.:-]{1,64}$/)
+              .describe("What it trades, such as KXBTC15M or KXETH15M."),
+            sharePercent: z
+              .number()
+              .min(0.0001)
+              .max(1_000_000)
+              .default(100)
+              .describe("Its share of the stake. 100 is all of it."),
+            grows: z
+              .boolean()
+              .default(false)
+              .describe(
+                "The share is where the stake starts, and what the strategy earns moves it between nothing and a whole stake."
+              ),
+          })
+        )
+        .min(1)
+        .max(20),
+    })
+  )
+  .min(1)
+  .max(40)
+  .describe("All strategies of the bot from then on. One left out is removed.")
+const amount = (what: string) =>
+  z
+    .number()
+    .positive()
+    .max(1_000_000)
+    .nullable()
+    .optional()
+    .describe(`${what} Null for no limit.`)
+/** The same amount as a share of the account, which grows and shrinks with it. */
+const percent = z
+  .number()
+  .min(0.01)
+  .max(100)
+  .optional()
+  .describe("Percent of the account, in place of the dollars.")
+const whole = (what: string, most: number) =>
+  z
+    .int()
+    .min(1)
+    .max(most)
+    .nullable()
+    .optional()
+    .describe(`${what} Null for no limit.`)
+
+const limits = z
+  .strictObject({
+    maxOrderContracts: whole("Most contracts in one order.", 1_000_000),
+    maxMarketLossDollars: amount("Most that one market may lose."),
+    maxMarketLossPercent: percent,
+    maxOpenLossDollars: amount("Most that everything open may lose."),
+    maxOpenLossPercent: percent,
+    maxDailyLossDollars: amount("Stops for the day after losing this."),
+    maxDailyLossPercent: percent,
+    maxTotalLossDollars: amount("Ends the run after losing this."),
+    maxTotalLossPercent: percent,
+    maxDrawdownDollars: amount("Ends the run this far below its best point."),
+    maxDrawdownPercent: percent,
+    maxOpenOrders: whole("Orders that may wait at once.", 10_000),
+    maxOrdersPerMinute: whole("Orders a minute.", 10_000),
+    maxQuoteAgeSeconds: z
+      .number()
+      .min(0.1)
+      .max(60)
+      .nullable()
+      .optional()
+      .describe("No order on a price older than this."),
+    minSecondsToClose: z
+      .int()
+      .min(0)
+      .max(3_600)
+      .nullable()
+      .optional()
+      .describe("No new position with less time left than this."),
+  })
+  .describe("Only the limits to change. The others stay as they are.")
+
+const sizing = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("contracts"),
+    contracts: z.int().min(1).max(1_000_000),
+  }),
+  z.strictObject({
+    kind: z.literal("percent"),
+    percent: z.number().min(0.01).max(100).describe("Percent of the account."),
+  }),
+  z.strictObject({
+    kind: z.literal("dollars"),
+    dollars: z.number().min(0.01).max(1_000_000),
+  }),
+  z.strictObject({
+    kind: z.literal("kelly"),
+    fraction: z
+      .number()
+      .min(0.0001)
+      .describe("Share of the Kelly stake, 0.5 for half."),
+  }),
+])
+
+const testDays = {
+  dataset: z
+    .string()
+    .max(100)
+    .describe("The id of a dataset, from backtest_setup."),
+  reactionSeconds: z
+    .number()
+    .min(0)
+    .max(60)
+    .default(1)
+    .describe("Time between the signal and the order."),
+  by: z
+    .enum(["bot", "hand"])
+    .default("bot")
+    .describe(
+      "Who would trade it. By hand is slower and never waits in the book."
+    ),
+  account: z
+    .strictObject({
+      startDollars: z.number().min(0.01).max(1_000_000_000).default(100),
+      sizing: sizing.default({ kind: "kelly", fraction: 0.5 }),
+      mostContracts: z
+        .int()
+        .min(1)
+        .nullable()
+        .default(null)
+        .describe("Most contracts in one order. Null for no bound."),
+    })
+    .prefault({})
+    .describe("What the same trades make of a sum of money."),
+  checks: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Also say how far the result can be trusted: luck, old signals, later and worse fills. Takes three times as long."
+    ),
+}
+
+export const CAPABILITIES = {
+  /* The market */
+  markets_list: capability({
+    title: "List open contracts",
+    description:
+      "Kalshi's open contracts on a coin, with strike, best prices, volume and close time. Use it to find a ticker.",
+    needs: "live",
+    effect: "read",
+    input: z.strictObject({
+      coin,
+      kind: z
+        .enum(["updown", "above", "range"])
+        .default("updown")
+        .describe(
+          "updown: 15-minute up or down. above: hourly price levels, Bitcoin only. range: hourly ranges, Bitcoin only."
+        ),
+      events: z
+        .int()
+        .min(1)
+        .max(3)
+        .default(1)
+        .describe("How many closing times, the nearest first."),
+    }),
+  }),
+  market_read: capability({
+    title: "Read one contract",
+    description:
+      "The order book and the latest trades of one contract, as they are on Kalshi now.",
+    needs: "live",
+    effect: "read",
+    input: z.strictObject({
+      ticker,
+      trades: z.int().min(0).max(200).default(30),
+    }),
+  }),
+  coin_history: capability({
+    title: "Read the price of a coin",
+    description:
+      "The price of Bitcoin or another coin now and over the last minutes or hours: the price at the end of each step. To show it, use chart_draw.",
+    needs: "live",
+    effect: "read",
+    input: z.strictObject({
+      coin,
+      minutes: z.int().min(1).max(1_560).default(60),
+      stepMinutes: z.int().min(1).max(240).default(5),
+    }),
+  }),
+  signals_now: capability({
+    title: "Read the newest odds and calls",
+    description:
+      "ktrader's newest odds for every open contract, beside Kalshi's price, with the call: trade or wait, and why. Written once a minute.",
+    needs: "journal",
+    effect: "read",
+    input: z.strictObject({
+      minutes: z.int().min(1).max(10).default(2),
+    }),
+  }),
+  flow_history: capability({
+    title: "Read order flow",
+    description:
+      "What small and big orders did in finished markets, by size and by day, and the biggest orders.",
+    needs: "journal",
+    effect: "read",
+    input: nothing,
+  }),
+  news_read: capability({
+    title: "Read news and the calendar",
+    description:
+      "Headlines that can move Bitcoin and the scheduled releases to come, such as inflation and the Fed.",
+    needs: "live",
+    effect: "read",
+    input: nothing,
+  }),
+  chart_draw: capability({
+    title: "Draw a chart",
+    description:
+      "Draws a time chart for the owner in the conversation. Name the data and the server fills in the numbers: the price of a coin with averages, bands, RSI and volatility, a contract's price and volume, the odds of ktrader and Kalshi, or a bot's profit. Answers with a summary of what the chart shows.",
+    needs: "live",
+    effect: "read",
+    input: chartInput,
+  }),
+
+  /* The record */
+  journal_read: capability({
+    title: "Read the journal",
+    description:
+      "Past predictions with their results, how good the odds were, and big orders against small ones.",
+    needs: "journal",
+    effect: "read",
+    input: z.strictObject({
+      show: z
+        .enum(["scored", "calls", "all"])
+        .default("scored")
+        .describe(
+          "scored: one for each contract. calls: only those that said trade. all: every minute."
+        ),
+      before: z
+        .string()
+        .max(300)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(200).default(40),
+    }),
+  }),
+  lab_read: capability({
+    title: "Read the lab",
+    description:
+      "The score of every source of odds and how much weight past results give to ktrader's own.",
+    needs: "journal",
+    effect: "read",
+    input: nothing,
+  }),
+
+  /* Strategies and backtests */
+  strategies_list: capability({
+    title: "List strategies",
+    description:
+      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores.",
+    needs: "backtest",
+    effect: "read",
+    input: nothing,
+  }),
+  strategy_read: capability({
+    title: "Read a strategy's rule",
+    description:
+      "The full rule behind one strategy: when it buys, how, how much and when it sells.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({ strategy }),
+  }),
+  backtest_setup: capability({
+    title: "Read what backtests can use",
+    description:
+      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules.",
+    needs: "backtest",
+    effect: "read",
+    input: nothing,
+  }),
+  backtest_run: capability({
+    title: "Run a backtest",
+    description:
+      "Replays a strategy or a new rule on the open days and answers with the result. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. Give either strategy or rule.",
+    needs: "backtest",
+    effect: "study",
+    input: z.strictObject({
+      ...testDays,
+      strategy: strategy.optional(),
+      rule: ruleSchema.optional().describe("A new rule, whole."),
+      lastDays: z
+        .int()
+        .min(1)
+        .max(365)
+        .default(30)
+        .describe("How many of the newest open days."),
+    }),
+  }),
+  backtest_look: capability({
+    title: "Use the one look at the locked weeks",
+    description:
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever. The owner has to approve it.",
+    needs: "backtest",
+    effect: "record",
+    saidAs: ["run"],
+    input: z.strictObject({
+      ...testDays,
+      ruleId: z
+        .string()
+        .max(200)
+        .describe("The id of a committed rule, from backtest_setup."),
+    }),
+  }),
+  rule_commit: capability({
+    title: "Save a rule and make it final",
+    description:
+      "Saves a rule under a name and makes it final: it can never be changed after that. The owner has to approve it. Give either strategy or rule.",
+    needs: "backtest",
+    effect: "record",
+    saidAs: ["commit"],
+    input: z.strictObject({
+      name: z.string().trim().min(1).max(80),
+      strategy: strategy.optional(),
+      rule: ruleSchema.optional(),
+    }),
+  }),
+  rule_delete: capability({
+    title: "Delete a saved rule",
+    description:
+      "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on. The owner has to approve it.",
+    needs: "backtest",
+    effect: "record",
+    saidAs: ["remove"],
+    input: z.strictObject({
+      ruleId: z.string().min(1).max(200),
+    }),
+  }),
+
+  /* The bots */
+  accounts_read: capability({
+    title: "Read both accounts",
+    description:
+      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by.",
+    needs: "practice_bot",
+    effect: "read",
+    input: nothing,
+  }),
+  bot_status: capability({
+    title: "Read a bot's status",
+    description:
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, and whether another version is ready.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ side }),
+  }),
+  bot_history: capability({
+    title: "Read a bot's trades",
+    description:
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      side,
+      run: z
+        .string()
+        .max(120)
+        .nullable()
+        .default(null)
+        .describe("Null for the newest."),
+      before: z
+        .string()
+        .max(300)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before.'),
+      check: z
+        .union([z.boolean(), z.literal("all")])
+        .default(false)
+        .describe(
+          "Also prove that the signal log was never changed. true goes on from the last check, and all reads every line, which is slow."
+        ),
+    }),
+  }),
+  bot_activity: capability({
+    title: "Read a bot's live log",
+    description: "The newest lines of what a bot is doing, newest first.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ side, most: z.int().min(1).max(200).default(50) }),
+  }),
+  bot_start: capability({
+    title: "Start the bot",
+    description:
+      "Asks the owner to start a bot on the strategy assigned to it. Nothing starts until the owner approves. While the bot on paper is on the paper run, this ends that run for good: to go on with it use bot_start_paper_run.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["turn", "on", "trade", "trading", "enable", "launch"],
+    input: z.strictObject({
+      side,
+      minutes: z
+        .int()
+        .min(1)
+        .max(527_040)
+        .nullable()
+        .default(null)
+        .describe("How long. Null until the owner stops it."),
+    }),
+  }),
+  bot_stop: capability({
+    title: "Stop the bot",
+    description:
+      "Asks the owner to stop a bot. For an emergency tell the owner that Stop on the Bot page works at once.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["turn", "off", "halt", "disable"],
+    input: z.strictObject({
+      side,
+      sells: z
+        .boolean()
+        .optional()
+        .describe(
+          "On paper only: whether it sells what it holds. Left out, as it is set."
+        ),
+    }),
+  }),
+  bot_set_limits: capability({
+    title: "Change the limits",
+    description:
+      "Asks the owner to change one or more limits of a bot. The others stay.",
+    needs: "practice_bot",
+    effect: "setting",
+    saidAs: ["set", "limit", "update"],
+    input: z.strictObject({ side, limits }),
+  }),
+  bot_set_money: capability({
+    title: "Change the size of the trades",
+    description:
+      "Asks the owner to change how much a bot puts into each trade and, on paper, to open a new account. What is left out stays.",
+    needs: "practice_bot",
+    effect: "setting",
+    saidAs: ["set", "money", "update"],
+    input: z.strictObject({
+      side,
+      sizing: sizing.optional(),
+      minTradeDollars: z.number().min(0).max(1_000_000).optional(),
+      maxTradeDollars: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .nullable()
+        .optional()
+        .describe("Null for no largest trade."),
+      minTradePercent: percent,
+      maxTradePercent: percent,
+      followsEdge: z
+        .strictObject({
+          follows: z.boolean().optional(),
+          priorOrders: z
+            .int()
+            .min(0)
+            .max(1_000_000)
+            .optional()
+            .describe(
+              "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
+            ),
+          halfLifeDays: z
+            .int()
+            .min(1)
+            .max(36_500)
+            .optional()
+            .describe("Days until a result counts half."),
+        })
+        .optional()
+        .describe(
+          "Whether a Kelly stake follows the edge that the bot's own trades bring in."
+        ),
+      paperAccountDollars: z
+        .number()
+        .positive()
+        .max(1_000_000)
+        .optional()
+        .describe("On paper only: opens a new account with this much."),
+      limits: limits.optional(),
+    }),
+  }),
+  bot_start_paper_run: capability({
+    title: "Start the paper run",
+    description:
+      "Asks the owner to start the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["begin"],
+    input: nothing,
+  }),
+  bot_assign_strategy: capability({
+    title: "Assign a strategy",
+    description:
+      "Asks the owner to put a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
+    needs: "practice_bot",
+    effect: "strategy",
+    saidAs: ["use", "switch", "change"],
+    input: z.strictObject({ side, strategy }),
+  }),
+  bot_assign_strategies: capability({
+    title: "Assign several strategies",
+    description:
+      "Asks the owner to put several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. On paper it ends a paper run for good.",
+    needs: "practice_bot",
+    effect: "strategy",
+    saidAs: ["use", "switch", "change", "set"],
+    input: z.strictObject({ side, strategies }),
+  }),
+  bot_start_over: capability({
+    title: "Start over on paper",
+    description:
+      "Asks the owner to start the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status, each with the input for this. It ends the run there is.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["restart", "begin", "again", "reset", "best", "setup"],
+    input: z
+      .strictObject({
+        strategy: strategy.optional(),
+        strategies: strategies.optional(),
+      })
+      .refine(
+        (one) =>
+          (one.strategy === undefined) !== (one.strategies === undefined),
+        "Name one strategy, or several under strategies. Not both."
+      ),
+  }),
+  bot_clear_order: capability({
+    title: "Give up a lost order",
+    description:
+      "Asks the owner to give up an order that nobody can find, so that its market can trade again.",
+    needs: "practice_bot",
+    effect: "record",
+    saidAs: ["clear"],
+    input: z.strictObject({
+      side,
+      clientId: z
+        .string()
+        .min(1)
+        .max(200)
+        .describe("The clientId of an open order in bot_status."),
+    }),
+  }),
+  bot_move: capability({
+    title: "Move the bots to another version",
+    description:
+      "Asks the owner to move both bots to a version that is ready on their server. bot_status lists the ready ones.",
+    needs: "practice_bot",
+    effect: "power",
+    saidAs: ["update", "upgrade"],
+    input: z.strictObject({
+      commit: z.string().regex(/^[0-9a-f]{40}$/),
+      paper: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe("Strategy version for paper from then on. Null keeps it."),
+      real: z.string().max(200).nullable().default(null),
+    }),
+  }),
+  own_price_save: capability({
+    title: "Note your own price",
+    description:
+      "Asks the owner to note, or to remove, what they paid for a contract they bought by hand. No order is placed.",
+    needs: "practice_bot",
+    effect: "record",
+    saidAs: ["save"],
+    input: z.strictObject({
+      ticker,
+      contract: z.enum(["yes", "no"]),
+      cents: z
+        .number()
+        .gt(0)
+        .lt(100)
+        .nullable()
+        .describe("Null removes the note."),
+    }),
+  }),
+
+  /* The app itself */
+  settings_read: capability({
+    title: "Read your settings",
+    description:
+      "The settings kept in the account: the bankroll and how careful suggestions are.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  settings_save: capability({
+    title: "Change your settings",
+    description:
+      "Asks the owner to change the bankroll that suggestions are sized for, or how careful they are.",
+    needs: "signed_in",
+    effect: "setting",
+    saidAs: ["save", "update", "set"],
+    input: z
+      .strictObject({
+        bankrollDollars: z.number().positive().max(10_000_000).optional(),
+        risk: z.enum(["careful", "standard"]).optional(),
+      })
+      .refine(
+        ({ bankrollDollars, risk }) =>
+          bankrollDollars !== undefined || risk !== undefined,
+        "Give at least one setting."
+      ),
+  }),
+  system_health: capability({
+    title: "Check that everything runs",
+    description:
+      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  kalshi_check: capability({
+    title: "Check the connection to Kalshi",
+    description:
+      "Whether the saved Kalshi key works from this deployment. Reports facts, never values.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  job_run: capability({
+    title: "Run a scheduled job now",
+    description:
+      "Asks the owner to start one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
+    needs: "signed_in",
+    effect: "power",
+    saidAs: ["start"],
+    input: z.strictObject({
+      job: z.enum([
+        "minute",
+        "news",
+        "history",
+        "nights",
+        "archive",
+        "record",
+        "pack",
+        "repair",
+        "scores",
+      ]),
+    }),
+  }),
+  approvals_list: capability({
+    title: "List what waits for approval",
+    description:
+      "What was asked of the owner lately and what came of it. Only the owner can approve, in the web app.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+} as const satisfies Record<string, CapabilityContract>
+
+export type CapabilityName = keyof typeof CAPABILITIES
+/** What a handler gets: the input after the checks, with the defaults filled in. */
+export type InputOf<Name extends CapabilityName> = z.output<
+  (typeof CAPABILITIES)[Name]["input"]
+>
+export type NamesWith<E> = {
+  [Name in CapabilityName]: (typeof CAPABILITIES)[Name]["effect"] extends E
+    ? Name
+    : never
+}[CapabilityName]
+
+/** Those that only write down a request, and those that answer at once. */
+export type ChangeName = NamesWith<Asking>
+export type ReaderName = Exclude<CapabilityName, ChangeName>
+
+export const isChange = (name: CapabilityName): name is ChangeName =>
+  asksFirst(CAPABILITIES[name].effect)
+
+export const isCapabilityName = (name: string): name is CapabilityName =>
+  Object.hasOwn(CAPABILITIES, name)
+
+export const NAMES = Object.keys(CAPABILITIES) as CapabilityName[]
+
+let all: readonly Listed[] | null = null
+/** All of them as JSON, in the order above. Worked out once. */
+export const listAll = (): readonly Listed[] =>
+  (all ??= NAMES.map((name) => listed(name, CAPABILITIES[name])))

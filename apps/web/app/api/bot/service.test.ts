@@ -50,7 +50,7 @@ import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
 import type { BotCommand, BotReading } from "../../bot/api"
-import { setupWords } from "../../bot/best-setup"
+import { setupWords } from "../../bot/setup-words"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { keptRef, type SetLeg } from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"

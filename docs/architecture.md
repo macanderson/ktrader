@@ -24,17 +24,20 @@ flowchart LR
   core["@ktrader/core<br/>odds, signals, rules, simulator"] -.-> worker & cron & bot
 ```
 
-| Package           | Owns                                                                                  | May import                    |
-| ----------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
-| `packages/core`   | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
-| `packages/kalshi` | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
-| `packages/feeds`  | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
-| `packages/live`   | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
-| `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
-| `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
-| `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
+| Package                 | Owns                                                                                  | May import                    |
+| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
+| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
+| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
+| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
+| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
+| `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
+| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
+| `packages/capabilities` | What the backend can do, as contracts. The rules of an approval                       | core                          |
+| `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
+| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
+| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
+| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
+| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -439,6 +442,10 @@ against the test on the same coin (`liveByPart` in
 `packages/core/src/strategy/compare.ts`), never against another coin's. A backtest counts
 for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
+## The agent
+
+`docs/agent.md` describes it, with MCP, the command line and the approval of changes.
+
 ## Records and learning
 
 Every minute a scheduled job writes a `Prediction` for each contract being
@@ -552,7 +559,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
-`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` does
+`CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
+`AGENT_ACCESS_TOKEN` (`docs/agent.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
 sits in the app's frame, which opens the live stream.
@@ -722,6 +730,9 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
+| `OPENROUTER_API_KEY`, `STELLA_URL`, `STELLA_TOKEN`    | web      | The in-app agent (`docs/agent.md`)                 |
+| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
+| `AGENT_MODELS`, `AGENT_TURN_LIMIT_USD`                | web      | Other models, or another limit for one message     |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

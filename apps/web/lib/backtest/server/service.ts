@@ -578,6 +578,10 @@ export async function finishRun(
               start: body.end.account.start,
               end: body.end.account.end,
               days: body.end.account.days,
+              // Null says that there were too few days to score, missing that nobody worked it out.
+              ...(body.end.account.kScores !== undefined && {
+                kScores: body.end.account.kScores,
+              }),
             },
           }),
         }

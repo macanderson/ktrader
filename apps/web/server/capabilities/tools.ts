@@ -1,0 +1,67 @@
+/**
+ * Everything the handlers reach the outside with. One object, so that a test hands in its
+ * own and no handler opens a store, a clock or a connection by itself.
+ */
+import { randomUUID } from "node:crypto"
+
+import { getDb, getDocuments } from "@ktrader/db"
+import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import { KalshiRest } from "@ktrader/kalshi/rest"
+import { createMinuteHistories } from "@ktrader/live/history"
+
+import { deployedJobsHealth } from "../../app/api/jobs/health/health"
+import { deployedCheck } from "../../app/api/kalshi/check/check"
+import { deployedRecorderHealth } from "../../app/api/recorder/health/health"
+import type { BotTools } from "../../app/api/bot/service"
+import { botTools } from "../../app/api/bot/tools"
+import type { BotSide } from "../../app/bot/side"
+import type { BacktestTools } from "../../lib/backtest/server/service"
+
+import { startJob } from "./job"
+
+export interface Tools {
+  store: DocumentStore
+  openDb(): Promise<Db | null>
+  now(): number
+  newId(): string
+  env: Readonly<Record<string, string | undefined>>
+  bot(side: BotSide): Promise<BotTools>
+  backtest: BacktestTools
+  rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
+  /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
+  history: ReturnType<typeof createMinuteHistories>
+  /** The three checks, each as its own address answers. */
+  checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
+  startJob: typeof startJob
+}
+
+// Kept between requests: they remember what no longer changes and how much may be asked.
+const rest = new KalshiRest()
+const history = createMinuteHistories(rest)
+
+export function openTools(viewer: Viewer): Tools {
+  const now = (): number => Date.now()
+  return {
+    store: getDocuments(),
+    openDb: getDb,
+    now,
+    newId: randomUUID,
+    env: process.env,
+    bot: (side) => botTools(side, viewer),
+    backtest: {
+      store: getDocuments(),
+      database: getDb,
+      viewer,
+      now,
+      newId: randomUUID,
+    },
+    rest,
+    history,
+    checks: {
+      jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
+      recorder: deployedRecorderHealth,
+      kalshi: deployedCheck,
+    },
+    startJob,
+  }
+}
