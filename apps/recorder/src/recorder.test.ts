@@ -278,6 +278,10 @@ async function flowing(test: Running): Promise<void> {
   }, "everything to flow")
 }
 
+/** Whether a stream has a file for the hour that the clock shows. */
+const hasHour = ({ dataDir, clock }: Running, stream: string): boolean =>
+  existsSync(join(dataDir, "wal", `${hourOf(clock.now())}.${stream}.ndjson`))
+
 const logged = (test: Running, text: string): boolean =>
   test.logs.some((line) => line.includes(text))
 
@@ -498,6 +502,32 @@ describe("the recorder as a whole", () => {
     ).toBe(true)
     // The lock is the other one's now and stays.
     expect(existsSync(join(test.dataDir, "lock", "owner.json"))).toBe(true)
+  })
+
+  it("stops to be started again when the clock was far ahead and is right again", async () => {
+    const test = await run()
+    test.clock.jump(2 * DAY)
+    await until(
+      () => test.recorder.health().ts > START + DAY && hasHour(test, "INDEX"),
+      "the recorder to follow the clock"
+    )
+    test.clock.jump(-2 * DAY)
+    expect(await test.recorder.stopped).toBe("the clock was set back")
+    // Whoever starts next goes on with the right time and is not held up by the lock.
+    const next = await test.again()
+    const health = next.health()
+    expect(health.recording).toBe(true)
+    expect(health.ts).toBeLessThan(START + DAY)
+  })
+
+  it("goes on when the clock is only set right by some seconds", async () => {
+    const test = await run()
+    await flowing(test)
+    test.clock.jump(-5_000)
+    await flowing(test)
+    test.clock.jump(11_000)
+    await flowing(test)
+    expect(test.recorder.health().recording).toBe(true)
   })
 })
 
