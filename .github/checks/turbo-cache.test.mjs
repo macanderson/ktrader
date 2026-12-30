@@ -15,8 +15,16 @@
  *   seen. Name the folder that holds them all, as "recorder#test" does.
  */
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join, normalize } from "node:path"
 import { describe, it } from "node:test"
 
@@ -234,5 +242,85 @@ describe("the paths that lead out of a package", () => {
     assert.deepEqual(read('import { b } from "../../../../../elsewhere/b"'), [])
     // A line of code that a test hands to a rule, not a path that it opens.
     assert.deepEqual(read(`'const b = await import("../../../b/lib/y")'`), [])
+  })
+})
+
+describe("the steps that keep turbo's results", () => {
+  const CI = ".github/workflows/ci.yml"
+  const steps = readFileSync(join(ROOT, CI), "utf8").split(/^ {6}- /m)
+  /** @param {string} name */
+  const step = (name) => {
+    const [found, ...more] = steps.filter((text) =>
+      text.startsWith(`name: turbo-cache, ${name}\n`)
+    )
+    assert.ok(
+      found && more.length === 0,
+      `${CI} needs one step "turbo-cache, ${name}".`
+    )
+    return found
+  }
+
+  it("write on main only, so that no branch hands its results to another", () => {
+    for (const name of ["keep only what this run used", "write"])
+      assert.match(step(name), /^ {8}if: github\.event_name == 'push'$/m)
+    assert.doesNotMatch(step("read"), /^ {8}if:/m)
+    // `actions/cache` itself writes at the end of every job, also on a branch.
+    assert.equal(steps.filter((text) => /actions\/cache@/.test(text)).length, 0)
+  })
+
+  it("read only what the same machine and the same Node made", () => {
+    assert.match(
+      step("the name of what is kept"),
+      /name=turbo-\$RUNNER_OS-\$RUNNER_ARCH-node-\$\(node --version\)-/
+    )
+    const name = "${{ steps.kept.outputs.name }}"
+    assert.ok(step("read").includes(`restore-keys: ${name}\n`))
+    for (const one of ["read", "write"])
+      assert.ok(step(one).includes(`key: ${name}\${{ github.sha }}\n`))
+  })
+
+  it("drop what the run did not use, and nothing when turbo does not answer", () => {
+    const [, script = ""] = step("keep only what this run used").split(
+      "run: |\n"
+    )
+    const folder = mkdtempSync(join(tmpdir(), "turbo-cache-"))
+    /** What is left of three results when the run used these. @param {string} answer */
+    const left = (answer) => {
+      const cache = join(folder, ".turbo/cache")
+      rmSync(cache, { recursive: true, force: true })
+      mkdirSync(cache, { recursive: true })
+      for (const hash of ["aaaa", "bbbb", "cccc"])
+        for (const end of ["-meta.json", ".tar.zst"])
+          writeFileSync(join(cache, hash + end), "")
+      const { status } = spawnSync(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          `pnpm() { ${answer}; }\n${script.replace(/\$\{\{.*?\}\}/g, "x")}`,
+        ],
+        { cwd: folder, env: { ...process.env, RUNNER_TEMP: folder } }
+      )
+      return { status, left: readdirSync(cache).sort().join(" ") }
+    }
+    const all =
+      "aaaa-meta.json aaaa.tar.zst bbbb-meta.json bbbb.tar.zst cccc-meta.json cccc.tar.zst"
+    try {
+      assert.deepEqual(
+        left(`echo '{"tasks":[{"hash":"aaaa"},{"hash":"cccc"}]}'`),
+        {
+          status: 0,
+          left: "aaaa-meta.json aaaa.tar.zst cccc-meta.json cccc.tar.zst",
+        }
+      )
+      for (const answer of ["false", `echo '{"tasks":[]}'`]) {
+        const result = left(answer)
+        assert.notEqual(result.status, 0)
+        assert.equal(result.left, all)
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })
