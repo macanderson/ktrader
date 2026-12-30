@@ -23,6 +23,10 @@ export const MAY_IMPORT = {
   "packages/contracts": ["core", "kalshi", "feeds"],
   "packages/billing": ["core", "db"],
   "packages/vault": ["core", "db", "kalshi"],
+  // Contracts of what the backend can do. No storage, so that every surface can read them.
+  "packages/capabilities": ["core"],
+  // Stella and OpenRouter. It knows nothing of trading.
+  "packages/agent": [],
 
   // No contracts: a page never holds a model or a strategy.
   "apps/web": [
@@ -35,7 +39,11 @@ export const MAY_IMPORT = {
     "recorder",
     "billing",
     "vault",
+    "capabilities",
+    "agent",
   ],
+  // It knows the web app's address and nothing else of this repository.
+  "apps/cli": [],
   "apps/engine": ["core", "contracts", "kalshi", "feeds", "live", "db"],
   // Neither Kalshi nor a model: it only passes on what the engine has published.
   "apps/stream": ["core", "db"],
