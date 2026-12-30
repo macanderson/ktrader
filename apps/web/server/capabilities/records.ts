@@ -26,6 +26,7 @@ import { standingWords } from "../../app/strategies/standing-words"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { missingSettings } from "../../lib/setup"
 
+import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
 import { plainMarkets } from "./bot-sets"
@@ -47,7 +48,7 @@ import {
   plainTrade,
   plainTradeStats,
 } from "./plain"
-import { readApprovals } from "./store"
+import { readChanges } from "./store"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -198,6 +199,7 @@ export const recordReaders: Pick<
   | "bot_history"
   | "bot_activity"
   | "settings_read"
+  | "agent_settings_read"
   | "system_health"
   | "kalshi_check"
   | "approvals_list"
@@ -447,15 +449,47 @@ export const recordReaders: Pick<
     })
   },
 
-  async system_health(_, { tools: { checks, env } }) {
-    const [jobs, recorder] = await Promise.all([
+  async agent_settings_read(_, { viewer, tools }) {
+    const { used, providers, claudes, isLive, lacks } = await showAgent({
+      ...tools,
+      viewer,
+    })
+    return yes({
+      used,
+      providers: Object.fromEntries(
+        Object.entries(providers).map(([id, { key, ...provider }]) => [
+          id,
+          { ...provider, key: key.state },
+        ])
+      ),
+      anthropicModels: claudes.map(({ id, name, efforts }) => ({
+        id,
+        name,
+        efforts,
+      })),
+      modelsAreFrom: isLive ? "Anthropic" : "ktrader's own short list",
+      lacks,
+    })
+  },
+
+  async system_health(_, { viewer, tools }) {
+    const { checks, env } = tools
+    const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
+      readAgent({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
-      agentLacks: missingForAgent(env),
+      agentLacks: [
+        ...missingForAgent(env),
+        ...(agent.providers[agent.used].key === null
+          ? [
+              "A key for its model. The owner enters it in the settings, under Agent.",
+            ]
+          : []),
+      ],
       switchedOff: missingSettings(env).map(({ title, variables }) => ({
         title,
         variables,
@@ -465,19 +499,21 @@ export const recordReaders: Pick<
 
   kalshi_check: async (_, { tools }) => yes(await found(tools.checks.kalshi)),
 
-  async approvals_list(_, { viewer, tools }) {
+  async approvals_list({ before }, { viewer, tools }) {
+    const page = await readChanges(tools.store, viewer, before)
+    if (page === null)
+      return no(
+        404,
+        "no_page",
+        'There is no such page. Take "older" from the answer before, as it is.'
+      )
     const now = tools.now()
-    const approvals = await readApprovals(tools.store, viewer)
     return yes({
-      approvals: approvals
-        .slice(-20)
+      older: page.older,
+      approvals: [...page.approvals]
         .reverse()
         .map((one) => cardOf(one, now))
-        .map(({ askedTs, endsTs, ...card }) => ({
-          ...card,
-          asked: at(askedTs),
-          ends: at(endsTs),
-        })),
+        .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },
 }

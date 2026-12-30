@@ -1,15 +1,15 @@
 # The in-app agent
 
 The owner asks in plain words, in a panel on every page. The agent reads everything the
-backend knows, draws charts, and runs the bots: it starts and stops them, chooses their
-strategies and versions, and sets their money and limits. What was recorded, a permission
-and moving money out stay with the owner: there it can only ask.
+backend knows, draws charts, and does whatever the app can do, at once and without asking.
+Two guards bind it: it cannot send money to anybody else, and it gives the bot with real
+money only our best strategies.
 
 ```mermaid
 flowchart LR
   panel["Panel in the web app"] -->|message| turn["/api/agent/turn"]
   turn <-->|"loop: what to do next"| stella["Stella server"]
-  turn -->|"cheapest model that fits"| router[OpenRouter]
+  turn -->|"one model, one effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
   turn --> invoke
   mcp["/api/mcp"] --> invoke
   http["/api/capabilities"] --> invoke
@@ -17,72 +17,100 @@ flowchart LR
   registry["packages/capabilities<br/>one contract each"] -.-> invoke
   invoke["invoke()"] -->|read| data[("Storage, Kalshi")]
   invoke -->|change| card["Change, written down"]
-  card -->|"a bot or a setting: at once"| carry["carry()"] --> data
-  card -->|"a record: waits"| approve["approve()"] --> carry
-  owner["The owner's yes"] --> approve
+  card --> carry["carry()"] --> data
 ```
 
 | Part                              | Its one job                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `packages/capabilities`           | The contracts: name, words, input, effect. The rules of an approval and of a yes. No storage            |
-| `packages/agent`                  | One turn: Stella's protocol, OpenRouter, the choice of model. Knows nothing of trading or storage       |
+| `packages/capabilities`           | The contracts: name, words, input, effect. The log of changes (`approval.ts`). No storage               |
+| `packages/agent`                  | One turn: Stella's protocol and the APIs of Anthropic and OpenAI. Knows nothing of trading or storage   |
 | `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`) |
-| `apps/web/server/agent`           | The prompt, the settings, and a turn put together                                                       |
+| `apps/web/server/agent`           | The prompt, the provider with its key, and a turn put together                                          |
 | `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                     |
 | `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                               |
 
 ## Add something the backend can do
 
 1. Add the contract to `packages/capabilities/src/registry.ts` with one effect of
-   `CapabilityEffect` in `packages/core/src/platform/capability.ts`. The effects on `PERSON_ONLY`
-   there ask the owner first: `permission`, `money` and `record`. The others happen at once.
-2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing.
-3. One that answers at once also goes onto `WITHOUT_ASKING` in `may-call.ts`, by hand.
+   `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
+   anybody but the account's owner, or lets anybody else take it, has the effect `money`.
+2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that
+   puts a strategy on a bot asks `notOurBest` in `bot-runs.ts` first.
 
 The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
 a command of the bot or a scheduled job has no capability.
 
-## What happens at once, and what waits for a yes
+## The two guards, and nothing else
 
-| Effect                          | An agent                                                       |
-| ------------------------------- | -------------------------------------------------------------- |
-| `read`, `study`                 | Gets the answer                                                |
-| `setting`, `strategy`, `power`  | Makes the change at once, with real money and on paper         |
-| `permission`, `money`, `record` | Writes a request down, and only the owner's yes carries it out |
+| An agent cannot                                                     | Where it is refused                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Send the owner's money to anybody else                              | `callProblem` in core: the effect `money` is `PERSON_ONLY`                |
+| Give the bot with real money a strategy that is not one of our best | `notOurBest` in `bot-runs.ts`, which asks `isOurBest` in `setup-parts.ts` |
 
-- `invoke()` writes every change down before it is made, whoever asks, and `carry()` makes it
-  and notes what came of it. `approvals_list` reads the list. A change that cannot be written
-  down is not made.
-- `approve()` is the only code that answers a request. Only the approvals route and the owner's
-  own message reach it, and `boundary.test.ts` fails when anything else imports it. No model,
-  tool, MCP client or command has a way to answer a request.
-- `callProblem` in core, the rule of `docs/shepherd.md`, is asked on every way in (`may-call.ts`). The
-  agent, MCP, the CLI and HTTP are agents there. The owner who says yes is a person. So a request
-  that slipped past the list would still be refused.
-- **An instruction is never an approval.** "Delete that paper run" makes a card. The
-  answer comes after it: the button, or a clear yes in the next message.
-- **A yes in words counts** only when all of this holds: the card was on the owner's screen, it is
-  the only one that waits in this conversation, the agent of the app asked for it, and `readAnswer` in
-  `yes.ts` finds a plain yes that names nothing else. Code reads the yes, not a model. "Yes, but
-  only that one" is no yes.
-- A request ends after 10 minutes. On a yes it is worked out anew, and when anything the card said is
-  different by then, nothing happens. It is carried out once at most.
-- A card says everything that a change does, before it when it waits and after it when it does not. A start on a strategy, another strategy and a new version can
-  end the paper run for good, and the card says it with the sentence of the Bot page. `bot-runs.test.ts`
-  holds the size and the limits of each card against what is stored after the change. A card for several
-  strategies names each one with its coins, its share of the stake, and whether the share grows.
+- No capability has the effect `money` today, so there is nothing to refuse yet. A new one is refused
+  to every agent from its first day.
+- **Our best** is `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`: a rule on the contracts it was
+  tested on, in the newest version that the bot's engine can trade. `bot_status` lists them under
+  `bestSetups`. A strategy goes onto that list when its tests show that it makes more than
+  what is there, and agents can use it from then on.
+- What is on the bot with real money already stays allowed there, because a person may have chosen it. On paper
+  an agent tries any strategy. The share of each strategy, the money and the limits are free.
+- Everything else happens at once, whoever asks. Do not add an approval, a mandate or a limit for
+  agents: the owner had them and took them out.
+- **The guards bind a program that holds a token, and the agent of the panel.** Whoever uses a browser
+  that is signed in to ktrader is the owner for the server, and so is software that drives this
+  browser: `senderOf` in `apps/web/lib/owner/sender.ts` tells pages from programs, and no more. So give a
+  program the token and never that browser. With the lock open (`docs/architecture.md`, "The owner
+  lock") everybody who reaches the address is the owner.
+
+How a change is made:
+
+- `invoke()` writes every change down before it is made, and `carry()` makes it once and notes what came
+  of it. A change that cannot be written down is not made. Two at the same moment both happen.
+- **Nothing that was written down is dropped.** The oldest entries move from the list into the record
+  beside it (`fileOld` in `store.ts`): pages that are written once and never changed. `approvals_list`
+  reads the list, then the record page by page.
+- `carry()` works the change out anew first. When anything it rests on has moved since it was written
+  down, nothing happens and the caller asks again.
+- A card in the panel says everything that a change did. A start on a strategy, another strategy and a
+  new version can end the paper run for good, and the card says it with the sentence of the Bot page.
+  `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
+  A card for several strategies names each one with its coins, its share of the stake, and whether the
+  share grows.
+- What the database refuses, it refuses for everybody: a change to a part of a run, and deleting a run
+  on an exchange (`packages/db/src/deleted-runs.ts`).
 - MCP and the CLI use `AGENT_ACCESS_TOKEN`. **Whoever holds it can start and stop the bot with real
-  money**, change what it trades and set its size. Keep it like the key of the bot. The routes for approvals and
-  for the panel refuse it, and those also refuse a request from another site.
-- The Bot page works as before. A click there is the owner's own act and needs no second yes.
+  money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
+  panel refuses it, and refuses a request from another site.
 
 ## Which model answers
 
-`packages/agent/src/models.ts` gives each model a grade from 1 to 3. A turn starts at the lowest
-grade that fits the message and takes the cheapest model of that grade, by the prices that
-OpenRouter lists at that hour. When a model misuses the tools or does not answer, the turn goes on with
-the next one. OpenRouter is told not to use a provider that keeps or trains on what it is sent.
-Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_USD`.
+One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
+it cannot answer, the panel says why. Until somebody changes it, that is the newest Opus at
+Anthropic with medium effort.
+
+| Provider   | API                                  | Model                                                                  | Effort               |
+| ---------- | ------------------------------------ | ---------------------------------------------------------------------- | -------------------- |
+| Anthropic  | Anthropic's, through its own SDK     | The newest of a family (`newest:opus`) or one version. Per message too | One the model takes  |
+| OpenRouter | OpenAI's (`openai.ts`)               | One name, as OpenRouter writes it                                      | One, or none is sent |
+| Another    | Either one, at an `https://` address | One name, as the provider writes it                                    | One, or none is sent |
+
+- **Where it is chosen.** Settings, Agent (`/settings/agent`), or the capability `agent_settings_save`.
+  `server/agent/provider.ts` keeps it in `agent/<account>/provider.json`.
+- **For each message.** At Anthropic, and only there, two lists below the message pick another model and
+  effort. They belong to the conversation. A new one starts with the settings.
+- **The newest version.** The list of models comes from Anthropic and is kept for an hour, so a new
+  version answers without a change here. `KNOWN_CLAUDES` in `claude.ts` stands in while there is no key.
+- **The key.** One saved in the app goes before one in the environment. It is locked with
+  `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
+  server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
+  the page of the owner can save one. It is no input of a capability, because the log of changes
+  writes inputs down, and no answer has it.
+- **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
+  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, which cannot count what
+  has no known price.
+- OpenRouter is told not to use a provider that keeps or trains on what it is sent.
+- **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
 
 ## Set it up
 
@@ -102,12 +130,15 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
 
    | Variable               | What it is                                                                      |
    | ---------------------- | ------------------------------------------------------------------------------- |
-   | `OPENROUTER_API_KEY`   | A key of OpenRouter. Give it a credit limit there                               |
    | `STELLA_URL`           | The address of the engine, with `https://`                                      |
    | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
+   | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
-   | `AGENT_MODELS`         | Optional. Other models with their grades: `maker/model:1, maker/other:2`        |
-   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 0.50 unless set                   |
+   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 2 unless set                      |
+
+   Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
+   word and says whether that worked.
 
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, with the header
    `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
@@ -120,8 +151,9 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    node apps/cli/bin/ktrader.mjs bot_status --side paper
    ```
 
-   It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 3 means that the
-   change waits for a yes in the app.
+   It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
+   was not done, and the command says why, or that the connection broke before the answer: then
+   it says to look first, because the command may be done.
 
    `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
    in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
@@ -146,5 +178,9 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.
 
-A conversation is kept in the browser's tab and nowhere else. Changes, requests and what came of them
-are in the Blob store.
+What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
+`apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
+code reads one that nobody sorted.
+
+A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
+Blob store, below `agent/<account>/`.

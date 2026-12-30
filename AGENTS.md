@@ -28,8 +28,8 @@ customers' bots.
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
-| `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The rules of an approval. `docs/agent.md`                                                      |
-| `packages/agent`                | One turn of the in-app agent: Stella, OpenRouter, the choice of model                                                                                                            |
+| `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
+| `packages/agent`                | One turn of the in-app agent: Stella, and the model of one provider                                                                                                              |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
 | `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
@@ -116,9 +116,10 @@ for real money and for paper alike.
   another one only when a person chooses it in the web app, or when an agent changes it
   through a capability (`docs/agent.md`).
 - An agent may start, stop and restart a run, move a bot to another version, choose its
-  strategies and set its money and limits, with real money and on paper, without a yes for
-  each (the owner's decision of 30 December 2026). It does so as an act of its own that is
-  written down, never as a side effect: no merge, deploy, migration, timer or script does it.
+  strategies and set its money and limits, with real money and on paper, without a yes (the
+  owner's decision of 30 December 2026). With real money it assigns only our best strategies.
+  It does so as an act of its own that is written down, never as a side effect: no merge,
+  deploy, migration, timer or script does it.
   `pnpm bot:run` and `pnpm bot:update` write nothing down, so an agent uses the capabilities.
 - A strategy version that was published never changes. A change is a new version.
 - What a running bot reads and writes stays readable for it: documents, tables, addresses
@@ -150,7 +151,8 @@ cannot show it, do not merge.
   rule into the prompt of every agent you start.
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
-  environment variables only. A customer's Kalshi key is kept encrypted through
+  environment variables only. One exception: the key of the agent's model provider can also be
+  saved in the app, locked by `apps/web/server/agent/key.ts`. A customer's Kalshi key is kept encrypted through
   `packages/vault`: the web app may encrypt it, only `apps/bot` may decrypt it. No
   key is ever sent to a browser or written to a log.
 - **Public files.** Never put customers' data, AWS account numbers, prices before
@@ -200,12 +202,14 @@ cannot show it, do not merge.
   ends, it opens nothing new and may only close what the customer holds. Never place
   a real order in a test, a script or a check.
 - **Agent.** Whatever the backend can do has a capability in `packages/capabilities`, and
-  the agent, MCP and the CLI get it from there. A change to a bot happens at once and is written
-  down. A permission, moving money out, and a change to what was recorded only become a request.
-  Never give a model, a tool or a token a way to answer one (`docs/agent.md`). To read or run
-  the live app from a cloud session: `node apps/cli/bin/ktrader.mjs help`.
+  the agent, MCP and the CLI get it from there. ktrader runs by itself: every change happens at once
+  and is written down. Two guards bind agents, and nothing else: an agent cannot send the owner's money
+  to anybody else, and it gives the bot with real money only strategies of `BEST_SETUPS`. Do not add an
+  approval, a mandate or a limit for agents (the owner's decision of 30 December 2026,
+  `docs/agent.md`). To read or run the live app from a cloud session:
+  `node apps/cli/bin/ktrader.mjs help`.
 - **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
-  on paper can be deleted whole by a person, a run on an exchange never (the owner's decision of
+  on paper can be deleted whole, a run on an exchange never (the owner's decision of
   30 December 2026). Whatever counts, shows or trains on the signal log goes through `withoutRuns`
   in `packages/db/src/deleted-runs.ts`, or data of a deleted run comes back.
 - **The owner's choices.** Never add a limit, a lock, a waiting time, a warning or a text whose purpose is to

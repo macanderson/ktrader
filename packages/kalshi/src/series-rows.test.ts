@@ -1,13 +1,19 @@
 /**
  * A new coin, a series of another length and a series of another asset are one row
  * each, and no code changes. Here rows are added that are not in the list: Bitcoin's
- * five-minute series, a made-up coin whose index only its own 15-minute events
- * draw, and a made-up metal with daily ranges.
+ * five-minute series, a made-up coin whose index only its own 15-minute events draw, a
+ * price that closes at night, two that nothing here can follow yet, and a made-up metal
+ * with daily ranges.
  */
+import {
+  coinOf as priceCoinOf,
+  modelProblem,
+} from "@ktrader/core/pricing/volatility-coins"
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { describe, expect, it, vi } from "vitest"
 
 import { chartPlanOf, chartsFor } from "./chart"
-import { coinOf, coinOfTicker, UPDOWN_SERIES, upDownOf } from "./coins"
+import { coinOf, coinOfTicker, COINS, UPDOWN_SERIES, upDownOf } from "./coins"
 import { isChosen, optionsAmong } from "./contract-choice"
 import { factsOf } from "./contract-kinds"
 import { contractUrl } from "./links"
@@ -18,35 +24,59 @@ import {
   formatMarket,
   nextWindow,
   parseMarket,
+  pauseOf,
+  SERIES,
   windowsAround,
 } from "./tickers"
 
 vi.mock("./series-rows", async (original) => {
   const rows = await original<typeof Rows>()
+  const abc: Rows.Coin = {
+    id: "ABC",
+    name: "Abc coin",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
+    index: "ABCUSD_RTI",
+    indexDecimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
+    chart: "KXABC15M",
+    pair: "ABC",
+  }
+  const updown = (
+    series: string,
+    asset: string,
+    minutes: number,
+    title: string
+  ): Rows.KalshiSeries => ({ series, asset, kind: "updown", minutes, title })
   return {
     ...rows,
     COINS: [
       ...rows.COINS,
+      abc,
       {
-        id: "ABC",
-        name: "Abc coin",
-        index: "ABCUSD_RTI",
-        indexDecimals: 4,
-        decimals: 4,
-        chart: "KXABC15M",
+        ...abc,
+        id: "IDX",
+        class: "stock-indexes",
+        name: "Abc 100",
+        unit: "points",
+        index: "IDX",
+        tradingHours: CLOSES_AT_NIGHT,
+        chart: "KXIDX15M",
+        pair: null,
       },
+      { ...abc, id: "FAR", name: "Far", index: "FAR", source: "elsewhere" },
+      { ...abc, id: "ONE", name: "One", index: "ONE", settlesOn: "reading" },
     ],
     ASSETS: [...rows.ASSETS, { id: "TIN", name: "Tin", class: "commodities" }],
     KALSHI_SERIES: [
       ...rows.KALSHI_SERIES,
-      {
-        ...{ series: "KXBTC5M", asset: "BTC", kind: "updown" },
-        ...{ minutes: 5, title: "BTC 5 min" },
-      },
-      {
-        ...{ series: "KXABC15M", asset: "ABC", kind: "updown" },
-        ...{ minutes: 15, title: "Abc 15min" },
-      },
+      updown("KXBTC5M", "BTC", 5, "BTC 5 min"),
+      updown("KXABC15M", "ABC", 15, "Abc 15min"),
+      updown("KXIDX15M", "IDX", 15, "Abc 100 15min"),
+      updown("KXFAR15M", "FAR", 15, "Far 15min"),
+      updown("KXONE15M", "ONE", 15, "One 15min"),
       {
         ...{ series: "KXTIN", asset: "TIN", kind: "range" },
         ...{ minutes: 1440, title: "Tin price range" },
@@ -207,5 +237,117 @@ describe("a row for a kind of contract of another asset", () => {
     expect(upDownOf("KXTIN")).toBeNull()
     expect(coinOfTicker("KXTIN-27JAN0517-B31500")).toBeNull()
     expect(parseMarket("KXTIN-27JAN0517-B31500")).toBeNull()
+  })
+})
+
+describe("a row whose price is not read here yet", () => {
+  it.each([
+    ["it is made by a source that nobody reads", "FAR"],
+    ["one reading settles it, which the odds do not know", "ONE"],
+  ])("is not followed: %s", (_, id) => {
+    const series = `KX${id}15M`
+    expect(coinOf(id)).toBeNull()
+    expect(COINS.map((one) => one.id)).not.toContain(id)
+    expect(upDownOf(series)).toBeNull()
+    expect(SERIES).not.toContain(series)
+    expect(coinOfTicker(`${series}-27JAN051530-30`)).toBeNull()
+    expect(parseMarket(`${series}-27JAN051530-30`)).toBeNull()
+  })
+
+  it("gives its markets no coin and no odds, and they are not taken for Bitcoin's", () => {
+    const market = {
+      ticker: "KXFAR15M-27JAN051530-30",
+      event_ticker: "KXFAR15M-27JAN051530",
+      open_time: "2027-01-05T20:15:00Z",
+      close_time: "2027-01-05T20:30:00Z",
+      status: "active",
+      floor_strike: 512.3456,
+    }
+    const fees = { kind: "quadratic", multiplier: 1 } as const
+    const spec = specFrom(market, { fees })
+    expect(spec.kind).toBe("other")
+    expect(spec).not.toHaveProperty("coin")
+    expect(priceCoinOf(spec)).toBeNull()
+    expect(modelProblem(priceCoinOf(spec))).toMatch(/does not know which price/)
+  })
+})
+
+describe("a row for a price that closes at night", () => {
+  const index = need("KXIDX15M")
+  /** Friday, 8 January 2027, and the Monday after it. */
+  const friday = (clock: string): number => at(`2027-01-08T${clock}:00-05:00`)
+  const monday = (clock: string): number => at(`2027-01-11T${clock}:00-05:00`)
+
+  it("is grouped under the class that its row names", () => {
+    expect(factsOf("KXIDX15M-27JAN080945-45")).toMatchObject({
+      class: { id: "stock-indexes" },
+      asset: { id: "IDX", name: "Abc 100" },
+    })
+    // A row that names none is a coin's.
+    expect(factsOf("KXABC15M").class.id).toBe("crypto")
+  })
+
+  it("has contracts from the open to the close, and none in between", () => {
+    expect(currentWindow(friday("09:29"), index)).toBeNull()
+    expect(currentWindow(friday("09:30"), index)).toMatchObject({
+      ticker: "KXIDX15M-27JAN080945-45",
+      openTs: friday("09:30"),
+    })
+    expect(currentWindow(friday("15:59"), index)?.closeTs).toBe(friday("16:00"))
+    expect(currentWindow(friday("16:00"), index)).toBeNull()
+    expect(nextWindow(friday("15:50"), index).openTs).toBe(monday("09:30"))
+    expect(nextWindow(friday("16:00"), index).openTs).toBe(monday("09:30"))
+    expect(nextWindow(at("2027-01-09T12:00:00Z"), index).openTs).toBe(
+      monday("09:30")
+    )
+    expect(nextWindow(friday("09:20"), index).openTs).toBe(friday("09:30"))
+    expect(nextWindow(friday("09:31"), index).openTs).toBe(friday("09:45"))
+  })
+
+  it("follows the last contract of the day alone, and the first one from its lead on", () => {
+    const names = (now: number): string[] =>
+      windowsAround(now, 30_000, 60_000, index).map(({ ticker }) => ticker)
+    expect(names(friday("16:00"))).toEqual(["KXIDX15M-27JAN081600-00"])
+    expect(names(friday("16:02"))).toEqual([])
+    expect(names(monday("09:29"))).toEqual([])
+    expect(names(monday("09:30") - 30_000)).toEqual(["KXIDX15M-27JAN110945-45"])
+  })
+
+  it("stays closed on a holiday, and closes early on the day before", () => {
+    const eve = at("2026-12-24T12:50:00-05:00")
+    expect(currentWindow(eve, index)?.closeTs).toBe(eve + 10 * MINUTE)
+    expect(currentWindow(eve + 10 * MINUTE, index)).toBeNull()
+    // Christmas is a Friday, so the next one is on the Monday after it.
+    expect(nextWindow(eve, index).openTs).toBe(at("2026-12-28T09:30:00-05:00"))
+  })
+
+  it("says that the price is closed, and Kalshi's maintenance only of a price that is made then", () => {
+    // Thursday, 4 AM: both are true, and only one of them is over at 5 AM.
+    const night = at("2027-01-07T04:00:00-05:00")
+    expect(pauseOf(night, index)).toEqual({
+      why: "closed",
+      until: at("2027-01-07T09:30:00-05:00"),
+    })
+    expect(pauseOf(night, need("KXABC15M"))).toEqual({
+      why: "maintenance",
+      until: at("2027-01-07T05:00:00-05:00"),
+    })
+    expect(pauseOf(friday("10:00"), index)).toBeNull()
+  })
+})
+
+describe("prices around the clock", () => {
+  it("have the same contracts as each other through a whole week, and miss only the maintenance", () => {
+    const from = at("2027-01-04T05:00:00Z")
+    const closed: number[] = []
+    for (let ts = from; ts < from + 7 * 24 * HOUR; ts += 15 * MINUTE) {
+      const windows = UPDOWN_SERIES.filter(
+        ({ coin, minutes }) => coin.tradingHours === "always" && minutes === 15
+      ).map((of) => currentWindow(ts, of)?.closeTs ?? null)
+      expect(new Set(windows).size).toBe(1)
+      if (windows[0] === null) closed.push(ts)
+    }
+    expect(closed).toHaveLength(8)
+    expect(closed[0]).toBe(at("2027-01-07T03:00:00-05:00"))
   })
 })

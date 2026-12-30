@@ -15,13 +15,15 @@ import {
   addMinute,
   createVolatility,
   HISTORY_MINUTES,
-  LONGEST_GAP,
+  isOutdated,
   returnVariance,
 } from "../pricing/volatility"
 import type { MinuteClose, Volatility } from "../pricing/volatility"
 import { BITCOIN_MODEL } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import { squaredMoves } from "../readings"
+import { isTradingMinute } from "../trading-hours"
+import type { TradingHours } from "../trading-hours"
 import { createRecent } from "./recent"
 
 const SECOND = 1_000
@@ -73,12 +75,15 @@ export interface CoinPrice {
 /**
  * @param model The coin's numbers (`modelOf` in pricing/volatility-coins.ts). Left out, they are Bitcoin's.
  *   Null for a coin that has none: its price is followed, and nothing is forecast.
+ * @param tradingHours When the price is made. A minute outside of them is never kept: a weekend in which
+ *   a source repeats its last price would push all the trading before it out of the memory.
  */
 export function createCoinPrice(
-  model: CoinModel | null = BITCOIN_MODEL
+  model: CoinModel | null = BITCOIN_MODEL,
+  tradingHours: TradingHours = "always"
 ): CoinPrice {
   const forecastFrom = (closes: readonly MinuteClose[]): Volatility | null =>
-    model && createVolatility(closes, model)
+    model && createVolatility(closes, model, tradingHours)
 
   /** By source, at most one reading a second, newest last. */
   const readings = { official: [] as IndexTick[], estimate: [] as IndexTick[] }
@@ -150,7 +155,7 @@ export function createCoinPrice(
     if (last?.minute === minute && last.minutes === minutes)
       return last.volatility
     const known = minutes.filter((one) => one.ts <= minute)
-    const made = createVolatility(known, numbers)
+    const made = createVolatility(known, numbers, tradingHours)
     earlier.set(numbers, { minute, minutes, volatility: made })
     return made
   }
@@ -166,6 +171,7 @@ export function createCoinPrice(
 
   function finish(minute: MinuteClose): void {
     if (minute.ts <= (minutes.at(-1)?.ts ?? 0)) return
+    if (!isTradingMinute(tradingHours, minute.ts)) return
     minutes = [...minutes.slice(1 - MINUTES_KEPT), minute]
     // After a long gap the forecast starts again from the minutes that are known.
     volatility =
@@ -223,7 +229,10 @@ export function createCoinPrice(
       if (tick.source === "official") improve(tick.ts)
       return true
     },
-    addHistory(closes) {
+    addHistory(history) {
+      const closes = history.filter(({ ts }) =>
+        isTradingMinute(tradingHours, ts)
+      )
       const last = closes.at(-1)
       if (!last) return
       // An exchange only knows how a minute ended. What was measured here says more.
@@ -280,8 +289,7 @@ export function createCoinPrice(
         numbers === model && volatility && volatility.last.ts <= ts
           ? volatility
           : volatilityThen(numbers, ts)
-      const oldest = ts - (LONGEST_GAP + 1) * MINUTE
-      return known && known.last.ts >= oldest ? known : null
+      return known && !isOutdated(known, ts) ? known : null
     },
     windowBefore(openTs, nights) {
       const numbers = numbersAt(openTs, nights)

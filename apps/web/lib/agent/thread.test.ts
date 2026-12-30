@@ -2,15 +2,7 @@ import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { expect, it } from "vitest"
 
 import { isTurnAsked, type TurnSent } from "./conversation"
-import {
-  ask,
-  historyOf,
-  parseThread,
-  receive,
-  type Thread,
-  waitingIn,
-  withCard,
-} from "./thread"
+import { ask, historyOf, parseThread, receive, type Thread } from "./thread"
 
 const EMPTY: Thread = { id: "talk", items: [] }
 const card: ApprovalCard = {
@@ -20,9 +12,7 @@ const card: ApprovalCard = {
   details: [],
   via: "app",
   askedTs: 0,
-  endsTs: 600_000,
-  state: "waiting",
-  byAgent: false,
+  state: "running",
   outcome: null,
 }
 const after = (thread: Thread, ...sent: TurnSent[]): Thread =>
@@ -73,33 +63,66 @@ it("leaves no tool running and no empty answer when a turn ends badly", () => {
   ])
 })
 
-it("keeps one card for a request, in its newest state", () => {
-  const asked = after(EMPTY, { type: "approval", approval: card })
-  expect(waitingIn(asked, 1)).toEqual(["one"])
-  expect(waitingIn(asked, 600_000)).toEqual([])
-  const done = withCard(asked, { ...card, state: "done" }, false)
-  expect(done.items).toHaveLength(1)
-  expect(waitingIn(done, 1)).toEqual([])
-  expect(withCard(EMPTY, card, false)).toEqual(EMPTY)
+it("keeps one card for a change, in its newest state", () => {
+  const { items } = after(
+    EMPTY,
+    { type: "approval", approval: card },
+    { type: "approval", approval: { ...card, state: "done" } }
+  )
+  expect(items).toMatchObject([
+    { kind: "approval", approval: { state: "done" } },
+  ])
+})
+
+it("goes on with a conversation from before changes happened at once", () => {
+  const stored = {
+    id: "talk",
+    items: [
+      {
+        kind: "approval",
+        approval: {
+          ...card,
+          endsTs: 600_000,
+          state: "waiting",
+          byAgent: false,
+        },
+      },
+      { kind: "event", text: "The owner declined." },
+    ],
+  }
+  const thread = parseThread(JSON.stringify(stored))
+  expect(thread?.items).toHaveLength(2)
+  // An open tab of that version still names its cards.
+  expect(
+    isTurnAsked({
+      conversation: "talk",
+      message: "Go on",
+      history: historyOf(thread ?? EMPTY),
+      shown: ["one"],
+    })
+  ).toBe(true)
 })
 
 it("sends a history that the server takes, however long the talk was", () => {
   let thread = EMPTY
   for (let turn = 0; turn < 60; turn++)
-    thread = after(
-      ask(thread, "x".repeat(3_000)),
-      { type: "text", text: "y".repeat(20_000) },
-      { type: "event", text: "The owner declined." }
-    )
+    thread = after(ask(thread, "x".repeat(3_000)), {
+      type: "text",
+      text: "y".repeat(20_000),
+    })
   expect(
     isTurnAsked({
       conversation: thread.id,
       message: "Go on",
       history: historyOf(thread),
-      shown: [],
     })
   ).toBe(true)
   expect(JSON.stringify(historyOf(thread)).length).toBeLessThan(600_000)
+})
+
+it("keeps what was picked for a conversation", () => {
+  const thread = { ...EMPTY, picked: { model: "claude-opus-5-6" } }
+  expect(parseThread(JSON.stringify(thread))).toEqual(thread)
 })
 
 it("starts anew when what was stored is not a conversation", () => {

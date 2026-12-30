@@ -1,13 +1,13 @@
-import { type Candidate, catalog, type Offer } from "@ktrader/agent/models"
-import { openRouter } from "@ktrader/agent/openrouter"
+import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { getDocuments } from "@ktrader/db"
 import { waitUntil } from "@vercel/functions"
 
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked, type TurnSent } from "../../../../lib/agent/conversation"
+import { connectAgent } from "../../../../server/agent/provider"
 import { agentSettings } from "../../../../server/agent/settings"
-import { answerMessage } from "../../../../server/agent/turn"
+import { answerMessage, eventLine } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
@@ -26,23 +26,9 @@ const often = sharedLimiter({
   store: getDocuments,
 })
 
-/** Kept between messages: it reads OpenRouter's prices once an hour. */
-let offers: {
-  of: readonly Candidate[]
-  read: () => Promise<readonly Offer[]>
-} | null = null
-const offersOf = (candidates: readonly Candidate[]) => {
-  if (JSON.stringify(offers?.of) !== JSON.stringify(candidates))
-    offers = {
-      of: candidates,
-      read: catalog(candidates, { now: () => Date.now() }),
-    }
-  return offers?.read ?? (() => Promise.resolve([]))
-}
-
 /**
  * One message to the agent. The answer is a stream of server-sent events: `TurnSent`. The
- * message can approve what waits on a card, so only the owner's own page gets this far.
+ * message can change what the bots do, so only the owner's own page gets this far.
  */
 export const POST = route(
   {
@@ -52,7 +38,7 @@ export const POST = route(
     body: isTurnAsked,
     limit: { by: often },
   },
-  ({ request, viewer, body }) => {
+  async ({ request, viewer, body }) => {
     if (senderOf(request.headers) !== "this_site")
       return no(
         403,
@@ -62,26 +48,28 @@ export const POST = route(
     const read = agentSettings(process.env)
     if (!read.ok) return no(503, "agent_off", read.problem)
     const { settings } = read
+    const tools = openTools(viewer)
+    const connected = await connectAgent({ ...tools, viewer }, body)
+    if (!connected.ok) return connected
+    const { value: connection } = connected
     const gone = new AbortController()
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (event: TurnSent): void => {
           if (!gone.signal.aborted)
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
-            )
+            controller.enqueue(encoder.encode(eventLine(event)))
         }
         const work = answerMessage(
           body,
-          { viewer, tools: openTools(viewer) },
+          { viewer, tools },
           {
             stella: connectStella({
               url: settings.stellaUrl,
               token: settings.stellaToken,
             }),
-            ask: openRouter({ key: settings.openRouterKey }),
-            offers: offersOf(settings.candidates),
+            ask: askModel(connection),
+            provider: connection.provider,
             limitUsd: settings.limitUsd,
             send,
             signal: gone.signal,
@@ -99,7 +87,7 @@ export const POST = route(
           .finally(() => {
             if (!gone.signal.aborted) controller.close()
           })
-        // What the owner approved is carried out to its end, also when the page is closed.
+        // A change that began is carried out to its end, also when the page is closed.
         waitUntil(work)
       },
       cancel() {

@@ -4,6 +4,11 @@ import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
 import type { TurnAsked, TurnSent } from "../lib/agent/conversation"
+import type {
+  AgentSettingsAsked,
+  AgentSettingsShown,
+  TestShown,
+} from "../lib/agent/provider"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
@@ -82,10 +87,8 @@ const card = (): ApprovalCard => ({
   ],
   via: "app",
   askedTs: Date.now(),
-  endsTs: Date.now() + 10 * MINUTE,
-  state: "waiting",
-  byAgent: false,
-  outcome: null,
+  state: "done",
+  outcome: "Started the bot with real money.",
 })
 
 /** Answers the turns with these, one after the other, and keeps what was sent. */
@@ -98,6 +101,88 @@ async function answers(page: Page, ...turns: TurnSent[][]) {
       contentType: "text/event-stream",
       body: sent.map((one) => `data: ${JSON.stringify(one)}\n\n`).join(""),
     })
+  })
+  return asked
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+const claude = (id: string, name: string, createdTs: number) => ({
+  id,
+  name,
+  createdTs,
+  efforts: [...EFFORTS],
+  thinks: true,
+})
+const NO_KEY = { state: "none", savedTs: null } as const
+
+/** The settings of the agent, kept by the test in place of the server. No key is ever in an answer. */
+async function settings(page: Page, over: Partial<AgentSettingsShown> = {}) {
+  let shown: AgentSettingsShown = {
+    used: "anthropic",
+    providers: {
+      anthropic: {
+        api: "anthropic",
+        endpoint: "https://api.anthropic.com",
+        model: "newest:opus",
+        effort: "medium",
+        key: NO_KEY,
+      },
+      openrouter: {
+        api: "openai",
+        endpoint: "https://openrouter.ai/api/v1",
+        model: "maker/one",
+        effort: "medium",
+        key: NO_KEY,
+      },
+      other: {
+        api: "openai",
+        endpoint: "",
+        model: "",
+        effort: null,
+        key: NO_KEY,
+      },
+    },
+    claudes: [
+      claude("claude-opus-5-6", "Claude Opus 5.6", 5),
+      claude("claude-sonnet-5-6", "Claude Sonnet 5.6", 4),
+      claude("claude-opus-5-5", "Claude Opus 5.5", 3),
+    ],
+    isLive: true,
+    lacks: [],
+    ...over,
+  }
+  const asked: AgentSettingsAsked[] = []
+  await page.route("**/api/agent/settings", async (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: shown })
+    const one = route.request().postDataJSON() as AgentSettingsAsked
+    asked.push(one)
+    if (one.kind === "test")
+      return route.fulfill({
+        json: { works: true, text: "It works." } satisfies TestShown,
+      })
+    const { id, api, endpoint, model, effort, key } = one
+    const before = shown.providers[id].key
+    shown = {
+      ...shown,
+      used: id,
+      providers: {
+        ...shown.providers,
+        [id]: {
+          api,
+          endpoint,
+          model,
+          effort,
+          key:
+            key === undefined
+              ? before
+              : key === null
+                ? NO_KEY
+                : { state: "saved", savedTs: Date.UTC(2026, 11, 30) },
+        },
+      },
+    }
+    return route.fulfill({ json: shown })
   })
   return asked
 }
@@ -115,66 +200,28 @@ const say = async (page: Page, text: string): Promise<void> => {
 const openAgent = (page: Page) =>
   page.getByRole("button", { name: "Agent" }).click()
 
-test("asks before it starts the bot with real money, and takes a click for an answer", async ({
-  page,
-}) => {
-  const request = card()
-  await answers(page, [
+test("shows what it did, and keeps the conversation", async ({ page }) => {
+  const asked = await answers(page, [
     { type: "tool", id: "1", title: "Start the bot", state: "started" },
-    { type: "approval", approval: request },
+    { type: "approval", approval: card() },
     { type: "tool", id: "1", title: "Start the bot", state: "done" },
-    end("Shall I start it?"),
+    end("It is on."),
   ])
-  const answered: unknown[] = []
-  await page.route("**/api/agent/approvals", async (route) => {
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { approvals: [] } })
-    answered.push(route.request().postDataJSON())
-    return route.fulfill({
-      json: { ...request, state: "done", outcome: "Started the bot." },
-    })
-  })
   await openPractice(page, "/")
   await openAgent(page)
   await say(page, "Turn on the live money trade bot")
-  const asks = page.getByRole("region", { name: "Start the bot" })
-  await expect(asks).toContainText("Waits for your answer")
-  await expect(asks).toContainText("Real money, on your Kalshi account")
-  expect(answered).toEqual([])
-  await asks.getByRole("button", { name: "Approve" }).click()
-  await expect(asks).toContainText("Started the bot.")
-  await expect(asks.getByRole("button")).toHaveCount(0)
-  expect(answered).toEqual([{ id: "request-1", approves: true }])
-})
-
-test("sends the card along with the owner's own words", async ({ page }) => {
-  const request = card()
-  const asked = await answers(
-    page,
-    [{ type: "approval", approval: request }, end("Shall I start it?")],
-    [
-      {
-        type: "approval",
-        approval: { ...request, state: "done", outcome: "Started the bot." },
-      },
-      { type: "event", text: "The owner approved it." },
-      end("It is on."),
-    ]
-  )
-  await openPractice(page, "/")
-  await openAgent(page)
-  await say(page, "Turn on the live money trade bot")
-  await expect(page.getByText("Shall I start it?")).toBeVisible()
-  await say(page, "Yes, go ahead")
-  await expect(page.getByText("It is on.")).toBeVisible()
-  expect(asked.map(({ shown }) => shown)).toEqual([[], ["request-1"]])
-  await expect(page.getByRole("region", { name: "Start the bot" })).toHaveCount(
-    1
-  )
+  const done = page.getByRole("region", { name: "Start the bot" })
+  await expect(done).toContainText("Started the bot with real money.")
+  // Nothing waits for a click.
+  await expect(done.getByRole("button")).toHaveCount(0)
+  await done.getByText("Details").click()
+  await expect(done).toContainText("Real money, on your Kalshi account")
+  expect(asked).toHaveLength(1)
   // The conversation is still there after the page was loaded again.
   await page.reload()
   await openAgent(page)
   await expect(page.getByText("It is on.")).toBeVisible()
+  await expect(done).toHaveCount(1)
 })
 
 for (const colorScheme of SCHEMES)
@@ -201,4 +248,160 @@ for (const colorScheme of SCHEMES)
       await page.screenshot({
         path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}.png`,
       })
+  })
+
+test("answers with the model and the effort that were picked below the message", async ({
+  page,
+}) => {
+  await settings(page)
+  const asked = await answers(page, [end("One.")], [end("Two.")], [end("3.")])
+  await openPractice(page, "/")
+  await openAgent(page)
+  const model = page.getByLabel("Model", { exact: true })
+  const effort = page.getByLabel("Effort", { exact: true })
+  await expect(model).toHaveValue("claude-opus-5-6")
+  await expect(effort).toHaveValue("medium")
+  await say(page, "First")
+  await expect(page.getByText("One.")).toBeVisible()
+  await model.selectOption("Sonnet 5.6")
+  await effort.selectOption("High")
+  await say(page, "Second")
+  await expect(page.getByText("Two.")).toBeVisible()
+  expect(asked[0]).not.toHaveProperty("model")
+  expect(asked[1]).toMatchObject({
+    model: "claude-sonnet-5-6",
+    effort: "high",
+  })
+  // It belongs to the conversation: it is there after a reload, and gone with a new one.
+  await page.reload()
+  await openAgent(page)
+  await expect(model).toHaveValue("claude-sonnet-5-6")
+  await page.getByRole("button", { name: "Start a new conversation" }).click()
+  await expect(model).toHaveValue("claude-opus-5-6")
+  await expect(effort).toHaveValue("medium")
+})
+
+test("has one model and nothing to pick with another provider", async ({
+  page,
+}) => {
+  await settings(page, { used: "openrouter" })
+  await openPractice(page, "/")
+  await openAgent(page)
+  await expect(page.getByText("maker/one, medium effort")).toBeVisible()
+  await expect(page.getByRole("combobox")).toHaveCount(0)
+})
+
+test("leads to its settings while it has no key", async ({ page }) => {
+  // This server has none, so nothing is made up here.
+  await openPractice(page, "/")
+  await openAgent(page)
+  await expect(
+    page.getByText("needs the key of a model provider")
+  ).toBeVisible()
+  await page.getByRole("link", { name: "Open its settings" }).click()
+  await page.waitForURL("**/settings/agent")
+  await expect(page.getByLabel("API key", { exact: true })).toBeVisible()
+})
+
+test("takes a key, tries it at once and does not show it again", async ({
+  page,
+}) => {
+  const asked = await settings(page)
+  await page.goto("/settings/agent?practice")
+  const key = page.getByLabel("API key", { exact: true })
+  const save = page.getByRole("button", { name: "Save" })
+  await expect(save).toBeDisabled()
+  await expect(key).toHaveAttribute("type", "password")
+  await key.fill("made-up-key-0123456789")
+  await page.getByLabel("Effort", { exact: true }).selectOption("High")
+  await save.click()
+  await expect(page.getByText("Saved. It works.")).toBeVisible()
+  expect(asked).toEqual([
+    {
+      kind: "save",
+      id: "anthropic",
+      api: "anthropic",
+      endpoint: "https://api.anthropic.com",
+      model: "newest:opus",
+      effort: "high",
+      key: "made-up-key-0123456789",
+    },
+    { kind: "test" },
+  ])
+  await expect(key).toHaveValue("")
+  await expect(page.getByText("A key is saved since")).toBeVisible()
+  await page.getByRole("button", { name: "Remove key" }).click()
+  await expect(page.getByText("Removed the key.")).toBeVisible()
+  expect(asked.at(-1)).toMatchObject({ kind: "save", key: null })
+})
+
+test("takes any other provider with its address, its model and its effort", async ({
+  page,
+}) => {
+  const asked = await settings(page)
+  await page.goto("/settings/agent?practice")
+  await page.getByRole("radio", { name: "Another provider" }).check()
+  await page
+    .getByLabel("Endpoint", { exact: true })
+    .fill("https://api.example.com/v1")
+  await page.getByLabel("API", { exact: true }).selectOption("Anthropic")
+  await page
+    .getByLabel("API key", { exact: true })
+    .fill("made-up-key-0123456789")
+  await page.getByLabel("Model", { exact: true }).fill("maker-large")
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect(page.getByText("Saved. It works.")).toBeVisible()
+  expect(asked[0]).toEqual({
+    kind: "save",
+    id: "other",
+    api: "anthropic",
+    endpoint: "https://api.example.com/v1",
+    model: "maker-large",
+    effort: null,
+    key: "made-up-key-0123456789",
+  })
+})
+
+for (const colorScheme of SCHEMES)
+  test(`can be read by everybody, with its settings, ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme })
+    await settings(page)
+    // The answer waits until the spinner was looked at.
+    let answer = (): void => undefined
+    const looked = new Promise<void>((resolve) => (answer = resolve))
+    await page.route("**/api/agent/turn", async (route) => {
+      await looked
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify(end("Both are up."))}\n\n`,
+      })
+    })
+    const picture = async (name: string): Promise<void> => {
+      if (process.env.E2E_PICTURES)
+        await page.screenshot({
+          path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
+        })
+    }
+    await openPractice(page, "/")
+    await openAgent(page)
+    await expect(page.getByRole("img", { name: "Stella" })).toBeVisible()
+    await picture("empty")
+    await say(page, "How are both bots doing today?")
+    await expect(page.getByText("Thinking")).toBeVisible()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("thinking")
+    answer()
+    await expect(page.getByText("Both are up.")).toBeVisible()
+    await page.goto("/settings/agent?practice")
+    await page.getByRole("radio", { name: "Another provider" }).check()
+    await expect(page.getByLabel("Endpoint", { exact: true })).toBeVisible()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("other-provider")
+    await page.getByRole("radio", { name: "Anthropic" }).check()
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled()
+    await expect(page.getByLabel("Endpoint", { exact: true })).toBeDisabled()
+    await page.mouse.move(0, 0)
+    await picture("settings")
   })

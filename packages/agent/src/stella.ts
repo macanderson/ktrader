@@ -5,6 +5,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { saidWithout } from "./refusal"
 import { readEvents } from "./sse"
 import type { CompletionResult, Frame, ToolOutput, TurnRequest } from "./wire"
 
@@ -69,9 +70,9 @@ export function connectStella({
       throw new StellaError("Stella could not be reached.", null)
     }
     if (answer.ok) return answer
-    const said = (await answer.text().catch(() => "")).slice(0, 300)
+    const said = await answer.text().catch(() => "")
     throw new StellaError(
-      `Stella answered ${answer.status}: ${said}`,
+      `Stella answered ${answer.status}: ${saidWithout(token, said)}`,
       answer.status
     )
   }
@@ -146,7 +147,7 @@ export function connectStella({
           ? { status: "ok", result: answer.result }
           : {
               status: "error",
-              // Every other model was tried already, so Stella does not try again.
+              // `turn.ts` has tried again already, so Stella does not.
               error: { kind: "terminal", message: answer.problem },
             }),
       }),

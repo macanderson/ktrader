@@ -331,7 +331,13 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           />
           <StatTile
             label="Profit factor"
-            value={known(trades.profitFactor, (factor) => decimal(factor, 2))}
+            value={known(trades.profitFactor, (factor) =>
+              factor === "endless" ? "∞" : decimal(factor, 2)
+            )}
+            note={
+              trades.profitFactor === "endless" &&
+              `${paidDollars(trades.won)} won, nothing lost yet`
+            }
             explain="Dollars won for each dollar lost. Above 1 the trades made money."
           />
           <StatTile

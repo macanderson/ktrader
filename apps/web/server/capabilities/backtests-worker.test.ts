@@ -1,0 +1,247 @@
+/**
+ * One rule on one dataset, tested twice: by the Backtest page with its worker, and by
+ * `backtest_run` on the server. Both start from what a person or a program types, so an
+ * input that only one of them knows or reads in its own way fails here.
+ */
+import { ruleWith } from "@ktrader/core/sim/testing"
+import { afterEach, expect, it, vi } from "vitest"
+
+import { FIRST_ACCOUNT } from "../../lib/backtest/account"
+import type { RunView } from "../../lib/backtest/api"
+import type { FromWorker, ToWorker } from "../../lib/backtest/messages"
+import { readRecord } from "../../lib/backtest/server/record"
+import {
+  commit,
+  finishRun,
+  readDay,
+  readSetup,
+  startRun,
+} from "../../lib/backtest/server/service"
+import {
+  openRequest,
+  type Settings,
+  settingsFor,
+} from "../../lib/backtest/settings"
+import {
+  createBench,
+  type Outcome,
+  type Reply,
+  type WorkerLike,
+} from "../../lib/backtest/store"
+import {
+  publishSample,
+  SAMPLE_DATASET,
+  sampleDays,
+} from "../../lib/backtest/testing"
+import type { Answer } from "../http"
+import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
+
+import { plainResult } from "./backtests"
+import { invoke } from "./invoke"
+
+const DAY = 24 * 3_600_000
+const TODAY = Math.floor(NOW / DAY) * DAY
+const day = (daysAgo: number): string =>
+  new Date(TODAY - daysAgo * DAY).toISOString().slice(0, 10)
+/** Trades often here, in an account by the edge too, and earns less than the odds promise. */
+const RULE = ruleWith({ entry: { kind: "edge", minEdge: 0, odds: "model" } })
+const ORIGIN = "https://ktrader.test"
+
+/**
+ * Thirty open days and the ten newest locked. The same made-up markets every time: their
+ * prices are fair and our odds always lie 6¢ higher, so stakes that follow the edge shrink.
+ */
+async function bench(): Promise<TestTools> {
+  const tools = testTools()
+  const days = sampleDays({ firstDay: TODAY - 40 * DAY, days: 40, perDay: 24 })
+  await publishSample(
+    tools.store,
+    days.map((markets) =>
+      markets.map((market) => ({
+        ...market,
+        odds: market.ask.map((price) => Math.min(9_900, price + 600)),
+      }))
+    ),
+    TODAY - 10 * DAY
+  )
+  return tools
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+/** `backtest.worker.ts` itself. What goes in and out is copied, as between two threads. */
+async function openWorker({ backtest }: TestTools): Promise<WorkerLike> {
+  const worker: WorkerLike = {
+    onmessage: null,
+    onerror: null,
+    postMessage: (message: ToWorker) =>
+      (globalThis as unknown as { onmessage(event: object): void }).onmessage({
+        data: structuredClone(message),
+      }),
+    terminate: () => undefined,
+  }
+  vi.stubGlobal("onmessage", null)
+  vi.stubGlobal("postMessage", (message: FromWorker) =>
+    worker.onmessage?.call(
+      worker as Worker,
+      {
+        data: structuredClone(message),
+      } as MessageEvent
+    )
+  )
+  vi.stubGlobal("fetch", async (address: string) => {
+    const { pathname, searchParams } = new URL(address)
+    const [dataset = "", name = ""] = pathname.split("/").slice(-2)
+    const read = await readDay(backtest, dataset, name, searchParams.get("run"))
+    return read.ok
+      ? new Response(read.value.body.slice())
+      : Response.json(read.refusal, { status: read.status })
+  })
+  vi.resetModules()
+  await import("../../lib/backtest/backtest.worker")
+  return worker
+}
+
+/** The page: its form, its bench and its worker, with the service in place of the routes. */
+async function onThePage(
+  tools: TestTools,
+  typed: Partial<Settings>
+): Promise<Outcome> {
+  const { backtest } = tools
+  const setup = await readSetup(backtest)
+  const [dataset] = setup.datasets
+  const form = dataset && settingsFor(dataset, setup.rules)
+  if (!dataset || !form) throw new Error("There is nothing to test on.")
+  const asked = openRequest({ ...form, draft: RULE, ...typed }, dataset)
+  if (!asked.ok) throw new Error(asked.problem.text)
+  const reply = async <T>(answer: Promise<Answer<T>>): Promise<Reply<T>> => {
+    const one = await answer
+    if (!one.ok) throw new Error(one.refusal.error)
+    return one
+  }
+  const worker = await openWorker(tools)
+  const page = createBench({
+    setup,
+    api: {
+      start: (request) => reply(startRun(backtest, request)),
+      finish: (run, request) => reply(finishRun(backtest, run, request)),
+      commit: (request) => reply(commit(backtest, request)),
+    } as Parameters<typeof createBench>[0]["api"],
+    createWorker: () => worker,
+    origin: () => ORIGIN,
+  })
+  const ended = new Promise<Outcome>((resolve, reject) => {
+    page.subscribe(() => {
+      const { outcome, note } = page.get()
+      if (note) reject(new Error(note.text))
+      if (outcome?.saved === "saved" && outcome.checks !== "working")
+        resolve(outcome)
+    })
+  })
+  await page.start(asked.request, asked.account)
+  return ended
+}
+
+const CASES: {
+  name: string
+  typed: Partial<Settings>
+  sent: Record<string, unknown>
+}[] = [
+  {
+    name: "every open day, with what both open with",
+    typed: {},
+    sent: { firstDay: day(40) },
+  },
+  {
+    name: "a period, a share of the account and a largest order, by hand",
+    typed: {
+      firstDay: day(35),
+      lastDay: day(16),
+      reaction: "hand",
+      account: {
+        ...FIRST_ACCOUNT,
+        start: 250.5,
+        sizing: "percent",
+        amounts: { ...FIRST_ACCOUNT.amounts, percent: 7.5 },
+        mostContracts: 20.25,
+      },
+    },
+    sent: {
+      firstDay: day(35),
+      lastDay: day(16),
+      by: "hand",
+      account: {
+        startDollars: 250.5,
+        sizing: { kind: "percent", percent: 7.5 },
+        mostContracts: 20.25,
+      },
+    },
+  },
+  {
+    name: "sizes that follow the edge faster than unless asked",
+    typed: { account: { ...FIRST_ACCOUNT, priorOrders: 5, halfLifeDays: 3 } },
+    sent: {
+      firstDay: day(40),
+      account: { followsEdge: { priorOrders: 5, halfLifeDays: 3 } },
+    },
+  },
+  {
+    name: "sizes that do not follow the edge",
+    typed: { account: { ...FIRST_ACCOUNT, follows: false } },
+    sent: {
+      firstDay: day(40),
+      account: { followsEdge: { follows: false } },
+    },
+  },
+]
+
+/** The one run in the record, as both ways write it down. */
+async function recorded({ store }: TestTools): Promise<RunView | undefined> {
+  const record = await readRecord(store, OWNER, SAMPLE_DATASET)
+  return record === "damaged" ? undefined : record.runs[0]
+}
+
+/** `backtest_run` with the same rule on days and markets that nobody has used yet. */
+async function onTheServer(sent: Record<string, unknown>) {
+  const tools = await bench()
+  const answer = await invoke(
+    "backtest_run",
+    { dataset: SAMPLE_DATASET, rule: RULE, ...sent },
+    { viewer: OWNER, tools, via: "cli", conversation: null }
+  )
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return { answer: answer.value, run: await recorded(tools) }
+}
+
+it.each(CASES)(
+  "gives the same result on the server as on the page: $name",
+  async ({ typed, sent }) => {
+    const tools = await bench()
+    const outcome = await onThePage(tools, typed)
+    const run = await recorded(tools)
+    const server = await onTheServer({ ...sent, checks: true })
+
+    // In the words of a program: the days, the numbers, the bar, the money and the checks.
+    if (!outcome.checks || outcome.checks === "working")
+      throw new Error("The page has no checks.")
+    expect(server.answer).toEqual({
+      kind: "done",
+      value: {
+        ...plainResult(outcome.ticket, outcome, outcome.checks),
+        isSaved: true,
+      },
+    })
+    // And in the engine's own units: what was asked, and what the record keeps of the result.
+    expect(run?.end).toMatchObject({ kind: "result" })
+    expect(server.run).toEqual(run)
+    expect(outcome.result.account?.trades).toBeGreaterThan(50)
+  }
+)
+
+it.each(CASES.slice(1))(
+  "has an input that moves the money: $name",
+  async ({ sent }) => {
+    const [usual, moved] = [await onTheServer({}), await onTheServer(sent)]
+    expect(moved.run?.end).not.toEqual(usual.run?.end)
+  }
+)

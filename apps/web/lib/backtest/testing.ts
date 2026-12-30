@@ -4,7 +4,7 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import { fairMarkets } from "@ktrader/core/sim/testing"
-import type { DatasetManifest, DocumentStore } from "@ktrader/db"
+import type { DatasetManifest, DocumentStore, EmptyDay } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 
 const MINUTE = 60_000
@@ -92,7 +92,9 @@ export async function publishSample(
   lockedFrom: number,
   id = SAMPLE_DATASET,
   /** How many events a day lacks, by its place in the list. The others lack none. */
-  missingEvents: Readonly<Record<number, number>> = {}
+  missingEvents: Readonly<Record<number, number>> = {},
+  /** Days that nothing came back for. They are not in `days`. */
+  emptyDays: readonly EmptyDay[] = []
 ): Promise<DatasetManifest> {
   const kind = days.flat()[0]?.kind ?? "updown"
   const shards = []
@@ -111,7 +113,8 @@ export async function publishSample(
       lockedFrom,
       source: "Made up for a test.",
     },
-    shards
+    shards,
+    emptyDays
   )
 }
 

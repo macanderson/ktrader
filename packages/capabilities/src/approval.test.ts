@@ -6,11 +6,12 @@ import {
   type Approvals,
   type Asked,
   cardOf,
-  decline,
+  FILED_AT_ONCE,
   parseApprovals,
   settle,
   stateAt,
   take,
+  toFile,
 } from "./approval"
 
 const NOW = 1_800_000_000_000
@@ -27,13 +28,12 @@ const asked = (id: string, over: Partial<Asked> = {}): Asked => ({
 })
 const claim = (name: string, now = NOW + 1) => ({
   claim: name,
-  by: "button" as const,
   now,
 })
 const states = (approvals: Approvals) => approvals.map(({ state }) => state)
 
 describe("approvals", () => {
-  it("lets one attempt have a request, and only once", () => {
+  it("lets one attempt have a change, and only once", () => {
     const list = ask([], asked("a"))
     const taken = take(list, "a", claim("first"))
     expect(states(taken ?? [])).toEqual(["running"])
@@ -47,10 +47,9 @@ describe("approvals", () => {
     })
     expect(states(done)).toEqual(["done"])
     expect(take(done, "a", claim("third"))).toBeNull()
-    expect(decline(done, "a", { by: "button", now: NOW + 2 })).toBeNull()
   })
 
-  it("ends when nobody answers in time", () => {
+  it("ends when nobody takes it on in time", () => {
     const list = ask([], asked("a"))
     const late = NOW + ANSWER_WITHIN_MS
     expect(stateAt(list[0]!, late - 1)).toBe("waiting")
@@ -58,38 +57,26 @@ describe("approvals", () => {
     expect(take(list, "a", claim("x", late))).toBeNull()
   })
 
-  it("replaces an older request about the same thing, and no other", () => {
-    let list = ask([], asked("a"))
-    list = ask(
-      list,
-      asked("b", { input: { side: "paper", clientId: "order-1" } })
-    )
-    list = ask(list, asked("c", { conversation: "another" }))
-    list = ask(
-      list,
-      asked("d", { input: { side: "real", clientId: "order-1", minutes: 60 } })
-    )
-    expect(states(list)).toEqual(["replaced", "waiting", "waiting", "waiting"])
-    expect(take(list, "a", claim("x"))).toBeNull()
+  it("lets two changes at once both happen, also about the same thing", () => {
+    const list = ask(ask([], asked("a")), asked("b"))
+    expect(states(list)).toEqual(["waiting", "waiting"])
+    const both = take(take(list, "b", claim("x")) ?? [], "a", claim("y"))
+    expect(states(both ?? [])).toEqual(["running", "running"])
+    // The store may run the same change again when its answer got lost.
+    expect(ask(list, asked("a"))).toBe(list)
   })
 
-  it("shows which change an agent made itself", () => {
-    const own = asked("a", { capability: "bot_start", input: {} })
-    const list = ask([], own)
-    expect(cardOf(list[0]!, NOW)).toMatchObject({ byAgent: false })
-    const by = { claim: "agent", by: null, now: NOW }
-    const taken = take(list, "a", by) ?? []
-    expect(parseApprovals(JSON.parse(JSON.stringify(taken)))).toEqual(taken)
-    const end = { claim: "agent", ok: true, outcome: "Started." }
-    const [done] = settle(taken, "a", end)
-    expect(cardOf(done!, NOW)).toMatchObject({ state: "done", byAgent: true })
-    const [approved] = take(ask([], asked("b")), "b", claim("owner")) ?? []
-    expect(cardOf(approved!, NOW)).toMatchObject({ byAgent: false })
-  })
-
-  it("does not take what was declined", () => {
-    const list = decline(ask([], asked("a")), "a", { by: "words", now: NOW })
-    expect(take(list ?? [], "a", claim("x"))).toBeNull()
+  it("still reads what waited for a yes before 30 December 2026", () => {
+    const [one] = ask([], asked("a"))
+    const old = [
+      { ...one!, state: "declined", answeredBy: "words", answeredTs: NOW },
+      { ...one!, id: "b", state: "done", answeredBy: "button", claim: "x" },
+      { ...one!, id: "c", state: "replaced" },
+    ]
+    const read = parseApprovals(old) ?? []
+    expect(states(read)).toEqual(["declined", "done", "replaced"])
+    expect(take(read, "a", claim("y"))).toBeNull()
+    expect(cardOf(read[0]!, NOW)).toMatchObject({ state: "declined" })
   })
 
   it("lets nobody but the claimant write the outcome", () => {
@@ -99,12 +86,52 @@ describe("approvals", () => {
     )
   })
 
-  it("reads back what it wrote, keeps the newest 100 and refuses anything else", () => {
+  it("drops nothing, reads back what it wrote however long it is, and refuses anything else", () => {
     let list: Approvals = []
     for (let i = 0; i < 130; i++) list = ask(list, asked(String(i)))
-    expect(list).toHaveLength(100)
+    expect(list).toHaveLength(130)
     expect(parseApprovals(JSON.parse(JSON.stringify(list)))).toEqual(list)
-    expect(parseApprovals([{ ...list[0], capability: "rm" }])).toBeNull()
     expect(parseApprovals([{ ...list[0], extra: 1 }])).toBeNull()
+    expect(parseApprovals([{ ...list[0], capability: 1 }])).toBeNull()
+  })
+
+  it("still reads an entry after its capability is gone, and shows its name", () => {
+    const [one] = ask([], asked("a"))
+    const [read] = parseApprovals([{ ...one!, capability: "bot_dance" }]) ?? []
+    expect(cardOf(read!, NOW).title).toBe("bot_dance")
+    expect(cardOf(one!, NOW).title).not.toBe("bot_clear_order")
+  })
+})
+
+describe("what moves into the record", () => {
+  const HOUR = 60 * 60_000
+  /** Entries that ended, one a second. */
+  const over = (count: number, from = 0): Approvals =>
+    Array.from({ length: count }, (_, n) => {
+      const id = String(from + n)
+      const list = ask([], asked(id, { askedTs: NOW + n * 1_000 }))
+      return settle(take(list, id, claim(id)) ?? [], id, {
+        claim: id,
+        ok: n % 2 === 0,
+        outcome: "Done.",
+      })[0]!
+    })
+  const ids = (approvals: Approvals) => approvals.map(({ id }) => id)
+
+  it("is the oldest ten that are over, once twenty are", () => {
+    const many = over(2 * FILED_AT_ONCE)
+    expect(toFile(many.slice(1), NOW)).toEqual([])
+    expect(ids(toFile(many, NOW))).toEqual(ids(many.slice(0, FILED_AT_ONCE)))
+  })
+
+  it("is nothing that somebody may still be at work on", () => {
+    const open = ask(ask([], asked("waits")), asked("runs"))
+    const list = [...(take(open, "runs", claim("x")) ?? []), ...over(20)]
+    const early = ids(toFile(list, NOW + HOUR - 1))
+    expect(early).toHaveLength(FILED_AT_ONCE)
+    expect(early).not.toContain("waits")
+    expect(early).not.toContain("runs")
+    // After an hour nobody is.
+    expect(ids(toFile(list, NOW + HOUR)).slice(0, 2)).toEqual(["waits", "runs"])
   })
 })

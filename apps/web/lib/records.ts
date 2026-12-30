@@ -104,6 +104,12 @@ export const predictedContract = (
     openTs: prediction.closeTs - QUARTER_HOUR,
   })
 
+/** What a ticker says, with its coin. Null for a series without a row: nobody knows what it is about, and it must not read as Bitcoin. */
+const readTicker = (ticker: string) => {
+  const [market, coin] = [parseMarket(ticker), coinOfTicker(ticker)]
+  return market && coin && { ...market, coin }
+}
+
 /** "KXINXU-26DEC09H1500-T6899.9999": an hourly level of something that is no coin. Kalshi writes the hour with an H. */
 const LEVEL_TICKER =
   /-\d\d[A-Z]{3}\d\dH?([01]\d|2[0-3])(?:00)?-T(\d+(?:\.\d+)?)$/
@@ -153,15 +159,15 @@ export function tickerName(ticker: string): string {
 
 /** The price that an hourly level asks about: "$50,300". Null for any other contract. */
 export function levelOf(ticker: string): string | null {
-  const named = parseMarket(ticker)?.strike
-  return named?.kind === "above"
-    ? strike(named.floor, coinOfTicker(ticker)?.decimals)
+  const market = readTicker(ticker)
+  return market?.strike.kind === "above"
+    ? strike(market.strike.floor, market.coin.decimals)
     : null
 }
 
 /** What a contract is a bet on, when only its ticker is known. */
 export function kindOf(ticker: string): MarketKind {
-  const kind = parseMarket(ticker)?.strike.kind
+  const kind = readTicker(ticker)?.strike.kind
   return kind === undefined || kind === "tail" ? "other" : kind
 }
 

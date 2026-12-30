@@ -11,6 +11,7 @@ import {
   type Said,
   type TurnSent,
 } from "./conversation"
+import type { Picked } from "./provider"
 
 export type Item =
   | { kind: "user" | "agent" | "event" | "problem"; text: string }
@@ -22,12 +23,14 @@ export type Item =
     }
   | { kind: "chart"; chart: Chart }
   | { kind: "approval"; approval: ApprovalCard }
-  | { kind: "cost"; costUsd: number; models: string[] }
+  | { kind: "cost"; costUsd: number | null; models: string[] }
 
 export interface Thread {
-  /** Ties requests for approval to this conversation. */
+  /** Ties the changes of the agent to this conversation. */
   id: string
   items: Item[]
+  /** The model and the effort that were picked for it. Without them the settings count. */
+  picked?: Picked
 }
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
@@ -35,17 +38,12 @@ const add = (thread: Thread, ...items: Item[]): Thread => ({
   items: [...thread.items, ...items],
 })
 
-/** Puts the newest state of a request where its card is, or adds the card. */
-export function withCard(
-  thread: Thread,
-  approval: ApprovalCard,
-  adds: boolean
-): Thread {
+/** Puts the newest state of a change where its card is, or adds the card. */
+function withCard(thread: Thread, approval: ApprovalCard): Thread {
   const at = thread.items.findIndex(
     (item) => item.kind === "approval" && item.approval.id === approval.id
   )
-  if (at === -1)
-    return adds ? add(thread, { kind: "approval", approval }) : thread
+  if (at === -1) return add(thread, { kind: "approval", approval })
   return {
     ...thread,
     items: thread.items.with(at, { kind: "approval", approval }),
@@ -90,9 +88,7 @@ export function receive(thread: Thread, sent: TurnSent): Thread {
     case "chart":
       return add(thread, { kind: "chart", chart: sent.chart })
     case "approval":
-      return withCard(thread, sent.approval, true)
-    case "event":
-      return add(thread, { kind: "event", text: sent.text })
+      return withCard(thread, sent.approval)
     case "end": {
       const { ok, text, costUsd, models } = sent
       const kept = finished(thread)
@@ -127,7 +123,7 @@ export const finished = (thread: Thread): Thread => ({
 export const ask = (thread: Thread, text: string): Thread =>
   add(finished(thread), { kind: "user", text })
 
-export const say = (thread: Thread, kind: "event" | "problem", text: string) =>
+export const say = (thread: Thread, kind: "problem", text: string) =>
   add(thread, { kind, text })
 
 /** What was said so far, for the next message. The oldest words go first when it gets long. */
@@ -154,23 +150,13 @@ export const historyOf = ({ items }: Thread): Said[] =>
     })
     .slice(-MOST_SAID)
 
-/** The cards that wait for an answer and that the owner can see. */
-export const waitingIn = ({ items }: Thread, now: number): string[] =>
-  items.flatMap((item) =>
-    item.kind === "approval" &&
-    item.approval.state === "waiting" &&
-    item.approval.endsTs > now
-      ? [item.approval.id]
-      : []
-  )
-
 /** What was stored, or null when it is not a conversation of this version. */
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const { id, items } = JSON.parse(text) as Partial<Thread>
+    const { id, items, picked } = JSON.parse(text) as Partial<Thread>
     return typeof id === "string" && id !== "" && Array.isArray(items)
-      ? finished({ id, items })
+      ? finished({ id, items, ...(picked && { picked }) })
       : null
   } catch {
     return null

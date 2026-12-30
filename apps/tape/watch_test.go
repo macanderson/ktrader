@@ -56,6 +56,19 @@ func TestWhatKalshiRefusesDoesNotTakeTheSignOfLifeAway(t *testing.T) {
 	}
 }
 
+func TestAConnectionThatIsNearlyFullIsNamedBeforeKalshiRefuses(t *testing.T) {
+	h := wellRecorder()
+	h.Lines[0].Want = 450_000
+	if got := refusals(h); got != nil {
+		t.Fatalf("rings with room left: %v", got)
+	}
+	h.Lines[0].Want = 450_001
+	want := []string{"books-00 is nearly full with 450001 markets: raise TAPE_BOOK_CONNECTIONS"}
+	if got := refusals(h); !slices.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+}
+
 func TestHealthSaysWhatStopped(t *testing.T) {
 	h := look(settings{dir: t.TempDir()}, time.Now().Add(-time.Hour), []*line{newLine("trades", credentials{}, &pacer{})}, &store{})
 	for _, want := range []string{"trades has had nothing for 1h0m0s", "no market is listed"} {

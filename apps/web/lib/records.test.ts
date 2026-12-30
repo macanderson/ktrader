@@ -6,6 +6,7 @@ import {
   dayAndTime,
   heldBackWords,
   isKalshi,
+  kindOf,
   levelOf,
   pickWords,
   predictedContract,
@@ -168,6 +169,13 @@ describe("names of contracts", () => {
     expect(tickerMoment("KXINXU-26DEC09H1000-T6912.5")).toBe(
       "10 AM above 6,912.5"
     )
+  })
+
+  it("calls a window on something that nobody here knows by its ticker alone", () => {
+    expect(tickerName("KXOIL15M-26DEC091500-00")).toBe(
+      "KXOIL15M-26DEC091500-00"
+    )
+    expect(kindOf("KXOIL15M-26DEC091500-00")).toBe("other")
   })
 
   it("tells the price of an hourly level alone, and of nothing else", () => {

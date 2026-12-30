@@ -6,7 +6,9 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
+import { MOST_QTY, qtyToContracts } from "@ktrader/core/units"
 import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
@@ -14,7 +16,6 @@ import {
 import { z } from "zod"
 
 import {
-  asksFirst,
   capability,
   type CapabilityContract,
   changes,
@@ -29,12 +30,18 @@ const side = z
   .describe("Which bot: the one with real money or the one on paper.")
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
+const day = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe(`${what} A day in UTC, as 2026-11-30.`)
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
-/** How many strategies one request may name. An approval holds the lines of so many (`approval.ts`). */
+/** How many strategies one request may name. The log of changes holds the lines of so many (`approval.ts`). */
 export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
 const strategies = z
@@ -161,6 +168,36 @@ const sizing = z.discriminatedUnion("kind", [
   }),
 ])
 
+/** How a Kelly stake follows the measured edge. What is left out stays, or is what a new account has. */
+const followsEdge = z.strictObject({
+  follows: z.boolean().optional(),
+  priorOrders: z
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .optional()
+    .describe(
+      "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
+    ),
+  halfLifeDays: z
+    .int()
+    .min(1)
+    .max(36_500)
+    .optional()
+    .describe("Days until a result counts half."),
+})
+
+/** How many of the newest open days `backtest_run` reads when nobody says which. */
+export const DAYS_OF_A_BACKTEST = 30
+
+const asJob = z
+  .boolean()
+  .default(false)
+  .describe(
+    "Answer at once with the id of the run and go on without anybody waiting. backtest_result has the result."
+  )
+
+/** The inputs of the Backtest page. What is left out is what the page opens with. */
 const testDays = {
   dataset: z
     .string()
@@ -170,8 +207,10 @@ const testDays = {
     .number()
     .min(0)
     .max(60)
-    .default(1)
-    .describe("Time between the signal and the order."),
+    .optional()
+    .describe(
+      `Time between the signal and the order. Left out: ${BOT_REACTION.delayMs / 1_000} for the bot, ${HAND_REACTION.delayMs / 1_000} by hand.`
+    ),
   by: z
     .enum(["bot", "hand"])
     .default("bot")
@@ -182,12 +221,33 @@ const testDays = {
     .strictObject({
       startDollars: z.number().min(0.01).max(1_000_000_000).default(100),
       sizing: sizing.default({ kind: "kelly", fraction: 0.5 }),
-      mostContracts: z
-        .int()
-        .min(1)
+      minTradeDollars: z
+        .number()
+        .min(0)
+        .max(1_000_000)
+        .default(0)
+        .describe("A smaller stake is raised to this. 0 for none."),
+      maxTradeDollars: z
+        .number()
+        .min(0.01)
+        .max(1_000_000)
         .nullable()
         .default(null)
-        .describe("Most contracts in one order. Null for no bound."),
+        .describe("A larger stake is cut to this. Null for no largest trade."),
+      mostContracts: z
+        .number()
+        .min(0.01)
+        .max(qtyToContracts(MOST_QTY))
+        .nullable()
+        .default(null)
+        .describe(
+          "Most contracts in one order, to the hundredth. Null for no bound."
+        ),
+      followsEdge: followsEdge
+        .prefault({})
+        .describe(
+          "Whether a Kelly stake follows the edge that the trades of the test bring in, as the bot's does. It does unless this says no."
+        ),
     })
     .prefault({})
     .describe("What the same trades make of a sum of money."),
@@ -378,30 +438,52 @@ export const CAPABILITIES = {
   backtest_run: capability({
     title: "Run a backtest",
     description:
-      "Replays a strategy or a new rule on the open days and answers with the result. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. Give either strategy or rule.",
+      "Replays a strategy or a new rule on the open days and answers with the result, the days it read, and what the runs so far ask of it. Every run is counted, and the more are tried the stronger a result has to be, so do not run many variants without being asked. A run over many days, or on hourly levels, can take minutes: use asJob then. When the connection breaks before the answer, do not start it again: newestRuns in backtest_setup has its id for backtest_result. Give either strategy or rule.",
     needs: "backtest",
     effect: "study",
     input: z.strictObject({
       ...testDays,
       strategy: strategy.optional(),
       rule: ruleSchema.optional().describe("A new rule, whole."),
+      firstDay: day("The first day to test on."),
+      lastDay: day(
+        "The last day to test on. Left out: the newest open day. A locked day is refused."
+      ),
       lastDays: z
         .int()
         .min(1)
         .max(365)
-        .default(30)
-        .describe("How many of the newest open days."),
+        .optional()
+        .describe(
+          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
+        ),
+      asJob,
+    }),
+  }),
+  backtest_result: capability({
+    title: "Read the result of a backtest",
+    description:
+      "The answer of a run that backtest_run or backtest_look started, also when it runs as a job or when the connection broke before the answer came. Says so while the run is still at work. Reading is no new run and is not counted.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      run: z
+        .string()
+        .regex(/^[\w-]{1,100}$/)
+        .describe(
+          "The id of the run, from the capability that started it or from newestRuns in backtest_setup."
+        ),
     }),
   }),
   backtest_look: capability({
     title: "Use the one look at the locked weeks",
     description:
-      "Runs a committed rule on the locked weeks. A rule gets this once, ever. The owner has to approve it.",
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever. It can take minutes: use asJob then. When the connection breaks before the answer, newestRuns in backtest_setup has the id of the run for backtest_result.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["run"],
     input: z.strictObject({
       ...testDays,
+      asJob,
       ruleId: z
         .string()
         .max(200)
@@ -411,10 +493,9 @@ export const CAPABILITIES = {
   rule_commit: capability({
     title: "Save a rule and make it final",
     description:
-      "Saves a rule under a name and makes it final: it can never be changed after that. The owner has to approve it. Give either strategy or rule.",
+      "Saves a rule under a name and makes it final: it can never be changed after that. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["commit"],
     input: z.strictObject({
       name: z.string().trim().min(1).max(80),
       strategy: strategy.optional(),
@@ -424,10 +505,9 @@ export const CAPABILITIES = {
   rule_delete: capability({
     title: "Delete a saved rule",
     description:
-      "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on. The owner has to approve it.",
+      "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on.",
     needs: "backtest",
     effect: "record",
-    saidAs: ["remove"],
     input: z.strictObject({
       ruleId: z.string().min(1).max(200),
     }),
@@ -435,7 +515,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much before its rule is proposed, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also names the series a candidate can name, and those that wait for a test, each with the time it opens once that is set. system_health says whether the judge still runs.',
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much to be earned, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -451,7 +531,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -462,7 +542,7 @@ export const CAPABILITIES = {
         .min(1)
         .max(MOST_CANDIDATE_SERIES)
         .describe(
-          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn".'
+          'The series whose finished markets the rule is replayed on, as candidates_list names them in "replayedOn". Their contracts have to trade for the same time: write a candidate down for each length.'
         ),
       claim: z
         .string()
@@ -609,24 +689,7 @@ export const CAPABILITIES = {
         .describe("Null for no largest trade."),
       minTradePercent: percent,
       maxTradePercent: percent,
-      followsEdge: z
-        .strictObject({
-          follows: z.boolean().optional(),
-          priorOrders: z
-            .int()
-            .min(0)
-            .max(1_000_000)
-            .optional()
-            .describe(
-              "How many settled orders the strategy's own estimate counts for. More moves the stakes more slowly."
-            ),
-          halfLifeDays: z
-            .int()
-            .min(1)
-            .max(36_500)
-            .optional()
-            .describe("Days until a result counts half."),
-        })
+      followsEdge: followsEdge
         .optional()
         .describe(
           "Whether a Kelly stake follows the edge that the bot's own trades bring in."
@@ -651,7 +714,7 @@ export const CAPABILITIES = {
   bot_assign_strategy: capability({
     title: "Assign a strategy",
     description:
-      "Puts a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
+      "Puts a strategy on duty for a bot. With real money only one of our best, which bot_status lists under bestSetups. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ side, strategy, onPlan }),
@@ -659,7 +722,7 @@ export const CAPABILITIES = {
   bot_assign_strategies: capability({
     title: "Assign several strategies",
     description:
-      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
+      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. With real money only our best strategies: bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ side, strategies, onPlan }),
@@ -684,10 +747,9 @@ export const CAPABILITIES = {
   bot_clear_order: capability({
     title: "Give up a lost order",
     description:
-      "Asks the owner to give up an order that nobody can find, so that its market can trade again.",
+      "Gives up an order that nobody can find, so that its market can trade again.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["clear"],
     input: z.strictObject({
       side,
       clientId: z
@@ -711,25 +773,28 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe("Strategy version for paper from then on. Null keeps it."),
-      real: z.string().max(200).nullable().default(null),
+      real: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe("The same for real money: only one of our best."),
     }),
   }),
   bot_run_delete: capability({
     title: "Delete a paper run",
     description:
-      "Asks the owner to delete one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
+      "Deletes one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["delete"],
     input: z.strictObject({ runId: z.string().min(1).max(200) }),
   }),
   own_price_save: capability({
     title: "Note your own price",
     description:
-      "Asks the owner to note, or to remove, what they paid for a contract they bought by hand. No order is placed.",
+      "Notes, or removes, what the owner paid for a contract bought by hand. No order is placed.",
     needs: "practice_bot",
     effect: "record",
-    saidAs: ["save"],
     input: z.strictObject({
       ticker,
       contract: z.enum(["yes", "no"]),
@@ -768,6 +833,45 @@ export const CAPABILITIES = {
         "Give at least one setting."
       ),
   }),
+  agent_settings_read: capability({
+    title: "Read which model answers",
+    description:
+      "Which provider, model and effort answer for the agent, which providers have a key, and Anthropic's models with the efforts that each takes. Never a key.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  agent_settings_save: capability({
+    title: "Change which model answers",
+    description:
+      "Changes the provider, model or effort that answer for the agent, from the next message on. The provider needs a key already: the owner enters one in the settings, under Agent. Never ask for a key in a conversation.",
+    needs: "signed_in",
+    effect: "setting",
+    input: z
+      .strictObject({
+        provider: z
+          .enum(["anthropic", "openrouter", "other"])
+          .optional()
+          .describe("Left out: the one that answers now."),
+        model: z
+          .string()
+          .regex(/^[!-~]{1,200}$/)
+          .optional()
+          .describe(
+            'As the provider writes it. At Anthropic also "newest:opus", "newest:sonnet", "newest:haiku" or "newest:fable", which follow a new version by themselves.'
+          ),
+        effort: z
+          .enum(["low", "medium", "high", "xhigh", "max"])
+          .nullable()
+          .optional()
+          .describe("Null for a model that takes none."),
+      })
+      .refine(
+        ({ provider, model, effort }) =>
+          provider !== undefined || model !== undefined || effort !== undefined,
+        "Give at least one setting."
+      ),
+  }),
   system_health: capability({
     title: "Check that everything runs",
     description:
@@ -787,10 +891,9 @@ export const CAPABILITIES = {
   job_run: capability({
     title: "Run a scheduled job now",
     description:
-      "Asks the owner to start one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
+      "Starts one of the scheduled jobs outside its schedule, for example when system_health says it is late.",
     needs: "signed_in",
     effect: "record",
-    saidAs: ["start"],
     input: z.strictObject({
       job: z.enum([
         "minute",
@@ -811,10 +914,17 @@ export const CAPABILITIES = {
   approvals_list: capability({
     title: "List the changes by agents",
     description:
-      "The changes that agents made or asked for lately, and what came of each. Only the owner can approve one that waits, in the web app.",
+      "Every change that an agent made and what came of it, newest first. It answers with a page and with the name of the older one.",
     needs: "signed_in",
     effect: "read",
-    input: nothing,
+    input: z.strictObject({
+      before: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+    }),
   }),
 } as const satisfies Record<string, CapabilityContract>
 
@@ -835,10 +945,6 @@ export type ReaderName = Exclude<CapabilityName, ChangeName>
 
 export const isChange = (name: CapabilityName): name is ChangeName =>
   changes(CAPABILITIES[name].effect)
-
-/** Whether an agent can only ask for it, and the owner decides. */
-export const needsYes = (name: CapabilityName): boolean =>
-  asksFirst(CAPABILITIES[name].effect)
 
 export const isCapabilityName = (name: string): name is CapabilityName =>
   Object.hasOwn(CAPABILITIES, name)

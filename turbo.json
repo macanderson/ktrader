@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
+  "globalDependencies": ["tsconfig.json", "turbo.json"],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
@@ -9,6 +10,7 @@
     "BETTER_AUTH_*",
     "CONTRACT_PACKAGES",
     "ENGINE_*",
+    "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
     "OTEL_*",
     "STELLA_*",
@@ -49,6 +51,47 @@
     "test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"]
+    },
+    "@ktrader/ui#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/app/**",
+        "$TURBO_ROOT$/apps/web/components/**",
+        "$TURBO_ROOT$/apps/web/lib/**",
+        "$TURBO_ROOT$/apps/web/worker/**"
+      ]
+    },
+    "@ktrader/db#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/**",
+        "!$TURBO_ROOT$/apps/web/**/node_modules/**",
+        "!$TURBO_ROOT$/apps/web/.turbo/**",
+        "!$TURBO_ROOT$/apps/web/**/.next/**",
+        "!$TURBO_ROOT$/apps/web/next-env.d.ts"
+      ]
+    },
+    "web#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/cli/**",
+        "!$TURBO_ROOT$/apps/cli/node_modules/**",
+        "!$TURBO_ROOT$/apps/cli/.turbo/**",
+        "$TURBO_ROOT$/packages/**",
+        "!$TURBO_ROOT$/packages/*/node_modules/**",
+        "!$TURBO_ROOT$/packages/*/.turbo/**"
+      ]
     },
     "@ktrader/eslint-config#test": {
       "dependsOn": ["transit"],
