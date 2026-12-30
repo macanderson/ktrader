@@ -177,7 +177,10 @@ export function nextMoney(
   if (problem !== null) return no(400, "bad_money", problem)
   if (needsShares(next) && !knowsShares(reading.status))
     return no(409, "old_bot", OLD_FOR_SHARES)
-  if (needsMoveCash(next) && !knowsMoveCash(reading.status))
+  if (
+    (needsMoveCash(next) || input.movesCash !== undefined) &&
+    !knowsMoveCash(reading.status)
+  )
     return no(409, "old_bot", OLD_FOR_MOVE_CASH)
   return yes({ kind: "money", money: next, limits, newAccount })
 }

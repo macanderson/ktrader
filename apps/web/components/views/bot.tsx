@@ -478,15 +478,18 @@ function Status({
       {elsewhere !== null && (
         <p className="border-t pt-5 text-soft">
           {elsewhere}{" "}
-          <a
-            href={MOVE_CASH_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium underline underline-offset-4 hover:text-foreground"
-          >
-            Move it on Kalshi
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
+          {/* While the bot is moving it, there is nothing for a person to do. */}
+          {(status.movesCash !== true || status.cashStuck !== undefined) && (
+            <a
+              href={MOVE_CASH_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium underline underline-offset-4 hover:text-foreground"
+            >
+              Move it on Kalshi
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
         </p>
       )}
     </section>

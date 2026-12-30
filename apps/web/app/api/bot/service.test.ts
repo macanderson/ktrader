@@ -722,6 +722,25 @@ describe("a command", () => {
     }
   )
 
+  it("saves that the bot leaves cash where it is, for a bot with real money that can move it", async () => {
+    const off = setMoney({ bankroll: 0, moveCash: false })
+    const real = bench(REAL)
+    // An older bot would take the commands for damaged.
+    await writeBotStatus(real.store, REAL, REPORT)
+    expect(await sendCommand(real, off)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot" },
+    })
+    await writeBotStatus(real.store, REAL, { ...REPORT, movesCash: true })
+    const { reading } = valueOf(await sendCommand(real, off))
+    expect(reading.control.money).toMatchObject({ moveCash: false })
+    // On paper there is nothing to move.
+    expect(
+      await sendCommand(bench(), setMoney({ moveCash: false }))
+    ).toMatchObject({ ok: false, status: 400 })
+  })
+
   it.each([
     [{ shares: { maxTrade: 1.5 } }, "Largest trade: Enter a share"],
     [{ shares: { other: 0.1 } }, "is no amount that can be a share"],

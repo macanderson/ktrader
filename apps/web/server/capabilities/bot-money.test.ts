@@ -98,7 +98,7 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
   const REAL = { ...OWNER, side: "real" } as const
   const report = (movesCash?: boolean) =>
     writeBotStatus(tools.store, REAL, {
-      ...botStatus("real"),
+      ...botStatus("live"),
       shares: true,
       ...(movesCash && { movesCash }),
     })
@@ -106,8 +106,12 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
     (await readBotControl(tools.store, REAL)).control.money
   await report()
   const off = { side: "real", movesCash: false }
-  expect(await refused("bot_set_money", off)).toMatch(/older version/)
-  expect(await moneyOfReal()).toBeNull()
+  // Whether it is asked to begin or to leave off, a bot that cannot do it says so.
+  for (const movesCash of [false, true])
+    expect(await refused("bot_set_money", { side: "real", movesCash })).toMatch(
+      /older version/
+    )
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
 
   await report(true)
   const { card } = await set("bot_set_money", off)

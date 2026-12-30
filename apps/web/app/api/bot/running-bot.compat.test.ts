@@ -10,6 +10,7 @@ import {
   behaviourChecksum,
   defaultPlan,
   knowsOpenEnds,
+  knowsMoveCash,
   knowsShares,
   planFor,
   ruleChecksum,
@@ -96,6 +97,7 @@ async function formAsItOpens(tools: BotTools): Promise<BotCommand> {
     hasAccount: tools.viewer.side !== "real",
     mayBeOff: knowsOpenEnds(status),
     mayBeShare: knowsShares(status),
+    mayMoveCash: tools.viewer.side === "real" && knowsMoveCash(status),
   })
   if (!parsed.ok) throw new Error(JSON.stringify(parsed))
   return {
@@ -272,6 +274,8 @@ describe.each(["paper", "real"] as const)(
       for (const extra of [
         { shares: { maxTrade: 0.1 } },
         { edge: { follows: false, priorOrders: 1_000, halfLifeDays: 60 } },
+        // A paper bot has no such setting at all.
+        ...(side === "real" ? [{ moveCash: false }] : []),
       ]) {
         const answer = await sendCommand(tools, {
           ...form,

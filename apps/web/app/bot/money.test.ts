@@ -323,7 +323,7 @@ describe("the trading settings as they are typed", () => {
     })
     const filled = presetTexts("bold", typed, PAPER_LIMITS)
     expect(filled).toEqual({
-      // A preset says nothing about the account, the other ways to size, or the measured edge.
+      // A preset says nothing about the account, the other ways to size, the measured edge, or moving cash.
       bankroll: "20,000",
       sizing: "kelly",
       amounts: { ...typed.amounts, kelly: "50" },
@@ -342,6 +342,7 @@ describe("the trading settings as they are typed", () => {
       follows: false,
       priorOrders: "250",
       halfLifeDays: "30",
+      movesCash: true,
     })
     expect(filled && parseMoney(filled)).toMatchObject({
       ok: true,
