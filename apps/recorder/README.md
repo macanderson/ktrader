@@ -43,7 +43,7 @@ outside New York's day, and all of them on holidays. Such a family without an
 open market is no fault. Health names no problem, its file for the hour holds no
 market, a gap ends once Kalshi's list was read, and the nightly line says
 `Expected: no market all day in KXINX15M`. `rests` in `src/families.ts` tells
-them from the coins, where a day without a market is a fault.
+them from the coins, where an empty list is a fault at once.
 
 The last row are ladders: a new set of prices for every hour, most of which
 nobody trades. Of the coins and gold only the hourly contracts are recorded, not

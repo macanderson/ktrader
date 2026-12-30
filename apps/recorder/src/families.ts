@@ -14,7 +14,7 @@ export const FIRST_FAMILIES = [
   "KXCRYPTOLEAD15M",
 ] as const
 
-/** Families on coins, which trade at all hours. A day without a market of theirs is a fault. */
+/** Families on coins, which trade at all hours. When Kalshi lists nothing for one, the nightly line says so at once. */
 const ALWAYS_OPEN = [
   ...FIRST_FAMILIES,
   "KXBTC5M",
@@ -70,7 +70,9 @@ const RESTING = [
  * `RECORDER_VERIFY_SECONDS`, which would hold up Bitcoin's changes on the same
  * connection. `apps/tape` stores every market.
  *
- * After a lost connection the lists are read in this order.
+ * After a lost connection the lists are read in this order. A change to it
+ * reaches the server by itself once it is merged, and the server records it from
+ * then on: read "What it costs" and "New versions" in docs/recorder-on-aws.md.
  */
 export const FAMILIES = [...ALWAYS_OPEN, ...RESTING] as const
 

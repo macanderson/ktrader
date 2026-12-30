@@ -56,8 +56,16 @@ measure an hour again after an update that adds some: the memory of the
 container, the size of the hour's files, and the least `disk.freeMb` that health
 shows. An hour stays on the disk uncompressed until it is over, many times as
 large as the file that is stored. Below `RECORDER_MIN_FREE_MB` nothing at all is
-recorded, Bitcoin included. If a busy hour comes near that, set
-`RECORDER_FAMILIES` to a shorter list.
+recorded, Bitcoin included.
+
+A longer `FAMILIES` reaches the server by itself once it is merged ("New versions"
+below). To keep the list that the server has, before the merge or when a busy hour
+comes near the limit, add one line to `/etc/ktrader/mode.env` on the server. It
+counts from the next start of the recorder, and the check of a new version reads it:
+
+```bash
+echo "RECORDER_FAMILIES=KXBTC15M,KXBTCD,KXBTC5M" | sudo tee -a /etc/ktrader/mode.env
+```
 
 The health report is about 43,000 small writes to the Blob store a month. At
 Vercel's price of $5 a million that is about $0.22.
