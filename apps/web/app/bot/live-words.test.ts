@@ -8,7 +8,7 @@ import { decisionWords, goalWords } from "./live-words"
 describe("a decision that bought a part of a contract", () => {
   it("says the ordered and the filled part to the hundredth", () => {
     const decision: Decision = {
-      ticker: "TEST-1",
+      ticker: "KXBTC15M-26DEC301015-15",
       leg: null,
       outcome: "bought",
       side: "yes",

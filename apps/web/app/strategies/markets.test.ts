@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { marketName } from "./markets"
+import { marketName, nameInSentence } from "./markets"
 
 describe("the name of the contracts of a series", () => {
   it("is the coin", () => {
@@ -12,13 +12,34 @@ describe("the name of the contracts of a series", () => {
     expect(marketName("KXNEAR15M")).toBe("NEAR")
   })
 
-  it("is Bitcoin for its hourly levels and ranges", () => {
-    expect(marketName("KXBTCD")).toBe("Bitcoin")
-    expect(marketName("KXBTC")).toBe("Bitcoin")
+  it("says which contracts where the coin alone would mean its 15-minute windows", () => {
+    expect(marketName("KXBTCD")).toBe("Bitcoin, hourly levels")
+    expect(marketName("KXBTC")).toBe("Bitcoin, hourly ranges")
+    for (const market of ["above", "updown"] as const)
+      expect(marketName("KXBTCD", { market })).toBe("Bitcoin, hourly levels")
+  })
+
+  it("says that a ladder rule trades only the end of the hour, and nothing else about any other series", () => {
+    const ladder = { market: "ladder" } as const
+    expect(marketName("KXBTCD", ladder)).toBe(
+      "Bitcoin, hourly levels, last 15 minutes"
+    )
+    expect(marketName("KXBTC15M", ladder)).toBe("Bitcoin")
+    expect(marketName("KXBTC", ladder)).toBe("Bitcoin, hourly ranges")
+    expect(marketName("TEST", ladder)).toBe("TEST")
   })
 
   it("stays the ticker of a series that is not followed, so no coin is named for it", () => {
     expect(marketName("KXABC15M")).toBe("KXABC15M")
     expect(marketName("TEST")).toBe("TEST")
+  })
+
+  it("has brackets around what follows the coin within a sentence", () => {
+    expect(nameInSentence("Bitcoin, hourly levels, last 15 minutes")).toBe(
+      "Bitcoin (hourly levels, last 15 minutes)"
+    )
+    expect(nameInSentence("Ethereum, 5 minutes")).toBe("Ethereum (5 minutes)")
+    expect(nameInSentence("Ethereum")).toBe("Ethereum")
+    expect(nameInSentence("TEST")).toBe("TEST")
   })
 })

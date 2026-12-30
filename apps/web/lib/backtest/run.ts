@@ -14,7 +14,12 @@ import type { DayView, RunTicket } from "./api"
 import { calendarOf } from "./calendar"
 import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
-import { nightlyDaysOf, nightlyDaysWords } from "./nights"
+import {
+  nightlyDaysOf,
+  nightlyDaysWords,
+  strikeDaysOf,
+  strikeDaysWords,
+} from "./nights"
 
 /** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
 const AT_ONCE = 3
@@ -97,10 +102,14 @@ export async function runTicket(
   const isTested = ({ closeTs }: MarketBars): boolean =>
     closeTs > dataset.lockedFrom === run.locked
   const nights = nightlyDaysOf(run.rule, loadedMarkets.filter(isTested))
-  const fewerDays = nights && nightlyDaysWords(nights)
-  if (nights?.ready === 0 && fewerDays)
-    return post({ type: "failed", runId, problem: fewerDays })
+  const fewerNights = nights && nightlyDaysWords(nights)
+  if (nights?.ready === 0 && fewerNights)
+    return post({ type: "failed", runId, problem: fewerNights })
   const markets = nights ? loadedMarkets.filter(hasNightlyOdds) : loadedMarkets
+  const strikes = strikeDaysOf(run.rule, markets.filter(isTested))
+  const fewerDays = [fewerNights, strikes && strikeDaysWords(strikes)]
+    .filter((words) => words !== null)
+    .join(" ")
   let input: BacktestInput
   let result: BacktestResult
   let noMoney: string | undefined
@@ -136,7 +145,7 @@ export async function runTicket(
     result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
     bar,
     ...(noMoney !== undefined && { noMoney }),
-    ...(fewerDays && { fewerDays }),
+    ...(fewerDays !== "" && { fewerDays }),
   })
   if (checks) await postChecks(runId, input, post)
 }

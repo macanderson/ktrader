@@ -135,11 +135,16 @@ interface Replayed extends BacktestRun {
 
 function replayAll(input: BacktestInput): Replayed {
   const { rule, reaction, dataset, locked, tried, account } = input
+  const isTested = ({ closeTs }: TestMarket): boolean =>
+    closeTs > dataset.lockedFrom === locked
   const known = marketsFor(rule, input.markets)
-  const markets = known.filter(
-    ({ closeTs }) => closeTs > dataset.lockedFrom === locked
+  const markets = known.filter(isTested)
+  const problem = backtestProblem(
+    rule,
+    // Where none is left for the rule, only the markets as they came can say why.
+    markets.length > 0 ? markets : input.markets.filter(isTested),
+    account
   )
-  const problem = backtestProblem(rule, markets, account)
   if (problem !== null) throw new Error(problem)
   if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
     throw new Error("The reaction time has to be zero or more.")

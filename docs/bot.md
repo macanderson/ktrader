@@ -585,9 +585,14 @@ coin by coin, with links to its backtest and to the Strategies page. The page as
 **A bot that trades several strategies shows one of them at a time.** The Live tab opens
 with a card for each strategy on each of its coins (`partsNow` in
 `apps/web/app/bot/live.ts`): what it did on the contract that trades now. The card that is
-pressed is the one that the call and the decisions below are about. This browser reads
-Bitcoin's prices alone. For another coin the page shows the numbers that the bot saw at its
-last turn, with their time.
+pressed is the one that the call and the decisions below are about. This browser reads the
+prices of Bitcoin's 15-minute windows alone. For another coin, and for the hourly levels, the
+page shows the numbers that the bot saw at its last turn, with their time.
+
+**A ladder rule has an hour there in place of a contract** (`windowOf` in the same file): its
+last quarter, with a box for every look. Each box names the level that was the best one at
+that look. The numbers of the card are about the level that the bot bought, and before a buy
+about the one that it looked at last.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
