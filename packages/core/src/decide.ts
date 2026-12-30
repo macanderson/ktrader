@@ -8,6 +8,7 @@
 import { cashChange, feePerContract, tradeFee } from "./fees"
 import { confirmedTs, impliedOdds } from "./market"
 import type { MarketSpec, Quote, Side } from "./market"
+import { coinOf, modelProblem } from "./pricing/volatility-coins"
 import type { FairValue, NoTradeReason, Score, Verdict } from "./score"
 import { mirrorBands, snapDown, tickDown } from "./ticks"
 import { CONTRACT, opposite, PRICE_ONE } from "./units"
@@ -28,23 +29,6 @@ export const THRESHOLDS = {
   secondsAfterOpen: 90,
   /** Too late for an order to arrive, be checked and fill. The bot has the same limit. */
   secondsBeforeClose: 20,
-  /** Share of the full Kelly bet. That bet grows money fastest when the odds are right, and ruins you when they are slightly off. */
-  kellyShare: 0.1,
-  /**
-   * Most of the bankroll to risk on one closing time, by the price paid. Cheap
-   * contracts lose many times in a row. Of twenty seasons of 600 bets, about one
-   * has a run of 28 losses at 24¢, or of 90 at 7¢. It may cost 30% at most.
-   */
-  maxStake: [
-    { below: 200, share: 0.0005 },
-    { below: 500, share: 0.001 },
-    { below: 1_000, share: 0.0025 },
-    { below: 2_000, share: 0.005 },
-    { below: 4_000, share: 0.01 },
-    { below: PRICE_ONE, share: 0.02 },
-  ],
-  /** Most of the bankroll to risk on a single hourly range, whatever it costs. */
-  maxRangeStake: 0.01,
 } as const
 
 export interface ScoreInputs {
@@ -64,8 +48,12 @@ export interface ScoreInputs {
   /** Inside the quiet time around a scheduled event. */
   newsWindow: boolean
   bankroll: Micros
-  /** Money already at risk on contracts that close at the same time. They win and lose together, so they share one limit. */
+  /** The part of the bankroll that already goes into contracts that close at the same time. */
   atRisk: Micros
+  /** Share of the Kelly stake: 1 is all of it, and more bets more. That stake grows money fastest when the odds are right. All of it when left out. */
+  kellyShare?: number | undefined
+  /** A larger trade is cut to this. Null or left out for no cap. */
+  maxTrade?: Micros | null | undefined
 }
 
 export function score(inputs: ScoreInputs): Score {
@@ -121,6 +109,8 @@ export const isChance = (odds: number | null): odds is number =>
 function obstacle(inputs: ScoreInputs): NoTradeReason | null {
   const { now, spec, quote, fair, blended, newsWindow } = inputs
   const within = (ts: number, ms: number): boolean => Math.abs(now - ts) <= ms
+  // Said before anything that passes: no other reason goes away for a coin without numbers.
+  if (!fair && modelProblem(coinOf(spec)) !== null) return "no_model"
   if (spec.status !== "open") return "no_quote"
   if (!(spec.closeTs - now >= THRESHOLDS.secondsBeforeClose * 1_000))
     return "closing"
@@ -200,23 +190,18 @@ function costOf(price: Price, contracts: number, { fees }: MarketSpec): Micros {
 export const stakeOf = (verdict: Verdict, spec: MarketSpec): Micros =>
   verdict.kind === "trade" ? costOf(verdict.price, verdict.contracts, spec) : 0
 
-/** Whole contracts for a tenth of the Kelly bet, inside the limits and no more than are on offer. 0 when there is no room for one. */
+/** Whole contracts for the share of the Kelly stake, for no more money than is left and no more than are on offer. 0 when there is no room for one. */
 function contractsFor(
   { side, price, worth }: Offer,
-  { spec, quote, bankroll, atRisk }: ScoreInputs
+  { spec, quote, bankroll, atRisk, kellyShare = 1, maxTrade }: ScoreInputs
 ): number {
   const cost = costOf(price, 1, spec)
   const share = cost / (PRICE_ONE * CONTRACT)
   const kelly = (worth / PRICE_ONE - share) / (1 - share)
-
-  const byPrice = THRESHOLDS.maxStake.find(({ below }) => price < below)
-  const limit = Math.min(
-    byPrice?.share ?? 0,
-    spec.kind === "range" ? THRESHOLDS.maxRangeStake : 1
-  )
   const money = Math.min(
-    THRESHOLDS.kellyShare * kelly * bankroll,
-    limit * bankroll - atRisk
+    kellyShare * kelly * bankroll,
+    maxTrade ?? Infinity,
+    bankroll - atRisk
   )
   const available = (side === "yes" ? quote?.askQty : quote?.bidQty) ?? 0
   const contracts = Math.floor(Math.min(money / cost, available / CONTRACT))

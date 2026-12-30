@@ -1,4 +1,4 @@
-import { type Db, memoryStore } from "@ktrader/db"
+import { type Db, memoryStore, notePayouts } from "@ktrader/db"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { sampleSources } from "../../e2e/journal-lab-samples"
@@ -140,6 +140,39 @@ describe("the list of predictions", () => {
     expect(first?.ts).toBeLessThanOrEqual(last?.ts ?? 0)
     // The scores are about the same days whichever page is shown.
     expect(older.data?.score).toEqual(all.data?.score)
+  })
+
+  it("says at once what a contract paid that was settled between yes and no", async () => {
+    const before = entriesOf(await readJournal(opened, NEWEST))
+    const { prediction } = before.find(({ outcome }) => outcome === null) ?? {}
+    if (!prediction) throw new Error("every contract has a result")
+    const { ticker, closeTs } = prediction
+    const store = memoryStore()
+    await notePayouts(store, [
+      {
+        ticker,
+        eventTicker: ticker,
+        seriesTicker: "KXBTC15M",
+        closeTs,
+        payout: 4_000,
+        settledTs: closeTs,
+      },
+    ])
+    const { read } = opened.store
+    const notes: typeof opened.store = {
+      ...opened.store,
+      read: (name) =>
+        name === "journal-payouts.json" ? store.read(name) : read(name),
+    }
+    const after = await readJournal({ ...opened, store: notes }, NEWEST)
+    const paid = entriesOf(after).filter(({ payout }) => payout !== undefined)
+    expect(new Set(paid.map((entry) => entry.prediction.ticker))).toEqual(
+      new Set([ticker])
+    )
+    expect(paid[0]).toMatchObject({ outcome: null, payout: 4_000 })
+    expect(after.data?.score).toEqual(
+      (await readJournal(opened, NEWEST)).data?.score
+    )
   })
 
   it("reads an address it does not know as the first page", () => {

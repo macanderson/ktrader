@@ -10,6 +10,7 @@ import type {
   BacktestVerdict,
   CalendarEvent,
   DatasetInfo,
+  Micros,
   Reaction,
   Rule,
 } from "@ktrader/core"
@@ -64,9 +65,18 @@ export type RunEnd =
       ts: number
       stats: BacktestStats
       verdict: BacktestVerdict
+      /** What it made of a sum of money. Missing in a run from before this was worked out. */
+      account?: RunMoney
     }
   /** It ended before it showed a result: it was stopped, or the data lacks what the rule needs. Such a run is not a try. */
   | { kind: "problem"; ts: number; problem: string }
+
+/** The money of a run in short: what an account started with, what it ended with and over how many days. */
+export interface RunMoney {
+  start: Micros
+  end: Micros
+  days: number
+}
 
 /** One line of the record of runs. Written when the run starts, before any data is handed out. */
 export interface RunView {
@@ -160,7 +170,12 @@ export interface RunTicket {
 
 /** How a run ended, as the page reports it. */
 export type EndReport =
-  | { kind: "result"; stats: BacktestStats; verdict: BacktestVerdict }
+  | {
+      kind: "result"
+      stats: BacktestStats
+      verdict: BacktestVerdict
+      account?: RunMoney
+    }
   | { kind: "problem"; problem: string }
 
 export interface FinishRequest {

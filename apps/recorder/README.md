@@ -527,10 +527,11 @@ that could not be checked. Look at each one on the first day.
    `index_ids` with four names. Whether Kalshi takes more than one is not
    known. Whether the key may read this channel at all is not known either.
 3. **The series names.** `KXETH15M`, `KXSOL15M`, `KXXRP15M` and
-   `KXCRYPTOLEAD15M` are taken from the brief. The ten that came later were
-   seen in Kalshi's public list. If Kalshi lists nothing under a
-   name, the nightly line says "Kalshi lists no contracts of this family (check
-   its name)".
+   `KXCRYPTOLEAD15M` were checked against Kalshi's public API
+   (`GET /series/<name>`): Kalshi knows each of them as a 15-minute series. The
+   ten that came later were seen in Kalshi's public list. If Kalshi ever lists
+   nothing under a name, the nightly line says "Kalshi lists no contracts of
+   this family (check its name)".
 4. **Finding new markets.** New markets are found two ways: through the
    `market_lifecycle_v2` channel (`market_ticker`, `event_type`, and
    `open_ts` and `close_ts` in seconds when present) and through

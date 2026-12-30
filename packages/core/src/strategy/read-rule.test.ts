@@ -6,14 +6,33 @@ import { ruleWith } from "../sim/testing"
 import { SCHEMA_VERSION } from "./body"
 import { newRuleToStore, readRule, ruleToStore } from "./upgrade"
 
+/** The order styles that came after the first engine. */
+const NEWER = [
+  {
+    id: "up-to-the-edge",
+    rule: {
+      ...EVERY_MINUTE,
+      order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+    },
+  },
+  {
+    id: "bid-first",
+    rule: {
+      ...EVERY_MINUTE,
+      order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+    },
+  },
+] as const
+
 describe("readRule", () => {
-  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
-    "gives $id back as the object it was",
-    ({ rule }) => {
-      const read = readRule(rule)
-      expect(read.ok && read.rule).toBe(rule)
-    }
-  )
+  it.each([
+    ...SAMPLE_RULES,
+    { id: "every-minute", rule: EVERY_MINUTE },
+    ...NEWER,
+  ])("gives $id back as the object it was", ({ rule }) => {
+    const read = readRule(rule)
+    expect(read.ok && read.rule).toBe(rule)
+  })
 
   it("reads a rule that names the version of today, and stores it as it was", () => {
     const rule = ruleWith()
@@ -39,6 +58,16 @@ describe("readRule", () => {
       "contractTypeId",
     ],
     ["a number out of bounds", { ...rule, cooldown: 1_000_000 }, "cooldown"],
+    [
+      "a limit that it does not know",
+      { ...rule, order: { kind: "take", maxSlippage: 0, upTo: "price" } },
+      "order.upTo",
+    ],
+    [
+      "a bid that goes first without turns",
+      { ...rule, order: { kind: "take", maxSlippage: 0, bidFirst: 5 } },
+      "order.bidFirst",
+    ],
   ])("refuses %s", (_name, stored, field) => {
     const read = readRule(stored)
     if (read.ok) throw new Error("The rule was read.")

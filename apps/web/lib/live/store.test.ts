@@ -102,7 +102,7 @@ const nobody = () => undefined
 describe("the worker", () => {
   it("starts with the first reader and learns where it is and what was chosen", () => {
     const { store, settings, workers, worker } = setup("?a=1")
-    settings.change({ risk: "careful" })
+    settings.change({ risk: 500 })
     expect(workers).toHaveLength(0)
     store.subscribe(nobody)
     store.subscribe(nobody)
@@ -112,7 +112,7 @@ describe("the worker", () => {
         type: "start",
         origin: "https://ktrader.test",
         practice: false,
-        settings: { ...DEFAULT_SETTINGS, risk: "careful" },
+        settings: { ...DEFAULT_SETTINGS, risk: 500 },
         visible: true,
       },
     ])

@@ -27,6 +27,7 @@ import httpx
 import numpy as np
 import pandas as pd
 
+import kalshi_api
 import tapes
 
 OUT, RATE = tapes.ROOT / "data/kalshi/rewards", 60
@@ -38,6 +39,7 @@ http, due = httpx.Client(timeout=60, headers={"User-Agent": tapes.USER_AGENT}), 
 
 def get(path: str, cost: int, **params) -> dict:
     global due
+    refusals = 0
     for _ in range(3000):
         time.sleep(max(0.0, due - time.monotonic()))
         try:
@@ -49,7 +51,8 @@ def get(path: str, cost: int, **params) -> dict:
             due = max(due, time.monotonic()) + cost / RATE
             r.raise_for_status()
             return r.json()
-        time.sleep(0.3)
+        refusals += 1
+        time.sleep(kalshi_api.wait_after(refusals, r.headers, cost))
     raise TimeoutError(path)
 
 

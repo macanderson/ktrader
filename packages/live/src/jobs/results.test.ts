@@ -126,6 +126,7 @@ describe("collectResults", () => {
       outcomes: 0,
       tapes: 0,
       waiting: 0,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -190,6 +191,7 @@ describe("collectResults", () => {
       outcomes: 1,
       tapes: 1,
       waiting: 0,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -344,6 +346,7 @@ describe("collectResults", () => {
       outcomes: 1,
       tapes: 0,
       waiting: 1,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -433,6 +436,7 @@ describe("collectResults", () => {
       outcomes: 0,
       tapes: 0,
       waiting: 1,
+      between: 0,
       gaveUp: 0,
       problem: "Kalshi answered 503",
     })
@@ -493,6 +497,70 @@ describe("collectResults", () => {
     }
     market.kalshi.failure = null
     expect((await look(store, market.rest)).rows.outcomes).toHaveLength(1)
+  })
+
+  /** Kalshi with a market that was settled in a way that is neither yes nor no. */
+  const settledOddly = (
+    market: FakeMarket,
+    payout: number | undefined
+  ): ResultsRest => ({
+    ...withoutResults(market),
+    async event(ticker, signal) {
+      const answer = await withoutResults(market).event(ticker, signal)
+      return {
+        ...answer,
+        markets: answer.markets.map((row) => ({
+          ...row,
+          spec: {
+            ...row.spec,
+            status: "settled" as const,
+            ...(payout !== undefined && { payout }),
+          },
+        })),
+      }
+    },
+  })
+
+  it("is done with a contract that was settled between yes and no, and keeps it out of the journal", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    vi.setSystemTime(CLOSE + MINUTE)
+    const { rows, payouts, report } = await look(
+      store,
+      settledOddly(market, 4_000)
+    )
+    expect(rows).toEqual({ outcomes: [], tierResults: [], whaleOrders: [] })
+    expect(payouts).toEqual([
+      {
+        ticker: WINDOW,
+        eventTicker: EVENT,
+        seriesTicker: "KXBTC15M",
+        closeTs: CLOSE,
+        payout: 4_000,
+        settledTs: CLOSE + MINUTE,
+      },
+    ])
+    expect(report).toMatchObject({
+      outcomes: 0,
+      waiting: 0,
+      between: 1,
+      gaveUp: 0,
+      problem: null,
+    })
+    expect((await readResultsState(store)).events).toEqual([])
+  })
+
+  it("says so when Kalshi has decided a contract without a value, and goes on asking", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    vi.setSystemTime(CLOSE + MINUTE)
+    const { report } = await look(store, settledOddly(market, undefined))
+    expect(report).toMatchObject({ waiting: 1, between: 0 })
+    expect(report.problem).toContain(
+      `Kalshi has decided ${WINDOW} and does not say what a contract pays`
+    )
   })
 
   it("gives up on an event that Kalshi does not know", async () => {

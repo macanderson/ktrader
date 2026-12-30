@@ -6,6 +6,7 @@
  */
 import type { Alert, ContractView, Desk } from "../desk"
 import type { ParentOrder } from "../flow"
+import { endingOf } from "../market"
 import type { MarketSpec, Side } from "../market"
 
 export const CONFIRM_MS = 2_000
@@ -86,13 +87,14 @@ export function createAlertTracker(): AlertTracker {
       for (const spec of settled) {
         const call = calls.get(spec.ticker) ?? null
         calls.delete(spec.ticker)
-        if (spec.result && (spec.kind === "updown" || call))
+        const result = endingOf(spec)
+        if (result !== null && (spec.kind === "updown" || call))
           alerts.push({
             id: `settled:${spec.ticker}`,
             ts,
             kind: "settled",
             spec,
-            result: spec.result,
+            result,
             call,
           })
       }

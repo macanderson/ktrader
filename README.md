@@ -222,6 +222,7 @@ up most:
 | [Platform](docs/platform.md)         | The design for many customers                       |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove |
 | [Scheduled jobs](docs/jobs.md)       | The seven jobs and when they run                    |
+| [Running it](docs/operations.md)     | What watches what, and what to do when it fails     |
 | [Recorder](apps/recorder/README.md)  | What is recorded, and how to run it                 |
 | [Decisions](docs/adr/README.md)      | What was decided, why, and what was turned down     |
 | [Brand](docs/brand/README.md)        | Logo, colors, voice and templates                   |

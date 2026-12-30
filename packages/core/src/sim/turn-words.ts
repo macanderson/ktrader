@@ -4,12 +4,15 @@
  * that decide.
  */
 import type { MarketView } from "../engine"
-import type { MarketSpec, Side } from "../market"
+import { paidFor } from "../market"
+import type { Ending, MarketSpec, Side } from "../market"
+import { contractsText } from "../orders"
 import type { Fill, OrderRequest, Position } from "../orders"
+import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
 import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
-import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import { CENT, DOLLAR } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
 import type { TurnReading } from "./turn-reading"
 
@@ -29,8 +32,6 @@ const cents = (price: number): string => {
   const text = (price / CENT).toFixed(1)
   return `${text === "-0.0" ? "0.0" : text}¢`
 }
-
-const amount = (qty: number): string => String(qty / CONTRACT)
 
 const minutesLeft = ({ closeTs }: MarketSpec, turn: number): string => {
   const seconds = Math.round((closeTs - turn) / 1_000)
@@ -103,19 +104,29 @@ export function turnWords(
   return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
 }
 
+const UNDECIDED: Record<Undecided, string> = {
+  open_order: "An earlier order was still open.",
+  most_buys: "The rule has bought as often as it may in this window.",
+  no_price: "There was no price.",
+  old_price: "The price was too old.",
+  no_odds: "There were no odds.",
+  not_seen: "The bot was not looking at that moment.",
+  exchange: "No order could go to the exchange at that moment.",
+}
+
+export const undecidedWords = (why: Undecided): string => UNDECIDED[why]
+
 /** Why a turn is not decided yet, going by one look at it. */
-export function undecidedWords(
+export function whyUndecided(
   { entry, maxEntries }: Rule,
   { entries }: RuleState,
   { orders, bid, ask, ...view }: MarketView
-): string {
-  if (orders.length > 0) return "An earlier order was still open."
-  if (entries >= maxEntries)
-    return "The rule has bought as often as it may in this window."
-  if (bid === null && ask === null) return "There was no price."
-  if (entry.kind === "edge" && view[entry.odds] === null)
-    return "There were no odds."
-  return "The bot was not looking at that moment."
+): Undecided {
+  if (orders.length > 0) return "open_order"
+  if (entries >= maxEntries) return "most_buys"
+  if (bid === null && ask === null) return "no_price"
+  if (entry.kind === "edge" && view[entry.odds] === null) return "no_odds"
+  return "not_seen"
 }
 
 /** A turn that is left out because the rule bought a short while ago. */
@@ -141,7 +152,7 @@ function orderName(
 ): string {
   // An offer of YES sells YES when it may only close, and buys NO otherwise.
   const side: Side = (book === "bid") === reduceOnly ? "no" : "yes"
-  return `${amount(qty)} ${sideName(spec, side)} at ${cents(onYesScale(side, price))}`
+  return `${contractsText(qty)} ${sideName(spec, side)} at ${cents(onYesScale(side, price))}`
 }
 
 /** "Sent: buy 10 UP at 54.0¢ or better. The odds beat the price." */
@@ -160,18 +171,25 @@ export const refusedWords = (
   `Not sent: ${request.reduceOnly ? "sell" : "buy"} ${orderName(spec, request)}. ${why}`
 
 const heldName = (spec: Kind, qty: number): string =>
-  `${amount(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
+  `${contractsText(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
 
-/** "Settled: UP. Held 2 DOWN, lost $0.92 before fees." */
+/**
+ * "Settled: UP. Held 2 DOWN, lost $0.92 before fees." For a market that was settled
+ * at a value in between: "Settled between: UP pays 40.0¢, DOWN pays 60.0¢."
+ */
 export function settledWords(
   spec: Kind,
-  result: Side,
+  result: Ending,
   { qty, cost }: Pick<Position, "qty" | "cost">
 ): string {
-  const settled = `Settled: ${sideName(spec, result)}.`
+  const pays = (side: Side): string =>
+    `${sideName(spec, side)} pays ${cents(paidFor(side, result))}`
+  const settled =
+    typeof result === "number"
+      ? `Settled between: ${pays("yes")}, ${pays("no")}.`
+      : `Settled: ${sideName(spec, result)}.`
   if (qty === 0) return `${settled} Nothing was held.`
-  const won = qty > 0 === (result === "yes")
-  const profit = (won ? Math.abs(qty) * PRICE_ONE : 0) - cost
+  const profit = Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result) - cost
   const change = `${profit < 0 ? "lost" : "made"} $${(Math.abs(profit) / DOLLAR).toFixed(2)}`
   return `${settled} Held ${heldName(spec, qty)}, ${change} before fees.`
 }

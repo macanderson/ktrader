@@ -214,13 +214,9 @@ class Http:
                 self.n_errors += 1
             if attempt > max_retries:
                 raise GiveUp(f"gave up on {url} after {attempt - 1} retries: HTTP {status} {detail}")
-            # A 429 from the token bucket carries no penalty: the bucket keeps refilling and its
-            # headers say when it can pay for this request. Wait that long plus an exponentially
-            # growing, jittered margin. The margin is capped low for a 429 - with the pace stretched
-            # 3x a contended request is retried about every 1.5 s; waiting longer only starves this
-            # client when the bucket is shared - and at a minute for server errors. Retry-After wins.
-            cap = 1.5 if status == 429 else 60.0
-            wait = hinted + min(cap, 0.25 * 1.7 ** (attempt - 1)) * (0.5 + random.random() / 2)
+            # Wait as long as the headers ask, and then a time that doubles up to a minute, with
+            # some randomness: the bucket is shared, and asking while it is empty only empties it.
+            wait = hinted + min(60.0, 2.0 ** (attempt - 1)) * random.uniform(0.7, 1.3)
             if self.deadline is not None and time.monotonic() + wait > self.deadline:
                 raise OutOfTime(f"time budget reached while retrying {url} (HTTP {status or 'error'})")
             level = logging.DEBUG if (status == 429 and attempt <= 4) else logging.WARNING

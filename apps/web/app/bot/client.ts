@@ -61,7 +61,7 @@ export function createApi(send: typeof fetch, side: BotSide): DeskApi {
     reading: () => ask(PATHS.reading, {}),
     history({ check, run, before }) {
       const asked = new URLSearchParams()
-      if (check) asked.set("check", "1")
+      if (check) asked.set("check", check === "all" ? "all" : "1")
       if (run !== null) asked.set("run", run)
       if (before !== null) asked.set("before", before)
       const query = asked.toString()

@@ -17,6 +17,8 @@ import {
   PAPER_RUN_PLAN,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
+import type { SpeedReport } from "@ktrader/core/records/speed"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { market } from "@ktrader/core/sim/testing"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
@@ -26,10 +28,12 @@ import { type DocumentStore, memoryStore } from "./blob"
 import {
   armBot,
   assignRule,
+  assignSet,
   changeBotControl,
   clearBotOrder,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,
@@ -43,6 +47,19 @@ import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const other: Viewer = { userId: "other", role: "member" }
+
+/** Two strategies side by side: one on two series with a share each, one on a third. */
+const LEGS: PlanLeg[] = [
+  {
+    id: "btc",
+    rule: RULE,
+    markets: [
+      { series: "TEST15", share: 0.5 },
+      { series: "OTHER15", share: 0.25 },
+    ],
+  },
+  { id: "eth", rule: LEARNED_ODDS, markets: [{ series: "THIRD15", share: 1 }] },
+]
 
 let store: DocumentStore
 beforeEach(() => {
@@ -91,6 +108,46 @@ describe("the bot's control document", () => {
       control: armed,
       problem: null,
     })
+  })
+
+  it("keeps a plan of several strategies, each with its series and its shares", async () => {
+    const set: BotControl = { ...armed, plan: { kind: "set", legs: LEGS } }
+    await store.write(FILE, JSON.stringify(set))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: set,
+      problem: null,
+    })
+  })
+
+  it("means off when a strategy of the plan is damaged", async () => {
+    const [first, second] = LEGS
+    const broken: unknown[] = [
+      // A name that does not fit into an order id.
+      [{ ...first, id: "Not a name" }, second],
+      [{ ...first, id: "" }, second],
+      [{ ...first, rule: { ...RULE, market: "?" } }, second],
+      [{ ...first, rule: undefined }, second],
+      [{ ...first, markets: "TEST15" }, second],
+      [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [{ ...first, markets: [{ series: "TEST15", share: "half" }] }, second],
+      [{ ...first, markets: [{ series: 15, share: 1 }] }, second],
+      [{ ...first, shares: 1 }, second],
+      [first, "eth"],
+      "btc",
+    ]
+    for (const legs of broken) {
+      const text = JSON.stringify({ ...armed, plan: { kind: "set", legs } })
+      await store.write(FILE, text)
+      expect(await readBotControl(store, owner), text).toEqual({
+        control: off,
+        problem: "damaged",
+        lost,
+      })
+    }
+    // A set and a rule in one plan is neither.
+    const both = { kind: "set", legs: LEGS, rule: RULE }
+    await store.write(FILE, JSON.stringify({ ...armed, plan: both }))
+    expect((await readBotControl(store, owner)).problem).toBe("damaged")
   })
 
   it("reads a plan that picked among several rules as no plan", async () => {
@@ -159,6 +216,28 @@ describe("the bot's control document", () => {
           lost,
         })
       }
+  })
+
+  it("still tells its switch when the rest cannot be read", async () => {
+    // No document at all.
+    expect(await readBotSwitch(store, owner)).toBeNull()
+    // A field that this code does not know, as a newer web app would write.
+    for (const enabled of [true, false]) {
+      const text = JSON.stringify({ ...armed, enabled, somethingNew: 1 })
+      await store.write(FILE, text)
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+      expect(await readBotSwitch(store, owner)).toBe(enabled)
+    }
+    // Not even the switch.
+    for (const text of ["{", "[]", "null", JSON.stringify({ enabled: 1 })]) {
+      await store.write(FILE, text)
+      expect(await readBotSwitch(store, owner), text).toBeNull()
+    }
+    // A store that does not answer is not a switch that is off.
+    store.read = () => Promise.reject(new Error("The store is down."))
+    await expect(readBotSwitch(store, owner)).rejects.toThrow(
+      "The store is down."
+    )
   })
 
   it("means off when it was saved before the limit for the fall from the best point existed", async () => {
@@ -390,6 +469,56 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(stopped)
   })
 
+  it("keeps what each strategy of a run made, and does without the list when it is damaged", async () => {
+    const legs: LegStatus[] = [
+      {
+        id: "btc",
+        strategy: "b1-0f3a9c2d41b7e85c6a1d9e04b3f7",
+        markets: [{ series: "TEST15", share: 0.5 }],
+        pnl: -1_250_000,
+        fees: 40_000,
+        edge: null,
+      },
+      {
+        id: "eth",
+        strategy: "b1-1f3a9c2d41b7e85c6a1d9e04b3f7",
+        markets: [{ series: "THIRD15", share: 1 }],
+        pnl: 3_000_000,
+        fees: 70_000,
+        edge: {
+          share: 0.5,
+          measured: 0.42,
+          orders: 12,
+          contracts: 30,
+          expected: 900_000,
+          made: 380_000,
+          follows: true,
+          sentence: "About half of the edge arrived.",
+        },
+      },
+    ]
+    await writeBotStatus(store, owner, { ...status, sets: true, legs })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      sets: true,
+      legs,
+    })
+    const [first, second] = legs
+    for (const broken of [
+      "btc",
+      [{ ...first, id: "Not a name" }, second],
+      [{ ...first, pnl: 1.5 }, second],
+      [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [first, { ...second, edge: { share: 2 } }],
+      [first, {}],
+    ]) {
+      const saved = { ...status, sets: "yes", legs: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      // The rest of the status is still good, and a page reads it.
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("is nothing when it is damaged", async () => {
     for (const broken of [
       "{",
@@ -423,6 +552,88 @@ describe("the bot's status", () => {
       await store.write(
         "bot/owner/status.json",
         JSON.stringify({ ...status, turns })
+      )
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
+  it("keeps how late the numbers of the turns were, and does without a measure that is damaged", async () => {
+    const speed: SpeedReport = {
+      sinceTs: NOW,
+      day: { index: { count: 3, middleMs: 400, slowMs: 2_100 } },
+    }
+    const turn: BotTurn = {
+      ...emptyTurn(market(), NOW, NOW + 200, "missed"),
+      refused: null,
+      indexDelayMs: -120,
+      minuteAgeMs: 59_000,
+    }
+    await writeBotStatus(store, owner, { ...status, turns: [turn], speed })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      turns: [turn],
+      speed,
+    })
+    await store.write(
+      "bot/owner/status.json",
+      JSON.stringify({ ...status, speed: "fast" })
+    )
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
+  it("keeps what Kalshi says about the official indexes, and does without it when it is no text", async () => {
+    const store = memoryStore()
+    for (const indexes of [
+      "Kalshi sends the official index of: Bitcoin.",
+      null,
+    ]) {
+      await writeBotStatus(store, owner, { ...status, indexes })
+      expect(await readBotStatus(store, owner)).toEqual({ ...status, indexes })
+    }
+    const broken = { ...status, indexes: ["BRTI"] } as never
+    await writeBotStatus(store, owner, broken)
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
+  it("keeps that a run goes on with its old sizes, and does without a word that is no yes", async () => {
+    const store = memoryStore()
+    await writeBotStatus(store, owner, { ...status, oldSizes: true })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      oldSizes: true,
+    })
+    await writeBotStatus(store, owner, { ...status, oldSizes: "yes" } as never)
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
+  it("keeps what the account is worth and the reading of the edge, and does without one that is damaged", async () => {
+    const edge = {
+      share: 0.82,
+      measured: 0.82,
+      orders: 410.5,
+      contracts: 2_600.25,
+      expected: 12_400_000,
+      made: 9_100_000,
+      follows: true,
+      sentence:
+        "The trades and the rule's own estimate together come to 82% of the edge the rule expected, so stakes are at 82%.",
+    }
+    const details = { shares: true, worth: 105_600_000, edge }
+    await writeBotStatus(store, owner, { ...status, ...details })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, ...details })
+    // Null says that the size in the rule counts.
+    await writeBotStatus(store, owner, { ...status, edge: null })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, edge: null })
+    const FILE = "bot/owner/status.json"
+    for (const broken of [
+      { ...edge, share: 1.2 },
+      { ...edge, sentence: 7 },
+      { ...edge, made: 0.5 },
+      "82%",
+    ]) {
+      await store.write(
+        FILE,
+        JSON.stringify({ ...status, worth: "a lot", edge: broken })
       )
       expect(await readBotStatus(store, owner)).toEqual(status)
     }
@@ -482,6 +693,35 @@ describe("the commands", () => {
       plan: planFor(RULE),
       revision: before.revision + 1,
       updatedTs: NOW + 1,
+    })
+  })
+
+  it("put several strategies on duty and leave everything else as it is", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const before = await read()
+    await assignSet(store, owner, NOW + 1, LEGS)
+    expect(await read()).toEqual({
+      ...before,
+      revision: before.revision + 1,
+      updatedTs: NOW + 1,
+      plan: { kind: "set", legs: LEGS },
+    })
+    // And back to one rule.
+    await assignRule(store, owner, NOW + 2, RULE)
+    expect((await read()).plan).toEqual(planFor(RULE))
+  })
+
+  it("end the paper run when several strategies are assigned, in a new account", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    expect(paperRunStart(await read())).not.toBe(null)
+    await assignSet(store, owner, NOW + 5, LEGS)
+    const control = await read()
+    expect(paperRunStart(control)).toBe(null)
+    expect(control).toMatchObject({
+      enabled: true,
+      plan: { kind: "set", legs: LEGS },
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 5 },
     })
   })
 
@@ -762,6 +1002,56 @@ describe("the commands", () => {
     }
   })
 
+  it("read amounts that are shares of the account and the edge setting, and refuse broken ones", async () => {
+    const FILE = "bot/owner/control.json"
+    await armBot(store, owner, NOW, 3_600_000)
+    const { money, ...rest } = await read()
+    const follows = {
+      ...money,
+      shares: { minTrade: 0.01, maxTrade: 0.25, maxDailyLoss: 0.5 },
+      edge: { follows: false, priorOrders: 2_000, halfLifeDays: 60 },
+    }
+    await store.write(FILE, JSON.stringify({ ...rest, money: follows }))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: { ...rest, money: follows },
+      problem: null,
+    })
+    for (const broken of [
+      { ...money, shares: { minTrade: 0 } },
+      { ...money, shares: { maxTrade: 1.5 } },
+      { ...money, shares: { maxDailyLoss: "half" } },
+      { ...money, shares: { maxOrderContracts: 0.5 } },
+      { ...money, shares: [] },
+      { ...money, edge: { follows: true } },
+      { ...money, edge: { follows: true, priorOrders: -1, halfLifeDays: 30 } },
+      {
+        ...money,
+        edge: { follows: true, priorOrders: 1_000, halfLifeDays: 0 },
+      },
+      { ...money, edge: { follows: 1, priorOrders: 1_000, halfLifeDays: 30 } },
+    ]) {
+      await store.write(FILE, JSON.stringify({ ...rest, money: broken }))
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+    }
+  })
+
+  it("set shares and the edge setting with the money, and keep them", async () => {
+    await armBot(store, owner, NOW, null)
+    const settings = {
+      bankroll: DEFAULT_MONEY.bankroll,
+      sizing: { kind: "kelly", fraction: 0.25 },
+      minTrade: 0,
+      maxTrade: null,
+      shares: { maxTrade: 0.1, maxDrawdown: 0.3 },
+      edge: { follows: true, priorOrders: 500, halfLifeDays: 15 },
+    } as const
+    await setBotMoney(store, owner, NOW + 1, settings, PAPER_LIMITS, false)
+    expect((await read()).money).toEqual({
+      ...settings,
+      openedTs: DEFAULT_MONEY.openedTs,
+    })
+  })
+
   it("clear an order once, and change nothing else", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     const before = await read()
@@ -814,7 +1104,12 @@ describe("the bot for real money", () => {
   const read = async (one: BotOwner): Promise<BotControl> =>
     (await readBotControl(store, one)).control
 
-  it("starts out off, with real money, its own limits and ten contracts a trade", async () => {
+  it("starts out off, with real money, half of the Kelly stake and no limit that is an amount of money", async () => {
+    expect(REAL_MONEY.sizing).toEqual({ kind: "kelly", fraction: 0.5 })
+    expect(REAL_LIMITS).toMatchObject({
+      maxOrderContracts: null,
+      maxDailyLoss: null,
+    })
     expect(await readBotControl(store, real)).toMatchObject({
       control: {
         enabled: false,
@@ -846,6 +1141,46 @@ describe("the bot for real money", () => {
     expect((await store.list("bot/owner/real/", null)).documents).toHaveLength(
       1
     )
+  })
+
+  it("gets its money settings back at the start after one that an older bot took them out of", async () => {
+    // An older bot cannot read money settings, so its start removes them, and each trade has the size in the rule.
+    await armBot(store, real, NOW, null, false)
+    expect(await read(real)).toMatchObject({ money: null, limits: REAL_LIMITS })
+    await armBot(store, real, NOW + 1, null)
+    expect(await read(real)).toMatchObject({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+  })
+
+  it("keeps the limits that its owner chose when a start sets the money settings", async () => {
+    const limits = { ...REAL_LIMITS, maxDailyLoss: 60_000_000 }
+    await armBot(store, real, NOW, null, false)
+    await setBotLimits(store, real, NOW + 1, limits)
+    await armBot(store, real, NOW + 2, null)
+    expect(await read(real)).toMatchObject({ money: REAL_MONEY, limits })
+    // Limits that nobody chose make way for the ones that real money starts with.
+    await armBot(store, real, NOW + 3, null, false)
+    await setBotLimits(store, real, NOW + 4, DEFAULT_LIMITS)
+    await armBot(store, real, NOW + 5, null)
+    expect(await read(real)).toMatchObject({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+    // Settings that are there stay as they are.
+    const settings = {
+      bankroll: 0,
+      sizing: { kind: "contracts", contracts: 10 },
+      minTrade: 0,
+      maxTrade: null,
+    } as const
+    await setBotMoney(store, real, NOW + 6, settings, limits, false)
+    await armBot(store, real, NOW + 7, null)
+    expect(await read(real)).toMatchObject({
+      money: { ...settings, openedTs: 0 },
+      limits,
+    })
   })
 
   it("never opens an account: that one is at Kalshi", async () => {

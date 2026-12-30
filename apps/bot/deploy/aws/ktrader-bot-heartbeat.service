@@ -1,5 +1,6 @@
-# Tells AWS that the bot is alive, once, and says nothing when it is not. The alarm
-# in stack.yaml goes off when this has said nothing for five minutes.
+# Tells AWS that both bots are alive, once, and says nothing when one is not. The alarm
+# in stack.yaml goes off when this has said nothing for five minutes. It also sends the
+# owner a message when something about a bot is new.
 
 [Unit]
 Description=ktrader bot, sign of life
@@ -9,6 +10,8 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
+# /var/lib/ktrader-bot: what the owner was told already.
+StateDirectory=ktrader-bot
 ExecStart=/usr/local/bin/ktrader-bot heartbeat
 # Left behind only when the last one was cut off.
 ExecStopPost=-/usr/bin/docker rm -f ktrader-bot-heartbeat

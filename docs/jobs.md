@@ -107,9 +107,16 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
 1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
    for a series and `advanceStrategies` for its strategies, which use the prices that
-   were just read. It does so for `KXBTC15M` and `KXBTCD`, round after round until
+   were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
+   `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
+   coins (`packages/kalshi/src/coin-rows.ts`). It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
+
+   Each series learns from its own results and keeps its own document. A series
+   that cannot be read waits for the next run and the others go on: the report
+   names it in `problem` ("KXETH15M: Kalshi answered 404."). When nothing could be
+   read and every attempt failed the same way, the sentence stands alone.
 
    Learning begins 45 days back, or a day after the end of Kalshi's archive when that
    is later. The archive gives prices for one contract at a time, and six hours of
@@ -151,9 +158,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
 With each minute's odds the journal keeps the pick on the card: the likely finish,
 the side, the prices to buy and sell at, and the confidence. The Journal page scores
-them (`learning/picks.ts` in core).
+them (`learning/picks.ts` in core). A contract that Kalshi settled at a value between yes
+and no is in no score there. The list says what each contract paid, and calls the
+prediction neither right nor wrong.
 
-The engine runs with a bankroll of $1,000 and the standard risk setting, so that a
+The engine runs with a bankroll of $1,000 and a tenth of the Kelly stake, so that a
 "buy" in the journal means the same thing every day. `MODEL_VERSION` is `engine-1`.
 
 ## The news job
@@ -176,12 +185,29 @@ is in the server's environment only, never in the repository.
 
 ## The history job
 
-`runHistory` in `jobs/history.ts`. It builds the two datasets a backtest can run on:
+`runHistory` in `jobs/history.ts`. It builds the datasets a backtest can run on:
+Bitcoin's two, and one for the up-or-down series of every other coin in the list of
+coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
+dataset by itself.
 
-| Id           | Series     | Kind     | Title                  |
-| ------------ | ---------- | -------- | ---------------------- |
-| `btc-15m`    | `KXBTC15M` | `updown` | Bitcoin, 15 minutes    |
-| `btc-hourly` | `KXBTCD`   | `above`  | Bitcoin, hourly levels |
+| Id           | Series      | Kind     | Title                   |
+| ------------ | ----------- | -------- | ----------------------- |
+| `btc-15m`    | `KXBTC15M`  | `updown` | Bitcoin, 15 minutes     |
+| `btc-hourly` | `KXBTCD`    | `above`  | Bitcoin, hourly levels  |
+| `eth-15m`    | `KXETH15M`  | `updown` | Ethereum, 15 minutes    |
+| `sol-15m`    | `KXSOL15M`  | `updown` | Solana, 15 minutes      |
+| `xrp-15m`    | `KXXRP15M`  | `updown` | XRP, 15 minutes         |
+| `doge-15m`   | `KXDOGE15M` | `updown` | Dogecoin, 15 minutes    |
+| `hype-15m`   | `KXHYPE15M` | `updown` | Hyperliquid, 15 minutes |
+| `bnb-15m`    | `KXBNB15M`  | `updown` | BNB, 15 minutes         |
+| `zec-15m`    | `KXZEC15M`  | `updown` | Zcash, 15 minutes       |
+| `near-15m`   | `KXNEAR15M` | `updown` | NEAR, 15 minutes        |
+
+The Backtest page lists them in this order (`readDatasets`), so it opens on
+Bitcoin's 15-minute contracts.
+
+A coin's contracts are priced with that coin's own index, and its strikes and
+results keep the decimals of the coin's row.
 
 - One shard per dataset and UTC day, through `createBarsLoader`, `saveShard` and
   `publishDataset`. A day is saved three hours after it ended, when its results are
@@ -205,6 +231,10 @@ is in the server's environment only, never in the repository.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
   rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
   them, it catches up with those days by itself.
+- **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
+  dataset waits for the next run and the others go on. The report names it in
+  `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
+  nothing after it could be saved either.
 
 ## The repair job
 
@@ -221,9 +251,14 @@ contracts that have a prediction in the database (see "What is stored where").
 ## The archive job
 
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
-for about seven weeks. The archive saves them before that, for:
-
-`KXBTC15M`, `KXBTCD`, `KXBTC`, `KXETH15M`, `KXSOL15M`, `KXXRP15M`, `KXCRYPTOLEAD15M`.
+for about seven weeks. The archive saves them before that, for `ARCHIVE_SERIES`:
+Bitcoin's three (`KXBTC15M`, `KXBTCD`, `KXBTC`), then for every other coin in the
+list of coins its up-or-down series and the series that draws its index. That is
+the coin's hourly price levels where Kalshi has them (`KXETH15M` and `KXETHD`,
+`KXSOL15M` and `KXSOLD`, `KXXRP15M` and `KXXRPD`, `KXDOGE15M` and `KXDOGED`,
+`KXHYPE15M` and `KXHYPED`, `KXBNB15M` and `KXBNBD`). Zcash and NEAR have none, so
+`KXZEC15M` and `KXNEAR15M` stand alone. `KXCRYPTOLEAD15M` is the last one. A coin
+that is added to the list is archived by itself.
 
 - One compressed document per series and UTC day, with every market that closed
   in it: strikes, result, the number it settled on, volume, and for every minute
@@ -233,6 +268,10 @@ for about seven weeks. The archive saves them before that, for:
   begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
 - A series that had no market on any day of a run is named in the report under
   `empty`. A name Kalshi does not know looks the same.
+- A series that Kalshi refuses is asked once in a run and then left for the next
+  one, and the other series go on. The report names it in `problem`
+  ("KXETHD: Kalshi answered 404."). Without this the refused series would have the
+  oldest day in every run, and nothing else would be saved.
 - The sealed weeks are saved like any other day, because they would be gone
   otherwise. `readArchiveDay` gives nobody a sealed day before it is opened.
 - **Tidying up.** Eight hours after a minute of the journal was written, `flushJournal`
@@ -308,9 +347,9 @@ interface JobsHealth {
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:
   nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
-- It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it. The
-  sign-in gate (`apps/web/lib/owner/gate.ts`) does not let the secret through to this
-  address yet, only to the recorder's health. Until it does, only the owner can ask.
+- It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it.
+  The sign-in gate (`apps/web/lib/owner/gate.ts`) lets that secret through to this
+  address and to the recorder's health, and to nothing else but the jobs themselves.
 
 ## What is stored where
 
@@ -321,6 +360,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `journal/<yyyy-mm-dd>/<hh-mm>.json`    | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
 | `journal-archive/<day>/<hh>.json.gz`   | minute       | Every minute of one hour, gzip (`readArchivedHour`). Kept for good     |
 | `journal-progress.json`                | minute       | Which minutes are in Neon, and how full it is (`readJournalState`)     |
+| `journal-payouts.json`                 | minute       | What markets paid that settled between yes and no, until Neon has it   |
 | `journal-damaged/<day>/<hh-mm>.json`   | minute       | Minutes that could not be copied. Removed after 30 days                |
 | `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
 | `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
@@ -341,13 +381,14 @@ Private Blob store. Every document is JSON unless said otherwise.
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
 
-| Table          | Rows                                            |
-| -------------- | ----------------------------------------------- |
-| `predictions`  | The predictions that a page reads. Never edited |
-| `outcomes`     | One per finished contract                       |
-| `tier_results` | One per finished contract and size class        |
-| `whale_orders` | Orders of the two biggest size classes          |
-| `news_items`   | Headlines, once each                            |
+| Table            | Rows                                            |
+| ---------------- | ----------------------------------------------- |
+| `predictions`    | The predictions that a page reads. Never edited |
+| `outcomes`       | One per finished contract that ended yes or no  |
+| `market_payouts` | One per contract that was settled in between    |
+| `tier_results`   | One per finished contract and size class        |
+| `whale_orders`   | Orders of the two biggest size classes          |
+| `news_items`     | Headlines, once each                            |
 
 The minute job writes about 51 predictions a minute: the window, and 25 levels
 and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the

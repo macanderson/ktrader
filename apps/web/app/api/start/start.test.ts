@@ -54,6 +54,19 @@ function setup(change: Partial<StartSources> = {}) {
 const fails = () => Promise.reject(new Error("https://user:secret@store"))
 const never = () => new Promise<never>(() => undefined)
 
+/** A promise that a test settles by hand, at the moment it chooses. */
+function byHand<T>() {
+  const settle: {
+    resolve: (value: T) => void
+    reject: (reason: Error) => void
+  } = { resolve: () => undefined, reject: () => undefined }
+  const promise = new Promise<T>((resolve, reject) => {
+    settle.resolve = resolve
+    settle.reject = reject
+  })
+  return { promise, ...settle }
+}
+
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
@@ -209,6 +222,48 @@ describe("createStart", () => {
       expect(await first).not.toHaveProperty("events")
       expect((await start(15_000)).events).toEqual([cpi])
       expect(calendar).toHaveBeenCalledTimes(1)
+    })
+
+    it("gives up on a load that never ends, and lets no late answer of it count", async () => {
+      const slow = byHand<{
+        events: CalendarEvent[]
+        statuses: SourceStatus[]
+      }>()
+      const late = { ...cpi, id: "late" }
+      const calendar = vi
+        .fn<StartSources["calendar"]>()
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue({ events: [cpi], statuses: [status("bls")] })
+      const { start } = setup({ calendar })
+      const first = start(0)
+      const second = start(19_999)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await first).not.toHaveProperty("events")
+      expect(await second).not.toHaveProperty("events")
+      expect(calendar).toHaveBeenCalledTimes(1)
+
+      expect((await start(20_000)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
+      slow.resolve({ events: [late], statuses: [status("bls", "Broken.")] })
+      await vi.advanceTimersByTimeAsync(0)
+      // Neither its events nor its shorter time to live.
+      expect((await start(20_000 + HOUR)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
+    })
+
+    it("lets a late failure of a load it gave up on change nothing", async () => {
+      const slow = byHand<never>()
+      const calendar = vi
+        .fn<StartSources["calendar"]>()
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue({ events: [cpi], statuses: [status("bls")] })
+      const { start } = setup({ calendar })
+      void start(0)
+      await start(20_000)
+      slow.reject(new Error("too late"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await start(20_001)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
     })
 
     it("forgets a failure at once", async () => {

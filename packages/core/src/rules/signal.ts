@@ -83,13 +83,25 @@ export function entryPrice(
   side: Side,
   view: MarketView
 ): Price | null {
-  const offer = bestOffer(side, view)
-  if (order.kind === "take") return offer
+  return order.kind === "take"
+    ? bestOffer(side, view)
+    : waitingPrice(side, view, order.offset)
+}
+
+/**
+ * A price for an order of `side` that waits: `offset` cents better than the best
+ * bid, and at least one step below the cheapest offer, so that it waits instead
+ * of trading. Null when nobody bids for that side.
+ */
+export function waitingPrice(
+  side: Side,
+  view: MarketView,
+  offset = 0
+): Price | null {
   const bid = bestBid(side, view)
   if (bid === null) return null
-  // At least one step below the cheapest offer, so that it waits instead of trading.
-  const highest = (offer ?? PRICE_ONE) - 1
-  const wanted = bid + priceFromCents(order.offset)
+  const highest = (bestOffer(side, view) ?? PRICE_ONE) - 1
+  const wanted = bid + priceFromCents(offset)
   return onGrid(side, Math.min(wanted, highest), "down", view)
 }
 
@@ -110,6 +122,66 @@ export function edgeAt(
 function oddsOf(side: Side, view: MarketView, which: Odds): number | null {
   const yes = view[which]
   return yes === null || side === "yes" ? yes : 1 - yes
+}
+
+/**
+ * The highest price of `side` that still leaves the edge the rule needs after the
+ * fee at that price, and that its price filter allows. Null when no price does, or
+ * when the rule does not go by an edge.
+ *
+ * No price above the odds minus the needed edge can do, whatever the fee. From
+ * there the search goes down the prices that the market takes, and the first one
+ * that is good enough is the highest. `edgeAt` decides, as it does for the signal.
+ */
+export function edgeLimit(
+  rule: Rule,
+  side: Side,
+  view: MarketView
+): Price | null {
+  const { entry, filters } = rule
+  if (entry.kind !== "edge") return null
+  const odds = oddsOf(side, view, entry.odds)
+  if (odds === null) return null
+  const needed = priceFromCents(entry.minEdge)
+  const lowest = priceFromCents(filters.price.min)
+  const free = Math.ceil(odds * PRICE_ONE - needed)
+  let price = onGrid(
+    side,
+    Math.min(free, priceFromCents(filters.price.max)),
+    "down",
+    view
+  )
+  while (price !== null && price >= lowest) {
+    const edge = edgeAt(rule, side, price, view, entry.odds)
+    if (edge !== null && edge >= needed) return price
+    price = onGrid(side, price - 1, "down", view)
+  }
+  return null
+}
+
+/**
+ * The most that an order which buys at once may pay for `side` when `price` is on
+ * offer, on that side's own scale: so many cents more than `price`, or up to the
+ * edge, and never more than the price filter allows. Null for an order that waits,
+ * and when the market takes no such price.
+ */
+export function takeLimit(
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+): Price | null {
+  const { order, filters } = rule
+  if (order.kind !== "take") return null
+  const worst =
+    order.upTo === "edge"
+      ? // What is offered now has the edge, so the limit is never below it.
+        Math.max(price, edgeLimit(rule, side, view) ?? price)
+      : Math.min(
+          price + priceFromCents(order.maxSlippage),
+          priceFromCents(filters.price.max)
+        )
+  return onGrid(side, worst, "down", view)
 }
 
 const entryFee = (
@@ -143,7 +215,7 @@ export function kellyShare(
   return Math.max(0, (odds * PRICE_ONE - each) / (PRICE_ONE - each))
 }
 
-/** How many contracts an entry buys. */
+/** How much an entry buys, in hundredths of a contract. */
 export type EntrySizer = (
   rule: Rule,
   side: Side,
@@ -151,18 +223,42 @@ export type EntrySizer = (
   view: MarketView
 ) => Qty
 
-/** The size that is written in the rule itself. Whole contracts, and none when the stake does not buy a single one. */
-export const entrySize: EntrySizer = (rule, side, price, view) => {
-  const { size } = rule
-  if (size.kind === "contracts") return size.contracts * CONTRACT
-  const each = entryCost(rule, price, view)
-  let dollars: number
-  if (size.kind === "dollars") dollars = size.dollars
-  else {
-    const { bankroll, cap } = kellyMoney(size)
-    const stake = kellyShare(rule, side, price, view) * size.fraction * bankroll
-    dollars = cap === null ? stake : Math.min(stake, cap)
+/**
+ * The size that is written in the rule itself. A number of contracts is that number.
+ * A stake in money buys as many hundredths of a contract as it pays for, the fee
+ * included, because Kalshi takes orders down to one hundredth. So a small stake
+ * buys a part of a contract, and nothing only when it does not pay for a hundredth.
+ */
+export const entrySize: EntrySizer = sizeInRule(
+  // What a contract costs in price units is what a hundredth of it costs in millionths of a dollar.
+  // A hair above, so that a stake that pays for exactly ten contracts does not buy 9.99.
+  (dollars, each) => Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12))
+)
+
+/**
+ * The same in whole contracts, and nothing when the stake does not pay for one. It is
+ * for a run that an older bot started, `SizeChoices` in `money.ts`, and the checksums
+ * of that run's rule are made with it. So it never changes.
+ */
+export const wholeEntrySize: EntrySizer = sizeInRule(
+  (dollars, each) =>
+    Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9) * CONTRACT
+)
+
+/** @param buys What a stake in dollars buys at the price of one contract with its fee. */
+function sizeInRule(buys: (dollars: number, each: number) => Qty): EntrySizer {
+  return (rule, side, price, view) => {
+    const { size } = rule
+    if (size.kind === "contracts") return size.contracts * CONTRACT
+    const each = entryCost(rule, price, view)
+    let dollars: number
+    if (size.kind === "dollars") dollars = size.dollars
+    else {
+      const { bankroll, cap } = kellyMoney(size)
+      const stake =
+        kellyShare(rule, side, price, view) * size.fraction * bankroll
+      dollars = cap === null ? stake : Math.min(stake, cap)
+    }
+    return buys(dollars, each)
   }
-  const contracts = Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9)
-  return contracts * CONTRACT
 }

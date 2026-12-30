@@ -1,6 +1,5 @@
 "use client"
 
-import type { Sizing } from "@ktrader/core"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Collapsible,
@@ -12,7 +11,6 @@ import {
   ProgressLabel,
   ProgressValue,
 } from "@ktrader/ui/components/progress"
-import type { Choice } from "@ktrader/ui/kit/field"
 import { NumberField, SelectField, TextField } from "@ktrader/ui/kit/field"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { delay } from "@ktrader/ui/lib/format"
@@ -24,15 +22,10 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import type { AccountDraft } from "@/lib/backtest/account"
+import { checkAccount } from "@/lib/backtest/account"
 import type { DatasetView, SavedRuleView } from "@/lib/backtest/api"
-import {
-  checkDraft,
-  daysWords,
-  openDays,
-  valueAt,
-  withSize,
-  withValue,
-} from "@/lib/backtest/draft"
+import { checkDraft, daysWords, openDays } from "@/lib/backtest/draft"
 import { missingEventsOf, missingWords } from "@/lib/backtest/missing"
 import type { RunProblem, Settings } from "@/lib/backtest/settings"
 import {
@@ -40,8 +33,8 @@ import {
   megabytes,
   REACTIONS,
   ruleChoices,
-  settingsFor,
   sourceOf,
+  withDataset,
   withRule,
 } from "@/lib/backtest/settings"
 import type {
@@ -51,16 +44,68 @@ import type {
 } from "@/lib/backtest/store"
 import { noteWords } from "@/lib/backtest/store"
 
-import { RuleForm } from "./rule-form"
+import { SIZING_FIELDS, SIZING_KINDS } from "@/app/bot/money"
 
-const SIZES: Choice<Sizing["kind"]>[] = [
-  { value: "contracts", label: "A number of contracts" },
-  { value: "dollars", label: "An amount in dollars" },
-  { value: "kelly", label: "A share of the Kelly stake" },
-]
+import { RuleForm } from "./rule-form"
 
 const counted = (count: number, one: string, many: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+/** What the account starts with, how a trade is sized, and the largest order. The words for the sizes are the bot's own. */
+function MoneyFields({
+  account,
+  onChange,
+}: {
+  account: AccountDraft
+  onChange: (account: AccountDraft) => void
+}) {
+  const checked = checkAccount(account)
+  const problems = checked.ok ? null : checked.problems
+  const { sizing, amounts } = account
+  const field = SIZING_FIELDS[sizing]
+  return (
+    <>
+      <NumberField
+        label="Start with"
+        unit="$"
+        hint="What the account holds before the first trade."
+        value={account.start}
+        error={problems?.start}
+        onChange={(start) => onChange({ ...account, start })}
+      />
+      <SelectField
+        label="Size of each trade"
+        choices={SIZING_KINDS.map((kind) => ({
+          value: kind,
+          label: SIZING_FIELDS[kind].choice,
+        }))}
+        value={sizing}
+        hint="The same choices as the bot has."
+        onChange={(kind) => onChange({ ...account, sizing: kind })}
+      />
+      <NumberField
+        // Each way to size has a number of its own, and what was typed for one is not typed for another.
+        key={sizing}
+        label={field.label}
+        unit={field.unit ?? undefined}
+        hint={field.hint}
+        value={amounts[sizing]}
+        error={problems?.amount}
+        onChange={(amount) =>
+          onChange({ ...account, amounts: { ...amounts, [sizing]: amount } })
+        }
+      />
+      <NumberField
+        label="Largest order"
+        unit="contracts"
+        hint="About what the best price offers. Empty for no limit."
+        value={account.mostContracts}
+        error={problems?.mostContracts}
+        onChange={(mostContracts) => onChange({ ...account, mostContracts })}
+      />
+    </>
+  )
+}
 
 /** The settings of a run, the button that starts it, and how far it is. */
 export function Controls({
@@ -75,6 +120,7 @@ export function Controls({
   saved,
   runRow,
   onRun,
+  onRecount,
   onStop,
   onSaveAgain,
 }: {
@@ -92,6 +138,8 @@ export function Controls({
   /** The part with the button, the progress and what became of the run, for a run that is started elsewhere on the page. */
   runRow?: React.Ref<HTMLDivElement>
   onRun: () => void
+  /** Works the last result out again with the money in the form. Null when that would change nothing. */
+  onRecount: (() => void) | null
   onStop: () => void
   onSaveAgain: () => void
 }) {
@@ -103,21 +151,6 @@ export function Controls({
   const picked = choices.find(({ value }) => value === source)
   const open = openDays(dataset)
   const [first, last] = [open[0]?.day, open.at(-1)?.day]
-  const change = (path: string, value: unknown): void =>
-    onSettings({ ...settings, draft: withValue(draft, path, value) })
-  const size = (path: string, label: string, unit?: string, hint?: string) => {
-    const value = valueAt(draft, path)
-    return (
-      <NumberField
-        label={label}
-        unit={unit}
-        hint={hint}
-        value={typeof value === "number" ? value : null}
-        error={problems.get(path)}
-        onChange={(next) => change(path, next)}
-      />
-    )
-  }
   const dayProblem = (field: "firstDay" | "lastDay"): string | undefined =>
     problem?.field === field ? problem.text : undefined
 
@@ -137,8 +170,7 @@ export function Controls({
           hint={`${counted(open.length, "open day", "open days")}, ${counted(dataset.days.length - open.length, "locked", "locked")}`}
           onChange={(id) => {
             const next = datasets.find(({ info }) => info.id === id)
-            const fresh = next && settingsFor(next, rules)
-            if (fresh) onSettings({ ...fresh, reaction: settings.reaction })
+            if (next) onSettings(withDataset(settings, next, rules))
           }}
         />
         <SelectField
@@ -193,23 +225,10 @@ export function Controls({
           hint="Both days are part of the run."
           onChange={(lastDay) => onSettings({ ...settings, lastDay })}
         />
-        <SelectField
-          label="Size of an order"
-          choices={SIZES}
-          value={draft.size.kind}
-          onChange={(kind) =>
-            onSettings({ ...settings, draft: withSize(draft, kind) })
-          }
+        <MoneyFields
+          account={settings.account}
+          onChange={(account) => onSettings({ ...settings, account })}
         />
-        {draft.size.kind === "contracts" && size("size.contracts", "Contracts")}
-        {draft.size.kind === "dollars" && size("size.dollars", "Dollars", "$")}
-        {draft.size.kind === "kelly" && (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-            {size("size.fraction", "Share")}
-            {size("size.bankroll", "Bankroll", "$")}
-            {size("size.cap", "At most", "$", "An order. Empty for no limit.")}
-          </div>
-        )}
         <div className="grid min-w-0 content-start gap-1.5 @5xl/settings:col-span-2">
           <p className="text-sm text-ui leading-none font-medium text-soft">
             Orders are placed
@@ -257,6 +276,7 @@ export function Controls({
           problem={problem}
           progress={progress}
           onRun={onRun}
+          onRecount={onRecount}
           onStop={onStop}
         />
         {note && <RunNote note={note} />}
@@ -274,6 +294,7 @@ function RunRow({
   problem,
   progress,
   onRun,
+  onRecount,
   onStop,
 }: {
   dataset: DatasetView
@@ -281,6 +302,7 @@ function RunRow({
   problem: RunProblem | null
   progress: RunProgress
   onRun: () => void
+  onRecount: (() => void) | null
   onStop: () => void
 }) {
   if (progress.phase === "idle") {
@@ -304,13 +326,31 @@ function RunRow({
           <PlayIcon data-icon="inline-start" />
           Run the test
         </Button>
+        {onRecount && (
+          <Button
+            size="lg"
+            variant="outline"
+            onClick={onRecount}
+            className="touch-target"
+          >
+            Use this money on the last result
+          </Button>
+        )}
         <p className="min-w-0 flex-1 basis-64 text-ui text-muted-foreground">
           {problem?.field === "rule"
             ? `The rule cannot run yet. ${problem.text}`
-            : problem
-              ? "Pick the days of the run first."
-              : `${counted(days.length, "day", "days")}, ${counted(contracts, "contract", "contracts")}, ${megabytes(bytes)} to load. This will be run number ${(dataset.tries + 1).toLocaleString("en-US")} on this data.`}
+            : problem?.field === "account"
+              ? `The money cannot be used yet. ${problem.text}`
+              : problem
+                ? "Pick the days of the run first."
+                : `${counted(days.length, "day", "days")}, ${counted(contracts, "contract", "contracts")}, ${megabytes(bytes)} to load. This will be run number ${(dataset.tries + 1).toLocaleString("en-US")} on this data.`}
         </p>
+        {onRecount && (
+          <p className="basis-full text-ui text-muted-foreground">
+            The money in the settings is not the money of the last result. The
+            same test with other money is no new try.
+          </p>
+        )}
         {!problem &&
           missingWords(missing).map((text) => (
             <p key={text} className="basis-full text-ui">

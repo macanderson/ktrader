@@ -323,13 +323,13 @@ echo "While one is at it, another one does nothing."
 echo "An update by hand takes the image that CI made, and builds when there is none."
 : >"$CALLS"
 /usr/local/bin/ktrader-bot update "$fourth"
-grep -q "docker build" "$CALLS"
+grep -q "docker build " "$CALLS"
 is "$(in_use)" b
 is "$(image b)" "$fourth"
 passes "$third"
 : >"$CALLS"
 /usr/local/bin/ktrader-bot update "$third"
-none "docker build"
+none "docker build "
 is "$(image a)" "$third"
 is "$(in_use)" a
 

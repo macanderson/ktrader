@@ -152,8 +152,9 @@ quiet
 
 echo "A new server builds its own image when CI has none, and records nothing yet."
 bash /opt/ktrader/apps/recorder/deploy/aws/ktrader-recorder.sh install
-grep -q "docker build" "$CALLS"
+grep -q "docker build " "$CALLS"
 grep -q "systemctl enable --now ktrader-recorder-releases.timer" "$CALLS"
+grep -q "docker builder prune" "$CALLS"
 is "$(<"$STATE/images/ktrader-recorder:latest")" "$first $(code_of "$first")"
 restarts 0
 nothing_left
@@ -172,7 +173,7 @@ look
 restarts 0
 passes "$page"
 look
-none "docker pull|systemctl restart"
+none "docker pull|docker builder prune|systemctl restart"
 runs "$first"
 
 echo "A version is fetched once it has passed, and started in a quiet minute."
@@ -199,6 +200,8 @@ runs "$first"
 quiet
 look
 restarts 1
+# The layers of old builds go once the new version records.
+is "$(grep -E "^(systemctl restart|docker builder prune)" "$CALLS" | cut -d' ' -f1,2 | tr '\n' ',')" "systemctl restart,docker builder,"
 runs "$second"
 nothing_left
 is "$(git -C /opt/ktrader rev-parse HEAD)" "$second"
@@ -335,14 +338,14 @@ echo "An update by hand takes the image that CI made, starts it at once and look
 busy
 : >"$CALLS"
 /usr/local/bin/ktrader-recorder update "$tenth"
-none "docker build"
+none "docker build "
 runs "$tenth"
 nothing_left
 eleventh=$(commit apps/recorder/code "The eleventh version")
 touch "$STATE/dead/$(code_of "$eleventh")"
 : >"$CALLS"
 fails /usr/local/bin/ktrader-recorder update "$eleventh"
-grep -q "docker build" "$CALLS"
+grep -q "docker build " "$CALLS"
 runs "$tenth"
 nothing_left
 fails /usr/local/bin/ktrader-recorder update main

@@ -1,26 +1,27 @@
 /** Invented contracts for tests, named and spaced like Kalshi's. */
 import type { MarketSpec } from "@ktrader/core"
 
-import { formatEvent, formatMarket } from "../tickers"
-
-const MINUTE = 60_000
+import { BITCOIN, BITCOIN_15M } from "../coins"
+import type { UpDownSeries } from "../coins"
+import { formatEvent, formatMarket, windowMs } from "../tickers"
 
 /** Early January, New York time, far from maintenance and clock changes. */
 export const NOON = Date.parse("2027-01-05T17:00:00Z")
 
-/** The 15-minute contract that opens at `openTs`. */
+/** The up-or-down contract that opens at `openTs`: Bitcoin's 15-minute one unless another series is named. */
 export function windowSpec(
   openTs: number,
-  change: Partial<MarketSpec> = {}
+  change: Partial<MarketSpec> = {},
+  of: UpDownSeries = BITCOIN_15M
 ): MarketSpec {
-  const series = "KXBTC15M"
-  const closeTs = openTs + 15 * MINUTE
+  const { series, coin, minutes } = of
+  const closeTs = openTs + windowMs(of)
   return {
     ticker: formatMarket({ series, closeTs, strike: { kind: "updown" } }),
     eventTicker: formatEvent(series, closeTs),
     seriesTicker: series,
     kind: "updown",
-    title: "BTC price up in next 15 mins?",
+    title: `${coin.id} price up in next ${minutes} mins?`,
     label: "Up",
     openTs,
     closeTs,
@@ -37,6 +38,9 @@ export function windowSpec(
     status: "open",
     result: null,
     settledAt: null,
+    // As `specFrom` reads a market: both are left out for Bitcoin.
+    ...(coin.decimals !== 2 && { decimals: coin.decimals }),
+    ...(coin !== BITCOIN && { coin: coin.id }),
     ...change,
   }
 }

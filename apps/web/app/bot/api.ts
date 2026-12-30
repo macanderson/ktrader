@@ -18,6 +18,7 @@ import type {
   Order,
   OwnChoice,
   Permission,
+  Qty,
   RiskLimits,
   Rule,
   RunMode,
@@ -199,6 +200,10 @@ export interface LogCheck {
   at: number | null
   /** One sentence that says what is wrong. Null when all is well. */
   problem: string | null
+  /** The check began at this line, up to which an earlier check had read the log. Null when it read every line. */
+  checkpoint: number | null
+  /** What else was not as it should be, one sentence each. */
+  notes: string[]
 }
 
 /** One run in the history, as the bot wrote it to the database. */
@@ -245,6 +250,24 @@ export interface RecordView {
   recent: BotTrade[]
 }
 
+/** One run in a line: what it bought and what that brought. */
+export interface RunSum {
+  id: string
+  startedTs: number
+  /** Null while it trades. */
+  endedTs: number | null
+  stopReason: StopReason | null
+  /** Markets in which it traded. */
+  markets: number
+  /** Orders that it sent, and those of them that filled in full or in part. */
+  sent: number
+  filled: number
+  /** Contracts that changed hands. */
+  qty: Qty
+  /** Profit after fees, in micro-dollars, as the bot booked it. */
+  pnl: Micros
+}
+
 /** The bot's record: wins, losses and what its orders came to. */
 export type TradeRecord =
   | { state: "no_database" }
@@ -257,6 +280,8 @@ export type TradeRecord =
       all: RecordView
       /** The newest run in this mode. Null when there is none. */
       run: RecordView | null
+      /** The newest runs one by one, newest first. */
+      runs: RunSum[]
       /** True when there are more trades than were read, so the oldest are left out. */
       isCut: boolean
     }

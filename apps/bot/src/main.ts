@@ -9,8 +9,9 @@
 import "./crash"
 
 import { getDb, openDocuments } from "@ktrader/db"
+import { askIndexList } from "@ktrader/kalshi/index-list"
 import { systemClock } from "@ktrader/live/clock"
-import { createMinuteHistory } from "@ktrader/live/history"
+import { createMinuteHistories } from "@ktrader/live/history"
 import { quickRest } from "@ktrader/live/jobs/kalshi"
 import { openHub } from "@ktrader/live/open-hub"
 
@@ -23,8 +24,9 @@ process.exit(
     openDocuments,
     getDb,
     openHub,
+    askIndexList,
     rest,
-    readMinutes: createMinuteHistory(rest),
+    readMinutes: createMinuteHistories(rest),
     clock: systemClock,
     signals: process,
   })

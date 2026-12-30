@@ -3,7 +3,14 @@
  * gateway. Nothing here reaches Kalshi: the gateway refuses every address that is
  * neither Kalshi's nor this computer's, and it always gets this computer's.
  */
-import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import type {
+  BotControl,
+  BotMoney,
+  Ending,
+  LiveEvent,
+  MarketSpec,
+  Rule,
+} from "@ktrader/core"
 import { CONTRACT, DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
@@ -44,7 +51,7 @@ export const GATEWAY_TIMING = {
   routineMs: 200,
   stopMs: 2_000,
 }
-const TIMING: TraderOptions["timing"] = {
+export const TIMING: TraderOptions["timing"] = {
   controlMs: 20,
   heartbeatMs: 300,
   leaseMs: 1_200,
@@ -57,11 +64,26 @@ const TIMING: TraderOptions["timing"] = {
   recheckMs: 100,
   leaveMs: 1_500,
   venueRetryMs: 50,
+  comebackMs: 50,
+  comebackMaxMs: 400,
 }
 export const LIMITS = {
   ...DEFAULT_LIMITS,
   maxQuoteAgeMs: 60_000,
   minSecondsToClose: 5,
+}
+
+/**
+ * The size that a test of real money trades with, unless it sets its own: ten
+ * contracts an order. The first settings of a new account size by the edge, and
+ * the stand-in engine has no odds until a test sets them.
+ */
+export const TEN_CONTRACTS: BotMoney = {
+  bankroll: 0,
+  openedTs: 0,
+  sizing: { kind: "contracts", contracts: 10 },
+  minTrade: 0,
+  maxTrade: null,
 }
 
 /** Buys two YES contracts at the price on offer. */
@@ -93,6 +115,9 @@ export async function setUp(side: "demo" | "real" = "demo") {
   const traders: Trader[] = []
   let specs: MarketSpec[] = [first, second]
   const shown = new Map<string, [bid: number, ask: number, qty: number]>()
+  /** The odds of YES that a test has set, by market. Every trader's engine shows them. */
+  const odds = new Map<string, number>()
+  const engines: ReturnType<typeof plainEngine>[] = []
   for (const spec of specs) exchange.floor.addMarket(spec)
 
   const eventsOf = (ticker: string): LiveEvent[] => {
@@ -137,12 +162,21 @@ export async function setUp(side: "demo" | "real" = "demo") {
       shown.set(ticker, [bid * 100, ask * 100, qty])
       tell(eventsOf(ticker))
     },
+    /** Sets the odds of YES that a rule sees on one market. Until then a rule has none, and its orders are sent without an edge to measure. */
+    setOdds(ticker: string, model: number): void {
+      odds.set(ticker, model)
+      for (const one of engines) one.setOdds(ticker, model)
+    },
     /** The exchange decides a market, and the stream says so. */
-    settle(ticker: string, result: "yes" | "no"): void {
+    settle(ticker: string, result: Ending): void {
       exchange.settle(ticker, result)
       specs = specs.map((spec) =>
         spec.ticker === ticker
-          ? { ...spec, status: "determined", result }
+          ? {
+              ...spec,
+              status: "determined",
+              ...(typeof result === "number" ? { payout: result } : { result }),
+            }
           : spec
       )
       tell([{ type: "markets", markets: specs }])
@@ -163,7 +197,10 @@ export async function setUp(side: "demo" | "real" = "demo") {
     /** A process with a trader in it. Its gateway talks to the stand-in exchange only. */
     trader(holder: string, options: Partial<TraderOptions> = {}): Trader {
       const switches = { allowDemo: !isReal }
-      const { engine } = plainEngine()
+      const made = plainEngine()
+      const { engine } = made
+      engines.push(made)
+      for (const [ticker, model] of odds) made.setOdds(ticker, model)
       const trader = fedWith(engine, {
         store,
         viewer: owner,
@@ -196,6 +233,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
         armedTs: clock.now(),
         armedUntil: clock.now() + 3_600_000,
         flattenOnStop: false,
+        ...(isReal && { money: TEN_CONTRACTS }),
         ...changes,
       })),
     control: (change: Partial<BotControl>) =>

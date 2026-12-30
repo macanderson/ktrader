@@ -223,6 +223,17 @@ describe("sending", () => {
     expect(answer).toMatchObject({ status: 404, code, message })
   })
 
+  it("says what the code for a refused size means, before Kalshi's own words", async () => {
+    const error = { code: "invalid_order_size", message: "invalid count" }
+    const { rest } = connect(() => ({ status: 400, body: { error } }))
+    const { code, message } = await rest.send({ method: "DELETE", path: "/x" })
+    // The code stays as Kalshi sent it, because that is what the bot goes by.
+    expect(code).toBe("invalid_order_size")
+    expect(message).toBe(
+      "This market does not take an order of this size. Some markets trade whole contracts only. Kalshi answered 400: invalid count"
+    )
+  })
+
   it("does not pass on more of an explanation than anyone reads", async () => {
     const body = { message: "x".repeat(5_000) }
     const { rest } = connect(() => ({ status: 404, body }))

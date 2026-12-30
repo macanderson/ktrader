@@ -53,7 +53,9 @@ export function newOrderBody(request: OrderRequest, route: OrderRoute): Row {
     time_in_force:
       request.tif === "gtc" ? "good_till_canceled" : "immediate_or_cancel",
     ...(expiresTs !== null && { expiration_time: expiresTs / 1_000 }),
-    // If two of our own orders would trade with each other, the newer one is dropped.
+    // If two orders of the account would trade with each other, the newer one is
+    // dropped. Kalshi looks across all subaccounts, so the other one can be an order
+    // that the owner placed by hand. "maker" would cancel that one. This never does.
     self_trade_prevention_type: "taker_at_cross",
     post_only: request.postOnly,
     reduce_only: request.reduceOnly,
@@ -124,6 +126,11 @@ export const orderNameFrom = (row: Row): OrderName => ({
   orderId: readText(row, "order_id"),
   clientId: optional(readText, row, "client_order_id"),
 })
+
+/** The subaccount that a row of a list or a message is about. Null when Kalshi does not say, which it calls optional. */
+export const subaccountOf = (row: Row): number | null =>
+  optional(readNumber, row, "subaccount_number") ??
+  optional(readNumber, row, "subaccount")
 
 /** What Kalshi says about an order, in a list or on the socket. */
 export interface OrderReport extends OrderName {

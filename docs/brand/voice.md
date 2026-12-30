@@ -12,6 +12,21 @@ fast. They skim. They want a straight answer, and the reason behind it.
 They must be 18 or older. Never write for anyone younger, and never use school,
 allowance or cartoon themes.
 
+## The owner's own bot
+
+The reader above is a customer. The owner of ktrader also runs a bot with their
+own money, and the pages of that bot follow one more rule: say what a button
+does and what happened, and stop there.
+
+- No warning about a loss, no "are you sure," no waiting time, and no line that
+  argues against real money. What the owner trades and how much is the owner's
+  choice.
+- The lines in this file that speak of losing money are for customers and for
+  the public: the line for a customer who turns on real money under "Tone by
+  moment," and the small print.
+- A stop or a limit that the owner set is said as a fact, like any other
+  result.
+
 ## The slogan
 
 **The price is wrong.**
@@ -79,16 +94,17 @@ How to use it:
 
 ## Tone by moment
 
-| Moment                | Tone                | Write                                                                    |
-| --------------------- | ------------------- | ------------------------------------------------------------------------ |
-| A call                | Quick and sure      | "Up looks 5¢ cheap. Our odds 58%, price 51¢, fee 2¢."                    |
-| No call               | Relaxed             | "Wait. Nothing's cheap right now."                                       |
-| A win                 | Calm                | "Up $4.10 after fees."                                                   |
-| A loss                | Calm, same size     | "Down $5.10. The call was 58%, and this was the other 42%."              |
-| Daily stop reached    | Firm and kind       | "You hit your $60 stop. The bot is off until tomorrow."                  |
-| Prices stopped        | Plain, then the fix | "Prices stopped, so there's no call to show. We're reconnecting."        |
-| Turning on real money | Slow and serious    | "This uses real money. You can lose all of it. Turn on the bot?"         |
-| First visit           | Friendly            | "Every 15 minutes: will Bitcoin be up or down? We'll show you the odds." |
+| Moment                         | Tone                | Write                                                                       |
+| ------------------------------ | ------------------- | --------------------------------------------------------------------------- |
+| A call                         | Quick and sure      | "Up looks 5¢ cheap. Our odds 58%, price 51¢, fee 2¢."                       |
+| No call                        | Relaxed             | "Wait. Nothing's cheap right now."                                          |
+| A win                          | Calm                | "Up $4.10 after fees."                                                      |
+| A loss                         | Calm, same size     | "Down $5.10. The call was 58%, and this was the other 42%."                 |
+| Daily stop reached             | Firm and kind       | "You hit your $60 stop. The bot is off until tomorrow."                     |
+| Prices stopped                 | Plain, then the fix | "Prices stopped, so there's no call to show. We're reconnecting."           |
+| A customer turns on real money | Slow and serious    | "This uses real money. You can lose all of it. Turn on the bot?"            |
+| The owner turns on real money  | Plain               | "The bot buys and sells on your Kalshi account by itself, with real money." |
+| First visit                    | Friendly            | "Every 15 minutes: will Bitcoin be up or down? We'll show you the odds."    |
 
 All numbers in this file are examples.
 

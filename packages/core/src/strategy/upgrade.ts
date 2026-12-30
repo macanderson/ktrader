@@ -162,6 +162,7 @@ const shape = z.looseObject({
       kind: z.literal("edge"),
       minEdge: number,
       odds: z.enum(["blended", "model"]),
+      numbers: z.literal("nightly").optional(),
     }),
     z.looseObject({
       kind: z.literal("price_move"),
@@ -199,7 +200,12 @@ const shape = z.looseObject({
     skipNews: z.boolean(),
   }),
   order: z.discriminatedUnion("kind", [
-    z.looseObject({ kind: z.literal("take"), maxSlippage: number }),
+    z.looseObject({
+      kind: z.literal("take"),
+      maxSlippage: number,
+      upTo: z.literal("edge").optional(),
+      bidFirst: number.optional(),
+    }),
     z.looseObject({
       kind: z.literal("wait"),
       offset: number,

@@ -94,10 +94,67 @@ its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
-use the median of several exchanges (`estimate`), and the page says so. The
+use the median of several exchanges (`estimate`), and the page says so. When the
+official index says nothing for more than two seconds, the estimate stands in until it
+is back. Odds need a reading that is at most two seconds old, so they go on without a
+break (`live/coin-price.ts`). The odds also rest on how much the coin moved in each
+minute that has ended. A minute ends with the reading that is dated exactly on it, and
+it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
+minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
+decision on the minute waits for it: one second at most. The
 official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
+
+**More coins.** The coins and their up-or-down series are data and nothing else: one
+row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
+Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
+how many decimals a reading and a result have, and the series whose events draw the
+index of the past: the coin's hourly price levels, or its own 15-minute series where
+Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets, what
+the app learns, the archive and the live side follow from the rows, so another coin
+or a series of another length is a row and no code. A series' row also says whether
+a rule was tested on that series' own history (`tested`, read through
+`TESTED_SERIES`): those are the series to offer where a strategy is given a series
+to trade. Every series is heard, kept, and learned from either way, and a bot trades
+whatever series its owner's plan names. A row says nothing about what a rule earns
+on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+own index, its own contracts, and its own estimate from the exchanges' price of that
+coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
+engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
+reading of the index names its coin, and one that names none is Bitcoin's. An engine
+drops the readings of every coin but its own. Each series learns from its own
+results and keeps its own weights (`trust/<series>.json`). A series without two
+weeks of results of its own has no weights. Its odds stay Kalshi's price, so a rule
+that buys on an edge of those odds buys nothing there. Nothing is borrowed from
+Bitcoin.
+
+**The bot's desk.** The bot follows several series through one desk
+(`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
+one stream that reads like a single hub's. The desk follows Bitcoin's 15-minute
+series always, the series that the runs that are on name, and those where the bot
+still holds something or an order waits (`apps/bot/src/follow.ts`). So a coin's hub
+opens when a run trades it and closes when the run is over and nothing is left
+there. All hubs share one allowance of requests at Kalshi. A plan of one rule trades
+Bitcoin's series only, whatever else the desk follows.
+
+Bitcoin's estimate from the exchanges was checked against what its contracts
+settled on, so Bitcoin is traded on it while the official index is away. No other
+coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
+traded on its official index alone: its engine never hears the estimate, and while
+the index has not come for five seconds the bot opens nothing on the coin's
+contracts and cancels the bids that wait there. `desk.problem` says why in one
+sentence. So nothing is bought on a price that nobody vouches for. What the bot
+holds there it still sells, by the strategy's exit plan or after a stop, because the
+contract's own price comes from Kalshi's order book. A turn that passes meanwhile is
+counted as a turn without odds.
+
+Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
+once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
+`indexlist`), on a short line of its own. The answer is one line in the log and
+`indexes` in the bot's status. It is news and nothing else: the bot goes by the
+readings that arrive, and when Kalshi does not say, nothing changes.
 
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices
@@ -113,8 +170,13 @@ fetches a new version by itself when a merge changes the recorder, and starts it
 
 ## From price to verdict
 
-1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
-   volatility into odds. Kalshi's price is not an input.
+1. `pricing/` turns the coin's price, the strike, the time left and recent
+   volatility into odds. Kalshi's price is not an input. Every coin has numbers of its
+   own for this, fitted on its own index (`pricing/volatility-coins.ts`). One engine
+   follows one coin, and a coin without numbers gets no odds of our own: `modelProblem`
+   there says so in a sentence, for the bot's log and for the page. A market of such a
+   coin waits for a reason of its own (`no_model`), which stands before every reason
+   that passes, so it never looks like an old price.
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.
@@ -164,6 +226,106 @@ and takes a run out of the count only when the page reports that it ended withou
 result. When that report gets lost, the run counts, and the page says so. A look at the
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
+
+**How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
+by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
+once meets the last price that the bars show by the moment it is priced, and that is at least
+a second after the decision. It fills there if the price is within its limit. Otherwise it
+trades nothing, and the rule hears of that at its next look. Nothing that comes after that
+moment plays a part. If a fill went by where the bar ends, an order would buy in the bars that
+end lower and miss the ones that end higher, and a market where every price is fair would look
+like a losing one. So on bars of a minute an order meets the price that the rule saw, sent by
+the bot or by hand. On bars of a second it meets the price of the bar that has ended by then,
+and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
+is a setting of the replay, and the checks below run it.
+
+**A turn that bids first.** Its bid waits at the best bid for a few seconds, and what the bid
+did not buy is bought at once. The replay asks the rule again at the moment the bid is over,
+inside a bar too, as the bot does. The bid fills at its price when a trade went through it in a
+bar that ended while the bid waited and that the bid was there for most of. What comes later
+may not decide whether the rest is bought. So on bars of a minute no bid of a few seconds
+fills. Such a rule then makes what the same rule makes without the bid, and what a filled bid
+saves is not in the result. `bids` in the result counts the bids, those that filled, and those
+that no bar could show. To see what bidding first is worth, test it on bars of a second.
+
+**In dollars.** The page asks for a sum to start with, the size of a trade and the largest
+order in contracts. The defaults are $100, half of the Kelly stake and no largest order.
+They go to the engine as `account` (`packages/core/src/account.ts`), and the result leads
+with what the sum became: the profit, an average month, the deepest fall, each month, and
+where the end can lie when the same days come in another order. What one contract made
+stands below it, because it does not depend on the money and so rules can be compared by it.
+
+- **Other money is no new try.** It changes no trade of the rule. The page replays the last
+  run's days with the new sum in a new worker, and the server hears nothing of it. A look
+  at the locked weeks cannot be replayed: its days are handed out once.
+- **A run keeps its money in short.** The record of runs holds what the account started
+  with, what it ended with and over how many days.
+- **A strategy by its name.** The rule of a run is matched with the catalog by `bodyHash`,
+  so the results say "Learned odds, version 2" and not only the rule's settings.
+  `/backtest?rule=version:<id>` and `/backtest?rule=saved:<id>` open the page with a rule.
+- **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
+  browser, without storage and without a server's record.
+
+**How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
+numbers of a run do not say by themselves. It replays the same rule on the same markets, so
+it is no new try.
+
+- **Luck.** Every trade that was held to the result is settled again as a fair bet at the
+  price it paid, a thousand times. Such a run loses its fees on average and nothing else.
+  The check says how many of those runs the real one beat. Trades that ended at the same
+  moment share one draw. Results are never swapped between markets: a 5¢ contract would
+  then win half the time, and any rule that buys the cheap side would win. How many runs
+  a result has to beat depends on the tries on the same data (`luckBar`): the one chance
+  in twenty of being wrong is shared out over all of them, as it is for the bar of the
+  result itself (`errorsForTries`). A higher bar takes more runs to show, so their number
+  grows with the tries, up to 20,000 (`luckRuns`). The verdict of the result asks for more
+  than this check: it goes by how much the days differ, and each half of the days has to
+  clear a bar of its own. Where the check holds and the verdict is still "could be luck",
+  the page says why. The page names one bar for the whole time, the higher of the two that
+  the tries set (`triesBar`): the shared-out one in twenty, and what the luckiest of that
+  many worthless rules shows (`neededT`), which is what the verdict asks for.
+- **Old signals.** The rule runs again on markets that keep their prices and their results
+  and read what was known a day earlier: the coin's moves, the large orders, the window
+  before, and how far our own odds stood from the price. The rule keeps the trust in our
+  odds that it earned on the real markets, so it trades about as often. A signal that says
+  nothing about a market has to lose what a trade costs. If the rule still makes money, the
+  money does not come from its signal. A rule that reads only Kalshi's prices has no such
+  check.
+- **Over time.** Each New York month on its own, the share of months that made money, the
+  worst one, and the later half of the days against the earlier half. Then what a contract
+  made over the 30 days up to each day, and whether the newest 30 days made less than the
+  days before them by more than chance allows. A day counts as one observation here too.
+- **Fills.** The same run with every order a second later (`laterFills`), and the same
+  trades with every fill a cent worse. Bars have one price each, and they show that a price
+  moved, not when. Inside a bar the replay lets no order miss for its price, so an order at
+  the price it saw looks better there than at the exchange. The later run takes the other
+  end, the replay's hard case (`gone: "by the next bar"`): an order to get in that allows
+  no more than the price it saw buys nothing where the next price of the bars is beyond it,
+  or where nobody is left on that side (`priceIsGone` in `sim/gone.ts`). The replay alone
+  decides which order trades. Such an order goes out and misses, as the bot's order does,
+  and the rule looks again later. The checks keep books of these orders by their names and
+  say what they would have made at the price they saw. The truth lies between the result
+  as it is and this run. An order with room for the move fills at the price the bars show.
+  What is left is measured by the whole profit, because fewer orders fill. A cent worse is
+  worked out on the trades, because the rule decided on the price it saw.
+
+`runBacktest` keeps only its newest 200 trades. The checks need all of them and take them
+from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals
+has a replay of its own (`replayOn`), because it keeps the trust that the real markets
+earned, and a test holds the two together. With one run on signals a day old the checks
+take about three times as long as the backtest. The runs on luck cost little next to that
+until the tries on the data are many.
+
+The Backtest page shows them below the money, under "Can it be trusted?", each as one
+question with its answer: holds, fails or open. The numbers are per contract, or of the
+rule at its own size, because they are about the rule and not about the money: a result
+that is counted again with other money keeps them. A weak result of the later run is open,
+not failed, where orders found their price gone. The worker posts the result first and
+then goes on to the checks, which arrive as a message of their own (`checks`), so no
+number of the result waits for them. The page keeps that worker until they are there and
+takes them only from the worker of the last result. When they cannot be worked out, the
+page says so and the result stands. The sentences are in
+`apps/web/lib/backtest/checks.ts`.
 
 `runBacktest` takes no period and reports no progress, on purpose:
 
@@ -248,9 +410,16 @@ as last in line: it fills only when a trade goes through its price. It also look
 minute, where the bot would bid again within seconds. So the results of a strategy whose
 orders wait have fewer fills than the bot would get, and the page says so.
 
+A version for up-or-down contracts is followed on the series of every coin, each by
+itself, and the results of each series are a document of their own.
+
 The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next to the
-backtests and to what the two bots made, and assigns a version to a bot. `docs/bot.md` says
-what a bot then does.
+backtests and to what the two bots made, and assigns a version to a bot. It reads every
+series and shows the coins side by side: the test on a coin, then what each bot made on
+that coin's contracts, and every line names its coin. A bot's trades on a coin are held
+against the test on the same coin (`liveByPart` in
+`packages/core/src/strategy/compare.ts`), never against another coin's. A backtest counts
+for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
 ## Records and learning
 
@@ -465,7 +634,7 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
    interface and a check in `fields.ts` and a renderer in
    `components/settings/fields.tsx`. The compiler names what is missing.
 4. A number shown beside it is computed in `packages/core`, like
-   `mostAtRisk` in `live/risk-profile.ts`.
+   `mostOnOneTrade` in `live/risk-profile.ts`.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
 
@@ -509,6 +678,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
+| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own             |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |

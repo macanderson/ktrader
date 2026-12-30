@@ -1,0 +1,167 @@
+/**
+ * The money of a run as it is typed on the Backtest page: what the account starts
+ * with, how a trade is sized and the largest order. The ways to size a trade and
+ * their names are the bot's own, so a test and the bot mean the same.
+ */
+import type { AccountSettings } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import type { MoneySizing } from "@ktrader/core/money"
+import { DOLLAR } from "@ktrader/core/units"
+
+export type SizingKind = MoneySizing["kind"]
+
+/** What the fields hold. Null for one that is empty or holds no number. */
+export interface AccountDraft {
+  /** In dollars. */
+  start: number | null
+  sizing: SizingKind
+  /** What was typed for each way to size, so that a look at another one loses nothing. */
+  amounts: Record<SizingKind, number | null>
+  /** In contracts. Null for no bound. */
+  mostContracts: number | null
+}
+
+const MOST_DOLLARS = 1_000_000_000
+
+/** What the fields say when another way to size is picked for the first time. */
+const FIRST_AMOUNTS: Record<SizingKind, number> = {
+  kelly: 50,
+  percent: 5,
+  dollars: 5,
+  contracts: 10,
+}
+
+/** The number of a sizing as it is typed: percent, dollars or contracts. */
+function amountOf(sizing: MoneySizing): number {
+  switch (sizing.kind) {
+    case "kelly":
+      return Math.round(sizing.fraction * 10_000) / 100
+    case "percent":
+      return sizing.percent
+    case "dollars":
+      return sizing.dollars / DOLLAR
+    case "contracts":
+      return sizing.contracts
+  }
+}
+
+function sizingOf(kind: SizingKind, amount: number): MoneySizing {
+  switch (kind) {
+    case "kelly":
+      return { kind, fraction: amount / 100 }
+    case "percent":
+      return { kind, percent: amount }
+    case "dollars":
+      return { kind, dollars: inCents(amount) }
+    case "contracts":
+      return { kind, contracts: amount }
+  }
+}
+
+/** Dollars as typed, as whole cents of an account. */
+const inCents = (dollars: number): number =>
+  Math.round(dollars * 100) * (DOLLAR / 100)
+
+/** These settings as the form shows them. */
+export const accountDraft = ({
+  start,
+  money: { sizing },
+  mostContracts,
+}: AccountSettings): AccountDraft => ({
+  start: start / DOLLAR,
+  sizing: sizing.kind,
+  amounts: { ...FIRST_AMOUNTS, [sizing.kind]: amountOf(sizing) },
+  mostContracts,
+})
+
+/** What the form opens with: a hundred dollars and half of the Kelly stake. */
+export const FIRST_ACCOUNT: AccountDraft = accountDraft(DEFAULT_ACCOUNT)
+
+const NO_NUMBER = "Enter a number."
+
+function dollarsProblem(amount: number | null): string | null {
+  if (amount === null) return NO_NUMBER
+  if (inCents(amount) <= 0) return "Enter at least $0.01."
+  return amount > MOST_DOLLARS ? "Enter at most $1,000,000,000." : null
+}
+
+function contractsProblem(amount: number | null): string | null {
+  if (amount === null) return NO_NUMBER
+  return Number.isSafeInteger(amount) && amount >= 1
+    ? null
+    : "Enter a whole number, 1 or more."
+}
+
+/** A share of the Kelly stake: any share above nothing. More than 100% bets more than the whole stake. */
+function kellyProblem(amount: number | null): string | null {
+  if (amount === null) return NO_NUMBER
+  return amount > 0 && Number.isFinite(amount) ? null : "Enter more than 0%."
+}
+
+/** A share of the account in each trade. No trade can cost more than the account holds. */
+function shareProblem(amount: number | null): string | null {
+  if (amount === null) return NO_NUMBER
+  return amount > 0 && amount <= 100
+    ? null
+    : "Enter more than 0% and up to 100%."
+}
+
+const AMOUNT_PROBLEMS: Record<
+  SizingKind,
+  (amount: number | null) => string | null
+> = {
+  kelly: kellyProblem,
+  percent: shareProblem,
+  dollars: dollarsProblem,
+  contracts: contractsProblem,
+}
+
+export interface AccountProblems {
+  start: string | null
+  amount: string | null
+  mostContracts: string | null
+}
+
+export type CheckedAccount =
+  | { ok: true; account: AccountSettings }
+  | { ok: false; problems: AccountProblems }
+
+/** The form as settings for the engine, or what is wrong with each field that is wrong. */
+export function checkAccount({
+  start,
+  sizing,
+  amounts,
+  mostContracts,
+}: AccountDraft): CheckedAccount {
+  const amount = amounts[sizing]
+  const problems: AccountProblems = {
+    start: dollarsProblem(start),
+    amount: AMOUNT_PROBLEMS[sizing](amount),
+    // Empty is an answer here: no bound.
+    mostContracts:
+      mostContracts === null ? null : contractsProblem(mostContracts),
+  }
+  if (
+    start === null ||
+    amount === null ||
+    Object.values(problems).some((problem) => problem !== null)
+  )
+    return { ok: false, problems }
+  return {
+    ok: true,
+    account: {
+      start: inCents(start),
+      money: { ...DEFAULT_ACCOUNT.money, sizing: sizingOf(sizing, amount) },
+      mostContracts,
+    },
+  }
+}
+
+/** Whether a rule would make the same money with both. */
+export const sameAccount = (a: AccountSettings, b: AccountSettings): boolean =>
+  a.start === b.start &&
+  a.mostContracts === b.mostContracts &&
+  a.money.minTrade === b.money.minTrade &&
+  a.money.maxTrade === b.money.maxTrade &&
+  a.money.sizing.kind === b.money.sizing.kind &&
+  amountOf(a.money.sizing) === amountOf(b.money.sizing)

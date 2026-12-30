@@ -1,3 +1,4 @@
+import { endingProblem } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -140,6 +141,228 @@ describe("specFrom", () => {
     expect(specFrom(market, { fees }).floorStrike).toBeNull()
   })
 
+  /** Shaped like Kalshi's XRP markets, with invented numbers. */
+  const cheap = {
+    ...window,
+    ticker: "KXXRP15M-27JAN051530-30",
+    event_ticker: "KXXRP15M-27JAN051530",
+    title: "XRP price up in next 15 mins?",
+    yes_sub_title: "Target Price: $0.7514",
+    floor_strike: 0.7514,
+  }
+
+  it("reads the up-or-down contract of another coin, with its coin and the decimals its result has", () => {
+    expect(specFrom(cheap, { fees })).toMatchObject({
+      seriesTicker: "KXXRP15M",
+      kind: "updown",
+      label: "Up",
+      floorStrike: 0.7514,
+      coin: "XRP",
+      decimals: 4,
+    })
+    const solana = {
+      ...window,
+      ticker: "KXSOL15M-27JAN051530-30",
+      event_ticker: "KXSOL15M-27JAN051530",
+      yes_sub_title: "Target Price: $59.5608",
+      floor_strike: 59.5608,
+    }
+    expect(specFrom(solana, { fees })).toMatchObject({
+      kind: "updown",
+      floorStrike: 59.5608,
+      coin: "SOL",
+      decimals: 4,
+    })
+    // Ether settles in whole cents like Bitcoin, which is what a market that does not say means.
+    const ether = {
+      ...window,
+      ticker: "KXETH15M-27JAN051530-30",
+      event_ticker: "KXETH15M-27JAN051530",
+    }
+    expect(specFrom(ether, { fees })).toMatchObject({
+      kind: "updown",
+      coin: "ETH",
+    })
+    expect(specFrom(ether, { fees })).not.toHaveProperty("decimals")
+    // A market that names no coin is Bitcoin's: its specs stay as they were stored.
+    expect(specFrom(window, { fees })).not.toHaveProperty("decimals")
+    expect(specFrom(window, { fees })).not.toHaveProperty("coin")
+    expect(specFrom(bucket, { fees })).not.toHaveProperty("coin")
+  })
+
+  it.each([
+    ["ten times too small", 0.07514],
+    ["two cents off", 0.7714],
+    ["10,000 times too large", 7_514],
+  ])("takes a cheap coin's strike in words when the number is %s", (_, n) => {
+    const market = { ...cheap, floor_strike: n }
+    expect(specFrom(market, { fees }).floorStrike).toBe(0.7514)
+  })
+
+  it.each([
+    ["is one step above the words", 0.7515, "Target Price: $0.7514"],
+    ["is one step below the words", 0.7513, "Target Price: $0.7514"],
+    ["has fewer digits than the words", 0.751, "Target Price: $0.7510"],
+    // Solana's words had four decimals and were a whole cent low in January 2026.
+    ["is a cent above low words", 0.7614, "Price to beat: $0.7514"],
+    // XRP's words had five decimals then, and were one step of the fifth low.
+    ["is a step above finer words", 0.7514, "Price to beat: $0.75139"],
+  ])("keeps a cheap coin's number when it %s", (_, n, yes_sub_title) => {
+    const market = { ...cheap, floor_strike: n, yes_sub_title }
+    expect(specFrom(market, { fees }).floorStrike).toBe(n)
+  })
+
+  it("takes the words of a coin under three cents when the number has its digits moved", () => {
+    const tiny = {
+      ...cheap,
+      floor_strike: 0.001234,
+      yes_sub_title: "Target Price: $0.01234",
+    }
+    expect(specFrom(tiny, { fees }).floorStrike).toBe(0.01234)
+  })
+
+  /**
+   * Shaped like Kalshi's Dogecoin markets, with invented numbers: the number
+   * is cut to six decimals, and the strike in full has all seven.
+   */
+  const dogecoin = {
+    ...window,
+    ticker: "KXDOGE15M-27JAN051530-30",
+    event_ticker: "KXDOGE15M-27JAN051530",
+    title: "Dogecoin price up in next 15 mins?",
+    yes_sub_title: "Target Price: $0.0612349",
+    floor_strike: 0.061234,
+    custom_strike: {
+      floor_strike: "0.0612349",
+      round_digits: "7",
+      strike_type: "greater_or_equal",
+    },
+  }
+
+  it("takes the strike that a market gives in full, and the decimals it names", () => {
+    expect(specFrom(dogecoin, { fees })).toMatchObject({
+      floorStrike: 0.0612349,
+      floorInclusive: true,
+      decimals: 7,
+    })
+    // The full strike stands against the words too.
+    const low = { ...dogecoin, yes_sub_title: "Target Price: $0.0612348" }
+    expect(specFrom(low, { fees }).floorStrike).toBe(0.0612349)
+    // The decimals a market names stand against those of its coin.
+    const finer = { ...cheap, custom_strike: { round_digits: "5" } }
+    expect(specFrom(finer, { fees })).toMatchObject({
+      floorStrike: 0.7514,
+      decimals: 5,
+    })
+    // Two decimals are what a market without the field means, so Bitcoin's specs stay as they were stored.
+    const cents = { ...window, custom_strike: { round_digits: "2" } }
+    expect(specFrom(cents, { fees })).not.toHaveProperty("decimals")
+    expect(specFrom(cents, { fees }).floorStrike).toBe(61_234.5)
+  })
+
+  it("takes the words where a result has more decimals than the number holds", () => {
+    // An older market: seven decimals, and the strike not given in full.
+    const cut = {
+      ...cheap,
+      yes_sub_title: "Target Price: $0.0612349",
+      floor_strike: 0.061234,
+      custom_strike: { round_digits: "7" },
+    }
+    expect(specFrom(cut, { fees }).floorStrike).toBe(0.0612349)
+    // One step of the seventh decimal is enough: 0.0612340 is not 0.0612341.
+    const near = {
+      ...cut,
+      yes_sub_title: "Target Price: $0.0612341",
+      floor_strike: 0.061234,
+    }
+    expect(specFrom(near, { fees }).floorStrike).toBe(0.0612341)
+  })
+
+  it.each([
+    ["is no object", "0.0612349"],
+    ["is a list", ["0.0612349"]],
+    ["has a strike that is no amount", { floor_strike: "TBD" }],
+    ["has a strike of zero", { floor_strike: "0" }],
+    ["names decimals that are no count", { round_digits: "many" }],
+    ["names more decimals than any coin has", { round_digits: "40" }],
+  ])(
+    "goes by the number and the words when what a market gives in full %s",
+    (_, custom_strike) => {
+      const market = { ...cheap, custom_strike }
+      expect(specFrom(market, { fees })).toMatchObject({
+        floorStrike: 0.7514,
+        decimals: 4,
+      })
+    }
+  )
+
+  it("reads the strike of a ladder that gives it only in full", () => {
+    // Shaped like Kalshi's hourly Dogecoin ladder, with invented numbers.
+    const rung = {
+      ...bucket,
+      ticker: "KXDOGED-27JAN0516-T0.0563999",
+      event_ticker: "KXDOGED-27JAN0516",
+      yes_sub_title: "$0.0564 or above",
+      strike_type: "custom",
+      floor_strike: undefined,
+      cap_strike: undefined,
+      custom_strike: {
+        floor_strike: "0.0563999",
+        round_digits: "7",
+        strike_type: "greater",
+      },
+    }
+    expect(specFrom(rung, { fees })).toMatchObject({
+      floorStrike: 0.0563999,
+      capStrike: null,
+      floorInclusive: false,
+      decimals: 7,
+    })
+    const range = {
+      ...rung,
+      custom_strike: {
+        floor_strike: "0.056",
+        cap_strike: "0.0569999",
+        strike_type: "between",
+      },
+    }
+    expect(specFrom(range, { fees })).toMatchObject({
+      floorStrike: 0.056,
+      capStrike: 0.0569999,
+      floorInclusive: true,
+    })
+  })
+
+  it("stops the lowest bucket just short of its cap when Kalshi names its rule under the full strike", () => {
+    const lowest = {
+      ...bucket,
+      strike_type: "custom",
+      floor_strike: undefined,
+      cap_strike: undefined,
+      custom_strike: { cap_strike: "39200", strike_type: "less" },
+    }
+    expect(specFrom(lowest, { fees })).toMatchObject({
+      kind: "range",
+      floorStrike: null,
+      capStrike: 39_199.99,
+    })
+    // One step of the result's last decimal, whatever the coin costs.
+    const fine = {
+      ...lowest,
+      custom_strike: { ...lowest.custom_strike, round_digits: "4" },
+    }
+    expect(specFrom(fine, { fees }).capStrike).toBe(39_199.9999)
+    // The same rule for a strike that changes while the market runs.
+    expect(
+      marketChangeFrom({
+        event_type: "metadata_updated",
+        market_ticker: lowest.ticker,
+        strike_type: "custom",
+        custom_strike: { cap_strike: "39200", strike_type: "less" },
+      })?.change
+    ).toMatchObject({ capStrike: 39_199.99 })
+  })
+
   it("keeps the number of a market whose words name a rung, not one strike", () => {
     const rung = {
       ...bucket,
@@ -257,6 +480,55 @@ describe("specFrom", () => {
       result: null,
       settledAt: null,
     })
+  })
+
+  it.each([
+    ["a value in between", "0.4000", 4_000],
+    ["a value with fewer decimals", "0.4", 4_000],
+    ["a value finer than a price, rounded", "0.008150", 82],
+    ["nothing", "0.0000", 0],
+    ["the whole dollar", "1.0000", 10_000],
+  ])(
+    "reads what a contract pays for a scalar result: %s",
+    (_, value, payout) => {
+      const odd = {
+        ...window,
+        status: "finalized",
+        result: "scalar",
+        settlement_value_dollars: value,
+        // It could be the value again. It is never taken for a price of the coin.
+        expiration_value: "0.40",
+      }
+      const spec = specFrom(odd, { fees })
+      expect(spec).toMatchObject({ result: null, payout, settledAt: null })
+      expect(endingProblem(spec)).toBeNull()
+    }
+  )
+
+  it.each([undefined, null, "", "-0.1", "1.0001", "40", "0.4 dollars", 0.4])(
+    "says that a scalar result with the value %j cannot be used",
+    (value) => {
+      const odd = {
+        ...window,
+        status: "determined",
+        result: "scalar",
+        settlement_value_dollars: value,
+      }
+      const spec = specFrom(odd, { fees })
+      expect(spec.result).toBeNull()
+      expect(spec).not.toHaveProperty("payout")
+      expect(endingProblem(spec)).toBe(
+        `Kalshi has decided ${spec.ticker} and does not say what a contract pays, or names a value that is not between $0 and $1.`
+      )
+    }
+  )
+
+  it("leaves the payout out for yes, for no and before there is a result", () => {
+    for (const result of ["yes", "no", "", undefined]) {
+      const market = { ...window, result, settlement_value_dollars: "1.0000" }
+      expect(specFrom(market, { fees })).not.toHaveProperty("payout")
+    }
+    expect(endingProblem(specFrom(window, { fees }))).toBeNull()
   })
 
   it("takes what the market does not say from its event", () => {
@@ -546,7 +818,16 @@ describe("marketChangeFrom", () => {
       { status: "determined", result: "yes" },
     ],
     [
-      "a result that is neither yes nor no",
+      "a result between yes and no",
+      {
+        event_type: "determined",
+        result: "scalar",
+        settlement_value: "0.4000",
+      },
+      { status: "determined", result: null, payout: 4_000 },
+    ],
+    [
+      "a result between yes and no without its value",
       { event_type: "determined", result: "scalar" },
       { status: "determined", result: null },
     ],

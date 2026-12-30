@@ -58,6 +58,20 @@ describe("tradeFee", () => {
     ).toBe(175)
   })
 
+  it("moves the balance in steps of a hundredth of a cent, however small the trade", () => {
+    const price = priceFromCents(72)
+    const change = (qty: number, direction: 1 | -1): [number, number] => {
+      const fee = tradeFee(price, qty, plain, "taker")
+      return [fee, cashChange(price, qty, fee, direction)]
+    }
+    // 0.16 contracts: $0.1152 and a fee of $0.00225792, which is rounded up to a millionth.
+    expect(change(16, -1)).toEqual([2_258, -117_500])
+    expect(change(16, 1)).toEqual([2_258, 112_900])
+    // The smallest order there is: $0.0072 and a fee of $0.00014112.
+    expect(change(1, -1)).toEqual([142, -7_400])
+    expect(change(1, 1)).toEqual([142, 7_000])
+  })
+
   it("charges waiting orders nothing, a quarter or half, depending on the series", () => {
     const [price, qty] = [priceFromCents(50), qtyFromContracts(100)]
     expect(tradeFee(price, qty, plain, "maker")).toBe(0)

@@ -183,6 +183,7 @@ export const predictions = ktrader.table(
       no_quote: true,
       wide_spread: true,
       stale_data: true,
+      no_model: true,
       just_opened: true,
       closing: true,
       news_window: true,
@@ -245,6 +246,25 @@ export const outcomes = ktrader.table(
     words("outcomes_result", t.result, SIDES),
     notNegative("outcomes_volume", t.volume),
   ]
+)
+
+/**
+ * Markets that were settled at a value between yes and no. They are not in
+ * `outcomes`, whose readers ask which side won. Migration 0011 makes this table, and
+ * the app runs without it: see `payouts.ts`.
+ */
+export const marketPayouts = ktrader.table(
+  "market_payouts",
+  {
+    ticker: text("ticker").primaryKey(),
+    eventTicker: text("event_ticker").notNull(),
+    seriesTicker: text("series_ticker").notNull(),
+    closeTs: moment("close_ts").notNull(),
+    /** What one YES contract paid. */
+    payout: integer("payout").notNull(),
+    settledTs: moment("settled_ts").notNull(),
+  },
+  (t) => [check("market_payouts_payout", sql`${t.payout} between 1 and 9999`)]
 )
 
 export const tierResults = ktrader.table(

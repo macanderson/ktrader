@@ -1,6 +1,6 @@
 /**
- * Bitcoin's price at the end of every minute of the last two days, for the
- * volatility model.
+ * A coin's price at the end of every minute of the last two days, for the
+ * volatility model. Bitcoin's unless another coin is named.
  *
  * Bitstamp and Kraken publish one-minute candles that a browser may read. A
  * minute's price is the geometric mean of the exchanges that traded in it. When
@@ -45,14 +45,20 @@ const BITSTAMP_PAGE = 1_000
 export interface HistoryOptions {
   now: number
   minutes?: number
+  /** The coin, by its symbol: "ETH". Bitcoin unless given. */
+  symbol?: string
   fetch?: Fetch
 }
 
 export async function loadMinuteHistory({
   now,
   minutes = 2 * 24 * 60,
+  symbol = "BTC",
   fetch,
 }: HistoryOptions): Promise<MinuteHistory> {
+  const bitstampPair = `${symbol.toLowerCase()}usd`
+  // Kraken answers to both names of Bitcoin's pair. This one is what was always asked for.
+  const krakenPair = symbol === "BTC" ? "XBTUSD" : `${symbol}/USD`
   const to = Math.floor((now - PUBLISH_MS) / MINUTE) * MINUTE
   const from = to - (minutes - 1) * MINUTE
   const read = async (url: string) =>
@@ -68,7 +74,7 @@ export async function loadMinuteHistory({
           (_, page) => {
             const start = from / 1_000 - 60 + page * BITSTAMP_PAGE * 60
             return read(
-              `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=60&limit=${BITSTAMP_PAGE}&start=${start}`
+              `https://www.bitstamp.net/api/v2/ohlc/${bitstampPair}/?step=60&limit=${BITSTAMP_PAGE}&start=${start}`
             )
           }
         )
@@ -81,7 +87,7 @@ export async function loadMinuteHistory({
       load: async () =>
         parseKrakenCandles(
           await read(
-            "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1"
+            `https://api.kraken.com/0/public/OHLC?pair=${krakenPair}&interval=1`
           )
         ),
     },

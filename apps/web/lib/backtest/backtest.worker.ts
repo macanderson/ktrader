@@ -15,7 +15,7 @@ const scope = globalThis as unknown as WorkerScope
 const NO_ANSWER =
   "A day of the data could not be loaded. Check the connection and start the run again."
 
-scope.onmessage = ({ data: { origin, ticket } }) => {
+scope.onmessage = ({ data: { origin, ticket, account } }) => {
   const { run, dataset } = ticket
 
   /** A locked day is only handed out to the run that may see it, so that one says which run it is. */
@@ -34,8 +34,9 @@ scope.onmessage = ({ data: { origin, ticket } }) => {
     )
   }
 
-  void runTicket(ticket, {
+  void runTicket(ticket, account, {
     loadDay,
     post: (message) => scope.postMessage(message),
+    checks: true,
   })
 }

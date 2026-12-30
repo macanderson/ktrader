@@ -4,13 +4,13 @@ import {
   type BotStatusDetails,
   type BotTurn,
   DEFAULT_LIMITS,
-  defaultPlan,
   type Order,
   planFor,
   type Quote,
   type SignalLine,
 } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { currentWindow } from "@ktrader/kalshi/tickers"
@@ -35,7 +35,8 @@ const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 const listed = currentWindow(NOW)
 if (listed === null) throw new Error("A contract trades at this time.")
 const { ticker: TICKER, openTs: OPEN, closeTs: CLOSE } = listed
-const { rule } = defaultPlan()
+/** The prices below are in the middle, where the rule of every minute buys and the favorites do not. */
+const rule = EVERY_MINUTE
 const spec = market({ ticker: TICKER, openTs: OPEN, closeTs: CLOSE })
 const ZEROS = "0".repeat(64)
 
@@ -92,7 +93,7 @@ function readingWith(
       updatedTs: 0,
       enabled: true,
       mode: "paper",
-      plan: defaultPlan(),
+      plan: planFor(rule),
       limits: DEFAULT_LIMITS,
       money: null,
       armedTs: OPEN,
@@ -368,6 +369,28 @@ describe("what is held and what waits", () => {
     expect(held && goalWords(held)).toBe(
       "Pays $1 a contract if Bitcoin ends below $50,000."
     )
+  })
+
+  it("says a target with the decimals of its own market", () => {
+    const reading = readingWith({ positions: [position] })
+    // A coin that costs little settles on four decimals, and its market says so.
+    const cheap = { ...spec, floorStrike: 2.1234, decimals: 4 }
+    const view = viewWith({
+      reading,
+      current: { spec: cheap, quote: quote(NOW, 5_300, 5_500) },
+    })
+    expect(view).toMatchObject({ target: 2.1234, decimals: 4 })
+    const [held] = view.holdings
+    expect(held).toMatchObject({ target: 2.1234, decimals: 4 })
+    expect(held && goalWords(held)).toContain("ends below $2.1234.")
+    // Two decimals would say another level than the one that decides.
+    expect(held && goalWords({ ...held, decimals: undefined })).toContain(
+      "ends below $2.12."
+    )
+    // The step below a round level is added back in the market's own decimals.
+    expect(
+      held && goalWords({ ...held, target: 1.9899, decimals: 4 })
+    ).toContain("ends below $1.99.")
   })
 
   it("names no price for selling when the newest one is old", () => {

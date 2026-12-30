@@ -2,7 +2,7 @@
  * The values of the settings: the defaults, what is allowed in from outside,
  * and which of them belong to the account. All of it follows from the registry.
  */
-import { isValid } from "./fields"
+import { readValue } from "./fields"
 import { SETTING_FIELDS } from "./registry"
 import type { SettingKey, Settings } from "./registry"
 
@@ -26,13 +26,14 @@ export const fieldsIn = (value: unknown): Readonly<Record<string, unknown>> =>
     ? (value as Record<string, unknown>)
     : {}
 
-/** Keeps the settings that are named and valid, and drops everything else. */
+/** Keeps the settings that are named and valid, as they are held today, and drops everything else. */
 export function validSettings(value: unknown): Partial<Settings> {
   // Checked one by one against the registry, which is where the type comes from.
   return Object.fromEntries(
-    Object.entries(fieldsIn(value)).filter(([key, candidate]) => {
+    Object.entries(fieldsIn(value)).flatMap(([key, candidate]) => {
       const field = FIELDS.get(key)
-      return field !== undefined && isValid(field, candidate)
+      const known = field ? readValue(field, candidate) : null
+      return known === null ? [] : [[key, known]]
     })
   )
 }

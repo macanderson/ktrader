@@ -163,7 +163,8 @@ export function CallCard({
     isCloseCall(reason) && isCloseCall(lasting) ? lasting : reason
   const text = closed
     ? ENDED
-    : shownReason && reasonWords({ about: "wait", reason: shownReason })
+    : shownReason &&
+      reasonWords({ about: "wait", reason: shownReason, coin: market.coin })
   // A button never shows a price the desk has stopped standing behind.
   const stale = quote !== null && !standsBehind(quote, score)
   const quantity = qtyFromContracts(trade?.contracts ?? 0)
