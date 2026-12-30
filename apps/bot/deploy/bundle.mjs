@@ -1,16 +1,16 @@
 /**
- * Writes the bot and all that it uses into one file, `dist/process.mjs`, which
+ * Writes the bot and all that it uses into one file, `bundle/process.mjs`, which
  * `src/main.ts` runs when it is there. Only the image builds it (`Dockerfile`): anywhere
  * else it would hide what changes in the source.
  */
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, URL } from "node:url"
 
 import { build } from "esbuild"
 
 await build({
   absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
   entryPoints: ["src/process.ts"],
-  outfile: "dist/process.mjs",
+  outfile: "bundle/process.mjs",
   bundle: true,
   platform: "node",
   target: "node22",
