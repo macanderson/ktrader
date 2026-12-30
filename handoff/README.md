@@ -41,7 +41,10 @@ only what someone who works in this repository should know first.
    frozen: [data #35](https://github.com/macanderson/ktrader-data/issues/35). The owner opened these weeks in the app on 28 December 2026, so
    it is no longer a blind test. Its plan and its report have to say so: [data #34](https://github.com/macanderson/ktrader-data/issues/34).
    Until the test has run, do not use what the app shows of these weeks to change
-   the 15-minute rule.
+   the 15-minute rule. When it has run, write the midnight UTC after it at
+   `WATCH_WAITS` in `packages/live/src/gap-signs.ts`. Until that line holds a day,
+   Bitcoin's gap sign does not begin, no candidate rule can name Bitcoin's
+   15-minute series, and nothing rings for either.
 5. **The studies that need recorded order books** start when enough full days are
    recorded: [data #43](https://github.com/macanderson/ktrader-data/issues/43) and [data #107](https://github.com/macanderson/ktrader-data/issues/107).
 6. **The demo exchange**: a rehearsal and a stop drill, [data #70](https://github.com/macanderson/ktrader-data/issues/70).

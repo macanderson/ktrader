@@ -198,7 +198,8 @@ Rules that every use of the watch keeps:
   when a saved day has waited four days for its sign (`docs/jobs.md`). Bitcoin's sign has no first day yet, so
   no day of its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is due
   on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
-  before it. The sign's first day is the day after that test has run: one line at `BEGINS` in `gap-signs.ts`.
+  before it. The sign's first day is the day after that test has run: one line at `WATCH_WAITS` in `gap-signs.ts`,
+  which also opens the series for candidate rules (section 3).
 - **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
   `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
   own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
@@ -250,8 +251,27 @@ Three loops, from fast to slow. Each is a setting or a click of the owner, and n
 
 How a new rule earns its place:
 
-1. **Written down first.** A candidate is a rule as data, in the form of a `StrategyPackage`, with what it
-   claims and how it will be judged. The entry gets a time and a checksum before any test.
+1. **Written down first.** A candidate is a rule as data, without a size (`StrategyBody`), with what it claims
+   and how it will be judged: the series it is replayed on and the line it has to beat. `addCandidate` in
+   `packages/core/src/watch/candidate-list.ts` gives the entry its place, its time and a hash that holds the hash
+   of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
+   the same series gets no second place. The list is one stored document
+   (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
+   left as it is. A candidate is a rule for up-or-down contracts, on series that are kept
+   (`candidateSeriesOf`). The test has to know before a round opens how many orders the round can hold, because
+   that says how far it can fall. For the price levels of an hour that depends on how many levels Kalshi lists,
+   and nothing reads that number yet, so such a rule is refused. A candidate cannot name a series that the
+   watch waits with (`WATCH_WAITS` in `gap-signs.ts`: Bitcoin's 15-minute series, until its test has run).
+   Nothing of the watch reads such a series before the end of its wait, so an entry taken earlier would count
+   from that day on, and that day is written only after the test: a line outside the entry, written later
+   than the entry, would say which finished rounds an entry counts. The bar is fair only while that is fixed
+   before the rounds. So every entry says it by its own time, the markets that open from then on, and a rule
+   for such a series is written down when the wait has ended. It then gets a later place, and a later place
+   has a higher bar. The capability
+   `candidates_list` reads the list, and names the series that wait with the day from which each can be named.
+   `candidate_write` writes an entry down, and it asks the owner each time like
+   every capability that reaches something saved: an entry is never taken back, and every later candidate has
+   to show more because of it.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar that
@@ -261,7 +281,8 @@ How a new rule earns its place:
 3. **Replayed forward.** From its entry on, the candidate is replayed on every market that finishes, at one
    contract, beside the versions in the catalog. No bot is started for it, so no person has to start one.
    Its results are judged with the same kind of evidence, turned around: a bet that it earns more than its
-   line (`earnEvidence`). Only rounds after its entry count.
+   line (`earnEvidence`). Only rounds after its entry count. Whatever replays it asks `watchWaitsUntil` first
+   and reads no market of a series from before the end of its wait, as the job of the gap signs does.
 4. **Proposed.** When its wealth reaches its bar, the shepherd proposes it with its numbers, and the notice of
    CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
 
