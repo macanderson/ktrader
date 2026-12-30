@@ -43,7 +43,12 @@ function madeUpPrices(seed: number): (ts: number) => number {
 
 /** Distance between the two odds at each full minute, in points, smallest first. */
 function distances(
-  measuredBy: "closes" | "moves",
+  /**
+   * What the backtest knows of a finished minute. `moves` is what the app gives it: the
+   * moves of 15 seconds, at the end of the minute. `late` is the same a moment later, so
+   * that the minute which has just ended is missing. `closes` leaves the moves out.
+   */
+  told: "moves" | "late" | "closes",
   /** How long after the minute the bot looks. */
   lookMs: number
 ): number[] {
@@ -58,7 +63,7 @@ function distances(
       return {
         ts,
         close: priceAt(ts),
-        ...(measuredBy === "moves" && { moved }),
+        ...(told !== "closes" && { moved }),
       }
     }
   )
@@ -88,7 +93,12 @@ function distances(
       ),
     }
   })
-  const tested = pastForecasts(markets, minutes)
+  const tested = pastForecasts(
+    markets,
+    told === "late"
+      ? minutes.map((one) => ({ ...one, ts: one.ts + 1 }))
+      : minutes
+  )
   const engine = createEngine({
     closes: minutes.filter(({ ts }) => ts <= START),
     learned: {},
@@ -127,7 +137,7 @@ const middleOf = (sorted: readonly number[]): number =>
 const LONG = 120_000
 
 it(
-  "gives the odds of a backtest once a minute is measured alike and has ended for both",
+  "gives the odds of a backtest from the second reading of a minute on",
   () => {
     const found = distances("moves", SECOND + 90)
     expect(found).toHaveLength(WINDOWS * 14)
@@ -137,17 +147,19 @@ it(
 )
 
 it(
-  "knows how lively the last minute was only from the next reading on, a second after the price",
+  "lacks the minute that has just ended until its next reading, a second after a turn can begin",
   () => {
-    // Until then the newest minute it has measured ended a minute before the price it reads.
-    const found = distances("moves", 90)
-    expect(middleOf(found)).toBeCloseTo(0.427, 2)
+    // The engine closes a minute when a reading of the next one arrives. So in the first second the
+    // newest minute that it has measured ended a minute before the price it reads.
+    expect(middleOf(distances("moves", 90))).toBeCloseTo(0.427, 2)
+    // That is the whole difference: a backtest that lacks the minute too says the same.
+    expect(distances("late", 90).at(-1)).toBeLessThan(0.3)
   },
   LONG
 )
 
 it(
-  "measures a minute by its moves of 15 seconds, where a backtest has only the closes",
+  "differs from a backtest that is given minutes without their moves, which the app never does",
   () => {
     const found = distances("closes", SECOND + 90)
     expect(middleOf(found)).toBeCloseTo(0.996, 2)

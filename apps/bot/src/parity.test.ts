@@ -3,7 +3,8 @@
  * trades with the other, so they have to send the same orders when they see the same
  * prices: the same market, minute, side, price, and size.
  *
- * Where they differ on purpose, a test here says by how much.
+ * Where they differ on purpose, a test here says by how much. Both get the same odds
+ * here: `parity-odds.test.ts` compares those, and says what no test here proves.
  */
 import { DOLLAR } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
