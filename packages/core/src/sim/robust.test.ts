@@ -870,13 +870,24 @@ describe("withLaterFills", () => {
         { ticker: `TEST-${day}`, openTs: OPEN + day * DAY }
       )
     )
-    const input = inputOf(ruleWith(), rising)
     const paid = (trades: readonly BacktestTrade[]) => [
       trades.length,
       ...new Set(trades.map(({ entryPrice }) => entryPrice)),
     ]
-    expect(paid(everyTrade(input))).toEqual([60, 5_000])
-    expect(paid(everyTrade(withLaterFills(input, 30_000)))).toEqual([60, 5_500])
+    const upToTen = ruleWith({ order: { kind: "take", maxSlippage: 10 } })
+    const withRoom = inputOf(upToTen, rising)
+    expect(paid(everyTrade(withRoom))).toEqual([60, 5_000])
+    expect(paid(everyTrade(withLaterFills(withRoom, 30_000)))).toEqual([
+      60, 5_500,
+    ])
+    // An order that may pay no more than the 50¢ it saw finds 55¢ and buys nothing:
+    // the replay never fills an order past its limit. The rule looks again and pays
+    // the 60¢ that stay.
+    const noRoom = inputOf(ruleWith(), rising)
+    expect(paid(everyTrade(noRoom))).toEqual([60, 5_000])
+    expect(paid(everyTrade(withLaterFills(noRoom, 30_000)))).toEqual([
+      60, 6_000,
+    ])
   })
 })
 

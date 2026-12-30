@@ -668,18 +668,20 @@ export interface MissedOrders {
 /**
  * Takes away the orders of one market that find their price gone, and counts them.
  *
- * The replay prices an order on a straight line between two bars, and inside a bar
- * every order that trades at once fills. So a second later it pays nearly the price
- * it saw. `priceIsGone` says where that is too kind: an order to get in that allows
- * no more than the price it saw buys nothing when the next price of the bars is
- * beyond it, or when nobody is left on that side. What it would have bought can be
- * the best of a rule's trades.
+ * The replay prices an order on a straight line between two bars, and lets it miss
+ * when that price is past its limit. Across a bar a second moves the line little,
+ * so an order at the price it saw misses less often there than at the exchange.
+ * `priceIsGone` is the other end: an order to get in that allows no more than the
+ * price it saw buys nothing when the next price of the bars is beyond it, or when
+ * nobody is left on that side. What it would have bought can be the best of a
+ * rule's trades.
  *
- * The rule looks again later and may buy at the price of that moment. The order
- * does not count as one of the orders that a rule that buys in turns may send: the
- * replay treats it as never sent. Orders that wait, orders with room and orders
- * that get out of a trade are left as the replay has them: with room an order pays
- * the price on the replay's line, which is the price that is there.
+ * The rule looks again later and may buy at the price of that moment. The hook can
+ * only keep an order back, so this order never goes out: unlike an order that the
+ * replay itself lets miss, it is none of the buys that a rule that buys in turns
+ * may make. Orders that wait, orders with room and orders that get out of a trade
+ * are left to the replay: with room an order pays the price on the replay's line,
+ * which is the price that is there.
  */
 function goneFor(
   market: MarketBars,
@@ -687,16 +689,10 @@ function goneFor(
   missed: MissedOrders
 ): Fit {
   const { openTs, stepMs, result } = market
-  return (
-    { book, price: limit, qty, postOnly },
-    ts,
-    held,
-    _entries,
-    hasArrived
-  ) => {
+  return ({ book, price: limit, qty, postOnly }, ts, held) => {
     const buysYes = book === "bid"
     const getsOut = buysYes ? held.qty < 0 : held.qty > 0
-    if (hasArrived || postOnly || getsOut) return qty
+    if (postOnly || getsOut) return qty
     // The last bar that had ended when the rule decided.
     const bar = Math.floor((ts - openTs) / stepMs) - 1
     if (!priceIsGone(market, book, limit, bar)) return qty

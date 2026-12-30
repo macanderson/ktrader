@@ -9,8 +9,10 @@
  * order with room for that step still fills and pays what is there. An order at the
  * very price it saw does not fill once that price is gone.
  *
- * Bars show that a price moved, not when. This counts every move away by the next
- * bar as one that came before the order. That is the hard case: live, part of these
+ * Bars show that a price moved, not when. The replay's line between two bars takes
+ * the move as spread evenly over the bar, so an order misses less often there than
+ * at the exchange. This is the other end: every move away by the next bar counts
+ * as one that came before the order. That is the hard case, and live part of these
  * orders still fill.
  */
 import type { MarketBars } from "../backtest"
