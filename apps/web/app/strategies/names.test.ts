@@ -7,6 +7,7 @@ it("takes only names that the page could have written", () => {
     "version:learned-odds@2",
     "saved:1f-2",
     "run:mabc123",
+    "run:mabc123/eth",
     "trial:1f-3",
   ])
     expect(isStrategyRef(name), name).toBe(true)

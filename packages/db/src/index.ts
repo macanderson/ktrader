@@ -133,6 +133,7 @@ export {
   listCredentials,
   listEquity,
   listFills,
+  listLegTallies,
   listOrders,
   listOrderTallies,
   listRules,

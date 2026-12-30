@@ -3,15 +3,17 @@
  *
  * - `version:learned-odds@2` is a version of the catalog,
  * - `saved:<id>` is a rule that the owner saved on the Backtest page,
- * - `run:<id>` is the rule that a run of one of the bots traded,
+ * - `run:<id>` is the rule that a run of one of the bots traded, and `run:<id>/<leg>`
+ *   is one strategy of a run that traded several,
  * - `trial:<id>` is the rule of a backtest, also one that nobody saved.
  *
  * The server looks the rule up by this name, so a page never sends a rule.
  */
 import type { Rule } from "@ktrader/core"
-import { rulesOf } from "@ktrader/core/plan-legs"
+import { legsOf } from "@ktrader/core/plan-legs"
 import { parseRule } from "@ktrader/core/rules/schema"
 import { findVersion } from "@ktrader/core/strategy/catalog"
+import { runAndLeg } from "@ktrader/core/strategy/run-legs"
 import type { Db, Viewer } from "@ktrader/db"
 import { getRun, listRules, listTrials } from "@ktrader/db"
 
@@ -56,7 +58,10 @@ async function findRule(
         (one) => one.id === id
       )?.rule ?? null
     )
-  const run = await getRun(db, viewer, id)
-  // A run of several strategies is named by its first one.
-  return run ? (rulesOf(run.plan)[0] ?? null) : null
+  const { runId, leg } = runAndLeg(id)
+  const run = await getRun(db, viewer, runId)
+  if (run === null) return null
+  // The name of a run alone is its first strategy.
+  const legs = legsOf(run.plan, {})
+  return legs.find((one) => leg === null || one.id === leg)?.rule ?? null
 }

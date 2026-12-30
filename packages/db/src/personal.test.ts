@@ -1,4 +1,6 @@
 import type { Alert, Fill, Order, RunMode } from "@ktrader/core"
+import { legIdOf, orderPrefix } from "@ktrader/core/plan-legs"
+import { newClientId } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { is } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
@@ -106,6 +108,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
   listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
+  listLegTallies: (who) => personal.listLegTallies(db, who, "paper"),
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
@@ -474,6 +477,86 @@ describe("the bot's record", () => {
       1
     )
     expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
+  })
+
+  it("adds the fills up for each strategy of a set, as the ids of its orders name it", async () => {
+    const window = "KXBTC15M-26DEC281215-15"
+    const ether = "KXETH15M-26DEC281215-15"
+    const level = "KXBTCD-26DEC2817-T187499.99"
+    /** An order's id as the bot writes it: the run, the leg where there is one, the market and a number. */
+    const sent = (run: string, leg: string | null, ticker: string, n: number) =>
+      newClientId(orderPrefix(run, leg), ticker, n)
+    const one = { price: 4_000, qty: 100, fee: 10_000, book: "bid" } as const
+    let next = 0
+    const bought = (ticker: string, clientId: string): Fill =>
+      fill({ ...one, id: `f${next}`, ticker, clientId, ts: NOW + next++ })
+    const fills: Record<string, Fill[]> = {
+      // A set: "btc" buys a window twice, "eth" another one, and both of them the same level.
+      rmjq2x0a: [
+        bought(window, sent("rmjq2x0a", "btc", window, 1)),
+        bought(window, sent("rmjq2x0a", "btc", window, 2)),
+        bought(ether, sent("rmjq2x0a", "eth", ether, 1)),
+        bought(level, sent("rmjq2x0a", "btc", level, 3)),
+        bought(level, sent("rmjq2x0a", "12345678", level, 1)),
+        // The sale of everything after a stop, which one order makes for both.
+        bought(window, newClientId("rmjq2x0ax", window, 1_798_000_000)),
+        // An order that names no strategy, and two that the run never sent.
+        bought(window, sent("rmjq2x0a", null, window, 9)),
+        bought(window, sent("rmjq2x0ab", "btc", window, 1)),
+        bought(ether, "by-hand-1"),
+        // No name of a strategy: a capital letter, and too long.
+        bought(ether, `rmjq2x0a-Eth-${ether}-1`),
+        bought(ether, `rmjq2x0a-123456789-${ether}-1`),
+      ],
+      // An older id with a dash in it, and a run of one rule.
+      "run-1": [bought(window, sent("run-1", "s1", window, 1))],
+      rone: [bought(window, sent("rone", null, window, 1))],
+    }
+    for (const [id, own] of Object.entries(fills))
+      await save(id, { fills: own })
+
+    const tallies = await personal.listLegTallies(db, first, "paper")
+    const found = Object.fromEntries(
+      tallies.map(({ runId, ticker, leg, yesQty }) => [
+        `${runId} ${ticker} ${leg}`,
+        yesQty,
+      ])
+    )
+    expect(found).toEqual({
+      [`rmjq2x0a ${window} btc`]: 200,
+      [`rmjq2x0a ${window} null`]: 300,
+      [`rmjq2x0a ${ether} eth`]: 100,
+      [`rmjq2x0a ${ether} null`]: 300,
+      [`rmjq2x0a ${level} btc`]: 100,
+      [`rmjq2x0a ${level} 12345678`]: 100,
+      [`run-1 ${window} s1`]: 100,
+      [`rone ${window} null`]: 100,
+    })
+    expect(tallies).toHaveLength(8)
+    // The database reads an id the way the bot's own code does.
+    const expected: Record<string, number> = {}
+    for (const [id, own] of Object.entries(fills))
+      for (const { ticker, clientId, qty } of own) {
+        const key = `${id} ${ticker} ${legIdOf(clientId, id, ticker)}`
+        expected[key] = (expected[key] ?? 0) + qty
+      }
+    expect(found).toEqual(expected)
+    // Added up without the strategies, it is what the tallies of the markets say.
+    const whole = await personal.listTradeTallies(db, first, "paper")
+    for (const { runId, ticker, yesQty, yesValue, fees, ts } of whole) {
+      const parts = tallies.filter(
+        (part) => part.runId === runId && part.ticker === ticker
+      )
+      const sum = (pick: (part: (typeof parts)[number]) => number) =>
+        parts.reduce((total, part) => total + pick(part), 0)
+      expect(sum((part) => part.yesQty)).toBe(yesQty)
+      expect(sum((part) => part.yesValue)).toBe(yesValue)
+      expect(sum((part) => part.fees)).toBe(fees)
+      expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
+    }
+    expect(await personal.listLegTallies(db, first, "paper", 3)).toHaveLength(3)
+    expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
+    expect(await personal.listLegTallies(db, second, "paper")).toEqual([])
   })
 
   it("counts what became of the orders of each run", async () => {
