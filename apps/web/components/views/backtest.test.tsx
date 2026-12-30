@@ -27,7 +27,11 @@ if (!account) throw new Error("the sample has no account")
 
 describe("the result of a backtest", () => {
   it("leads with what the money became", () => {
-    const text = words(sampleBacktest)
+    // Without the scores, whose words stand above and say some of the same.
+    const text = words({
+      ...sampleBacktest,
+      account: { ...account, kScores: undefined },
+    })
     const at = (part: string): number => {
       expect(text).toContain(part)
       return text.indexOf(part)
@@ -45,6 +49,24 @@ describe("the result of a backtest", () => {
       "On one contract",
     ].map(at)
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it("shows both scores above the money", () => {
+    const text = words(sampleBacktest)
+    const money = text.indexOf("$212")
+    for (const score of ["K Profit 17 out of 100", "K Safety 73 out of 100"]) {
+      expect(text).toContain(score)
+      expect(text.indexOf(score)).toBeLessThan(money)
+    }
+  })
+
+  it("shows no scores for a result from before them", () => {
+    const text = words({
+      ...sampleBacktest,
+      account: { ...account, kScores: undefined },
+    })
+    expect(text).toContain("$100 became")
+    expect(text).not.toContain("K Profit")
   })
 
   it("has no plus-minus sign and no give or take", () => {

@@ -4,6 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -17,6 +18,8 @@ import {
   dayOfYear,
   eachDollars,
   perContract,
+  percent,
+  plainDollars,
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
@@ -29,6 +32,39 @@ export const BOT_NAMES: Record<BotSide, string> = {
 
 const counted = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+export const K_PROFIT = "K Profit"
+export const K_SAFETY = "K Safety"
+
+/** What the two scores of a test are read from, in one line each. */
+export function kScoreWords({
+  paths,
+  days,
+  start,
+  middle,
+  profitable,
+  dead,
+  fall,
+}: KScores): { profit: string; safety: string; warning: string | null } {
+  const of100 = (share: number): number => Math.round(share * 100)
+  return {
+    profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
+    safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
+    // One sentence at most: what speaks most against a low score.
+    warning:
+      profitable < 0.5
+        ? "Most replays lost money."
+        : fall > 0.5
+          ? `Big swings: half of the replays fell by more than ${percent(fall)} on the way.`
+          : null,
+  }
+}
+
+/** The scores of a strategy: those of its newest backtest. Null when that run worked none out. */
+export const scoresOf = ({
+  backtested,
+}: Pick<StrategyRow, "backtested">): KScores | null =>
+  backtested?.account?.kScores ?? null
 
 /** The numbers that a strategy's bots are measured against on one coin. */
 export interface TestOf {

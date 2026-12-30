@@ -14,6 +14,7 @@ import type {
   Reaction,
   Rule,
 } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 
 /** One day of a dataset: one file to load. */
 export interface DayView {
@@ -76,6 +77,8 @@ export interface RunMoney {
   start: Micros
   end: Micros
   days: number
+  /** Null while there are too few days to score. Missing in a run from before the scores. */
+  kScores?: KScores | null
 }
 
 /** One line of the record of runs. Written when the run starts, before any data is handed out. */

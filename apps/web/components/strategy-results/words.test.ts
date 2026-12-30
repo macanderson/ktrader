@@ -12,6 +12,7 @@ import {
   comparisonOf,
   comparisons,
   isFollowed,
+  kScoreWords,
   moneyWords,
   resultLines,
   testAddress,
@@ -471,4 +472,38 @@ it("links to the Backtest page only with a rule that the page can find", () => {
   expect(testAddress("saved:one")).toBe("/backtest?rule=saved%3Aone")
   expect(testAddress("run:one")).toBeNull()
   expect(testAddress("trial:one")).toBeNull()
+})
+
+describe("the words of the K scores", () => {
+  const scores = {
+    profit: 62,
+    safety: 48,
+    days: 90,
+    paths: 2_000,
+    start: 100 * DOLLAR,
+    low: 20 * DOLLAR,
+    middle: 1_740 * DOLLAR,
+    high: 9_000 * DOLLAR,
+    profitable: 0.91,
+    dead: 0,
+    fall: 0.47,
+  }
+
+  it("says what each score is read from", () => {
+    expect(kScoreWords(scores)).toEqual({
+      profit: "In the middle of 2,000 replays, $100 became $1,740 in 90 days.",
+      safety:
+        "91 of 100 replays ended above $100. 0 of 100 died. A typical one fell 47% from its high on the way.",
+      warning: null,
+    })
+  })
+
+  it("adds one sentence, and no more, for what speaks against it", () => {
+    expect(kScoreWords({ ...scores, fall: 0.6 }).warning).toBe(
+      "Big swings: half of the replays fell by more than 60% on the way."
+    )
+    expect(kScoreWords({ ...scores, profitable: 0.2, fall: 0.9 }).warning).toBe(
+      "Most replays lost money."
+    )
+  })
 })

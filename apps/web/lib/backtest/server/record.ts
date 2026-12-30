@@ -17,6 +17,7 @@ import type {
   Reaction,
   Rule,
 } from "@ktrader/core"
+import type { KScores } from "@ktrader/core/account"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
@@ -76,10 +77,25 @@ export const isReaction: Check<Reaction> = (value): value is Reaction =>
     delayMs: isAmount,
   })(value) && value.delayMs <= LONGEST_DELAY_MS
 
+const isKScores = shape<KScores>({
+  profit: isAmount,
+  safety: isAmount,
+  days: isAmount,
+  paths: isAmount,
+  start: isAmount,
+  low: isAmount,
+  middle: isAmount,
+  high: isAmount,
+  profitable: isAmount,
+  dead: isAmount,
+  fall: isAmount,
+})
+
 export const isRunMoney = shape<RunMoney>({
   start: isAmount,
   end: isAmount,
   days: isAmount,
+  kScores: orMissing(orNull(isKScores)),
 })
 
 const isResult = shape<Extract<RunEnd, { kind: "result" }>>({
