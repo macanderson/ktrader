@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   decisionsOf,
+  filled,
   HALF_KELLY,
   linesOf,
   missingIn,
@@ -32,7 +33,7 @@ describe("a day of 96 windows, bought every minute", () => {
   const day = madeUpDays({ seed: 1 })
 
   it(
-    "sends the same 716 orders, and pays $1.11 less because it is there sooner",
+    "sends the same 716 orders, and gets 27 that a backtest misses because it is there sooner",
     async () => {
       const { backtest, bot } = await runBoth(
         day,
@@ -42,12 +43,15 @@ describe("a day of 96 windows, bought every minute", () => {
       )
       expect(bot.orders).toHaveLength(716)
       expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-      const other = bot.orders.filter(
-        ({ filledAt }, i) => filledAt !== backtest.fills[i]?.price
-      )
-      expect(other).toHaveLength(42)
-      // The price moves a sixtieth of its way in a second, so it is never far off.
-      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(1.1068, 4)
+      // After a second, 27 prices have moved past the limit. After a quarter of one, none has.
+      expect(filled(bot.orders)).toHaveLength(716)
+      expect(filled(backtest.orders)).toHaveLength(689)
+      const other = bot.orders.filter(({ filledAt }, i) => {
+        const tested = backtest.orders[i]?.filledAt ?? null
+        return tested !== null && tested !== filledAt
+      })
+      expect(other).toHaveLength(15)
+      expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(88.8633, 4)
     },
     LONG
   )
@@ -71,30 +75,6 @@ describe("a day of 96 windows, bought every minute", () => {
     LONG
   )
 })
-
-it(
-  "misses an order whose price has moved past its limit, where the backtest buys at the worse price",
-  async () => {
-    const { backtest, bot } = await runBoth(
-      madeUpDays({ seed: 1, windows: 24 }),
-      EVERY_MINUTE,
-      TEN_CONTRACTS,
-      { between: "line" },
-      SAME_SECOND
-    )
-    expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-    expect(bot.orders).toHaveLength(175)
-    expect(backtest.fills).toHaveLength(175)
-    const worse = bot.orders.map(({ book, price }, i) => {
-      const paid = backtest.fills[i]?.price ?? price
-      return book === "bid" ? paid > price : paid < price
-    })
-    expect(worse.filter(Boolean)).toHaveLength(6)
-    // It misses exactly those, and gets every other one at the price of the backtest.
-    expect(bot.orders.map(({ filledQty }) => filledQty === 0)).toEqual(worse)
-  },
-  LONG
-)
 
 it(
   "lets Kelly stakes follow the edge that its own trades brought in, which a backtest does not know",
@@ -131,13 +111,11 @@ it.each([
       TEN_CONTRACTS,
       { between: "line" }
     )
-    expect(backtest.fills).toHaveLength(0)
+    expect(filled(backtest.orders)).toHaveLength(0)
     expect(new Set(bot.orders.map(({ ticker, ts }) => ticker + ts)).size).toBe(
       turns
     )
-    expect(bot.orders.filter(({ filledQty }) => filledQty > 0)).toHaveLength(
-      buys
-    )
+    expect(filled(bot.orders)).toHaveLength(buys)
   },
   LONG
 )
@@ -201,8 +179,8 @@ it(
       linesOf(firstOf(backtest.orders) as typeof backtest.orders)
     )
     // On these markets it buys the same number of times.
-    expect(bot.orders.filter(({ filledQty }) => filledQty > 0)).toHaveLength(24)
-    expect(backtest.fills).toHaveLength(24)
+    expect(filled(bot.orders)).toHaveLength(24)
+    expect(filled(backtest.orders)).toHaveLength(24)
   },
   LONG
 )

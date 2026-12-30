@@ -33,19 +33,16 @@ export interface SentOrder {
   qty: number
 }
 
-/** What one buy of the backtest cost, without its fee. */
-export interface Fill {
-  ticker: string
-  qty: number
-  /** The average price, as a YES price. */
-  price: number
+/** One buy, with what became of it. */
+export interface BuyOrder extends SentOrder {
+  filledQty: number
+  /** The average price of what filled, as a YES price. Null when nothing did. */
+  filledAt: number | null
   fee: number
 }
 
 export interface BacktestOrders {
-  orders: SentOrder[]
-  /** The buys, in the order they filled. */
-  fills: Fill[]
+  orders: BuyOrder[]
   nights: Night[]
   result: BacktestResult
   account: AccountResult
@@ -69,8 +66,7 @@ export function ordersOfBacktest(
     account: settings,
   })
   const { nights } = learnFrom(null, all)
-  const orders: SentOrder[] = []
-  const fills: Fill[] = []
+  const orders: BuyOrder[] = []
   const account = runAccount({
     rule,
     markets: traded.filter(({ kind }) => kind === rule.market),
@@ -98,6 +94,9 @@ export function ordersOfBacktest(
               book: order.book,
               price: order.price,
               qty,
+              filledQty: 0,
+              filledAt: null,
+              fee: 0,
             })
           return qty
         },
@@ -118,15 +117,15 @@ export function ordersOfBacktest(
           const got =
             after.realized - after.cost - (before.realized - before.cost)
           const paid = (pairs * PRICE_ONE - got) / qty
-          fills.push({
-            ticker: market.ticker,
-            qty,
-            price: change > 0 ? paid : PRICE_ONE - paid,
-            fee: after.fees - before.fees,
-          })
+          // A market has one order out at a time, so the fill is of its last one.
+          const order = orders.findLast((one) => one.ticker === market.ticker)
+          if (!order) return
+          order.filledQty += qty
+          order.filledAt = change > 0 ? paid : PRICE_ONE - paid
+          order.fee += after.fees - before.fees
         },
       }
     },
   })
-  return { orders, fills, nights, result, account }
+  return { orders, nights, result, account }
 }

@@ -23,7 +23,7 @@ import { createPaperGateway } from "../paper-gateway"
 import { Trader } from "../trader"
 import type { TraderOptions } from "../trader"
 import { OWNER } from "./bench"
-import type { SentOrder } from "./replay-backtest"
+import type { BuyOrder } from "./replay-backtest"
 import type { Arrival } from "./replay-feed"
 import { MINUTE, SECOND } from "./replay-markets"
 import { engineWithOdds } from "./replay-odds"
@@ -41,16 +41,12 @@ type TraceLine = Parameters<NonNullable<TraderOptions["trace"]>>[0] & {
 }
 
 /** One buy of the bot, with what became of it. */
-export interface BotOrder extends SentOrder {
+export interface BotOrder extends BuyOrder {
   clientId: string
   /** When it left for the exchange. */
   sentTs: number
   /** How long after its turn it was decided. */
   lateMs: number
-  filledQty: number
-  /** The average price of what filled, as a YES price. */
-  filledAt: number | null
-  fee: number
 }
 
 /** A process that ends and one that takes its place. */

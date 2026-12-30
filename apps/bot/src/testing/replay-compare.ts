@@ -3,7 +3,7 @@ import type { AccountSettings, BotMoney, Rule } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
 
 import { ordersOfBacktest } from "./replay-backtest"
-import type { BacktestOrders, SentOrder } from "./replay-backtest"
+import type { BacktestOrders, BuyOrder, SentOrder } from "./replay-backtest"
 import { runBot } from "./replay-bot"
 import type { BotResult, BotRun } from "./replay-bot"
 import { feedOf } from "./replay-feed"
@@ -62,6 +62,16 @@ export const lineOf = ({ ticker, ts, book, price, qty }: SentOrder): string =>
 
 export const linesOf = (orders: readonly SentOrder[]): string[] =>
   orders.map(lineOf)
+
+/** What each order got: contracts, average price, and fee. */
+export const fillsOf = (
+  orders: readonly BuyOrder[]
+): [number, number | null, number][] =>
+  orders.map(({ filledQty, filledAt, fee }) => [filledQty, filledAt, fee])
+
+/** The orders that got something. */
+export const filled = <T extends BuyOrder>(orders: readonly T[]): T[] =>
+  orders.filter(({ filledQty }) => filledQty > 0)
 
 /** The same without the contracts. */
 export const decisionsOf = (orders: readonly SentOrder[]): string[] =>

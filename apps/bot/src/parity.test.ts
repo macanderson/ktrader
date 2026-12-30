@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   accountWith,
+  fillsOf,
   HALF_KELLY,
   linesOf,
   runBoth,
@@ -51,13 +52,7 @@ describe("when both fill in the same second", () => {
       )
       expect(bot.orders.length).toBeGreaterThan(5)
       expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
-      expect(
-        bot.orders.map(({ filledQty, filledAt, fee }) => [
-          filledQty,
-          filledAt,
-          fee,
-        ])
-      ).toEqual(backtest.fills.map(({ qty, price, fee }) => [qty, price, fee]))
+      expect(fillsOf(bot.orders)).toEqual(fillsOf(backtest.orders))
       expect(bot.end).toBe(backtest.account.end)
       // And these are the numbers that a backtest shows.
       expect(backtest.result.account?.end).toBe(backtest.account.end)
@@ -75,7 +70,7 @@ describe("when both fill in the same second", () => {
       accountWith({ kind: "contracts", contracts: 40 }, 100),
     ],
   ])(
-    "sends the same orders with %s, until one misses",
+    "sends the same orders with %s, and the same ones miss",
     async (_name, settings) => {
       const { backtest, bot } = await runBoth(
         quarterDay,
@@ -84,13 +79,10 @@ describe("when both fill in the same second", () => {
         { between: "line" },
         SAME_SECOND
       )
-      // From the first order that misses on, the two have different amounts of money.
-      const missed = bot.orders.findIndex(({ filledQty }) => filledQty === 0)
-      const same = missed < 0 ? bot.orders.length : missed + 1
-      expect(same).toBeGreaterThan(5)
-      expect(linesOf(bot.orders.slice(0, same))).toEqual(
-        linesOf(backtest.orders.slice(0, same))
-      )
+      expect(bot.orders.length).toBeGreaterThan(5)
+      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+      expect(fillsOf(bot.orders)).toEqual(fillsOf(backtest.orders))
+      expect(bot.end).toBe(backtest.account.end)
     },
     LONG
   )
