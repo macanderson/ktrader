@@ -1,11 +1,11 @@
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
+import type { Route } from "next"
 
 import type { BotWatch, WatchedSign } from "@/app/bot/api"
 import { readWords, signWords, watchPromise } from "@/app/bot/watch-words"
 import { DataTable } from "@/components/data-table"
 import { MoreLink } from "@/components/more-link"
-import { settingsPath } from "@/lib/settings/registry"
 
 function Sign({ sign, unit }: { sign: WatchedSign; unit: "round" | "day" }) {
   const { state, detail } = signWords(sign, unit)
@@ -25,7 +25,7 @@ export function WatchPanel({ watch }: { watch: BotWatch | null }) {
     <Panel
       title="Signs of a fading edge"
       description="What the watch reads from this bot's rounds and from Kalshi's prices"
-      action={<MoreLink href={settingsPath("alerts")}>False alarms</MoreLink>}
+      action={<MoreLink href={"/settings/alerts" as Route}>False alarms</MoreLink>}
     >
       {watch === null ? (
         <EmptyState
