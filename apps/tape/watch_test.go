@@ -74,3 +74,12 @@ func TestTheSignOfLife(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthSaysWhatStopped(t *testing.T) {
+	h := look(settings{dir: t.TempDir()}, time.Now().Add(-time.Hour), []*line{newLine("trades", credentials{})}, &store{})
+	for _, want := range []string{"trades has had nothing for 1h0m0s", "no market is listed"} {
+		if !slices.Contains(h.Problems, want) {
+			t.Errorf("health %v, want %q", h.Problems, want)
+		}
+	}
+}
