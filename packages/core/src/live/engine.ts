@@ -209,8 +209,8 @@ export function createEngine(inputs: EngineInputs): Engine {
     switch (event.type) {
       case "hello":
         mode = event.mode
-        newestTs = Math.max(newestTs, event.now)
-        kalshiTs = Math.max(kalshiTs, event.now)
+        // Not the later of the two: a wrong date can be the reason for a new start.
+        newestTs = kalshiTs = event.now
         quotes.clear()
         books.clear()
         trades.interrupt(event.now)
