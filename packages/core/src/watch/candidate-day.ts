@@ -20,12 +20,17 @@ import type { Trust } from "../learning/trust"
 import { isEnding } from "../market"
 import type { Numbers } from "../pricing/nightly"
 import type { Rule, Sizing } from "../rule"
+import { plainRule } from "../rules/trade-hash"
 import { toRule } from "../strategy/body"
 import { readBody } from "../strategy/upgrade"
 import { playWindow } from "../strategy/window"
 import type { Price } from "../units"
-import { countsInRound, judgeMoment } from "./candidate-judge"
-import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+import { countsInRound, judgeMoment, repeatsAmong } from "./candidate-judge"
+import type {
+  CandidateRound,
+  IsRepeat,
+  JudgedCandidate,
+} from "./candidate-judge"
 import type { CandidateEntry } from "./candidate-list"
 
 /** What the judge needs of one entry of the list to replay it. */
@@ -212,15 +217,29 @@ export const isLeftOutOn = (
 }
 
 /**
- * The most orders that a round of a candidate can hold: `Rule.maxEntries` in one
- * market of each of its series. It follows from the entry alone, so it is known before
- * a round opens, and it is the same on a day on which a series has no market.
+ * The most orders that a round of a candidate can hold: as many entries as the times of
+ * its rule leave room for (`plainRule`), and `Rule.maxEntries` at most, in one market
+ * of each of its series. It follows from the entry alone, so it is known before a round
+ * opens, and it is the same on a day on which a series has no market.
+ *
+ * One order weighs its share of them. A rule that could enter without end and does so
+ * once says next to nothing, so its candidate never earns its place.
  */
 export const mostOrdersOf = ({
   rule,
   series,
 }: Pick<CandidatePlan, "rule" | "series">): number =>
-  rule.maxEntries * series.length
+  plainRule(rule).maxEntries * series.length
+
+/** Which of these candidates are one idea (`isSameIdea`). */
+export const repeatsOf = (plans: readonly CandidatePlan[]): IsRepeat =>
+  repeatsAmong(
+    plans.map(({ place, rule, series }) => ({
+      place,
+      signal: rule.entry.kind,
+      series,
+    }))
+  )
 
 /**
  * The candidates after the markets of one day.
@@ -231,19 +250,24 @@ export const mostOrdersOf = ({
  * of time, all series together, and a later call for an earlier close would let a
  * candidate see the rounds of the others that came after it.
  *
- * @param accepted The share of all found candidates that may be false: the owner's number.
+ * @param accepted The share of all that is found that may be false: the owner's number.
+ * @param isRepeat `repeatsOf` the plans of the whole list. A candidate that takes no round on this day may have earned a place, and then the bars of the others go by it.
  */
 export function judgeDay(
   judged: readonly JudgedCandidate[],
   plans: readonly CandidatePlan[],
   days: readonly SeriesDay[],
-  accepted: number
+  accepted: number,
+  isRepeat: IsRepeat
 ): JudgedCandidate[] {
   checkDays(plans, days)
   const planOf = new Map(
     plans
       .filter((plan) => !isLeftOutOn(plan, days))
-      .map((plan) => [plan.place, { ...plan, needs: needsOf(plan.rule) }])
+      .map((plan) => [
+        plan.place,
+        { ...plan, needs: needsOf(plan.rule), mostOrders: mostOrdersOf(plan) },
+      ])
   )
   const closes = new Map<number, { day: SeriesDay; market: MarketBars }[]>()
   for (const day of days)
@@ -287,11 +311,11 @@ export function judgeDay(
         rounds.push({
           place: one.place,
           line: plan.line,
-          mostOrders: mostOrdersOf(plan),
+          mostOrders: plan.mostOrders,
           trades,
         })
     }
-    next = judgeMoment(next, rounds, closeTs, accepted)
+    next = judgeMoment(next, rounds, closeTs, accepted, isRepeat)
   }
   return next
 }

@@ -18,7 +18,7 @@ import type { Rule } from "../rule"
 import { fairMarkets, OPEN, barsFrom, ruleWith } from "../sim/testing"
 import { playWindow } from "../strategy/window"
 import { SAMPLE_RULES } from "../testing/sample-rules"
-import { CENT } from "../units"
+import { CENT, CONTRACT } from "../units"
 import type { Price } from "../units"
 import {
   addToCandidateTest,
@@ -34,11 +34,16 @@ import {
   judgeDay,
   mostOrdersOf,
   needsOf,
+  repeatsOf,
   seriesDayProblem,
 } from "./candidate-day"
 import type { CandidatePlan, LeftOutFor, SeriesDay } from "./candidate-day"
 import { judgeMoment, startJudgedCandidate } from "./candidate-judge"
-import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+import type {
+  CandidateRound,
+  IsRepeat,
+  JudgedCandidate,
+} from "./candidate-judge"
 import { addCandidate } from "./candidate-list"
 import type { CandidateEntry } from "./candidate-list"
 import { BET_PARTS } from "./evidence"
@@ -104,6 +109,15 @@ const plan = (
 const candidate = (place: number, ts = MIDNIGHT): JudgedCandidate =>
   startJudgedCandidate({ place, hash: `hash-${place.toString()}`, ts }, null)
 
+/** `judgeDay` for a list that holds these plans and no others. */
+const judgeList = (
+  judged: readonly JudgedCandidate[],
+  plans: readonly CandidatePlan[],
+  days: readonly SeriesDay[],
+  accepted: number
+): JudgedCandidate[] =>
+  judgeDay(judged, plans, days, accepted, repeatsOf(plans))
+
 /** What a rule trades in these markets, replayed by hand. */
 const tradesOf = (
   rule: Rule,
@@ -120,10 +134,11 @@ const tradesOf = (
 /** The same candidates after these rounds, one close after the other, by the judge itself. */
 const byHand = (
   judged: readonly JudgedCandidate[],
-  moments: readonly (readonly [close: number, rounds: CandidateRound[]])[]
+  moments: readonly (readonly [close: number, rounds: CandidateRound[]])[],
+  isRepeat: IsRepeat = () => false
 ): JudgedCandidate[] =>
   moments.reduce<JudgedCandidate[]>(
-    (so, [close, rounds]) => judgeMoment(so, rounds, close, ACCEPTED),
+    (so, [close, rounds]) => judgeMoment(so, rounds, close, ACCEPTED, isRepeat),
     [...judged]
   )
 
@@ -187,7 +202,7 @@ describe("what the judge needs of an entry", () => {
     const entry = entryOf(ALWAYS)
     const plan = candidatePlanOf(entry)
     if (!plan) throw new Error("No plan.")
-    const [judged] = judgeDay(
+    const [judged] = judgeList(
       [startJudgedCandidate(entry, null)],
       [plan],
       [day("ONE", [market(0, "yes")])],
@@ -198,7 +213,7 @@ describe("what the judge needs of an entry", () => {
     expect(wealthOf(judged)).toBeGreaterThan(1)
     expect(wealthOf(judged)).toBeLessThan(
       wealthOf(
-        judgeDay(
+        judgeList(
           [startJudgedCandidate(entry, null)],
           [{ ...plan, line: 0 }],
           [day("ONE", [market(0, "yes")])],
@@ -316,14 +331,108 @@ describe("what a replay of a rule reads", () => {
 })
 
 describe("the most orders of a round", () => {
+  const WITHOUT_END = Number.MAX_SAFE_INTEGER
+  /** Sells at a stop, so another entry can follow at the next look. */
+  const often = (maxEntries: number): Rule =>
+    ruleWith({ maxEntries, exit: { stop: 2 } })
+
   it("is the rule's most entries in one market of each of its series", () => {
     expect(mostOrdersOf({ rule: ALWAYS, series: ["ONE"] })).toBe(1)
-    expect(
+    expect(mostOrdersOf({ rule: often(3), series: ["ONE", "TWO"] })).toBe(6)
+  })
+
+  it("is no more than the times of the rule leave room for", () => {
+    const most = (changes: Parameters<typeof ruleWith>[0]): number =>
       mostOrdersOf({
-        rule: ruleWith({ maxEntries: 3 }),
-        series: ["ONE", "TWO"],
+        rule: ruleWith({ maxEntries: WITHOUT_END, ...changes }),
+        series: ["ONE"],
       })
-    ).toBe(6)
+    // Held to the result, so nothing follows the first entry.
+    expect(most({})).toBe(1)
+    // Three minutes from one entry to the next, in the fourteen that it may buy in.
+    expect(
+      most({
+        exit: { after: 120 },
+        cooldown: 60,
+        filters: { secondsLeft: { min: 60, max: 900 } },
+      })
+    ).toBe(5)
+    // One turn each five minutes.
+    expect(
+      most({ every: 300, filters: { secondsLeft: { min: 60, max: 900 } } })
+    ).toBe(3)
+  })
+
+  it("is never less than the contracts that the replay buys", () => {
+    const markets = fairMarkets({
+      seed: 20270108,
+      count: 40,
+      bars: 15,
+      stepMs: MINUTE,
+    })
+    const quotes = {
+      order: { kind: "wait", offset: 1, cancelAfter: 60, cancelOnMove: null },
+    } as const
+    const rules = [
+      { exit: { stop: 2 } },
+      { exit: { target: 2 }, cooldown: 60 },
+      { exit: { after: 60 } },
+      { exit: { after: 90 }, cooldown: 30 },
+      { exit: { after: 120, stop: 3 } },
+      { every: 60, filters: { secondsLeft: { min: 60, max: 840 } } },
+      { every: 60, cooldown: 120 },
+      { ...quotes, exit: { after: 60 } },
+      {
+        ...quotes,
+        entry: { kind: "always", side: "both" } as const,
+        exit: { after: 60 },
+      },
+    ].map((changes) =>
+      ruleWith({
+        maxEntries: WITHOUT_END,
+        ...changes,
+        filters: { price: { min: 1, max: 99 }, ...changes.filters },
+      })
+    )
+    const counts = rules.map((rule) => {
+      const most = mostOrdersOf({ rule, series: ["ONE"] })
+      // A rule that buys in turns makes one trade of all its contracts.
+      const bought = markets.map((one) =>
+        tradesOf(rule, [one]).reduce((sum, { qty }) => sum + qty / CONTRACT, 0)
+      )
+      for (const contracts of bought)
+        expect(contracts).toBeLessThanOrEqual(most)
+      return Math.max(...bought)
+    })
+    // Each of them came to more than one contract in some market.
+    expect(Math.min(...counts)).toBeGreaterThan(1)
+  })
+
+  it("lets a rule that could enter without end say next to nothing, and never ends its test", () => {
+    const rule = often(WITHOUT_END)
+    const most = mostOrdersOf({ rule, series: ["ONE", "TWO"] })
+    expect(most).toBe(2 * WITHOUT_END)
+    // A contract that wins 50 cents in each of the 96 markets of a day.
+    const markets = Array.from({ length: 96 }, (_, at) => market(at, "yes"))
+    const both = [day("ONE", markets), day("TWO", [])]
+    const [judged] = judgeList(
+      [candidate(1)],
+      [plan(1, { rule, series: ["ONE", "TWO"] })],
+      both,
+      ACCEPTED
+    )
+    expect(judged?.test.seen).toBe(96)
+    expect(judged?.stopped).toBeNull()
+    expect(judged?.earned).toBeNull()
+    expect(wealthOf(judged)).toBeCloseTo(1, 9)
+    // The same rule that names one entry has its place by the evening.
+    const [once] = judgeList(
+      [candidate(1)],
+      [plan(1, { rule: often(1), series: ["ONE", "TWO"] })],
+      both,
+      ACCEPTED
+    )
+    expect(once?.earned).not.toBeNull()
   })
 })
 
@@ -413,7 +522,7 @@ describe("a day that cannot be judged", () => {
     const judged = (
       days: readonly SeriesDay[],
       plans: readonly CandidatePlan[] = [plan(1)]
-    ) => judgeDay([candidate(1)], plans, days, ACCEPTED)
+    ) => judgeList([candidate(1)], plans, days, ACCEPTED)
     const twice = [market(0, "yes"), market(0, "yes")]
     expect(() => judged([day("ONE", twice)])).toThrow(
       /^The day of ONE is damaged\. T-0-50 opens before/
@@ -433,7 +542,7 @@ describe("a day that cannot be judged", () => {
   it("stops the judge when a candidate would have rounds that share minutes", () => {
     const both = plan(1, { series: ["ONE", "SHORT"] })
     const judged = (leftOut: LeftOutFor[], plans = [both]) =>
-      judgeDay(
+      judgeList(
         [candidate(1)],
         plans,
         [
@@ -456,7 +565,7 @@ describe("one day of the judge", () => {
     const one = [market(0, "yes"), market(1, "no")]
     const two = [market(0, "no", 30), market(1, "yes", 30)]
     const both = plan(1, { series: ["ONE", "TWO"] })
-    const judged = judgeDay(
+    const judged = judgeList(
       [candidate(1)],
       [both],
       [day("ONE", one), day("TWO", two)],
@@ -486,7 +595,7 @@ describe("one day of the judge", () => {
   })
 
   it("leaves the markets of a series that a candidate does not name to the others", () => {
-    const [first, second] = judgeDay(
+    const [first, second] = judgeList(
       [candidate(1), candidate(2)],
       [plan(1), plan(2, { series: ["TWO"] })],
       [day("ONE", [market(0, "yes")]), day("TWO", [market(0, "no")])],
@@ -524,7 +633,7 @@ describe("one day of the judge", () => {
     const backwards = [...wins].reverse()
     const mixed = wins.map((_, at) => wins[(at * 7) % wins.length] ?? wins[0])
     expect(
-      judgeDay(
+      judgeList(
         start,
         plans,
         [
@@ -542,7 +651,7 @@ describe("one day of the judge", () => {
   it("counts a market by its opening alone", () => {
     // Written down five minutes into the second window: that one opened before the entry.
     const entered = candidate(1, opensAt(1) + 5 * MINUTE)
-    const [judged] = judgeDay(
+    const [judged] = judgeList(
       [entered],
       [plan(1)],
       [day("ONE", [market(0, "yes"), market(1, "yes"), market(2, "yes")])],
@@ -552,7 +661,7 @@ describe("one day of the judge", () => {
     expect(judged?.last).toBe(closesAt(2))
 
     // A window that opens at the very moment of the entry counts.
-    const [sharp] = judgeDay(
+    const [sharp] = judgeList(
       [candidate(1, opensAt(1))],
       [plan(1)],
       [day("ONE", [market(0, "yes"), market(1, "yes")])],
@@ -572,7 +681,7 @@ describe("one day of the judge", () => {
         closeTs: closesAt(window) + 5 * MINUTE,
       })
     )
-    const [judged] = judgeDay(
+    const [judged] = judgeList(
       [candidate(1)],
       [plan(1, { series: ["ONE", "LATE"] })],
       [day("LATE", late), day("ONE", [market(0, "yes"), market(1, "yes")])],
@@ -644,7 +753,7 @@ describe("one day of the judge", () => {
       const after = (
         long: MarketBars
       ): Record<"long" | "short", JudgedCandidate | undefined> => {
-        const judged = judgeDay(
+        const judged = judgeList(
           start,
           plans,
           [
@@ -703,7 +812,7 @@ describe("one day of the judge", () => {
     const start = plans.map(({ place }) => candidate(place))
     /** The places that took a round when ONE is left out for these rules. */
     const took = (leftOut: LeftOutFor[]): number[] => {
-      const judged = judgeDay(
+      const judged = judgeList(
         start,
         plans,
         [
@@ -731,8 +840,8 @@ describe("one day of the judge", () => {
     const first = [market(0, "yes"), market(1, "yes")]
     const second = [market(96, "yes"), market(97, "no")]
     const start = [candidate(1)]
-    const skipped = judgeDay(
-      judgeDay(
+    const skipped = judgeList(
+      judgeList(
         start,
         [plan(1)],
         [day("ONE", first, { leftOut: ["every"] })],
@@ -743,7 +852,7 @@ describe("one day of the judge", () => {
       ACCEPTED
     )
     expect(skipped).toEqual(
-      judgeDay(start, [plan(1)], [day("ONE", second)], ACCEPTED)
+      judgeList(start, [plan(1)], [day("ONE", second)], ACCEPTED)
     )
     expect(skipped[0]?.test.seen).toBe(2)
   })
@@ -765,13 +874,13 @@ describe("one day of the judge", () => {
     }
     const start = [candidate(1)]
     const plans = [plan(1, { bodyHash: "edge", rule })]
-    const [first] = judgeDay(
+    const [first] = judgeList(
       start,
       plans,
       [day("ONE", markets.slice(0, 1), { trustIn })],
       ACCEPTED
     )
-    const [second] = judgeDay(
+    const [second] = judgeList(
       start,
       plans,
       [day("ONE", markets, { trustIn })],
@@ -798,7 +907,7 @@ describe("one day of the judge", () => {
     const byNightly = ruleWith({
       entry: { kind: "edge", minEdge: 5, odds: "blended", numbers: "nightly" },
     })
-    judgeDay(
+    judgeList(
       [candidate(1)],
       [plan(1, { bodyHash: "nightly", rule: byNightly })],
       [day("ONE", [market(0, "yes")], { trustIn })],
@@ -810,7 +919,7 @@ describe("one day of the judge", () => {
   it("replays a body once in each market, for every candidate that has it", () => {
     const one = market(0, "yes")
     const two = market(0, "no", 30)
-    const judged = judgeDay(
+    const judged = judgeList(
       [candidate(1), candidate(2)],
       [plan(1), plan(2, { series: ["ONE", "TWO"] })],
       [day("ONE", [one]), day("TWO", [two])],
@@ -845,7 +954,7 @@ describe("one day of the judge", () => {
 
   it("counts the orders of every series of the entry, also when one has no market that day", () => {
     const one = market(0, "yes")
-    const [judged] = judgeDay(
+    const [judged] = judgeList(
       [candidate(1)],
       [plan(1, { series: ["ONE", "TWO"] })],
       [day("ONE", [one]), day("TWO", [])],
@@ -868,7 +977,7 @@ describe("one day of the judge", () => {
   it("asks the line of the entry of every contract", () => {
     const wealthWith = (line: Price): number =>
       wealthOf(
-        judgeDay(
+        judgeList(
           [candidate(1)],
           [plan(1, { line })],
           [day("ONE", [market(0, "yes")])],
@@ -888,7 +997,7 @@ describe("one day of the judge", () => {
       stopped: { ts: MIDNIGHT, why: "below_least" },
     }
     const start = [candidate(1), candidate(2), ended]
-    const judged = judgeDay(
+    const judged = judgeList(
       start,
       [plan(2), plan(3)],
       [
@@ -904,7 +1013,7 @@ describe("one day of the judge", () => {
       expect(one).toBe(start[at])
     })
     // The same day with a market of its kind: only the one with a plan and a running test takes it.
-    const taken = judgeDay(
+    const taken = judgeList(
       start,
       [plan(2), plan(3)],
       [day("ONE", [market(0, "yes")])],
@@ -915,7 +1024,7 @@ describe("one day of the judge", () => {
 
   it("ends the test of a plan whose rule sends more contracts than its orders allow", () => {
     const three = ruleWith({ size: { kind: "contracts", contracts: 3 } })
-    const [judged] = judgeDay(
+    const [judged] = judgeList(
       [candidate(1)],
       [plan(1, { bodyHash: "three", rule: three })],
       [day("ONE", [market(0, "yes"), market(1, "yes")])],
@@ -934,11 +1043,11 @@ describe("one day of the judge", () => {
       day("TWO", [market(1, "yes", 30)]),
     ]
     const frozen = JSON.stringify([start, plans])
-    const once = judgeDay(start, plans, days, ACCEPTED)
-    expect(judgeDay(start, plans, days, ACCEPTED)).toEqual(once)
+    const once = judgeList(start, plans, days, ACCEPTED)
+    expect(judgeList(start, plans, days, ACCEPTED)).toEqual(once)
     expect(JSON.stringify([start, plans])).toBe(frozen)
     expect(JSON.parse(JSON.stringify(once))).toEqual(once)
-    expect(judgeDay(start, [], [], ACCEPTED)).toEqual(start)
+    expect(judgeList(start, [], [], ACCEPTED)).toEqual(start)
   })
 })
 
@@ -966,7 +1075,7 @@ describe("the sample rules on fair markets, day by day", () => {
     )
     // Ten days of 96 windows each.
     for (let from = 0; from < markets.length; from += 96)
-      judged = judgeDay(
+      judged = judgeList(
         judged,
         plans,
         [day("FAIR", markets.slice(from, from + 96))],

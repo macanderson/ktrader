@@ -6,8 +6,8 @@
  * asks three things of this list:
  *  - A place is given once. The list only grows, and no entry is taken out.
  *  - Only rounds after the entry count. So an entry holds its time, time never runs
- *    backwards in the list, and `countsForCandidate` is the one rule for which market
- *    is "after".
+ *    backwards in the list, and `countsInRound` in candidate-judge.ts is the one rule
+ *    for which market is "after".
  *  - A changed rule is a new candidate. So an entry holds the rule and the name of what
  *    it does (`contentHash` of its body, which is `bodyHash` of the rule), and the same
  *    rule on the same markets gets no second place.
@@ -49,7 +49,7 @@ export interface CandidateWriter {
 export interface CandidateEntry {
   /** 1, 2, 3 and so on, in the order of the list. `candidateBar` rises with it. */
   place: number
-  /** When it was written down: a moment (`isMoment`). See `countsForCandidate`. */
+  /** When it was written down: a moment (`isMoment`). `countsInRound` counts no market that opened before it. */
   ts: number
   /** The rule without a size, as it was written: hash it as it stands, never as a later schema version reads it. */
   body: StrategyBody
@@ -317,13 +317,3 @@ export function addCandidate(
   }
   return { ok: true, entries: [...entries, entry], entry }
 }
-
-/**
- * Whether a market counts for a candidate: only one that opened at the time of the
- * entry or later. A market that was already open may have shown its first minutes to
- * whoever wrote the rule, so it is no evidence, like every market before it.
- */
-export const countsForCandidate = (
-  { ts }: Pick<CandidateEntry, "ts">,
-  marketOpenTs: number
-): boolean => marketOpenTs >= ts
