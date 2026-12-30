@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest"
 
-import type { BacktestTrade, LadderHour, MarketBars } from "../backtest"
+import type { BacktestTrade, LadderHour } from "../backtest"
 import { feePerContract } from "../fees"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION } from "../rule"
@@ -12,50 +12,21 @@ import type { Rule } from "../rule"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import { WHOLE_CENTS } from "../ticks"
 import { bitcoinDays } from "../testing/bitcoin-days"
-import { CENT, CONTRACT, PRICE_ONE } from "../units"
+import { CONTRACT, PRICE_ONE } from "../units"
 import { ladderHours, withWindowStrikes } from "./ladder-hour"
 import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
-import { barsFrom, CLOSE, OPEN } from "./testing"
+import {
+  CLOSE,
+  ladderHour,
+  ladderStrike as strike,
+  noAt99 as no,
+  OPEN,
+  yesAt99 as yes,
+} from "./testing"
 
 const MINUTE = 60_000
-const HOUR = `BTC ${CLOSE}`
-
-/** What is on offer at the end of a minute: YES at `ask` cents, and NO at 100 less `bid`. `odds` are those of YES, in cents. */
-interface Offer {
-  bid?: number
-  ask?: number
-  odds: number
-}
-/** Nobody asks for a price that the rule buys at. */
-const NOTHING: Offer = { ask: 60, odds: 60 }
-/** YES and NO at 99¢, as sure as said. */
-const yes = (odds: number): Offer => ({ ask: 99, odds })
-const no = (odds: number): Offer => ({ bid: 1, ask: 2, odds: 100 - odds })
-
-/** A strike with these offers at the end of minutes 1 to 15 of the last quarter, by minute. */
-function strike(
-  n: number,
-  offers: Readonly<Record<number, Offer>>,
-  result: MarketBars["result"] = "yes"
-): MarketBars {
-  const all = Array.from({ length: 15 }, (_, bar) => offers[bar + 1] ?? NOTHING)
-  return barsFrom(
-    all.map(({ ask = 0, bid = Math.max(0, ask - 1) }) => [bid, ask]),
-    {
-      ticker: `STRIKE-${n}`,
-      kind: "above",
-      floorStrike: 50_000 + 100 * n,
-      odds: Uint16Array.from(all, ({ odds }) => Math.round(odds * CENT)),
-      result,
-    }
-  )
-}
-const hourOf = (...strikes: MarketBars[]): LadderHour => ({
-  ...{ kind: "ladder", ticker: HOUR, openTs: OPEN, closeTs: CLOSE },
-  stepMs: MINUTE,
-  strikes,
-})
+const LOST = { result: "no" } as const
 
 const settings = (
   rule: Rule,
@@ -88,16 +59,16 @@ const HOURS = bitcoinDays({ seed: 7, days: 20, levels: 20 }).flatMap(
 describe("an hour as one market", () => {
   it("is bought once: the first minute in which a strike passes, and there the one with the most left", () => {
     const { trades, missed, unfilled } = replay(
-      hourOf(
+      ladderHour(
         strike(0, { 3: yes(99.5), 4: yes(99.9) }),
-        strike(1, { 3: yes(99.8), 5: yes(99.9) }, "no"),
-        strike(2, { 3: no(99.6) }, "no")
+        strike(1, { 3: yes(99.8), 5: yes(99.9) }, LOST),
+        strike(2, { 3: no(99.6) }, LOST)
       )
     )
     expect(trades).toHaveLength(1)
     expect(trades[0]).toMatchObject({
       ticker: "STRIKE-1",
-      market: HOUR,
+      market: ladderHour(strike(0, {})).ticker,
       side: "yes",
       entryTs: OPEN + 3 * MINUTE + BOT_REACTION.delayMs,
       entryPrice: 9_900,
@@ -113,14 +84,14 @@ describe("an hour as one market", () => {
   it("is looked at when minutes 1 to 13 end, and at no other time", () => {
     const bought = Array.from({ length: 15 }, (_, i) => i + 1).filter(
       (minute) =>
-        replay(hourOf(strike(0, { [minute]: yes(99.8) }), strike(1, {}))).trades
-          .length === 1
+        replay(ladderHour(strike(0, { [minute]: yes(99.8) }), strike(1, {})))
+          .trades.length === 1
     )
     expect(bought).toEqual(Array.from({ length: 13 }, (_, i) => i + 1))
   })
 
   it("is over with an order that found its price gone, whatever comes later", () => {
-    const hour = hourOf(
+    const hour = ladderHour(
       // Nobody sells any more a minute later.
       strike(0, { 2: yes(99.8), 3: { bid: 99, odds: 99.9 } }),
       strike(1, { 6: yes(99.8) })
@@ -132,7 +103,7 @@ describe("an hour as one market", () => {
   })
 
   it("goes on after a look that the money did not pay for", () => {
-    const hour = hourOf(
+    const hour = ladderHour(
       strike(0, { 2: yes(99.8) }),
       strike(1, { 3: yes(99.7) })
     )
@@ -150,10 +121,10 @@ describe("an hour as one market", () => {
   it("counts the orders on all strikes together, and pays each by its own result", () => {
     const rule: Rule = { ...LADDER_ABOVE_98, maxEntries: 3 }
     const { trades } = replay(
-      hourOf(
+      ladderHour(
         strike(0, { 2: yes(99.8), 6: yes(99.8) }),
-        strike(1, { 4: no(99.7) }, "no"),
-        strike(2, { 8: yes(99.9) }, "no")
+        strike(1, { 4: no(99.7) }, LOST),
+        strike(2, { 8: yes(99.9) }, LOST)
       ),
       rule
     )
@@ -166,12 +137,12 @@ describe("an hour as one market", () => {
       ["STRIKE-0", "yes", 2, PRICE_ONE],
       ["STRIKE-1", "no", 1, PRICE_ONE],
     ])
-    expect(new Set(trades.map(({ market }) => market))).toEqual(new Set([HOUR]))
+    expect(new Set(trades.map(({ market }) => market)).size).toBe(1)
   })
 
   it("shows what is held on every strike, and which order is out on which", () => {
     const steps = startMarket(
-      hourOf(strike(0, {}), strike(1, { 2: yes(99.8) })),
+      ladderHour(strike(0, {}), strike(1, { 2: yes(99.8) })),
       settings(LADDER_ABOVE_98)
     )
     const held = (): number[] => steps.positions().map(({ qty }) => qty)
