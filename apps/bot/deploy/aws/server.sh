@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the scripts that run `ktrader-bot` on the bot's server from your own
 # computer, through AWS Session Manager.
 
