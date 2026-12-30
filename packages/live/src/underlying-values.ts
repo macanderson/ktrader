@@ -192,7 +192,8 @@ export async function readUnderlyingDay(
   } catch {
     // Said below, as for a document of the wrong shape.
   }
-  if (!isDay(saved) || saved.id !== id) throw new DamagedDayError(`${name} is damaged.`)
+  if (!isDay(saved) || saved.id !== id)
+    throw new DamagedDayError(`${name} is damaged.`)
   return saved
 }
 
