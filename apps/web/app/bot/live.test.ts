@@ -451,6 +451,16 @@ describe("what is held and what waits", () => {
   })
 })
 
+/** An open page of a bot with this plan: which strategies it alerts to when the bot tells these turns. */
+function alertsOf(plan: BotPlan) {
+  const newBuys = createBuyWatch()
+  newBuys([], NOW)
+  return (turns: BotTurn[]) =>
+    newBuys(buysNow(readingWith({ turns }, { plan }), null, NOW), NOW).map(
+      (buy) => buyNews(buy)?.leg
+    )
+}
+
 describe("a bot that trades several strategies", () => {
   const ETHER = currentWindow(NOW, need("KXETH15M"))
   if (ETHER === null) throw new Error("A contract trades at this time.")
@@ -532,10 +542,35 @@ describe("a bot that trades several strategies", () => {
   })
 
   it("tells of the buys of every strategy", () => {
-    expect(buysNow(reading, null, NOW).map(({ ticker }) => ticker)).toEqual([
-      TICKER,
-      ETHER.ticker,
+    expect(
+      buysNow(reading, null, NOW).map(({ leg, decision }) => [
+        leg,
+        decision.ticker,
+      ])
+    ).toEqual([
+      ["btc", TICKER],
+      ["eth", ETHER.ticker],
     ])
+  })
+
+  it("alerts to each of two strategies that buy one contract in the same minute", () => {
+    const [mine, neighbor] = ["btc", "btc2"].map((leg) => ({
+      ...turnAt(7, 0.63),
+      leg,
+    }))
+    if (!mine || !neighbor) throw new Error("There are two.")
+    const alerts = alertsOf(plan)
+    expect(alerts([mine])).toEqual(["btc"])
+    expect(alerts([mine, neighbor])).toEqual(["btc2"])
+    expect(alerts([mine, neighbor])).toEqual([])
+    expect(alertsOf(plan)([mine, neighbor])).toEqual(["btc", "btc2"])
+  })
+
+  it("alerts once to a buy that names no strategy, under a plan that has two on the contract", () => {
+    // The run under way began with one rule, and the owner has chosen a set since.
+    const alerts = alertsOf(plan)
+    expect(alerts([turnAt(7, 0.63)])).toEqual([null])
+    expect(alerts([turnAt(7, 0.63)])).toEqual([])
   })
 })
 
@@ -549,11 +584,14 @@ describe("telling of new buys", () => {
       turns: [turnAt(6, 0.63), turnAt(7, 0.54), turnAt(8, 0.63)],
     })
     const told = newBuys(buysNow(after, null, now), now)
-    expect(told.map(({ turn }) => turn)).toEqual([OPEN + 8 * MINUTE])
+    expect(told.map(({ decision }) => decision.turn)).toEqual([
+      OPEN + 8 * MINUTE,
+    ])
     expect(newBuys(buysNow(after, null, now), now)).toEqual([])
     const [first] = told
     expect(first && buyNews(first)).toEqual({
       ticker: TICKER,
+      leg: null,
       side: "yes",
       title: "The bot called UP",
       detail: "2:15 – 2:30 PM: buy 100 at 55¢ or better.",

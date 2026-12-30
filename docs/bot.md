@@ -622,7 +622,8 @@ ticker, so on `?practice` the Live tab says that it has no live prices.
 
 **The alert** is a choice of this device (`botAlerts` in the settings). It plays a
 sound at every new buy of the bot that the page shows, and shows a notification while the owner looks
-elsewhere. The page has to stay open. `apps/web/worker/beat.worker.ts` keeps it asking
+elsewhere. A buy is known by its strategy, contract and turn (`createBuyWatch`), so two strategies that buy
+one contract in the same minute are two alerts. The page has to stay open. `apps/web/worker/beat.worker.ts` keeps it asking
 while it is hidden, because a browser slows down the timers of a hidden page.
 
 **The owner's own price** is a note beside the bot's trade. The form is on the Live
