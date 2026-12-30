@@ -1,6 +1,9 @@
 import { DOLLAR } from "@ktrader/core"
 import type { LiveEvent, LiveEventOf } from "@ktrader/core"
 import { learnedWith } from "@ktrader/core/learning/testing"
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import { BITCOIN_MODEL, modelOf } from "@ktrader/core/pricing/volatility-coins"
+import type { CoinModel } from "@ktrader/core/pricing/volatility-coins"
 import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
@@ -294,6 +297,50 @@ describe("what a rule sees", SLOW, () => {
     // A contract of a series that is not followed has no view.
     expect(desk.view(XRP[0] ?? "", now)).toBeNull()
     expect(desk.viewDespiteProblem(XRP[0] ?? "", now)).toBeNull()
+  })
+
+  it("hands on which numbers a rule asks for, and each coin has nights of its own", async () => {
+    const { desk, opened } = setup(NOON + 5 * MINUTE, ["KXBTC15M", "KXETH15M"])
+    desk.follow(["KXETH15M"])
+    desk.addCloses("KXBTC15M", history(50_000))
+    desk.addCloses("KXETH15M", history(3_000))
+    /** The coin's own numbers, for a price that is a good deal livelier. */
+    const nightOf = (ts: number, model: CoinModel): ModelNight => ({
+      ts,
+      hours: model.hours,
+      minutes: model.minutes,
+      horizons: model.horizons.map((horizon) => ({
+        ...horizon,
+        weights: horizon.weights.map((weight, i) => weight + (i ? 0 : 1)),
+      })),
+    })
+    const midnight = Date.UTC(2026, 11, 28)
+    const [bitcoinNight, etherNight] = [
+      nightOf(midnight, BITCOIN_MODEL),
+      nightOf(midnight - 24 * 60 * MINUTE, modelOf("ETH") ?? BITCOIN_MODEL),
+    ]
+    const lessons = learnedWith(0.5, 0.02, NOON)
+    desk.update({
+      nightly: {
+        nights: { BTC: [bitcoinNight], ETH: [etherNight] },
+        learned: { KXBTC15M: lessons, KXETH15M: lessons },
+      },
+    })
+    await pass(2 * SECOND)
+    official(opened[0], 49_996)
+    official(opened[1], 2_999.6)
+    const now = Date.now()
+    for (const [ticker = "", night] of [
+      [BITCOIN[0], bitcoinNight],
+      [ETHER[0], etherNight],
+    ] as const)
+      for (const view of [desk.view, desk.viewDespiteProblem]) {
+        const [usual, asked] = [view(ticker, now), view(ticker, now, "nightly")]
+        expect(usual?.nightTs).toBeNull()
+        expect(asked?.nightTs).toBe(night.ts)
+        // The price is below the start, and a livelier one has a better chance to come back.
+        expect(asked?.model).toBeGreaterThan(usual?.model ?? 1)
+      }
   })
 
   it("gives what was learned about a series to that series alone", async () => {
