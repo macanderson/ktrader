@@ -464,18 +464,23 @@ export function Runs({
             {
               head: "Markets",
               numeric: true,
+              wideOnly: true,
               cell: ({ markets }) => count(markets),
             },
             {
               head: "Orders",
               numeric: true,
-              cell: ({ sent, filled }) => (
+              cell: ({ sent, filled, markets }) => (
                 <>
                   <span className="block whitespace-nowrap">
                     {count(sent)} sent
                   </span>
                   <span className="block whitespace-nowrap">
                     {count(filled)} filled
+                  </span>
+                  {/* A phone has no room for a column of its own: the button at the end of the row has to stay on the screen. */}
+                  <span className="block whitespace-nowrap @min-[34rem]/table:hidden">
+                    {count(markets)} {markets === 1 ? "market" : "markets"}
                   </span>
                 </>
               ),

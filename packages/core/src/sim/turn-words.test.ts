@@ -166,6 +166,21 @@ describe("what the live log says about an order", () => {
     )
   })
 
+  it("writes a part of a contract with two decimals, and thousands with a comma", () => {
+    const spec = market()
+    expect(sentWords(spec, { ...BUY_YES, qty: 16 })).toContain(
+      "buy 0.16 UP at 54.0¢"
+    )
+    expect(refusedWords(spec, { ...BUY_NO, qty: 1_650 }, "Too old.")).toContain(
+      "buy 16.50 DOWN at 46.0¢"
+    )
+    expect(heldOverWords(spec, 1_114_400)).toContain("starts with 11,144 UP")
+    // Half a contract had cost 27 cents and pays 50.
+    expect(settledWords(spec, "yes", { qty: 50, cost: 270_000 })).toBe(
+      "Settled: UP. Held 0.50 UP, made $0.23 before fees."
+    )
+  })
+
   it("says of a sale that it was not sent", () => {
     expect(
       refusedWords(market(), { ...BUY_NO, reduceOnly: true }, "Too old.")

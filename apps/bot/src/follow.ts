@@ -1,8 +1,40 @@
-/** Keeps the bot's desk on the series that its runs trade. */
+/** Keeps the bot's desk on the series that its runs trade, and on those where it still holds something. */
 import { modelProblem } from "@ktrader/core/pricing/volatility-coins"
+import { openPositions } from "@ktrader/core/risk/account"
+import { openOrders } from "@ktrader/core/risk/order-machine"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { Desk } from "@ktrader/live/live-desk"
 
+import { legsOfRun } from "./legs"
 import type { Log } from "./log"
+import type { Books } from "./saved"
+
+/** The series that the run that is on trades, as its plan says. None while no run is on. */
+export const seriesTraded = ({ run }: Pick<Books, "run">): string[] =>
+  run?.endedTs === null
+    ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
+        markets.map(({ series }) => series)
+      )
+    : []
+
+/**
+ * The series that one bot has to hear: those that its run trades, and those of the
+ * markets where it holds something or an order waits. What a stopped run holds, or
+ * a strategy that left the plan, can only be sold and valued while the bot hears
+ * the prices of it.
+ */
+export function seriesNeeded(
+  books: Pick<Books, "run" | "account" | "ledger" | "markets">
+): string[] {
+  const open = [...openPositions(books.account), ...openOrders(books.ledger)]
+  const markets = open.flatMap(({ ticker }) => books.markets[ticker] ?? [])
+  return [
+    ...new Set([
+      ...seriesTraded(books),
+      ...markets.map(({ seriesTicker }) => seriesTicker),
+    ]),
+  ]
+}
 
 /**
  * Tells the desk which series to follow, whenever the list changes. Bitcoin's

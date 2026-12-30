@@ -288,7 +288,7 @@ The page also shows which version trades, and can go back to the one before whil
 image is still on the server. A click that the server has not seen after ten minutes
 does nothing any more.
 
-A run that counts, such as the 90-day run, goes on over a move. When the new code would
+A run that counts, such as the paper run, goes on over a move. When the new code would
 trade its frozen rule differently, the bot buys nothing more in that run until it is
 stopped and started again, and the page says so.
 

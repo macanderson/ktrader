@@ -845,12 +845,12 @@ describe("a waiting order", () => {
       10: [52, 54, 51, 54],
       12: [52, 54, 52, 56],
     })
-    // 48 YES at 52¢ or 54 NO at 46¢. YES came first, and the other one is there for six more seconds.
+    // 48.07 YES at 52¢ or 54.34 NO at 46¢. YES came first, and the other one is there for six more seconds.
     expect(replay(bars, both, { delayMs: HAND }).trades).toMatchObject([
-      { side: "yes", qty: 4_800, exit: "target", exitPrice: 5_400, fees: 0 },
+      { side: "yes", qty: 4_807, exit: "target", exitPrice: 5_400, fees: 0 },
     ])
     expect(replay(bars, both, { delayMs: BOT }).trades).toMatchObject([
-      { side: "yes", qty: 4_800, exit: "result" },
+      { side: "yes", qty: 4_807, exit: "result" },
     ])
   })
 })

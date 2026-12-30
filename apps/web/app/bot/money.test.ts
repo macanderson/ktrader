@@ -644,38 +644,42 @@ describe("what the account behind the page is worth", () => {
  */
 describe("the next trade with the settings", () => {
   it("is worked out for the account now, and for ten and a hundred times that", () => {
-    // $10.275 buys 12 contracts, $102.75 buys 126, and $1,027.50 buys 1,266.
+    // At 0.8112 cents a hundredth, $10.275 buys 1,266 hundredths, $102.75 buys 12,666, and $1,027.54 buys 126,669.
     expect(nextTrades(USUAL, PAPER_LIMITS, 100 * DOLLAR, EVERY_MINUTE)).toEqual(
       [
-        { worth: 100 * DOLLAR, contracts: 12, cost: 9_734_400, cut: null },
-        { worth: 1_000 * DOLLAR, contracts: 126, cost: 102_211_200, cut: null },
+        { worth: 100 * DOLLAR, contracts: 12.66, cost: 10_269_792, cut: null },
+        {
+          worth: 1_000 * DOLLAR,
+          contracts: 126.66,
+          cost: 102_746_592,
+          cut: null,
+        },
         {
           worth: 10_000 * DOLLAR,
-          contracts: 1_266,
-          cost: 1_026_979_200,
+          contracts: 1_266.69,
+          cost: 1_027_538_928,
           cut: null,
         },
       ]
     )
   })
 
-  it("is one contract in an account that is too small for the stake", () => {
-    // Half of the Kelly stake on $1 is 10 cents, and on $10 it is $1.03: both buy one contract.
-    // The order may pay up to 90 cents and a fee of 0.63 cents, which $1 covers.
+  it("is a part of a contract in an account whose stake is less than a contract costs", () => {
+    // Half of the Kelly stake on $1 is 10.275 cents, which buys 12 hundredths. On $10 it is $1.0275, which buys 126.
     expect(nextTrades(REAL, REAL_LIMITS, DOLLAR, FAVORITES_PAY_MORE)).toEqual([
-      { worth: DOLLAR, contracts: 1, cost: 811_200, cut: null },
-      { worth: 10 * DOLLAR, contracts: 1, cost: 811_200, cut: null },
-      { worth: 100 * DOLLAR, contracts: 12, cost: 9_734_400, cut: null },
+      { worth: DOLLAR, contracts: 0.12, cost: 97_344, cut: null },
+      { worth: 10 * DOLLAR, contracts: 1.26, cost: 1_022_112, cut: null },
+      { worth: 100 * DOLLAR, contracts: 12.66, cost: 10_269_792, cut: null },
     ])
   })
 
   it("follows the share of the edge that arrived", () => {
     const at = (edge: number) =>
       nextTrades(USUAL, PAPER_LIMITS, 100 * DOLLAR, EVERY_MINUTE, edge)[0]
-    // Half of $10.275 buys 6 contracts.
-    expect(at(0.5)).toMatchObject({ contracts: 6, cost: 4_867_200 })
-    // With nothing of the edge the bot still buys one contract.
-    expect(at(0)).toMatchObject({ contracts: 1, cost: 811_200 })
+    // Half of $10.275 is $5.1377, which buys 633 hundredths.
+    expect(at(0.5)).toMatchObject({ contracts: 6.33, cost: 5_134_896 })
+    // With nothing of the edge the bot still buys a hundredth of a contract.
+    expect(at(0)).toMatchObject({ contracts: 0.01, cost: 8_112 })
     // A size that is no Kelly stake does not follow it.
     const fixed: MoneySettings = {
       ...USUAL,
@@ -688,23 +692,24 @@ describe("the next trade with the settings", () => {
 
   it("says which limit cuts it", () => {
     const limits = { ...PAPER_LIMITS, maxMarketLoss: 25 * DOLLAR }
-    // 30 contracts cost $24.34 and one cent of room for rounding. 31 would cost $25.15.
+    // 3,080 hundredths cost $24.985, with one cent of room for rounding $24.995. One more would come to $25.003.
     expect(nextTrades(USUAL, limits, 100 * DOLLAR, EVERY_MINUTE)).toEqual([
-      { worth: 100 * DOLLAR, contracts: 12, cost: 9_734_400, cut: null },
+      { worth: 100 * DOLLAR, contracts: 12.66, cost: 10_269_792, cut: null },
       {
         worth: 1_000 * DOLLAR,
-        contracts: 30,
-        cost: 24_336_000,
-        cut: "This could bring the loss on this market to $102.22. The limit is $25.00.",
+        contracts: 30.8,
+        cost: 24_984_960,
+        cut: "This could bring the loss on this market to $102.76. The limit is $25.00.",
       },
       {
         worth: 10_000 * DOLLAR,
-        contracts: 30,
-        cost: 24_336_000,
-        cut: "This could bring the loss on this market to $1,026.99. The limit is $25.00.",
+        contracts: 30.8,
+        cost: 24_984_960,
+        cut: "This could bring the loss on this market to $1,027.55. The limit is $25.00.",
       },
     ])
-    // The same limit as a share grows with the account: 2.5% is $25 of $1,000 and $250 of $10,000.
+    // The same limit as a share grows with the account: 2.5% is $2.50 of $100, $25 of $1,000 and $250 of $10,000.
+    // With one cent of room, that pays for 306, 3,080 and 30,817 hundredths.
     const shared: MoneySettings = {
       ...USUAL,
       shares: { maxMarketLoss: 0.025 },
@@ -713,7 +718,7 @@ describe("the next trade with the settings", () => {
       nextTrades(shared, PAPER_LIMITS, 100 * DOLLAR, EVERY_MINUTE).map(
         ({ contracts }) => contracts
       )
-    ).toEqual([3, 30, 308])
+    ).toEqual([3.06, 30.8, 308.17])
   })
 
   it("is said in words", () => {
@@ -726,6 +731,16 @@ describe("the next trade with the settings", () => {
     expect(
       nextTradeWords({ contracts: 1_266, cost: 1_026_979_200, cut: null })
     ).toBe("1,266 contracts for $1,026.98")
+    expect(
+      nextTradeWords({ contracts: 1_266.69, cost: 1_027_538_928, cut: null })
+    ).toBe("1,266.69 contracts for $1,027.54")
+    expect(nextTradeWords({ contracts: 0.12, cost: 97_344, cut: null })).toBe(
+      "0.12 contracts for $0.10"
+    )
+    // A hundredth at 80 cents costs less than a cent, which is not nothing.
+    expect(nextTradeWords({ contracts: 0.01, cost: 8_112, cut: null })).toBe(
+      "0.01 contracts for under 1¢"
+    )
     expect(nextTradeWords({ contracts: 0, cost: 0, cut: "No." })).toBe(
       "No trade"
     )

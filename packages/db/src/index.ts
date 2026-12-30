@@ -149,7 +149,12 @@ export {
   saveRule,
   saveSetting,
 } from "./personal"
-export { type MarketPayout, notedPayouts, notePayouts } from "./payouts"
+export {
+  type MarketPayout,
+  notedPayouts,
+  notePayouts,
+  payoutsOf,
+} from "./payouts"
 export {
   type AccountScope,
   type Operator,

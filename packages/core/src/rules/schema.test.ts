@@ -248,9 +248,9 @@ describe("parseRule", () => {
     ],
     [
       "size.dollars",
-      1,
+      0.01,
       10_000,
-      0.1,
+      0.01,
       (dollars) => ({ size: { kind: "dollars", dollars } }),
     ],
     [
@@ -262,25 +262,25 @@ describe("parseRule", () => {
     ],
     [
       "size.bankroll",
-      1,
+      0.01,
       10_000,
-      0.1,
+      0.01,
       (bankroll) => ({
         size: { kind: "kelly", fraction: 1, bankroll, cap: null },
       }),
     ],
     [
       "size.cap",
-      1,
+      0.01,
       10_000,
-      0.1,
+      0.01,
       (cap) => ({ size: { kind: "kelly", fraction: 1, bankroll: 10, cap } }),
     ],
     [
       "size.maxDollars",
-      1,
+      0.01,
       10_000,
-      0.1,
+      0.01,
       (maxDollars) => ({ size: { kind: "kelly", fraction: 1, maxDollars } }),
     ],
     ["maxEntries", 1, 100, 1, (maxEntries) => ({ maxEntries })],

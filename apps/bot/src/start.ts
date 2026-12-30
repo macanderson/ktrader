@@ -39,12 +39,12 @@ import { readLearning } from "@ktrader/live/trust"
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
-import { seriesFollower } from "./follow"
+import { seriesFollower, seriesNeeded, seriesTraded } from "./follow"
 import { inputNews, learnedNews, seriesLearned } from "./inputs"
-import { legsOfRun } from "./legs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { resultFinder } from "./result"
+import type { Books } from "./saved"
 import { Trader } from "./trader"
 import type { TraceLine } from "./trader"
 import { venueOpener } from "./venues"
@@ -228,18 +228,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       learned: inputNews(log, "What the app has learned"),
       news: inputNews(log, "The news calendar"),
     }
-    /** The series that the runs that are on name, as their plans say. */
-    const runSeries = (): string[] =>
-      bots.flatMap(({ trader }) => {
-        const run = trader.state?.run
-        return run?.endedTs === null
-          ? legsOfRun(run, DEFAULT_SERIES).flatMap(({ markets }) =>
-              markets.map(({ series }) => series)
-            )
-          : []
-      })
+    /** The books of both bots, as far as they have been read. */
+    const books = (): Books[] =>
+      bots.flatMap(({ trader }) => trader.state ?? [])
     /** The series that a run is on for right now. */
-    const traded = (): string[] => seriesLearned(runSeries())
+    const traded = (): string[] => seriesLearned(books().flatMap(seriesTraded))
     /** One for each thing that a coin's odds need, so that each says once when it fails and when it is back. */
     const coinNews = new Map<string, ReturnType<typeof inputNews>>()
     const tellOf = (name: string): ReturnType<typeof inputNews> => {
@@ -284,7 +277,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           })
         ),
       ])
-      // A coin whose official index is away is not traded. Bitcoin never has this problem: see the desk.
+      // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())
         tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
     }
@@ -326,7 +319,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         paperCash: config.paperCash,
         shiftEndsTs:
           config.shiftMs === null ? null : startedTs + config.shiftMs,
-        engine: desk,
+        // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
+        engine: { view: (ticker, now) => desk.viewDespiteProblem(ticker, now) },
+        seriesProblem: (series, now) => desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
         open: venueOpener({
@@ -380,7 +375,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
     // Once for a process, and after the prices have their lines.
     const stopAsking = clock.after(ASK_INDEXES_MS, () => void askForIndexes())
-    // The one place that tells the desk what to follow: the coins of the runs that are on.
+    // The one place that tells the desk what to follow: the coins of the runs that are on, and of what is still held.
     const follow = seriesFollower(desk, log, () => void refresh())
 
     /** One look after the other. A look never throws: what goes wrong is in the status. Neither bot waits for the other. */
@@ -388,7 +383,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       while (!trader.isGone) {
         const started = clock.now()
         await trader.look(started)
-        follow(runSeries())
+        follow(books().flatMap(seriesNeeded))
         // Not waited for: the page's log must never hold up a trade.
         void page.flush(started)
         const took = clock.now() - started

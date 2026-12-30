@@ -3,17 +3,20 @@
  * journal in Postgres, and the newest minutes in file storage. A store that is
  * missing or does not answer leaves its part out and says so in `problems`.
  */
+import { notedPayouts } from "@ktrader/db"
 import {
   type JournalLine,
   type JournalPage,
   loadJournal,
   loadRecentJournal,
   SCORED_SECONDS_LEFT,
+  withPayouts,
 } from "@ktrader/live/jobs/readers"
 import { heldBack } from "@ktrader/live/jobs/seal"
 
 import type { JournalData } from "@/components/views/journal"
 import type { HeldBack } from "@/lib/records"
+import { logError } from "@/server/log"
 
 import type { JournalRequest, Show } from "./address"
 import { quarterOf, type Sources } from "./sources"
@@ -107,7 +110,15 @@ export async function readJournal(
   const fresh = (recent?.entries ?? []).filter(
     (entry) => entry.prediction.ts > copied && isShown(request.show, entry)
   )
-  const entries = page ? [...fresh, ...page.entries] : fresh.slice(0, MOST)
+  // Payouts that wait for the next copy into Postgres. Without them such a contract shows as open.
+  const noted = await notedPayouts(store).catch((error: unknown) => {
+    logError("reading what markets paid", error)
+    return new Map<string, number>()
+  })
+  const entries = withPayouts(
+    page ? [...fresh, ...page.entries] : fresh.slice(0, MOST),
+    noted
+  )
   const ts = Math.max(recent?.ts ?? -Infinity, copied)
   const hasAnything =
     entries.length > 0 ||

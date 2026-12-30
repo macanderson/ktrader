@@ -214,10 +214,16 @@ commands use: `version:learned-odds@2` or `saved:<id>`.
 
 ## Size and limits
 
+A size is a number of contracts, a sum in dollars or a share of the money. Kalshi takes
+orders down to a hundredth of a contract, so a sum buys what it pays for with the fee, to
+the hundredth and never more: 10 cents buy 0.15 of a contract at 62 cents. A size of so
+many contracts stays that number. The code counts in hundredths everywhere (`Qty` in
+`packages/core/src/units.ts`).
+
 `sizeOrder` works out what the bot's size asks for, in the same way as the engine. When
-that is more than its limits allow, it gives the largest number of whole contracts that
-fits. A strategy that suggests 5 contracts buys 2 for a bot with a limit of 2. The answer
-is zero, with a reason, only when not one contract fits.
+that is more than its limits allow, it gives the largest size that fits. A strategy that
+suggests 5 contracts buys 2 for a bot with a limit of 2. The answer is zero, with a
+reason, only when not even a hundredth of a contract fits.
 
 It asks `checkOrder`, so there is one place that knows the limits. `checkOrder` is still
 the last gate, and looks at every order before it leaves.
@@ -235,8 +241,8 @@ book (`withinBook` in `packages/core/src/rules/within-book.ts`):
 - The price that the rule saw always counts. The order's limit stays what the rule says.
 - The book counts when its best price is the price that the rule saw. Without such a book
   the size that the quote names at that price counts. Without either, nothing is held back.
-- The answer is in whole contracts. When less than one is offered, the rule buys nothing in
-  that turn.
+- What is offered counts to the hundredth, so the rule also buys less than one contract
+  when the book has no more.
 
 A rule that bids first bids for that size too, so what follows the bid never asks for more.
 An order that waits takes nothing from the book and keeps its size. So does a run that

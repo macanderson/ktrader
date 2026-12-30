@@ -71,13 +71,16 @@ const entry = z.discriminatedUnion("kind", [
   }),
 ])
 
+/** A sum for one trade. A cent is enough to name, because Kalshi sells a hundredth of a contract. */
+const stake = between(0.01, 10_000)
+
 const contractsSize = z.strictObject({
   kind: z.literal("contracts"),
   contracts: whole(1, 10_000),
 })
 const dollarsSize = z.strictObject({
   kind: z.literal("dollars"),
-  dollars: between(1, 10_000),
+  dollars: stake,
 })
 const kellyShare = {
   kind: z.literal("kelly"),
@@ -122,8 +125,8 @@ const fields = z.strictObject({
     dollarsSize,
     z.strictObject({
       ...kellyShare,
-      bankroll: between(1, 10_000),
-      cap: between(1, 10_000).nullable(),
+      bankroll: stake,
+      cap: stake.nullable(),
     }),
   ]),
   maxEntries: whole(1, 100),
@@ -137,7 +140,7 @@ const oldFields = z.strictObject({
   size: z.discriminatedUnion("kind", [
     contractsSize,
     dollarsSize,
-    z.strictObject({ ...kellyShare, maxDollars: between(1, 10_000) }),
+    z.strictObject({ ...kellyShare, maxDollars: stake }),
   ]),
 }) satisfies z.ZodType<Rule>
 
