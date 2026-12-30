@@ -187,6 +187,15 @@ describe("datasets", () => {
     expect(await loadDataset(store, "windows")).toBeNull()
   })
 
+  it("cannot be published without a shard, and the version before stays", async () => {
+    const one = await saveShard(store, "windows", day(0))
+    const before = await publishDataset(store, about, [one])
+    await expect(publishDataset(store, about, [])).rejects.toThrow(
+      "The dataset windows has no markets, so it was not published. Save at least one shard for it first."
+    )
+    expect(await loadDataset(store, "windows")).toEqual(before)
+  })
+
   it("cannot be published with a shard that is not there", async () => {
     const shard = await saveShard(store, "windows", day(0))
     await expect(

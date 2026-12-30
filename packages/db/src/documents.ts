@@ -287,6 +287,11 @@ export async function publishDataset(
   shards: readonly DatasetShard[],
   emptyDays: readonly EmptyDay[] = []
 ): Promise<DatasetManifest> {
+  // It would have no first and no last day, and a manifest like that cannot be read back.
+  if (shards.length === 0)
+    throw new Error(
+      `The dataset ${about.id} has no markets, so it was not published. Save at least one shard for it first.`
+    )
   const ordered = [...new Map(shards.map((s) => [s.name, s])).values()].sort(
     (a, b) => a.from - b.from || a.to - b.to
   )
