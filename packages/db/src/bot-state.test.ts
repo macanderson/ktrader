@@ -473,6 +473,7 @@ describe("the bot's saved state", () => {
           ],
           checksum: "r1-1123456789abcdef0123456789ab",
           behaviour: "r2-1123456789abcdef0123456789ab",
+          tenths: "r3-1123456789abcdef0123456789ab",
         },
       ]
       return {
@@ -502,6 +503,7 @@ describe("the bot's saved state", () => {
         [{ ...first, id: "Not a name" }, second],
         [{ ...first, checksum: "abc" }, second],
         [{ ...first, behaviour: undefined }, second],
+        [first, { ...second, tenths: "abc" }],
         [{ ...first, markets: [{ series: "TEST15" }] }, second],
         [{ ...first, rule: { ...RULE, market: "?" } }, second],
         [first, {}],

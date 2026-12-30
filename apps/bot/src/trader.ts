@@ -97,6 +97,7 @@ import {
   hasOldSizes,
   moneyOf,
   moneySizer,
+  needsTenths,
   NEW_RUN_SIZES,
   ruleSizer,
   sizeStep,
@@ -1463,11 +1464,22 @@ export class Trader {
     return checksum
   }
 
+  /** The names that a run freezes a rule under at its start. An older bot reads past `tenths`. */
+  private namesOf(rule: SavedRun["rule"], sizes: SizeChoices) {
+    return {
+      checksum: this.checksumOf(rule, "r1-", sizes),
+      behaviour: this.checksumOf(rule, "r2-", sizes),
+      ...(needsTenths(rule) && {
+        tenths: this.checksumOf(rule, "r3-", sizes),
+      }),
+    }
+  }
+
   /** Why this code is not the code that the run started with. Null when it decides the same. */
   private codeChange(run: TradedRun): string | null {
     // A run of several strategies froze each of them.
-    for (const { rule, checksum, behaviour } of run.legs ?? [run])
-      for (const frozen of [checksum, behaviour]) {
+    for (const { rule, checksum, behaviour, tenths } of run.legs ?? [run])
+      for (const frozen of [checksum, behaviour, tenths]) {
         if (frozen === undefined) continue
         // The size in the rule is part of the name, so it is read the way this run reads it.
         const mine = this.checksumOf(rule, frozen, sizesOf(run))
@@ -2541,15 +2553,14 @@ export class Trader {
     const { draft, now, limits } = look
     this.closeRun(look)
     const sizes = nextSizes(draft.run, this.control.armedTs)
-    const checksum = frozen ?? this.checksumOf(rule, "r1-", sizes)
-    const behaviour = this.checksumOf(rule, "r2-", sizes)
+    const { behaviour, tenths, ...names } = this.namesOf(rule, sizes)
+    const checksum = frozen ?? names.checksum
     const legs: RunLeg[] | undefined = set?.map(
       ({ id, rule: own, markets }) => ({
         id,
         rule: own,
         markets,
-        checksum: this.checksumOf(own, "r1-", sizes),
-        behaviour: this.checksumOf(own, "r2-", sizes),
+        ...this.namesOf(own, sizes),
       })
     )
     const { account, run: last } = draft
@@ -2575,6 +2586,7 @@ export class Trader {
       limits,
       limitsKey: limitSettings(this.control),
       behaviour,
+      ...(tenths && { tenths }),
       ...(legs && { legs }),
       ...(last?.comeback && { cameBackAfter: last.comeback.tries }),
       sizes,

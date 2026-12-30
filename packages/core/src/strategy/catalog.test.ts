@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { behaviourChecksum, probeAnswers, ruleChecksum } from "../bot"
+import {
+  behaviourChecksum,
+  needsTenths,
+  probeAnswers,
+  ruleChecksum,
+  ruleProbes,
+  TENTHS,
+  tenthsChecksum,
+} from "../bot"
 import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
 import { IDEAS } from "../rules/ideas"
@@ -195,6 +203,26 @@ describe("the list of strategies", () => {
     expect(version.hash).toBe(hash)
   })
 
+  it("still trades the versions between whole cents as they were tested, by a third name", () => {
+    expect(
+      STRATEGY_VERSIONS.filter(({ rule }) => needsTenths(rule)).map(
+        ({ id, rule }) => [id, tenthsChecksum(rule)]
+      )
+    ).toEqual([["above-98@1", "r3-1151d1440f0e7e02256927775e6c"]])
+  })
+
+  it.each(STRATEGY_VERSIONS)(
+    "makes $id order on the markets behind a name that its run freezes",
+    ({ rule }) => {
+      const answers = needsTenths(rule)
+        ? ruleProbes(rule, undefined, TENTHS)
+        : ruleProbes(rule)
+      const orders = answers.filter(([fresh]) => JSON.stringify(fresh) !== "[]")
+      expect(orders.length).toBeGreaterThan(40)
+      expect(answers.length - orders.length).toBeGreaterThan(40)
+    }
+  )
+
   it("has no version without such a line", () => {
     expect(PINS.map(([id]) => id)).toEqual(
       STRATEGY_VERSIONS.map(({ id }) => id)
@@ -277,7 +305,7 @@ describe("the list of strategies", () => {
     ).toEqual([["above-98", 0.5]])
   })
 
-  it("makes every strategy wait for the minute but the favorites above 98¢", () => {
+  it("lets every strategy wait for the minute but the favorites above 98¢", () => {
     expect(
       STRATEGIES.filter((one) => one.waitsForMinute === false).map(
         ({ id }) => id

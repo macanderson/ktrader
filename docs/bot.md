@@ -446,6 +446,16 @@ ends a run when the plan's rule changes under it. So a result that counts was
 made by the rule that was frozen, and by nothing else. The checksum is in the
 `run` line of the signal log and in `status.rule`.
 
+**What a run froze.** Every run, counted or not, keeps the names that the bot's code gave to
+its rule at the start, and so does each strategy of a run that trades several: `ruleChecksum`
+(r1-), `behaviourChecksum` (r2-), and for a rule that `needsTenths` also `tenthsChecksum`
+(r3-). The markets behind the first two stand at whole cents from 2 to 98, so they say nothing
+about a rule that only buys above 98¢ or below 2¢. A bot whose code gives another name than
+the frozen one manages what the run holds and opens nothing new until the owner starts it
+again. `checksumLike` makes each name in the way of the frozen one. So a name of one kind
+never changes: another way to look at a rule is another kind, in a field of its own, which an
+older bot reads past.
+
 ### The paper run
 
 The Bot page can start one long run on paper that is judged again and again and has no

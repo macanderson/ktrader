@@ -13,6 +13,7 @@ import {
   knowsMoney,
   knowsOpenEnds,
   moneyOf,
+  needsTenths,
   permission,
   planFor,
   planProblem,
@@ -26,6 +27,8 @@ import {
   signalCosts,
   signalText,
   stopDistances,
+  TENTHS,
+  tenthsChecksum,
   TURNS_TOLD,
   withTurn,
 } from "./bot"
@@ -39,6 +42,7 @@ import { SAMPLE_RULES } from "./testing/sample-rules"
 import { market, ruleWith } from "./sim/testing"
 import { emptyTurn } from "./sim/turn-reading"
 import { newYorkDay } from "./time"
+import { CONTRACT } from "./units"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const HOUR = 3_600_000
@@ -463,6 +467,80 @@ describe("the checksum on markets made for the rule", () => {
     expect(JSON.stringify(probeAnswers(rule))).not.toContain("long enough")
     expect(JSON.stringify(ruleProbes(ruleWith()))).toContain(
       "It did not trade at once."
+    )
+  })
+})
+
+describe("the checksum of a rule whose prices lie between the whole cents of the older markets", () => {
+  /** Two rules of an owner's own, with the names that the code before `tenthsChecksum` gave them. */
+  const own: [string, Rule, r1: string, r2: string][] = [
+    [
+      "98.5 to 99.5 cents",
+      ruleWith({
+        entry: { kind: "edge", minEdge: 0.5, odds: "blended" },
+        filters: { price: { min: 98.5, max: 99.5 } },
+        every: 60,
+      }),
+      "r1-17015ccc0a759813b6efa2d84a64",
+      "r2-01e181d2e1c9da18834909e8676b",
+    ],
+    [
+      "0.5 to 1.5 cents",
+      ruleWith({
+        entry: { kind: "leader", pick: "trailer" },
+        filters: { price: { min: 0.5, max: 1.5 } },
+      }),
+      "r1-04de6215cc9ae5116be4125f1ffa",
+      "r2-1b4ffcd77af12f04c81702435176",
+    ],
+  ]
+  const acted = (answers: unknown[][]): unknown[][] =>
+    answers.filter(([fresh]) => JSON.stringify(fresh) !== "[]")
+
+  it.each(own)(
+    "leaves the two older names of %s as they were, for the runs that froze them",
+    (_band, rule, r1, r2) => {
+      expect([ruleChecksum(rule), behaviourChecksum(rule)]).toEqual([r1, r2])
+      for (const name of [r1, r2]) expect(checksumLike(name, rule)).toBe(name)
+      expect(needsTenths(rule)).toBe(true)
+    }
+  )
+
+  it.each(own)("makes a rule for %s order, which they never do", (_b, rule) => {
+    expect(acted(probeAnswers(rule))).toEqual([])
+    expect(acted(ruleProbes(rule))).toEqual([])
+    const answers = ruleProbes(rule, undefined, TENTHS)
+    expect(acted(answers).length).toBeGreaterThan(40)
+    expect(answers.length - acted(answers).length).toBeGreaterThan(40)
+    const text = JSON.stringify(acted(answers))
+    expect(text).toContain('"book":"bid"')
+    expect(text).toContain('"book":"ask"')
+  })
+
+  it.each(own)(
+    "notices another way to trade %s, which they do not",
+    (_b, rule) => {
+      const twice = () => 2 * CONTRACT
+      const isNoticed = (name: string): boolean =>
+        checksumLike(name, rule, twice) !== name
+      expect(isNoticed(ruleChecksum(rule))).toBe(false)
+      expect(isNoticed(behaviourChecksum(rule))).toBe(false)
+      expect(tenthsChecksum(rule)).toMatch(/^r3-[0-9a-f]{28}$/)
+      expect(isNoticed(tenthsChecksum(rule))).toBe(true)
+    }
+  )
+
+  it.each<[min: number, max: number, needs: boolean]>([
+    [1, 99, false],
+    [97.5, 99.8, false],
+    [98, 99.9, false],
+    [98.1, 98.9, true],
+    [99, 99.9, true],
+    [0.1, 2, false],
+    [0.1, 1.9, true],
+  ])("is asked for from %s to %s cents: %s", (min, max, needs) => {
+    expect(needsTenths(ruleWith({ filters: { price: { min, max } } }))).toBe(
+      needs
     )
   })
 })

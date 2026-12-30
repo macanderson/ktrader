@@ -43,9 +43,10 @@ export interface CatalogStrategy {
   /** The share of the stake that the editor of a set starts this strategy with. Left out, 1. */
   startShare?: number
   /**
-   * Whether a turn of its rules waits for the index reading that ends the minute
-   * (`live/minute-wait.ts`). Left out, it does. `false`: a late order costs such a
-   * rule more than a late index, so it looks at once.
+   * Whether a turn of its rules may wait for the index reading that ends the minute
+   * (`waitForMinute` in `live/minute-wait.ts`). Left out, it may. `false`: a late order
+   * costs such a rule more than a late index, so it looks at once. The bot lets no rule
+   * wait yet. Code that adds the wait has to ask this first.
    */
   waitsForMinute?: boolean
   /** Oldest first. */
