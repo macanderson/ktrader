@@ -28,7 +28,13 @@ import {
 import { fitOrder } from "./risk/fit"
 import type { Rule } from "./rule"
 import type { EntrySizer } from "./rules/signal"
-import { edgeLimit, entryCost, kellyShare } from "./rules/signal"
+import {
+  edgeLimit,
+  entryCost,
+  entrySize,
+  kellyShare,
+  wholeEntrySize,
+} from "./rules/signal"
 import { WHOLE_CENTS } from "./ticks"
 import {
   CONTRACT,
@@ -421,7 +427,7 @@ export interface StakeShares {
  * A new way to size is a new field here. What a field means never changes.
  */
 export interface SizeChoices {
-  /** To the hundredth of a contract, and one hundredth at least. Absent: whole contracts, and a stake below one contract buys nothing. */
+  /** To the hundredth of a contract, and one hundredth at least, also where the size in the rule trades. Absent: whole contracts, and a stake below one contract buys nothing. */
   hundredths?: true
   /** A Kelly stake follows the measured edge the way the money settings say. Absent: it never does. */
   followsEdge?: true
@@ -448,6 +454,10 @@ export const hasOldSizes = (sizes: SizeChoices): boolean =>
 /** The smallest part of an order that these choices know. */
 export const sizeStep = ({ hundredths }: SizeChoices): Qty =>
   hundredths ? 1 : CONTRACT
+
+/** How these choices read the size that is written in a rule. */
+export const ruleSizer = ({ hundredths }: SizeChoices): EntrySizer =>
+  hundredths ? entrySize : wholeEntrySize
 
 /** A share as a number from 0 up. One that is no number counts as the whole. */
 const partOf = (share: number): number =>

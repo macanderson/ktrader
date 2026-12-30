@@ -229,18 +229,36 @@ export type EntrySizer = (
  * included, because Kalshi takes orders down to one hundredth. So a small stake
  * buys a part of a contract, and nothing only when it does not pay for a hundredth.
  */
-export const entrySize: EntrySizer = (rule, side, price, view) => {
-  const { size } = rule
-  if (size.kind === "contracts") return size.contracts * CONTRACT
-  const each = entryCost(rule, price, view)
-  let dollars: number
-  if (size.kind === "dollars") dollars = size.dollars
-  else {
-    const { bankroll, cap } = kellyMoney(size)
-    const stake = kellyShare(rule, side, price, view) * size.fraction * bankroll
-    dollars = cap === null ? stake : Math.min(stake, cap)
-  }
+export const entrySize: EntrySizer = sizeInRule(
   // What a contract costs in price units is what a hundredth of it costs in millionths of a dollar.
   // A hair above, so that a stake that pays for exactly ten contracts does not buy 9.99.
-  return Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12))
+  (dollars, each) => Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12))
+)
+
+/**
+ * The same in whole contracts, and nothing when the stake does not pay for one. It is
+ * for a run that an older bot started, `SizeChoices` in `money.ts`, and the checksums
+ * of that run's rule are made with it. So it never changes.
+ */
+export const wholeEntrySize: EntrySizer = sizeInRule(
+  (dollars, each) =>
+    Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9) * CONTRACT
+)
+
+/** @param buys What a stake in dollars buys at the price of one contract with its fee. */
+function sizeInRule(buys: (dollars: number, each: number) => Qty): EntrySizer {
+  return (rule, side, price, view) => {
+    const { size } = rule
+    if (size.kind === "contracts") return size.contracts * CONTRACT
+    const each = entryCost(rule, price, view)
+    let dollars: number
+    if (size.kind === "dollars") dollars = size.dollars
+    else {
+      const { bankroll, cap } = kellyMoney(size)
+      const stake =
+        kellyShare(rule, side, price, view) * size.fraction * bankroll
+      dollars = cap === null ? stake : Math.min(stake, cap)
+    }
+    return buys(dollars, each)
+  }
 }

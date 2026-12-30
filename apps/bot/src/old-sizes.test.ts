@@ -4,7 +4,7 @@
  * numbers are made up: a trade is 2% of $1,000, and a contract at 50 cents costs
  * 51.75 cents with its fee. So the old way buys 38 of them and the new way 38.64.
  */
-import type { BotMoney } from "@ktrader/core"
+import type { BotMoney, Rule } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, PAPER_LIMITS } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
@@ -63,22 +63,28 @@ async function buys(
     )
 }
 
-/** A run that has bought in its first window, left by a bot from before there were size choices. A newer bot goes on with it in the second window. */
-async function movedInMidRun() {
+/**
+ * A run that has bought in its first window, left by a bot from before there were size
+ * choices. A newer bot goes on with it in the second window.
+ *
+ * @param left What the older bot wrote differently about the run.
+ */
+async function movedInMidRun(
+  rule: Rule = RULE,
+  money: BotMoney | null = TWO_PERCENT,
+  left: { checksum?: string; behaviour?: string } = {}
+) {
   const desk = bench()
   const old = desk.trader("old")
   desk.list(FIRST, SECOND, THIRD)
-  await desk.arm(RULE, {
-    money: TWO_PERCENT,
-    limits: PAPER_LIMITS,
-    armedUntil: null,
-  })
+  await desk.arm(rule, { money, limits: PAPER_LIMITS, armedUntil: null })
   await buys(desk, FIRST)
   old.leave()
   await desk.run(5_000)
   desk.kill(old)
   await changeRun(desk, (run) => {
     delete run.sizes
+    Object.assign(run, left)
   })
   const { runId } = (await desk.status())!
   desk.trader("new")
@@ -102,6 +108,25 @@ describe("a run that an older bot started", () => {
   it("asks for its whole stake, however little the book offers", async () => {
     const { desk } = await movedInMidRun()
     expect(await buys(desk, SECOND, 5)).toEqual([38])
+  })
+
+  it("goes on with a rule that names its size in dollars, under the names that the older bot froze", async () => {
+    // A contract with its fee fits 48.3 times into $25. The names are the ones that `size-choices.test.ts` holds.
+    const { desk, runId } = await movedInMidRun(
+      ruleWith({ size: { kind: "dollars", dollars: 25 } }),
+      null,
+      {
+        checksum: "r1-16cfc5e7c8217d13d61cd3e4faa8",
+        behaviour: "r2-1478263b56ebbd05426c09c36cc2",
+      }
+    )
+    expect(await buys(desk, SECOND)).toEqual([48])
+    expect(await desk.status()).toMatchObject({
+      runId,
+      state: "running",
+      problem: null,
+      oldSizes: true,
+    })
   })
 
   it("gives way to a run with the new sizes when the owner stops the bot and starts it again", async () => {

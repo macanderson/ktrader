@@ -1,11 +1,18 @@
 import type { Order, Position } from "@ktrader/core"
-import { DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
+import { DEFAULT_LIMITS, DOLLAR, NEW_RUN_SIZES } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import { market, orderWith, ruleWith } from "@ktrader/core/sim/testing"
 import type { BotSaved, SavedRun } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
+import {
+  accountOf,
+  booksOf,
+  nextSizes,
+  runIdOf,
+  sizesOf,
+  usefulRuns,
+} from "./saved"
 import type { PastRun } from "./saved"
 import { freshState } from "./trader"
 
@@ -29,6 +36,31 @@ const old = (orders: Order[]): BotSaved => ({
   lease: { holder: "a", startedTs: 0, endsTs: null, leaseUntil: 0 },
   run,
   unsaved: { orders, fills: [] },
+})
+
+describe("how a run sizes its orders", () => {
+  const ended = { ...run, endedTs: 500 }
+  const comeback = { tries: 1, nextTs: 505 }
+
+  it("is the way of the older bot for a run that says nothing about it", () => {
+    expect(sizesOf(run)).toEqual({})
+    expect(sizesOf({ ...run, sizes: { hundredths: true } })).toEqual({
+      hundredths: true,
+    })
+  })
+
+  it("is the new way for the first run, and for every run that the owner starts", () => {
+    expect(nextSizes(null, 1)).toBe(NEW_RUN_SIZES)
+    expect(nextSizes(ended, 600)).toBe(NEW_RUN_SIZES)
+    // The owner did not wait for the bot to start again by itself.
+    expect(nextSizes({ ...ended, comeback }, 600)).toBe(NEW_RUN_SIZES)
+  })
+
+  it("stays what it was for a run that the bot starts again by itself", () => {
+    expect(nextSizes({ ...ended, comeback }, 1)).toEqual({})
+    const sizes = { hundredths: true, withinBook: true } as const
+    expect(nextSizes({ ...ended, comeback, sizes }, 1)).toEqual(sizes)
+  })
 })
 
 describe("the saved state", () => {

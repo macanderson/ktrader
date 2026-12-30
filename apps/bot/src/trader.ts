@@ -68,6 +68,7 @@ import type {
   Side,
   SignalHead,
   SignalLine,
+  SizeChoices,
   StopReason,
 } from "@ktrader/core"
 import {
@@ -95,6 +96,7 @@ import {
   moneyOf,
   moneySizer,
   NEW_RUN_SIZES,
+  ruleSizer,
   sizeStep,
   permission,
   planProblem,
@@ -1417,11 +1419,19 @@ export class Trader {
   }
 
   /** What this code calls a rule, in the way of the frozen name. */
-  private checksumOf(rule: SavedRun["rule"], frozen: string): string {
-    const key = `${frozen.slice(0, 3)}${JSON.stringify(rule)}`
+  private checksumOf(
+    rule: SavedRun["rule"],
+    frozen: string,
+    sizes: SizeChoices
+  ): string {
+    const key = `${frozen.slice(0, 3)}${sizeStep(sizes)} ${JSON.stringify(rule)}`
     const known = this.checksums.get(key)
     if (known !== undefined) return known
-    const checksum = (this.options.checksumLike ?? checksumLike)(frozen, rule)
+    const checksum = (this.options.checksumLike ?? checksumLike)(
+      frozen,
+      rule,
+      ruleSizer(sizes)
+    )
     this.checksums.set(key, checksum)
     return checksum
   }
@@ -1432,7 +1442,8 @@ export class Trader {
     for (const { rule, checksum, behaviour } of run.legs ?? [run])
       for (const frozen of [checksum, behaviour]) {
         if (frozen === undefined) continue
-        const mine = this.checksumOf(rule, frozen)
+        // The size in the rule is part of the name, so it is read the way this run reads it.
+        const mine = this.checksumOf(rule, frozen, sizesOf(run))
         if (mine !== frozen)
           return `The bot's code has changed: this run froze its rule as ${frozen}, and this code would trade it as ${mine}. What the run holds is still managed, and nothing new is opened. Stop the bot and start it again to trade with the new code.`
       }
@@ -2422,40 +2433,37 @@ export class Trader {
     if (plan.kind === "set") {
       // The run is named after its first strategy, so that a reader from before sets still finds a rule.
       const [first] = plan.legs
-      if (first)
-        this.startRun(
-          look,
-          first.rule,
-          false,
-          this.checksumOf(first.rule, "r1-"),
-          plan.legs
-        )
+      if (first) this.startRun(look, first.rule, false, null, plan.legs)
       return
     }
     // A plan that counts names the rule in its own way, and `planProblem` has just agreed with it.
-    const checksum =
-      (plan.counted ? plan.checksum : null) ?? this.checksumOf(plan.rule, "r1-")
-    this.startRun(look, plan.rule, plan.counted, checksum)
+    const frozen = plan.counted ? plan.checksum : null
+    this.startRun(look, plan.rule, plan.counted, frozen)
   }
 
-  /** @param set The strategies of a run that trades several. Each is frozen the way the one rule of a run is. */
+  /**
+   * @param frozen The checksum of a plan that counts. Null for any other: then this code names the rule.
+   * @param set The strategies of a run that trades several. Each is frozen the way the one rule of a run is.
+   */
   private startRun(
     look: Look,
     rule: SavedRun["rule"],
     counted: boolean,
-    checksum: string,
+    frozen: string | null,
     set?: readonly PlanLeg[]
   ): void {
     const { draft, now, limits } = look
     this.closeRun(look)
-    const behaviour = this.checksumOf(rule, "r2-")
+    const sizes = nextSizes(draft.run, this.control.armedTs)
+    const checksum = frozen ?? this.checksumOf(rule, "r1-", sizes)
+    const behaviour = this.checksumOf(rule, "r2-", sizes)
     const legs: RunLeg[] | undefined = set?.map(
       ({ id, rule: own, markets }) => ({
         id,
         rule: own,
         markets,
-        checksum: this.checksumOf(own, "r1-"),
-        behaviour: this.checksumOf(own, "r2-"),
+        checksum: this.checksumOf(own, "r1-", sizes),
+        behaviour: this.checksumOf(own, "r2-", sizes),
       })
     )
     const { account, run: last } = draft
@@ -2483,7 +2491,7 @@ export class Trader {
       behaviour,
       ...(legs && { legs }),
       ...(last?.comeback && { cameBackAfter: last.comeback.tries }),
-      sizes: nextSizes(last, this.control.armedTs),
+      sizes,
     }
     draft.run = run
     draft.counts = countRun(draft.counts ?? noCounts(now), run.id)
@@ -3131,7 +3139,7 @@ export class Trader {
       // The stake is the owner's, times the share that this strategy gets on this market.
       const stake =
         money === null
-          ? shareSizer(undefined, share)
+          ? shareSizer(ruleSizer(sizes), share)
           : moneySizer(
               money,
               accountValue(draft.account.cash, openPositions(draft.account)),

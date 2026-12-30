@@ -5,8 +5,17 @@
  */
 import { describe, expect, it } from "vitest"
 
+import { checksumLike } from "./bot"
 import type { BotMoney, SizeChoices, StakeCase } from "./money"
-import { DEFAULT_MONEY, hasOldSizes, NEW_RUN_SIZES, stakeQty } from "./money"
+import {
+  DEFAULT_MONEY,
+  hasOldSizes,
+  NEW_RUN_SIZES,
+  ruleSizer,
+  stakeQty,
+} from "./money"
+import type { Rule } from "./rule"
+import { ruleWith } from "./sim/testing"
 import { CONTRACT, DOLLAR } from "./units"
 import type { Micros, Qty } from "./units"
 
@@ -125,6 +134,42 @@ describe("the size choices of a run", () => {
     expect(contracts({ hundredths: true }, {}, 5 * DOLLAR)).toBe(0.96)
     expect(contracts({ hundredths: true }, {}, 0.01 * DOLLAR)).toBe(0.01)
   })
+
+  // The names are those that the older bot gave to these rules: it froze them with its runs. A name
+  // that differs makes the bot hold what the run has and buy nothing more.
+  it.each<[string, Rule["size"], string, string]>([
+    [
+      "$25",
+      { kind: "dollars", dollars: 25 },
+      "r1-16cfc5e7c8217d13d61cd3e4faa8",
+      "r2-1478263b56ebbd05426c09c36cc2",
+    ],
+    [
+      "half of the Kelly stake, $100 at most",
+      { kind: "kelly", fraction: 0.5, bankroll: 1_000, cap: 100 },
+      "r1-07afe591e69c3c0742595989690a",
+      "r2-10273d620e5305030a597d1702ed",
+    ],
+    [
+      "7 contracts",
+      { kind: "contracts", contracts: 7 },
+      "r1-1317198afc2adf05ab408a7ef764",
+      "r2-15da87230cb57508ef135c395dfc",
+    ],
+  ])(
+    "keep the frozen names of a rule that names its size itself: %s",
+    (_name, size, r1, r2) => {
+      const rule = ruleWith({ size })
+      const sizeOf = ruleSizer(AS_BEFORE)
+      expect(checksumLike("r1-", rule, sizeOf)).toBe(r1)
+      expect(checksumLike("r2-", rule, sizeOf)).toBe(r2)
+      // A number of contracts is the same number either way.
+      const isSame = size.kind === "contracts"
+      const mine = checksumLike("r2-", rule, ruleSizer(NEW_RUN_SIZES))
+      expect(mine === r2).toBe(isSame)
+      expect(checksumLike("r2-", rule)).toBe(mine)
+    }
+  )
 
   it("are all written down for a new run, and one that is missing makes it an old one", () => {
     expect(hasOldSizes(NEW_RUN_SIZES)).toBe(false)
