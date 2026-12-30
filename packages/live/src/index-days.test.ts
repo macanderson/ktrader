@@ -1,17 +1,18 @@
 import { memoryStore } from "@ktrader/db"
 import type { Candle } from "@ktrader/feeds/history"
-import { createIndexHistory } from "@ktrader/kalshi/chart"
 import { COINS } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
+import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { closeOf } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
 import {
+  createIndexDays,
   listIndexDays,
-  loadIndexDay,
+  minutesOf,
   readIndexDay,
-  readIndexMinutes,
+  readIndexDays,
   removeIndexDays,
   saveIndexDay,
 } from "./index-days"
@@ -86,12 +87,13 @@ const noCandles = (): Promise<Candle[]> => {
 const load = (
   rest: Rest,
   loadCandles: typeof noCandles = noCandles,
-  { to = END, now = NOW, coin = ETHER } = {}
+  { now = NOW, coin = ETHER, isPatient = true } = {}
 ): Promise<IndexDay | null> =>
-  loadIndexDay(coin, to, now, {
-    readIndex: createIndexHistory(rest, coin),
-    loadCandles,
-  })
+  createIndexDays(rest, coin, loadCandles)(END, now, isPatient)
+
+/** How many minutes of the day the index does not have. */
+const holesOf = (day: IndexDay | null): number =>
+  day?.closes.filter((close) => close === null).length ?? NaN
 
 /** What happened in the minute that ended at `ts`, straight from the price. */
 const movedIn = (ts: number): number =>
@@ -100,11 +102,11 @@ const movedIn = (ts: number): number =>
     return sum + Math.log(at / price(ts - (ago + 15) * SECOND)) ** 2
   }, 0)
 
-describe("loadIndexDay", () => {
+describe("createIndexDays", () => {
   it("gives every minute of the day as the chart measured it", async () => {
     const day = await load(charts(NOW))
     expect(day?.to).toBe(END)
-    expect(day?.filled).toBe(0)
+    expect(holesOf(day)).toBe(0)
     expect(day?.moved).toHaveLength(1_440)
     expect(day?.closes).toHaveLength(1_440)
     for (const minute of [0, 1, 700, 1_438, 1_439]) {
@@ -117,13 +119,12 @@ describe("loadIndexDay", () => {
 
   it("reads eight charts for each day, going back in time", async () => {
     const rest = charts(NOW)
-    const readIndex = createIndexHistory(rest, ETHER)
-    const sources = { readIndex, loadCandles: noCandles }
-    await loadIndexDay(ETHER, END, NOW, sources)
+    const readDay = createIndexDays(rest, ETHER, noCandles)
+    await readDay(END, NOW, true)
     // One more on the first day: the first minute begins with the last reading of the day before.
     expect(rest.asked).toHaveLength(9)
     rest.asked.length = 0
-    await loadIndexDay(ETHER, END - DAY, NOW, sources)
+    await readDay(END - DAY, NOW, true)
     expect(rest.asked).toHaveLength(8)
     expect(new Set(rest.asked).size).toBe(8)
     expect(Math.max(...rest.asked)).toBe(END - DAY - 3 * HOUR)
@@ -148,20 +149,17 @@ describe("loadIndexDay", () => {
       candlesOf((ts) => (ts > quiet && ts <= ended ? 0 : 1))
     )
     expect(day?.moved).toHaveLength(1_440)
-    expect(day?.filled).toBeGreaterThanOrEqual(120)
-    expect(day?.filled).toBeLessThan(125)
+    expect(holesOf(day)).toBeGreaterThanOrEqual(120)
+    expect(holesOf(day)).toBeLessThan(125)
     const at = (ts: number): number => (ts - (END - DAY)) / MINUTE - 1
 
     const inside = began + 40 * MINUTE
     const step = Math.log((price(inside) + 5) / (price(inside - MINUTE) + 5))
     expect(day?.moved[at(inside)]).toBeCloseTo(step ** 2, 15)
-    expect(day?.closes[at(inside)]).toBeCloseTo(price(inside) + 5, 9)
-    // Without a trade the last price stands.
+    // Contracts settle on the index, so another price never stands for it.
+    expect(day?.closes[at(inside)]).toBeNull()
+    // Without a trade the last price stands, and nothing moved.
     expect(day?.moved[at(quiet + 10 * MINUTE)]).toBe(0)
-    expect(day?.closes[at(quiet + 10 * MINUTE)]).toBeCloseTo(
-      price(quiet) + 5,
-      9
-    )
     // What the chart has is taken from the chart.
     const outside = began - 10 * MINUTE
     expect(
@@ -178,39 +176,48 @@ describe("loadIndexDay", () => {
       candlesOf(),
       { now: NOW + HOUR }
     )
-    expect(later?.filled).toBeGreaterThanOrEqual(10)
+    expect(holesOf(later)).toBeGreaterThanOrEqual(10)
   })
 
-  it("asks again when a chart does not load, and goes on without it after a day", async () => {
-    const isAway = (closeTs: number): boolean => closeTs === END - 6 * HOUR
-    await expect(load(charts(NOW, isAway), candlesOf())).rejects.toThrow(
+  it("fails when a chart does not load, and goes on without it once patience is over", async () => {
+    const rest = charts(NOW, (closeTs) => closeTs === END - 6 * HOUR)
+    await expect(load(rest, candlesOf())).rejects.toThrow(
       "Kalshi's chart of the Ethereum index did not load."
     )
-    const late = END + DAY + MINUTE
-    const day = await load(charts(late, isAway), candlesOf(), { now: late })
-    expect(day?.filled).toBeGreaterThanOrEqual(180)
-    expect(day?.filled).toBeLessThan(183)
+    const day = await load(rest, candlesOf(), { isPatient: false })
+    expect(holesOf(day)).toBeGreaterThanOrEqual(180)
+    expect(holesOf(day)).toBeLessThan(183)
   })
 
-  it("says that Bitstamp did not answer, and takes the hole for quiet minutes after a day", async () => {
-    const isHole = (ts: number): boolean =>
-      ts >= END - 16 * HOUR && ts < END - 14 * HOUR
+  it("takes an event that Kalshi never had for a hole", async () => {
+    const rest = charts(NOW)
+    const day = await load(
+      {
+        read: (path, call) =>
+          closeOf(String(call?.params?.event_ticker)) === END - 6 * HOUR
+            ? Promise.reject(new KalshiError("not found", 404, "not_found"))
+            : rest.read(path, call),
+      },
+      candlesOf()
+    )
+    expect(holesOf(day)).toBeGreaterThanOrEqual(180)
+    expect(holesOf(day)).toBeLessThan(183)
+  })
+
+  it("fails when Bitstamp does not answer, and takes the hole for quiet minutes once patience is over", async () => {
+    const rest = charts(
+      NOW,
+      undefined,
+      (ts) => ts >= END - 16 * HOUR && ts < END - 14 * HOUR
+    )
     const fails = (): Promise<Candle[]> =>
       Promise.reject(new Error("Answered with HTTP 503."))
-    await expect(load(charts(NOW, undefined, isHole), fails)).rejects.toThrow(
+    await expect(load(rest, fails)).rejects.toThrow(
       "Bitstamp's prices of Ethereum did not load. Answered with HTTP 503."
     )
-    const late = END + DAY + MINUTE
-    const day = await load(charts(late, undefined, isHole), fails, {
-      now: late,
-    })
+    const day = await load(rest, fails, { isPatient: false })
     expect(day?.moved).toHaveLength(1_440)
-    expect(day?.moved.filter((moved) => moved === 0).length).toBe(day?.filled)
-    // The price before the hole stands until the chart goes on.
-    const at = (ts: number): number => (ts - (END - DAY)) / MINUTE - 1
-    const before = day?.closes[at(END - 16 * HOUR)] ?? 0
-    expect(Math.abs(before - price(END - 16 * HOUR))).toBeLessThan(0.3)
-    expect(day?.closes[at(END - 15 * HOUR)]).toBe(before)
+    expect(day?.moved.filter((moved) => moved === 0).length).toBe(holesOf(day))
   })
 
   it("saves nothing for a day that nobody has a price of", async () => {
@@ -232,8 +239,10 @@ describe("the days in the store", () => {
   const dayAt = (to: number, moved = 1e-8): IndexDay => ({
     to,
     moved: Array.from({ length: 1_440 }, (_, i) => moved + i * 1e-12),
-    closes: Array.from({ length: 1_440 }, (_, i) => 3_000 + i),
-    filled: 0,
+    // The index has no reading in the second minute.
+    closes: Array.from({ length: 1_440 }, (_, i) =>
+      i === 1 ? null : 3_000 + i
+    ),
   })
 
   it("keeps one document for each coin and day", async () => {
@@ -248,19 +257,23 @@ describe("the days in the store", () => {
     expect(await store.read("index/ETH/2027-03-09.json")).not.toBeNull()
   })
 
-  it("gives the minutes of several days in a row, or nothing when one is missing", async () => {
+  it("gives several days in a row, or nothing when one is missing", async () => {
     const store = memoryStore()
     for (const to of [END - DAY, END])
       await saveIndexDay(store, "ETH", dayAt(to))
-    const minutes = await readIndexMinutes(store, "ETH", END - 2 * DAY, END)
-    expect(minutes).toHaveLength(2_880)
-    expect(minutes?.[0]).toEqual({
-      ts: END - 2 * DAY + MINUTE,
-      close: 3_000,
-      moved: 1e-8,
-    })
-    expect(minutes?.at(-1)?.ts).toBe(END)
-    expect(await readIndexMinutes(store, "ETH", END - 3 * DAY, END)).toBeNull()
+    const days = await readIndexDays(store, "ETH", END - 2 * DAY, END)
+    expect(days).toEqual([dayAt(END - DAY), dayAt(END)])
+    expect(await readIndexDays(store, "ETH", END - 3 * DAY, END)).toBeNull()
+  })
+
+  it("gives the minutes that the index has", () => {
+    const minutes = minutesOf([dayAt(END - DAY), dayAt(END)])
+    expect(minutes).toHaveLength(2 * 1_439)
+    expect(minutes.slice(0, 2)).toEqual([
+      { ts: END - 2 * DAY + MINUTE, close: 3_000, moved: 1e-8 },
+      { ts: END - 2 * DAY + 3 * MINUTE, close: 3_002, moved: 1e-8 + 2e-12 },
+    ])
+    expect(minutes.at(-1)?.ts).toBe(END)
   })
 
   it("takes a damaged day for a missing one", async () => {
@@ -272,7 +285,7 @@ describe("the days in the store", () => {
       "{",
       saved.replace('"moved":[1e-8,', '"moved":['),
       saved.replace('"moved":[1e-8,', '"moved":[-1,'),
-      saved.replace('"closes":[3000,', '"closes":[null,'),
+      saved.replace('"closes":[3000,', '"closes":[0,'),
     ]) {
       expect(damaged).not.toBe(saved)
       await store.write(name, damaged)

@@ -7,17 +7,20 @@
  * a job that is cut off goes on with the next day that is missing.
  *
  * The readings come from Kalshi's chart of the index. Where the chart has a hole, the
- * steps of Bitstamp's minute prices stand in, as in the study behind the model.
+ * moves are those of Bitstamp's minute prices, as in the study behind the model, and
+ * the price stays unknown: contracts settle on the index and on nothing else.
  */
 import { minuteMoves } from "@ktrader/core/pricing/nightly"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
-import { isAmount, isCount, isMoment, listOf, shape } from "@ktrader/db/check"
+import { isAmount, isMoment, listOf, orNull, shape } from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
 import { loadBitstampCandles, mergeCandles } from "@ktrader/feeds/history"
-import type { createIndexHistory } from "@ktrader/kalshi/chart"
+import { createIndexHistory } from "@ktrader/kalshi/chart"
 import type { Coin } from "@ktrader/kalshi/coins"
+import { KalshiError } from "@ktrader/kalshi/rest"
+import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -25,8 +28,6 @@ const DAY = 24 * HOUR
 const MINUTES_A_DAY = DAY / MINUTE
 /** The chart of an event is whole seconds after its end. A minute that is still missing after this long is a hole. */
 const LATE_MS = HOUR
-/** How long after its end a day waits for a source that does not answer. After that it goes on without it. */
-const PATIENCE_MS = DAY
 /** How long before the day the last trade on Bitstamp may have been. */
 const TRADE_BEFORE_MS = HOUR
 /** Documents that are read at the same time. */
@@ -38,15 +39,13 @@ export interface IndexDay {
   to: number
   /** For each of the 1,440 minutes, the first one first: four squared 15-second steps of the log price, added up. */
   moved: number[]
-  /** The price at the end of each. */
-  closes: number[]
-  /** How many of these minutes the index does not have. */
-  filled: number
+  /** The index at the end of each. Null for a minute that the chart does not have. */
+  closes: (number | null)[]
 }
 
 const everyMinute =
-  (check: Check<number>): Check<number[]> =>
-  (value): value is number[] =>
+  <T>(check: Check<T>): Check<T[]> =>
+  (value): value is T[] =>
     listOf(check)(value) && value.length === MINUTES_A_DAY
 
 const isPrice: Check<number> = (value): value is number =>
@@ -55,8 +54,7 @@ const isPrice: Check<number> = (value): value is number =>
 const isDay = shape<IndexDay>({
   to: isMoment,
   moved: everyMinute(isAmount),
-  closes: everyMinute(isPrice),
-  filled: isCount,
+  closes: everyMinute(orNull(isPrice)),
 })
 
 const folderOf = (coin: string): string => `index/${coin}/`
@@ -65,7 +63,7 @@ const dayName = (to: number): string =>
   new Date(to - DAY).toISOString().slice(0, 10)
 
 const documentOf = (coin: string, to: number): JsonDocument<IndexDay> =>
-  jsonDocument(`${folderOf(coin)}${dayName(to)}.json`, (saved) =>
+  jsonDocument(nameOf(coin, to), (saved) =>
     isDay(saved) && saved.to === to ? saved : null
   )
 
@@ -124,23 +122,30 @@ export async function readIndexDays(
   return days
 }
 
-/** Every minute from midnight `from` to midnight `to`, oldest first. Null when a day of them is missing. */
-export async function readIndexMinutes(
+/** The minutes of these days that the index has, oldest first. */
+export const minutesOf = (days: readonly IndexDay[]): MinuteClose[] =>
+  days.flatMap(({ to, moved, closes }) =>
+    closes.flatMap((close, i) =>
+      close === null
+        ? []
+        : [
+            {
+              ts: to - DAY + (i + 1) * MINUTE,
+              close,
+              moved: moved[i],
+            },
+          ]
+    )
+  )
+
+const nameOf = (coin: string, to: number): string =>
+  `${folderOf(coin)}${dayName(to)}.json`
+
+export const removeIndexDay = (
   store: DocumentStore,
   coin: string,
-  from: number,
   to: number
-): Promise<MinuteClose[] | null> {
-  const days = await readIndexDays(store, coin, from, to)
-  return days && days.flatMap(minutesOf)
-}
-
-const minutesOf = ({ to, moved, closes }: IndexDay): MinuteClose[] =>
-  closes.map((close, i) => ({
-    ts: to - DAY + (i + 1) * MINUTE,
-    close,
-    moved: moved[i] ?? 0,
-  }))
+): Promise<void> => store.remove([nameOf(coin, to)])
 
 /** Removes the days that ended before `before`, and says how many. */
 export async function removeIndexDays(
@@ -149,86 +154,80 @@ export async function removeIndexDays(
   before: number
 ): Promise<number> {
   const old = (await listIndexDays(store, coin)).filter((to) => to < before)
-  await store.remove(old.map((to) => `${folderOf(coin)}${dayName(to)}.json`))
+  await store.remove(old.map((to) => nameOf(coin, to)))
   return old.length
 }
 
-export interface IndexSources {
-  /** `createIndexHistory` of the coin. Keep one while going back day by day: a chart that two days share is read once. */
-  readIndex: ReturnType<typeof createIndexHistory>
-  loadCandles?: typeof loadBitstampCandles
-}
-
 /**
- * Reads the day of a coin's index that ended at midnight `to`. Null while its last
+ * Reads the day of one coin's index that ended at midnight `to`. Null while its last
  * minutes are still on their way: ask again later. Fails when a source does not
- * answer, in words for a person. A day after the end it goes on without that source.
+ * answer, in words for a person. Without `isPatient` it goes on without that source.
  */
-export async function loadIndexDay(
-  coin: Coin,
+export type ReadIndexDay = (
   to: number,
   now: number,
-  { readIndex, loadCandles = loadBitstampCandles }: IndexSources
-): Promise<IndexDay | null> {
-  const from = to - DAY
-  const isPatient = now - to < PATIENCE_MS
-  // The first minute begins with the last reading of the day before, so that chart comes along.
-  const { minutes, failed } = await readIndex(to - 1, DAY / HOUR)
-  if (failed > 0 && isPatient)
-    throw new Error(`Kalshi's chart of the ${coin.name} index did not load.`)
-  const index = new Map(
-    minutes
-      .filter(({ ts }) => ts > from && ts <= to)
-      .map((minute) => [minute.ts, minute])
-  )
-  const holes: number[] = []
-  for (let ts = from + MINUTE; ts <= to; ts += MINUTE)
-    if (!index.has(ts)) holes.push(ts)
-  const newest = holes.at(-1)
-  if (newest !== undefined && now - newest < LATE_MS) return null
+  isPatient: boolean
+) => Promise<IndexDay | null>
 
-  const spot =
-    newest === undefined
-      ? []
-      : await loadCandles({
-          symbol: coin.id,
-          from: from - TRADE_BEFORE_MS,
-          to,
-        }).then(
-          (candles) => mergeCandles([candles], from - TRADE_BEFORE_MS, to),
-          (error: unknown) => {
-            if (!isPatient) return []
-            const why = error instanceof Error ? ` ${error.message}` : ""
-            throw new Error(
-              `Bitstamp's prices of ${coin.name} did not load.${why}`
-            )
-          }
-        )
-  const closes = closesOf(index, spot, from, to)
-  if (!closes)
-    throw new Error(
-      `Neither Kalshi nor Bitstamp has a price of ${coin.name} on ${dayName(to)}.`
+/** What `rest` reads, with nothing in the place of an event that Kalshi never had: that is a hole, and asking again does not fill it. */
+const withoutUnknown = (
+  rest: Pick<KalshiRest, "read">
+): Pick<KalshiRest, "read"> => ({
+  read: (path, call) =>
+    rest.read(path, call).catch((error: unknown) => {
+      if (error instanceof KalshiError && error.status === 404) return {}
+      throw error
+    }),
+})
+
+/**
+ * Reads a coin's index day by day. Keep the result while going back in time: a chart
+ * that two days share is read once.
+ */
+export function createIndexDays(
+  rest: Pick<KalshiRest, "read">,
+  coin: Coin,
+  loadCandles = loadBitstampCandles
+): ReadIndexDay {
+  const readIndex = createIndexHistory(withoutUnknown(rest), coin)
+  return async (to, now, isPatient) => {
+    const from = to - DAY
+    // The first minute begins with the last reading of the day before, so that chart comes along.
+    const { minutes, failed } = await readIndex(to - 1, DAY / HOUR)
+    if (failed > 0 && isPatient)
+      throw new Error(`Kalshi's chart of the ${coin.name} index did not load.`)
+    const index = minutes.filter(({ ts }) => ts > from && ts <= to)
+    const known = new Map(index.map(({ ts, close }) => [ts, close]))
+    const ends = Array.from(
+      { length: MINUTES_A_DAY },
+      (_, i) => from + (i + 1) * MINUTE
     )
-  const { moved } = minuteMoves([...index.values()], spot, from + MINUTE, to)
-  return { to, moved: [...moved], closes, filled: holes.length }
-}
+    const newest = ends.findLast((ts) => !known.has(ts))
+    if (newest !== undefined && now - newest < LATE_MS) return null
 
-/** The last known price at the end of every minute. Null when there is none in the whole day. */
-function closesOf(
-  index: ReadonlyMap<number, MinuteClose>,
-  spot: readonly MinuteClose[],
-  from: number,
-  to: number
-): number[] | null {
-  const traded = new Map(spot.map(({ ts, close }) => [ts, close]))
-  const closes: (number | null)[] = []
-  let last: number | null = null
-  for (let ts = from + MINUTE; ts <= to; ts += MINUTE) {
-    last = index.get(ts)?.close ?? traded.get(ts) ?? last
-    closes.push(last)
+    const began = from - TRADE_BEFORE_MS
+    const spot =
+      newest === undefined
+        ? []
+        : await loadCandles({ symbol: coin.id, from: began, to }).then(
+            (candles) => mergeCandles([candles], began, to),
+            (error: unknown) => {
+              if (!isPatient) return []
+              const why = error instanceof Error ? ` ${error.message}` : ""
+              throw new Error(
+                `Bitstamp's prices of ${coin.name} did not load.${why}`
+              )
+            }
+          )
+    if (index.length === 0 && spot.length === 0)
+      throw new Error(
+        `Neither Kalshi nor Bitstamp has a price of ${coin.name} on ${dayName(to)}.`
+      )
+    const { moved } = minuteMoves(index, spot, from + MINUTE, to)
+    return {
+      to,
+      moved: [...moved],
+      closes: ends.map((ts) => known.get(ts) ?? null),
+    }
   }
-  const first = closes.find((close) => close !== null)
-  return first === undefined || first === null
-    ? null
-    : closes.map((close) => close ?? first)
 }

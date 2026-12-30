@@ -1,7 +1,4 @@
-import {
-  DAYS_BEHIND_A_NIGHT,
-  learnNights,
-} from "@ktrader/core/pricing/nightly"
+import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { createRandom } from "@ktrader/core/testing/random"
 import type { DocumentStore } from "@ktrader/db"
@@ -12,18 +9,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
-import {
-  listIndexDays,
-  readIndexDays,
-  removeIndexDays,
-  saveIndexDay,
-} from "../index-days"
+import { listIndexDays, readIndexDays, saveIndexDay } from "../index-days"
 import type { IndexDay } from "../index-days"
-import { readNights } from "../nights"
+import { addNights, readNights } from "../nights"
 import { windowAt } from "../testing/fake-past"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { NIGHTLY_COINS, readNightsState, runNights } from "./nights"
-import type { OpenIndex } from "./nights"
+import type { NightsRequest } from "./nights"
 import { blobLike } from "./testing/market"
 
 const SECOND = 1_000
@@ -53,6 +45,8 @@ function clockAt(start: number): Clock & { pass(ms: number): void } {
   }
 }
 
+type OpenIndex = NightsRequest["openIndex"]
+
 /** A made-up day: livelier in the afternoon, and another one for every coin and day. */
 function dayOf({ id }: Pick<Coin, "id">, to: number, size = 1): IndexDay {
   const random = createRandom(to / DAY + id.charCodeAt(0) * 1_000)
@@ -60,20 +54,23 @@ function dayOf({ id }: Pick<Coin, "id">, to: number, size = 1): IndexDay {
     const lively = minute > 780 && minute < 1_200 ? 2 : 1
     return size * 1e-8 * lively * (0.2 + random.uniform() * 2)
   })
-  return { to, moved, closes: moved.map(() => 3_000), filled: 0 }
+  return { to, moved, closes: moved.map(() => 3_000) }
 }
 
 /** Kalshi's index of every coin, a day at a time. Every day takes five seconds. */
 function index(
   clock: ReturnType<typeof clockAt>,
-  answer: (coin: Coin, to: number) => IndexDay | null = dayOf
+  answer: (coin: Coin, to: number, isPatient: boolean) => IndexDay | null = (
+    coin,
+    to
+  ) => dayOf(coin, to)
 ) {
   const asked: { coin: string; to: number }[] = []
-  const openIndex: OpenIndex = (coin) => async (to) => {
+  const openIndex: OpenIndex = (coin) => async (to, _now, isPatient) => {
     await Promise.resolve()
     asked.push({ coin: coin.id, to })
     clock.pass(5 * SECOND)
-    return answer(coin, to)
+    return answer(coin, to, isPatient)
   }
   return { openIndex, asked }
 }
@@ -119,20 +116,16 @@ async function nightsFrom(
   return learnNights(model, { from: from + MINUTE, moved }, first, last)
 }
 
-/** A store in which `coins` had their night yesterday. */
+/** A store in which `coins` had their first night yesterday. */
 async function lastNight(coins: readonly Coin[]): Promise<DocumentStore> {
   const store = blobLike()
+  const yesterday = NIGHT - DAY
+  for (const coin of coins) {
+    await saveDays(store, coin, yesterday, yesterday)
+    const nights = await nightsFrom(store, coin, yesterday, yesterday)
+    await addNights(store, coin.id, nights)
+  }
   const clock = clockAt(NOW - DAY)
-  for (const coin of coins) await saveDays(store, coin, NIGHT - DAY, NIGHT - DAY)
-  // The first night of a new coin is far back. These begin yesterday.
-  for (const coin of coins)
-    await import("../nights").then(async ({ addNights }) =>
-      addNights(
-        store,
-        coin.id,
-        await nightsFrom(store, coin, NIGHT - DAY, NIGHT - DAY)
-      )
-    )
   const { asked, openIndex } = index(clock)
   await run(store, clock, openIndex, coins)
   expect(asked).toEqual([])
@@ -260,8 +253,7 @@ describe("runNights", () => {
     expect(report.did).toMatchObject({
       state: "behind",
       nights: { SOL: 1 },
-      problem:
-        "Ethereum: Kalshi's chart of the Ethereum index did not load.",
+      problem: "Ethereum: Kalshi's chart of the Ethereum index did not load.",
     })
     // One coin went well, so the run did part of its work.
     expect(report.failed).toBeUndefined()
@@ -276,6 +268,28 @@ describe("runNights", () => {
       problem: null,
     })
     expect((await readNights(store, "ETH"))?.through).toBe(NIGHT)
+  })
+
+  it("goes on without a source that has failed for a day", async () => {
+    const store = await lastNight(ETHER)
+    const clock = clockAt(NOW)
+    const patience: boolean[] = []
+    const { openIndex } = index(clock, (coin, to, isPatient) => {
+      if (to !== NIGHT) return dayOf(coin, to)
+      patience.push(isPatient)
+      if (isPatient) throw new Error("Kalshi's chart did not load.")
+      return dayOf(coin, to)
+    })
+    await run(store, clock, openIndex)
+    clock.pass(12 * HOUR)
+    await run(store, clock, openIndex)
+    expect((await readNights(store, "ETH"))?.through).toBe(NIGHT - DAY)
+    clock.pass(12 * HOUR)
+    // By now the next day is over too. It comes first, and then the one that is stuck.
+    const report = await run(store, clock, openIndex)
+    expect(patience).toEqual([true, true, false])
+    expect(report.did).toMatchObject({ days: { ETH: 2 }, nights: { ETH: 2 } })
+    expect((await readNights(store, "ETH"))?.through).toBe(NIGHT + DAY)
   })
 
   it("fails when no coin got its night", async () => {
@@ -323,7 +337,10 @@ describe("runNights", () => {
     clock.pass(15 * MINUTE)
     const report = await run(store, clock, openIndex)
     expect(asked).toEqual([{ coin: "ETH", to: damaged }])
-    expect(report.did).toMatchObject({ state: "up_to_date", nights: { ETH: 1 } })
+    expect(report.did).toMatchObject({
+      state: "up_to_date",
+      nights: { ETH: 1 },
+    })
   })
 
   it("keeps eighty days of the index", async () => {
@@ -379,6 +396,3 @@ describe("runNights", () => {
     )
   })
 })
-
-/** Keeps the import in use where a test needs a store without old days. */
-void removeIndexDays
