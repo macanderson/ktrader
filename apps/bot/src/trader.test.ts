@@ -254,7 +254,7 @@ describe("the paper bot", () => {
       })
     })
 
-    it("starts the books of any run that counts anew with each arm, but for the 90-day run", async () => {
+    it("starts the books of any run that counts anew with each arm, but for the paper run", async () => {
       const desk = bench(OPEN + 30_000)
       desk.trader("a")
       desk.list(market())
@@ -1108,7 +1108,7 @@ describe("a run that counts", () => {
   })
 })
 
-describe("the 90-day paper run", () => {
+describe("the paper run", () => {
   const DAY = 24 * 3_600_000
   const HOUR = 3_600_000
   /** A bot on paper that was told to begin the run, some days ago if asked, and then armed. */
@@ -1206,27 +1206,24 @@ describe("the 90-day paper run", () => {
     })
   })
 
-  it("comes to rest just before its stop line, and then switches the bot off for good", async () => {
+  it("writes a deep fall down and goes on", async () => {
     const tickers = ["TEST-1", "TEST-2", "TEST-3"]
     const { desk, trade, settle } = await begin(tickers)
     // 97 cents and a fee, three times a minute.
     await trade(780, 95, 97)
     const full = (await desk.status())!
-    expect(full.state).toBe("running")
-    expect(full.atRisk).toBeLessThanOrEqual(3_609 * DOLLAR)
-    expect(full.atRisk).toBeGreaterThan(3_500 * DOLLAR)
     expect(full.positions).toHaveLength(3)
+    expect(full.paperRecord?.totals.orders).toBe(0)
     await settle("no")
     const lost = (await desk.status())!
-    // Room for a cheap order is left, so it still runs.
-    expect(lost).toMatchObject({
-      state: "running",
-      // The fees were booked before.
-      drawdown: full.drawdown + full.atRisk,
+    expect(lost).toMatchObject({ state: "running", stopReason: null })
+    expect(lost.drawdown).toBeGreaterThan(3_609 * DOLLAR)
+    expect(lost.paperRecord).toMatchObject({
+      nextLook: 1_000,
+      totals: { pnl: lost.pnlTotal, qty: lost.paperRecord!.totals.orders * 100 * CONTRACT },
+      verdicts: [{ result: "fell" }],
     })
 
-    const left = 3_609 * DOLLAR - lost.drawdown
-    const cheap = Math.floor(left / DOLLAR) - 1
     const next = market({
       ticker: "TEST-4",
       openTs: desk.now,
@@ -1235,41 +1232,60 @@ describe("the 90-day paper run", () => {
     desk.list(next)
     desk.setOdds(next.ticker, 0.999)
     for (let passed = 0; passed < 20; passed += 5) {
-      desk.quote(next.ticker, cheap - 1, cheap, 100_000)
+      desk.quote(next.ticker, 48, 50, 100_000)
       await desk.run(5_000)
     }
     expect((await desk.status())?.positions).toHaveLength(1)
-    desk.list({ ...next, status: "settled", result: "no" })
-    await desk.run(5_000)
-    const stopped = {
-      state: "halted",
-      stopReason: "drawdown",
-      note: "The 90-day run fell to its stop line: not one more order fits above it.",
-    }
-    expect(await desk.status()).toMatchObject(stopped)
-    expect((await desk.status())!.drawdown).toBeLessThanOrEqual(3_609 * DOLLAR)
-    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(
-      false
-    )
-    // A new arm is no fresh start.
-    await arm(desk, HOUR)
-    await desk.run(8_000)
-    expect(await desk.status()).toMatchObject(stopped)
   })
 
-  it("ends after 90 days, whatever the arm still allows", async () => {
-    // Half a minute after the arm the 90 days are over.
-    const { desk, trade } = await begin([TICKER], 90 - 45_000 / DAY)
+  it("is judged when it reaches the number of orders, and keeps the verdict over a stop", async () => {
+    const { desk, trader, trade, settle } = await begin()
+    await trade(100, 48, 50)
+    const { paperRecord } = trader.state!
+    expect(paperRecord).toMatchObject({ tallies: [], verdicts: [] })
+    // As if it had bought 999 times before.
+    Object.assign(trader.state!, {
+      paperRecord: {
+        ...paperRecord,
+        tallies: [
+          {
+            day: "2026-01-02",
+            look: 0,
+            orders: 999,
+            qty: 99_900 * CONTRACT,
+            pnl: 1_998 * DOLLAR,
+          },
+        ],
+      },
+    })
+    await settle("yes")
+    const judged = (await desk.status())!
+    const bought = judged.paperRecord!.totals.orders - 999
+    expect(bought).toBeGreaterThan(0)
+    expect(judged).toMatchObject({
+      state: "running",
+      paperRecord: {
+        nextLook: 2_500,
+        totals: { pnl: 1_998 * DOLLAR + judged.pnlTotal, days: 2 },
+        verdicts: [{ result: "passed", orders: 999 + bought }],
+      },
+    })
+    await arm(desk, 1_000)
+    await desk.run(8_000)
+    expect(await desk.status()).toMatchObject({ state: "off" })
+    await arm(desk, HOUR)
+    await desk.run(8_000)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      paperRecord: judged.paperRecord,
+    })
+  })
+
+  it("has no end of its own", async () => {
+    const { desk, trade } = await begin([TICKER], 200)
     await trade(40, 48, 50)
     expect(await desk.status()).toMatchObject({
       state: "running",
-      positions: [{ qty: 100 * CONTRACT }],
-    })
-    await trade(60, 48, 50)
-    expect(await desk.status()).toMatchObject({
-      state: "off",
-      stopReason: "expired",
-      note: "The 90 days of the run are over.",
       positions: [{ qty: 100 * CONTRACT }],
     })
   })

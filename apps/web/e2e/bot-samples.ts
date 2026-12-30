@@ -33,6 +33,12 @@ import {
   type SignalLine,
 } from "@ktrader/core"
 import {
+  countMarket,
+  openPaperRecord,
+  type PaperRecord,
+  summaryOf,
+} from "@ktrader/core/go-live/paper-record"
+import {
   PAPER_RUN,
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
@@ -93,7 +99,7 @@ export const BOT_SCENES = [
   "new",
   /** File storage that does not answer. */
   "failed",
-  /** Twelve days into the 90-day paper run. No database. */
+  /** Four months into the paper run, with its first verdict. No database. */
   "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
@@ -114,6 +120,19 @@ export type BotScene = (typeof BOT_SCENES)[number]
 const WITH_REAL_MONEY: readonly BotScene[] = ["ready", "nokey", "live"]
 const sideOfScene = (scene: BotScene): BotSide =>
   WITH_REAL_MONEY.includes(scene) ? "real" : "paper"
+
+/** Ten orders a day for 120 days, which made 5 cents a contract or lost 4 in turns. */
+const sampleRecord = (openedTs: number): PaperRecord =>
+  Array.from({ length: 120 }, (_, day) => day).reduce((record, day) => {
+    const ts = openedTs + (day + 0.5) * 24 * HOUR
+    return countMarket(record, {
+      ts,
+      closeTs: ts,
+      orders: 10,
+      qty: 1_000 * CONTRACT,
+      pnl: (day % 2 === 0 ? 50 : -40) * DOLLAR,
+    })
+  }, openPaperRecord(openedTs))
 
 const isScene = (name: string): name is BotScene =>
   (BOT_SCENES as readonly string[]).includes(name)
@@ -502,6 +521,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
   problem: null,
   money: DEFAULT_MONEY,
   paperOpenedTs: 0,
+  paperRecord: null,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
   strategy: bodyHash(defaultPlan().rule),
   openEnds: true,
@@ -511,6 +531,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
 const {
   money: _money,
   paperOpenedTs: _openedTs,
+  paperRecord: _record,
   strategy: _strategy,
   openEnds: _openEnds,
   ...OLDER
@@ -701,7 +722,7 @@ async function writeScene(
   }
   if (scene === "proof") {
     await writeBotStatus(store, viewer, RUNNING)
-    const begun = BOT_SAMPLE_NOW - 12 * 24 * HOUR
+    const begun = BOT_SAMPLE_NOW - 120 * 24 * HOUR
     clock.now = begun
     const started = await sendCommand(tools, {
       kind: "paper_run",
@@ -720,10 +741,11 @@ async function writeScene(
       limits: PAPER_RUN_LIMITS,
       money: null,
       paperOpenedTs: begun,
-      cash: PAPER_RUN.bankroll + 310 * DOLLAR,
+      paperRecord: summaryOf(sampleRecord(begun)),
+      cash: PAPER_RUN.bankroll + 600 * DOLLAR,
       atRisk: 0,
       pnlToday: 45 * DOLLAR,
-      pnlTotal: 310 * DOLLAR,
+      pnlTotal: 600 * DOLLAR,
       feesTotal: 95 * DOLLAR,
       drawdown: 120 * DOLLAR,
       openOrders: [],

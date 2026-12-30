@@ -5,7 +5,7 @@ import { DEFAULT_MONEY } from "../money"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { DOLLAR } from "../units"
 import {
-  judgePaperRun,
+  hasOldLines,
   PAPER_RUN,
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
@@ -13,23 +13,9 @@ import {
   paperRunStart,
 } from "./paper-run"
 
-const DAY = 24 * 3_600_000
 const START = Date.UTC(2027, 0, 4, 15)
-const END = START + 90 * DAY
 
-const judge = (
-  day: number,
-  profit: number,
-  fall = 0
-): ReturnType<typeof judgePaperRun> =>
-  judgePaperRun({
-    startedTs: START,
-    now: START + day * DAY,
-    profit: profit * DOLLAR,
-    fall: fall * DOLLAR,
-  })
-
-describe("the plan of the 90-day run", () => {
+describe("the plan of the paper run", () => {
   it("is the rule on duty with 100 contracts in every order, frozen", () => {
     expect(PAPER_RUN_PLAN.rule).toEqual({
       ...EVERY_MINUTE,
@@ -49,7 +35,7 @@ describe("the plan of the 90-day run", () => {
     )
   })
 
-  it("has room for every turn of a window, and one loss that ends it", () => {
+  it("has room for every turn of a window, and no loss that ends it", () => {
     const { maxEntries, filters } = PAPER_RUN_PLAN.rule
     expect(maxEntries).toBe(
       (filters.secondsLeft.max - filters.secondsLeft.min) / 60 + 1
@@ -57,20 +43,23 @@ describe("the plan of the 90-day run", () => {
     expect(PAPER_RUN_LIMITS).toMatchObject({
       maxOrderContracts: 100,
       maxMarketLoss: 1_300 * DOLLAR,
-      maxDrawdown: 3_609 * DOLLAR,
+      maxOpenLoss: null,
+      maxDailyLoss: null,
+      maxTotalLoss: null,
+      maxDrawdown: null,
     })
-    // The whole account cannot be lost before the fall ends the run, so none of these comes first.
-    const { maxOpenLoss, maxDailyLoss, maxTotalLoss } = PAPER_RUN_LIMITS
-    for (const limit of [maxOpenLoss, maxDailyLoss, maxTotalLoss])
-      expect(limit).toBe(PAPER_RUN.bankroll)
-    // Nor does cash: two windows can be open for a moment, after the largest fall.
-    expect(PAPER_RUN.bankroll - PAPER_RUN.stopFall).toBeGreaterThan(
-      2 * PAPER_RUN_LIMITS.maxMarketLoss
+  })
+
+  it("knows a run that began with the lines of before", () => {
+    expect(hasOldLines({ limits: PAPER_RUN_LIMITS })).toBe(false)
+    const maxDrawdown = 3_609 * DOLLAR
+    expect(hasOldLines({ limits: { ...PAPER_RUN_LIMITS, maxDrawdown } })).toBe(
+      true
     )
   })
 })
 
-describe("the 90-day run in the bot's commands", () => {
+describe("the paper run in the bot's commands", () => {
   const plan = PAPER_RUN_PLAN
   const money = paperRunMoney(START)
 
@@ -93,61 +82,5 @@ describe("the 90-day run in the bot's commands", () => {
       expect(paperRunStart({ mode: "paper", plan, money, ...changes })).toBe(
         null
       )
-  })
-})
-
-describe("how the 90-day run stands", () => {
-  it("runs for 90 days and counts them down", () => {
-    expect(judge(0, 0)).toEqual({
-      state: "running",
-      endsTs: END,
-      daysLeft: 90,
-      toPass: 2_554 * DOLLAR,
-      toStop: 3_609 * DOLLAR,
-    })
-    expect(judge(0.5, 0).daysLeft).toBe(90)
-    expect(judge(1, 0).daysLeft).toBe(89)
-    expect(judge(89.99, 0)).toMatchObject({ state: "running", daysLeft: 1 })
-    expect(judge(90, 0).daysLeft).toBe(0)
-    expect(judge(200, 0).daysLeft).toBe(0)
-  })
-
-  it("does not pass before the end, however much it has made", () => {
-    expect(judge(89.99, 9_000)).toMatchObject({ state: "running", toPass: 0 })
-  })
-
-  it("passes at the end with the profit it needs, and misses a cent below", () => {
-    expect(judge(90, 2_554)).toMatchObject({ state: "passed", toPass: 0 })
-    expect(judge(90, 2_553.99)).toMatchObject({
-      state: "missed",
-      toPass: DOLLAR / 100,
-    })
-    expect(judge(90, -500).state).toBe("missed")
-  })
-
-  it("stops at the line, on any day and with any profit", () => {
-    expect(judge(3, -3_609, 3_609)).toMatchObject({
-      state: "stopped",
-      toStop: 0,
-    })
-    expect(judge(60, 5_000, 4_000)).toMatchObject({
-      state: "stopped",
-      toStop: 0,
-    })
-    expect(judge(90, 5_000, 3_609).state).toBe("stopped")
-  })
-
-  it("has stopped once not even the smallest order fits above the line", () => {
-    // 100 contracts at 2 cents.
-    expect(judge(3, 0, 3_607)).toMatchObject({
-      state: "running",
-      toStop: 2 * DOLLAR,
-    })
-    expect(judge(3, 0, 3_607.01).state).toBe("stopped")
-  })
-
-  it("never passes on a number that is broken", () => {
-    expect(judge(90, NaN).state).toBe("missed")
-    expect(judge(90, 5_000, NaN).state).toBe("stopped")
   })
 })

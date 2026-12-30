@@ -28,6 +28,7 @@ import {
   readBotControl,
   saveBotHistory,
   saveRule,
+  setBotLimits,
   setBotPlan,
   type Viewer,
   writeBotStatus,
@@ -146,8 +147,8 @@ const REAL_BOT = {
   openEnds: true,
 }
 
-/** A bot that says which paper account it trades with, as the 90-day run needs. */
-const TODAY = { ...REPORT, paperOpenedTs: 0 }
+/** A bot that says which paper account it trades with, as the paper run needs. */
+const TODAY = { ...REPORT, paperOpenedTs: 0, paperRecord: null }
 const START: BotCommand = { kind: "paper_run", starts: true }
 
 const COMMANDS: BotCommand[] = [
@@ -673,7 +674,7 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.money).toBeNull()
   })
 
-  it("starts the 90-day run at once, and goes on with it after a stop", async () => {
+  it("starts the paper run at once, and goes on with it after a stop", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
@@ -704,7 +705,7 @@ describe("a command", () => {
     )
   })
 
-  it("changes nothing about the 90-day run until the bot starts on its strategy", async () => {
+  it("changes nothing about the paper run until the bot starts on its strategy", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     valueOf(await sendCommand(tools, START))
@@ -759,7 +760,7 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
   })
 
-  it("ends the 90-day run when a strategy is assigned", async () => {
+  it("ends the paper run when a strategy is assigned", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     valueOf(await sendCommand(tools, START))
@@ -841,30 +842,32 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
   })
 
-  it("begins another 90-day run when the last one is over", async () => {
+  it("goes on with the paper run after a deep fall, and begins anew one with the lines of before", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     const openedTs = tools.clock.now
     const startOf = async () =>
       valueOf(await sendCommand(tools, START)).reading.control.money?.openedTs
     expect(await startOf()).toBe(openedTs)
-    // At the stop line, by the books of its own account.
-    const fallen = { pnlTotal: -3_608_000_000, drawdown: 3_608_000_000 }
-    tools.clock.now += MINUTE
-    // The books of the account before it say nothing.
-    await writeBotStatus(tools.store, owner, { ...TODAY, ...fallen })
-    expect(await startOf()).toBe(openedTs)
+    tools.clock.now += 200 * 24 * HOUR
     await writeBotStatus(tools.store, owner, {
       ...TODAY,
-      ...fallen,
+      pnlTotal: -5_000_000_000,
+      drawdown: 5_000_000_000,
       paperOpenedTs: openedTs,
     })
+    expect(await startOf()).toBe(openedTs)
+    await setBotLimits(tools.store, owner, tools.clock.now, {
+      ...PAPER_RUN_LIMITS,
+      maxDrawdown: 3_609_000_000,
+    })
     expect(await startOf()).toBe(tools.clock.now)
-    tools.clock.now += 90 * 24 * HOUR
-    expect(await startOf()).toBe(tools.clock.now)
+    expect((await readBotControl(tools.store, owner)).control.limits).toEqual(
+      PAPER_RUN_LIMITS
+    )
   })
 
-  it("starts no 90-day run with a bot that cannot keep one, or away from paper", async () => {
+  it("starts no paper run with a bot that cannot keep one, or away from paper", async () => {
     const tools = bench()
     expect(await sendCommand(tools, START)).toMatchObject({
       ok: false,

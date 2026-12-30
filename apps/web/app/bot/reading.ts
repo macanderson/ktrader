@@ -14,9 +14,9 @@ import {
   ruleOf,
   stopDistances,
 } from "@ktrader/core"
+import type { PaperRunSummary } from "@ktrader/core/go-live/paper-record"
 import {
-  judgePaperRun,
-  type PaperRunProgress,
+  hasOldLines,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
@@ -79,41 +79,42 @@ export const choosesSale = ({
   control.mode === "paper" &&
   status?.mode === "paper"
 
-/** The 90-day paper run as the page shows it. */
-export interface PaperRunReading extends PaperRunProgress {
+/** The paper run as the page shows it. */
+export interface PaperRunReading {
   /** False until the bot has opened the paper account of the run. Its books say nothing about the run before that. */
   isOpen: boolean
+  /** It began with the lines of before. The next start begins a new one. */
+  isOld: boolean
   /** After fees, since the account was opened. */
   profit: number
-  /** How far the profit is below its best point. */
-  fall: number
+  /** What was counted so far, and the verdicts. Null while the bot has counted nothing for this run. */
+  record: PaperRunSummary | null
 }
 
-/** Null while the bot's commands hold no 90-day run. */
-export function paperRunOf(
-  { control, status }: Pick<BotReading, "control" | "status">,
-  now: number
-): PaperRunReading | null {
+/** Null while the bot's commands hold no paper run. */
+export function paperRunOf({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): PaperRunReading | null {
   const startedTs = paperRunStart(control)
   if (startedTs === null) return null
   const isOpen = status?.mode === "paper" && status.paperOpenedTs === startedTs
-  const profit = isOpen ? status.pnlTotal : 0
-  const fall = isOpen ? status.drawdown : 0
+  const record = isOpen ? (status.paperRecord ?? null) : null
   return {
     isOpen,
-    profit,
-    fall,
-    ...judgePaperRun({ startedTs, now, profit, fall }),
+    isOld: hasOldLines(control),
+    profit: isOpen ? status.pnlTotal : 0,
+    record: record?.openedTs === startedTs ? record : null,
   }
 }
 
 /**
- * Whether the bot can keep a 90-day run. One that has not reported may be an older
+ * Whether the bot can keep a paper run. One that has not reported may be an older
  * one, which would trade the plan in the paper account there is.
  */
 export const keepsPaperRun = ({
   status,
-}: Pick<BotReading, "status">): boolean => status?.paperOpenedTs !== undefined
+}: Pick<BotReading, "status">): boolean => status?.paperRecord !== undefined
 
 const QUARTER_HOUR = 15 * 60_000
 /** The bot decides within five seconds of its turn. Its order needs a moment more. */

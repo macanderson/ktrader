@@ -168,7 +168,7 @@ describe("the Strategies page", () => {
     })
   })
 
-  it("says that the paper bot is on the 90-day run", async () => {
+  it("says that the paper bot is on the paper run", async () => {
     const store = blobStore()
     const tools = toolsFor("proof", store, () => Promise.resolve(null))
     await startPaperRun(store, tools.paper.viewer, NOW, true)

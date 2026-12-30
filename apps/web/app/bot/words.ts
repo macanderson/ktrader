@@ -25,10 +25,12 @@ import {
 } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
 import {
-  PAPER_RUN,
-  type PaperRunState,
-  paperRunStart,
-} from "@ktrader/core/go-live/paper-run"
+  lookAfter,
+  PAPER_LINES,
+  type PaperTotals,
+  type PaperVerdict,
+} from "@ktrader/core/go-live/paper-record"
+import { PAPER_RUN, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
 import {
   bodyHash,
@@ -44,6 +46,7 @@ import {
   cents,
   contracts,
   dayOfYear,
+  decimal,
   dollars,
   signedCents,
   timeOfDay,
@@ -222,65 +225,81 @@ export const OLD_LONGEST_ARM_MS = 31 * 24 * 3_600_000
 export const OLD_FOR_OPEN_ENDS =
   "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again."
 
-/** The same for the 90-day run. */
+/** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
-  "The bot on your server is an older version that cannot keep a 90-day run. Update the bot on its server, then start the run here."
+  "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."
 
-export const PAPER_RUN_STATES: Record<PaperRunState, string> = {
-  running: "Running",
+/** Money for one contract, in a formatter's price units. */
+const centsEach = (amount: number): number => amount / 100
+
+const count = (value: number): string => decimal(value, 0)
+
+/** What the run is, when it is judged, and what decides that. */
+export const PAPER_RUN_TERMS = `The bot buys ${PAPER_RUN.contracts} contracts in every minute that still looks cheap. The run is judged after ${count(lookAfter(0))}, ${count(lookAfter(1))} and ${count(lookAfter(2))} orders, and then after every ${count(lookAfter(2))}. It passes with more than ${cents(centsEach(PAPER_LINES.perContract), 2)} a contract after fees. A fall of ${dollars(PAPER_LINES.fall, 0)} from its best point is written down too. No verdict ends the run.`
+
+export const VERDICT_WORDS: Record<PaperVerdict["result"], string> = {
   passed: "Passed",
   missed: "Missed",
-  stopped: "Stopped",
+  fell: "Deep fall",
 }
 
-/** What the run is, what decides it, and what it does not say. */
-export const PAPER_RUN_TERMS = `The bot buys ${PAPER_RUN.contracts} contracts in every minute that still looks cheap. The run passes with a profit of ${dollars(PAPER_RUN.passProfit, 0)} or more after ${PAPER_RUN.days} days. It stops when it falls ${dollars(PAPER_RUN.stopFall, 0)} from its best point.`
+/** "+1.42¢ a contract, give or take 3.40¢". */
+export const eachWords = ({
+  perContract,
+  margin,
+}: Pick<PaperTotals, "perContract" | "margin">): string =>
+  perContract === null
+    ? "No contract yet"
+    : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
-/** How the 90-day run stands, and what it needs from the owner. A paragraph each. */
+/** A verdict as it was given: what it saw, and what the orders since the one before say by themselves. */
+export function verdictWords(verdict: PaperVerdict, isFirst: boolean): string[] {
+  const { orders, days, fall, since } = verdict
+  return [
+    `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,
+    ...(isFirst
+      ? []
+      : [
+          `The ${count(since.orders)} orders since the verdict before: ${eachWords(since)}.`,
+        ]),
+  ]
+}
+
+/** How far the run is from its next verdict. */
+const nextWords = ({ record }: PaperRunReading): string =>
+  record === null
+    ? "No order has its result yet"
+    : `${count(record.totals.orders)} of ${count(record.nextLook)} orders for the next verdict`
+
+/** What the run needs from the owner. A paragraph each. */
 export function paperRunWords(
-  { isOpen, state, endsTs, toStop }: PaperRunReading,
-  { permission, status }: Pick<BotReading, "permission" | "status">
+  { isOpen, isOld, profit }: PaperRunReading,
+  { permission }: Pick<BotReading, "permission">
 ): string[] {
-  const stillOpen =
-    isOpen && status !== null && status.positions.length > 0
-      ? ["The trades that are still open can change this."]
-      : []
-  switch (state) {
-    case "running":
-      return [
-        PAPER_RUN_TERMS,
-        ...(permission.ok
-          ? isOpen
-            ? []
-            : [
-                "Its paper account opens once everything the old one holds has its result.",
-              ]
-          : [
-              isOpen
-                ? "The bot is stopped. The days go on without a trade until you start it again."
-                : "Its paper account opens when you start the bot. The days count already.",
-            ]),
-        ...(isOpen && toStop < PAPER_RUN.contracts * DOLLAR
-          ? [
-              `Only ${dollars(toStop)} is left above the stop line. An order that could lose more is not sent, so most trades no longer fit.`,
-            ]
-          : []),
-      ]
-    case "passed":
-      return [
-        `It ended ${momentWords(endsTs)} with the profit it needed. Start the bot again to trade a strategy on paper, or for another 90 days.`,
-        ...stillOpen,
-      ]
-    case "missed":
-      return [
-        `It ended ${momentWords(endsTs)} without the profit it needed. Start the bot again to trade a strategy on paper, or for another 90 days.`,
-        ...stillOpen,
-      ]
-    case "stopped":
-      return [
-        "It fell to its stop line, so the bot switched itself off. Start the bot again to trade a strategy on paper, or for another 90 days.",
-      ]
-  }
+  if (isOld)
+    return [
+      "This run began with the lines of before, and it is not counted. Stop the bot and start the paper run again: that begins a new run in a new paper account.",
+    ]
+  const left = PAPER_RUN.bankroll + profit
+  return [
+    PAPER_RUN_TERMS,
+    ...(permission.ok
+      ? isOpen
+        ? []
+        : [
+            "Its paper account opens once everything the old one holds has its result.",
+          ]
+      : [
+          isOpen
+            ? "The bot is stopped. The run goes on when you start it again."
+            : "Its paper account opens when you start the bot.",
+        ]),
+    ...(isOpen && left < PAPER_RUN.contracts * DOLLAR
+      ? [
+          `Only ${dollars(left)} is left in its paper account, so most orders no longer fit. For a new account, start the bot on a strategy and then on the paper run again.`,
+        ]
+      : []),
+  ]
 }
 
 /**
@@ -381,7 +400,7 @@ export function headline(reading: Reported, now: number): Headline {
   }
 
   const stop = status.stopReason
-  say(runningWords(reading, now))
+  say(runningWords(reading))
   // The bot says only which rule it trades, and the line before this says that better.
   if (
     !note.startsWith("Trading the rule ") &&
@@ -460,13 +479,13 @@ export function strategyNow({
   }
 }
 
-/** "Learned odds 2: every minute": what a start trades when it is not the 90-day run. */
+/** "Learned odds 2: every minute": what a start trades when it is not the paper run. */
 export const startStrategyName = ({
   control,
 }: Pick<BotReading, "control">): string =>
   strategyName(
     bodyHash(
-      // The plan of the 90-day run ends with it. What was assigned before is not kept.
+      // The plan of the paper run ends with it. What was assigned before is not kept.
       (paperRunStart(control) === null ? control.plan : null)?.rule ??
         defaultPlan().rule
     )
@@ -480,13 +499,12 @@ export function runningWords(
   reading: Pick<
     BotReading,
     "control" | "controlProblem" | "permission" | "status"
-  >,
-  now: number
+  >
 ): string | null {
   const { control, controlProblem, permission, status } = reading
   if (controlProblem !== null && controlProblem !== "missing") return null
   const money = MODE_MONEY[control.mode]
-  const run = paperRunOf(reading, now)
+  const run = paperRunOf(reading)
   const isPaused = status?.state === "halted" && status.problem === DAY_PAUSE
   // It cannot trade. Its problem says why, and a start alone would not help.
   if (status?.state === "halted" && status.problem !== null && !isPaused)
@@ -495,12 +513,10 @@ export function runningWords(
     permission.ok &&
     (isPaused || status?.state === "running" || status?.state === "starting")
   if (run !== null) {
-    const left = `${run.daysLeft} of ${PAPER_RUN.days} days are left`
-    if (run.state !== "running")
-      return `The 90-day run is over: ${PAPER_RUN_STATES[run.state].toLowerCase()}.`
+    const next = nextWords(run)
     return isOn
-      ? `On the 90-day run, with ${money}. ${left}.`
-      : `The 90-day run is waiting. ${left}, and they go on without a trade until you start the bot.`
+      ? `On the paper run, with ${money}. ${next}.`
+      : `The paper run is waiting until you start the bot. ${next}.`
   }
   const { name, running } = strategyNow(reading)
   return isOn
@@ -636,7 +652,7 @@ export function actionWords(
           control.mode === "live" ? stakeWords(control) : null,
           paperRunStart(control) === null
             ? null
-            : `This ends the 90-day run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+            : `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null
             ? "Whether the key at Kalshi may trade shows only once the bot starts. If it may not, press Stop before you change the key."
@@ -644,16 +660,16 @@ export function actionWords(
           waitsForBot(reading, now),
         ]
       case "paper_run": {
-        const run = paperRunOf(reading, now)
+        const run = paperRunOf(reading)
         return [
-          ...(run?.state === "running"
+          ...(run !== null && !run.isOld
             ? [
-                `The bot goes on with the 90-day run in the same paper account. ${run.daysLeft} of ${PAPER_RUN.days} days are left.`,
+                `The bot goes on with the paper run in the same paper account. ${nextWords(run)}.`,
               ]
             : [
                 `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one on this page. The profit and your trading settings go with the old account. The trade record stays.`,
                 PAPER_RUN_TERMS,
-                "The rule, the trade size and the limits are fixed for the 90 days. They begin now, and days when the bot is stopped count too. No real money is involved.",
+                "The rule and the trade size are fixed. No real money is involved.",
               ]),
           knowsOpenEnds(reading.status)
             ? null
@@ -665,8 +681,8 @@ export function actionWords(
         return [
           "The bot opens nothing new, and every waiting order is canceled.",
           positionWords(control.flattenOnStop),
-          paperRunOf(reading, now)?.state === "running"
-            ? "The days of the 90-day run go on. The next start can go on with it."
+          paperRunOf(reading)?.isOld === false
+            ? "The next start can go on with the paper run."
             : null,
           nobody,
         ]
@@ -874,7 +890,7 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
           ? `Open a new paper account with ${dollars(command.money.bankroll)}`
           : "Change trading settings"
       case "paper_run":
-        return command.starts ? "Start the 90-day run" : "End the 90-day run"
+        return command.starts ? "Start the paper run" : "End the paper run"
       case "size":
         return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
       case "clear":

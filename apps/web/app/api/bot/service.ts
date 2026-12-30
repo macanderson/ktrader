@@ -712,14 +712,14 @@ async function carryOut(
     }
     case "limits":
       if (
-        paperRunOf(
-          { control: await controlNow(store, viewer), status: null },
-          now
-        )
+        paperRunOf({
+          control: await controlNow(store, viewer),
+          status: null,
+        }) !== null
       )
         throw new Refused(
           "paper_run",
-          "The limits of the 90-day run are fixed. They can be changed again once the bot is started on a strategy."
+          "The limits of the paper run are fixed. They can be changed again once the bot is started on a strategy."
         )
       await mustKnowOpenLimits(tools, command.limits)
       await setBotLimits(store, viewer, now, command.limits)
@@ -740,11 +740,10 @@ async function carryOut(
     case "paper_run": {
       const control = await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
-      const paperRun = paperRunOf({ control, status }, now)
       if (control.mode !== "paper")
         throw new Refused(
           "not_paper",
-          `The 90-day run is for paper money, and this bot is set to trade with ${control.mode === "live" ? "real money" : MODE_WORDS[control.mode]}.`
+          `The paper run is for paper money, and this bot is set to trade with ${control.mode === "live" ? "real money" : MODE_WORDS[control.mode]}.`
         )
       const problem = planProblem(PAPER_RUN_PLAN)
       if (problem !== null) throw new Refused("bad_plan", problem)
@@ -754,7 +753,8 @@ async function carryOut(
         store,
         viewer,
         now,
-        paperRun?.state !== "running",
+        // One that began with the lines of before is begun anew all the same.
+        false,
         knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS
       )
       break

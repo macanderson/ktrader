@@ -108,7 +108,7 @@ export const doneWords = (
       case "arm":
         return `The bot is started. It may trade ${untilWords(reading.control)}.`
       case "paper_run":
-        return "The bot is started on the 90-day run."
+        return "The bot is started on the paper run."
       case "assign":
         return !reading.permission.ok
           ? `${startStrategyName(reading)} is assigned. The next start trades it.`

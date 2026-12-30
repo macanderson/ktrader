@@ -121,13 +121,13 @@ export function NotNow() {
   )
 }
 
-/** What a start trades: the strategy that is assigned, or the 90-day paper run. */
+/** What a start trades: the strategy that is assigned, or the paper run. */
 type Runs = "strategy" | "paper_run"
 
 /**
  * One start and one stop. Each opens a dialog that says what it will do, and only
  * its button there gives the command. A start on paper chooses between the assigned
- * strategy and the 90-day run. Whether a stop also sells is chosen in its dialog, on
+ * strategy and the paper run. Whether a stop also sells is chosen in its dialog, on
  * paper only.
  */
 export function BotActions({
@@ -157,9 +157,9 @@ export function BotActions({
     forget()
     setDone(null)
     setSells(control.flattenOnStop)
-    // A 90-day run that is under way goes on, unless something else is chosen.
+    // A paper run that is under way goes on, unless something else is chosen.
     setRuns(
-      paperRunOf(reading, now)?.state === "running" ? "paper_run" : "strategy"
+      paperRunOf(reading) === null ? "strategy" : "paper_run"
     )
     setOpen(action)
   }
@@ -225,7 +225,7 @@ export function BotActions({
               }
               choices={[
                 { value: "strategy", label: startStrategyName(reading) },
-                { value: "paper_run", label: "The 90-day run" },
+                { value: "paper_run", label: "The paper run" },
               ]}
             />
           )}

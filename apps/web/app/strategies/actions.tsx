@@ -86,7 +86,7 @@ function useRequest() {
 
 /**
  * A button for each bot that puts this strategy on duty there, or a word that it is.
- * The paper bot asks once more while it is on the 90-day run, because that ends with it.
+ * The paper bot asks once more while it is on the paper run, because that ends with it.
  */
 export function AssignButtons({
   strategy,
@@ -149,9 +149,9 @@ export function AssignButtons({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>End the 90-day run?</DialogTitle>
+            <DialogTitle>End the paper run?</DialogTitle>
             <DialogDescription>
-              The paper bot is on the 90-day run, which trades one frozen rule.
+              The paper bot is on the paper run, which trades one frozen rule.
               Another strategy ends that run, which cannot be taken up again,
               and opens a new paper account with{" "}
               {dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.

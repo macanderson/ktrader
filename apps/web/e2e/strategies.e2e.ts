@@ -104,7 +104,7 @@ test.describe("Strategies", () => {
     await expect(page).toHaveURL(/\/strategies$/)
   })
 
-  test("asks before another strategy ends the 90-day run", async ({
+  test("asks before another strategy ends the paper run", async ({
     page,
     context,
   }) => {
@@ -114,7 +114,7 @@ test.describe("Strategies", () => {
     })
     await button.click()
     const dialog = page.getByRole("dialog")
-    await expect(dialog).toContainText("End the 90-day run?")
+    await expect(dialog).toContainText("End the paper run?")
     await dialog.getByRole("button", { name: "Not now" }).click()
     await expect(dialog).toBeHidden()
     await button.click()

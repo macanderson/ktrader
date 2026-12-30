@@ -83,10 +83,10 @@ import {
   withTurn,
 } from "@ktrader/core"
 import {
-  judgePaperRun,
-  PAPER_RUN,
-  paperRunStart,
-} from "@ktrader/core/go-live/paper-run"
+  openPaperRecord,
+  summaryOf,
+} from "@ktrader/core/go-live/paper-record"
+import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
 import {
@@ -175,6 +175,7 @@ import {
 import type { RunGain } from "./books"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
+import { recordWith } from "./paper-record"
 import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
 import type { Books, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
@@ -370,12 +371,6 @@ const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
   demo: "the demo exchange",
   live: "real money",
-}
-
-/** Why the 90-day paper run ends. Whether it passed is known once everything it holds has its result, so the note does not say. */
-const PAPER_RUN_NOTES = {
-  expired: `The ${PAPER_RUN.days} days of the run are over.`,
-  drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
 }
 
 /** Not a stop either: the bot starts by itself after that. */
@@ -1496,6 +1491,7 @@ export class Trader {
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       draft.shares = shares
       this.credit(look, before, gains)
+      this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
       const spec = draft.markets[ticker]
@@ -1514,6 +1510,22 @@ export class Trader {
           gains.length === 1 ? gains[0]?.runId : undefined
         )
     }
+  }
+
+  /** Counts a finished market to the paper run. A verdict is told once it is saved. */
+  private countForRecord(look: Look, ticker: string): void {
+    const { draft, now } = look
+    const given = draft.paperRecord?.verdicts.length ?? 0
+    draft.paperRecord = recordWith(draft, ticker, now)
+    for (const { result, orders } of draft.paperRecord?.verdicts.slice(given) ??
+      [])
+      look.after.push(() => {
+        this.say(
+          "info",
+          "paper_verdict",
+          `The paper run was judged after ${orders} orders: ${result}. It goes on.`
+        )
+      })
   }
 
   /* The run */
@@ -1592,19 +1604,6 @@ export class Trader {
         )
       if (loss !== null && loss !== "daily_loss")
         return this.endRun(look, loss, STOP_NOTES[loss])
-      const startedTs = paperRunStart(control)
-      if (startedTs !== null) {
-        const { state } = judgePaperRun({
-          startedTs,
-          now,
-          profit: totalPnl(draft.account),
-          fall: drawdown(draft.account),
-        })
-        if (state !== "running") {
-          const reason = state === "stopped" ? "drawdown" : "expired"
-          return this.endRun(look, reason, PAPER_RUN_NOTES[reason])
-        }
-      }
       if (doubt)
         return this.endRun(
           look,
@@ -1663,7 +1662,7 @@ export class Trader {
     this.closeRun(look)
     const behaviour = this.checksumOf(rule, "r2-")
     const { account, run: last } = draft
-    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
+    // The paper run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
     const goesOn =
       paperRunStart(this.control) !== null &&
       last?.mode === "paper" &&
@@ -1834,6 +1833,10 @@ export class Trader {
     }
     this.closeRun(look)
     draft.paperOpenedTs = openedTs
+    draft.paperRecord =
+      paperRunStart(this.control) === openedTs
+        ? openPaperRecord(openedTs)
+        : null
     this.takeBooks(look, openAccount(bankroll))
     look.after.push(() => {
       this.say(
@@ -2836,6 +2839,7 @@ export class Trader {
       unsold: this.unsoldWords(saved, now),
       money: moneyOf(this.control),
       paperOpenedTs: saved.paperOpenedTs,
+      paperRecord: saved.paperRecord && summaryOf(saved.paperRecord),
       prices: {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,

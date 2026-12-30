@@ -11,6 +11,7 @@
  * make in the same way (may it trade, is the rule the frozen one, what did a
  * signal cost).
  */
+import type { PaperRunSummary } from "./go-live/paper-record"
 import type { MarketView } from "./engine"
 import { combine } from "./learning/trust"
 import type { Trust } from "./learning/trust"
@@ -761,8 +762,10 @@ export interface BotStatusDetails {
   pnlRun?: Micros
   /** The settings that size its trades, null when the size in the rule does. A bot that leaves this out does not know these settings and cannot read commands that have them. */
   money?: BotMoney | null
-  /** `openedTs` of the money settings that its paper account was opened with, 0 for an account that nobody asked for. A bot that leaves this out cannot keep a 90-day run. */
+  /** `openedTs` of the money settings that its paper account was opened with, 0 for an account that nobody asked for. */
   paperOpenedTs?: number
+  /** The paper run as counted so far, with its verdicts. Null while the paper account is not one of a run. A bot that leaves this out cannot keep a run. */
+  paperRecord?: PaperRunSummary | null
   /** Where the prices come from that it decides on and fills against. */
   prices?: BotPrices
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
