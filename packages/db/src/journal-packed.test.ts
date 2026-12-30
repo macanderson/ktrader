@@ -1,5 +1,6 @@
 import type { Prediction } from "@ktrader/core"
 import { getTableColumns } from "drizzle-orm"
+import type { PgTable } from "drizzle-orm/pg-core"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
@@ -629,7 +630,7 @@ describe("the columns of the packed files", () => {
   it.each(Object.entries({ predictions, tierResults, whaleOrders }))(
     "are those of %s",
     (name, table) => {
-      const columns = Object.entries(getTableColumns(table)).map(
+      const columns = Object.entries(getTableColumns(table as PgTable)).map(
         ([key, column]) => `${key} ${column.getSQLType()}`
       )
       expect(
