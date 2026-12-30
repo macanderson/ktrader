@@ -206,9 +206,11 @@ it is no new try.
   fill a cent worse. The second is worked out on the trades, because the rule decided on
   the price it saw.
 
-`runBacktest` keeps only its newest 200 trades, so the checks replay the markets themselves
-(`everyTrade`), the way `runBacktest` does, and a test holds the two together. With one run
-on signals a day old the checks take about three times as long as the backtest.
+`runBacktest` keeps only its newest 200 trades. The checks need all of them and take them
+from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals
+has a replay of its own (`replayOn`), because it keeps the trust that the real markets
+earned, and a test holds the two together. With one run on signals a day old the checks
+take about three times as long as the backtest.
 
 `runBacktest` takes no period and reports no progress, on purpose:
 

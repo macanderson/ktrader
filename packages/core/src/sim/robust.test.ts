@@ -9,7 +9,8 @@ import type { Rule } from "../rule"
 import { WHOLE_CENTS } from "../ticks"
 import { CENT, CONTRACT } from "../units"
 import type { Micros } from "../units"
-import { runBacktest } from "./backtest"
+import { DEFAULT_ACCOUNT } from "../account"
+import { replayRun, runBacktest } from "./backtest"
 import type { BacktestInput } from "./backtest"
 import {
   edgeOverTime,
@@ -17,6 +18,7 @@ import {
   fadingOf,
   luckOf,
   readsSignals,
+  replayOn,
   runChecks,
   settledAgain,
   standingAmong,
@@ -139,13 +141,17 @@ const steady = (
     ])
   )
 
-describe("everyTrade", () => {
-  /** The same trades as `runBacktest` made, and all of them. */
+describe("everyTrade and replayOn", () => {
+  /**
+   * The same trades as `runBacktest` made, and all of them. And the same again
+   * when the run's own markets are traded in place of themselves.
+   */
   const expectTheSame = (input: BacktestInput): BacktestTrade[] => {
     const result = runBacktest(input)
     const trades = everyTrade(input)
     expect(summarize(trades)).toEqual(result.all)
     expect(trades.slice(-result.trades.length)).toEqual(result.trades)
+    expect(replayOn(input, replayRun(input).markets)).toEqual(trades)
     return trades
   }
 
@@ -238,6 +244,40 @@ describe("everyTrade", () => {
     })
     expect(() => everyTrade(backwards)).toThrow(/zero or more/)
     expect(() => runBacktest(backwards)).toThrow(/zero or more/)
+    for (const input of [wrongKind, backwards])
+      expect(() => replayOn(input, daily)).toThrow(
+        (() => {
+          try {
+            runBacktest(input)
+          } catch (error) {
+            return (error as Error).message
+          }
+          return "runBacktest did not refuse"
+        })()
+      )
+  })
+
+  it("leaves the money of a run out", () => {
+    const input = inputOf(ruleWith(), daily)
+    const trades = everyTrade(input)
+    expect(everyTrade({ ...input, account: DEFAULT_ACCOUNT })).toEqual(trades)
+    // An account that cannot trade stops the result in dollars, and no trade of the rule.
+    const broke = { ...input, account: { ...DEFAULT_ACCOUNT, start: 0 } }
+    expect(() => runBacktest(broke)).toThrow(/some money/)
+    expect(everyTrade(broke)).toEqual(trades)
+  })
+
+  it("trades other markets with the trust that the real ones earned", () => {
+    const input = inputOf(byBothOdds, informed)
+    const real = everyTrade(input)
+    const madeUp = withOldSignals(informed)
+    // Learned on signals that say nothing, the trust is gone and the rule with it.
+    const learnedAgain = everyTrade(inputOf(byBothOdds, madeUp))
+    expect(learnedAgain.length).toBeLessThan(real.length * 0.2)
+    // With the trust of the real markets it trades about as often as before.
+    const trusted = replayOn(input, madeUp)
+    expect(trusted.length).toBeGreaterThan(real.length * 0.7)
+    expect(trusted.length).toBeLessThan(real.length * 1.3)
   })
 })
 
@@ -330,6 +370,7 @@ describe("luckOf", () => {
   it("loses the fees on average, and nothing else", () => {
     const trades = everyTrade(inputOf(ruleWith(), daily))
     const luck = luckOf(trades, createRandom(1), 2_000)
+    expect(luck).toMatchObject({ held: 60, qty: 60 * CONTRACT })
     expect(luck.real).toBe(40 * WIN + 20 * LOSS)
     // 60 fair bets of 50¢ each: one standard deviation of their sum is $3.87.
     expect(luck.middle).toBeGreaterThan(-60 * FEE - 500_000)
@@ -347,6 +388,8 @@ describe("luckOf", () => {
       runs: 10,
       rank: 11,
       beaten: 0,
+      held: 0,
+      qty: 2 * CONTRACT,
       real: -240_000,
       low: -240_000,
       middle: -240_000,
@@ -532,6 +575,17 @@ describe("withOldSignals", () => {
     expect(sdOf(1)).toEqual([null, null, -2])
     expect(sdOf(7)).toEqual([null, null, 7])
     expect(sdOf(6)).toEqual([null, 7, null])
+  })
+
+  it("never reads signals from later days", () => {
+    expect(() => withOldSignals([yesterday, today], -1)).toThrow(
+      "Old signals are zero or more days old."
+    )
+    expect(() => withOldSignals([yesterday, today], NaN)).toThrow(
+      /zero or more/
+    )
+    // Zero days old are a market's own signals, moved by nothing.
+    expect(withOldSignals([yesterday], 0)).toEqual([yesterday])
   })
 
   it("finds the earlier market among everything at hand", () => {
@@ -963,6 +1017,12 @@ describe("runChecks", () => {
       stats: runBacktest(withLaterFills(input, 30_000)).all,
     })
     expect(harder.worse.stats.net).toBeCloseTo(checks.real.net - 5 * CENT, 6)
+  })
+
+  it("is the same whatever money the run has", () => {
+    expect(runChecks({ ...input, account: DEFAULT_ACCOUNT })).toEqual(checks)
+    const broke = { ...input, account: { ...DEFAULT_ACCOUNT, start: 0 } }
+    expect(runChecks(broke)).toEqual(checks)
   })
 
   it("gives the same answers for the same seed, as plain data", () => {
