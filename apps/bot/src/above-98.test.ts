@@ -1,13 +1,13 @@
 /** The favorites above 98¢ in the bot, alone and beside the first favorites. */
 import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { CONTRACT } from "@ktrader/core"
-import { ABOVE_98 } from "@ktrader/core/rules/above-98"
+import { ABOVE_98, ABOVE_98_BID_FIRST } from "@ktrader/core/rules/above-98"
 import { FAVORITES_PAY_MORE } from "@ktrader/core/rules/favorites"
 import { describe, expect, it } from "vitest"
 
 import { partOf } from "./legs"
 import { bench, market, OPEN } from "./testing/bench"
-import { HALF_KELLY, linesOf, runBoth } from "./testing/replay-compare"
+import { filled, HALF_KELLY, linesOf, runBoth } from "./testing/replay-compare"
 import { madeUpDays } from "./testing/replay-markets"
 
 const SERIES = { updown: "BTC15" } as const
@@ -147,13 +147,12 @@ it("buys once in a window and again in the next one", async () => {
   ])
 })
 
-// `parity.test.ts` cannot hold this rule to its backtest: on its days nothing costs more than 98¢.
-it("sends in the bot what its backtest shows", async () => {
+/** Eight windows. From the eighth minute on UP is offered at 98.6¢, the night's odds say 99.5%, and UP wins. */
+function daysAbove98(bid: number) {
   const days = madeUpDays({ seed: 1, windows: 8 })
-  /** From the eighth minute on UP costs 98.6¢, the night's odds say 99.5%, and UP wins. */
   const traded = days.traded.map((one) => ({
     ...one,
-    bid: one.bid.map((_, bar) => (bar < 7 ? 5_000 : 9_850)),
+    bid: one.bid.map((_, bar) => (bar < 7 ? 5_000 : bid)),
     ask: one.ask.map((_, bar) => (bar < 7 ? 5_100 : 9_860)),
     result: "yes" as const,
     nightly: {
@@ -162,14 +161,33 @@ it("sends in the bot what its backtest shows", async () => {
       lastWindowSd: one.lastWindowSd,
     },
   }))
-  const all = [...days.all.slice(0, -traded.length), ...traded]
-  const { backtest, bot } = await runBoth(
-    { all, traded },
-    ABOVE_98,
-    HALF_KELLY,
-    { between: "line" }
-  )
-  expect(bot.orders).toHaveLength(traded.length)
+  return { all: [...days.all.slice(0, -traded.length), ...traded], traded }
+}
+
+// `parity.test.ts` cannot hold this rule to its backtest: on its days nothing costs more than 98¢.
+it("sends in the bot what its backtest shows", async () => {
+  const days = daysAbove98(9_850)
+  const { backtest, bot } = await runBoth(days, ABOVE_98, HALF_KELLY, {
+    between: "line",
+  })
+  expect(bot.orders).toHaveLength(days.traded.length)
   expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+  expect(bot.end).toBe(backtest.account.end)
+}, 240_000)
+
+it("bids 98.5¢ first in its second version, buys once in a window, and ends as its backtest does", async () => {
+  // 98.3¢ is the best bid of the others, so the bot stands alone.
+  const days = daysAbove98(9_830)
+  const { backtest, bot } = await runBoth(days, ABOVE_98_BID_FIRST, HALF_KELLY)
+  // One bid and one order for what it left, in each window.
+  expect(bot.orders.map(({ price }) => price)).toEqual(
+    days.traded.flatMap(() => [9_850, 9_910])
+  )
+  expect(filled(bot.orders).map(({ filledAt }) => filledAt)).toEqual(
+    days.traded.map(() => 9_860)
+  )
+  const prices = (orders: typeof backtest.orders) =>
+    orders.map(({ ticker, price, qty }) => [ticker, price, qty])
+  expect(prices(bot.orders)).toEqual(prices(backtest.orders))
   expect(bot.end).toBe(backtest.account.end)
 }, 240_000)
