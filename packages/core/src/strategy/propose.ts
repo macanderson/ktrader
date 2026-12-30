@@ -7,6 +7,11 @@
  * can take a place as it is. Two strategies of a set are made to stand side by side, and
  * more edge on a contract of one says nothing against the other.
  *
+ * Some versions of one strategy are made to stand side by side too: `learned-odds@13` buys
+ * the small edges that `learned-odds@12` leaves. So a version only takes the place of one
+ * with the same highest edge, and never one whose edges another place buys on the same
+ * series: both would then buy the same signal, with twice the stake (`edgesOf`).
+ *
  * The bar, on every series that the place trades. It is `beats` below. An agent set it, by
  * what the owner asked for on 30 December 2026: profits soon, with a reasonable number of
  * checks and not an overly cautious one.
@@ -82,6 +87,22 @@ export interface ProposeInput<
 /** The window that has to show an edge beyond its margin, the longer one that has to agree, and the short one that may not speak against it. */
 export const PROPOSAL_DAYS = { bar: 28, agrees: 90, fades: 7 } as const
 
+/** The edges in cents that a rule buys, from the least one up to below the highest. Null for a rule that goes by no edge. */
+const edgesOf = ({ entry }: Rule): { least: number; highest: number } | null =>
+  entry.kind === "edge"
+    ? { least: entry.minEdge, highest: entry.maxEdge ?? Infinity }
+    : null
+
+/** Whether one can stand in for the other: small edges only for small edges. */
+const isSameKind = (one: Rule, other: Rule): boolean =>
+  edgesOf(one)?.highest === edgesOf(other)?.highest
+
+/** Whether two rules of one strategy could buy the same signal. Yes where nobody can tell. */
+function wantTheSame(one: Rule, other: Rule): boolean {
+  const [a, b] = [edgesOf(one), edgesOf(other)]
+  return !a || !b || (a.least < b.highest && b.least < a.highest)
+}
+
 /** See the top of the file. */
 function beats(
   to: readonly RecentEdge[],
@@ -118,7 +139,7 @@ const made = (series: SwapProposal["series"]): number =>
  * At most one proposal for a place: the version of its strategy that made the most in the
  * last 28 days, of those that reach the bar on every series of the place. None for a rule
  * that is not in the catalog, for a place without a named series, and for a version that
- * the bot trades on one of these series already.
+ * would buy what another place buys on one of these series.
  */
 export function proposeSwaps<Version extends ProposalVersion>({
   places,
@@ -131,17 +152,19 @@ export function proposeSwaps<Version extends ProposalVersion>({
   for (const place of places) {
     const from = byHash.get(place.hash)
     if (!from || place.series.length === 0) continue
-    const taken = new Set(
-      places
-        .filter(({ series }) =>
-          series.some((one) => place.series.includes(one))
-        )
-        .map(({ hash }) => hash)
-    )
+    const beside = places
+      .filter(
+        (other) =>
+          other !== place &&
+          other.series.some((one) => place.series.includes(one))
+      )
+      .flatMap(({ hash }) => byHash.get(hash) ?? [])
+      .filter(({ strategyId }) => strategyId === from.strategyId)
     let best: SwapProposal<Version> | null = null
     for (const to of catalog) {
-      if (to.strategyId !== from.strategyId || taken.has(to.hash)) continue
-      if (!canTrade(to.rule)) continue
+      if (to.strategyId !== from.strategyId || to.hash === from.hash) continue
+      if (!isSameKind(from.rule, to.rule) || !canTrade(to.rule)) continue
+      if (beside.some(({ rule }) => wantTheSame(rule, to.rule))) continue
       const series = place.series.flatMap((one) => {
         const [now, then] = evidence(from.hash, to.hash, one) ?? []
         return now && then && beats(then, now)

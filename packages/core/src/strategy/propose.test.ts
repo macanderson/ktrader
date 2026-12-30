@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { BacktestStats } from "../backtest"
+import type { Rule } from "../rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { COMPARE_DAYS, COMPARE_TRADES } from "./compare"
 import {
@@ -137,6 +138,48 @@ describe("what the last days propose", () => {
       { legId: null, hash: ON_DUTY.hash, series: [] },
     ])
       expect(propose(tests, { places: [place] })).toEqual([])
+  })
+
+  it("keeps a rule for small edges and the main rule beside it from buying the same signal", () => {
+    const edges = (minEdge: number, maxEdge?: number): Rule => ({
+      ...LEARNED_ODDS,
+      entry: { kind: "edge", odds: "blended", minEdge, maxEdge },
+    })
+    const [main, small, wide, better] = [
+      version("learned-odds@12", "learned-odds", edges(1)),
+      version("learned-odds@13", "learned-odds", edges(0.5, 1)),
+      version("learned-odds@9", "learned-odds", edges(0.5)),
+      version("learned-odds@14", "learned-odds", edges(1)),
+    ]
+    const at = (legId: string, { hash }: ProposalVersion, series: string) => ({
+      legId,
+      hash,
+      series: [series],
+    })
+    const swaps = (
+      catalog: ProposalVersion[],
+      places: ReturnType<typeof at>[]
+    ) =>
+      proposeSwaps({
+        places,
+        catalog,
+        canTrade: () => true,
+        // Whatever is not on duty looks better.
+        evidence: () => [WEAKER, test()],
+      }).map(({ legId, to }) => [legId, to.id])
+    const both = [at("main", main, "KXBTC15M"), at("small", small, "KXBTC15M")]
+    // The wide one buys what both of them buy.
+    expect(swaps([main, small, wide], both)).toEqual([])
+    // One for the same edges as the main rule takes its place, and only its place.
+    expect(swaps([main, small, wide, better], both)).toEqual([
+      ["main", better.id],
+    ])
+    // With the main rule alone there is nothing that the wide one could buy twice.
+    expect(swaps([main, small, wide], [both[0]!])).toEqual([["main", wide.id]])
+    // Nor on another coin.
+    expect(
+      swaps([main, wide], [both[0]!, at("eth", wide, "KXETH15M")])
+    ).toContainEqual(["main", wide.id])
   })
 
   it("asks every series of a place, and leaves alone what another place trades there", () => {

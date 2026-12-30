@@ -105,6 +105,34 @@ describe("the proposals for a bot", () => {
     })
   })
 
+  it("never lets the small edges of our best setup buy what its main rule buys", () => {
+    const [main, small] = [
+      versionOf("learned-odds@12"),
+      versionOf("learned-odds@13"),
+    ]
+    const found = proposalsFor(
+      "real",
+      reading({
+        kind: "set",
+        legs: [
+          leg("btc", main.rule, "KXBTC15M"),
+          leg("small", small.rule, "KXBTC15M"),
+        ],
+      }),
+      // Every other version looks better than both.
+      () => [test(15), test(16)]
+    )
+    expect(found.map(({ from }) => from)).toEqual([
+      expect.stringContaining("Learned odds 12"),
+    ])
+    const [to] = found
+    const [, id] = /Learned odds (\d+)/.exec(to?.to ?? "") ?? []
+    const { entry } = versionOf(`learned-odds@${id}`).rule
+    expect(entry).toMatchObject({ kind: "edge" })
+    // From where the small edges end.
+    expect(entry.kind === "edge" && entry.minEdge).toBeGreaterThanOrEqual(1)
+  })
+
   it.each<[string, ProposalReading | null]>([
     ["a bot that could not be read", null],
     [

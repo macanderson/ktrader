@@ -393,6 +393,8 @@ a longer test makes more for that alone.
   many versions also looks better than it is, so expect less than the proposal says.
 - **What it never proposes:** a strategy that the bot does not trade, one less, another coin,
   or another share. Two strategies of a set stand side by side and do not replace each other.
+  Nor does a version that would buy the edges that another part of the set buys on the same
+  coin: `learned-odds@13` stays behind the main rule.
 - **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). Agents read the same proposals in
