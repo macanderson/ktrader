@@ -138,7 +138,8 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a paper run                                                           |
 | `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                                                                               |
 | `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a paper run                                                                                                    |
-| `startOver(store, owner, now, rule)`                           | Paper only, as one change: a new account with `DEFAULT_MONEY` and `PAPER_LIMITS`, the rule on duty, and the bot on until its owner stops it. Ends the run that is on, a paper run too |
+| `assignSet(store, owner, now, legs)`                           | Several strategies, each on its series with its share of the stake. A bot goes on with them the way it does after `assignRule`                                                        |
+| `startOver(store, owner, now, plan)`                           | Paper only, as one change: a new account with `DEFAULT_MONEY` and `PAPER_LIMITS`, the plan on duty, and the bot on until its owner stops it. Ends the run that is on, a paper run too |
 | `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                                                                              |
 | `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                                                                            |
 | `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                                                                          |
@@ -148,9 +149,13 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
 The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
-sends `startOver` with one click. Its strategy is the first of `BEST_VERSIONS` in
-`packages/core/src/strategy/catalog.ts` that the bot's engine can trade (`bestFor`). The card is
-gone while the bot runs exactly that. To offer a better strategy, put its id first in that list.
+offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`, our best first.
+Each has a button that sends `start_over` with the strategies that the card shows, so one click
+opens one new account that all of them trade. `planOfSetup` in `apps/web/app/bot/setups.ts` takes
+of each strategy the first version that the bot's engine can trade (`bestFor`). A setup that this
+bot cannot trade has no button, and the card says that a newer bot trades it. While the bot runs
+one of the setups, the card is under the tab "Setup" and marks that one. To offer another setup,
+add it to the list. To offer a better version, put its id first in the `versions` of its strategy.
 
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
