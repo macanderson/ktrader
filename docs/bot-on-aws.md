@@ -122,7 +122,9 @@ sudo ktrader-bot status
 - It says `Took the lease.` and `Prices arrive live from Kalshi.` When
   Kalshi does not accept the key, a line says so instead.
 - What the installation said is in `/var/log/cloud-init-output.log`.
-- Memory: `sudo docker stats --no-stream`. The container may use 768 MB.
+- Memory: `sudo docker stats --no-stream`. The container may use 768 MB. While the
+  server learns in place of the web app, about 230 MB of that go to the process that
+  does it.
 
 Then start the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.
@@ -293,8 +295,10 @@ each event. Each message names the bot, the one with real money or the one on pa
 | a scheduled job of the web app needs a look                   | A job is late, the database fills up, or the web app does not answer. See "The jobs and the recorder"                                  | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the recorder needs a look                                     | It records nothing, or it names a problem                                                                                              | The same place                                                                                      |
 | the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                           | Nothing                                                                                             |
-| what the bots have learned is old or gone                     | Nothing was learned for a day and a half about contracts that a bot trades. The bot trades on with the old weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
+| the bot's server learns in place of the web app               | A job of the web app has not worked for a day and a half. The server learns what the bots trade by. Needs no parameter                 | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| the web app learns again                                      | Its scheduled jobs work again, and the server has stopped learning in their place                                                      | Nothing                                                                                             |
 | ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of the two bots has been silent for five minutes, or the server is gone                                           | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | OK: ... `NoHeartbeat` ...                                     | From AWS itself: both show signs of life again                                                                                         | Nothing                                                                                             |
 

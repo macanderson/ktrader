@@ -825,6 +825,25 @@ On paper, an order that waited ends with the process that placed it, because
 the paper exchange lives inside that process. The next shift sees it as
 canceled and the rule places a new one.
 
+## Learning in place of the web app
+
+What the bots trade by comes from the web app's minute job and nights job (`docs/jobs.md`).
+When that is four hours late, the bot starts a process that learns it with the same
+functions (`runSelfLearning` in `packages/live/src/jobs/self-learning.ts`), only for the
+series and coins that this bot trades. A turn takes 400 seconds at most. The next one comes
+two minutes later while there is more to learn, and otherwise when something is four hours
+late again. `apps/bot/src/self-learning.ts` decides when, by what the bot reads every minute
+anyway: while the jobs work, nothing more is read and nothing starts.
+
+The process (`self-learning-process.ts`) has the file store's token and no other secret. It
+is last in line for the processor and the first to go when the container's memory runs out.
+It reads Kalshi's public API from the bot's address at the pace of the jobs, a tenth of what
+Kalshi allows an address. The bot ends it when a turn takes too long, and it ends with the
+bot. Whatever happens to it, the bot trades on with what was learned last and says so in its
+log, once an hour at most. It takes the lease of the jobs and writes what they would have
+written: nothing is learned twice, and a version of the bot from before there was such a
+process reads it like the rest.
+
 ## The signal log
 
 Every line is one JSON object: `{seq, prev, hash, line}`. `seq` counts from 1
@@ -1264,6 +1283,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
+| `*self-learning*.test.ts`         | Learning in place of the web app: when, a week of it, a process that crashes or hangs, orders at the same looks   |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
 | `paper-gateway.test.ts`           | Paper fills are never better than the price on offer                                                              |

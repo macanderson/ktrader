@@ -17,8 +17,8 @@ owner does when an alarm goes off. The details of each part are in its own docum
 | Prices and orders  | Kalshi. Kraken and Bitstamp for prices | Everything                                 |
 
 The bot needs the server, the Blob store and Kalshi to trade. It goes on without the
-web app, without the database and without the jobs. Without the jobs it trades on what
-was learned last.
+web app, without the database and without the jobs. When the jobs do not learn, its server
+does it for what the bots trade ("Learning in place of the web app" in `docs/bot.md`).
 
 ## What watches what
 
@@ -103,6 +103,7 @@ be a wrong clock.
 | ----------------------------------- | --------------------------------------------------------------------------------------- |
 | A run fails or is cut off           | The next one goes on where it stopped. Every step can be repeated                       |
 | Two runs of one job overlap         | One of them does the work                                                               |
+| The jobs do not learn for hours     | The bot's server learns what the bots trade by. Everything else waits for the jobs      |
 | The database is down                | The minutes wait in the store and are copied later                                      |
 | The database holds 70% of its limit | `/api/jobs/health` answers `503` and says how full it is                                |
 | The database is full                | Nothing more is copied. The minutes stay in the store and are copied once there is room |
@@ -142,20 +143,30 @@ be a wrong clock.
    what is wrong.
 5. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
+**"The bot's server learns in place of the web app"**
+
+The bots are well, and nothing is urgent. The job that the message names has not done its
+work for a day and a half, and the bot's server learns in its place. The rest of that work
+waits, so the pages show old results. Take the steps for "A scheduled job of the web app
+needs a look". The job goes on where the bot's server stopped.
+
 **"What the bots have learned is old or gone"**
 
 The minute job of the web app learns from every contract that has finished ("The minute
-job" in `docs/jobs.md`). What it learns are the weights by which the bot trusts its own odds,
-and they are what follows an edge that slips. Once a minute the bot reads them and how far
-the learning has come. When that is more than a day and a half behind for contracts that a
-bot trades, the bot writes it to its log once an hour, where the Bot page shows it, and the
-server sends a message. The bot trades on with the weights that it has.
+job" in `docs/jobs.md`), and the bot's server does it when that job is hours late. What they
+learn are the weights by which the bot trusts its own odds, and they are what follows an edge
+that slips. Once a minute the bot reads them and how far the learning has come. When that is
+more than a day and a half behind for contracts that a bot trades, the bot writes it to its
+log once an hour, where the Bot page shows it, and the server sends a message. The bot trades
+on with the weights that it has.
 
 1. Look at `minute` and at `freshness` in the answer of `/api/jobs/health`, and at the last
    runs of `/api/cron/minute` in Vercel's log.
-2. When the job runs again, the learning catches up by itself, day by day.
-3. "Gone or damaged": the job makes the document again from the last 45 days.
-4. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
+2. Look for "tried to learn in place of the web app" in the live log on the Bot page. The
+   line says why the bot's server could not do it.
+3. When one of them learns again, it catches up by itself, day by day.
+4. "Gone or damaged": the document is made again from the last 45 days.
+5. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
    nights job" in `docs/jobs.md`). "There are none yet": such a strategy buys nothing until
    they are there. A coin that is new takes the job several runs. "Nights old": the bot
    trades on with them. Look at `nights` in the answer of `/api/jobs/health`, and run
