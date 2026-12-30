@@ -5,7 +5,8 @@
  *
  * When this fails, the replay, the account, the odds or the scores give other results than
  * before. If that was not meant, undo it. If it was, raise `SCORING`, so that the job tests
- * every strategy again. Then write the new file, in `packages/live`:
+ * every strategy again, and `SET_SCORING` (`score-sets.ts`) for the sets: when only their
+ * lines differ, that one alone. Then write the new file, in `packages/live`:
  *
  *     npx vitest run src/jobs/score-golden.test.ts -u
  *

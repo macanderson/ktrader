@@ -11,11 +11,11 @@ import {
 } from "@ktrader/core/strategy/catalog"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { DocumentStore } from "@ktrader/db"
-import { loadDataset } from "@ktrader/db"
+import { loadDataset, updateDocument } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
-import { readSetScores, type SetScore } from "../scores"
+import { readSetScores, type SetScore, setScoresDocument } from "../scores"
 import {
   keyOfSet,
   SCORED_SETS,
@@ -237,6 +237,22 @@ describe("the sets of the scores job", () => {
       (await run(store, { sets: [{ ...TWICE, name: "New" }] })).did.tested
     ).toEqual({})
     expect(await keys()).toEqual([keyOfSet(TWICE)])
+  })
+
+  it("are tested again when the way of testing sets has changed, and only then on the same days", async () => {
+    const store = blobLike()
+    await publish(store, BTC, usual(2))
+    await run(store, { sets: [ALONE] })
+    const key = keyOfSet(ALONE)
+    const again = async () => (await run(store, { sets: [ALONE] })).did.tested
+    expect(await again()).toEqual({})
+    const line = (await linesOf(store))[key]
+    if (!line) throw new Error("The set was tested.")
+    await updateDocument(store, setScoresDocument(OWNER), () => ({
+      sets: { [key]: { ...line, scoring: SET_SCORING - 1 } },
+    }))
+    expect(await again()).toEqual({ sets: 1 })
+    expect((await linesOf(store))[key]?.scoring).toBe(SET_SCORING)
   })
 
   it("say why one of them cannot be tested, and ask again with new days", async () => {

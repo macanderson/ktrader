@@ -192,7 +192,7 @@ function resultOf(
         const cannot =
           problem ?? backtestProblem(rule, markets, DEFAULT_ACCOUNT)
         const coin = coinOfTicker(series)?.name ?? series
-        const where = rule.market === "updown" ? coin : `${coin} (hourly)`
+        const where = isLadder(rule) ? `${coin} (hourly levels)` : coin
         if (cannot !== null) throw new Error(`On ${where}: ${cannot}`)
         return {
           rule,
