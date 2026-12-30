@@ -32,6 +32,7 @@ import type {
 import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
 import type { DocumentStore } from "@ktrader/db"
 
+import { entryCountsFrom } from "./candidate-door"
 import { readCandidateList } from "./candidate-store"
 import type { CandidateListRead } from "./candidate-store"
 import { daysLeftOutOf, GAP_IN_WORDS } from "./candidate-gaps"
@@ -63,6 +64,10 @@ export const STOP_IN_WORDS: Readonly<Record<CandidateStopReason, string>> = {
   no_number: "A trade of a round had no number for what it made.",
 }
 
+/** Said after `STOP_IN_WORDS` of a test that had earned its place. */
+export const EARNED_NO_MORE =
+  "The place that it had earned is no proof any more."
+
 /** One series that keeps a candidate from taking a round. */
 export interface CandidateLeftOutTold {
   series: string
@@ -88,8 +93,8 @@ export interface CandidateTestTold {
    *   and is no proof any more.
    */
   state: "not_met" | "running" | "earned" | "ended"
-  /** A market counts when it opened at this moment or later (`JudgedCandidate.from`). Null while the judge has not met the entry. */
-  countsFrom: string | null
+  /** A market counts when it opened at this moment or later: `JudgedCandidate.from`, or what the entry says while the judge has not met it (`entryCountsFrom`). */
+  countsFrom: string
   /** The close of its last round. Null before the first. */
   lastRound: string | null
   /** Rounds that counted (`CandidateTest.seen`). */
@@ -189,7 +194,7 @@ const barOrNull = (bar: number): number | null =>
 export function candidateTestTold(
   entry: Pick<
     CandidateEntry,
-    "place" | "body" | "bodyHash" | "series" | "line"
+    "place" | "ts" | "body" | "bodyHash" | "series" | "line"
   >,
   one: JudgedCandidate | null,
   kept: Kept,
@@ -199,7 +204,7 @@ export function candidateTestTold(
   if (!one)
     return {
       state: "not_met",
-      countsFrom: null,
+      countsFrom: isoOf(entryCountsFrom(entry)),
       lastRound: null,
       rounds: 0,
       roundsRefused: 0,
@@ -238,7 +243,10 @@ export function candidateTestTold(
     ended: stopped && {
       at: isoOf(stopped.ts),
       why: stopped.why,
-      inWords: STOP_IN_WORDS[stopped.why],
+      inWords: [
+        STOP_IN_WORDS[stopped.why],
+        ...(earned ? [EARNED_NO_MORE] : []),
+      ].join(" "),
     },
     daysLeftOut:
       plan &&

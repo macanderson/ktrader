@@ -34,8 +34,8 @@ export const CANDIDATE_GRACE_MS = 12 * HOUR
 
 /**
  * Why the markets of a series were left out on a day:
- *  - `watch_waits`: the watch waits with the series, because its markets are set aside
- *    for a test (`watchWaitsUntil`). Nothing of them is read.
+ *  - `set_aside`: the day lies before the first one that counts for the series, because
+ *    its markets are set aside for a test (`seriesCountsFrom`). Nothing of them is read.
  *  - `no_days`: the history job has not come to the day of the series.
  *  - `lost_days`: it has, and what it saved of the day is gone or damaged. The list of
  *    saved days is missing or was begun anew, or a day on it cannot be read or makes no
@@ -48,7 +48,7 @@ export const CANDIDATE_GRACE_MS = 12 * HOUR
  *  - `no_trust`: the trust in our odds does not reach the day, or no longer keeps it.
  */
 export type CandidateGapReason =
-  | "watch_waits"
+  | "set_aside"
   | "no_days"
   | "lost_days"
   | "no_nightly_odds"
@@ -57,7 +57,7 @@ export type CandidateGapReason =
 
 /** What a reason means, as the end of a sentence about a series. */
 export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
-  watch_waits: "its markets are set aside for a test",
+  set_aside: "its markets are set aside for a test",
   no_days: "its saved day did not come",
   lost_days: "its saved day is gone or damaged",
   no_nightly_odds: "its markets have no odds of the nightly numbers",
@@ -208,7 +208,7 @@ export const candidateDayWaitsFor = (
 /**
  * The gaps that go on at the last day that the judge took and in which every day waited
  * in vain. Somebody should look: the part could have come. A part that cannot come, as
- * of a series that the watch waits with, is told by `candidates_list` alone.
+ * of a day that is set aside, is told by `candidates_list` alone.
  */
 export const ongoingCandidateGaps = ({
   through,

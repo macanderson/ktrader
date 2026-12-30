@@ -59,6 +59,10 @@ const DAY = 86_400_000
 export const dateOf = (place: number): string =>
   new Date(place * DAY).toISOString().slice(0, 10)
 
+/** A moment as its date and time: "2027-01-18, 00:00 UTC". */
+export const momentWords = (ts: number): string =>
+  `${new Date(ts).toISOString().slice(0, 16).replace("T", ", ")} UTC`
+
 /**
  * The share of all that earns a place that may be false, in the long run
  * (`candidateBar`): one in ten, the owner's number of 30 December 2026. No setting holds
@@ -133,7 +137,7 @@ const isGap = exactly<CandidateGap>({
     nightly_trust: true,
   }),
   why: oneOf<CandidateGapReason>({
-    watch_waits: true,
+    set_aside: true,
     no_days: true,
     lost_days: true,
     no_nightly_odds: true,

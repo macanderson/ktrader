@@ -20,8 +20,9 @@ import type {
 } from "@ktrader/core/watch/candidate-list"
 import {
   type CandidateSeries,
+  entryCountsFrom,
   readCandidateDoor,
-  type WaitingSeries,
+  seriesCountsFrom,
 } from "@ktrader/live/candidate-door"
 import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
 import {
@@ -29,6 +30,7 @@ import {
   wouldWriteCandidateDown,
   writeCandidateDown,
 } from "@ktrader/live/candidate-store"
+import { momentWords } from "@ktrader/live/candidate-tests"
 
 import type { Answer } from "../http"
 
@@ -76,18 +78,15 @@ function told(entry: CandidateEntry) {
   }
 }
 
-/**
- * The series that no candidate can name yet, each with the moment from which it can.
- * Null while that day is not set (`WATCH_WAITS` in `@ktrader/live/gap-signs`).
- */
-export const waitingTold = (waiting: readonly WaitingSeries[]) =>
-  waiting.map(({ series, until }) => ({
-    series,
-    openFrom: until !== null && Math.abs(until) <= LAST_DATE ? at(until) : null,
-  }))
-
 const openTold = ({ open }: CandidateSeries): string[] =>
   open.map(({ series }) => series)
+
+/** The series that a candidate can name now and that count only from a later moment (`seriesCountsFrom`). */
+const laterTold = (door: CandidateSeries, now: number) =>
+  openTold(door)
+    .map((series) => ({ series, from: seriesCountsFrom(series) }))
+    .filter(({ from }) => from > now)
+    .map(({ series, from }) => ({ series, from: at(from) }))
 
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async ({ before, most }, { tools }) => {
@@ -103,8 +102,7 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     // By where an entry stands and not by the place it holds: a list that was changed
     // by hand is shown with its problem, and its pages still come to an end.
     const from = Math.max(0, upTo - most)
-    const now = tools.now()
-    const upOrDown = door("updown", now)
+    const upOrDown = door("updown")
     // The candidates come last: a model is given the beginning of a long answer only
     // (`forModel`), and what is cut off is then the oldest of the page, never whether
     // the list goes on, its problem or where the judge stands.
@@ -117,10 +115,11 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
       // Empty for a kind of market on which no candidate is judged yet.
       replayedOn: {
         updown: openTold(upOrDown),
-        above: openTold(door("above", now)),
-        range: openTold(door("range", now)),
+        above: openTold(door("above")),
+        range: openTold(door("range")),
       },
-      waitingForATest: waitingTold(upOrDown.waiting),
+      // An entry counts from its own time everywhere else.
+      countsLater: laterTold(upOrDown, tools.now()),
       withoutASavedDay: upOrDown.unsaved,
       candidates: entries
         .slice(from, upTo)
@@ -164,6 +163,12 @@ const lineProblem = ({ lineCents }: Asked): Answer<never> | null =>
         "The line is finer than a hundredth of a cent. Give it in cents with two decimals at most: 1.5 for a cent and a half."
       )
 
+/** The moment from which markets count for an entry. Null when that is the time of the entry itself. */
+const laterStart = (entry: CandidateEntry): string | null => {
+  const from = entryCountsFrom(entry)
+  return from > entry.ts ? momentWords(from) : null
+}
+
 const STATUS: Partial<
   Record<Extract<CandidateWritten, { ok: false }>["error"], number>
 > = { no_storage: 503, damaged_list: 503, listed: 409, bad_time: 409 }
@@ -199,6 +204,10 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
         detail("Rule", plainRule(held)),
         detail(HASH_LABEL, would.entry.bodyHash),
         detail("Replayed on", would.entry.series.join(", ")),
+        detail(
+          "Counts from",
+          laterStart(would.entry) ?? "The moment it is written down"
+        ),
         detail("Has to make", centsWords(priceToCents(would.entry.line))),
         detail("Claim", would.entry.claim)
       )
@@ -214,7 +223,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       )
       return written.ok
         ? yes(
-            `Wrote the candidate down at place ${written.entry.place.toString()}. Markets that open from now on count for it.`
+            `Wrote the candidate down at place ${written.entry.place.toString()}. Markets that open from ${laterStart(written.entry) ?? "now"} on count for it.`
           )
         : refused(written)
     },

@@ -37,7 +37,7 @@ const part = (
 const gone = (series: string): LackingPart => ({
   series,
   who: "every",
-  why: "watch_waits",
+  why: "set_aside",
   canCome: false,
 })
 /** What is written down of a part. */
@@ -128,7 +128,7 @@ describe("the gaps", () => {
       "no_days",
       "no_nightly_odds",
       "no_trust",
-      "watch_waits",
+      "set_aside",
     ])
   })
 })

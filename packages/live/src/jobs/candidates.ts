@@ -33,6 +33,7 @@ import type {
 import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore } from "@ktrader/db"
 
+import { entryCountsFrom } from "../candidate-door"
 import { readCandidateList } from "../candidate-store"
 import {
   addCandidateGaps,
@@ -45,6 +46,7 @@ import {
   candidateTestsDocument,
   candidateTestsListProblem,
   dateOf,
+  momentWords,
   readCandidateTests,
   startCandidateTests,
 } from "../candidate-tests"
@@ -107,10 +109,6 @@ const LEFT: Record<CandidatesDid["state"], string | null> = {
     "The judge of the candidates needs file storage. Nothing was read.",
 }
 
-/** A moment as its date and time: "2027-01-18, 00:00 UTC". As `momentWords` in `candidate-door.ts`, for a moment that a date always holds. */
-const momentWords = (ts: number): string =>
-  `${new Date(ts).toISOString().slice(0, 16).replace("T", ", ")} UTC`
-
 /** Where the judge stands. */
 interface Standing {
   /** The tests as the store holds them, or fresh ones. The entries that the judge has not met are not in them. */
@@ -172,7 +170,12 @@ async function standingOf(
   }
   const met = list.entries
     .slice(kept.judged.length)
-    .map((entry) => startJudgedCandidate(entry, kept.through))
+    .map((entry) =>
+      startJudgedCandidate(
+        entry,
+        Math.max(kept.through ?? 0, entryCountsFrom(entry))
+      )
+    )
   return {
     kept,
     record: { ...kept, judged: [...kept.judged, ...met] },

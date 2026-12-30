@@ -4,7 +4,7 @@
  *
  * Everything here is decided before a market of the day is replayed, and from what the
  * store holds alone. What a series can lack on a day (`CandidateGapReason`):
- *  - the watch waits with it (`watchWaitsUntil`): nothing of it is read;
+ *  - a day that counts for no candidate (`seriesCountsFrom`): nothing of it is read;
  *  - its saved day: the history job is not past it, or it is and the day is gone or
  *    damaged (`seriesDayProblem`);
  *  - the odds of the nightly numbers, for a rule that goes by them;
@@ -27,8 +27,8 @@ import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
 import { coinOfTicker, upDownOf } from "@ktrader/kalshi/coins"
 
+import { seriesCountsFrom } from "../candidate-door"
 import type { CandidateGapReason, LackingPart } from "../candidate-gaps"
-import { watchWaitsUntil } from "../gap-signs"
 import type { QuietTimes } from "../news-days"
 import { keptTrustOn, readTrust } from "../trust"
 import type { TrustState } from "../trust"
@@ -65,7 +65,7 @@ export interface CandidateSeriesRead {
  * (`dayOfClose`), and what of them is not at hand. Read the history state before this is
  * called: the list of saved days that is read here is then at least as far along.
  *
- * @param waitsUntil `watchWaitsUntil`, which is what runs. A test gives another.
+ * @param countsFrom `seriesCountsFrom`, which is what runs. A test gives another.
  */
 export async function readCandidateSeriesDay(
   store: DocumentStore,
@@ -73,7 +73,7 @@ export async function readCandidateSeriesDay(
   series: string,
   place: number,
   wants: CandidateWants,
-  waitsUntil: typeof watchWaitsUntil = watchWaitsUntil
+  countsFrom: typeof seriesCountsFrom = seriesCountsFrom
 ): Promise<CandidateSeriesRead> {
   const dayStart = place * DAY
   const dayEnd = dayStart + DAY
@@ -116,10 +116,10 @@ export async function readCandidateSeriesDay(
     },
   })
 
-  const until = waitsUntil(series)
-  // Only a day that begins when the wait is over: nothing of a market from before is read.
-  if (until === null || dayStart < until) {
-    lack("every", "watch_waits", false)
+  // No entry counts before that moment (`entryCountsFrom`), so no run asks for such a day.
+  // This is the lock: whatever a stored test says, none of its markets is read.
+  if (dayStart < countsFrom(series)) {
+    lack("every", "set_aside", false)
     return read([])
   }
   const plan = DATASETS.find((one) => one.series === series)

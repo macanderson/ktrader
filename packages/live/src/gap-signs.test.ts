@@ -10,11 +10,11 @@ import {
   gapSignUnreadDays,
   gapSignsDocument,
   gapSignsOf,
+  gapSignWaitsUntil,
   LINES_KEPT,
   readGapSigns,
   startSavedGapSign,
   takeGapDay,
-  watchWaitsUntil,
 } from "./gap-signs"
 import { dayOfMarkets } from "./jobs/testing/scores"
 import * as scores from "./jobs/testing/scores"
@@ -70,26 +70,26 @@ describe("GAP_SIGNS", () => {
     ])
   })
 
-  it("waits with Bitcoin's 15-minute series, with no day for the end yet, and with no other series", () => {
+  it("lets the sign of Bitcoin's 15-minute series wait, with no day for the end yet, and no other", () => {
     expect(
-      watchWaitsUntil(BITCOIN_15M.series),
-      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring up to it: this test, the tests of the candidates' door in candidate-store.test.ts, and docs/shepherd.md, which says in sections 2 and 3 that Bitcoin's sign has no first day and that its series cannot be named."
+      gapSignWaitsUntil(BITCOIN_15M.series),
+      "The wait ends only when the test of the strategy has run (GAP_SIGN_WAITS in gap-signs.ts). Then bring up to it: this test, the one above, and section 2 of docs/shepherd.md, which says that Bitcoin's sign has no first day."
     ).toBeNull()
     for (const { series } of UPDOWN_SERIES)
       if (series !== BITCOIN_15M.series)
-        expect(watchWaitsUntil(series), series).toBe(0)
+        expect(gapSignWaitsUntil(series), series).toBe(0)
     // A series that nobody keeps, and a name that every object has.
     for (const series of ["no-such-series", "constructor", "__proto__"])
-      expect(watchWaitsUntil(series), series).toBe(0)
+      expect(gapSignWaitsUntil(series), series).toBe(0)
   })
 
-  it("never ends the wait with Bitcoin's series before the day after its test is due", () => {
+  it("never ends that wait before the day after the test is due", () => {
     // The test of the strategy on Bitcoin's 15-minute weeks from 6 December 2026 is due
-    // on 17 January 2027 (jobs/seal.ts). Whatever is written at WATCH_WAITS: no day
+    // on 17 January 2027 (jobs/seal.ts). Whatever is written at GAP_SIGN_WAITS: no day
     // before the one after it, and never a row taken out, which reads as 0.
-    const until = watchWaitsUntil(BITCOIN_15M.series)
+    const until = gapSignWaitsUntil(BITCOIN_15M.series)
     const problem =
-      "WATCH_WAITS in gap-signs.ts may hold for Bitcoin's 15-minute series only null, or the midnight UTC after its test has run, in epoch milliseconds: 18 January 2027 at the earliest. Before that day the watch would read the weeks of that test."
+      "GAP_SIGN_WAITS in gap-signs.ts may hold for Bitcoin's 15-minute series only null, or the midnight UTC after its test has run, in epoch milliseconds: 18 January 2027 at the earliest. The watch reads the weeks of that test as soon as a day stands there."
     expect(
       until === null || (until >= Date.UTC(2027, 0, 18) && until % DAY === 0),
       problem
@@ -98,7 +98,7 @@ describe("GAP_SIGNS", () => {
 
   it("is what gapSignsOf makes of the waits as they stand", () => {
     expect(GAP_SIGNS).toEqual(gapSignsOf())
-    expect(GAP_SIGNS).toEqual(gapSignsOf(watchWaitsUntil))
+    expect(GAP_SIGNS).toEqual(gapSignsOf(gapSignWaitsUntil))
   })
 })
 
@@ -111,7 +111,7 @@ describe("gapSignsOf", () => {
       rule.firstPlace === null ? null : rule.firstPlace * DAY,
     ])
 
-  it("begins a sign on the day on which the watch stops waiting with its series", () => {
+  it("begins a sign on the day on which its wait ends", () => {
     const until = Date.UTC(2027, 0, 20)
     expect(firstDays((series) => (series === BITCOIN ? until : 0))).toEqual([
       ["BTC", until],
@@ -121,7 +121,7 @@ describe("gapSignsOf", () => {
     ])
   })
 
-  it("has not begun the sign of a series while its wait has no end", () => {
+  it("has not begun a sign while its wait has no end", () => {
     expect(firstDays(() => null)).toEqual([
       ["BTC", null],
       ["ETH", null],

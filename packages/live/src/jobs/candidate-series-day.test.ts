@@ -2,7 +2,7 @@
  * The tests of `readCandidateSeriesDay`, in these parts:
  *
  * 1. the saved day: which markets it gives, and when a day waits or is gone for good
- * 2. a series that the watch waits with: nothing of it is read
+ * 2. a day from before the first one that counts for the series: nothing of it is read
  * 3. the odds of the nightly numbers: asked only for a rule that goes by them
  * 4. the trust in our odds: asked only for a rule that reads it, and which night it gives
  * 5. the times around news: what the judge hands over, and a day whose calendar nobody kept
@@ -77,11 +77,11 @@ async function read(
   wants: Partial<CandidateWants> = {},
   {
     series = SERIES,
-    waitsUntil,
+    countsFrom,
     upstreamFrom = store,
   }: {
     series?: string
-    waitsUntil?: (series: string) => number | null
+    countsFrom?: (series: string) => number
     upstreamFrom?: DocumentStore
   } = {}
 ) {
@@ -91,7 +91,7 @@ async function read(
     series,
     placeAt(day),
     { nightly: false, fixedTrust: false, nightlyTrust: false, ...wants },
-    waitsUntil
+    countsFrom
   )
 }
 
@@ -349,8 +349,10 @@ describe("readCandidateSeriesDay: the saved day", () => {
   })
 })
 
-describe("readCandidateSeriesDay: a series that the watch waits with", () => {
-  it("reads nothing of Bitcoin's 15-minute series on the made-up days", async () => {
+describe("readCandidateSeriesDay: a day that is set aside", () => {
+  const SET_ASIDE = [lacks("every", "set_aside", false)]
+
+  it("reads nothing of Bitcoin's 15-minute series on the made-up days, which come before 18 January 2027", async () => {
     const plain = blobLike()
     const bitcoin = DATASETS.find(({ series }) => series === BITCOIN)
     await saveDays(plain, bitcoin?.id ?? "", [windowsOf(0)])
@@ -363,58 +365,46 @@ describe("readCandidateSeriesDay: a series that the watch waits with", () => {
       { series: BITCOIN, upstreamFrom: plain }
     )
 
-    expect(lacking).toEqual([lacks("every", "watch_waits", false, BITCOIN)])
+    expect(lacking).toEqual([lacks("every", "set_aside", false, BITCOIN)])
     expect(day.markets).toEqual([])
     expect(day.leftOut).toEqual(["every"])
     expect(asked).toEqual([])
   })
 
-  it("reads a day only when it begins at the end of the wait or later", async () => {
+  it("reads a day only when it begins at the first moment that counts or later", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [windowsOf(0), windowsOf(1)])
-    const marketsWhen = async (day: number, until: number | null) =>
-      (await read(store, day, {}, { waitsUntil: () => until })).day.markets
-        .length
-    const lackingWhen = async (day: number, until: number | null) =>
-      (await read(store, day, {}, { waitsUntil: () => until })).lacking
+    const lookAt = async (day: number, first: number) => {
+      const asked: string[] = []
+      const { day: got, lacking } = await read(
+        store,
+        day,
+        {},
+        {
+          countsFrom: (series) => {
+            asked.push(series)
+            return first
+          },
+        }
+      )
+      // Asked for the series that is read, and for no other.
+      expect(asked).toEqual([SERIES])
+      return { lacking, markets: got.markets.length }
+    }
 
-    // The wait ends at the midnight that begins the made-up day 1.
-    expect(await lackingWhen(0, momentOf(1))).toEqual([
-      lacks("every", "watch_waits", false),
-    ])
-    expect(await marketsWhen(0, momentOf(1))).toBe(0)
-    expect(await lackingWhen(1, momentOf(1))).toEqual([])
-    expect(await marketsWhen(1, momentOf(1))).toBe(8)
-    // It ends a moment into the day: a market of that day opened during the wait.
-    expect(await lackingWhen(1, momentOf(1, 1))).toEqual([
-      lacks("every", "watch_waits", false),
-    ])
-    // No end is set.
-    expect(await lackingWhen(1, null)).toEqual([
-      lacks("every", "watch_waits", false),
-    ])
-    // The watch never waited with the series.
-    expect(await marketsWhen(1, 0)).toBe(8)
-  })
-
-  it("asks the wait of the series that it reads", async () => {
-    const store = blobLike()
-    await saveDays(store, ONE.id, [windowsOf(0)])
-    const asked: string[] = []
-
-    await read(
-      store,
-      0,
-      {},
-      {
-        waitsUntil: (series) => {
-          asked.push(series)
-          return 0
-        },
-      }
-    )
-
-    expect(asked).toEqual([SERIES])
+    // It counts from the midnight that begins the made-up day 1.
+    expect(await lookAt(0, momentOf(1))).toEqual({
+      lacking: SET_ASIDE,
+      markets: 0,
+    })
+    expect(await lookAt(1, momentOf(1))).toEqual({ lacking: [], markets: 8 })
+    // From a moment into the day on: a market of that day opened before it.
+    expect(await lookAt(1, momentOf(1, 1))).toEqual({
+      lacking: SET_ASIDE,
+      markets: 0,
+    })
+    // A series that counts from an entry on.
+    expect(await lookAt(1, 0)).toEqual({ lacking: [], markets: 8 })
   })
 })
 

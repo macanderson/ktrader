@@ -220,7 +220,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     {
       rule: defaultPlan().rule,
       // A series that a candidate can name. Not every kept one is: `CandidateSeries`.
-      series: candidateSeriesOf("updown", NOW, () => true)
+      series: candidateSeriesOf("updown", () => true)
         .open.slice(0, 1)
         .map(({ series }) => series),
       claim: "It earns more than it pays.",

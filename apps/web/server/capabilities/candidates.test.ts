@@ -2,7 +2,7 @@
  * `candidates_list` and `candidate_write` as the agent, MCP, the command line and HTTP
  * get them. In this order:
  *
- * 1. the empty list
+ * 1. the empty list, and what it says of the series that a candidate can name
  * 2. a candidate: what its card shows, and that it is written at once
  * 3. the list: newest first, in plain words, page by page
  * 4. what is refused, and what a line may be
@@ -55,13 +55,12 @@ import { beforeEach, expect, it } from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { waitingTold } from "./candidates"
 import { type Asker, forModel, invoke } from "./invoke"
 import { plainRule } from "./plain"
 import { readApprovals } from "./store"
 
 const MINUTE = 60_000
-/** Bitcoin's 15-minute series, the first of all: the watch waits with it for a test, so no candidate can name it yet. */
+/** Bitcoin's 15-minute series comes first. It counts for a candidate from 18 January 2027 on (`seriesCountsFrom`). */
 const [BITCOIN, ONE, OTHER] = seriesOfMarket("updown") as [
   string,
   string,
@@ -104,7 +103,7 @@ interface Listed {
   older: number | null
   problem: string | null
   replayedOn: Record<string, string[]>
-  waitingForATest: { series: string; openFrom: string | null }[]
+  countsLater: { series: string; from: string }[]
   withoutASavedDay: string[]
   judged: Pick<
     CandidatesStanding,
@@ -112,10 +111,10 @@ interface Listed {
   >
 }
 
-/** The test of an entry that the judge has not met, at this place and with so many found. */
-const notMet = (place: number, found = 0): CandidateTestTold => ({
+/** The test of an entry of this moment that the judge has not met, at this place and with so many found. */
+const notMet = (place: number, ts: number, found = 0): CandidateTestTold => ({
   state: "not_met",
-  countsFrom: null,
+  countsFrom: new Date(ts).toISOString(),
   lastRound: null,
   rounds: 0,
   roundsRefused: 0,
@@ -155,11 +154,11 @@ it("lists nothing before the first candidate, and names where a rule can be repl
     problem: null,
     // Only up-or-down contracts have a judge.
     replayedOn: {
-      updown: seriesOfMarket("updown").slice(1),
+      updown: seriesOfMarket("updown"),
       above: [],
       range: [],
     },
-    waitingForATest: [{ series: BITCOIN, openFrom: null }],
+    countsLater: [{ series: BITCOIN, from: "2027-01-18T00:00:00.000Z" }],
     withoutASavedDay: [],
     // The judge has taken no day and met nobody.
     judged: {
@@ -171,13 +170,13 @@ it("lists nothing before the first candidate, and names where a rule can be repl
   })
 })
 
-it("names the series without a saved day apart, and refuses a candidate for one before anybody is asked", async () => {
-  tools = { ...testTools() }
+it("names the series without a saved day apart, and refuses a candidate for one before anything is written", async () => {
+  tools = testTools()
   asker = { ...asker, tools }
-  const { replayedOn, waitingForATest, withoutASavedDay } = await list()
+  const { replayedOn, countsLater, withoutASavedDay } = await list()
   expect(replayedOn.updown).toEqual([])
-  expect(waitingForATest.map(({ series }) => series)).toEqual([BITCOIN])
-  expect(withoutASavedDay).toEqual(seriesOfMarket("updown").slice(1))
+  expect(countsLater).toEqual([])
+  expect(withoutASavedDay).toEqual(seriesOfMarket("updown"))
 
   expect(await invoke("candidate_write", wish(FAVORITES), asker)).toEqual({
     ok: false,
@@ -187,23 +186,29 @@ it("names the series without a saved day apart, and refuses a candidate for one 
       error: `No day of ${ONE} is saved yet, so nothing could be judged on it. Write this candidate down when the first day is saved.`,
     },
   })
+  expect(await readApprovals(tools.store, OWNER)).toEqual([])
 })
 
-it("says from when a waiting series can be named, once that day is set", () => {
-  expect(
-    waitingTold([
-      { series: "ONE", until: null },
-      { series: "TWO", until: Date.UTC(2027, 0, 18) },
-      // No date holds it.
-      { series: "THREE", until: Infinity },
-      { series: "FOUR", until: Number.NaN },
-    ])
-  ).toEqual([
-    { series: "ONE", openFrom: null },
-    { series: "TWO", openFrom: "2027-01-18T00:00:00.000Z" },
-    { series: "THREE", openFrom: null },
-    { series: "FOUR", openFrom: null },
+it("says of a series that counts only from a later day when that is, and nothing once it has come", async () => {
+  const FIRST = Date.UTC(2027, 0, 18)
+  const countsFrom = ({ details }: ApprovalCard) =>
+    details.find(({ label }) => label === "Counts from")?.value
+  tools.clock.now = FIRST - 1
+  expect((await list()).countsLater).toEqual([
+    { series: BITCOIN, from: "2027-01-18T00:00:00.000Z" },
   ])
+  const card = await write(wish(FAVORITES, { series: [ONE, BITCOIN] }))
+  expect(countsFrom(card)).toBe("2027-01-18, 00:00 UTC")
+  expect(card.outcome).toBe(
+    "Wrote the candidate down at place 1. Markets that open from 2027-01-18, 00:00 UTC on count for it."
+  )
+  expect((await list()).candidates[0]?.test).toEqual(notMet(1, FIRST))
+
+  tools.clock.now = FIRST
+  expect((await list()).countsLater).toEqual([])
+  expect(
+    countsFrom(await write(wish(LEARNED_ODDS, { series: [BITCOIN] })))
+  ).toBe("The moment it is written down")
 })
 
 it("shows everything that the entry holds", async () => {
@@ -216,6 +221,7 @@ it("shows everything that the entry holds", async () => {
     Object.fromEntries(details.map((one) => [one.label, one.value]))
   ).toMatchObject({
     "Replayed on": [ONE, OTHER].sort().join(", "),
+    "Counts from": "The moment it is written down",
     "Has to make": "More than 1.5¢ a contract after fees, on average",
     Claim: wish(FAVORITES).claim,
   })
@@ -224,6 +230,7 @@ it("shows everything that the entry holds", async () => {
     "Rule",
     "Hash of the rule, whatever its size",
     "Replayed on",
+    "Counts from",
     "Has to make",
     "Claim",
   ])
@@ -233,6 +240,7 @@ it("shows everything that the entry holds", async () => {
 /** The details of the card, by their labels. It empties the list first: a rule is written once. */
 const cardOf = async (input: object): Promise<Record<string, string>> => {
   tools = testTools()
+  await saveFirstDays(tools.store)
   asker = { ...asker, tools }
   const { details } = await write(input)
   return Object.fromEntries(details.map((one) => [one.label, one.value]))
@@ -336,7 +344,7 @@ it("lists the newest first, in plain words, a page at a time", async () => {
     ruleHash: bodyHash(FAVORITES),
     series: [ONE],
     lineCents: 0,
-    test: notMet(1),
+    test: notMet(1, NOW),
   })
   expect(all.candidates.map(({ lineCents }) => lineCents)).toEqual([2, 1, 0])
   expect(new Set(all.candidates.map(({ rule }) => rule)).size).toBe(3)
@@ -460,15 +468,6 @@ it("refuses what could not be written down", async () => {
       400,
       "bad_series",
       /Only a rule for up-or-down contracts/,
-    ],
-    // The watch waits with its series for a test that has not run.
-    [
-      wish(LEARNED_ODDS, { series: [ONE, BITCOIN] }),
-      400,
-      "bad_series",
-      new RegExp(
-        `^${BITCOIN} cannot be named yet\\. The watch judges nothing on its markets until a test of the strategy has run`
-      ),
     ],
   ]
   for (const [input, status, reason, words] of cases) {
@@ -625,13 +624,9 @@ const testWith = (wealth: number, seen: number): JudgedCandidate["test"] => ({
   refused: 0,
 })
 
-/** Three candidates, a minute apart, as the store holds them. */
+/** Three candidates, a minute apart, as the store holds them. The first two are one idea (`isSameIdea`), the third is another. */
 async function threeWrittenDown() {
-  for (const [i, rule] of [
-    FAVORITES,
-    FAVORITES_PAY_MORE,
-    LEARNED_ODDS,
-  ].entries()) {
+  for (const [i, rule] of [FAVORITES, FAVORITES_PAY_MORE, ALWAYS].entries()) {
     tools.clock.now = NOW + i * MINUTE
     await write(wish(rule))
   }
@@ -656,7 +651,13 @@ it("tells each candidate its own test, newest first and on every page", async ()
         ...startJudgedCandidate(second, null),
         last: NOW + 20 * MINUTE,
         test: testWith(bar, 22),
-        earned: { ts: NOW + 20 * MINUTE, found: 0, wealth: bar, bar },
+        earned: {
+          ts: NOW + 20 * MINUTE,
+          found: 0,
+          isNew: true,
+          wealth: bar,
+          bar,
+        },
       },
     ],
   })
@@ -678,8 +679,8 @@ it("tells each candidate its own test, newest first and on every page", async ()
     problem: null,
   })
   expect(all.problem).toBeNull()
-  // One was found: the third needs half of what its place asks alone.
-  expect(all.candidates[0]?.test).toEqual(notMet(3, 1))
+  // One idea was found: the third, which is another, needs half of what its place asks alone.
+  expect(all.candidates[0]?.test).toEqual(notMet(3, NOW + 2 * MINUTE, 1))
   expect(all.candidates[1]?.test).toMatchObject({
     countsFrom: new Date(NOW + MINUTE).toISOString(),
     lastRound: new Date(NOW + 20 * MINUTE).toISOString(),
@@ -690,11 +691,13 @@ it("tells each candidate its own test, newest first and on every page", async ()
       wealth: bar,
       needed: bar,
       foundBefore: 0,
+      isNewIdea: true,
     },
   })
   expect(all.candidates[2]?.test).toMatchObject({
     countsFrom: new Date(NOW).toISOString(),
-    needs: candidateBar(1, 1, CANDIDATES_ACCEPTED),
+    // The idea that was found is its own, so its bar stands where it was.
+    needs: candidateBar(1, 0, CANDIDATES_ACCEPTED),
     earned: null,
     ended: null,
     daysLeftOut: 0,
@@ -856,7 +859,7 @@ it("lists a candidate with the rounds that the judge's job counted for it", asyn
     claim: "It makes more than nothing a contract.",
   })
   await saveDays(tools.store, SAVED.id, [windowsOf(0), windowsOf(1)])
-  expect((await list()).candidates[0]?.test).toEqual(notMet(1))
+  expect((await list()).candidates[0]?.test).toEqual(notMet(1, momentOf(0)))
 
   // The job takes the first day: its eight windows close by two in the morning.
   expect((await judge(tools.store, momentOf(1, 5 * MINUTE))).did).toEqual(

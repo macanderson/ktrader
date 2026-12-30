@@ -28,6 +28,7 @@ import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
 import { rehashed } from "@ktrader/core/watch/testing"
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, memoryStore } from "@ktrader/db"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "../bars"
@@ -234,6 +235,80 @@ describe("runCandidates: which day it takes", () => {
     ).toEqual([`datasets/shards/${OTHER.id}/${shards[2]?.name ?? ""}`])
     const { record } = await readCandidateTests(plain)
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([24, 8])
+  })
+
+  describe("with Bitcoin's 15-minute series, which counts from 18 January 2027 on", () => {
+    const BITCOIN = BITCOIN_15M.series
+    const DATASET = BITCOIN_15M.dataset
+    /** The made-up day that begins with 18 January 2027. */
+    const FIRST = 29
+    const days = [27, 28, 29, 30].map((day) => windowsOf(day))
+    const saved = async (): Promise<DocumentStore> => {
+      const store = blobLike()
+      for (const id of [ONE.id, DATASET])
+        await saveDays(store, id, days, { from: 27 })
+      return store
+    }
+
+    it("judges a candidate that names it from that day on, and reads nothing of it before", async () => {
+      expect(momentOf(FIRST)).toBe(Date.UTC(2027, 0, 18))
+      const plain = await saved()
+      await writeDown(plain, momentOf(27), wish(ALWAYS))
+      await writeDown(
+        plain,
+        momentOf(27, 1),
+        wish(ALWAYS, { series: [BITCOIN] })
+      )
+      // A round is one market of each series, so the later day holds for both of them.
+      await writeDown(
+        plain,
+        momentOf(27, 2),
+        wish(ALWAYS_NO, { series: [ONE.series, BITCOIN] })
+      )
+      const { store, asked } = listening(plain)
+      const ofBitcoin = () => asked.filter((name) => name.includes(DATASET))
+
+      expect((await judge(store, momentOf(FIRST, 5 * MINUTE))).did).toEqual(
+        tookDays(2)
+      )
+      expect(ofBitcoin()).toEqual([])
+      const before = (await readCandidateTests(plain)).record
+      expect(before?.judged.map(({ from }) => from)).toEqual([
+        momentOf(27),
+        momentOf(FIRST),
+        momentOf(FIRST),
+      ])
+      expect(before?.judged.map(({ test }) => test.seen)).toEqual([16, 0, 0])
+
+      expect((await judge(store, momentOf(31, 5 * MINUTE))).did).toEqual(
+        tookDays(2)
+      )
+      const shards = (await loadDataset(plain, DATASET))?.shards ?? []
+      const read = (at: number): string =>
+        `datasets/shards/${DATASET}/${shards[at]?.name ?? ""}`
+      // The first day of a run is read twice: once to see that there is a day to take.
+      expect(shardsAmong(ofBitcoin())).toEqual([read(2), read(2), read(3)])
+      const { record } = await readCandidateTests(plain)
+      expect(record?.judged.map(({ test }) => test.seen)).toEqual([32, 16, 16])
+      expect(record?.gaps).toEqual([])
+    })
+
+    it("has no day to take before that day has ended when no other candidate counts", async () => {
+      const plain = await saved()
+      await writeDown(plain, momentOf(27), wish(ALWAYS, { series: [BITCOIN] }))
+      const { store, asked, changed } = listening(plain)
+
+      expect((await judge(store, momentOf(FIRST + 1) - 1)).did).toEqual(
+        tookDays(0)
+      )
+      expect(asked.sort()).toEqual([LIST_DOCUMENT, TESTS_DOCUMENT].sort())
+      expect(changed).toEqual([])
+
+      expect((await judge(store, momentOf(FIRST + 1))).did).toEqual(tookDays(1))
+      const { record } = await readCandidateTests(plain)
+      expect(record?.through).toBe(momentOf(FIRST + 1))
+      expect(record?.judged.map(({ test }) => test.seen)).toEqual([8])
+    })
   })
 
   it("lets an entry that it meets later count from its entry on, and never from before where the judge stands", async () => {

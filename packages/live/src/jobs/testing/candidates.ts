@@ -74,12 +74,12 @@ export const wish = (
 })
 
 /**
- * Opens every series that the watch does not wait with, for every rule, whether or not a
- * day of it is saved. The judge has to cope with whatever stands in the list, also with
- * an entry that the door of today would refuse (`readCandidateDoor`).
+ * Opens every series that is kept, for every rule, whether or not a day of it is saved.
+ * The judge has to cope with whatever stands in the list, also with an entry that the
+ * door of today would refuse (`readCandidateDoor`).
  */
-const openDoor: CandidateDoor = (market, ts) => {
-  const kept = candidateSeriesOf(market, ts, () => true)
+const openDoor: CandidateDoor = (market) => {
+  const kept = candidateSeriesOf(market, () => true)
   return {
     ...kept,
     open: kept.open.map((one) => ({ ...one, hasNights: true })),

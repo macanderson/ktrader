@@ -60,10 +60,7 @@ export const windowsOf = (
     ...changes,
   }))
 
-/**
- * Saves one made-up day of every up-or-down series, so that a candidate can name each one
- * that the watch does not wait with (`readCandidateDoor`).
- */
+/** Saves one made-up day of every up-or-down series, so that a candidate can name each one (`readCandidateDoor`). */
 export async function saveFirstDays(store: DocumentStore): Promise<void> {
   for (const { kind, id } of DATASETS)
     if (kind === "updown") await saveDays(store, id, [windowsOf(0, 1)])

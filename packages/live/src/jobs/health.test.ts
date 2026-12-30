@@ -554,7 +554,7 @@ describe("jobsHealth", () => {
     // that never gets any. An alarm that nobody can end would hide the others.
     await leftOut([
       { ...nightly, first: last - 5, last: last - 1 },
-      { series, who: "every", why: "watch_waits", first: last - 2, last },
+      { series, who: "every", why: "set_aside", first: last - 2, last },
       { series, who: "nightly", why: "no_nightly_odds", first: last - 2, last },
     ])
     expect(await look()).toMatchObject(well)

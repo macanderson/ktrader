@@ -1,6 +1,6 @@
 /**
- * The door of the list of candidate rules: on which series a candidate can be judged
- * from its entry on, and which of them can stand together in one candidate.
+ * The door of the list of candidate rules: on which series a candidate can be judged,
+ * from when on, and which of them can stand together in one candidate.
  * `candidate-store.ts` asks it for every entry.
  *
  * An entry can never be changed or taken out. One that names a series on which it can
@@ -9,16 +9,49 @@
  * only moment at which that can be put right.
  */
 import type { Rule, RuleMarket } from "@ktrader/core"
-import { isMoment } from "@ktrader/core/go-live/values"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { parseRule } from "@ktrader/core/rules/schema"
 import { needsOf } from "@ktrader/core/watch/candidate-day"
-import type { CandidateWish } from "@ktrader/core/watch/candidate-list"
+import type {
+  CandidateEntry,
+  CandidateWish,
+} from "@ktrader/core/watch/candidate-list"
 import { loadDataset } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
-import { watchWaitsUntil } from "./gap-signs"
+/**
+ * By series: the first moment from which its markets count for a candidate, a midnight
+ * UTC in epoch milliseconds. A series that is not here counts from an entry on.
+ *
+ * Bitcoin's 15-minute weeks from 6 December 2026 belong to one test of the strategy,
+ * which is due on 17 January 2027 (`jobs/seal.ts`): the last market of the test closes at
+ * the midnight that begins that day. The owner decided on 30 December 2026 that a
+ * candidate can name the series at once, and counts from a day that was fixed on that
+ * date. This is the day, also when the test is late. The judge reads no market of the
+ * series from before it (`readCandidateSeriesDay`).
+ *
+ * Never move a day here. It was written down before any round that it lets count, and the
+ * bar is fair only while nobody chooses afterwards which rounds count
+ * (`@ktrader/core/watch/candidate`).
+ */
+const COUNTS_FROM: Readonly<Record<string, number>> = {
+  [BITCOIN_15M.series]: Date.UTC(2027, 0, 18),
+}
+
+/** `COUNTS_FROM` of a series, and 0 for one that counts from an entry on. */
+export const seriesCountsFrom = (series: string): number =>
+  Object.hasOwn(COUNTS_FROM, series) ? (COUNTS_FROM[series] ?? 0) : 0
+
+/**
+ * From when on markets count for an entry: from its own time, or from the first moment
+ * at which every series of it counts. A round is one market of each of them.
+ */
+export const entryCountsFrom = ({
+  ts,
+  series,
+}: Pick<CandidateEntry, "ts" | "series">): number =>
+  Math.max(ts, ...series.map(seriesCountsFrom))
 
 /** A series that a candidate can name. */
 export interface OpenSeries {
@@ -29,74 +62,47 @@ export interface OpenSeries {
   hasNights: boolean
 }
 
-/** A series that no candidate can name yet, because the watch waits with it (`watchWaitsUntil`). */
-export interface WaitingSeries {
-  series: string
-  /** From this moment on it can be named, in epoch milliseconds. Null while that day is not set. */
-  until: number | null
-}
-
-/** On which series a candidate for one kind of market can be judged. Each kept series is in one of the three. */
+/** On which series a candidate for one kind of market can be judged. Each kept series is in one of the two. */
 export interface CandidateSeries {
-  /** The series that a candidate can name at this moment. */
+  /** The series that a candidate can name. */
   open: readonly OpenSeries[]
-  /** Series that no candidate can name yet: the watch waits with them. */
-  waiting: readonly WaitingSeries[]
   /** Series that no candidate can name yet: no day of them is saved. */
   unsaved: readonly string[]
 }
 
-/** The door of the list: which series a candidate can name at a moment. `readCandidateDoor` gives the one that runs. */
-export type CandidateDoor = (market: RuleMarket, ts: number) => CandidateSeries
+/** The door of the list: which series a candidate can name. `readCandidateDoor` gives the one that runs. */
+export type CandidateDoor = (market: RuleMarket) => CandidateSeries
 
 /**
- * The series on which a candidate for one kind of market can be judged at `ts`.
+ * The series on which a candidate for one kind of market can be judged.
  *
  * Only up-or-down contracts have a judge. Before a round opens, the test has to know
  * how many orders the round can hold, because that says how far it can fall. For
  * up-or-down contracts the rule and its series say it. For the price levels of an hour
  * it depends on how many levels Kalshi lists, and nothing reads that number yet.
  *
- * A candidate cannot name a series that the watch waits with. Nothing of the watch
- * reads the markets of such a series before its test has run, so an entry taken
- * earlier would count from the end of the wait on. That day is written only after the
- * test (`WATCH_WAITS` in gap-signs.ts): a line outside the entry, written later than
- * the entry, would then say which finished rounds an entry counts. The bar is fair only
- * while that is fixed before the rounds (`candidate.ts`). With this door every entry
- * says it by its own time: the markets that open from that time on. What it costs: a
- * rule for such a series gets its place when the wait has ended and not before, and a
- * later place never has a lower bar.
- *
  * A candidate cannot name a series without a saved day. The history job may never find
  * one, and until it has there is no list of saved days: a day without markets then looks
  * like a day that was lost (`readCandidateSeriesDay` in jobs/candidate-series-day.ts).
  *
  * @param isSaved Whether the list of saved days of a series is there: it then names one day at least (`publishDataset`).
- * @param waitsUntil Until when the watch waits with a series: `watchWaitsUntil`.
  */
 export const candidateSeriesOf = (
   market: RuleMarket,
-  ts: number,
-  isSaved: (series: string) => boolean,
-  waitsUntil: (series: string) => number | null = watchWaitsUntil
+  isSaved: (series: string) => boolean
 ): CandidateSeries => {
   const open: OpenSeries[] = []
-  const waiting: WaitingSeries[] = []
   const unsaved: string[] = []
-  if (market !== "updown") return { open, waiting, unsaved }
-  for (const { series, minutes, coin } of UPDOWN_SERIES) {
-    const until = waitsUntil(series)
-    if (until === null || !(ts >= until)) waiting.push({ series, until })
-    else if (!isSaved(series)) unsaved.push(series)
+  if (market !== "updown") return { open, unsaved }
+  for (const { series, minutes, coin } of UPDOWN_SERIES)
+    if (!isSaved(series)) unsaved.push(series)
     else open.push({ series, minutes, hasNights: modelOf(coin.id) !== null })
-  }
-  return { open, waiting, unsaved }
+  return { open, unsaved }
 }
 
 /** The door as the store stands: it reads once which series have a saved day. */
 export async function readCandidateDoor(
-  store: DocumentStore,
-  waitsUntil: (series: string) => number | null = watchWaitsUntil
+  store: DocumentStore
 ): Promise<CandidateDoor> {
   const lists = await Promise.all(
     UPDOWN_SERIES.map(({ dataset }) => loadDataset(store, dataset))
@@ -104,84 +110,29 @@ export async function readCandidateDoor(
   const saved = new Set(
     UPDOWN_SERIES.filter((_, at) => lists[at]).map(({ series }) => series)
   )
-  return (market, ts) =>
-    candidateSeriesOf(market, ts, (series) => saved.has(series), waitsUntil)
-}
-
-/** The latest moment that a date can hold. */
-const LAST_DATE = 8.64e15
-
-/** A moment as its date and time: "2027-01-18, 00:00 UTC". Null for one that no date holds. */
-function momentWords(ts: number): string | null {
-  if (!(Math.abs(ts) <= LAST_DATE)) return null
-  const iso = new Date(ts).toISOString()
-  return `${iso.slice(0, 10)}, ${iso.slice(11, 16)} UTC`
-}
-
-/**
- * Why the series that wait cannot be named yet. In the order in which they were named:
- * first those whose wait has no end yet, then each one with its day.
- */
-function waitingWords(held: readonly WaitingSeries[]): string[] {
-  const dated = held.flatMap(({ series, until }) => {
-    const from = until === null ? null : momentWords(until)
-    return from === null ? [] : [{ series, from }]
-  })
-  const undated = held
-    .map(({ series }) => series)
-    .filter((series) => dated.every((one) => one.series !== series))
-  return [
-    ...(undated.length === 0
-      ? []
-      : [
-          `${undated.join(", ")} cannot be named yet. The watch judges nothing on ${undated.length === 1 ? "its" : "their"} markets until a test of the strategy has run, and the day on which that wait ends is not set yet.`,
-        ]),
-    ...dated.map(
-      ({ series, from }) =>
-        `${series} cannot be named before ${from}. Until then the watch judges nothing on its markets, because of a test of the strategy.`
-    ),
-  ]
+  return (market) => candidateSeriesOf(market, (series) => saved.has(series))
 }
 
 /** Why some of the named series cannot be named, and what to do. Null when each of them is open. */
 function notOpenWords(
   named: readonly string[],
-  { open, waiting, unsaved }: CandidateSeries
+  { open, unsaved }: CandidateSeries
 ): string | null {
-  const held = named.flatMap((one) =>
-    waiting.filter(({ series }) => series === one)
-  )
   const empty = named.filter((one) => unsaved.includes(one))
   const unknown = named.filter(
-    (one) =>
-      ![...open, ...held].some(({ series }) => series === one) &&
-      !empty.includes(one)
+    (one) => !open.some(({ series }) => series === one) && !empty.includes(one)
   )
   const words: string[] = []
   if (unknown.length > 0) {
-    const names = `${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"}`
+    // While none is open, every series that is kept lacks a saved day.
+    const kept = open.length > 0 ? namesOf(open) : unsaved.join(", ")
     words.push(
-      open.length > 0
-        ? `A rule of this kind can be judged on ${namesOf(open)}. ${names} not among them. Name only series from that list.`
-        : `No series can be named for a rule of this kind at the moment: the watch waits with each one that ktrader keeps for it, or no day of it is saved yet. ${names} not among them.`
+      `A rule of this kind can be judged on ${kept}. ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not among them. Name only series from that list.`
     )
   }
-  words.push(...waitingWords(held))
   if (empty.length > 0)
     words.push(
-      `No day of ${empty.join(", ")} is saved yet, so nothing could be judged on ${empty.length === 1 ? "it" : "them"}.`
-    )
-  const when = [
-    ...(held.length > 0 ? ["the wait has ended"] : []),
-    ...(empty.length > 0 ? ["the first day is saved"] : []),
-  ]
-  if (when.length > 0)
-    words.push(
-      `${open.length > 0 ? "Name other series, or write" : "Write"} this candidate down when ${when.join(" and ")}.`
-    )
-  else if (unknown.length > 0 && open.length === 0)
-    words.push(
-      "Write this candidate down when one of them can be named, and name one that ktrader keeps."
+      `No day of ${empty.join(", ")} is saved yet, so nothing could be judged on ${empty.length === 1 ? "it" : "them"}. ${open.length > 0 ? "Name other series, or write" : "Write"} this candidate down when the first day is saved.`
     )
   return words.length > 0 ? words.join(" ") : null
 }
@@ -212,23 +163,20 @@ function togetherWords(
 }
 
 /**
- * What is wrong with the series that a wish names at the moment `ts` of its entry, in
- * words for whoever asked. Null when nothing is, and for a wish that `addCandidate`
- * refuses in its own words: what is no rule, and a time that is none, at which no series
- * is open.
+ * What is wrong with the series that a wish names, in words for whoever asked. Null when
+ * nothing is, and for what is no rule: `addCandidate` refuses that in its own words.
  */
 export function candidateSeriesProblem(
   wish: Pick<CandidateWish, "rule" | "series">,
-  ts: number,
   door: CandidateDoor
 ): string | null {
   const parsed = parseRule(wish.rule)
-  if (!parsed.ok || !isMoment(ts)) return null
+  if (!parsed.ok) return null
   const { rule } = parsed
-  const kept = door(rule.market, ts)
-  const { open, waiting, unsaved } = kept
+  const kept = door(rule.market)
+  const { open, unsaved } = kept
   // Whatever series it names, and also when it names none.
-  if (open.length + waiting.length + unsaved.length === 0)
+  if (open.length + unsaved.length === 0)
     return "Only a rule for up-or-down contracts can be written down as a candidate. A rule for another kind of market is not judged yet. Test it on past markets on the Backtest page."
   // A series that is named twice is told once here. `addCandidate` refuses the repeat.
   const named = [...new Set(wish.series)]

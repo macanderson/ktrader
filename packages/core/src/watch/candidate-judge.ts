@@ -96,7 +96,7 @@ export interface JudgedCandidate {
   entry: string
   /**
    * A market counts when it opened at this moment or later: the time of the entry, or
-   * the moment up to which the judge had looked when it first met the entry.
+   * `notBefore` of `startJudgedCandidate` when that is later.
    */
   from: number
   /**
@@ -112,14 +112,19 @@ export interface JudgedCandidate {
   earned: CandidateEarned | null
 }
 
-/** A candidate as the judge first meets it. `through`: every market that closed by then has been judged, or null. */
+/**
+ * A candidate as the judge first meets it.
+ *
+ * @param notBefore No market that opened before this moment counts, however old the entry
+ *   is: the judge has gone past it, or it belongs to another test. Null when there is none.
+ */
 export const startJudgedCandidate = (
   { place, hash, ts }: Pick<CandidateEntry, "place" | "hash" | "ts">,
-  through: number | null
+  notBefore: number | null
 ): JudgedCandidate => ({
   place,
   entry: hash,
-  from: Math.max(ts, through ?? 0),
+  from: Math.max(ts, notBefore ?? 0),
   last: null,
   test: startCandidateTest(BET_PARTS),
   stopped: null,

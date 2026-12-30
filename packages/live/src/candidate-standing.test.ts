@@ -16,11 +16,13 @@ import type {
   CandidateEntry,
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
   candidateTestsStanding,
   candidateTestTold,
+  EARNED_NO_MORE,
   LIST_COMES_FIRST,
   readCandidatesStanding,
   STOP_IN_WORDS,
@@ -105,7 +107,7 @@ describe("the test of one candidate, in plain words", () => {
 
     expect(candidateTestTold(second, null, NOTHING_KEPT, 0, ACCEPTED)).toEqual({
       state: "not_met",
-      countsFrom: null,
+      countsFrom: new Date(second.ts).toISOString(),
       lastRound: null,
       rounds: 0,
       roundsRefused: 0,
@@ -121,6 +123,16 @@ describe("the test of one candidate, in plain words", () => {
     expect(
       candidateTestTold(second, null, NOTHING_KEPT, 1, ACCEPTED).needs
     ).toBe(candidateBar(2, 0, ACCEPTED) / 2)
+    // One of its series counts from a later day: told before the judge meets it, too.
+    expect(
+      candidateTestTold(
+        { ...second, series: [BITCOIN_15M.series, ONE.series] },
+        null,
+        NOTHING_KEPT,
+        0,
+        ACCEPTED
+      ).countsFrom
+    ).toBe("2027-01-18T00:00:00.000Z")
     // A rule that this version cannot read: what it lacks cannot be counted, met or not.
     const later = {
       ...second,
@@ -299,7 +311,11 @@ describe("the test of one candidate, in plain words", () => {
       needs: 27,
       wayToItsPlace: 1,
       earned: { at: told(momentOf(0, 20 * WINDOW)), isNewIdea: false },
-      ended: { at: told(momentOf(6, WINDOW)), why: "below_least" },
+      ended: {
+        at: told(momentOf(6, WINDOW)),
+        why: "below_least",
+        inWords: `${STOP_IN_WORDS.below_least} ${EARNED_NO_MORE}`,
+      },
     })
   })
 
@@ -358,7 +374,7 @@ describe("the days on which a candidate took no round", () => {
     // A series that it does not name.
     gap("NOT-ITS-OWN", 7, 8),
     // Goes on past the last day that the judge took: the made-up day 9.
-    gap(OTHER.series, 9, 12, "every", "watch_waits"),
+    gap(OTHER.series, 9, 12, "every", "set_aside"),
   ]
 
   it("are the days of its series that were left out for its rule, each counted once", async () => {
@@ -427,8 +443,8 @@ describe("the days on which a candidate took no round", () => {
       // Not for its rule, and not its series.
       gap(ONE.series, 9, 9, "nightly", "no_nightly_odds"),
       gap("NOT-ITS-OWN", 9, 9),
-      // The watch waits with the series: told to the candidate, though it is no alarm.
-      gap(OTHER.series, 9, 9, "every", "watch_waits"),
+      // Set aside for a test: told to the candidate, though it is no alarm.
+      gap(OTHER.series, 9, 9, "every", "set_aside"),
     ]
 
     const standing = candidateTestTold(
@@ -449,8 +465,8 @@ describe("the days on which a candidate took no round", () => {
       {
         series: OTHER.series,
         since: "2026-12-29",
-        why: "watch_waits",
-        inWords: GAP_IN_WORDS.watch_waits,
+        why: "set_aside",
+        inWords: GAP_IN_WORDS.set_aside,
       },
     ])
     expect(standing.daysLeftOut).toBe(7)

@@ -11,8 +11,7 @@
  *  - A document that cannot be read is left as it is. Writing a new list over it would
  *    give the places 1, 2, 3 a second time, and the bar of every candidate with them.
  *  - A store that forgets at the next start gives no place at all.
- *  - A candidate names only series on which it can be judged from its entry on:
- *    `candidate-door.ts`.
+ *  - A candidate names only series on which it can be judged: `candidate-door.ts`.
  *
  * The whole list lies in one document, read and written whole. That suits a list of a
  * few thousand candidates. A longer one is cut into chapters: an entry's hash holds the
@@ -120,11 +119,25 @@ export async function readCandidateList(
 export type CandidateWritten =
   CandidateAdded | { ok: false; error: "no_storage"; problem: string }
 
-const NO_STORAGE: CandidateWritten = {
+const NO_STORAGE: Extract<CandidateWritten, { ok: false }> = {
   ok: false,
   error: "no_storage",
   problem:
     "Candidates need file storage. Without it a place would be forgotten at the next start and given a second time.",
+}
+
+/** Why a wish is refused before the list is looked at. Null when it is not. */
+async function refusalOf(
+  store: DocumentStore,
+  wish: CandidateWish,
+  door: CandidateDoor | undefined
+): Promise<Extract<CandidateWritten, { ok: false }> | null> {
+  if (store.kind === "memory") return NO_STORAGE
+  const problem = candidateSeriesProblem(
+    wish,
+    door ?? (await readCandidateDoor(store))
+  )
+  return problem === null ? null : { ok: false, error: "bad_series", problem }
 }
 
 /** What the list as it stands answers to a wish at `ts`, the time that its entry would get. */
@@ -132,15 +145,11 @@ const answerOf = (
   saved: CandidateListRecord | null,
   isDamaged: boolean,
   wish: CandidateWish,
-  ts: number,
-  door: CandidateDoor
-): CandidateAdded => {
-  const problem = candidateSeriesProblem(wish, ts, door)
-  if (problem !== null) return { ok: false, error: "bad_series", problem }
-  return isDamaged
+  ts: number
+): CandidateAdded =>
+  isDamaged
     ? { ok: false, error: "damaged_list", problem: UNREADABLE }
     : addCandidate(saved?.entries ?? [], wish, ts)
-}
 
 /**
  * What `writeCandidateDown` would answer at this moment, with nothing written: the
@@ -152,11 +161,11 @@ export async function wouldWriteCandidateDown(
   ts: number,
   door?: CandidateDoor
 ): Promise<CandidateWritten> {
-  if (store.kind === "memory") return NO_STORAGE
-  const asked = door ?? (await readCandidateDoor(store))
+  const refusal = await refusalOf(store, wish, door)
+  if (refusal) return refusal
   const { value, etag } = await candidateListDocument.load(store)
   // A document that is there and cannot be read: `Loaded` in `@ktrader/db`.
-  return answerOf(value, value === null && etag !== null, wish, ts, asked)
+  return answerOf(value, value === null && etag !== null, wish, ts)
 }
 
 /**
@@ -169,9 +178,7 @@ export async function wouldWriteCandidateDown(
  * @param now The clock, in epoch milliseconds. It is read each time the list is read:
  *   when another writer came first, this entry is written after that one, and its time
  *   says so.
- * @param door The series that a rule for one kind of market can name at the time of
- *   its entry. Without it: `readCandidateDoor`. It is asked with each reading of the
- *   clock, and never for a write of this call that is already stored.
+ * @param door Without it: `readCandidateDoor`.
  */
 export async function writeCandidateDown(
   store: DocumentStore,
@@ -179,8 +186,8 @@ export async function writeCandidateDown(
   now: () => number,
   door?: CandidateDoor
 ): Promise<CandidateWritten> {
-  if (store.kind === "memory") return NO_STORAGE
-  const asked = door ?? (await readCandidateDoor(store))
+  const refusal = await refusalOf(store, wish, door)
+  if (refusal) return refusal
   let written: CandidateWritten | null = null
   // The entry that an earlier turn of the callback below sent to the store.
   let sent: CandidateEntry | null = null
@@ -196,7 +203,7 @@ export async function writeCandidateDown(
         return null
       }
     }
-    const answer = answerOf(saved, isDamaged, wish, now(), asked)
+    const answer = answerOf(saved, isDamaged, wish, now())
     written = answer
     if (!answer.ok) return null
     sent = answer.entry
