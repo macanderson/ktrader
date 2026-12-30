@@ -427,6 +427,20 @@ describe("the parts of a rule", () => {
     )
   })
 
+  it("say that a turn waits for its minute", () => {
+    const rule = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      entry: { kind: "edge", minEdge: 1, odds: "model", waitsForMinute: true },
+    })
+    const late =
+      "up to a second late, so that the odds have the minute that just ended"
+    expect(say("How often", rule)).toBe(
+      `Every 1 min while it holds, up to 13 orders per contract, decided ${late}`
+    )
+    expect(describeRule(rule)).toContain(`. Decides ${late}. Holds to`)
+  })
+
   it("leave no gap in any sample rule", () => {
     for (const { id, rule } of SAMPLE_RULES)
       for (const { label, text } of ruleInWords(rule).parts)

@@ -4,9 +4,12 @@
  * A rule that trades in turns decides on the whole minute, and its odds rest on
  * everything that happened up to then. The reading that ends the minute is dated
  * exactly there and arrives a moment later. A turn that is decided before it comes
- * would go by odds that lack the newest minute, which no backtest does.
+ * would go by odds that lack the newest minute, which no backtest does. Waiting has a
+ * price too: the order goes out later. So only a rule that asks for it waits
+ * (`entry.waitsForMinute` in `rule.ts`), and the bot does so in `trade` of
+ * `apps/bot/src/trader.ts`.
  */
-import type { LiveView } from "./engine"
+import type { MarketView } from "../engine"
 
 const MINUTE = 60_000
 
@@ -18,7 +21,7 @@ export const MINUTE_WAIT_MS = 1_000
  * waited for: the whole minute is in the odds, there are no odds, or the time is up.
  */
 export function waitForMinute(
-  { ts, minuteTs }: Pick<LiveView, "ts" | "minuteTs">,
+  { ts, minuteTs }: Pick<MarketView, "ts" | "minuteTs">,
   turn: number
 ): number | null {
   const minute = Math.floor(turn / MINUTE) * MINUTE

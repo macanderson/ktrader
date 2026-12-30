@@ -402,7 +402,13 @@ is on, the page starts the bot only after it has read the last command.
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
-over, also when the order did not fill or the limits refused it. While the price is older
+over, also when the order did not fill or the limits refused it. The reading of the index
+that ends the minute comes a moment after the turn, so the odds of that first look can lack
+their newest minute, which they have in every backtest. A rule with `entry.waitsForMinute`
+leaves its turn open until that reading is in, one second at most, and pays for it with a
+later order (`waitForMinute` in `packages/core/src/live/minute-wait.ts`). No backtest shows
+which of the two makes more, only trades do. A strategy that waits is a version of its own,
+because the wait is in its rule. While the price is older
 than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
 and tries again at every look, so a price that comes a second late still buys. An order that
 was not sent bought nothing: it is none of `maxEntries`, and no pause follows it. A `cooldown` counts
@@ -1311,7 +1317,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
-| `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
+| `turn-counts.test.ts`             | The count of turns and orders, a price, a store or the end of the minute that comes late in a turn                |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
