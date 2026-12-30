@@ -116,17 +116,14 @@ function stability({
         )
         const isNews =
           lists.some((section) => section.contains(most?.node ?? null)) ||
-          feeds.some(
-            (section) =>
-              sources.length > 0 &&
-              sources.every(({ node }) => section.contains(node))
-          ) ||
           announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
         if (isNews) continue
         // One number stands for everything that moved in a frame. What came and went in
-        // its own list is no jump, also when something else moved at the same moment.
+        // its own list is no jump, also when something else moved at the same moment. The same
+        // holds for a feed: a new signal can arrive as the price passes a level in the table.
         const others = sources.filter(
-          ({ node }) => !lists.some((section) => section.contains(node))
+          ({ node }) =>
+            ![...lists, ...feeds].some((section) => section.contains(node))
         )
         const value =
           others.length < sources.length
