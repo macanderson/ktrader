@@ -1,6 +1,5 @@
 /** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
-import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
@@ -14,18 +13,10 @@ import { readSetupTests } from "../../app/bot/setup-tests"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import {
-  type StrategyRow,
-  type Traded,
-  readStrategiesPage,
-} from "../../app/strategies/load"
-import { ruleOf } from "../../app/strategies/names"
-import type { Proposal } from "../../app/strategies/proposals"
 import { missingSettings } from "../../lib/setup"
 
 import { missingForAgent } from "../agent/settings"
 
-import { plainMarkets } from "./bot-sets"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -34,13 +25,10 @@ import {
   inContracts,
   inDollars,
   inPercent,
-  plainMoney,
   plainOrder,
   plainOrderStats,
   plainReading,
-  plainRule,
   plainRun,
-  plainStats,
   plainTrade,
   plainTradeStats,
 } from "./plain"
@@ -57,93 +45,6 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
-const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
-  tradesADay,
-  ...plainStats(each),
-  recent: plainRecent(recent),
-})
-
-const plainStrategy = (row: StrategyRow) => ({
-  ref: row.ref,
-  name: row.name,
-  note: row.note,
-  rule: plainRule(row.rule),
-  assignedTo: row.assigned,
-  tradedNowBy: row.trading,
-  coins: row.coins.map(({ series, name, followed, traded }) => ({
-    series,
-    coin: name,
-    followedOnKalshisPrices: followed && {
-      from: at(followed.from),
-      through: at(followed.through),
-      tradesADay: followed.tradesADay,
-      ...plainStats(followed.stats),
-      recent: plainRecent(followed.recent),
-    },
-    tradedOnPaper: traded.paper && plainTraded(traded.paper),
-    tradedWithRealMoney: traded.real && plainTraded(traded.real),
-  })),
-  stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line }) => ({
-    series,
-    coin: market,
-    ...(line === null
-      ? { none: "No night has tested it yet" }
-      : {
-          time: at(line.ts),
-          ...("problem" in line
-            ? { cannotBeTested: line.problem }
-            : {
-                tradesADay: line.tradesADay,
-                account: line.account && plainMoney(line.account),
-                ...plainStats(line.stats),
-              }),
-        }),
-  })),
-  backtested: row.backtested && {
-    runs: row.backtested.count,
-    newest: at(row.backtested.ts),
-    dataset: row.backtested.datasetId,
-    coin: row.backtested.market,
-    tradesADay: row.backtested.tradesADay,
-    account: row.backtested.account && plainMoney(row.backtested.account),
-    ...plainStats(row.backtested.stats),
-  },
-})
-
-const plainRecent = (recent: readonly RecentEdge[]) =>
-  recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
-
-/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
-const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
-  bot: side,
-  inPlaceOf: from,
-  trade: to,
-  coins: coins.map(({ name, from: now, to: then }) => ({
-    coin: name,
-    proposed: plainRecent(then),
-    onDuty: plainRecent(now),
-  })),
-  toCarryOut:
-    command.kind === "assign"
-      ? {
-          capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy, onPlan: command.onPlan },
-        }
-      : {
-          capability: "bot_assign_strategies",
-          input: {
-            side,
-            onPlan: command.onPlan,
-            strategies: command.legs.map(({ id, strategy, markets }) => ({
-              id,
-              strategy,
-              markets: plainMarkets(markets),
-            })),
-          },
-        },
-})
-
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
   const response = await check()
@@ -155,8 +56,6 @@ export const recordReaders: Pick<
   | "journal_read"
   | "lab_read"
   | "watch_read"
-  | "strategies_list"
-  | "strategy_read"
   | "accounts_read"
   | "bot_status"
   | "bot_history"
@@ -220,34 +119,6 @@ export const recordReaders: Pick<
 
   watch_read: async ({ days }, { tools }) =>
     yes(await readWatchStanding(tools.store, days)),
-
-  async strategies_list(_, { tools }) {
-    const [paper, real] = await Promise.all([
-      tools.bot("paper"),
-      tools.bot("real"),
-    ])
-    const read = await readStrategiesPage({ paper, real })
-    return yes({
-      strategies: read.strategies.map(({ name, note, rows }) => ({
-        name,
-        note,
-        versions: rows.map(plainStrategy),
-      })),
-      yourOwn: read.own.map(plainStrategy),
-      proposals: read.proposals.map(plainProposal),
-      newestNightlyTest: at(read.testedTs),
-      strategiesOfEachBot: read.strategiesOn,
-      isPaperRunUnderWay: read.paperRunEnds !== null,
-      problems: read.problems,
-    })
-  },
-
-  async strategy_read({ strategy }, { tools }) {
-    const rule = await ruleOf(strategy, await tools.bot("paper"))
-    return rule === null
-      ? no(404, "no_such_strategy", "There is no strategy with this name.")
-      : yes({ ref: strategy, inWords: plainRule(rule), rule })
-  },
 
   async accounts_read(_, { tools }) {
     const answer = await readAccounts(
