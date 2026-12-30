@@ -565,7 +565,15 @@ export const CAPABILITIES = {
       "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready.",
     needs: "practice_bot",
     effect: "read",
-    input: z.strictObject({ side }),
+    input: z.strictObject({
+      side,
+      timings: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Also how old the index and the price were at each of the newest decisions, and each step of the last 24 hours, in milliseconds."
+        ),
+    }),
   }),
   bot_history: capability({
     title: "Read a bot's trades",
@@ -586,7 +594,15 @@ export const CAPABILITIES = {
         .max(300)
         .nullable()
         .default(null)
-        .describe('"older" of the answer before.'),
+        .describe('"older" of the orders in the answer before: older orders.'),
+      beforeLine: z
+        .int()
+        .min(1)
+        .nullable()
+        .default(null)
+        .describe(
+          '"olderLine" of the answer before: older lines of the signal log. The log is one for all runs.'
+        ),
       check: z
         .union([z.boolean(), z.literal("all")])
         .default(false)
@@ -801,6 +817,45 @@ export const CAPABILITIES = {
       .refine(
         ({ bankrollDollars, risk }) =>
           bankrollDollars !== undefined || risk !== undefined,
+        "Give at least one setting."
+      ),
+  }),
+  agent_settings_read: capability({
+    title: "Read which model answers",
+    description:
+      "Which provider, model and effort answer for the agent, which providers have a key, and Anthropic's models with the efforts that each takes. Never a key.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
+  agent_settings_save: capability({
+    title: "Change which model answers",
+    description:
+      "Changes the provider, model or effort that answer for the agent, from the next message on. The provider needs a key already: the owner enters one in the settings, under Agent. Never ask for a key in a conversation.",
+    needs: "signed_in",
+    effect: "setting",
+    input: z
+      .strictObject({
+        provider: z
+          .enum(["anthropic", "openrouter", "other"])
+          .optional()
+          .describe("Left out: the one that answers now."),
+        model: z
+          .string()
+          .regex(/^[!-~]{1,200}$/)
+          .optional()
+          .describe(
+            'As the provider writes it. At Anthropic also "newest:opus", "newest:sonnet", "newest:haiku" or "newest:fable", which follow a new version by themselves.'
+          ),
+        effort: z
+          .enum(["low", "medium", "high", "xhigh", "max"])
+          .nullable()
+          .optional()
+          .describe("Null for a model that takes none."),
+      })
+      .refine(
+        ({ provider, model, effort }) =>
+          provider !== undefined || model !== undefined || effort !== undefined,
         "Give at least one setting."
       ),
   }),

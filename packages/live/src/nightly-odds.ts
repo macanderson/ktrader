@@ -10,6 +10,7 @@ import type { MarketBars } from "@ktrader/core"
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import type { TradingHours } from "@ktrader/core/trading-hours"
 
 const DAY = 86_400_000
 
@@ -18,8 +19,10 @@ export const midnightBefore = (closeTs: number): number =>
   Math.floor((closeTs - 1) / DAY) * DAY
 
 /**
- * `minutes` and `nights` are those of the markets' coin, oldest first. The minutes
- * begin at least a day before the first market.
+ * `minutes`, `nights` and `tradingHours` are those of the markets' coin, the first two
+ * oldest first. The minutes begin at least a day of trading before the first market
+ * (`TRADING_BEFORE_MS` in bars.ts). The hours have no default: with those of a coin, a
+ * price that closes at night gets odds of 0, and they are saved for good.
  *
  * A market that the nights do not cover from its open to its close stays as it is. An
  * older night would give it odds that go into datasets and lessons for good, although
@@ -28,14 +31,15 @@ export const midnightBefore = (closeTs: number): number =>
 export function withNightlyOdds(
   markets: readonly MarketBars[],
   minutes: readonly MinuteClose[],
-  nights: readonly ModelNight[]
+  nights: readonly ModelNight[],
+  tradingHours: TradingHours
 ): MarketBars[] {
   const first = nights[0]?.ts ?? Infinity
   const last = nights.at(-1)?.ts ?? -Infinity
   const covered = markets.filter(
     ({ openTs, closeTs }) => first < openTs && midnightBefore(closeTs) <= last
   )
-  const said = pastForecasts(covered, minutes, nights)
+  const said = pastForecasts(covered, minutes, nights, tradingHours)
   const nightlyOf = new Map(covered.map((market, i) => [market, said[i]]))
   return markets.map((market) => {
     const nightly = nightlyOf.get(market)

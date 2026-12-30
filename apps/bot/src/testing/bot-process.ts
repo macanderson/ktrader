@@ -98,8 +98,13 @@ export function processWith(
   changes: Partial<BotClients> = {},
   {
     store = sharedStore(),
+    runProcess = runBot,
     ...made
-  }: Partial<Computer> & { store?: DocumentStore } = {}
+  }: Partial<Computer> & {
+    store?: DocumentStore
+    /** `runBot` in one thread, unless a test wants the threads around it. */
+    runProcess?: (env: Env, clients: BotClients) => Promise<number>
+  } = {}
 ) {
   const step = new StepClock(START)
   const computer: Computer = { aheadMs: 0, isCompared: true, ...made }
@@ -223,7 +228,7 @@ export function processWith(
   }
 
   let code: number | null = null
-  const ended = runBot(env, clients).then((answer) => (code = answer))
+  const ended = runProcess(env, clients).then((answer) => (code = answer))
   return {
     store,
     signals,

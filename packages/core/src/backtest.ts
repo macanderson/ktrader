@@ -25,7 +25,7 @@ export interface MarketBars {
   result: Ending
   /** `MarketSpec.decimals`: how many decimals of a dollar the result has. Left out it is 2. */
   decimals?: number
-  /** `MarketSpec.coin`: the coin the market is about. Left out it is Bitcoin. */
+  /** `MarketSpec.coin`: the coin the market is about. Left out it is Bitcoin. Read it with `coinOf`. */
   coin?: string
   stepMs: number
   /** Best bid and ask at the end of the bar. */

@@ -25,6 +25,12 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 
+/**
+ * A contract that opens later than this is not asked for yet. Over a closed night or
+ * weekend Kalshi does not list it, and every answer would be a problem in the log. The
+ * weekly maintenance takes less, so the next contract of a coin is always asked for.
+ */
+const LISTED_AHEAD = 4 * HOUR
 /** After a failed read, and after Kalshi said that an event does not exist. */
 const RETRY = 5 * SECOND
 const RETRY_UNKNOWN = MINUTE
@@ -56,7 +62,9 @@ export function eventsAround(
 ): ListedEvent[] {
   const windows = [
     ...windowsAround(now, 0, RESULT_WAIT, of),
-    nextWindow(now, of),
+    ...[nextWindow(now, of)].filter(
+      ({ openTs }) => openTs - now <= LISTED_AHEAD
+    ),
   ].map((window) => ({ ...window, series: of.series }))
   const hourEnd = (Math.floor(now / HOUR) + 1) * HOUR
   // A minute earlier than needed, so that they are here in time.

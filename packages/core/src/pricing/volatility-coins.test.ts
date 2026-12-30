@@ -146,6 +146,24 @@ describe("the coin of a market", () => {
     expect(coinOf(market())).toBe("BTC")
     expect(coinOf(named(market(), "ETH"))).toBe("ETH")
   })
+
+  it("is nobody's when the kind is unknown, and never Bitcoin", () => {
+    const unknown = { ...market(), kind: "other" } as const
+    expect(coinOf(unknown)).toBeNull()
+    expect(modelOf(coinOf(unknown))).toBeNull()
+    expect(modelProblem(coinOf(unknown))).toBe(
+      "ktrader does not know which price decides this contract, so it has no odds for it and buys nothing there."
+    )
+    // One that names its coin is known by that, whatever is asked about it.
+    expect(coinOf(named(unknown, "ETH"))).toBe("ETH")
+  })
+
+  it.each(["updown", "above", "range"] as const)(
+    "is Bitcoin on every saved market of the kind %s without a coin, as before",
+    (kind) => {
+      expect(coinOf({ ...market(), kind })).toBe("BTC")
+    }
+  )
 })
 
 describe("the forecast against the study's own code, coin by coin", () => {

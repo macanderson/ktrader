@@ -38,7 +38,7 @@ import {
   coinOfTicker,
   UPDOWN_SERIES,
 } from "@ktrader/kalshi/coins"
-import type { UpDownSeries } from "@ktrader/kalshi/coins"
+import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
 import {
@@ -154,8 +154,11 @@ export const readHistoryState = async (
 ): Promise<HistoryState> =>
   (await document.load(store)).value ?? { through: {}, lockedFrom: {} }
 
-const coinIdOf = ({ series }: DatasetPlan): string =>
-  coinOfTicker(series)?.id ?? ""
+function coinOfPlan({ id, series }: DatasetPlan): Coin {
+  const coin = coinOfTicker(series)
+  if (!coin) throw new Error(`The dataset ${id} is about no coin.`)
+  return coin
+}
 
 const dayStart = (ts: number): number => Math.floor(ts / DAY) * DAY
 
@@ -292,7 +295,7 @@ export async function runHistory(
     const nightlyUntil = (plan: DatasetPlan): number =>
       state.lockedFrom[plan.id] === undefined
         ? 0
-        : Math.min(through(plan), nights[coinIdOf(plan)] ?? 0)
+        : Math.min(through(plan), nights[coinOfPlan(plan).id] ?? 0)
     const lacksNightly = (plan: DatasetPlan): boolean =>
       (state.nightly?.[plan.id] ?? 0) < nightlyUntil(plan)
     /** Until when both days are saved, that of the levels and that of their windows. */
@@ -381,6 +384,11 @@ export async function runHistory(
         const dayEnd = from + DAY
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
+        // A weekend or a holiday of a price that has them: nothing is waited for, and nothing is missing.
+        if (eventsIn(day) === 0) {
+          await remember(plan, dayEnd)
+          continue
+        }
         const read = await reading(plan, () =>
           load(day, signal, (closeTs) => unsettled.add(closeTs))
         )
@@ -469,7 +477,7 @@ export async function runHistory(
         "nightly",
         until,
         (saved, from) =>
-          addNightlyOdds(store, coinIdOf(plan), saved, from, until, isOver),
+          addNightlyOdds(store, coinOfPlan(plan), saved, from, until, isOver),
         async (saved) => {
           // From a dataset with days to come, learning would have to read those from Kalshi once more.
           if (!isBehind(plan))
