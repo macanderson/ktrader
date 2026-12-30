@@ -1,0 +1,85 @@
+import type { KScores, TestBasis } from "@ktrader/core/account"
+import { DOLLAR } from "@ktrader/core/units"
+import { describe, expect, it } from "vitest"
+
+import { endsWords, projectionWords } from "./projection-words"
+
+const ends = (low: number, middle: number, high: number) => ({
+  low: low * DOLLAR,
+  middle: middle * DOLLAR,
+  high: high * DOLLAR,
+  profitable: 0.5,
+})
+const basis: TestBasis = {
+  from: Date.UTC(2026, 9, 3, 12),
+  to: Date.UTC(2026, 11, 5, 12),
+  trades: 1_412,
+  tradingDays: 44,
+  net: 230,
+  margin: 110,
+  tradesADay: 20,
+  lately: 12.5,
+  isUnseen: false,
+  looks: 500,
+}
+const scores: KScores = {
+  ...ends(80, 190, 840),
+  ...{ profit: 14, safety: 48, days: 90, paths: 2_000 },
+  ...{ start: 100 * DOLLAR, dead: 0, fall: 0.3 },
+  basis,
+  weaker: { half: ends(70, 130, 400), none: ends(52, 71, 140) },
+}
+const sourceOf = (more: Partial<TestBasis>) =>
+  projectionWords({ ...scores, basis: { ...basis, ...more } }).source
+
+describe("the words of a projection", () => {
+  it("lead with the range from no edge to all of it, and say what is in the middle", () => {
+    expect(projectionWords(scores)).toMatchObject({
+      range: "In 90 days $100 became between $52 and $840",
+      inside:
+        "The low end is with no edge left, the high end with all the edge of the test, each from 2,000 replays, without the worst and the best 5 of 100. In the middle it was $71 with no edge, $130 with half of it and $190 with all of it.",
+    })
+    expect(endsWords(scores)).toBe("$52 to $840")
+  })
+
+  it("name the days, the trades, the margin, the pace and the order books behind it", () => {
+    expect(projectionWords(scores).source).toBe(
+      "It rests on 1,412 trades on 44 days, from Oct 3 to Dec 5. They made $0.023 on each contract after fees, and the true average is most likely between $0.012 and $0.034. The rule was chosen with some of these weeks in view, so new weeks can bring less. It trades as often as in the last four weeks of the test: 12.5 times a day, not 20.0. No order buys more than the order books offered at 500 signals of your bots."
+    )
+  })
+
+  it("say when nobody had seen the weeks, and leave out a pace that did not slow down", () => {
+    const words = sourceOf({ isUnseen: true, lately: 19 })
+    expect(words).toContain(
+      "Nobody had seen these weeks when the rule was final."
+    )
+    expect(words).not.toContain("in view")
+    expect(words).not.toContain("times a day")
+  })
+
+  it("say when the size that the books offer is not measured", () => {
+    expect(sourceOf({ looks: null })).toContain(
+      "How much the order books offer is not measured for all of these contracts, so large sums can be too high."
+    )
+  })
+
+  it("speak of no weaker edge for a test that lost money", () => {
+    const lost = { ...scores, basis: { ...basis, net: -50 } }
+    const { range, inside, source } = projectionWords(lost)
+    expect(range).toBe("In 90 days $100 became between $80 and $840")
+    expect(inside).toBe(
+      "That is the range of 2,000 replays, without the worst and the best 5 of 100. In the middle $100 became $190."
+    )
+    expect(source).toContain("They lost $0.005 on each contract after fees")
+  })
+
+  it("still read scores from before they said what they rest on", () => {
+    const { basis: _basis, weaker: _weaker, ...older } = scores
+    expect(projectionWords(older)).toEqual({
+      range: "In 90 days $100 became between $80 and $840",
+      inside:
+        "That is the range of 2,000 replays, without the worst and the best 5 of 100. In the middle $100 became $190.",
+      source: null,
+    })
+  })
+})

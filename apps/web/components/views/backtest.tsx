@@ -52,6 +52,7 @@ import {
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { KScoresView } from "@/components/strategy-results/k-scores"
+import { endsWords } from "@/components/strategy-results/projection-words"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
@@ -705,34 +706,46 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
                 ? BACKTEST_WORDS[outcome.verdict].title
                 : "No result came back"}
               {outcome?.account && outcome.stats.trades > 0 && (
-                <span>{perContract(outcome.stats.net)}</span>
+                <span>
+                  {perContract(outcome.stats.net)},{" "}
+                  {outcome.stats.trades.toLocaleString("en-US")} trades in{" "}
+                  {Math.round(outcome.account.days)} days
+                </span>
               )}
               {missingCount(missing) && <span>{missingCount(missing)}</span>}
               {locked && <Badge variant="outline">Locked weeks</Badge>}
             </p>
           </div>
-          <p
-            className={cn(
-              "figure font-medium whitespace-nowrap",
-              !outcome || outcome.stats.trades === 0
-                ? "text-muted-foreground"
-                : DIRECTION_TEXT[
-                    directionOf(
-                      outcome.account
-                        ? outcome.account.end - outcome.account.start
-                        : outcome.stats.net
-                    )
-                  ]
+          <div className="text-right whitespace-nowrap">
+            <p
+              className={cn(
+                "figure font-medium",
+                !outcome || outcome.stats.trades === 0
+                  ? "text-muted-foreground"
+                  : DIRECTION_TEXT[
+                      directionOf(
+                        outcome.account
+                          ? outcome.account.end - outcome.account.start
+                          : outcome.stats.net
+                      )
+                    ]
+              )}
+            >
+              {!outcome
+                ? "No result"
+                : outcome.stats.trades === 0
+                  ? "No trades"
+                  : outcome.account
+                    ? became(outcome.account.start, outcome.account.end)
+                    : perContract(outcome.stats.net)}
+            </p>
+            {outcome?.account?.kScores && outcome.stats.trades > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                {endsWords(outcome.account.kScores)} in{" "}
+                {outcome.account.kScores.days} days
+              </p>
             )}
-          >
-            {!outcome
-              ? "No result"
-              : outcome.stats.trades === 0
-                ? "No trades"
-                : outcome.account
-                  ? became(outcome.account.start, outcome.account.end)
-                  : perContract(outcome.stats.net)}
-          </p>
+          </div>
         </li>
       ))}
     </ol>

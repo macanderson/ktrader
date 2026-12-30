@@ -5,6 +5,7 @@
 import type { KScores } from "@ktrader/core/account"
 import { cn } from "@ktrader/ui/lib/utils"
 
+import { projectionWords } from "./projection-words"
 import { K_PROFIT, K_SAFETY, kScoreWords } from "./words"
 
 /** One score from 1 to 100 with its thin bar. */
@@ -31,11 +32,24 @@ export function KScore({
   )
 }
 
-/** Both scores with what they are read from, and one sentence when something speaks against them. */
+/** What the money of a test became in its replays: the range first, then what it rests on. */
+export function Projection({ scores }: { scores: KScores }) {
+  const { range, inside, source } = projectionWords(scores)
+  return (
+    <div className="grid max-w-[75ch] gap-1 text-ui">
+      <p className="text-lg headline">{range}</p>
+      <p>{inside}</p>
+      {source !== null && <p className="text-muted-foreground">{source}</p>}
+    </div>
+  )
+}
+
+/** The projection, both scores with what they are read from, and one sentence when something speaks against them. */
 export function KScoresView({ scores }: { scores: KScores }) {
   const words = kScoreWords(scores)
   return (
-    <div role="group" aria-label="K scores" className="grid gap-2">
+    <div role="group" aria-label="K scores" className="grid gap-3">
+      <Projection scores={scores} />
       <dl className="grid gap-x-10 gap-y-3 sm:grid-cols-2">
         {(
           [

@@ -7,7 +7,7 @@ import type {
 import { BOT_REACTION } from "@ktrader/core"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleHash } from "@ktrader/core/rules/schema"
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { type AccountSettings, DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
@@ -226,6 +226,25 @@ describe("runTicket", () => {
     const { account } = resultOf(posted)
     expect(account?.settings.start).toBe(250_000_000)
     expect(account?.trades).toBeGreaterThan(0)
+  })
+
+  it("buys no more than the ticket says the order books offered", async () => {
+    const account: AccountSettings = {
+      ...DEFAULT_ACCOUNT,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: { kind: "contracts", contracts: 5 },
+      },
+    }
+    const series = SAMPLE[0]?.[0]?.ticker.split("-")[0] ?? ""
+    const offers = { [series]: [300] }
+    const ticket = { ...ticketFor(OPEN), offers }
+    const { posted } = await run(ticket, loader(), account)
+    const result = resultOf(posted)
+    expect(result.account?.orders).toBeGreaterThan(0)
+    expect(result.account?.cutToBook).toBe(result.account?.orders)
+    // The looks stay out of what is kept of a run.
+    expect(result.account?.settings).not.toHaveProperty("offers")
   })
 
   it("hands the news of each day to the engine", async () => {

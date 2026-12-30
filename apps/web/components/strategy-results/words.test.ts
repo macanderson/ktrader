@@ -218,13 +218,15 @@ it("says what a sum of money became, when the run worked it out", () => {
   expect(moneyWords(row({ backtested: { ...backtested(), account } }))).toEqual(
     {
       became: "$100 became $1,240 in 180 days",
-      where: "in the newest backtest, with the trade size picked there",
+      where:
+        "in the newest backtest, with the trade size picked there. It has no range yet.",
     }
   )
+  const short = { ...account, days: 3, kScores: null }
   expect(
-    moneyWords(row({ backtested: { ...onEther(), account } }))?.where
+    moneyWords(row({ backtested: { ...onEther(), account: short } }))?.where
   ).toBe(
-    "in the newest backtest with the prices of Ethereum, with the trade size picked there"
+    "in the newest backtest with the prices of Ethereum, with the trade size picked there. These are too few days for a range."
   )
   expect(moneyWords(row({ backtested: backtested() }))).toBeNull()
   expect(moneyWords(row())).toBeNull()
@@ -538,7 +540,7 @@ describe("every strategy, best first", () => {
     scored:
       profit === null
         ? null
-        : { scores: { profit, safety } as KScores, became: "" },
+        : { scores: { profit, safety } as KScores, ends: "" },
     days: profit === null ? null : 30,
     unscored: "Not tested yet",
     isBacktest: false,
@@ -563,7 +565,7 @@ describe("every strategy, best first", () => {
       ...line(name, 100),
       scored: {
         scores: { profit: 100, safety, start, middle } as KScores,
-        became: "",
+        ends: "",
       },
     })
     const both = [
@@ -609,9 +611,9 @@ describe("the nightly tests", () => {
       days: 90,
       paths: 2_000,
       start: 100 * DOLLAR,
-      low: 0,
+      low: 50 * DOLLAR,
       middle: middle * DOLLAR,
-      high: 0,
+      high: 3 * middle * DOLLAR,
       profitable: 0.7,
       dead: 0,
       fall: 0.2,
@@ -733,33 +735,33 @@ describe("the nightly tests", () => {
     expect(
       lines.map(({ coin, scored, days, unscored, isBacktest }) => ({
         coin,
-        became: scored?.became ?? unscored,
+        ends: scored?.ends ?? unscored,
         days,
         isBacktest,
       }))
     ).toEqual([
       {
         coin: "Bitcoin",
-        became: "$100 became $200",
+        ends: "$50 to $600",
         days: 61,
         isBacktest: false,
       },
       {
         coin: "Ethereum",
-        became: "$100 became $300",
+        ends: "$50 to $900",
         days: 61,
         isBacktest: false,
       },
       {
         coin: "Solana",
-        became: "No day of this data has the odds.",
+        ends: "No day of this data has the odds.",
         days: null,
         isBacktest: false,
       },
       // No night has tested it, so your backtest stands there.
       {
         coin: "XRP",
-        became: "$100 became $500",
+        ends: "$50 to $1,500",
         days: 30,
         isBacktest: true,
       },

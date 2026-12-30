@@ -13,7 +13,7 @@ import type {
   Reaction,
   Rule,
 } from "@ktrader/core"
-import type { RunMoney } from "@ktrader/core/account"
+import type { BookOffers, RunMoney } from "@ktrader/core/account"
 
 /** One day of a dataset: one file to load. */
 export interface DayView {
@@ -159,6 +159,8 @@ export interface RunTicket {
   }
   /** What to load, oldest first. A locked run also gets the open days: what it learns, it learns from them. */
   days: DayView[]
+  /** What order books really offered (`@ktrader/live/book-offers`). Left out where nobody measured it. */
+  offers?: BookOffers
 }
 
 /** How a run ended, as the page reports it. */

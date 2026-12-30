@@ -18,6 +18,7 @@ import {
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
+import { offersDocument } from "@ktrader/live/book-offers"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import type { RunTicket, StartRequest } from "../api"
@@ -233,6 +234,14 @@ describe("an open run", () => {
       "2026-10-08",
       "2026-10-09",
     ])
+  })
+
+  it("gets what order books were measured to offer", async () => {
+    const tools = await desk()
+    expect(ticketOf(await startRun(tools, openStart())).offers).toEqual({})
+    const offers = { KXSAMPLE15M: [500, 200] }
+    await offersDocument(owner).save(tools.store, { ts: 1, offers })
+    expect(ticketOf(await startRun(tools, openStart())).offers).toEqual(offers)
   })
 
   it("is counted when it starts, and stored with its settings", async () => {

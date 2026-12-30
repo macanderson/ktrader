@@ -9,7 +9,7 @@ import type {
   RiskLimits,
   Rule,
 } from "@ktrader/core"
-import type { KScores } from "@ktrader/core/account"
+import type { KScores, ReplayEnds } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
 import type {
   BotTrade,
@@ -183,6 +183,32 @@ export const plainStats = (stats: BacktestStats) => ({
   bestDayDollars: inDollars(stats.bestDay),
 })
 
+const plainEnds = ({ low, middle, high }: ReplayEnds) => ({
+  worstTwentiethDollars: inDollars(low),
+  middleDollars: inDollars(middle),
+  bestTwentiethDollars: inDollars(high),
+})
+
+/** What a projection rests on, and what it is with a weaker edge. Whoever tells the sums tells this with them. */
+const plainBasis = ({ basis, weaker }: KScores) => ({
+  withHalfOfTheEdge: weaker ? plainEnds(weaker.half) : null,
+  withNoEdge: weaker ? plainEnds(weaker.none) : null,
+  restsOn: basis
+    ? {
+        from: at(basis.from),
+        to: at(basis.to),
+        trades: basis.trades,
+        daysWithATrade: basis.tradingDays,
+        centsAContractAfterFees: inCents(basis.net),
+        plusOrMinusCents: inCents(basis.margin),
+        tradesADay: basis.tradesADay,
+        tradesADayInTheLastFourWeeks: basis.lately,
+        ruleWasChosenOnSomeOfTheseDays: !basis.isUnseen,
+        looksAtOrderBooks: basis.looks,
+      }
+    : null,
+})
+
 /** The K scores of a backtest, or why it has none. Null is too few days, missing is a run from before the scores. */
 const plainKScores = (scores: KScores | null | undefined) =>
   scores
@@ -193,9 +219,8 @@ const plainKScores = (scores: KScores | null | undefined) =>
         replays: scores.paths,
         daysOfEachReplay: scores.days,
         startDollars: inDollars(scores.start),
-        worstTwentiethDollars: inDollars(scores.low),
-        middleDollars: inDollars(scores.middle),
-        bestTwentiethDollars: inDollars(scores.high),
+        ...plainEnds(scores),
+        ...plainBasis(scores),
         endedAboveTheStartPercent: inPercent(scores.profitable),
         lostNearlyEverythingPercent: inPercent(scores.dead),
         typicalFallFromAHighPercent: inPercent(scores.fall),

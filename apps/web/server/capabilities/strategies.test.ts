@@ -41,6 +41,7 @@ it("reports the nightly test of a strategy with its scores", async () => {
     store: tools.store,
     clock: { ...systemClock, now: () => NOW },
     viewer: OWNER,
+    openDb: () => Promise.resolve(null),
     catalog: [tested],
     deadline: NOW + 800_000,
   })

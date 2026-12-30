@@ -140,18 +140,19 @@ export function StrategyResults({
         )}
       >
         <div className="grid max-w-[75ch] content-start gap-1.5">
+          {scores !== null && <KScoresView scores={scores} />}
           {money !== null && (
             <p>
-              <span className="text-lg headline">{money.became}</span>{" "}
+              <span className={cn(scores === null && "text-lg headline")}>
+                {money.became}
+              </span>{" "}
               <span className="text-ui text-muted-foreground">
                 {money.where}
               </span>
             </p>
           )}
           <p>{testWords(row)}</p>
-          {scores !== null ? (
-            <KScoresView scores={scores} />
-          ) : (
+          {scores === null && (
             <p className="text-ui text-muted-foreground">
               {noScoresWords(row)}
             </p>

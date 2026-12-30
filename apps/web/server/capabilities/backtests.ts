@@ -137,6 +137,7 @@ const plainAccount = (made: AccountResult) => ({
   growthAMonthPercent: inPercent(made.monthlyGrowth),
   feesDollars: inDollars(made.fees),
   leftOutForLackOfCash: made.skipped,
+  cutToWhatTheOrderBookOffered: made.cutToBook ?? null,
   largerThanTheUsualOffer: made.beyondOffer ?? null,
   byMonth: made.byMonth.map(({ month, start, end, trades }) => ({
     month,

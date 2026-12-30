@@ -123,6 +123,12 @@ test.describe("Strategies", () => {
     const own = card(main, "My patient one")
     await expect(own).toContainText("The newest of its 2 backtests")
     await expect(card(main, "A rule that a bot traded")).toHaveCount(1)
+    // The money leads with its range, from no edge to all of it, and says what it rests on.
+    await expect(own).toContainText(
+      "In 90 days $100 became between $12 and $4,000"
+    )
+    await expect(own).toContainText("$71 with no edge")
+    await expect(own).toContainText("It rests on 120 trades on 28 days")
     // Its newest backtest has scores: they stand with it, and first in the table.
     await expect(own).toContainText("K Profit Score")
     await expect(own).toContainText("$100 became $1,740 in 90 days")
@@ -131,9 +137,11 @@ test.describe("Strategies", () => {
     })
     const first = ranking.getByRole("row").nth(1)
     await expect(first).toContainText("My patient one")
+    await expect(first).toContainText("$12 to $4,000")
+    await expect(first).toContainText("120 trades, 30 days")
     await expect(first).toContainText("47%")
     // What the night tested stands there too, and what it could not test says why.
-    await expect(ranking).toContainText("$100 became $210")
+    await expect(ranking).toContainText("$40 to $900")
     await expect(ranking).toContainText(
       "This data does not say how large orders were."
     )

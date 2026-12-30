@@ -134,6 +134,7 @@ export function limitsWords({
   trimmed = 0,
   skipped,
   unstaked = 0,
+  cutToBook = 0,
   beyondOffer = 0,
   missed = 0,
   settings: { mostContracts, usualOffer, money },
@@ -158,7 +159,11 @@ export function limitsWords({
     words.push(
       `${some(trimmed)} ${were(trimmed)} made smaller, because the account did not have the money for all of the stake.`
     )
-  // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
+  if (cutToBook > 0)
+    words.push(
+      `${some(cutToBook)} ${were(cutToBook)} made smaller, because the order books offered no more at the price of the signal when the bot looked at them.`
+    )
+  // Nobody has looked at the books of these contracts, so the engine cuts nothing (`AccountResult.beyondOffer`).
   if (beyondOffer > 0 && typeof usualOffer === "number") {
     const share =
       orders === undefined ? "" : ` (${partOf(beyondOffer, orders)})`

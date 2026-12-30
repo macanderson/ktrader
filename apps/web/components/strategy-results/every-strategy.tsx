@@ -43,7 +43,7 @@ export function EveryStrategy({
   return (
     <Panel
       title="Every strategy, best first"
-      description={`Both scores run from 1 to 100, higher is better. The K Profit Score says how much its test made of the money. The K Safety Score says how surely, and with how small a fall. ${NIGHTLY} ${testedTs === null ? "No night has tested them yet." : `The newest of these tests ran on ${dayOfYear(testedTs)}.`}`}
+      description={`Both scores run from 1 to 100, higher is better. The K Profit Score says how much its test made of the money. The K Safety Score says how surely, and with how small a fall. "In 90 days" runs from the low end with no edge left to the high end with all the edge of the test. ${NIGHTLY} ${testedTs === null ? "No night has tested them yet." : `The newest of these tests ran on ${dayOfYear(testedTs)}.`}`}
     >
       <ScrollBox label="Every strategy, best first" className="border-y">
         <table className="w-full text-ui">
@@ -86,7 +86,7 @@ export function EveryStrategy({
                 Deepest fall
               </th>
               <th scope="col" className="pl-4 text-right">
-                Days tested
+                Rests on
               </th>
             </tr>
           </thead>
@@ -142,7 +142,7 @@ function Line({
               )}
             </span>
           </td>
-          <td className={NUMBER_CELL}>{days}</td>
+          <td className={NUMBER_CELL}>{days !== null && `${days} days`}</td>
         </>
       ) : (
         <>
@@ -151,9 +151,13 @@ function Line({
               <KScore value={scored.scores[score]} />
             </td>
           ))}
-          <td className={NUMBER_CELL}>{scored.became}</td>
+          <td className={NUMBER_CELL}>{scored.ends}</td>
           <td className={NUMBER_CELL}>{percent(scored.scores.fall)}</td>
-          <td className={NUMBER_CELL}>{days}</td>
+          <td className={NUMBER_CELL}>
+            {scored.scores.basis &&
+              `${scored.scores.basis.trades.toLocaleString("en-US")} trades, `}
+            {days} days
+          </td>
         </>
       )}
     </tr>
