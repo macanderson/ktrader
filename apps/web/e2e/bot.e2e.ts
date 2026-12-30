@@ -802,7 +802,7 @@ test.describe("Bot", () => {
     const setups = best.getByRole("button", { name: "Start over with $100 on" })
     await expect(setups).toHaveCount(3)
     await expect(best).toContainText(
-      "Ethereum, Solana, and XRP, 25% of the stake each: Learned odds 10"
+      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10"
     )
     await looksRight(page, "bot-best-setups")
     await best
