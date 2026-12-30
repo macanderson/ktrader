@@ -192,7 +192,7 @@ it is no new try.
   moment share one draw. Results are never swapped between markets: a 5¢ contract would
   then win half the time, and any rule that buys the cheap side would win.
 - **Old signals.** The rule runs again on markets that keep their prices and their results
-  and read what was known a day earlier: Bitcoin's moves, the large orders, the window
+  and read what was known a day earlier: the coin's moves, the large orders, the window
   before, and how far our own odds stood from the price. The rule keeps the trust in our
   odds that it earned on the real markets, so it trades about as often. A signal that says
   nothing about a market has to lose what a trade costs. If the rule still makes money, the

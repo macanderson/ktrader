@@ -3,6 +3,8 @@ import type { BacktestResult } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import type { AccountResult, AccountSettings } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
+import type { BacktestInput } from "@ktrader/core/sim/backtest"
+import { runChecks } from "@ktrader/core/sim/robust"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { triesBar } from "@ktrader/core/tries"
 import { DOLLAR } from "@ktrader/core/units"
@@ -18,6 +20,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import type { BacktestSetup, Refusal, RunTicket } from "../lib/backtest/api"
 import { PATHS } from "../lib/backtest/api"
+import { checkLines, checksSummary } from "../lib/backtest/checks"
 import { SAMPLE_DATASET } from "../lib/backtest/testing"
 import {
   DATABASE,
@@ -39,21 +42,25 @@ if (!strategy) throw new Error("the strategies are gone")
 /** The rule the page opens with. */
 const opening = strategy.rule
 
-/** What the engine makes of that rule on the open days of the sample. */
-function expected(
+/** That rule on the open days of the sample, as the page's worker replays it. */
+const inputOf = (
   tried: number,
   account: AccountSettings = DEFAULT_ACCOUNT
-): BacktestResult {
-  return runBacktest({
-    rule: opening,
-    reaction: BOT_REACTION,
-    dataset: { id: SAMPLE_DATASET, version: "any", lockedFrom: LOCKED_FROM },
-    markets: sampleMarkets().slice(0, OPEN_DAYS).flat(),
-    locked: false,
-    tried,
-    account,
-  })
-}
+): BacktestInput => ({
+  rule: opening,
+  reaction: BOT_REACTION,
+  dataset: { id: SAMPLE_DATASET, version: "any", lockedFrom: LOCKED_FROM },
+  markets: sampleMarkets().slice(0, OPEN_DAYS).flat(),
+  locked: false,
+  tried,
+  account,
+})
+
+/** What the engine makes of that rule on the open days of the sample. */
+const expected = (
+  tried: number,
+  account: AccountSettings = DEFAULT_ACCOUNT
+): BacktestResult => runBacktest(inputOf(tried, account))
 
 /** What the money became. The engine always says when it is given a sum. */
 function moneyOf({ account }: BacktestResult): AccountResult {
@@ -68,6 +75,8 @@ const result = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Result" })
 const oneContract = (page: Page): Locator =>
   main(page).getByRole("region", { name: "On one contract" })
+const trust = (page: Page): Locator =>
+  main(page).getByRole("region", { name: "Can it be trusted?" })
 const runButton = (page: Page): Locator =>
   settings(page).getByRole("button", { name: "Run the test" })
 
@@ -178,6 +187,19 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   )
   await expect(main(page)).not.toContainText("±")
 
+  // How far to trust it: the engine's own answers, a moment after the result.
+  const lines = checkLines(runChecks(inputOf(1)))
+  expect(lines.length).toBeGreaterThanOrEqual(5)
+  await expect(trust(page)).toContainText(checksSummary(lines))
+  const questions = trust(page).getByRole("listitem")
+  await expect(questions).toHaveCount(lines.length)
+  for (const [at, { name, title, detail }] of lines.entries()) {
+    const question = questions.nth(at)
+    await expect(question).toContainText(name)
+    await expect(question).toContainText(title)
+    await expect(question).toContainText(detail)
+  }
+
   // The line of the chart, and the same points as a table next to it.
   await expect(
     main(page).getByRole("slider", { name: /What the account was worth/ })
@@ -253,6 +275,10 @@ test("works the same result out for other money, and counts no new try", async (
       .getByRole("region", { name: "Rules tried" })
       .getByRole("listitem")
   ).toHaveCount(1)
+  // Other money changes no trade, so the checks of the result stay as they are.
+  await expect(trust(page)).toContainText(
+    checksSummary(checkLines(runChecks(inputOf(1))))
+  )
   await page.screenshot({
     path: testInfo.outputPath("other-money.png"),
     fullPage: true,
@@ -271,6 +297,8 @@ test("practices on made-up contracts without storage", async ({
   await expect(settings(page)).toContainText(
     "This will be run number 2 on this data."
   )
+  // The practice has no worker: the page works the checks out itself, after the result.
+  await expect(trust(page)).toContainText(/\d of \d checks hold/)
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: testInfo.outputPath("practice.png"),

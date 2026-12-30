@@ -154,7 +154,7 @@ describe("luck in the results", () => {
 
 describe("signals a day old", () => {
   const how =
-    "Each contract kept its prices and its result, and the rule read what was known a day earlier: Bitcoin's moves, the large orders, and how far our odds stood from the price."
+    "Each contract kept its prices and its result, and the rule read what was known a day earlier: the coin's moves, the large orders, and how far our odds stood from the price."
   const old = (changes: Partial<BacktestStats>, days = 1): Partial<Checks> => ({
     oldSignals: [{ days, stats: stats({ trades: 979, ...changes }) }],
   })

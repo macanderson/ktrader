@@ -298,7 +298,7 @@ export function luckOf(
 // ---------------------------------------------------------------------------
 
 /**
- * Whether a rule reads anything besides Kalshi's prices: our own odds, Bitcoin's
+ * Whether a rule reads anything besides Kalshi's prices: our own odds, the coin's
  * moves, the window before or large orders. A rule that does not has no signal
  * that could be replaced.
  */
@@ -342,10 +342,10 @@ function movedOdds(market: MarketBars, old: MarketBars, bar: number): number {
 /**
  * The same markets with signals that know nothing about them. Each one keeps its
  * prices and its result. What a rule reads besides them comes from the market that
- * was open `days` days earlier, at the same time of day: Bitcoin's moves, the large
+ * was open `days` days earlier, at the same time of day: the coin's moves, the large
  * orders, the window before, and how far our own odds stood from the price.
  *
- * Our odds themselves would not do. Bitcoin stood elsewhere on that day, so they
+ * Our odds themselves would not do. The coin stood elsewhere on that day, so they
  * would lie far from today's price and a rule would buy at every look. Moved to
  * today's price they disagree with it as often and as much as the real ones do,
  * and say nothing about what comes.

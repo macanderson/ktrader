@@ -86,7 +86,7 @@ function oldSignalsLine(
 ): CheckLine {
   const age = days === 1 ? "a day" : `${days} days`
   const line = { id: `old_signals_${days}`, name: `Signals ${age} old` }
-  const how = `Each contract kept its prices and its result, and the rule read what was known ${age} earlier: Bitcoin's moves, the large orders, and how far our odds stood from the price.`
+  const how = `Each contract kept its prices and its result, and the rule read what was known ${age} earlier: the coin's moves, the large orders, and how far our odds stood from the price.`
   if (stats.trades === 0)
     return {
       ...line,
