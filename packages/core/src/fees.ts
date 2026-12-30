@@ -10,7 +10,7 @@
  * worked example and against live series data.
  */
 import type { FeeSchedule } from "./market"
-import { PRICE_ONE } from "./units"
+import { MOST_QTY, PRICE_ONE } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 export type Liquidity = "taker" | "maker"
@@ -40,19 +40,26 @@ export function feePerContract(
   )
 }
 
-/** The fee for one fill, rounded up the way Kalshi does. */
+/** The fee for one fill, rounded up the way Kalshi does. Exact up to `MOST_QTY`, and it throws above that. */
 export function tradeFee(
   price: Price,
   qty: Qty,
   fees: FeeSchedule,
   liquidity: Liquidity
 ): Micros {
+  if (!(qty <= MOST_QTY)) throw new Error("order too large to price exactly")
   // 0.07 × contracts × p × (1 − p) in millionths of a dollar. The product below is a whole number
   // for every schedule in use, so dividing last keeps the rounding exact.
   const scaled = 7 * share(fees, liquidity) * qty * price * (PRICE_ONE - price)
-  if (!Number.isSafeInteger(Math.round(scaled)))
-    throw new Error("order too large to price exactly")
-  return Math.max(0, Math.ceil(scaled / 1_000_000 - 1e-9))
+  if (Number.isSafeInteger(Math.round(scaled)))
+    return Math.max(0, Math.ceil(scaled / 1_000_000 - 1e-9))
+  // From some 500,000 contracts on, one product is too large to be exact. A million hundredths
+  // of a contract need no division, so they are counted apart, and only the rest is rounded.
+  const each = 7 * share(fees, liquidity) * price * (PRICE_ONE - price)
+  const rest = qty % 1_000_000
+  const even = each * ((qty - rest) / 1_000_000)
+  const whole = Math.floor(even)
+  return whole + Math.ceil(even - whole + (each * rest) / 1_000_000 - 1e-9)
 }
 
 /**

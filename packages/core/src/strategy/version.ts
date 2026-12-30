@@ -5,7 +5,8 @@
  * strategy can say exactly what their bot trades, and a track record belongs to
  * exactly one body.
  */
-import type { Rule } from "../rule"
+import type { Rule, Sizing } from "../rule"
+import { kellyMoney } from "../rules/size"
 import type { StrategyBody } from "./body"
 import { contentHash } from "./canonical"
 
@@ -15,23 +16,47 @@ import { contentHash } from "./canonical"
  *
  * 2: an order that buys at once can pay up to the edge (`order.upTo`).
  * 3: an order can wait at the best bid first (`order.bidFirst`).
- * 4: the odds can come from the numbers that are learned again each night
- *    (`entry.numbers`). It goes to 4 together with the code that works those odds
+ * 4: a size in a rule ends only where counting does (`rules/schema.ts`). The engines
+ *    before it stop at `isSizeOfEngine3`.
+ * 5: the odds can come from the numbers that are learned again each night
+ *    (`entry.numbers`). It goes to 5 together with the code that works those odds
  *    out. Until then no bot is given such a rule, and none starts on one.
  */
-export const ENGINE_VERSION = 3
+export const ENGINE_VERSION = 4
+
+/** The sizes that engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
+function isSizeOfEngine3(size: Sizing): boolean {
+  switch (size.kind) {
+    case "contracts":
+      return size.contracts <= 10_000
+    case "dollars":
+      return size.dollars <= 10_000
+    case "kelly": {
+      const { bankroll, cap } = kellyMoney(size)
+      const { fraction } = size
+      return (
+        fraction >= 0.01 &&
+        fraction <= 1 &&
+        bankroll <= 10_000 &&
+        (cap === null || cap <= 10_000)
+      )
+    }
+  }
+}
+
+/** What decides which engine a rule needs. The body of a strategy version has no size. */
+type Asks = Pick<Rule, "entry" | "order"> & { size?: Sizing }
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
- * refuses a rule with a field it does not know, and would trade a body as if the
- * field were not there. So the web app asks `engineGap` before a bot gets a rule
- * and before it is started on one.
+ * refuses a rule with a field or a number that it does not know, and cannot read any
+ * of its commands while such a rule is in them. A body it would trade as if the field
+ * were not there. So the web app asks `engineGap` before a bot gets a rule and before
+ * it is started on one.
  */
-export function engineNeeded({
-  entry,
-  order,
-}: Pick<Rule, "entry" | "order">): number {
-  if (entry.kind === "edge" && entry.numbers !== undefined) return 4
+export function engineNeeded({ entry, order, size }: Asks): number {
+  if (entry.kind === "edge" && entry.numbers !== undefined) return 5
+  if (size !== undefined && !isSizeOfEngine3(size)) return 4
   if (order.kind !== "take") return 1
   if (order.bidFirst !== undefined) return 3
   return order.upTo === undefined ? 1 : 2
@@ -53,7 +78,7 @@ export interface EngineGap {
  */
 export function engineGap(
   status: { engine?: number } | null,
-  rule: Pick<Rule, "entry" | "order">
+  rule: Asks
 ): EngineGap | null {
   if (status === null) return null
   const { engine } = status

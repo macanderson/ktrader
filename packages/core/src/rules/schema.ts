@@ -5,6 +5,7 @@
 import { z } from "zod"
 import { BID_FIRST_LEAD } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
+import { MOST_DOLLARS } from "../units"
 import { hashOf } from "./hash"
 
 /** Seconds from open to close. */
@@ -71,12 +72,35 @@ const entry = z.discriminatedUnion("kind", [
   }),
 ])
 
-/** A sum for one trade. A cent is enough to name, because Kalshi sells a hundredth of a contract. */
-const stake = between(0.01, 10_000)
+/**
+ * The sizes are the owner's, and the code sets no limit of its own (ADR 0002). So a
+ * size ends only where counting does: at the least that two sizes can differ by, and
+ * at the most that is still exact.
+ */
+const beyondCounting = (most: number): string =>
+  `Has to be ${most.toLocaleString("en-US")} or less. More cannot be counted exactly.`
 
+function amount(from: number, most: number) {
+  const error = `Has to be a number of ${from} or more.`
+  return z.number(error).min(from, error).max(most, beyondCounting(most))
+}
+
+/** A sum for one trade. A cent is enough to name, because Kalshi sells a hundredth of a contract. */
+const stake = amount(0.01, MOST_DOLLARS)
+/** Told apart to a hundredth of a percent, as in `tradeHash`. More than 1 bets more than the whole Kelly stake. */
+const kellyFraction = amount(
+  0.0001,
+  Math.floor(Number.MAX_SAFE_INTEGER / 10_000)
+)
+
+const FEW_CONTRACTS = "Has to be a whole number of 1 or more."
 const contractsSize = z.strictObject({
   kind: z.literal("contracts"),
-  contracts: whole(1, 10_000),
+  // Each pays a dollar, so as many of them can be counted as dollars.
+  contracts: z
+    .int(FEW_CONTRACTS)
+    .min(1, FEW_CONTRACTS)
+    .max(MOST_DOLLARS, beyondCounting(MOST_DOLLARS)),
 })
 const dollarsSize = z.strictObject({
   kind: z.literal("dollars"),
@@ -84,7 +108,7 @@ const dollarsSize = z.strictObject({
 })
 const kellyShare = {
   kind: z.literal("kelly"),
-  fraction: between(0.01, 1),
+  fraction: kellyFraction,
 }
 
 const fields = z.strictObject({

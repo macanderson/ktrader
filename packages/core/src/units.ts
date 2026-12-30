@@ -20,6 +20,11 @@ export const CENT: Price = 100
 export const CONTRACT: Qty = 100
 export const DOLLAR: Micros = 1_000_000
 
+/** The most whole dollars that can still be counted to the millionth. */
+export const MOST_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / DOLLAR)
+/** The most contracts whose payout, a dollar each, can still be counted to the millionth. */
+export const MOST_QTY: Qty = Math.floor(Number.MAX_SAFE_INTEGER / PRICE_ONE)
+
 export const priceFromCents = (cents: number): Price => Math.round(cents * CENT)
 export const priceToCents = (price: Price): number => price / CENT
 export const priceToProbability = (price: Price): number => price / PRICE_ONE

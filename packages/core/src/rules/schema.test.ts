@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Rule } from "../rule"
 import { ruleWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
+import { MOST_DOLLARS } from "../units"
 import { parseRule, ruleHash } from "./schema"
 
 /** The fields that something is wrong with. */
@@ -80,7 +81,7 @@ describe("parseRule", () => {
     ["size.contracts", { size: { kind: "contracts", contracts: 1.5 } }],
     ["size.contracts", { size: { kind: "contracts", contracts: 0 } }],
     ["size.dollars", { size: { kind: "dollars", dollars: Infinity } }],
-    ["size.fraction", { size: { kind: "kelly", fraction: 2, maxDollars: 10 } }],
+    ["size.fraction", { size: { kind: "kelly", fraction: 0, maxDollars: 10 } }],
     ["size.bankroll", { size: { kind: "kelly", fraction: 1, cap: null } }],
     ["size.cap", { size: { kind: "kelly", fraction: 1, bankroll: 10 } }],
     ["maxEntries", { maxEntries: 0 }],
@@ -242,28 +243,28 @@ describe("parseRule", () => {
     [
       "size.contracts",
       1,
-      10_000,
+      MOST_DOLLARS,
       1,
       (contracts) => ({ size: { kind: "contracts", contracts } }),
     ],
     [
       "size.dollars",
       0.01,
-      10_000,
+      MOST_DOLLARS,
       0.01,
       (dollars) => ({ size: { kind: "dollars", dollars } }),
     ],
     [
       "size.fraction",
-      0.01,
-      1,
-      0.001,
+      0.0001,
+      900_719_925_474,
+      0.0001,
       (fraction) => ({ size: { kind: "kelly", fraction, maxDollars: 10 } }),
     ],
     [
       "size.bankroll",
       0.01,
-      10_000,
+      MOST_DOLLARS,
       0.01,
       (bankroll) => ({
         size: { kind: "kelly", fraction: 1, bankroll, cap: null },
@@ -272,14 +273,14 @@ describe("parseRule", () => {
     [
       "size.cap",
       0.01,
-      10_000,
+      MOST_DOLLARS,
       0.01,
       (cap) => ({ size: { kind: "kelly", fraction: 1, bankroll: 10, cap } }),
     ],
     [
       "size.maxDollars",
       0.01,
-      10_000,
+      MOST_DOLLARS,
       0.01,
       (maxDollars) => ({ size: { kind: "kelly", fraction: 1, maxDollars } }),
     ],
@@ -301,6 +302,37 @@ describe("parseRule", () => {
       }
     }
   )
+
+  it.each<Rule["size"]>([
+    { kind: "contracts", contracts: 250_000 },
+    { kind: "dollars", dollars: 1_000_000 },
+    { kind: "kelly", fraction: 3, bankroll: 5_000_000, cap: 250_000 },
+    { kind: "kelly", fraction: 0.005, bankroll: 100, cap: null },
+    { kind: "kelly", fraction: 1.5, maxDollars: 20_000 },
+  ])("takes the size that its owner wants: %o", (size) => {
+    const rule = ruleWith({ size })
+    expect(parseRule(rule)).toEqual({ ok: true, rule })
+  })
+
+  it("says what is wrong with a size: too little, or more than can be counted", () => {
+    const says = (size: object): string[] => {
+      const parsed = parseRule({ ...ruleWith(), size })
+      return parsed.ok ? [] : parsed.problems.map(({ message }) => message)
+    }
+    const few = "Has to be a whole number of 1 or more."
+    expect(says({ kind: "contracts", contracts: 0 })).toEqual([few])
+    expect(says({ kind: "contracts", contracts: 2.5 })).toEqual([few])
+    expect(says({ kind: "contracts", contracts: null })).toEqual([few])
+    expect(says({ kind: "contracts", contracts: 10_000_000_000 })).toEqual([
+      "Has to be 9,007,199,254 or less. More cannot be counted exactly.",
+    ])
+    expect(says({ kind: "dollars", dollars: 0 })).toEqual([
+      "Has to be a number of 0.01 or more.",
+    ])
+    expect(says({ kind: "kelly", fraction: 0, maxDollars: 10 })).toEqual([
+      "Has to be a number of 0.0001 or more.",
+    ])
+  })
 
   it("refuses fields it does not know, wherever they are", () => {
     const rule = ruleWith()
