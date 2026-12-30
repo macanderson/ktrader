@@ -4550,7 +4550,7 @@ export class Trader {
         ...draft.signals,
         refused: without(draft.signals.refused, new Set(refused)),
       }
-    for (const seen of [this.quotes, this.books, this.unsold])
+    for (const seen of [this.quotes, this.books, this.unsold, this.wholeOnly])
       for (const ticker of seen.keys())
         if (isUnused(ticker)) seen.delete(ticker)
     for (const clientId of this.tries.keys())
