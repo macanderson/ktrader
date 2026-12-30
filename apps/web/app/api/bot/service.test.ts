@@ -1394,9 +1394,77 @@ describe("a command", () => {
       })
       // It is on now, so there is nothing to start.
       expect(
-        setupWords(reading, NOW, {})?.choices.find((choice) => choice.isOn)
+        setupWords(reading, NOW, {})?.choices.find(({ has }) => has !== null)
           ?.name
       ).toBe(name)
+    }
+  )
+
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "gives the bot with real money %s with one command, and changes nothing else",
+    async (name, setup) => {
+      const newest = {
+        ...REAL_BOT,
+        shares: true,
+        engine: ENGINE_VERSION,
+        sets: true,
+        grows: true,
+      }
+      for (const isOn of [false, true]) {
+        const tools = bench(REAL)
+        await writeBotStatus(tools.store, REAL, newest)
+        // A size and a limit that no start would set.
+        const own: BotCommand = {
+          kind: "money",
+          money: {
+            bankroll: 0,
+            sizing: { kind: "contracts", contracts: 10 },
+            minTrade: 0,
+            maxTrade: null,
+          },
+          limits: { ...PAPER_LIMITS, maxDailyLoss: 60_000_000 },
+          newAccount: false,
+        }
+        valueOf(await sendCommand(tools, own))
+        if (isOn)
+          valueOf(await sendCommand(tools, { kind: "arm", forMs: null }))
+        const { control: before } = await readBotControl(tools.store, REAL)
+        expect(before.enabled).toBe(isOn)
+        tools.clock.now += MINUTE
+        // What the card "Our best setup" sends for it.
+        const command = setupWords(
+          valueOf(await readBot(tools)),
+          tools.clock.now,
+          {}
+        )?.choices.find((choice) => choice.name === name)?.command
+        const plan = planOfSetup(setup, newest)?.plan
+        if (!command || !plan) throw new Error("The card does not offer it.")
+        const { reading, commands } = valueOf(await sendCommand(tools, command))
+        const now = tools.clock.now
+        expect((await readBotControl(tools.store, REAL)).control).toEqual({
+          ...before,
+          plan,
+          revision: now,
+          updatedTs: now,
+        })
+        expect(commands.state === "ready" && commands.entries[0]).toMatchObject(
+          { command, outcome: { kind: "done" } }
+        )
+        // The bot on paper heard nothing of it.
+        expect((await readBotControl(tools.store, owner)).problem).toBe(
+          "missing"
+        )
+        expect(
+          setupWords(reading, now, {})?.choices.flatMap(({ has, name }) =>
+            has === null ? [] : [[name, has]]
+          )
+        ).toEqual([
+          [
+            name,
+            isOn ? "The bot is on with this." : "The next start trades this.",
+          ],
+        ])
+      }
     }
   )
 

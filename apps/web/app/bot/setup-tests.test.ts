@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { readSetupTests } from "./setup-tests"
 import { planOfSetup } from "./setups"
+import type { BotOwner } from "./side"
 
 const OWNER: Viewer = { userId: "owner", role: "owner" }
 const FROM = Date.UTC(2026, 9, 29)
@@ -93,6 +94,9 @@ describe("the nightly tests of our setups", () => {
     const alone = hashOf(BEST_VERSIONS[0])
     await writeStrategies(store, { [alone]: ofStrategy(alone, money(300)) })
     const tests = await read(store)
+    // The page of the bot with real money reads the same ones.
+    const real: BotOwner = { ...OWNER, side: "real" }
+    expect(await readSetupTests({ store, viewer: real })).toEqual(tests)
     expect(
       BEST_SETUPS.map((setup) => tests?.[planOfSetup(setup, NEWEST)?.key ?? ""])
     ).toEqual(

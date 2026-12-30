@@ -7,11 +7,13 @@ import {
   PAPER_LIMITS,
   planFor,
 } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
+import { moneyPreset, REAL_LIMITS, REAL_MONEY } from "@ktrader/core/money"
 import type { BotRelease } from "@ktrader/core/release"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import {
@@ -27,8 +29,9 @@ import { describe, expect, it } from "vitest"
 
 import type { BotReading, SetupTest, SetupTests } from "./api"
 import { BestSetup } from "./best-setup"
-import { setupWords } from "./setup-words"
+import { planEditLines } from "./plan-words"
 import { readingOf } from "./reading"
+import { setupWords } from "./setup-words"
 import { planOfSetup } from "./setups"
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
@@ -160,6 +163,52 @@ const card = (
     .replace(/\s+/g, " ")
     .trim()
 
+const keyOf = (setup: StrategySetup, status = STATUS): string =>
+  planOfSetup(setup, status)?.key ?? ""
+/** A nightly test of 61 days, from one midnight in UTC to another. The amounts are made up. */
+const scored = (profit: number, safety: number): SetupTest => ({
+  days: 61,
+  from: Date.UTC(2026, 9, 29),
+  through: Date.UTC(2026, 11, 29),
+  account: {
+    start: 100 * DOLLAR,
+    end: 150 * DOLLAR,
+    days: 61,
+    kScores: {
+      profit,
+      safety,
+      days: 90,
+      paths: 2_000,
+      start: 100 * DOLLAR,
+      low: 80 * DOLLAR,
+      middle: 200 * DOLLAR,
+      high: 400 * DOLLAR,
+      profitable: 0.7,
+      dead: 0,
+      fall: 0.2,
+    },
+  },
+})
+const TOO_SHORT: SetupTest = {
+  days: 12,
+  from: Date.UTC(2026, 11, 17),
+  through: Date.UTC(2026, 11, 29),
+  account: {
+    start: 100 * DOLLAR,
+    end: 110 * DOLLAR,
+    days: 12,
+    kScores: null,
+  },
+}
+/** A test for each setup, in the order of the list. Null for one that no night has tested. */
+const testsOf = (...each: (SetupTest | null)[]): SetupTests =>
+  Object.fromEntries(
+    BEST_SETUPS.flatMap((setup, at) => {
+      const test = each[at]
+      return test ? [[keyOf(setup), test]] : []
+    })
+  )
+
 describe("our best setup", () => {
   it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
     "makes room on top once the bot is on with %s, and offers the others under Setup",
@@ -168,7 +217,7 @@ describe("our best setup", () => {
       expect(card(on)).toBe("")
       const words = setupWords(on, NOW, {})
       expect(
-        words?.choices.map((choice) => [choice.name, choice.isOn])
+        words?.choices.map((choice) => [choice.name, choice.has !== null])
       ).toEqual(BEST_SETUPS.map((one) => [one.name, one.name === name]))
       const text = card(on, "setup")
       expect(text).toContain("The bot is on with this.")
@@ -191,7 +240,7 @@ describe("our best setup", () => {
       .map((leg, at) => ({ ...leg, id: `mine${at}` }))
     const isOn = (one: typeof legs) =>
       setupWords(reading({ plan: { kind: "set", legs: one } }), NOW, {})
-        ?.choices.filter((choice) => choice.isOn)
+        ?.choices.filter((choice) => choice.has !== null)
         .map(({ name }) => name)
     expect(isOn(legs)).toEqual([BOTH.name])
     const [first, ...rest] = legs
@@ -239,9 +288,8 @@ describe("our best setup", () => {
     expect(card(reading({}, before))).toBe("")
   })
 
-  it("is not offered with real money, away from paper, and while nobody can read the commands", () => {
+  it("is not offered on the demo exchange, and while nobody can read the commands", () => {
     const off = { enabled: false }
-    expect(card(reading(off, {}, { side: "real" }))).toBe("")
     expect(setupWords(reading({ ...off, mode: "demo" }), NOW, {})).toBeNull()
     expect(
       setupWords(reading(off, {}, { controlProblem: "unreachable" }), NOW, {})
@@ -406,53 +454,193 @@ describe("our best setup", () => {
   })
 })
 
+describe("our best setup with real money", () => {
+  /** Another size and another limit than those of a first start. */
+  const OWN: Pick<BotControl, "money" | "limits"> = {
+    money: { ...REAL_MONEY, sizing: { kind: "contracts", contracts: 10 } },
+    limits: { ...REAL_LIMITS, maxDailyLoss: 60 * DOLLAR },
+  }
+  /** The bot with real money. It is on with another strategy. */
+  const real = (
+    control: Partial<BotControl> = {},
+    status: Partial<BotStatusDetails> | null = {},
+    parts: Partial<BotReading> = {}
+  ): BotReading =>
+    reading(
+      {
+        mode: "live",
+        plan: planFor(EVERY_MINUTE),
+        money: REAL_MONEY,
+        limits: REAL_LIMITS,
+        ...control,
+      },
+      status,
+      { side: "real", ...parts }
+    )
+  const OFF = { enabled: false }
+
+  it("offers the same setups with the same scores in the same order as on paper", () => {
+    const shown = (one: BotReading, tests: SetupTests) =>
+      setupWords(one, NOW, tests)?.choices.map(
+        ({ name, note, strategies, scores, scoresLine }) => ({
+          ...{ name, note, strategies, scores, scoresLine },
+        })
+      )
+    for (const tests of [
+      testsOf(scored(20, 90), scored(60, 10), scored(40, 50)),
+      testsOf(scored(20, 90), TOO_SHORT, null),
+    ]) {
+      const onPaper = shown(reading(OFF), tests)
+      expect(onPaper).toHaveLength(3)
+      expect(shown(real(), tests)).toEqual(onPaper)
+      expect(shown(real(OFF), tests)).toEqual(onPaper)
+    }
+  })
+
+  it("gives each one a button that says whose money it is", () => {
+    const markup = renderToStaticMarkup(
+      <BestSetup
+        reading={real(OFF)}
+        tests={testsOf(scored(20, 90), scored(60, 10), scored(40, 50))}
+        now={NOW}
+        place="top"
+        onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
+      />
+    )
+    const buttons = [
+      ...markup.matchAll(/<button[^>]*aria-label="([^"]*)"[^>]*>([^<]*)</g),
+    ].map(([, label, text]) => [label, text])
+    expect(buttons).toEqual(
+      [BOTH, ALONE, FOUR_COINS].map(({ name }) => [
+        `Trade ${name} with real money`,
+        "Trade this setup",
+      ])
+    )
+  })
+
+  it("says in the editor's words what the button does, and that a start is the owner's", () => {
+    const off = card(real(OFF))
+    for (const part of [
+      "What the button does",
+      "The setup takes the place of every strategy that the bot has now.",
+      "The bot trades the setup with the trading settings of this page, which stay as they are.",
+      ...planEditLines(real(OFF)).slice(0, -1),
+      "It begins when you start the bot.",
+    ])
+      expect(off).toContain(part)
+    // Said once, and nothing of what only the paper bot does.
+    expect(off).not.toContain("The next start trades them.")
+    expect(off).not.toContain("paper account")
+    expect(off).not.toContain("Start over")
+    const on = card(real())
+    expect(on).toContain("The bot changes over within seconds.")
+    expect(on).not.toContain("It begins when you start the bot.")
+  })
+
+  it("does not say of a bot that is off that a strategy begins by itself", () => {
+    const waits = (one: BotReading) =>
+      setupWords(one, NOW, {})?.choices.map((choice) => choice.waits)
+    const first = "It buys nothing until the first nightly numbers are there"
+    const begins = `${first}, and begins by itself then.`
+    expect(waits(real(OFF))).toEqual([`${first}.`, `${first}.`, `${first}.`])
+    expect(waits(real())).toEqual([begins, begins, begins])
+    // On paper the button is the start.
+    expect(waits(reading(OFF))).toEqual([begins, begins, begins])
+  })
+
+  it("names the settings of the tests where the owner's are others", () => {
+    const words =
+      'The K scores come from tests with the settings "No limits": half of the Kelly stake, no smallest and no largest trade, and no loss limit.'
+    expect(card(real(OFF))).not.toContain(words)
+    expect(card(real({ ...OFF, ...OWN }))).toContain(words)
+    // Those of a first start, of the tests, and of the preset are the same.
+    const { sizing, minTrade, maxTrade } = DEFAULT_ACCOUNT.money
+    expect(DEFAULT_MONEY).toMatchObject({ sizing, minTrade, maxTrade })
+    expect(
+      moneyPreset("no_limits", 0, REAL_LIMITS, "shares").money
+    ).toMatchObject({ sizing, minTrade, maxTrade })
+  })
+
+  it("does not speak of settings while the commands have none", () => {
+    const text = card(real({ money: null }))
+    expect(text).not.toContain("with the trading settings of this page")
+    expect(text).toContain("the size that is written in the rule")
+  })
+
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "makes room on top once the bot has %s, on or off, with any settings",
+    (name, setup) => {
+      const plan = planOf(setup)
+      for (const [control, words] of [
+        [{}, "The bot is on with this."],
+        [OFF, "The next start trades this."],
+        [{ armedUntil: NOW - 1 }, "The next start trades this."],
+      ] as const) {
+        const one = real({ ...OWN, ...control, plan })
+        expect(card(one)).toBe("")
+        expect(
+          setupWords(one, NOW, {})?.choices.map((choice) => [
+            choice.name,
+            choice.has,
+          ])
+        ).toEqual(
+          BEST_SETUPS.map((each) => [
+            each.name,
+            each.name === name ? words : null,
+          ])
+        )
+        const text = card(one, "setup")
+        expect(text).toContain(words)
+        expect(text.split("Trade this setup")).toHaveLength(3)
+      }
+    }
+  )
+
+  it("is offered where nothing was chosen yet, and where the commands were damaged", () => {
+    const none = { ...OFF, plan: null }
+    for (const one of [
+      real(none, null, { controlProblem: "missing" }),
+      real(none, {}, { controlProblem: "damaged", lost: ["plan"] }),
+    ]) {
+      expect(card(one).split("Trade this setup")).toHaveLength(4)
+      // There is nothing that it could take the place of.
+      expect(card(one)).not.toContain("takes the place")
+    }
+  })
+
+  it("is not there on another exchange, and while nobody can read the commands", () => {
+    expect(card(real({ mode: "demo" }))).toBe("")
+    expect(card(real({}, {}, { controlProblem: "unreachable" }))).toBe("")
+  })
+
+  it("asks to move an older bot first, in the words of the card on paper", () => {
+    const words = (one: BotReading) => setupWords(one, NOW, {})
+    const newer = (one: BotReading) => words(one)?.newer
+    const old = [BEFORE, { release: READY }] as const
+    expect(words(real(OFF, ...old))?.choices).toMatchObject([
+      {
+        name: ALONE.name,
+        command: { kind: "assign", strategy: "version:learned-odds@5" },
+      },
+    ])
+    expect(newer(real(OFF, ...old))).toBe(
+      newer(reading(OFF, ...old))?.replace(
+        "and start over after that.",
+        "and trade it after that."
+      )
+    )
+    expect(newer(real(OFF, ...old))).toContain('Press "Move both bots" first')
+    // A bot that cannot read its settings has no button, as on paper.
+    const text = card(real(OFF, { money: undefined }))
+    expect(text).toContain(
+      "The bot on your server is too old for this setup. Update the bot on its server first."
+    )
+    expect(text).not.toContain("Trade this setup")
+  })
+})
+
 describe("the K scores of our setups", () => {
   const OFF = reading({ enabled: false })
-  const keyOf = (setup: StrategySetup, status = STATUS): string =>
-    planOfSetup(setup, status)?.key ?? ""
-  /** A nightly test of 61 days, from one midnight in UTC to another. The amounts are made up. */
-  const scored = (profit: number, safety: number): SetupTest => ({
-    days: 61,
-    from: Date.UTC(2026, 9, 29),
-    through: Date.UTC(2026, 11, 29),
-    account: {
-      start: 100 * DOLLAR,
-      end: 150 * DOLLAR,
-      days: 61,
-      kScores: {
-        profit,
-        safety,
-        days: 90,
-        paths: 2_000,
-        start: 100 * DOLLAR,
-        low: 80 * DOLLAR,
-        middle: 200 * DOLLAR,
-        high: 400 * DOLLAR,
-        profitable: 0.7,
-        dead: 0,
-        fall: 0.2,
-      },
-    },
-  })
-  const TOO_SHORT: SetupTest = {
-    days: 12,
-    from: Date.UTC(2026, 11, 17),
-    through: Date.UTC(2026, 11, 29),
-    account: {
-      start: 100 * DOLLAR,
-      end: 110 * DOLLAR,
-      days: 12,
-      kScores: null,
-    },
-  }
-  /** A test for each setup, in the order of the list. Null for one that no night has tested. */
-  const testsOf = (...each: (SetupTest | null)[]): SetupTests =>
-    Object.fromEntries(
-      BEST_SETUPS.flatMap((setup, at) => {
-        const test = each[at]
-        return test ? [[keyOf(setup), test]] : []
-      })
-    )
   const namesOf = (tests: SetupTests | null): string[] | undefined =>
     setupWords(OFF, NOW, tests)?.choices.map(({ name }) => name)
   const LIST = BEST_SETUPS.map(({ name }) => name)

@@ -1,13 +1,16 @@
 /**
  * What "Our best setup" is and does, in words: for its card on the Bot page
- * (`best-setup.tsx`) and for the agent's `bot_status`.
+ * (`best-setup.tsx`) and for the agent's `bot_status`. On paper a setup starts the bot
+ * over. With real money it changes the bot's strategies and nothing else (`commandOfSetup`).
  */
 import {
   type BotControl,
   type BotPlan,
+  isCounted,
   knowsMoney,
   knowsOpenEnds,
   knowsShares,
+  moneyOf,
   type RiskLimits,
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
@@ -27,18 +30,59 @@ import {
   scoredFromWords,
   unscoredWords,
 } from "../../components/strategy-results/words"
-import type { BotCommand, BotReading, SetupTests } from "./api"
-import { boundsSentence, followsSentence, sizingSentence } from "./money"
-import { strategyOf } from "./plan-set"
-import { coinsOf, legName, listed, shareWords } from "./plan-words"
+import type { BotReading, SetupTests } from "./api"
+import {
+  boundsSentence,
+  followsSentence,
+  NO_LIMITS_WORDS,
+  sizingSentence,
+} from "./money"
+import {
+  coinsOf,
+  legName,
+  listed,
+  planEditLines,
+  shareWords,
+} from "./plan-words"
 import { isArmed } from "./reading"
 import { releaseNews } from "./release"
-import { planOfSetup } from "./setups"
+import { commandOfSetup, planOfSetup } from "./setups"
+import type { BotSide } from "./side"
 import { lossWords, NEW_ACCOUNT_OPENS } from "./words"
 
-export const START = dollars(DEFAULT_MONEY.bankroll, 0)
+const START = dollars(DEFAULT_MONEY.bankroll, 0)
 
-/** Whether these settings are those of a first start. What the account is worth is not part of it: every trade changes that. */
+export interface SetupButton {
+  text: string
+  /** While its command is on the way. */
+  sending: string
+  /** For a screen reader, which hears the button without the setup above it. */
+  label: (setup: string) => string
+  /** The title over what it does. */
+  does: string
+  /** What to do once a newer bot is there. */
+  then: string
+}
+
+/** The button of a setup, for each of the two bots. */
+export const SETUP_BUTTONS: Record<BotSide, SetupButton> = {
+  paper: {
+    text: `Start over with ${START}`,
+    sending: "Starting over",
+    label: (setup) => `Start over with ${START} on ${setup}`,
+    does: "What a start does",
+    then: "start over",
+  },
+  real: {
+    text: "Trade this setup",
+    sending: "Assigning",
+    label: (setup) => `Trade ${setup} with real money`,
+    does: "What the button does",
+    then: "trade it",
+  },
+}
+
+/** Whether these settings are those of a first start, which the nightly tests trade with too. What the account is worth is not part of it: every trade changes that. */
 function isFirstStart({ money, limits }: BotControl): boolean {
   if (money === null) return false
   const { sizing, minTrade, maxTrade, shares = {} } = money
@@ -71,24 +115,29 @@ const tradesOf = (plan: BotPlan): string =>
     .join()
 
 /**
- * Whether the bot is on with exactly this setup. A run that keeps the sizes of an older
- * bot is not. One that only waits to make room for a new account does not count: its
- * status names another account than the commands do.
+ * What stands in place of the button, because the bot has all that it would send. Null
+ * for every other setup.
  */
-const runs = (
-  { control, status }: BotReading,
+function hasWords(
+  { side, control, status }: BotReading,
   plan: BotPlan,
   now: number
-): boolean =>
-  isArmed(control, now) &&
-  control.plan !== null &&
-  !(control.plan.kind === "rule" && control.plan.counted) &&
-  tradesOf(control.plan) === tradesOf(plan) &&
-  isFirstStart(control) &&
-  !(
+): string | null {
+  const isSame =
+    control.plan !== null &&
+    !isCounted(control.plan) &&
+    tradesOf(control.plan) === tradesOf(plan)
+  if (!isSame) return null
+  const on = isArmed(control, now) ? "The bot is on with this." : null
+  // The strategies are all that its button sends.
+  if (side === "real") return on ?? "The next start trades this."
+  // A run that keeps the sizes of an older bot is not on with it. One that only waits to
+  // make room for a new account is: its status names another account than the commands do.
+  const hasOldSizes =
     status?.oldSizes === true &&
     status.paperOpenedTs === control.money?.openedTs
-  )
+  return isFirstStart(control) && !hasOldSizes ? on : null
+}
 
 /** The strategies of a setup, a line each. Those that differ only in their coin share one. */
 function strategyLines(legs: readonly PlanLeg[]): string[] {
@@ -109,10 +158,15 @@ function strategyLines(legs: readonly PlanLeg[]): string[] {
   })
 }
 
-/** What the strategies wait for that go by numbers of each night. Null once every coin of theirs has some. */
+/**
+ * What the strategies wait for that go by numbers of each night. Null once every coin of theirs has some.
+ *
+ * @param isOff Whether the button leaves a bot off that is off. Only its owner starts it then, and no number.
+ */
 function waitsFor(
   legs: readonly PlanLeg[],
-  { nights = {} }: Pick<NonNullable<BotReading["status"]>, "nights">
+  { nights = {} }: Pick<NonNullable<BotReading["status"]>, "nights">,
+  isOff: boolean
 ): string | null {
   const without = legs.filter(
     ({ rule: { entry }, markets }) =>
@@ -126,7 +180,7 @@ function waitsFor(
     without.length === legs.length
       ? "It"
       : `On ${coinsOf(without.flatMap(({ markets }) => markets))} it`
-  return `${where} buys nothing until the first nightly numbers are there, and begins by itself then.`
+  return `${where} buys nothing until the first nightly numbers are there${isOff ? "" : ", and begins by itself then"}.`
 }
 
 /** The K scores of a setup and the days that they come from, or why it has none. */
@@ -179,10 +233,10 @@ export interface SetupChoice {
   /** How many days the scores come from, or why there are none. */
   scoresLine: string
   waits: string | null
-  /** Whether the bot is on with exactly this, so that there is nothing to start. */
-  isOn: boolean
+  /** What stands in place of its button, because the bot has this one. Null for the others. */
+  has: string | null
   /** What its button sends. */
-  command: Extract<BotCommand, { kind: "start_over" }>
+  command: ReturnType<typeof commandOfSetup>
 }
 
 export interface SetupWords {
@@ -194,13 +248,45 @@ export interface SetupWords {
   lines: string[]
   /** What a newer bot would do better, and what to press first. Null when there is nothing. */
   newer: string | null
-  /** Whether the bot can read what the button writes. The server refuses it for an older one. */
-  canStart: boolean
+  /** Whether the bot can read what it needs for a setup: what a start writes, or its own settings. */
+  canTrade: boolean
 }
 
+/** What a start on a setup does to the bot on paper. */
+const startLines = ({ control, status }: BotReading): string[] => [
+  `It opens a new paper account with ${START}.`,
+  sizingSentence(DEFAULT_MONEY.sizing),
+  ...(knowsShares(status) ? [followsSentence(DEFAULT_MONEY)] : []),
+  `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
+  paperRunStart(control) === null
+    ? "It takes the place of the paper account on this page. The trade record stays."
+    : "It ends the paper run, which cannot be taken up again. The trade record stays.",
+  NEW_ACCOUNT_OPENS,
+]
+
+/** What a setup changes for the bot with real money, in the words of the editor of its strategies. */
+const assignLines = (reading: BotReading): string[] => [
+  ...(reading.control.plan === null
+    ? []
+    : ["The setup takes the place of every strategy that the bot has now."]),
+  // Commands from before there were settings have none, and then the size in the rule trades until the next start.
+  ...(moneyOf(reading.control) === null
+    ? []
+    : [
+        "The bot trades the setup with the trading settings of this page, which stay as they are.",
+      ]),
+  // The scores say what these strategies make with the settings of the tests. With others it is another amount.
+  ...(isFirstStart(reading.control)
+    ? []
+    : [
+        `The K scores come from tests with the settings "No limits": ${NO_LIMITS_WORDS}.`,
+      ]),
+  ...planEditLines(reading, "It begins when you start the bot."),
+]
+
 /**
- * What the card says. Null when it has nothing to offer: with real money, away from
- * paper, and while nobody can read what the bot was told.
+ * What the card says. Null when it has nothing to offer: on the demo exchange, and while
+ * nobody can read what the bot was told.
  */
 export function setupWords(
   reading: BotReading,
@@ -210,7 +296,7 @@ export function setupWords(
   setups: readonly StrategySetup[] = BEST_SETUPS
 ): SetupWords | null {
   const { side, control, controlProblem, status, release } = reading
-  if (side !== "paper" || control.mode !== "paper") return null
+  if (control.mode !== (side === "real" ? "live" : "paper")) return null
   if (controlProblem === "unreachable") return null
   const plans = setups.map((setup) => ({
     setup,
@@ -224,25 +310,17 @@ export function setupWords(
       note,
       strategies: strategyLines(legs),
       ...scoresOfSetup(tests, key),
-      waits: waitsFor(legs, status ?? {}),
-      isOn: runs(reading, plan, now),
-      command: {
-        kind: "start_over" as const,
-        ...(plan.kind === "rule"
-          ? { strategy: strategyOf(plan.rule) }
-          : {
-              legs: legs.map(({ id, rule, markets }) => ({
-                id,
-                strategy: strategyOf(rule),
-                markets,
-              })),
-            }),
-      },
+      waits: waitsFor(
+        legs,
+        status ?? {},
+        side === "real" && !isArmed(control, now)
+      ),
+      has: hasWords(reading, plan, now),
+      command: commandOfSetup(found, side),
     }
   })
   if (choices.length === 0) return null
   const ranked = choices.length > 1 ? byScores(choices) : null
-  const follows = knowsShares(status)
   const trades = plans.flatMap(({ setup, found }) =>
     found === null ? [setup.name] : found.better.map(versionName)
   )
@@ -250,36 +328,33 @@ export function setupWords(
     ...(trades.length === 0
       ? []
       : [`trades ${listed(trades.map((name) => `"${name}"`))}`]),
-    ...(follows
+    ...(knowsShares(status)
       ? []
       : ["buys parts of a contract and follows what its own trades make"]),
   ]
   const canMove = (releaseNews(release, now)?.button ?? null) !== null
-  const canStart = knowsMoney(status) && knowsOpenEnds(status)
-  const news = canStart
+  const canTrade = knowsMoney(status) && knowsOpenEnds(status)
+  const news = canTrade
     ? gains.length === 0
       ? null
       : `A newer version of the bot ${gains.join(", and ")}.`
     : "The bot on your server is too old for this setup."
   const first = canMove
-    ? 'Press "Move both bots" first, and start over after that.'
-    : canStart
+    ? `Press "Move both bots" first, and ${SETUP_BUTTONS[side].then} after that.`
+    : canTrade
       ? "It is not ready on your server yet."
       : "Update the bot on its server first."
   return {
     choices: ranked ?? choices,
-    description: `The strategies that did best in our tests, ${ranked === null ? "with all of their settings" : "the highest K Profit Score first"}`,
-    lines: [
-      `It opens a new paper account with ${START}.`,
-      sizingSentence(DEFAULT_MONEY.sizing),
-      ...(follows ? [followsSentence(DEFAULT_MONEY)] : []),
-      `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
-      paperRunStart(control) === null
-        ? "It takes the place of the paper account on this page. The trade record stays."
-        : "It ends the paper run, which cannot be taken up again. The trade record stays.",
-      NEW_ACCOUNT_OPENS,
-    ],
+    description: `The strategies that did best in our tests${
+      ranked !== null
+        ? ", the highest K Profit Score first"
+        : side === "real"
+          ? ""
+          : ", with all of their settings"
+    }`,
+    lines: side === "real" ? assignLines(reading) : startLines(reading),
     newer: news && `${news} ${first}`,
-    canStart,
+    canTrade,
   }
 }

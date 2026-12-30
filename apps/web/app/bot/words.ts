@@ -998,7 +998,7 @@ function stakeWords({
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page and the editor of the plan say themselves what assigning does, `release.ts` what a move does, and `best-setup.tsx` what starting over does. */
+  /** The Strategies page, the editor of the plan, and `setup-words.ts` say themselves what assigning does, `setup-words.ts` what starting over does, and `release.ts` what a move does. */
   action: Exclude<
     BotCommand["kind"],
     "assign" | "assign_set" | "move" | "start_over"

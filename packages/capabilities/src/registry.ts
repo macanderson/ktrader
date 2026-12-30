@@ -401,7 +401,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, and whether another version is ready.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({ side }),
@@ -557,7 +557,7 @@ export const CAPABILITIES = {
   bot_assign_strategies: capability({
     title: "Assign several strategies",
     description:
-      "Asks the owner to put several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. On paper it ends a paper run for good.",
+      "Asks the owner to put several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     saidAs: ["use", "switch", "change", "set"],
@@ -566,7 +566,7 @@ export const CAPABILITIES = {
   bot_start_over: capability({
     title: "Start over on paper",
     description:
-      "Asks the owner to start the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status, each with the input for this. It ends the run there is.",
+      "Asks the owner to start the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status for paper, each with the input for this. It ends the run there is.",
     needs: "practice_bot",
     effect: "power",
     saidAs: ["restart", "begin", "again", "reset", "best", "setup"],

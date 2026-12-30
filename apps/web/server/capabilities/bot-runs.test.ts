@@ -1,7 +1,12 @@
 /** What a yes to a start really stores, held against what the card said. */
 import { type BotControl, ruleChecksum } from "@ktrader/core"
 import { PAPER_RUN, PAPER_RUN_LIMITS } from "@ktrader/core/go-live/paper-run"
-import { DEFAULT_MONEY, PAPER_LIMITS } from "@ktrader/core/money"
+import {
+  DEFAULT_MONEY,
+  PAPER_LIMITS,
+  REAL_LIMITS,
+  REAL_MONEY,
+} from "@ktrader/core/money"
 import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
@@ -35,6 +40,15 @@ import { type Asker, invoke } from "./invoke"
 import { limitNow } from "./plain"
 
 const PAPER = { ...OWNER, side: "paper" } as const
+const REAL = { ...OWNER, side: "real" } as const
+/** What a bot says of itself that trades every setup. */
+const NEWEST = {
+  shares: true,
+  engine: 99,
+  paperRecord: null,
+  sets: true,
+  grows: true,
+}
 const STRATEGY = "version:learned-odds@5"
 const SET = [
   { strategy: STRATEGY, markets: [{ series: "KXBTC15M" }] },
@@ -51,18 +65,20 @@ beforeEach(async () => {
   asker = { viewer: OWNER, tools, via: "app", conversation: "talk" }
   await writeBotStatus(tools.store, PAPER, {
     ...botStatus("paper"),
-    shares: true,
-    engine: 99,
-    paperRecord: null,
-    sets: true,
-    grows: true,
+    ...NEWEST,
   })
 })
 
-const control = async (): Promise<BotControl> =>
-  (await readBotControl(tools.store, PAPER)).control
+const control = async (
+  owner: typeof PAPER | typeof REAL = PAPER
+): Promise<BotControl> => (await readBotControl(tools.store, owner)).control
 
-async function card(name: string, input: object) {
+/** @param owner Whose commands a yes hands back. */
+async function card(
+  name: string,
+  input: object,
+  owner: typeof PAPER | typeof REAL = PAPER
+) {
   const answer = await invoke(name, input, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   if (answer.value.kind !== "asked") throw new Error("It was not asked for.")
@@ -74,7 +90,7 @@ async function card(name: string, input: object) {
       expect(await approve(id, "button", asker)).toMatchObject({
         value: { state: "done" },
       })
-      return control()
+      return control(owner)
     },
   }
 }
@@ -203,6 +219,50 @@ describe("several strategies", () => {
         planOfSetup(setup, { engine: 99, sets: true, grows: true })?.plan
       )
       expectSame(said, after)
+    }
+  })
+
+  it("gives the bot with real money each setup exactly as bot_status hands it out, and nothing else", async () => {
+    await writeBotStatus(tools.store, REAL, { ...botStatus("live"), ...NEWEST })
+    // A size and a limit of the owner's own, which no start would set.
+    await changeBotControl(tools.store, REAL, NOW - 500, () => ({
+      money: {
+        ...REAL_MONEY,
+        sizing: { kind: "contracts", contracts: 10 },
+        openedTs: NOW - 500,
+      },
+      limits: { ...REAL_LIMITS, maxDailyLoss: 60_000_000 },
+    }))
+    const read = await invoke("bot_status", { side: "real" }, asker)
+    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    const { bestSetups } = read.value.value as {
+      bestSetups: {
+        setups: {
+          name: string
+          botHasIt: string | null
+          inputOfBotAssignStrategy?: object
+          inputOfBotAssignStrategies?: object
+        }[]
+      }
+    }
+    expect(bestSetups.setups).toMatchObject(
+      BEST_SETUPS.map(({ name }) => ({ name, botHasIt: null }))
+    )
+    for (const [index, setup] of BEST_SETUPS.entries()) {
+      const {
+        inputOfBotAssignStrategy: one,
+        inputOfBotAssignStrategies: several,
+      } = bestSetups.setups[index] ?? {}
+      const before = await control(REAL)
+      const { yes } = one
+        ? await card("bot_assign_strategy", one, REAL)
+        : await card("bot_assign_strategies", several ?? {}, REAL)
+      expect(await yes()).toEqual({
+        ...before,
+        plan: planOfSetup(setup, NEWEST)?.plan,
+        revision: Math.max(before.revision + 1, NOW),
+        updatedTs: NOW,
+      })
     }
   })
 

@@ -148,19 +148,27 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                                                                                        |
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
-The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
-offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
+The card "Our best setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
+setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
 scores of its nightly test and how many days of prices they come from, which can be other days for
 each. The highest K Profit Score stands first. While one setup has no scores, all of them stand in
 the order of the list. Nothing else depends on the scores. `readSetupTests` in
 `apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the agent's `bot_status`.
 
-Each setup has a button that sends `start_over` with the strategies that the card shows, so one click
-opens one new account that all of them trade. `planOfSetup` in `apps/web/app/bot/setups.ts` takes
-of each strategy the first version that the bot's engine can trade (`bestFor`). A setup that this
-bot cannot trade has no button, and the card says that a newer bot trades it. While the bot runs
-one of the setups, the card is under the tab "Setup" and marks that one. To offer another setup,
-add it to the list. To offer a better version, put its id first in the `versions` of its strategy.
+Each setup has one button, which sends the strategies that the card shows (`commandOfSetup` in
+`apps/web/app/bot/setups.ts`):
+
+- **On paper** it sends `start_over`, so one click opens one new account that all of them trade.
+- **With real money** it sends `assign_set`, or `assign` for one strategy with the whole stake. That
+  changes the plan and nothing else: when the bot starts, the size of its trades, and its limits stay
+  the owner's. The nightly tests trade with the preset "No limits", and the card says so when the
+  owner's settings are others.
+
+`planOfSetup` takes of each strategy the first version that the bot's engine can trade (`bestFor`).
+The card leaves out a setup that this bot cannot trade, and says that a newer bot trades it. Once the
+bot has one of the setups, the card is under the tab "Setup" and marks that one. To offer another
+setup, add it to the list. To offer a better version, put its id first in the `versions` of its
+strategy.
 
 **"Change strategies"** under "Setup" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
 trades: a line for each strategy with its rule, its coin, its share of the stake in percent, and

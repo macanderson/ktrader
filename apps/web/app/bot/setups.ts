@@ -1,6 +1,6 @@
 /**
  * The setups of the card "Our best setup" (`BEST_SETUPS` in the catalog) as plans of one
- * bot. No markup.
+ * bot, and the command that gives it one. No markup.
  */
 import {
   type BotPlan,
@@ -15,7 +15,9 @@ import type {
 } from "@ktrader/core/strategy/catalog"
 import { keyOfParts, partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
-import { planOfLegs } from "./plan-set"
+import type { BotCommand } from "./api"
+import { planOfLegs, strategyOf } from "./plan-set"
+import type { BotSide } from "./side"
 
 export interface SetupPlan {
   /** The strategies, each named after its coin. The plan of one alone has no names. */
@@ -53,4 +55,29 @@ export function planOfSetup(
         better: parts.flatMap(({ better }) => better ?? []),
         key: keyOfParts(parts),
       }
+}
+
+/**
+ * What the button of a setup sends. The bot on paper starts over on the setup. The bot
+ * with real money gets the strategies alone: only its owner's own start, settings, and
+ * limits say when and how much it trades.
+ */
+export function commandOfSetup(
+  { plan, legs }: Pick<SetupPlan, "plan" | "legs">,
+  side: BotSide
+): Extract<BotCommand, { kind: "start_over" | "assign" | "assign_set" }> {
+  if (plan.kind === "rule") {
+    const strategy = strategyOf(plan.rule)
+    return side === "real"
+      ? { kind: "assign", strategy }
+      : { kind: "start_over", strategy }
+  }
+  const sent = legs.map(({ id, rule, markets }) => ({
+    id,
+    strategy: strategyOf(rule),
+    markets,
+  }))
+  return side === "real"
+    ? { kind: "assign_set", legs: sent }
+    : { kind: "start_over", legs: sent }
 }

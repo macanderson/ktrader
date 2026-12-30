@@ -128,6 +128,8 @@ export const BOT_SCENES = [
   "desk",
   /** Real money: a bot that has its key, shows the cash at Kalshi and was never started. No database. */
   "ready",
+  /** The same bot in its newest version, with the nightly tests of our setups. It can trade every one of them. No database. */
+  "choose",
   /** Real money: a bot without a key that may trade. No database. */
   "nokey",
   /** Real money: started until the owner stops it, and holding a contract. No database. */
@@ -144,7 +146,12 @@ export const BOT_SCENES = [
 export type BotScene = (typeof BOT_SCENES)[number]
 
 /** The scenes about real money. The others are about the bot on paper. */
-const WITH_REAL_MONEY: readonly BotScene[] = ["ready", "nokey", "live"]
+const WITH_REAL_MONEY: readonly BotScene[] = [
+  "ready",
+  "choose",
+  "nokey",
+  "live",
+]
 const sideOfScene = (scene: BotScene): BotSide =>
   WITH_REAL_MONEY.includes(scene) ? "real" : "paper"
 
@@ -812,6 +819,11 @@ async function writeScene(
   const { revision } = (await readBotControl(store, viewer)).control
   if (scene === "ready")
     return writeBotStatus(store, viewer, { ...REAL_OFF, revision })
+  if (scene === "choose") {
+    await writeSetupTests(store, viewer)
+    const newest = { engine: ENGINE_VERSION, sets: true, grows: true }
+    return writeBotStatus(store, viewer, { ...REAL_OFF, ...newest, revision })
+  }
   if (scene === "nokey") {
     const problem =
       "The bot has no Kalshi key that may trade. Store one for the bot's server and restart it."
