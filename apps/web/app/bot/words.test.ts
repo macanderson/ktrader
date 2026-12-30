@@ -18,6 +18,10 @@ import {
   type SignalLine,
 } from "@ktrader/core"
 import {
+  countMarket,
+  openPaperRecord,
+} from "@ktrader/core/go-live/paper-record"
+import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
   paperRunMoney,
@@ -560,14 +564,42 @@ describe("the paper run", () => {
     expect(words({}, OLD)[0]).toContain("began with the lines of before")
   })
 
-  it("tells a verdict as it was given, with the orders since the one before", () => {
-    expect(verdictWords(verdict, true)).toEqual([
+  it("tells a verdict as it was given, with its newest orders by themselves", () => {
+    expect(verdictWords(verdict)).toEqual([
       "1,003 orders on 98 days. +1.42¢ a contract, give or take 3.40¢. Largest fall $1,900.",
     ])
     const since = { ...each(1_500, 1, -5_000), margin: null }
-    expect(verdictWords({ ...verdict, since }, false)[1]).toBe(
-      "The 1,500 orders since the verdict before: −0.50¢ a contract."
-    )
+    expect(
+      verdictWords({ ...verdict, ...each(2_503, 99, 2_700), since })[1]
+    ).toBe("The 1,500 orders after the first 1,003: −0.50¢ a contract.")
+  })
+
+  it("counts the newest orders from the last verdict by orders, not from a deep fall", () => {
+    /** The second lines of all verdicts. Each step is one market: its orders, and the cents that each contract made. */
+    const newest = (...steps: [orders: number, cents: number][]) =>
+      steps
+        .reduce(
+          (record, [orders, cents]) =>
+            countMarket(record, {
+              ts: NOW,
+              closeTs: NOW,
+              orders,
+              qty: orders * 10_000,
+              pnl: orders * cents * DOLLAR,
+            }),
+          openPaperRecord(START)
+        )
+        .verdicts.map((one) => [one.result, verdictWords(one)[1]])
+    expect(newest([1_000, 2], [700, -6], [800, 2])).toEqual([
+      ["passed", undefined],
+      ["fell", "The 700 orders after the first 1,000: −6.00¢ a contract."],
+      ["missed", "The 1,500 orders after the first 1,000: −1.73¢ a contract."],
+    ])
+    // The fall came first, so the verdict after it still looks at every order.
+    expect(newest([700, -6], [300, 2])).toEqual([
+      ["fell", undefined],
+      ["missed", undefined],
+    ])
   })
 
   it("is what the bot is on, or what waits for a start", () => {
