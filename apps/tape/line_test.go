@@ -294,8 +294,9 @@ func TestARefusedChannelShowsInHealth(t *testing.T) {
 	f.fail(c, 9)
 	until(t, func() bool { return l.stats.channelsRefused.Load() > 0 })
 	h := look(settings{dir: t.TempDir()}, time.Now(), []*line{l}, &store{})
-	if h.OK || !slices.Contains(h.Problems, "pyth was refused by Kalshi") {
-		t.Fatalf("health %v", h.Problems)
+	// It is named, and it does not take the sign of life away (watch.go).
+	if !h.OK || !slices.Contains(h.Missing, "pyth was refused by Kalshi") {
+		t.Fatalf("health %v, missing %v", h.Problems, h.Missing)
 	}
 }
 

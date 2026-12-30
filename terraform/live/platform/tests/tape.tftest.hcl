@@ -21,12 +21,21 @@ run "a_silent_recorder_is_heard_of" {
     ])
     error_message = "Each recorder needs an alarm on its own sign of life, sent to the owner."
   }
+  assert {
+    condition = alltrue([
+      for node in keys(local.nodes) : (
+        aws_cloudwatch_metric_alarm.tape_incomplete[node].alarm_actions == toset([var.alarm_topic]) &&
+        aws_cloudwatch_metric_alarm.tape_incomplete[node].dimensions.Node == node
+      )
+    ])
+    error_message = "A refusal by Kalshi needs an alarm of its own for each recorder."
+  }
 }
 
 run "without_an_address_there_is_no_alarm" {
   command = plan
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.tape_silent) == 0
+    condition     = length(aws_cloudwatch_metric_alarm.tape_silent) + length(aws_cloudwatch_metric_alarm.tape_incomplete) == 0
     error_message = "An alarm that nobody gets only costs money."
   }
 }

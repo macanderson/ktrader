@@ -25,13 +25,14 @@ cat >"$folder/terraform" <<'X'
 #!/bin/bash
 echo "terraform $* for [$TF_VAR_alarm_topic]" >>"$CALLS"
 X
-# The recorder's health page answers with the number in the file `status`.
+# The recorder's health pages answer with the numbers in the files `status` and `complete`.
 cat >"$folder/health.py" <<'X'
 import http.server, pathlib, sys
 folder = pathlib.Path(sys.argv[1])
 class Health(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(int((folder / "status").read_text()) if self.path == "/health" else 404)
+        name = {"/health": "status", "/health/complete": "complete"}.get(self.path)
+        self.send_response(int((folder / name).read_text()) if name else 404)
         self.end_headers()
     def log_message(self, *_):
         pass
@@ -47,17 +48,21 @@ for _ in {1..100}; do [[ -e $folder/port ]] || sleep 0.1; done
 TAPE_HEALTH_PORT=$(<"$folder/port")
 export TAPE_HEALTH_PORT
 
-beats() {
+sent() { # What one run of the sign of life tells CloudWatch.
   : >"$CALLS"
-  bash terraform/live/platform/tape-heartbeat.sh || true
-  grep -c -- "put-metric-data .*--namespace ktrader/tape --metric-name Heartbeat --dimensions Node=a --value 1" "$CALLS" || true
+  bash terraform/live/platform/tape-heartbeat.sh
+  sed -n 's/.*put-metric-data .*--namespace ktrader\/tape --metric-name \([A-Za-z]*\) --dimensions Node=a --value 1.*/\1/p' "$CALLS" | xargs
 }
 
 echo 200 >"$folder/status"
-[[ $(beats) == 1 ]] || { echo "A recorder that is well has to send one sign of life."; exit 1; }
+echo 200 >"$folder/complete"
+[[ $(sent) == Heartbeat ]] || { echo "A recorder that is well has to send one sign of life."; exit 1; }
+echo 503 >"$folder/complete"
+[[ $(sent) == "Heartbeat Incomplete" ]] || { echo "A refusal has to be told, and the sign of life has to stay."; exit 1; }
 echo 503 >"$folder/status"
-[[ $(beats) == 0 ]] || { echo "A recorder that names a problem must not look alive."; exit 1; }
-[[ $(TAPE_HEALTH_PORT=1 beats) == 0 ]] || { echo "A recorder that is gone must not look alive."; exit 1; }
+echo 200 >"$folder/complete"
+[[ -z $(sent) ]] || { echo "A recorder that names a problem must not look alive."; exit 1; }
+[[ -z $(TAPE_HEALTH_PORT=1 sent) ]] || { echo "A recorder that is gone must not look alive."; exit 1; }
 
 planned() { # What terraform is started with, and what the owner reads.
   : >"$CALLS"

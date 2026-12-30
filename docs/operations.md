@@ -33,8 +33,8 @@ was learned last.
 | `GET /api/jobs/health`                          | The scheduled jobs, the journal, the results                            | Answers `200` when all is well and `503` when somebody should look              |
 | `GET /api/recorder/health`                      | The recorder                                                            | Answers with what is wrong, one sentence each                                   |
 | The recorder's nightly check                    | The files of the day before                                             | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set                 |
-| The recorders of every market, once a minute    | Their own health page                                                   | Tell AWS only while it names no problem                                         |
-| The AWS alarms `ktrader-tape-<node>-silent`     | That sign of life, for each recorder                                    | Send an e-mail after five minutes without one, and one when back                |
+| The recorders of every market, once a minute    | Their own health pages                                                  | Tell AWS what the pages say                                                     |
+| The AWS alarms `ktrader-tape-<node>-silent`     | That sign of life, for each recorder                                    | Send an e-mail after five bad minutes in ten, and one when back                 |
 
 The two addresses answer to the owner's session, or to `Authorization: Bearer
 <CRON_SECRET>`. They only answer. The bot's server asks them once it has the address and
@@ -126,7 +126,7 @@ that is suddenly refused can be a wrong clock.
 6. What the bot holds pays out at its result whether the bot runs or not. To sell
    before that, use Kalshi's own page.
 
-**"Recorder a of every Kalshi market has not said for five minutes that all is well"**
+**"Recorder a of every Kalshi market was not well for five of the last ten minutes"**
 
 "When a recorder is silent" in `terraform/README.md` has the steps.
 

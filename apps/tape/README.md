@@ -22,6 +22,12 @@ What Kalshi refuses for a reason that passes (its codes 10, 18 and 27) is asked 
 after a wait that doubles up to 30 seconds and has a random part. Any other refusal of a
 channel stands until the next connection. Both show in `/health`.
 
+`/health` answers 503 while something stops the recording: a line that is not connected or
+that Kalshi makes wait, a stream of books, trades or tickers that is silent for three
+minutes, no listed market, under 90% of them with a book, a bucket that has taken no file
+for ten minutes, or a nearly full disk. `/health/complete` answers 503 while Kalshi refuses
+a channel or more than 10% of the markets. `watch.go` holds the limits.
+
 ## Format
 
 `tape/v1/node=<n>/date=<UTC>/hour=<UTC>/stream=<s>/<ns>.tsv.zst`, a new file every five
@@ -57,8 +63,8 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
 | `TAPE_HEALTH_PORT`                        | 8788     | `GET 127.0.0.1:<port>/health`, 503 when something is wrong                                     |
 
 Wrong settings end the process with code 78, and systemd leaves it stopped. Each machine asks
-its health page once a minute, and the owner gets an e-mail when it is not ok for five
-(`terraform/README.md`).
+its health pages once a minute, and the owner gets an e-mail when something is wrong for
+five of ten minutes (`terraform/README.md`).
 
 ## Limits it lives with
 

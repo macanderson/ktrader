@@ -3,7 +3,7 @@
 //
 // Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
 // connection and what it reads. commander.go what it asks for. wait.go how long before the
-// next try. segment.go files on disk. store.go the bucket. report.go health. main.go joins them.
+// next try. segment.go files on disk. store.go the bucket. report.go health. watch.go when it is not ok. main.go joins them.
 package main
 
 import (

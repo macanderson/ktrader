@@ -27,6 +27,7 @@ there is none: then there are no alarms either.
 ```bash
 terraform/run.sh apply -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
   -target='aws_cloudwatch_metric_alarm.tape_silent["a"]' \
+  -target='aws_cloudwatch_metric_alarm.tape_incomplete["a"]' \
   -target=aws_s3_bucket_public_access_block.tape -target=aws_s3_bucket_versioning.tape \
   -target=aws_s3_bucket_lifecycle_configuration.tape
 aws ssm start-session --target <instance id>    # then: curl -s 127.0.0.1:8788/health
@@ -40,8 +41,9 @@ so apply one node at a time with `-target='aws_instance.tape["a"]'`, and wait un
 
 ## When a recorder is silent
 
-An alarm for each node mails the owner after five minutes without a sign of life, and once
-more when it is back. The other node records meanwhile, so there is time, but no third one.
+Each node has two alarms. `-silent` mails the owner when it was not well for five of the
+last ten minutes, and once more when it is back. The other node records meanwhile, so
+there is time, but no third one.
 
 1. Open a session as above. `curl -s 127.0.0.1:8788/health` names the `problems`. On a
    Thursday morning in New York wait until after 5:00 AM: Kalshi works on its systems then.
@@ -53,8 +55,9 @@ more when it is back. The other node records meanwhile, so there is time, but no
    terraform/run.sh apply -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
    ```
 
-A channel that Kalshi refuses for good keeps the alarm on, and then nobody hears when the
-machine stops. Switch that channel off in `tape.sh.tpl` (settings in `apps/tape/README.md`).
+`-incomplete` means that Kalshi refuses a channel or many markets. The rest is recorded.
+`curl -s 127.0.0.1:8788/health` names them under `missing`. Switch a channel that this key
+may not read off in `tape.sh.tpl` (settings in `apps/tape/README.md`).
 
 To try an alarm, stop only the sign of life for seven minutes:
 `sudo systemctl stop ktrader-tape-heartbeat.timer`, and later the same with `start`.
@@ -70,7 +73,7 @@ the day you start.
 | Two disks, 100 GB `gp3` each        | About $16                       |
 | Two public IPv4 addresses           | About $7                        |
 | About 400,000 files, sent and moved | About $10                       |
-| Two alarms and their signs of life  | At most about $1.70             |
+| Four alarms and what they read      | At most about $2                |
 | To keep a TB                        | $23 in its first month, then $4 |
 
 Reading a TB costs nothing in its first month and $30 after that, because it has moved to

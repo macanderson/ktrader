@@ -171,10 +171,11 @@ resource "aws_instance" "tape" {
 # Silence is the alarm, so it also goes off when the whole machine is gone. Made like the
 # bot's: `NoHeartbeat` in apps/recorder/deploy/aws/stack.yaml.
 resource "aws_cloudwatch_metric_alarm" "tape_silent" {
-  for_each            = var.alarm_topic == "" ? {} : local.nodes
-  alarm_name          = "ktrader-tape-${each.key}-silent"
-  alarm_description   = "Recorder ${each.key} of every Kalshi market has not said for five minutes that all is well. What it misses cannot be had again, and the other recorder is the only one left. See \"When a recorder is silent\" in terraform/README.md."
-  evaluation_periods  = 5
+  for_each          = var.alarm_topic == "" ? {} : local.nodes
+  alarm_name        = "ktrader-tape-${each.key}-silent"
+  alarm_description = "Recorder ${each.key} of every Kalshi market was not well for five of the last ten minutes. What it misses cannot be had again. If both recorders say so, data is being lost now. See \"When a recorder is silent\" in terraform/README.md."
+  # Five of ten, so that a process that crashes again and again rings too.
+  evaluation_periods  = 10
   datapoints_to_alarm = 5
   threshold           = 1
   comparison_operator = "LessThanThreshold"
@@ -201,6 +202,26 @@ resource "aws_cloudwatch_metric_alarm" "tape_silent" {
       stat        = "Sum"
     }
   }
+}
+
+# Kalshi refuses a channel or many markets for good. Its own alarm: the one above has to stay
+# free for a machine that stops.
+resource "aws_cloudwatch_metric_alarm" "tape_incomplete" {
+  for_each            = var.alarm_topic == "" ? {} : local.nodes
+  alarm_name          = "ktrader-tape-${each.key}-incomplete"
+  alarm_description   = "Kalshi does not give recorder ${each.key} everything it asks for. The rest is recorded. See \"When a recorder is silent\" in terraform/README.md."
+  namespace           = "ktrader/tape"
+  metric_name         = "Incomplete"
+  dimensions          = { Node = each.key }
+  period              = 60
+  statistic           = "Sum"
+  evaluation_periods  = 10
+  datapoints_to_alarm = 5
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [var.alarm_topic]
+  ok_actions          = [var.alarm_topic]
 }
 
 output "tape_nodes" {
