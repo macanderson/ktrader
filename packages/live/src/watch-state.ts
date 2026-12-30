@@ -52,6 +52,8 @@ export interface WatchNews {
   id: string
   /** When the round or the day ended that brought it. */
   ts: number
+  /** The subject of the message, after "ktrader: ". */
+  title: string
   text: string
 }
 
@@ -66,7 +68,7 @@ const isState = shape<WatchState>({
   falseAlarmsAYear: isAmount,
   tellsDoubt: isBoolean,
   detectors: isCount,
-  news: listOf(shape<WatchNews>({ id: isId, ts: isMoment, text: isText })),
+  news: listOf(shape<WatchNews>({ id: isId, ts: isMoment, title: isText, text: isText })),
 })
 
 export const watchStateDocument: JsonDocument<WatchState> = jsonDocument(
@@ -107,16 +109,18 @@ const BOTS: Readonly<Record<BotSide, string>> = {
 
 type State = "faded" | "doubt"
 
-const CERTAINTY: Readonly<Record<State, string>> = {
-  faded: "The sign has reached its line, so this is an alarm.",
-  doubt:
-    "The sign is in doubt and has not reached its line. By chance that comes about ten times as often as an alarm.",
+const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
+  faded: {
+    title: "an edge may have faded",
+    sure: "The sign has reached its line, so this is an alarm. Some alarms come by chance: how many a year is your choice in the settings.",
+  },
+  doubt: {
+    title: "a sign of the watch is in doubt",
+    sure: "The sign has come close to its line and has not reached it. By chance that happens about ten times as often as an alarm.",
+  },
 }
 const NOTHING_STOPS =
-  "The watch is still in its test, and it stops nothing. The bot trades on."
-
-const newsText = (state: State, seen: string): string =>
-  [seen, CERTAINTY[state], NOTHING_STOPS].join("\n\n")
+  "This sign is still in its test, and it stops nothing: the bot trades on. Open the Bot page to see all signs."
 
 const idOf = (...parts: readonly (string | number)[]): string =>
   parts.join("-").replaceAll(/[^A-Za-z0-9]+/g, "-")
@@ -153,7 +157,8 @@ export function watchNews(
       news.push({
         id: idOf(state, ...name, ts),
         ts,
-        text: newsText(state, seen),
+        title: WORDS[state].title,
+        text: [seen, WORDS[state].sure, NOTHING_STOPS].join("\n\n"),
       })
   }
   for (const [dataset, { alarms, doubts = [] }] of Object.entries(
@@ -204,4 +209,13 @@ export async function saveWatchState(
     }
     return isDeepStrictEqual(next, before) ? null : next
   })
+}
+
+/** What is still news at this moment, as the watch job last wrote it down. */
+export async function readWatchNews(
+  store: DocumentStore,
+  now: number
+): Promise<WatchNews[]> {
+  const { value } = await watchStateDocument.load(store)
+  return (value?.news ?? []).filter(({ ts }) => ts > now - NEWS_LASTS_MS)
 }

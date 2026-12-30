@@ -18,6 +18,7 @@ import {
 import type { SavedGapSign } from "./gap-signs"
 import { blobLike } from "./jobs/testing/market"
 import { dayOf, placeAt, planOf, signAfter, steady } from "./testing/gap-days"
+import { watchStateDocument } from "./watch-state"
 
 /** The made-up days begin on 20 December 2026 (`BEGIN` in testing/gap-days.ts). */
 const dateAt = (day: number): string =>
@@ -262,9 +263,27 @@ describe("readWatchStanding", () => {
     const store = blobLike()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
     expect(await readWatchStanding(store, 2, signs)).toEqual({
+      falseAlarmsAYear: 1,
+      dividedAmong: 4,
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
+      resultSigns: [],
       problems: [],
     })
+  })
+
+  it("goes by the owner's number as the watch job last read it", async () => {
+    const store = blobLike()
+    await watchStateDocument.save(store, {
+      falseAlarmsAYear: 4,
+      tellsDoubt: false,
+      detectors: 10,
+      news: [],
+    })
+    const told = await readWatchStanding(store, 0)
+    expect(told).toMatchObject({ falseAlarmsAYear: 4, dividedAmong: 10 })
+    expect(
+      new Set(told.signs.map((one) => one.falseAlarmOnceInDays))
+    ).toEqual(new Set([daySignRunLength(10 / 4, 1)]))
   })
 
   it("finds nothing wrong with a store that holds no sign yet", async () => {

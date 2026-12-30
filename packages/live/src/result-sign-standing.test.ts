@@ -1,0 +1,144 @@
+import { FAVORITES } from "@ktrader/core/rules/favorites"
+import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
+import { addEvidence, runLengthFor } from "@ktrader/core/watch/e-detector"
+import { soonest, startResultSign } from "@ktrader/core/watch/result-sign"
+import { describe, expect, it } from "vitest"
+
+import { readWatchStanding } from "./gap-sign-standing"
+import { blobLike } from "./jobs/testing/market"
+import { resultSignStanding, resultSignStandings } from "./result-sign-standing"
+import { resultSignDocuments, streamKey } from "./result-signs"
+import type { SavedResultStream } from "./result-signs"
+
+const QUARTER = 15 * 60_000
+const CLOSE = Date.UTC(2027, 0, 4, 12)
+const YEARS = 10
+const RUN = runLengthFor(QUARTER, YEARS)
+
+const stream = (
+  changes: Partial<SavedResultStream> = {},
+  level = 1
+): SavedResultStream => ({
+  side: "paper",
+  series: "KXETH15M",
+  hash: bodyHash(FAVORITES),
+  version: versionOf(FAVORITES)?.id ?? null,
+  has: true,
+  state: {
+    detector: addEvidence(
+      startResultSign().detector,
+      startResultSign().detector.levels.map(() => level)
+    ),
+    lastTs: CLOSE,
+    counted: 2,
+    refused: 1,
+    alarms: 1,
+  },
+  rounds: [
+    { ts: CLOSE - QUARTER, share: 0.25, counted: true, measure: [0.74, 0.7] },
+    { ts: CLOSE, share: 0.25, counted: false, measure: null },
+  ],
+  rang: [CLOSE - 2 * QUARTER],
+  doubted: [],
+  runs: ["run-1"],
+  ...changes,
+})
+
+describe("resultSignStanding", () => {
+  it("tells a sign in plain words, with how long it takes to see a lost edge", () => {
+    expect(resultSignStanding("odds", stream(), YEARS, 1)).toEqual({
+      sign: "odds",
+      bot: "paper",
+      strategy: expect.stringMatching(/^Learned odds \d+: /),
+      version: versionOf(FAVORITES)?.id,
+      series: "KXETH15M",
+      contracts: "Ethereum's 15-minute windows",
+      stage: "watching",
+      wayToAlarm: 0,
+      inDoubt: false,
+      roundsCounted: 2,
+      roundsRefused: 1,
+      roundMinutes: 15,
+      roundsToSee: soonest("odds", [[0.74, 0.7]], RUN),
+      lastRound: "2027-01-04T12:00:00.000Z",
+      alarms: 1,
+      rangAt: ["2027-01-04T11:30:00.000Z"],
+      rounds: [
+        {
+          closed: "2027-01-04T12:00:00.000Z",
+          wayToAlarm: 0.25,
+          counted: false,
+        },
+      ],
+    })
+    expect(resultSignStanding("odds", stream(), YEARS, 0).rounds).toEqual([])
+  })
+
+  it("is in doubt from a tenth of its run length on", () => {
+    const at = (level: number) =>
+      resultSignStanding("odds", stream({}, level), YEARS, 0).inDoubt
+    expect([at(RUN / 11), at(RUN / 9)]).toEqual([false, true])
+  })
+
+  it("says which sign a strategy cannot have, and with which series the watch waits", () => {
+    const stageOf = (changes: Partial<SavedResultStream>) =>
+      resultSignStanding("results", stream(changes), YEARS, 0).stage
+    expect(stageOf({ has: false })).toBe("cannot")
+    expect(stageOf({ series: "KXBTC15M" })).toBe("waits")
+  })
+
+  it("names a rule of the owner's own and a series that is in no list", () => {
+    expect(
+      resultSignStanding(
+        "results",
+        stream({ version: null, series: "KXNEW", rounds: [] }),
+        YEARS,
+        0
+      )
+    ).toMatchObject({
+      strategy: "a rule of your own",
+      contracts: "the contracts KXNEW",
+      roundMinutes: 15,
+      roundsToSee: null,
+    })
+  })
+})
+
+describe("resultSignStandings", () => {
+  it("puts the two signs of a stream beside each other", () => {
+    const eth = stream()
+    const sol = stream({ series: "KXSOL15M" })
+    const record = (...of: SavedResultStream[]) => ({
+      read: {},
+      streams: Object.fromEntries(of.map((one) => [streamKey(one), one])),
+    })
+    expect(
+      resultSignStandings(
+        { results: record(eth), odds: record(sol, eth) },
+        YEARS,
+        0
+      ).map(({ sign, series }) => [sign, series])
+    ).toEqual([
+      ["results", "KXETH15M"],
+      ["odds", "KXETH15M"],
+      ["odds", "KXSOL15M"],
+    ])
+  })
+})
+
+it("readWatchStanding says so when a document of these signs cannot be read", async () => {
+  const store = blobLike()
+  const eth = stream()
+  await resultSignDocuments.odds.save(store, {
+    read: {},
+    streams: { [streamKey(eth)]: eth },
+  })
+  const well = await readWatchStanding(store, 0)
+  expect(well.problems).toEqual([])
+  expect(well.resultSigns.map(({ sign }) => sign)).toEqual(["odds"])
+  await store.write("watch/results.json", '{"read":{},"streams":4}')
+  const { problems, resultSigns } = await readWatchStanding(store, 0)
+  expect(problems).toHaveLength(1)
+  expect(problems[0]).toMatch(/could not be read/)
+  expect(resultSigns).toEqual(well.resultSigns)
+})

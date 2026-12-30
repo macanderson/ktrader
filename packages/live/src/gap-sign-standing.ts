@@ -13,13 +13,27 @@
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { DocumentStore } from "@ktrader/db"
 
-import { GAP_SIGNS, gapSignsDocument, gapSignUnreadDays } from "./gap-signs"
+import {
+  GAP_SIGNS,
+  gapSignsDocument,
+  gapSignsOf,
+  gapSignUnreadDays,
+  watchWaitsUntil,
+} from "./gap-signs"
 import type {
   GapSignLine,
   GapSignPlan,
   GapSignsRecord,
   SavedGapSign,
 } from "./gap-signs"
+import { resultSignStandings } from "./result-sign-standing"
+import type { ResultSignStanding } from "./result-sign-standing"
+import { resultSignDocuments } from "./result-signs"
+import {
+  USUAL_WATCH_STATE,
+  watchStateDocument,
+  watchYears,
+} from "./watch-state"
 
 const DAY = 86_400_000
 
@@ -162,21 +176,41 @@ export const gapSignStandings = (
   )
 
 export interface WatchStanding {
+  /**
+   * How many false alarms a year all signs together may give, as the watch job last read
+   * it from the owner's settings, and among how many signs it divided that.
+   */
+  falseAlarmsAYear: number
+  dividedAmong: number
+  /** One for each 15-minute series: the gap between our odds and Kalshi's price, day by day. */
   signs: GapSignStanding[]
-  /** Why the signs may not show how things are, one sentence each. Empty when nothing is wrong with the document. */
+  /** Those that read the bots, round by round: two for each strategy on each series. */
+  resultSigns: ResultSignStanding[]
+  /** Why the signs may not show how things are, one sentence each. Empty when nothing is wrong with the documents. */
   problems: string[]
 }
 
 /**
- * Every sign as the store has it, and what is wrong with the store or the document.
+ * Every sign as the store has it, and what is wrong with the store or a document.
  * Whether the job that feeds the signs runs is not asked here: `jobsHealth` says that.
+ *
+ * @param days How many of its newest days, or rounds, each sign tells.
+ * @param signs The gap signs, set as they are here. Left out: those that run, by the
+ *   number that the job last went by.
  */
 export async function readWatchStanding(
   store: DocumentStore,
   days: number,
-  signs: readonly GapSignPlan[] = GAP_SIGNS
+  signs?: readonly GapSignPlan[]
 ): Promise<WatchStanding> {
-  const { value, etag } = await gapSignsDocument.load(store)
+  const [{ value, etag }, results, odds, saved] = await Promise.all([
+    gapSignsDocument.load(store),
+    resultSignDocuments.results.load(store),
+    resultSignDocuments.odds.load(store),
+    watchStateDocument.load(store),
+  ])
+  const state = saved.value ?? USUAL_WATCH_STATE
+  const years = watchYears(state)
   const problems: string[] = []
   if (store.kind === "memory")
     problems.push(
@@ -187,5 +221,23 @@ export async function readWatchStanding(
     problems.push(
       "The saved signs of the watch could not be read, so every sign looks as if it had taken no day. The watch job reads the saved days again at its next runs and writes the signs anew."
     )
-  return { signs: gapSignStandings(value, days, signs), problems }
+  if ([results, odds].some((one) => one.value === null && one.etag !== null))
+    problems.push(
+      "The saved signs on the bots' results could not be read. The watch job reads the bots' logs again at its next run and writes the signs anew."
+    )
+  return {
+    falseAlarmsAYear: state.falseAlarmsAYear,
+    dividedAmong: state.detectors,
+    signs: gapSignStandings(
+      value,
+      days,
+      signs ?? gapSignsOf(watchWaitsUntil, years)
+    ),
+    resultSigns: resultSignStandings(
+      { results: results.value, odds: odds.value },
+      years,
+      days
+    ),
+    problems,
+  }
 }

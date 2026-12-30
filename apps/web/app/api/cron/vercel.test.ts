@@ -81,10 +81,11 @@ describe("vercel.json", () => {
     expect(scores?.schedule).toBe("27,57 * * * *")
   })
 
-  it("feeds the watch twice an hour, five minutes after the history job starts", () => {
-    // The day that the history job saves in one run is read in the next half hour at the latest.
+  it("feeds the watch twice an hour, four minutes after a round of the bots closed", () => {
+    // By then the bots have written their last line of it, and the minute job, which
+    // copies the journal at a quarter of an hour, has woken the database.
     const watch = settings.crons.find(({ path }) => path.endsWith("/watch"))
-    expect(watch?.schedule).toBe("12,42 * * * *")
+    expect(watch?.schedule).toBe("4,34 * * * *")
   })
 
   it("judges the candidates twice an hour, on minutes that it shares with no job but the two that run every minute", () => {

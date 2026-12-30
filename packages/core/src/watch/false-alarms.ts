@@ -15,10 +15,22 @@
 export const FALSE_ALARMS_KEY = "watchFalseAlarms"
 export const TELLS_DOUBT_KEY = "watchTellsDoubt"
 
-/** What can be chosen: false alarms a year, as the setting keeps them. */
-export const FALSE_ALARM_CHOICES = ["0.5", "1", "2", "4", "12"] as const
-export type FalseAlarmChoice = (typeof FALSE_ALARM_CHOICES)[number]
-export const USUAL_FALSE_ALARMS: FalseAlarmChoice = "1"
+/**
+ * What can be chosen, as the setting keeps it, and how many false alarms a year that is.
+ * Words and no numbers: a text such as "4" comes back from the database as the number 4.
+ */
+const A_YEAR = {
+  every_two_years: 0.5,
+  yearly: 1,
+  twice_a_year: 2,
+  every_three_months: 4,
+  monthly: 12,
+} as const
+export type FalseAlarmChoice = keyof typeof A_YEAR
+export const FALSE_ALARM_CHOICES = Object.keys(
+  A_YEAR
+) as readonly FalseAlarmChoice[]
+export const USUAL_FALSE_ALARMS: FalseAlarmChoice = "yearly"
 
 export interface WatchChoice {
   /** Over all signs together. Above zero. */
@@ -31,10 +43,11 @@ export interface WatchChoice {
 export const watchChoiceOf = (
   saved: Readonly<Record<string, unknown>>
 ): WatchChoice => ({
-  falseAlarmsAYear: Number(
-    FALSE_ALARM_CHOICES.find((one) => one === saved[FALSE_ALARMS_KEY]) ??
-      USUAL_FALSE_ALARMS
-  ),
+  falseAlarmsAYear:
+    A_YEAR[
+      FALSE_ALARM_CHOICES.find((one) => one === saved[FALSE_ALARMS_KEY]) ??
+        USUAL_FALSE_ALARMS
+    ],
   tellsDoubt: saved[TELLS_DOUBT_KEY] === true,
 })
 

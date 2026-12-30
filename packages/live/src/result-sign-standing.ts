@@ -1,0 +1,135 @@
+/**
+ * How each sign that reads a running bot stands, for whoever asks: the Bot page, and
+ * the capability `watch_read` with its four doors. So its names are plain words.
+ *
+ * It is read from the stored documents alone, and no result is worked out again. The
+ * run lengths are those that the watch job last went by ("watch/state.json").
+ *
+ * A sign's level starts again at zero when it rings: `wayToAlarm` says how far the
+ * evidence has come since, and `rangAt` when it rang.
+ */
+import type { BotSide } from "@ktrader/core"
+import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
+import { RESULT_SIGNS, soonest } from "@ktrader/core/watch/result-sign"
+import type { ResultSignName } from "@ktrader/core/watch/result-sign"
+
+import { watchWaitsUntil } from "./gap-signs"
+import { roundMs, streamRunLength } from "./result-signs"
+import type { ResultRecords, SavedResultStream } from "./result-signs"
+import { seriesWords, strategyWords } from "./watch-state"
+
+export interface ResultSignStanding {
+  /**
+   * - `results`: what each order made after its fee, against nothing.
+   * - `odds`: the odds that the strategy trades on, against Kalshi's price.
+   */
+  sign: ResultSignName
+  /** The bot: paper money or real money. */
+  bot: BotSide
+  /** The strategy in words. */
+  strategy: string
+  /** The id of its version, such as "learned-odds@12". Null for a rule of the owner's own. */
+  version: string | null
+  /** Kalshi's ticker of the series, and the same in words. */
+  series: string
+  contracts: string
+  /**
+   * - `waits`: the watch reads nothing of this series yet.
+   * - `cannot`: the strategy cannot have this sign. For `results`: it sells before the
+   *   result. For `odds`: it buys by no odds of ours.
+   * - `watching`: every closed round goes to the sign.
+   */
+  stage: "waits" | "cannot" | "watching"
+  /** How far the level is on its way to the alarm, from 0 to 1, counted in doublings. */
+  wayToAlarm: number
+  /** The level has reached a tenth of the line: a mark to look at, and no alarm. */
+  inDoubt: boolean
+  /** Rounds whose evidence went in. A round is every market of the series that closed together. */
+  roundsCounted: number
+  /** Rounds that gave no evidence: without a result, without both prices, or without odds. More than a few: something is broken. */
+  roundsRefused: number
+  roundMinutes: number
+  /**
+   * About how many rounds with a trade pass before it rings if the contracts are worth
+   * only what the price says from now on. Worked out from the prices and odds of its
+   * newest rounds. Null when nobody can say.
+   */
+  roundsToSee: number | null
+  /** When the last round that it took closed. Null before the first. */
+  lastRound: string | null
+  /** How often it rang, ever, and when: the newest ones, oldest first. */
+  alarms: number
+  rangAt: string[]
+  /** Its newest rounds, oldest first. */
+  rounds: { closed: string; wayToAlarm: number; counted: boolean }[]
+}
+
+const momentOf = (ts: number): string => new Date(ts).toISOString()
+
+/**
+ * How one sign of one stream stands.
+ *
+ * @param years Once in so many years it may ring by mistake (`watchYears`).
+ * @param rounds How many of its newest rounds to tell.
+ */
+export function resultSignStanding(
+  sign: ResultSignName,
+  stream: SavedResultStream,
+  years: number,
+  rounds: number
+): ResultSignStanding {
+  const { side, series, version, has, state } = stream
+  const runLength = streamRunLength(series, years)
+  return {
+    sign,
+    bot: side,
+    strategy: strategyWords(version),
+    version,
+    series,
+    contracts: seriesWords(series),
+    stage: !has
+      ? "cannot"
+      : watchWaitsUntil(series) === null
+        ? "waits"
+        : "watching",
+    wayToAlarm: alarmShare(state.detector, runLength),
+    inDoubt: isInDoubt(state.detector, runLength),
+    roundsCounted: state.counted,
+    roundsRefused: state.refused,
+    roundMinutes: roundMs(series) / 60_000,
+    roundsToSee: soonest(
+      sign,
+      stream.rounds.flatMap(({ measure }) => (measure ? [measure] : [])),
+      runLength
+    ),
+    lastRound: state.lastTs === null ? null : momentOf(state.lastTs),
+    alarms: state.alarms,
+    rangAt: stream.rang.map(momentOf),
+    rounds:
+      // `slice(-0)` would give every round.
+      rounds > 0
+        ? stream.rounds.slice(-rounds).map(({ ts, share, counted }) => ({
+            closed: momentOf(ts),
+            wayToAlarm: share,
+            counted,
+          }))
+        : [],
+  }
+}
+
+/** Every sign of every stream, those of one stream beside each other. */
+export function resultSignStandings(
+  records: ResultRecords,
+  years: number,
+  rounds: number
+): ResultSignStanding[] {
+  const keys = new Set(
+    RESULT_SIGNS.flatMap((sign) => Object.keys(records[sign]?.streams ?? {}))
+  )
+  return [...keys].flatMap((key) =>
+    RESULT_SIGNS.flatMap((sign) => {
+      const stream = records[sign]?.streams[key]
+      return stream ? [resultSignStanding(sign, stream, years, rounds)] : []
+    })
+  )
+}

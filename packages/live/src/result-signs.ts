@@ -197,7 +197,7 @@ export const NO_RESULT_SIGNS: ResultSignsRecord = { read: {}, streams: {} }
  * How long a round of the series lasts. A series that is in no list counts as one of 15
  * minutes: too many rounds a year make a sign ring less often, never more.
  */
-const roundMs = (series: string): number =>
+export const roundMs = (series: string): number =>
   isHourly(series) ? HOUR : (upDownOf(series)?.minutes ?? 15) * MINUTE
 
 /** The run length of a stream's detector, when each may ring by mistake once in `years` years. */

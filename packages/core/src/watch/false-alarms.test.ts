@@ -20,10 +20,16 @@ describe("the owner's number of false alarms", () => {
   })
 
   it("is read as it was chosen", () => {
-    for (const choice of FALSE_ALARM_CHOICES)
-      expect(
+    expect(
+      FALSE_ALARM_CHOICES.map((choice) =>
         watchChoiceOf({ [FALSE_ALARMS_KEY]: choice, [TELLS_DOUBT_KEY]: true })
-      ).toEqual({ falseAlarmsAYear: Number(choice), tellsDoubt: true })
+      )
+    ).toEqual(
+      [0.5, 1, 2, 4, 12].map((falseAlarmsAYear) => ({
+        falseAlarmsAYear,
+        tellsDoubt: true,
+      }))
+    )
   })
 
   it("is divided among the detectors, so that all of them together keep to it", () => {
