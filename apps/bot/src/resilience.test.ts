@@ -1,9 +1,10 @@
 /** What the bot does when something goes wrong for a moment: it must not end its run over it, and it must come back by itself. */
 import type { Position } from "@ktrader/core"
+import { stopBot } from "@ktrader/db"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { bench, market, ruleWith, TICK_MS } from "./testing/bench"
-import { stopAll } from "./testing/exchange-desk"
+import { A, setUp, stopAll, WAIT } from "./testing/exchange-desk"
 
 afterEach(stopAll)
 const TICKER = "TEST-1"
@@ -45,5 +46,32 @@ describe("the comparison of the positions with the exchange", () => {
     expect(failed).toBe(1)
     await desk.run(20_000)
     expect(trader.state?.run).toMatchObject({ endedTs: null, stopReason: null })
+  })
+})
+
+describe("the start of a run", () => {
+  it("goes on when one request for the order group gets lost", async () => {
+    const desk = await setUp("real")
+    desk.show(A, 45, 47)
+    const trader = desk.trader("a")
+    await desk.arm(WAIT)
+    await desk.until(() => {
+      expect(desk.exchange.floor.resting()).toHaveLength(1)
+    })
+    await stopBot(desk.store, desk.owner, desk.clock.now())
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("off")
+    })
+    const before = trader.state?.run?.id
+    desk.exchange.trouble("POST /portfolio/order_groups/create", {
+      kind: "answer lost",
+    })
+    await desk.arm(WAIT)
+    await desk.until(() => {
+      expect(trader.state?.run?.id).not.toBe(before)
+    })
+    await desk.pass(1_000)
+    expect(trader.state?.run).toMatchObject({ endedTs: null, stopReason: null })
+    expect(desk.exchange.floor.resting()).toHaveLength(1)
   })
 })

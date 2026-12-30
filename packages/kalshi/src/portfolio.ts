@@ -135,14 +135,15 @@ export class Portfolio {
 
   /** Makes a group that Kalshi trips when more than `contracts` fill within 15 seconds. An urgent one does not wait for the budget. */
   async createGroup(contracts: number, urgent = false): Promise<string> {
-    const answer = await this.rest.send({
-      urgent,
+    // A group whose answer got lost holds no order and does no harm, so it is simply asked for again.
+    const answer = await this.insist({
       method: "POST",
       path: "/portfolio/order_groups/create",
       body: {
         ...this.place,
         contracts_limit_fp: formatQtyWire(contracts * CONTRACT),
       },
+      urgent,
     })
     return readText(asRow(accepted(answer).body, "group"), "order_group_id")
   }
@@ -171,10 +172,10 @@ export class Portfolio {
     })
   }
 
-  /** For requests that end something. They do not wait for the budget, and arriving twice does no harm. */
+  /** For requests that do no harm when they arrive twice. Those that end something do not wait for the budget, unless the call says otherwise. */
   private async insist(call: Call): Promise<Answer> {
     for (let attempt = 1; ; attempt++) {
-      const answer = await this.rest.send({ ...call, urgent: true })
+      const answer = await this.rest.send({ urgent: true, ...call })
       if (attempt === 3 || !worthRetrying(answer)) return answer
       await wait(250 * attempt ** 2)
     }
