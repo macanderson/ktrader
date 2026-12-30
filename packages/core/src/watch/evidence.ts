@@ -63,13 +63,26 @@ export const earnEvidence = (surplus: number, least: number): number[] | null =>
   shortfallEvidence(-surplus, least)
 
 /**
- * Evidence that other odds fit the results better than ours: the market's price
- * against the model.
+ * Evidence that our odds say more than the results hold: that the truth lies part of
+ * the way from our odds to other odds, such as the market's price.
  *
- * Each part bets that the truth lies a fraction of the way from our odds to theirs.
- * Fair while our odds are right, given everything that was known when they were made.
+ * Each part bets that the truth lies a fraction of the way from our odds to theirs,
+ * from all of the way down to 1/128 of it. Fair while our odds are right, given
+ * everything that was known when they were made.
  *
- * @param ours Our chance that it happens, above 0 and below 1.
+ * It does not say that their odds fit the results better than ours. It rings as surely
+ * while ours are by far the nearer of the two, only later, and it never rings while
+ * the truth is our odds or lies beyond them. So feed it the odds that the rule trades
+ * on. Fed a model's own odds for a rule that trades on learned ones, it rings on the
+ * distance between those two, whatever the edge.
+ *
+ * What says "theirs fit better" is another stream: the squared error of their odds
+ * minus that of ours, with the line 0, for `shortfallEvidence`. It rings only while
+ * theirs are the nearer, and it takes four to seven times as many rounds: four with
+ * the largest surplus of each round as its limit, more with a limit of 1.
+ * evidence.test.ts shows each of these.
+ *
+ * @param ours Our chance that it happens, above 0 and below 1. The odds that the rule trades on.
  * @param theirs Their chance, from 0 to 1.
  * @returns Null when one of the two is not such a chance.
  */
@@ -82,6 +95,51 @@ export function oddsEvidence(
   const ratio = happened ? theirs / ours : (1 - theirs) / (1 - ours)
   // The largest fraction here is 1: all of the stake on their odds.
   return BET_FRACTIONS.map((fraction) => 1 + 2 * fraction * (ratio - 1))
+}
+
+/** Our odds and theirs for one round, each as a chance. */
+export interface OddsPair {
+  ours: number
+  theirs: number
+}
+
+/** What one result tells when the truth is `theirs` and we say `ours`: the Kullback-Leibler distance. */
+const toldByOneResult = ({ ours, theirs }: OddsPair): number =>
+  (theirs > 0 ? theirs * Math.log(theirs / ours) : 0) +
+  (theirs < 1 ? (1 - theirs) * Math.log((1 - theirs) / (1 - ours)) : 0)
+
+/**
+ * About how many rounds pass before a detector on `oddsEvidence` rings when the results
+ * follow their odds from now on: ln(run length) divided by what one result tells on
+ * average. It reads no result, so it is known before the first one.
+ *
+ * This is how soon results can show that an edge is gone, and not only for this
+ * detector: with one result a round and the same rate of false alarms, none is much
+ * sooner (Lorden, "Procedures for reacting to a change in distribution", 1971, for the
+ * worst case and a long run length). A shorter run length buys little, because only its
+ * logarithm counts. So where the rule's odds lie close to the price, results guard
+ * against a break, and only a sign that needs no result can tell a fade in time.
+ *
+ * Near even odds one result tells (ours - theirs)² / (2 × theirs × (1 - theirs)), which
+ * makes this `roundsToSee` with the distance between the odds as the drop.
+ *
+ * @param pairs The odds of rounds like the ones to come, such as those of the last weeks. A pair that `oddsEvidence` refuses is left out.
+ * @returns Infinity when no pair is left, when ours and theirs never differ, or when the run length is not above 1.
+ */
+export function oddsRoundsToSee(
+  pairs: readonly OddsPair[],
+  runLength: number
+): number {
+  let told = 0
+  let counted = 0
+  for (const pair of pairs) {
+    if (!(pair.ours > 0 && pair.ours < 1)) continue
+    if (!(pair.theirs >= 0 && pair.theirs <= 1)) continue
+    told += toldByOneResult(pair)
+    counted++
+  }
+  if (!(told > 0) || !(runLength > 1)) return Number.POSITIVE_INFINITY
+  return Math.ceil((Math.log(runLength) * counted) / told)
 }
 
 /**
