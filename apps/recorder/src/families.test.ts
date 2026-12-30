@@ -6,14 +6,17 @@ import {
   FAMILIES,
   familyOf,
   FIRST_FAMILIES,
+  horizonOf,
   INDEX_IDS,
   inMaintenance,
+  isLadder,
+  isTooLong,
   KRAKEN_SYMBOLS,
   maintenanceBetween,
 } from "./families"
 
 describe("what is recorded", () => {
-  it("is every short market that a bot may trade one day", () => {
+  it("is every short market that people trade and a bot may trade one day", () => {
     expect(FAMILIES).toEqual([
       "KXBTC15M",
       "KXBTCD",
@@ -31,6 +34,25 @@ describe("what is recorded", () => {
       "KXSILVER15M",
       "KXWTI15M",
       "KXBRENT15M",
+      "KXNATGAS15M",
+      "KXCOPPER15M",
+      "KXPLATINUM15M",
+      "KXPALLADIUM15M",
+      "KXEURUSD15M",
+      "KXUSDJPY15M",
+      "KXGBPUSD15M",
+      "KXUSDCAD15M",
+      "KXAUDUSD15M",
+      "KXUSDMXN15M",
+      "KXINX15M",
+      "KX2YRRATE15M",
+      "KX5YRRATE15M",
+      "KX10YRRATE15M",
+      "KX30YRRATE15M",
+      "KXETHD",
+      "KXSOLD",
+      "KXGOLDH",
+      "KXINXU",
     ])
   })
 
@@ -53,6 +75,35 @@ describe("what is recorded", () => {
     expect(familyOf("KXBTCD-27JAN0517-T104999.99")).toBe("KXBTCD")
     expect(familyOf("KXCRYPTOLEAD15M-27JAN051215")).toBe("KXCRYPTOLEAD15M")
     expect(familyOf("")).toBe("")
+  })
+})
+
+describe("how far ahead a family is listed", () => {
+  const HOUR = 3_600_000
+
+  it("is eight days, and three hours for a ladder with new prices every hour", () => {
+    expect(
+      FAMILIES.filter((family) => horizonOf(family) !== 192 * HOUR)
+    ).toEqual(["KXETHD", "KXSOLD", "KXGOLDH"])
+    expect(horizonOf("KXETHD")).toBe(3 * HOUR)
+  })
+
+  it("leaves out the contracts of a day or a week in such a ladder, and none anywhere else", () => {
+    const T = Date.parse("2027-01-05T17:00:00Z")
+    expect(isTooLong("KXETHD", T, T + 2 * HOUR)).toBe(false)
+    expect(isTooLong("KXETHD", T, T + 25 * HOUR)).toBe(true)
+    expect(isTooLong("KXETHD", null, T)).toBe(false)
+    expect(isTooLong("KXETHD", T, null)).toBe(false)
+    expect(isTooLong("KXBTCD", T, T + 169 * HOUR)).toBe(false)
+    // Monday's contracts on a stock index open on Friday.
+    expect(isTooLong("KXINXU", T, T + 87 * HOUR)).toBe(false)
+  })
+
+  it("does not take the Bitcoin ladder, which is recorded whole, for one that hardly trades", () => {
+    expect(isLadder("KXETHD")).toBe(true)
+    expect(isLadder("KXINXU")).toBe(true)
+    expect(isLadder("KXBTCD")).toBe(false)
+    expect(isLadder("KXGOLD15M")).toBe(false)
   })
 })
 

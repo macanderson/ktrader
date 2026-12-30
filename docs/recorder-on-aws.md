@@ -50,8 +50,14 @@ instead of from the bucket again and again. Files under 1 MB and the trial do no
 move.
 
 At about 160 MB an hour, a month adds about 115 GB. That is about $2.65 for its
-first month and $0.46 for each month after. That was with six families. The
-recorder keeps sixteen now, so measure an hour again after the update.
+first month and $0.46 for each month after. That was with six families, and the
+recorder keeps more now (`FAMILIES` in `apps/recorder/src/families.ts`). So
+measure an hour again after an update that adds some: the memory of the
+container, the size of the hour's files, and the least `disk.freeMb` that health
+shows. An hour stays on the disk uncompressed until it is over, many times as
+large as the file that is stored. Below `RECORDER_MIN_FREE_MB` nothing at all is
+recorded, Bitcoin included. If a busy hour comes near that, set
+`RECORDER_FAMILIES` to a shorter list.
 
 The health report is about 43,000 small writes to the Blob store a month. At
 Vercel's price of $5 a million that is about $0.22.

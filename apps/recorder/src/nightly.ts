@@ -16,11 +16,18 @@ import { promisify } from "node:util"
 import { gzip } from "node:zlib"
 
 import type { KalshiRest } from "@ktrader/kalshi/rest"
-import { optional, readText, readTime } from "@ktrader/kalshi/wire"
+import { optional, readQty, readText, readTime } from "@ktrader/kalshi/wire"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { FileEntry, Manifest } from "./archive"
-import { INDEX_STREAM, maintenanceBetween, SPOT_STREAM } from "./families"
+import {
+  horizonOf,
+  INDEX_STREAM,
+  isLadder,
+  isTooLong,
+  maintenanceBetween,
+  SPOT_STREAM,
+} from "./families"
 import {
   DAY,
   dayAt,
@@ -39,8 +46,8 @@ import type { Log } from "./log"
 
 const pack = promisify(gzip)
 
-/** The longest any of these contracts trades is a week and an hour. */
-const HORIZON = 8 * DAY
+/** A family that had no market for this long does not rest: its name is wrong, or Kalshi ended it. */
+const LONGEST_REST = 8 * DAY
 /** Minute prices are asked for in pieces this long, so that many markets fit into one request. */
 const PIECE = 2 * HOUR
 /** The index may miss this many seconds of a day before it is worth a word. */
@@ -111,6 +118,8 @@ interface Official {
   openTs: number | null
   closeTs: number | null
   result: string | null
+  /** False when Kalshi says that nobody ever traded it. */
+  traded: boolean
 }
 
 function officialFrom(row: Row): Official | null {
@@ -129,6 +138,7 @@ function officialFrom(row: Row): Official | null {
     openTs: time("open_time"),
     closeTs: time("close_time"),
     result: result === "yes" || result === "no" ? result : null,
+    traded: optional(readQty, row, "volume_fp") !== 0,
   }
 }
 
@@ -164,6 +174,7 @@ export async function runNightly(
   const late = (tomorrow?.files ?? []).filter(isHour)
   const findings: Finding[] = []
   const notes: string[] = []
+  const resting: string[] = []
 
   const streams = [...families, INDEX_STREAM, SPOT_STREAM]
   for (const stream of streams) {
@@ -177,7 +188,9 @@ export async function runNightly(
   for (const family of families) {
     const mine = [...hours, ...late].filter((entry) => entry.stream === family)
     try {
-      findings.push(...(await checkFamily(options, family, mine)))
+      const checked = await checkFamily(options, family, mine)
+      findings.push(...checked.findings)
+      if (checked.rested) resting.push(family)
     } catch (error) {
       options.signal?.throwIfAborted()
       findings.push({
@@ -192,6 +205,7 @@ export async function runNightly(
       )
     }
   }
+  if (resting.length > 0) notes.push(`no market all day in ${listOf(resting)}`)
   for (const family of options.extraFamilies ?? [])
     await fetchFamily(options, family).catch((error: unknown) => {
       options.signal?.throwIfAborted()
@@ -392,12 +406,14 @@ async function fetchFamily(
       series_ticker: family,
       limit: 1_000,
       min_close_ts: Math.floor(from / SECOND),
-      max_close_ts: Math.ceil((to + HORIZON) / SECOND),
+      max_close_ts: Math.ceil((to + horizonOf(family)) / SECOND),
     },
     signal,
   })
   await store(options, `${family}.markets.json.gz`, JSON.stringify(rows))
-  const listed = rows.flatMap((row) => officialFrom(row) ?? [])
+  const listed = rows
+    .flatMap((row) => officialFrom(row) ?? [])
+    .filter(({ openTs, closeTs }) => !isTooLong(family, openTs, closeTs))
   const active = listed.filter(
     ({ openTs, closeTs }) =>
       (openTs === null || openTs < to) && (closeTs === null || closeTs > from)
@@ -406,6 +422,8 @@ async function fetchFamily(
   // Markets that lived inside the same two hours share one request.
   const groups = new Map<number, Official[]>()
   for (const market of active) {
+    // Thousands of a day's contracts in a ladder never trade, and asking about them takes most of the night.
+    if (!market.traded && isLadder(family)) continue
     const start = Math.max(from, market.openTs ?? from)
     const end = Math.min(to, market.closeTs ?? to)
     const piece = from + Math.floor((start - from) / PIECE) * PIECE
@@ -436,11 +454,35 @@ async function fetchFamily(
   return { listed, active, volume }
 }
 
+/** Whether Kalshi listed any market of a family in the days before this one. */
+async function tradedBefore(
+  { day, rest, signal }: NightlyOptions,
+  family: string
+): Promise<boolean> {
+  const from = dayStart(day)
+  const rows = await rest.list("/markets", "markets", {
+    query: {
+      series_ticker: family,
+      limit: 1,
+      min_close_ts: Math.floor((from - LONGEST_REST) / SECOND),
+      max_close_ts: Math.floor(from / SECOND),
+    },
+    // One is enough. A ladder has ten thousands.
+    max: 1,
+    signal,
+  })
+  return rows.length > 0
+}
+
 async function checkFamily(
   options: NightlyOptions,
   family: string,
   entries: readonly FileEntry[]
-): Promise<Finding[]> {
+): Promise<{
+  findings: Finding[]
+  /** No market was open on the day, as at a weekend or on a holiday. */
+  rested: boolean
+}> {
   const { day, rest, signal, maxTradeChecks = 100 } = options
   const [from, to] = [dayStart(day), dayStart(day) + DAY]
   const { listed, active, volume } = await fetchFamily(options, family)
@@ -449,7 +491,8 @@ async function checkFamily(
     (entry) => entry.hour !== undefined && hourStart(entry.hour) < to
   )
 
-  if (listed.length === 0)
+  const isKnown = listed.length > 0 || (await tradedBefore(options, family))
+  if (!isKnown)
     findings.push({
       stream: family,
       kind: "markets",
@@ -542,7 +585,7 @@ async function checkFamily(
       text: `${plural(wrong.length, "recorded result")} differ from the official one`,
       details: wrong.map(({ ticker }) => ticker),
     })
-  return findings
+  return { findings, rested: isKnown && active.length === 0 }
 }
 
 function indexFindings(

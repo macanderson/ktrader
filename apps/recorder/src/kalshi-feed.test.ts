@@ -355,6 +355,49 @@ describe("following the markets", () => {
       "The list of KXBTC15M markets can be read again."
     )
   })
+
+  it("takes a family without an open market for one that rests: no problem, no open gap, and it goes on by itself", async () => {
+    const test = await run({
+      families: ["KXBTC15M", "KXGOLD15M", "KXGOLDH"],
+      start: NOON + MINUTE,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(
+          marketOf("KXBTC15M", NOON, { closeTs: NOON + 30 * 60 * MINUTE })
+        )
+        exchange.floor.addMarket(marketOf("KXGOLD15M", NOON + 600 * MINUTE))
+      },
+    })
+    await test.whole()
+    for (const family of ["KXGOLD15M", "KXGOLDH"])
+      expect(test.of(family).map(({ t }) => t)).toEqual(["gap", "resume"])
+    expect(test.feed.status()).toMatchObject({ problems: [], hasGap: false })
+
+    // Hours later it still rests, and then its first market opens.
+    test.clock.jump(500 * MINUTE)
+    await test.whole()
+    expect(test.feed.status().problems).toEqual([])
+    test.clock.jump(100 * MINUTE)
+    await until(
+      () => only(test.of("KXGOLD15M"), "snapshot").length > 0,
+      "the first book after the rest"
+    )
+  })
+
+  it("asks for a ladder's contracts three hours ahead, and for any other family's eight days", async () => {
+    const start = NOON + MINUTE
+    const test = await run({ families: ["KXBTC15M", "KXETHD"], start })
+    await test.whole()
+    const ahead = new Map(
+      test.exchange.requests
+        .filter(({ call }) => call === "GET /markets")
+        .map(({ query }) => [
+          query.series_ticker,
+          Math.round((Number(query.max_close_ts) - start / 1_000) / 60) * 60,
+        ])
+    )
+    expect(ahead.get("KXETHD")).toBe(3 * 3_600)
+    expect(ahead.get("KXBTC15M")).toBe(8 * 86_400)
+  })
 })
 
 describe("after every loss", () => {

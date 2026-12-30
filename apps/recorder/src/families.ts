@@ -15,11 +15,21 @@ export const FIRST_FAMILIES = [
 ] as const
 
 /**
- * What the recorder on its server records: every short market that a bot may
- * trade one day, because past order books cannot be had later. One file per
- * family and hour. The past index of these coins can be had from Kalshi, so only
- * the coins below have theirs recorded. Gold, silver and oil rest at weekends,
- * and their price comes from Pyth, which is not recorded.
+ * What the recorder on its server records: every short contract that people
+ * trade and a bot may trade one day, because past order books cannot be had
+ * later. One file per family and hour. The past index of a coin can be had from
+ * Kalshi, so only the coins below have theirs recorded. The prices behind
+ * metals, energy, currencies, stock indexes and yields are not recorded.
+ *
+ * All but the coins rest at night, at weekends or on holidays. A family without
+ * an open market is no fault: its file for the hour is empty, no gap stays open
+ * and the nightly line names it under "Expected".
+ *
+ * Left out, because this server is shared with the bots: hourly ladders that
+ * hardly trade, such as those on yields, currencies, silver and oil, the hourly
+ * ranges of a coin, whose rungs its ladder has already, and `KXNASDAQ100U`,
+ * which has thousands of contracts open at once. `apps/tape` stores every market. New
+ * names go to the end: after a lost connection the lists are read in this order.
  */
 export const FAMILIES = [
   ...FIRST_FAMILIES,
@@ -33,6 +43,25 @@ export const FAMILIES = [
   "KXSILVER15M",
   "KXWTI15M",
   "KXBRENT15M",
+  "KXNATGAS15M",
+  "KXCOPPER15M",
+  "KXPLATINUM15M",
+  "KXPALLADIUM15M",
+  "KXEURUSD15M",
+  "KXUSDJPY15M",
+  "KXGBPUSD15M",
+  "KXUSDCAD15M",
+  "KXAUDUSD15M",
+  "KXUSDMXN15M",
+  "KXINX15M",
+  "KX2YRRATE15M",
+  "KX5YRRATE15M",
+  "KX10YRRATE15M",
+  "KX30YRRATE15M",
+  "KXETHD",
+  "KXSOLD",
+  "KXGOLDH",
+  "KXINXU",
 ] as const
 
 /** The coins whose official index and exchange prices are recorded. */
@@ -76,6 +105,40 @@ export const familyOf = (ticker: string): string =>
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+
+/** The longest any of these contracts trades is a week and an hour. */
+const LONGEST = 8 * 24 * HOUR
+/**
+ * Ladders with a new set of prices every hour, most of which nobody trades, and
+ * how long their hourly contracts trade at most. Kalshi lists up to 300 prices
+ * for each hour, two days ahead, and a list costs a request for every 1,000 of
+ * them: read to the end every five minutes, these lists would take most of what
+ * `RECORDER_REST_TOKENS_PER_SECOND` allows. Contracts of a day or a week that
+ * Kalshi has under the same name are not recorded. Monday's contracts on a stock
+ * index open on Friday, so that ladder is short anyway but its contracts are not.
+ */
+const LADDERS: Readonly<Record<string, number>> = {
+  KXETHD: 3 * HOUR,
+  KXSOLD: 3 * HOUR,
+  KXGOLDH: 3 * HOUR,
+  KXINXU: LONGEST,
+}
+
+/** Whether most contracts of a family are never traded. */
+export const isLadder = (family: string): boolean =>
+  Object.hasOwn(LADDERS, family)
+
+/** How far ahead a family's contracts are listed. The nightly check has to look as far as the recorder. */
+export const horizonOf = (family: string): number => LADDERS[family] ?? LONGEST
+
+/** Whether a contract trades longer than its family's are recorded. False while Kalshi has not said. */
+export const isTooLong = (
+  family: string,
+  openTs: number | null,
+  closeTs: number | null
+): boolean =>
+  openTs !== null && closeTs !== null && closeTs - openTs > horizonOf(family)
+
 /** Kalshi does not keep to the second. */
 const MAINTENANCE_SLACK = 5 * MINUTE
 

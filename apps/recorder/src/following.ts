@@ -11,7 +11,7 @@ import { optional, readText, readTime } from "@ktrader/kalshi/wire"
 import type { Row } from "@ktrader/kalshi/wire"
 
 import type { Followed } from "./contracts"
-import { familyOf } from "./families"
+import { familyOf, isTooLong } from "./families"
 import { DAY, MINUTE, SECOND } from "./format"
 import type { Raw } from "./format"
 
@@ -143,7 +143,10 @@ export class Following {
         (ended && now >= (endedTs ?? now) + TAIL) ||
         (listedTs === null && now - (announcedTs ?? now) >= UNLISTED_FOR)
       if (isOver) this.known.delete(ticker)
-      else if (openTs === null || now >= openTs - LEAD)
+      else if (
+        (openTs === null || now >= openTs - LEAD) &&
+        !isTooLong(market.family, openTs, closeTs)
+      )
         wanted.push({ ticker, openTs, closeTs })
     }
     return wanted

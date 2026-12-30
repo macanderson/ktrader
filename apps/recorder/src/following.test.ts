@@ -199,6 +199,23 @@ describe("which markets to record", () => {
     expect(following.size).toBe(0)
   })
 
+  it("follows the hourly contracts of a ladder and not those of a day, wherever it heard of them", () => {
+    const following = new Following(["KXETHD"])
+    const hourly = market("KXETHD-HOUR", T, T + HOUR)
+    const daily = market("KXETHD-DAY", T - 24 * HOUR, T + HOUR)
+    following.list("KXETHD", [hourly, daily], T)
+    following.announce(
+      {
+        event_type: "created",
+        market_ticker: "KXETHD-WEEK",
+        open_ts: T / SECOND,
+        close_ts: (T + 168 * HOUR) / SECOND,
+      },
+      T
+    )
+    expect(tickers(following, T)).toEqual(["KXETHD-HOUR"])
+  })
+
   it("keeps a list's row of another family out", () => {
     const following = new Following(["KXBTCD"])
     following.list("KXBTCD", [market("KXETH15M-A", T, T + HOUR)], T)
