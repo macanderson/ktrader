@@ -119,6 +119,36 @@ describe("an allowed import", () => {
     })
 })
 
+describe("a number of contracts that is turned into hundredths", () => {
+  const file = "src/a.ts"
+  for (const code of [
+    "const most = maxOrderContracts * CONTRACT",
+    "const most = Math.floor(settings.mostContracts * CONTRACT)",
+    "const qty = contracts * CONTRACT * part",
+    "const qty = CONTRACT * size.contracts",
+  ])
+    it(`is not multiplied by hand: ${code}`, () => {
+      const [message] = problems("core", file, code)
+      assert.match(message ?? "", /qtyFromContracts/)
+    })
+
+  for (const code of [
+    "const qty = qtyFromContracts(maxOrderContracts)",
+    "const qty = Math.round(contracts * CONTRACT)",
+    "const each = paid * CONTRACT",
+    "const contracts = qty / CONTRACT",
+    "const qty = (1 + pick(50)) * CONTRACT",
+  ])
+    it(`passes: ${code}`, () => {
+      assert.deepEqual(problems("core", file, code), [])
+    })
+
+  it("may be multiplied in a test, where the numbers are written out", () => {
+    const code = "const qty = contracts * CONTRACT"
+    assert.deepEqual(problems("core", "src/a.test.ts", code), [])
+  })
+})
+
 describe("the exceptions", () => {
   for (const { workspace, file, imports, lane } of EXCEPTIONS)
     it(`are still needed: ${workspace}, ${file} (lane ${lane})`, () => {

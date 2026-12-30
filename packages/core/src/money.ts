@@ -52,6 +52,7 @@ import {
   opposite,
   PRICE_ONE,
   priceFromCents,
+  qtyFromContracts,
 } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
@@ -684,7 +685,7 @@ export function stakeQty(
   let isFirst = own === null
   switch (sizing.kind) {
     case "contracts":
-      wanted = Math.floor(sizing.contracts * CONTRACT * part + 1e-9)
+      wanted = Math.floor(qtyFromContracts(sizing.contracts) * part + 1e-9)
       break
     case "dollars":
       wanted = buys(sizing.dollars * part)
