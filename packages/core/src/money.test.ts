@@ -561,6 +561,10 @@ describe("the example of the next trade", () => {
     expect(cut.cut).toBe(
       "This could bring the loss on this market to $102.22. The limit is $25.00."
     )
+    // 1,266 contracts for $1,026.98 and the cent. A sum above a thousand dollars has its comma, as on the page.
+    expect(next(HALF, 10_000 * DOLLAR, tight).cut).toBe(
+      "This could bring the loss on this market to $1,026.99. The limit is $25.00."
+    )
     // The same limit as a share of the account grows with it: 2.5% of $10,000 are $250.
     const shared = { ...HALF, shares: { maxMarketLoss: 0.025 } }
     expect(next(shared, 1_000 * DOLLAR).contracts).toBe(30)

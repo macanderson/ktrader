@@ -550,4 +550,6 @@ function lossProblem(
     : `${dollars(account.cash)} in cash does not cover this order and the others that are open.`
 }
 
-const dollars = (micros: Micros): string => `$${(micros / DOLLAR).toFixed(2)}`
+/** A sum in a reason, as the page writes one: "$0.53", "$1,026.99". */
+const dollars = (micros: Micros): string =>
+  `$${(micros / DOLLAR).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}`
