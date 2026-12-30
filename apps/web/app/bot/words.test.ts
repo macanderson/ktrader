@@ -50,6 +50,7 @@ import {
   strategyNow,
   priceWords,
   updateCommand,
+  verdictWords,
 } from "./words"
 
 const SECOND = 1_000
@@ -275,7 +276,7 @@ describe("the headline", () => {
 describe("the line that says what the bot is doing", () => {
   const plan = { ...defaultPlan(), rule: LEARNED_ODDS, counted: true }
   const line = (...parts: Parameters<typeof reading>) =>
-    runningWords(reading(...parts), NOW)
+    runningWords(reading(...parts))
 
   it("names the strategy, the money and the end", () => {
     expect(line()).toBe(
@@ -311,7 +312,7 @@ describe("the line that says what the bot is doing", () => {
 
   it("says nothing when it is not known, or when a start would not help", () => {
     for (const controlProblem of ["damaged", "unreachable"] as const)
-      expect(runningWords({ ...reading(), controlProblem }, NOW)).toBeNull()
+      expect(runningWords({ ...reading(), controlProblem })).toBeNull()
     expect(
       line({ state: "halted", problem: "The books do not match." })
     ).toBeNull()
@@ -414,97 +415,127 @@ describe("the strategy that a bot is assigned", () => {
   })
 })
 
-describe("the 90-day paper run", () => {
+describe("the paper run", () => {
   const DAY = 24 * HOUR
   const DOLLAR = 1_000_000
+  const START = NOW - DAY
+  const each = (orders: number, days: number, perContract: number) => ({
+    orders,
+    qty: orders * 10_000,
+    days,
+    pnl: orders * 100 * perContract,
+    perContract,
+    margin: 34_000,
+  })
+  const verdict = {
+    ...each(1_003, 98, 14_200),
+    ts: NOW,
+    result: "passed" as const,
+    fall: 1_900 * DOLLAR,
+    lines: { perContract: 10_000, fall: 3_609 * DOLLAR },
+    since: each(1_003, 98, 14_200),
+  }
+  const record = {
+    openedTs: START,
+    totals: each(1_240, 120, 12_000),
+    fall: 1_900 * DOLLAR,
+    nextLook: 2_500,
+    verdicts: [verdict],
+  }
   const begun = (
-    startedTs: number,
     status: Partial<BotStatus & BotStatusDetails> | null = {},
     control: Partial<BotControl> = {}
   ) => {
     const now = reading(
-      { paperOpenedTs: startedTs, pnlTotal: 0, drawdown: 0, ...status },
+      {
+        paperOpenedTs: START,
+        paperRecord: record,
+        pnlTotal: 310 * DOLLAR,
+        ...status,
+      },
       {
         plan: PAPER_RUN_PLAN,
         limits: PAPER_RUN_LIMITS,
-        money: paperRunMoney(startedTs),
+        money: paperRunMoney(START),
         ...control,
       }
     )
-    return { now, run: paperRunOf(now, NOW)! }
+    return { now, run: paperRunOf(now)! }
   }
   const words = (...parts: Parameters<typeof begun>) => {
     const { now, run } = begun(...parts)
     return paperRunWords(run, now)
   }
+  const OLD = {
+    limits: { ...PAPER_RUN_LIMITS, maxDrawdown: 3_609 * DOLLAR },
+  }
 
-  it("is read off the commands, and its profit off its own account only", () => {
-    expect(paperRunOf(reading(), NOW)).toBeNull()
-    const books = { pnlTotal: 310 * DOLLAR, drawdown: 120 * DOLLAR }
-    expect(begun(NOW - 12 * DAY, books).run).toEqual({
+  it("is read off the commands, and what it made off its own account only", () => {
+    expect(paperRunOf(reading())).toBeNull()
+    expect(begun().run).toEqual({
       isOpen: true,
+      isOld: false,
       profit: 310 * DOLLAR,
-      fall: 120 * DOLLAR,
-      state: "running",
-      endsTs: NOW + 78 * DAY,
-      daysLeft: 78,
-      toPass: 2_244 * DOLLAR,
-      toStop: 3_489 * DOLLAR,
+      record,
     })
     // The bot still trades with the account before it.
-    expect(
-      begun(NOW - 12 * DAY, { ...books, paperOpenedTs: 0 }).run
-    ).toMatchObject({ isOpen: false, profit: 0, fall: 0 })
+    expect(begun({ paperOpenedTs: 0 }).run).toMatchObject({
+      isOpen: false,
+      profit: 0,
+      record: null,
+    })
   })
 
-  it("cannot be kept by a bot that does not say which account it trades with", () => {
-    expect(keepsPaperRun(reading())).toBe(false)
+  it("cannot be kept by a bot that does not count it", () => {
+    expect(keepsPaperRun(reading({ paperOpenedTs: 0 }))).toBe(false)
     expect(keepsPaperRun(reading(null))).toBe(false)
-    expect(keepsPaperRun(reading({ paperOpenedTs: 0 }))).toBe(true)
+    expect(keepsPaperRun(reading({ paperRecord: null }))).toBe(true)
   })
 
-  it("says what it needs from the owner while it runs", () => {
-    expect(words(NOW - DAY)).toEqual([PAPER_RUN_TERMS])
-    expect(words(NOW - DAY, {}, { armedUntil: 0 })[1]).toBe(
-      "The bot is stopped. The days go on without a trade until you start it again."
+  it("says when it is judged, and what it needs from the owner", () => {
+    expect(PAPER_RUN_TERMS).toContain(
+      "judged after 1,000, 2,500 and 5,000 orders, and then after every 5,000"
+    )
+    expect(PAPER_RUN_TERMS).toContain("more than 1.00¢ a contract after fees")
+    expect(words()).toEqual([PAPER_RUN_TERMS])
+    expect(words({}, { armedUntil: 0 })[1]).toBe(
+      "The bot is stopped. The run goes on when you start it again."
     )
     const before = { paperOpenedTs: 0 }
-    expect(words(NOW - DAY, before, { armedUntil: 0 })[1]).toBe(
-      "Its paper account opens when you start the bot. The days count already."
+    expect(words(before, { armedUntil: 0 })[1]).toBe(
+      "Its paper account opens when you start the bot."
     )
-    expect(words(NOW - DAY, before)[1]).toBe(
+    expect(words(before)[1]).toBe(
       "Its paper account opens once everything the old one holds has its result."
     )
-    const low = { pnlTotal: -3_550 * DOLLAR, drawdown: 3_550 * DOLLAR }
-    expect(words(NOW - DAY, low)[1]).toContain(
-      "Only $59.00 is left above the stop line."
+    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toContain(
+      "Only $50.00 is left in its paper account"
+    )
+    expect(words({}, OLD)[0]).toContain("began with the lines of before")
+  })
+
+  it("tells a verdict as it was given, with the orders since the one before", () => {
+    expect(verdictWords(verdict, true)).toEqual([
+      "1,003 orders on 98 days. +1.42¢ a contract, give or take 3.40¢. Largest fall $1,900.",
+    ])
+    const since = { ...each(1_500, 1, -5_000), margin: null }
+    expect(verdictWords({ ...verdict, since }, false)[1]).toBe(
+      "The 1,500 orders since the verdict before: −0.50¢ a contract."
     )
   })
 
-  it("says how it ended", () => {
-    const over = NOW - 90 * DAY
-    const [passed, ...rest] = words(over, { pnlTotal: 2_554 * DOLLAR })
-    expect(passed).toContain("with the profit it needed")
-    expect(rest).toEqual([])
-    expect(words(over)[0]).toContain("without the profit it needed")
-    const held = { ticker: TICKER, qty: 100, cost: 1, realized: 0, fees: 0 }
-    expect(words(over, { positions: [held] })[1]).toBe(
-      "The trades that are still open can change this."
-    )
-    const fallen = { pnlTotal: -3_608 * DOLLAR, drawdown: 3_608 * DOLLAR }
-    expect(words(NOW - DAY, fallen)[0]).toContain("It fell to its stop line")
-  })
-
-  it("is what the bot is on, or what waits for a start, until it is over", () => {
+  it("is what the bot is on, or what waits for a start", () => {
     const line = (...parts: Parameters<typeof begun>) =>
-      runningWords(begun(...parts).now, NOW)
-    expect(line(NOW - DAY)).toBe(
-      "On the 90-day run, with paper money. 89 of 90 days are left."
+      runningWords(begun(...parts).now)
+    expect(line()).toBe(
+      "On the paper run, with paper money. 1,240 of 2,500 orders for the next verdict."
     )
-    expect(line(NOW - DAY, { state: "off" }, { enabled: false })).toBe(
-      "The 90-day run is waiting. 89 of 90 days are left, and they go on without a trade until you start the bot."
+    expect(line({ state: "off" }, { enabled: false })).toBe(
+      "The paper run is waiting until you start the bot. 1,240 of 2,500 orders for the next verdict."
     )
-    expect(line(NOW - 90 * DAY)).toBe("The 90-day run is over: missed.")
+    expect(line({ paperRecord: null })).toContain(
+      "No order has its result yet."
+    )
   })
 
   it("says before a start what goes with the old account, and what goes on", () => {
@@ -514,26 +545,26 @@ describe("the 90-day paper run", () => {
     )
     expect(start[1]).toBe(PAPER_RUN_TERMS)
     expect(start).toHaveLength(3)
-    const goesOn = begun(NOW - DAY, { openEnds: true }).now
-    expect(actionWords("paper_run", goesOn, NOW)).toEqual([
-      "The bot goes on with the 90-day run in the same paper account. 89 of 90 days are left.",
+    expect(
+      actionWords("paper_run", begun({ openEnds: true }).now, NOW)
+    ).toEqual([
+      "The bot goes on with the paper run in the same paper account. 1,240 of 2,500 orders for the next verdict.",
     ])
-    expect(actionWords("paper_run", begun(NOW - 90 * DAY).now, NOW)[0]).toBe(
-      start[0]
-    )
-    expect(actionWords("paper_run", begun(NOW - DAY).now, NOW)[1]).toBe(
+    // One that began with the lines of before is begun anew.
+    expect(actionWords("paper_run", begun({}, OLD).now, NOW)[0]).toBe(start[0])
+    expect(actionWords("paper_run", begun().now, NOW)[1]).toBe(
       "This version of the bot trades for 31 days at a time. Start it again after that."
     )
   })
 
   it("ends with a start on the assigned strategy, which says so", () => {
-    const { now } = begun(NOW - DAY)
+    const { now } = begun()
     expect(startStrategyName(now)).toBe("Learned odds 2: every minute")
     expect(actionWords("arm", now, NOW)[1]).toBe(
-      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $1,000. The trade record stays."
+      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $1,000. The trade record stays."
     )
     expect(actionWords("stop", now, NOW)).toContain(
-      "The days of the 90-day run go on. The next start can go on with it."
+      "The next start can go on with the paper run."
     )
   })
 })
@@ -750,7 +781,7 @@ describe("what could not be read", () => {
         reading({}, off),
       ]) {
         const one = { ...damaged, lost }
-        expect(runningWords(one, NOW)).toBeNull()
+        expect(runningWords(one)).toBeNull()
         expect(actionWords("arm", one, NOW)).toEqual([lostWords(lost)])
       }
     // The form starts from the standard settings, and says so.
@@ -1202,7 +1233,7 @@ describe("a line of the list of commands", () => {
         (starts) =>
           commandWords(entry({ kind: "paper_run", starts }, null)).title
       )
-    ).toEqual(["Start the 90-day run", "End the 90-day run"])
+    ).toEqual(["Start the paper run", "End the paper run"])
     // No longer given, and still in older lists.
     expect(
       commandWords(entry({ kind: "size", contracts: 5 }, null)).title

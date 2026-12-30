@@ -74,18 +74,18 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
 export type BotCommand =
   /**
    * Starts the bot on the strategy that is assigned to it, for `forMs` from now. Null
-   * lasts until it is stopped. A 90-day run ends with it.
+   * lasts until it is stopped. A paper run ends with it.
    */
   | { kind: "arm"; forMs: number | null }
   /**
-   * Starts the bot on the 90-day paper run. One that is under way goes on, any other
+   * Starts the bot on the paper run. One that is under way goes on, any other
    * start begins one, in a new paper account.
    */
   | { kind: "paper_run"; starts: true }
   /**
    * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
    * is on changes over by itself, and one that is off trades it from the next start on. A
-   * 90-day run ends with it.
+   * paper run ends with it.
    */
   | { kind: "assign"; strategy: string }
   /**
@@ -119,7 +119,7 @@ export type CommandKind = BotCommand["kind"]
 
 /**
  * A command in the list. An older list also has some that are no longer given: the
- * contracts in every buy, the permission taken back, and the end of the 90-day run.
+ * contracts in every buy, the permission taken back, and the end of the paper run.
  */
 export type PastCommand =
   | BotCommand

@@ -143,7 +143,7 @@ describe("the list of commands", () => {
     })
   })
 
-  it("keeps whether the 90-day run was started or ended", async () => {
+  it("keeps whether the paper run was started or ended", async () => {
     const store = memoryStore()
     const both: CommandEntry[] = [
       {
