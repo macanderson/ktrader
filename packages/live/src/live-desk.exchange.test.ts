@@ -41,7 +41,6 @@ it("follows two coins at one exchange, each on its own index", async () => {
   // Every hub spends from the one allowance of requests that the key has.
   const budget = hubBudget(now)
   const desk = createDesk({
-    clock: { now },
     inputs: {
       learned: {},
       events: [],

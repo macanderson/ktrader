@@ -25,7 +25,6 @@ import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
 import { BITCOIN_15M, seriesWith, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
-import type { Clock } from "./clock"
 import { INDEX_SILENCE } from "./health"
 import type { Hub, Listener } from "./hub"
 
@@ -40,7 +39,6 @@ export interface DeskOptions {
   openHub(of: UpDownSeries): Hub
   /** What every engine starts with. */
   inputs: SharedInputs
-  clock: Pick<Clock, "now">
   /** The series that is followed from the first moment to the last. Bitcoin's 15-minute contracts unless told otherwise. */
   home?: UpDownSeries
 }
@@ -111,7 +109,7 @@ const isStandIn = (event: LiveEvent): boolean =>
   event.type === "index" && event.tick.source === "estimate"
 
 export function createDesk(options: DeskOptions): Desk {
-  const { clock, home = BITCOIN_15M } = options
+  const { home = BITCOIN_15M } = options
   let shared = options.inputs
   let isStarted = false
   const listeners = new Set<Listener>()

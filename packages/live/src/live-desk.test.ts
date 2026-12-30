@@ -80,7 +80,6 @@ function setup(startTs: number, live: readonly string[] = []) {
   vi.setSystemTime(startTs)
   const opened: Opened[] = []
   const desk = createDesk({
-    clock: { now: () => Date.now() },
     inputs: {
       learned: {},
       events: [],

@@ -132,6 +132,8 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   )
 
   const { signal, cancel } = abortAt(clock, until, request.signal)
+  /** Asked anew each time: the time runs out while a step reads. */
+  const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
   // The strategies come right after the trust in their series, while that has its markets at hand.
   const advances = PAST_SERIES.map((series) => ({
@@ -167,7 +169,7 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
           isBehind = await advance()
         } catch (error) {
           if (error instanceof Busy) return reportOf("busy")
-          if (signal.aborted) return reportOf("behind")
+          if (isOver()) return reportOf("behind")
           failed.set(series, sentenceOf(error))
           continue
         }

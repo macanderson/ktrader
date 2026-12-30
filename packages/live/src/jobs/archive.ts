@@ -274,6 +274,8 @@ export async function runArchive(
 
   const newest = newestFullDay(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
+  /** Asked anew each time: the time runs out while a day is read. */
+  const isOver = (): boolean => signal.aborted
   let lease: Lease | null = null
   /** Series that could not be read in this run, each with what went wrong. */
   const failed = new Map<string, string>()
@@ -354,7 +356,7 @@ export async function runArchive(
           throw new Error("Kalshi sent a day that cannot be kept.")
       } catch (error) {
         // Out of time is no fault of the series.
-        if (signal.aborted) throw error
+        if (isOver()) throw error
         failed.set(next.name, sentenceOf(error))
         continue
       }

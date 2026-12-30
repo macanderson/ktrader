@@ -200,7 +200,6 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     // contracts, and what `desk.follow` names. All hubs share the key's allowance of requests.
     const budget = hubBudget(() => clock.now())
     const desk = createDesk({
-      clock,
       openHub: (of) =>
         clients.openHub({
           ...key,
