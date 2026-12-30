@@ -1,4 +1,4 @@
-import { BOT_REACTION } from "@ktrader/core"
+import { BOT_REACTION, type MarketBars } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -16,7 +16,9 @@ import {
   SCORE_LEASE,
   type ScoredDataset,
   type ScoredStrategy,
+  type ScoreStrategiesRequest,
 } from "./score-strategies"
+import { writeLooks } from "../testing/looks"
 import { blobLike } from "./testing/market"
 import {
   ALWAYS,
@@ -51,17 +53,20 @@ const run = (
     catalog = [ALWAYS],
     datasets = [BTC],
     seconds = 800,
+    openDb = () => Promise.resolve(null),
   }: {
     clock?: Clock
     catalog?: readonly ScoredStrategy[]
     datasets?: readonly ScoredDataset[]
     seconds?: number
+    openDb?: ScoreStrategiesRequest["openDb"]
   } = {}
 ) =>
   runScoreStrategies({
     store,
     clock,
     viewer: OWNER,
+    openDb,
     catalog,
     datasets,
     // `score-sets.test.ts` is about them.
@@ -74,6 +79,15 @@ const linesOf = async (
   id = "btc-15m"
 ): Promise<Record<string, StrategyScore>> =>
   (await readScores(store, OWNER, id))?.strategies ?? {}
+
+/** The days with tickers of Bitcoin's series, which the looks at its books go by. */
+const named = (days: MarketBars[][]): MarketBars[][] =>
+  days.map((day) =>
+    day.map((market) => ({
+      ...market,
+      ticker: `${BTC.series}-${market.ticker}`,
+    }))
+  )
 
 describe("runScoreStrategies", () => {
   it("gives each strategy the numbers of the Backtest page's own test on every day, locked ones too", async () => {
@@ -112,6 +126,52 @@ describe("runScoreStrategies", () => {
       from: BEGIN,
       through: BEGIN + 45 * DAY,
     })
+  })
+
+  it("buys no more than the bot saw in the order books at its own signals", async () => {
+    const store = blobLike()
+    const days = named(usual(45))
+    await publish(store, BTC, days)
+    await writeLooks(store, { ...OWNER, side: "paper" }, "run-1", 120, 200)
+    await run(store)
+    const line = (await linesOf(store))[ALWAYS.hash]
+    if (!line || "problem" in line) throw new Error("It was not tested.")
+    const expected = runBacktest({
+      rule: ALWAYS.rule,
+      reaction: BOT_REACTION,
+      dataset: { id: "btc-15m", version: "any", lockedFrom: Infinity },
+      markets: days.flat(),
+      locked: false,
+      tried: 1,
+      account: {
+        ...DEFAULT_ACCOUNT,
+        offers: { [BTC.series]: Array.from({ length: 120 }, () => 200) },
+      },
+    })
+    expect(line.account).toEqual(
+      expected.account && runMoneyOf(expected.account)
+    )
+    expect(line.account?.kScores?.basis?.looks).toBe(120)
+  })
+
+  it("goes by the last measurement when the bot's log cannot be read, and says so", async () => {
+    const store = blobLike()
+    await publish(store, BTC, named(usual(45)))
+    const owner = { ...OWNER, side: "paper" } as const
+    await writeLooks(store, owner, "run-1", 120, 200)
+    await run(store)
+    await publish(store, BTC, named(usual(46)))
+    const report = await run(store, {
+      clock: clockAt(NOW + DAY),
+      openDb: () => Promise.reject(new Error("The database is asleep.")),
+    })
+    expect(report.did).toMatchObject({
+      tested: { "btc-15m": 1 },
+      problem: "What order books offer: The database is asleep.",
+    })
+    const line = (await linesOf(store))[ALWAYS.hash]
+    if (!line || "problem" in line) throw new Error("It was not tested.")
+    expect(line.account?.kScores?.basis?.looks).toBe(120)
   })
 
   it("tests again when the dataset has a new day, and not before", async () => {
@@ -174,6 +234,7 @@ describe("runScoreStrategies", () => {
       store,
       clock: clockAt(NOW),
       viewer: OWNER,
+      openDb: () => Promise.resolve(null),
       catalog: [ALWAYS],
       datasets: [BTC],
       sets: [],
