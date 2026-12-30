@@ -37,6 +37,7 @@ import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { resultWords } from "@/app/bot/turn-words"
 import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
+import { DeleteRun, type DeleteRunHandler } from "@/components/views/delete-run"
 import { sideOn, tickerName } from "@/lib/records"
 
 type Scope = "all" | "run"
@@ -429,14 +430,20 @@ export function Runs({
   shown,
   isBusy,
   onRun,
+  onDelete,
 }: {
   record: TradeRecord | null
   /** The run whose profit and orders are on the page. */
   shown: string | null
   isBusy: boolean
   onRun: (runId: string) => void
+  onDelete: DeleteRunHandler
 }) {
   if (record?.state !== "ready" || record.runs.length === 0) return null
+  const [newest] = record.runs
+  // The run that is going on cannot go. An older one without an end was cut off.
+  const canGo = ({ id, endedTs }: { id: string; endedTs: number | null }) =>
+    record.mode === "paper" && (endedTs !== null || id !== newest?.id)
   return (
     <Panel
       title="Runs"
@@ -501,20 +508,30 @@ export function Runs({
             {
               head: "Below",
               numeric: true,
-              cell: ({ id, startedTs }) =>
-                id === shown ? (
-                  <span className="text-muted-foreground">Shown</span>
-                ) : (
-                  <Button
-                    variant="outline"
-                    disabled={isBusy}
-                    aria-label={`Show the run of ${momentWords(startedTs)}`}
-                    onClick={() => onRun(id)}
-                    className="touch-target"
-                  >
-                    Show
-                  </Button>
-                ),
+              cell: ({ id, startedTs, endedTs }) => (
+                <span className="flex flex-col items-end gap-2">
+                  {id === shown ? (
+                    <span className="text-muted-foreground">Shown</span>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      disabled={isBusy}
+                      aria-label={`Show the run of ${momentWords(startedTs)}`}
+                      onClick={() => onRun(id)}
+                      className="touch-target"
+                    >
+                      Show
+                    </Button>
+                  )}
+                  {canGo({ id, endedTs }) && (
+                    <DeleteRun
+                      id={id}
+                      started={momentWords(startedTs)}
+                      onDelete={onDelete}
+                    />
+                  )}
+                </span>
+              ),
             },
           ]}
         />

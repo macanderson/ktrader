@@ -662,6 +662,27 @@ markets, orders, contracts and profit in dollars. Profit and orders below it are
 run that is chosen there. The newest 5,000 lines are read, one for
 each market of a run.
 
+**Deleting a run.** A run on paper that has ended can be deleted there, for example when a
+mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
+and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
+a run, and a run with real money or on the demo exchange stays for ever. The database holds
+to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql`):
+
+- A row in `deleted_runs` is the delete. It takes the run with it in one step, and it never
+  goes away.
+- What a bot still sends for the run is taken and dropped, so a bot of any version goes on
+  and the run does not come back.
+- A fill and a point of the profit curve cannot be changed. The bot moves an order and the
+  sums of its run on while they last. No page and no capability does.
+
+The lines of the run stay in the signal log, because its chain proves the other runs as
+well. `withoutRuns` in `packages/db/src/deleted-runs.ts` leaves them out. Whatever shows the
+log, counts it or trains on it has to go through that. An entry of `endedPaperRuns` counts all
+runs of one paper account together, so it goes as a whole with any of them (`withoutDeleted`).
+The count of an account that is still open keeps a run that was deleted. "Start over" gives
+the bot a new account. The bot's own documents, such as its account and its live log, are its
+memory and no record of runs.
+
 ## Limits and stops
 
 Every order passes `checkOrder` of `packages/core/src/risk` before it is saved. The

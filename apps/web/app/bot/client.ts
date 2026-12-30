@@ -69,5 +69,6 @@ export function createApi(send: typeof fetch, side: BotSide): DeskApi {
     },
     command: (command) => post(PATHS.commands, command),
     ownPrice: (price) => post<OwnTradeList>(PATHS.ownTrades, price),
+    deleteRun: (runId) => post(PATHS.deleteRun, { runId }),
   }
 }

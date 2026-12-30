@@ -436,6 +436,11 @@ const HANDLERS: BotHandlers = {
       ok: false,
       text: "This is a sample page. Nothing was saved.",
     }),
+  onDeleteRun: () =>
+    Promise.resolve({
+      ok: false,
+      text: "This is a sample page. Nothing was deleted.",
+    }),
 }
 
 /** The page with tabs that open. The gallery's address stays as it is. */

@@ -8,13 +8,10 @@
     "ktrader": "./bin/ktrader.mjs"
   },
   "scripts": {
-    "ktrader": "tsx src/main.ts",
+    "ktrader": "node bin/ktrader.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000"
-  },
-  "dependencies": {
-    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",

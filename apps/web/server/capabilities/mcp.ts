@@ -3,6 +3,7 @@
  * every request stands alone, so it runs on any instance and there is no session to lose.
  * It says what the registry says and does what `invoke` does, nothing of its own.
  */
+import { changes } from "@ktrader/capabilities/capability"
 import { listAll } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
@@ -39,18 +40,18 @@ const problem = (id: Id | null, code: number, message: string): Response =>
   reply({ id, error: { code, message } })
 
 const INSTRUCTIONS =
-  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Tools that change something only ask: the owner has to approve each one in ktrader's web app. You cannot approve, and asking again does not help."
+  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Most tools that change something do it at once, also for the bot with real money: starting, stopping, strategies, sizes and limits. So use them only for what the owner wants. The tools whose description says that the owner has to approve only ask: the owner answers in ktrader's web app, you cannot approve, and asking again does not help."
 
 const toolsOf = () =>
-  listAll().map(({ name, title, description, effect, input }) => ({
+  listAll().map(({ name, title, description, effect, asksFirst, input }) => ({
     name,
     title,
     description,
     inputSchema: input,
     annotations: {
       readOnlyHint: effect === "read",
-      // Calling it only asks. What it asks for happens when the owner says yes.
-      destructiveHint: false,
+      // One that asks changes nothing by itself: the owner answers in the web app.
+      destructiveHint: changes(effect) && !asksFirst,
       openWorldHint: false,
     },
   }))

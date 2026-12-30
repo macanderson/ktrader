@@ -40,6 +40,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "bot/commands": ["bot_start", "bot_stop"],
   "bot/history": ["bot_history"],
   "bot/own-trades": ["own_price_save", "journal_read"],
+  "bot/runs/delete": ["bot_run_delete"],
   "jobs/health": ["system_health"],
   "kalshi/check": ["kalshi_check"],
   "recorder/health": ["system_health"],
@@ -79,7 +80,7 @@ it("has a capability for every address of the app", () => {
     else for (const name of names) expect(isCapabilityName(name)).toBe(true)
 })
 
-it("has one for every command of the bot, and each waits for a yes", () => {
+it("has one for every command of the bot, and each is written down as a change", () => {
   for (const name of Object.values(COMMANDS))
     expect(Object.hasOwn(CHANGES, name), name).toBe(true)
 })

@@ -1,6 +1,8 @@
 /**
- * What waits for the owner's yes, as a list and the steps an entry can take. Pure: the
- * time and the ids come from outside, and `apps/web/server/capabilities` stores the list.
+ * Every change that an agent made or asked for, as a list and the steps an entry can take.
+ * Pure: the time and the ids come from outside, and `apps/web/server/capabilities` stores
+ * the list. A change that needs the owner's yes waits here for it. Any other is written
+ * down the same way and taken on by the agent itself, so `answeredBy` stays null.
  *
  * waiting -> running -> done | failed
  *         -> declined | replaced          (`expired` is a waiting one whose time is up)
@@ -40,7 +42,7 @@ const approval = z.strictObject({
     "declined",
     "replaced",
   ]),
-  /** How the owner answered: a click, or their own words in the conversation. */
+  /** How the owner answered: a click, or their own words in the conversation. Null while it waits, and for a change that needed no answer. */
   answeredBy: z.enum(["button", "words"]).nullable(),
   answeredTs: moment.nullable(),
   /** Who took it on: made up anew for each attempt, so two at once cannot both have it. */
@@ -125,11 +127,11 @@ const change = (
 ): Approvals =>
   approvals.map((one) => (one.id === id ? { ...one, ...next } : one))
 
-/** Takes a request on, for whoever made up `claim`. Null when it does not wait any more. */
+/** Takes a request on, for whoever made up `claim`. `by` is null for a change that needs no answer. Null when it does not wait any more. */
 export function take(
   approvals: Approvals,
   id: string,
-  { claim, by, now }: { claim: string; by: AnsweredBy; now: number }
+  { claim, by, now }: { claim: string; by: AnsweredBy | null; now: number }
 ): Approvals | null {
   const one = approvals.find((each) => each.id === id)
   if (!one) return null
@@ -181,6 +183,8 @@ export interface ApprovalCard {
   askedTs: number
   endsTs: number
   state: Approval["state"] | "expired"
+  /** Whether an agent made the change itself, without a yes. */
+  byAgent: boolean
   outcome: string | null
 }
 
@@ -193,5 +197,8 @@ export const cardOf = (one: Approval, now: number): ApprovalCard => ({
   askedTs: one.askedTs,
   endsTs: one.askedTs + ANSWER_WITHIN_MS,
   state: stateAt(one, now),
+  byAgent:
+    one.answeredBy === null &&
+    ["running", "done", "failed"].includes(one.state),
   outcome: one.outcome,
 })

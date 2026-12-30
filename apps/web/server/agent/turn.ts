@@ -1,7 +1,7 @@
 /**
  * One message of the owner. First the message is read as an answer to a card, by plain
  * code and by no model (`@ktrader/capabilities/yes`). Then the model goes on, with tools
- * that can read and ask and with none that can approve.
+ * that can read, run the bots and ask, and with none that can approve.
  */
 import { gradeFor, type Offer } from "@ktrader/agent/models"
 import type { AskModel } from "@ktrader/agent/openrouter"
@@ -132,9 +132,9 @@ export async function answerMessage(
           misused: answer.refusal.reason === "bad_input",
         }
       const outcome = answer.value
-      if (outcome.kind === "asked")
+      if (outcome.approval)
         send({ type: "approval", approval: outcome.approval })
-      else if (name === "chart_draw")
+      if (outcome.kind === "done" && name === "chart_draw")
         send({ type: "chart", chart: outcome.value as Chart })
       return { ok: true, text: forModel(name, outcome) }
     } catch (error) {

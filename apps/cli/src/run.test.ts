@@ -1,3 +1,9 @@
+import { execFile } from "node:child_process"
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { promisify } from "node:util"
+
 import { describe, expect, it } from "vitest"
 
 import { inputFrom, type Schema } from "./flags"
@@ -61,7 +67,7 @@ describe("ktrader", () => {
     expect(JSON.parse(out)).toEqual({ a: 1 })
   })
 
-  it("only asks for a change, and says so", async () => {
+  it("says so when a change only waits for a yes", async () => {
     const { code, asked, err } = await type(
       ["bot_start", "--side", "real", "--minutes", "none"],
       {
@@ -108,7 +114,56 @@ describe("ktrader", () => {
     )
     expect(code).toBe(EXIT.failed)
     expect(asked).toEqual([])
-    expect((await type(["news_read"], {}, {})).err).toContain("KTRADER_TOKEN")
+  })
+
+  it("sends no token of its own when it has none, and says how to set one up", async () => {
+    const { code, asked, err } = await type(
+      ["news_read"],
+      { "/api/capabilities": [401, { error: "Sign in." }] },
+      {}
+    )
+    expect(asked[0]?.init.headers).not.toHaveProperty("Authorization")
+    expect(code).toBe(EXIT.failed)
+    expect(err).toContain("network\nsecret")
+  })
+
+  it("says so when Vercel's own login stands before the site, and takes its secret", async () => {
+    const { code, asked, err } = await type(
+      ["news_read"],
+      { "/api/capabilities": [401, { protection: {}, message: "Protected" }] },
+      { ...SETTINGS, VERCEL_AUTOMATION_BYPASS_SECRET: "bypass" }
+    )
+    expect(code).toBe(EXIT.failed)
+    expect(err).toContain("Protection Bypass for Automation")
+    expect(asked[0]?.init.headers).toMatchObject({
+      Authorization: "Bearer token",
+      "x-vercel-protection-bypass": "bypass",
+    })
+  })
+
+  it("starts from a fresh checkout, with nothing installed", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "ktrader-cli-"))
+    try {
+      for (const part of ["bin", "src"])
+        await cp(
+          path.join(import.meta.dirname, "..", part),
+          path.join(folder, part),
+          {
+            recursive: true,
+          }
+        )
+      await writeFile(path.join(folder, "package.json"), '{"type":"module"}')
+      for (const proxy of [{}, { HTTPS_PROXY: "http://127.0.0.1:1" }]) {
+        const { stdout } = await promisify(execFile)(
+          process.execPath,
+          [path.join(folder, "bin", "ktrader.mjs"), "--help"],
+          { env: proxy }
+        )
+        expect(stdout).toContain("ktrader <command>")
+      }
+    } finally {
+      await rm(folder, { recursive: true })
+    }
   })
 })
 
