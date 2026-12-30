@@ -60,6 +60,8 @@ export interface Outcome {
   ticket: RunTicket
   result: BacktestResult
   bar: TriesBar
+  /** Why the result has no money in it, in words for the owner. */
+  noMoney?: string
   /** Whether the server has the result. The run was counted when it started, either way. */
   saved: "saving" | "saved" | { problem: string }
 }
@@ -311,16 +313,22 @@ export function createBench({
         return giveUp(ticket, "failed", message.problem)
       case "done": {
         endWorker()
-        const { result, bar } = message
+        const { result, bar, noMoney } = message
         const before = state.outcome
         // The server has this run already, or is being told about it.
         if (isRecount && before)
           return set({
             progress: { phase: "idle" },
-            outcome: { ...before, result, bar },
+            outcome: { ...before, result, bar, noMoney },
             note: null,
           })
-        const outcome: Outcome = { ticket, result, bar, saved: "saving" }
+        const outcome: Outcome = {
+          ticket,
+          result,
+          bar,
+          noMoney,
+          saved: "saving",
+        }
         set({ progress: { phase: "idle" }, outcome, note: null })
         void save(outcome)
       }

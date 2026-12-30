@@ -67,6 +67,8 @@ export interface BacktestData {
   result: BacktestResult
   /** Which strategy the result belongs to. Worked out from the rule alone when it is left out. */
   strategy?: StrategyName
+  /** Why the result has no money in it, in words for the owner. */
+  noMoney?: string
   /** The events that the days of the run lack. */
   missing?: MissingEvents
   /** Every rule tried on this dataset, newest first. */
@@ -200,6 +202,7 @@ export function BacktestView({
           result={result}
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
+          noMoney={data.noMoney}
         />
       )}
       {traded && trading}
@@ -309,9 +312,11 @@ function Verdict({
   result,
   strategy,
   missing,
+  noMoney,
 }: {
   result: BacktestResult
   strategy: StrategyName
+  noMoney?: string
   missing?: MissingEvents
 }) {
   const { all, account, verdict, locked } = result
@@ -339,13 +344,15 @@ function Verdict({
               ? "This was the one look at the locked weeks."
               : "The newest weeks are locked and not part of this."}
           </p>
-          {[...ignoredWords(result.ignored), ...missingWords(missing)].map(
-            (text) => (
-              <p key={text} className="mt-2 max-w-[60ch] text-ui">
-                {text}
-              </p>
-            )
-          )}
+          {[
+            ...ignoredWords(result.ignored),
+            ...missingWords(missing),
+            ...(noMoney ? [noMoney] : []),
+          ].map((text) => (
+            <p key={text} className="mt-2 max-w-[60ch] text-ui">
+              {text}
+            </p>
+          ))}
         </div>
         {account && account.trades > 0 && <MoneyTiles account={account} />}
       </div>

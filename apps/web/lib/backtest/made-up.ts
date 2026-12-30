@@ -6,7 +6,7 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import { normCdf } from "@ktrader/core/math/normal"
-import { createRandom } from "@ktrader/core/math/random"
+import { createRandom, type Random } from "@ktrader/core/math/random"
 
 export const MINUTE = 60_000
 export const DAY = 24 * 60 * MINUTE
@@ -19,15 +19,19 @@ const SD = 0.45 * Math.sqrt(MINUTE / (365 * DAY))
 /** Steps inside a minute, so that prices touch more than where the minutes end. */
 const STEPS = 12
 
+/** How far our odds lean from the price toward the result they expect. */
+const LEAN = 0.08
+
 const cents = (price: number): number => Math.round(price / CENT) * CENT
 
 /** One contract. `from` is where Bitcoin stands before its half hour of history. */
 function contract(
-  next: () => number,
+  random: Random,
   from: number,
   closeTs: number,
   knowing: number
 ): { market: MarketBars; last: number } {
+  const next = random.normal
   let index = from
   const history = Float64Array.from({ length: 30 }, () => {
     index *= Math.exp(SD * next())
@@ -78,11 +82,13 @@ function contract(
     market.bigNet[bar] = 1_000 * next()
   }
   const isYes = index >= strike
-  const target = isYes ? 9_900 : 100
+  // Right a little more often than wrong, one time for the whole contract.
+  const isRight = random.uniform() < 0.5 + knowing
+  const target = isYes === isRight ? 9_900 : 100
   market.odds.set(
     market.bid.map((bid) => {
       const middle = bid + CENT / 2
-      return Math.round(middle + knowing * (target - middle))
+      return Math.round(middle + LEAN * (target - middle))
     })
   )
   return { market: { ...market, result: isYes ? "yes" : "no" }, last: index }
@@ -101,16 +107,16 @@ export function madeUpDays({
   days: number
   /** 96 at most. */
   perDay: number
-  /** How much of the result our odds know, from 0 to 1. */
+  /** How much more often than half of the time our odds lean the right way: 0.05 is 55 of 100. */
   knowing: number
   seed?: number
 }): MarketBars[][] {
-  const next = createRandom(seed).normal
+  const random = createRandom(seed)
   let index = 50_000
   return Array.from({ length: days }, (_, day) =>
     Array.from({ length: perDay }, (_, slot) => {
       const closeTs = firstDay + (day + 1) * DAY - (perDay - 1 - slot) * LIFE
-      const { market, last } = contract(next, index, closeTs, knowing)
+      const { market, last } = contract(random, index, closeTs, knowing)
       index = last
       return market
     })

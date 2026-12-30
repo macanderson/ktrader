@@ -29,6 +29,13 @@ export type FromWorker =
     }
   /** Every day is here and the rule is being replayed. No number comes before the end. */
   | { type: "running"; runId: string }
-  | { type: "done"; runId: string; result: BacktestResult; bar: TriesBar }
+  | {
+      type: "done"
+      runId: string
+      result: BacktestResult
+      bar: TriesBar
+      /** Why the result has no money in it, in words for the owner. The rule itself could be tested. */
+      noMoney?: string
+    }
   /** No result. `problem` says why, in words for the owner. */
   | { type: "failed"; runId: string; problem: string }

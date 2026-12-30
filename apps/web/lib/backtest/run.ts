@@ -4,7 +4,7 @@
  * tries so far ask of the result. Every number is the engine's.
  */
 import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
-import { runBacktest } from "@ktrader/core/sim/backtest"
+import { backtestProblem, runBacktest } from "@ktrader/core/sim/backtest"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
 
@@ -87,17 +87,27 @@ export async function runTicket(
   }
 
   post({ type: "running", runId })
+  const markets = byDay.flat()
   let result: BacktestResult
+  let noMoney: string | undefined
   try {
+    const tested = markets.filter(
+      ({ closeTs }) => closeTs > dataset.lockedFrom === run.locked
+    )
+    // A size that this data cannot give must not cost the result of a rule that runs without it.
+    // What is wrong with the rule itself is said first, by the engine.
+    const canRun = backtestProblem(run.rule, tested) === null
+    if (canRun)
+      noMoney = backtestProblem(run.rule, tested, account) ?? undefined
     result = runBacktest({
       rule: run.rule,
       reaction: run.reaction,
       dataset,
-      markets: byDay.flat(),
+      markets,
       calendar: calendarOf(days),
       locked: run.locked,
       tried,
-      account,
+      account: canRun && noMoney === undefined ? account : undefined,
     })
   } catch (error) {
     return post({
@@ -112,5 +122,6 @@ export async function runTicket(
     runId,
     result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
     bar,
+    ...(noMoney !== undefined && { noMoney }),
   })
 }

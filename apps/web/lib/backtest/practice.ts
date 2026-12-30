@@ -28,8 +28,8 @@ export function createPractice(now: () => number): Practice {
     firstDay: FIRST_DAY,
     days: DAYS,
     perDay: PER_DAY,
-    // Enough to make money in most months, and to lose some of it on the way.
-    knowing: 0.04,
+    // Enough to make money over the whole run, and to lose some of it on the way.
+    knowing: 0.05,
   })
   const packed = new Map<string, Uint8Array>()
   const views = days.map((markets, at): DayView => {

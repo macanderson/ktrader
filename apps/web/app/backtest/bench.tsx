@@ -68,7 +68,7 @@ const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
 
 /** The last result, as the view shows it. */
 function dataOf(
-  { ticket, result, bar }: Outcome,
+  { ticket, result, bar, noMoney }: Outcome,
   rules: readonly SavedRuleView[]
 ): BacktestData {
   const { dataset, days, run } = ticket
@@ -89,6 +89,7 @@ function dataOf(
     missing: run.missing,
     trials: [],
     bar,
+    noMoney,
   }
 }
 
@@ -160,8 +161,11 @@ export function Bench({
     made.ok &&
     outcome !== null &&
     !outcome.ticket.run.locked &&
-    used !== undefined &&
-    !sameAccount(used, made.account)
+    (used
+      ? !sameAccount(used, made.account)
+      : // The size asked for more than the data has, and another one may not.
+        outcome.noMoney !== undefined &&
+        made.account.money.sizing.kind !== "kelly")
   return (
     <BacktestView
       data={outcome ? dataOf(outcome, rules) : null}

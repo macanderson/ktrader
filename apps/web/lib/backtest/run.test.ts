@@ -143,7 +143,15 @@ describe("runTicket", () => {
 
   it("gives the numbers the engine gives for the same markets", async () => {
     const ticket = ticketFor(OPEN, {}, 4)
-    const { posted } = await run(ticket)
+    // A size that needs no odds of ours: this data has none.
+    const account = {
+      ...DEFAULT_ACCOUNT,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: { kind: "contracts" as const, contracts: 5 },
+      },
+    }
+    const { posted } = await run(ticket, loader(), account)
     const markets: MarketBars[] = SAMPLE.slice(0, 7).flat()
     const expected = runBacktest({
       rule: ticket.run.rule,
@@ -152,15 +160,43 @@ describe("runTicket", () => {
       markets,
       locked: false,
       tried: 4,
-      account: DEFAULT_ACCOUNT,
+      account,
     })
     const result = resultOf(posted)
     expect(result.all.trades).toBe(42)
     expect(result).toEqual(expected)
     expect(result.tried).toBe(4)
+    expect(result.account?.trades).toBeGreaterThan(0)
     const last = posted.at(-1)
     expect(last?.type === "done" && last.bar).toEqual(triesBar(expected.all, 4))
     expect(last?.type === "done" && last.bar.errors).toBe(errorsForTries(4))
+  })
+
+  it("tests the rule all the same when the size needs odds that the data lacks", async () => {
+    const { posted } = await run(ticketFor(OPEN))
+    const last = posted.at(-1)
+    expect(last).toMatchObject({
+      type: "done",
+      noMoney:
+        "Sizing by the edge needs ktrader's own odds, and this data comes without them. Choose another size for the trades.",
+    })
+    expect(resultOf(posted).account).toBeUndefined()
+    expect(resultOf(posted).all.trades).toBeGreaterThan(0)
+  })
+
+  it("trades the sum of money that the page asks for", async () => {
+    const { posted } = await run(ticketFor(OPEN), loader(), {
+      ...DEFAULT_ACCOUNT,
+      start: 250_000_000,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: { kind: "contracts", contracts: 5 },
+      },
+    })
+    expect(posted.at(-1)).not.toHaveProperty("noMoney")
+    const { account } = resultOf(posted)
+    expect(account?.settings.start).toBe(250_000_000)
+    expect(account?.trades).toBeGreaterThan(0)
   })
 
   it("hands the news of each day to the engine", async () => {
