@@ -959,6 +959,11 @@ only once a copy with its bytes is there, a copy is never written over, and the 
 at the next file when the process no longer holds the lease. Then the new log begins and the
 next run starts by itself.
 
+**A result from months ago.** A bot that was off for a long time can hold a position
+whose market Kalshi has moved into its archive. The event then still answers, without its
+markets. The bot asks the archive in that case (`resultFinder` in `apps/bot/src/result.ts`)
+and books the result as any other.
+
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when
 the pause is over.
