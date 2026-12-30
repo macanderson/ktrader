@@ -43,9 +43,9 @@ const WITH_WINDOW_TAILS = new Uint16Array(PRICE_ONE)
  * Saved odds of a level "above" as they are with the tails of the 15-minute window.
  *
  * Such a level has one tail, so its odds give back how many standard deviations the
- * strike is away, whatever the forecast was. Saved odds are whole hundredths of a cent.
- * From 90 to 99.9 cents that leaves the answer off by one such step at most, because a
- * step of the fatter tails is less than a step there. A test holds it to `fairValue`.
+ * strike is away, whatever the forecast was. Saved odds are whole hundredths of a cent,
+ * and that leaves the answer off by about one of these steps at most. The edge that
+ * `LADDER_ABOVE_98` asks for is 25 of them. A test holds this to `fairValue`.
  *
  * Worked out here and not saved: so it is right for every day that was ever saved.
  */
