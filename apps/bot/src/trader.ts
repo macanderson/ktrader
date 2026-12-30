@@ -3802,9 +3802,13 @@ export class Trader {
         ...lateness(view),
       }
       // A look at an hour that is taken again can be about another strike. It is the same look.
+      const { eventTicker } = view.spec
       const others = isLadder(rule)
         ? this.decided.filter(
-            (one) => (one.leg ?? null) !== id || one.turn !== turn.turn
+            (one) =>
+              (one.leg ?? null) !== id ||
+              one.turn !== turn.turn ||
+              this.specs.get(one.ticker)?.eventTicker !== eventTicker
           )
         : this.decided
       this.decided = withTurn(others, turn, markets.length)
@@ -4635,8 +4639,15 @@ export class Trader {
   /** The markets on which nothing was ever ordered leave no trace in the books, but the rule and this process remember them too. */
   private forgetUnused({ draft, now }: Look): void {
     const watched = new Set(draft.signals.watching.map(({ ticker }) => ticker))
-    const isUnused = (ticker: string): boolean =>
-      !draft.markets[ticker] && !this.isListed(ticker) && !watched.has(ticker)
+    // The memory of an hour has the name of its event, and an order there leaves only its contract in the books.
+    const events = new Set(
+      Object.values(draft.markets).map(({ eventTicker }) => eventTicker)
+    )
+    const isUnused = (market: string): boolean =>
+      !draft.markets[market] &&
+      !events.has(market) &&
+      !this.isListed(market) &&
+      !watched.has(market)
     const rules = Object.entries(draft.rules).flatMap(
       ([memory, { pausedUntil }]) =>
         isUnused(tickerOfRuleKey(memory)) &&

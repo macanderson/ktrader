@@ -1,9 +1,10 @@
 /**
  * An hour of price levels with more than one order in it, on paper: a ladder rule that
- * may buy twice, two strategies on one hour, and an order that is not over yet. The
- * strategy of the catalog buys once: `ladder-above-98.test.ts`.
+ * may buy twice, two strategies on one hour, and an order that is not over yet. And the
+ * hours of two coins at once. The strategy of the catalog buys once:
+ * `ladder-above-98.test.ts`.
  */
-import type { BotMoney, Rule } from "@ktrader/core"
+import type { BotMoney, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR, PAPER_LIMITS } from "@ktrader/core"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
@@ -15,6 +16,7 @@ import {
   countsOf,
   DULL_LADDER,
   heldOn,
+  HOURLY,
   hourAt,
   ladderBot,
   ladderLeg,
@@ -188,4 +190,38 @@ describe("two strategies on one hour", () => {
     expect(first).toBeGreaterThan(0)
     expect(later).toBeGreaterThan(first * 0.95)
   })
+})
+
+it("tells its look at the hour of each coin when a strategy trades two", async () => {
+  const inEther = (spec: MarketSpec): MarketSpec => ({
+    ...spec,
+    coin: "ETH",
+    ticker: `ETH-${spec.ticker}`,
+    eventTicker: `ETH-${spec.eventTicker}`,
+    seriesTicker: `ETH-${spec.seriesTicker}`,
+  })
+  const { desk } = await ladderBot({
+    plan: {
+      kind: "set",
+      legs: [
+        {
+          ...ladderLeg(),
+          markets: [
+            { series: HOURLY, share: 1 },
+            { series: `ETH-${HOURLY}`, share: 1 },
+          ],
+        },
+      ],
+    },
+  })
+  const bitcoin = [windowAt(), ...hourAt()]
+  desk.list(...bitcoin, ...bitcoin.map(inEther))
+  // Nobody tells a price of the second coin, so its look is over four seconds later.
+  await until(desk, QUARTER + 70_000, TWO)
+  const { turns = [] } = (await desk.status()) ?? {}
+  const looks = turns.filter(({ turn }) => turn === QUARTER + 60_000)
+  expect(looks.map(({ ticker }) => ticker)).toEqual([
+    strikeAt(49_900),
+    `ETH-${strikeAt(49_900)}`,
+  ])
 })
