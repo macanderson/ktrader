@@ -57,11 +57,19 @@ a command of the bot or a scheduled job has no capability.
   an agent tries any strategy. The share of each strategy, the money and the limits are free.
 - Everything else happens at once, whoever asks. Do not add an approval, a mandate or a limit for
   agents: the owner had them and took them out.
+- **The guards bind a program that holds a token, and the agent of the panel.** Whoever uses a browser
+  that is signed in to ktrader is the owner for the server, and so is software that drives this
+  browser: `senderOf` in `apps/web/lib/owner/sender.ts` tells pages from programs, and no more. So give a
+  program the token and never that browser. With the lock open (`docs/architecture.md`, "The owner
+  lock") everybody who reaches the address is the owner.
 
 How a change is made:
 
 - `invoke()` writes every change down before it is made, and `carry()` makes it once and notes what came
-  of it. `approvals_list` reads the list. A change that cannot be written down is not made.
+  of it. A change that cannot be written down is not made. Two at the same moment both happen.
+- **Nothing that was written down is dropped.** The oldest entries move from the list into the record
+  beside it (`fileOld` in `store.ts`): pages that are written once and never changed. `approvals_list`
+  reads the list, then the record page by page.
 - `carry()` works the change out anew first. When anything it rests on has moved since it was written
   down, nothing happens and the caller asks again.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
@@ -146,5 +154,9 @@ Each answer shows its cost and its models. A message stops at `AGENT_TURN_LIMIT_
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.
 
+What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
+`apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
+code reads one that nobody sorted.
+
 A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
-Blob store.
+Blob store, below `agent/<account>/`.

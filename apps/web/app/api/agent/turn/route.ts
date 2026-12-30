@@ -7,7 +7,7 @@ import { waitUntil } from "@vercel/functions"
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked, type TurnSent } from "../../../../lib/agent/conversation"
 import { agentSettings } from "../../../../server/agent/settings"
-import { answerMessage } from "../../../../server/agent/turn"
+import { answerMessage, eventLine } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
@@ -68,9 +68,7 @@ export const POST = route(
       start(controller) {
         const send = (event: TurnSent): void => {
           if (!gone.signal.aborted)
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
-            )
+            controller.enqueue(encoder.encode(eventLine(event)))
         }
         const work = answerMessage(
           body,
