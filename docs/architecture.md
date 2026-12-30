@@ -463,10 +463,12 @@ before had taught, worked out by a study, and `advanceTrust` adds it once.
 
 **From the index to a trade by the nightly numbers.** The nights job reads each coin's
 index and keeps the nights (`docs/jobs.md`, "The nights job"). The odds that they give
-have a trust of their own, `trust/nightly/<series>.json`, and earlier days of their own,
-`trust/nightly/earlier/<series>.json`. The history job begins it from the saved days, once
-those carry such odds, and learning goes on from there. Bot and server read both through
-`createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
+have a trust of their own, `trust/nightly/<series>.json`. The history job begins it from
+the saved days, once those carry such odds, and learning goes on from there. The days before
+them come in backwards, day by day, from Kalshi's archive ("The days before learning began"
+in `docs/jobs.md`), so the trust grows for some days after it has begun.
+`trust/nightly/earlier/<series>.json` keeps what they taught. Bot and server read nights and
+trust through `createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
 `jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
 line names the night behind its odds (`nightTs`). Without a night, or without a trust in
 its odds, the fixed numbers would stand in, on which no such rule was tested. So the bot
