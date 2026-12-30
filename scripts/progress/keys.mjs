@@ -43,7 +43,7 @@ const KEY = new RegExp(
     String.raw`\bAIza[\w-]{35}`,
     String.raw`\b[rs]k_(?:live|test)_\w{20,}`,
     String.raw`\bwhsec_[\w+/=]{20,}`,
-    String.raw`\bsk-(?:(?:ant|proj|svcacct)-[\w-]{20,}|[A-Za-z0-9]{32,})`,
+    String.raw`\bsk-(?:(?:ant|proj|svcacct|or-v1)-[\w-]{20,}|[A-Za-z0-9]{32,})`,
     String.raw`\bx(?:ox[abeoprs]|app)-[\w-]{20,}`,
     String.raw`\bhooks\.slack\.com/services/[\w/]{20,}`,
     String.raw`\bnpm_[A-Za-z0-9]{36}`,

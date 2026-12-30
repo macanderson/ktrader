@@ -100,8 +100,9 @@ export async function lookAtRest(
       if (total + packed.bundle.length > pack.BUNDLE_LIMIT)
         return leftOut.push(`${label} (too large)`)
       total += packed.bundle.length
+      row.leftOut = pack.shortOf(row.leftOut)
       rows.push({ ...row, ...packed, commit })
     })
   }
-  return { rows, leftOut }
+  return { rows, leftOut: pack.shortOf(leftOut) }
 }

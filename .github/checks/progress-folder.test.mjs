@@ -231,6 +231,23 @@ describe("the work of a folder", () => {
     assert.equal(unpack(row).files.filter((f) => /bin/.test(f)).length, 3)
   })
 
+  it("has the code that lies next to gigabytes of data, and names only a few of the others", async () => {
+    const folder = clone()
+    write(folder, { "study.py": "print(1)\n", ".env.a": "x", ".env.b": "x" })
+    for (let n = 10; n < 40; n++)
+      write(folder, { [`data-${n}.bin`]: randomBytes(3_000_000) })
+    const seen = join(top, "read-by-git")
+    git(folder, "config", "filter.seen.clean", `echo %f >> ${seen}; cat`)
+    write(join(folder, ".git"), { "info/attributes": "* filter=seen\n" })
+    const row = await lookAt(folder)
+    assert.equal(unpack(row).read("study.py"), "print(1)")
+    assert.equal(row.changed, 10)
+    assert.equal(row.leftOut.length, 21)
+    // Reading all of it would take minutes, and no save would ever end.
+    const files = new Set(readFileSync(seen, "utf8").match(/data-\d+/g))
+    assert.equal(files.size, 9)
+  })
+
   it("comes out of a clone that is cut off, also when no branch leads to its commits", async () => {
     const folder = clone("--depth", "1")
     git(folder, "update-ref", "-d", "refs/remotes/origin/main")
@@ -428,6 +445,7 @@ describe("a key", () => {
     ["xap", `p-1-${some}`],
     ["https://hooks.sl", `ack.com/services/T01/B01/${some}`],
     ["s", `k-${some}`],
+    ["s", `k-or-v1-${some}`],
     ["Authorization: Bear", `er ${some}`],
     ["AWS_SECRET_ACC", `ESS_KEY: ${some}`],
     ['"CRON_SEC', `RET": "${some}"`],

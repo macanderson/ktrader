@@ -55,6 +55,7 @@ async function changesOf(path, temp, leftOut) {
   )
   const gone = []
   const there = []
+  const files = []
   let modules
   for (const file of new Set([...listed, ...conflicts])) {
     if (file.includes("\ufffd")) {
@@ -78,7 +79,13 @@ async function changesOf(path, temp, leftOut) {
       if (modules.has(file)) there.push(file)
       else gone.push(file)
     } else if (!at) gone.push(file)
-    else if (at.size <= pack.FILE_LIMIT) there.push(file)
+    else files.push({ file, size: at.size })
+  }
+  // The small ones first, and before git reads them: gigabytes of data take minutes.
+  let total = 0
+  for (const { file, size } of files.sort((a, b) => a.size - b.size)) {
+    total += size
+    if (size <= pack.FILE_LIMIT && total <= pack.ALL_LIMIT) there.push(file)
     else {
       leftOut.push(`${file} (too large)`)
       if (conflicts.has(file)) gone.push(file)
@@ -170,10 +177,10 @@ export async function lookAt({ path, repo, clone }, seen = []) {
         shown ||
         (rebased?.startsWith("refs/heads/") ? rebased.slice(11) : null),
       ...{ head, last: withoutKeys(last), unpushed },
-      ...{ changed: files.length, files: files.slice(0, 60), leftOut, merge },
+      ...{ changed: files.length, files: files.slice(0, 60), merge },
       doing: rebased ? "a rebase" : existsSync(picking) ? "a cherry-pick" : "",
       onTop: files.length > 0 || merge.length > 0,
-      ...{ bundle: null, needs: [] },
+      ...{ leftOut: pack.shortOf(leftOut), bundle: null, needs: [] },
     }
     if (!row.onTop && unpushed === 0) return row
     let commit = head
@@ -195,7 +202,7 @@ export async function lookAt({ path, repo, clone }, seen = []) {
     }
     if (packed.bundle.length > pack.BUNDLE_LIMIT)
       throw new Error("its work is too large for a save")
-    row.leftOut = [...new Set(leftOut)]
+    row.leftOut = pack.shortOf(leftOut)
     return { ...row, ...packed, commit }
   })
 }

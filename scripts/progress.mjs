@@ -143,8 +143,14 @@ function news(name, trusted) {
     words.push(text)
     told[kind].push(key)
   }
-  for (const what of entry.lacks ?? [])
-    once("lacks", what, `No save has this: ${what}. Keep it somewhere else.`)
+  // Not for ever: a program that writes one large file after the other would fill the context.
+  const lacks = (entry.lacks ?? []).filter((what) => !told.lacks.includes(what))
+  if (lacks.length && told.lacks.length < 40) {
+    words.push(
+      `No save has this: ${lacks.join(", ")}. Keep what you need of it somewhere else.`
+    )
+    told.lacks.push(...lacks)
+  }
   if (entry.before)
     once(
       ...["before", entry.before],

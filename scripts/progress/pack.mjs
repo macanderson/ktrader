@@ -15,7 +15,7 @@ import { JUNK, SECRET_NAMES, keysIn, withoutKeys } from "./keys.mjs"
 
 export const FILE_LIMIT = 10_000_000
 /** Of all changed files of a folder. Below BUNDLE_LIMIT, so that the small ones always fit. */
-const ALL_LIMIT = 30_000_000
+export const ALL_LIMIT = 30_000_000
 export const BUNDLE_LIMIT = 40_000_000
 /** git knows this tree without having it. */
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -73,6 +73,11 @@ export const knownOf = async (path) => [
 /** A file that a save left out: false when it only names a secret. */
 export const isWork = (what) =>
   !/\((?:holds secrets, by its name|a key in it was cut out)\)$/.test(what)
+/** The first 20 names, work first: a folder with data can have thousands of large files. */
+export function shortOf(leftOut) {
+  const all = [...new Set(leftOut)].sort((a, b) => isWork(b) - isWork(a))
+  return all.length > 20 ? [...all.slice(0, 20), "and more like these"] : all
+}
 
 /**
  * How many commits of `range` were never on GitHub. `seen` are commits that were: after a
