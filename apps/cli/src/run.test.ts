@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 
 import { inputFrom, type Schema } from "./flags"
 import { EXIT, run } from "./run"
+import type { Sent } from "./send"
 
 const LIST = {
   capabilities: [
@@ -15,7 +16,6 @@ const LIST = {
       name: "bot_start",
       title: "Start the bot",
       description: "Starts it.",
-      asksFirst: true,
       input: {
         type: "object",
         properties: {
@@ -29,7 +29,6 @@ const LIST = {
       name: "news_read",
       title: "Read news",
       description: "Reads it.",
-      asksFirst: false,
       input: { type: "object", properties: {} },
     },
   ],
@@ -41,14 +40,13 @@ async function type(
   answers: Record<string, [number, unknown]> = {},
   env: Record<string, string> = SETTINGS
 ) {
-  const asked: { path: string; init: RequestInit }[] = []
+  const asked: { path: string; init: Sent }[] = []
   const out: string[] = []
   const err: string[] = []
   const code = await run(words, {
     env,
-    fetch: (url, init) => {
-      const { pathname } = new URL(url as URL)
-      asked.push({ path: pathname, init: init ?? {} })
+    send: ({ pathname }, init) => {
+      asked.push({ path: pathname, init })
       const [status, body] = answers[pathname] ?? [200, LIST]
       return Promise.resolve(Response.json(body, { status }))
     },
@@ -67,18 +65,18 @@ describe("ktrader", () => {
     expect(JSON.parse(out)).toEqual({ a: 1 })
   })
 
-  it("says so when a change only waits for a yes", async () => {
-    const { code, asked, err } = await type(
+  it("makes a change at once, and prints what was done", async () => {
+    const { code, asked, out } = await type(
       ["bot_start", "--side", "real", "--minutes", "none"],
       {
         "/api/capabilities/bot_start": [
           200,
-          { kind: "asked", approval: { state: "waiting" } },
+          { kind: "done", value: { done: "Started the bot." } },
         ],
       }
     )
-    expect(code).toBe(EXIT.asked)
-    expect(err).toContain("Nothing has happened yet")
+    expect(code).toBe(EXIT.done)
+    expect(JSON.parse(out)).toEqual({ done: "Started the bot." })
     const [, sent] = asked
     expect(JSON.parse(sent?.init.body as string)).toEqual({
       side: "real",
@@ -87,13 +85,13 @@ describe("ktrader", () => {
     expect(sent?.init.headers).toMatchObject({ "X-Ktrader-Client": "cli" })
   })
 
-  it("has no command that approves", async () => {
+  it("has no command for an approval", async () => {
     for (const word of ["approve", "yes", "approvals"])
       expect((await type([word])).code).toBe(EXIT.usage)
   })
 
   it("lists what there is, and what one takes", async () => {
-    expect((await type(["help"])).out).toMatch(/bot_start +Start the bot \*/)
+    expect((await type(["help"])).out).toMatch(/bot_start +Start the bot$/m)
     const { out } = await type(["help", "bot_start"])
     expect(out).toContain("--side  real | paper  (needed)")
     expect(out).toContain("--minutes  integer or none")
@@ -104,6 +102,17 @@ describe("ktrader", () => {
       "/api/capabilities/news_read": [503, { error: "No storage." }],
     })
     expect([code, err]).toEqual([EXIT.failed, "No storage."])
+  })
+
+  it("says to look first when the server was cut off, and only then", async () => {
+    const at = "/api/capabilities/news_read"
+    const cutOff = await type(["news_read"], { [at]: [504, {}] })
+    expect(cutOff.code).toBe(EXIT.failed)
+    expect(cutOff.err).toMatch(/Look before you give it again/)
+    const { err } = await type(["news_read"], {
+      "/api/capabilities": [504, {}],
+    })
+    expect(err).toBe("ktrader.test answered with 504.")
   })
 
   it("sends the token nowhere without https", async () => {

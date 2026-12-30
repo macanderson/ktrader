@@ -30,7 +30,6 @@ const LONGEST = 800
 
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/agent/turn/route.ts": () => import("../agent/turn/route"),
-  "app/api/agent/approvals/route.ts": () => import("../agent/approvals/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
   "app/api/mcp/route.ts": () => import("../mcp/route"),
@@ -170,6 +169,15 @@ describe("vercel.json", () => {
     }
   })
 
+  it("gives the two ways in that run a backtest as a job all the time there is", async () => {
+    // The job goes on in the function that answered. `cutOffTs` in `server/capabilities/tools.ts` counts on the same.
+    for (const route of [
+      "app/api/capabilities/[name]/route.ts",
+      "app/api/mcp/route.ts",
+    ])
+      expect((await LIMITS[route]?.())?.maxDuration, route).toBe(LONGEST)
+  })
+
   it("gives the jobs that read whole days the time a day takes", async () => {
     // A day of hourly contracts, the largest there is, in Kalshi's tokens.
     const seconds = 5_400 / BULK_PACE.perSecond
@@ -187,7 +195,7 @@ describe("vercel.json", () => {
     const cancellable = Object.entries(settings.functions)
       .filter(([, { supportsCancellation }]) => supportsCancellation)
       .map(([file]) => file)
-    // The agent stops paying for models then. What the owner approved goes on in `waitUntil`.
+    // The agent stops paying for models then. A change that began goes on in `waitUntil`.
     expect(cancellable.sort()).toEqual([
       "app/api/agent/turn/route.ts",
       "app/api/stream/route.ts",

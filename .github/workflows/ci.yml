@@ -50,8 +50,37 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # turbo-cache: turbo's results of earlier runs, so that a task is not run again while the
+      # files that turbo counts for it are the same. .github/checks/turbo-cache.test.mjs says
+      # which files those are, and tests these steps. Only main writes results, and a branch
+      # reads those of main. Turbo's hash knows neither the machine nor the version of Node,
+      # so the name of what is kept holds both.
+      - name: turbo-cache, the name of what is kept
+        id: kept
+        run: echo "name=turbo-$RUNNER_OS-$RUNNER_ARCH-node-$(node --version)-part-${{ strategy.job-index }}-" >> "$GITHUB_OUTPUT"
+      - name: turbo-cache, read
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
+          restore-keys: ${{ steps.kept.outputs.name }}
       # One package that fails does not end the others, so that one run names every red test.
       - run: pnpm exec turbo run ${{ matrix.run }} --ui=stream --continue=dependencies-successful -- ${{ matrix.files }}
+      # Without this, each run would hand on every result of every run before it.
+      - name: turbo-cache, keep only what this run used
+        if: github.event_name == 'push'
+        # Named, because only then a command that fails inside a pipe ends the step.
+        shell: bash
+        run: |
+          pnpm exec turbo run ${{ matrix.run }} --dry=json -- ${{ matrix.files }} | jq -r '.tasks[].hash' > "$RUNNER_TEMP/used"
+          test -s "$RUNNER_TEMP/used"
+          find .turbo/cache -type f | { grep -v -F -f "$RUNNER_TEMP/used" || true; } | xargs -r rm
+      - name: turbo-cache, write
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
 
   build:
     name: Build, format, and the rules of the repository
@@ -354,7 +383,10 @@ jobs:
             test "$code" = 78
             grep -q "$1" out.txt
           }
-          echo "BOT_PAPER_CASH=1000" > bot.env
+          # A wrong value is named only when the file is read and the bot still has this setting.
+          echo "BOT_SHIFT_MINUTES=soon" > bot.env
+          refuses BOT_SHIFT_MINUTES
+          echo "BOT_SHIFT_MINUTES=60" > bot.env
           refuses BLOB_READ_WRITE_TOKEN
           echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
           refuses KALSHI_PRIVATE_KEY

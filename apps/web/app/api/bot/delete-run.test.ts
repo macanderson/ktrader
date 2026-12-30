@@ -23,7 +23,6 @@ import {
 } from "@ktrader/db/testing/database"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { approve } from "../../../server/capabilities/approve"
 import { type Asker, invoke } from "../../../server/capabilities/invoke"
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import { type BotTools, deleteRun, readBot, readHistory } from "./service"
@@ -192,7 +191,7 @@ describe("deleting a run on paper", () => {
     expect(await getRun(database.db, OWNER, "kept")).not.toBeNull()
   })
 
-  it("is only asked for by an agent, and happens with the owner's yes", async () => {
+  it("happens at once for an agent", async () => {
     const tools = testTools()
     const openDb = () => Promise.resolve(database.db)
     const asker: Asker = {
@@ -206,14 +205,9 @@ describe("deleting a run on paper", () => {
       conversation: null,
     }
     await save("gone")
-    const asked = await invoke("bot_run_delete", { runId: "gone" }, asker)
-    if (!asked.ok || asked.value.kind !== "asked")
-      throw new Error("It was not asked for.")
-    expect(await getRun(database.db, OWNER, "gone")).not.toBeNull()
-    const { id } = asked.value.approval
-    expect(await approve(id, "button", asker)).toMatchObject({
-      value: { state: "done" },
-    })
+    expect(
+      await invoke("bot_run_delete", { runId: "gone" }, asker)
+    ).toMatchObject({ ok: true, value: { kind: "done" } })
     expect(await getRun(database.db, OWNER, "gone")).toBeNull()
   })
 })

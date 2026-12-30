@@ -67,7 +67,6 @@ start without the Blob store or without a Kalshi key.
 | `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
 | `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
-| `BOT_PAPER_CASH`                                      | 100     | Dollars that paper books start with before there are money settings |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
@@ -404,7 +403,13 @@ is on, the page starts the bot only after it has read the last command.
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
-over, also when the order did not fill or the limits refused it. While the price is older
+over, also when the order did not fill or the limits refused it. The reading of the index
+that ends the minute comes a moment after the turn, so the odds of that first look can lack
+their newest minute, which they have in every backtest. A rule with `entry.waitsForMinute`
+leaves its turn open until that reading is in, one second at most, and pays for it with a
+later order (`waitForMinute` in `packages/core/src/live/minute-wait.ts`). No backtest shows
+which of the two makes more, only trades do. A strategy that waits is a version of its own,
+because the wait is in its rule. While the price is older
 than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
 and tries again at every look, so a price that comes a second late still buys. An order that
 was not sent bought nothing: it is none of `maxEntries`, and no pause follows it. A `cooldown` counts
@@ -717,12 +722,12 @@ and trade size".
 | Loss on one market, and on everything that is open       | off               | off                      |
 | Loss in one day (New York time)                          | off               | off                      |
 | Loss of the run, and fall from the best point            | off               | off                      |
-| Orders in a minute, and orders that are open at one time | 60 and 20         | off                      |
+| Orders in a minute, and orders that are open at one time | off               | off                      |
 | Age of the price, and time left before the close         | 5 seconds each    | 5 seconds each           |
 
 The first start writes these (`PAPER_LIMITS`, `REAL_LIMITS`). What is on at first is about
-sound orders and not about money: how old a price may be, how close to the close the bot
-still buys, and how many orders it sends.
+sound orders and not about money: how old a price may be, and how close to the close the
+bot still buys.
 
 `checkOrder` counts orders that wait and orders whose fate is unknown at their full size.
 It counts the most that an order can lose: the price that the order names, the fee that the
@@ -1313,7 +1318,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
-| `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
+| `turn-counts.test.ts`             | The count of turns and orders, a price, a store or the end of the minute that comes late in a turn                |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |

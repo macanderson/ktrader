@@ -11,8 +11,8 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { listCards } from "./approve"
 import { type Asker, invoke } from "./invoke"
+import { readApprovals } from "./store"
 
 const PAPER = { ...OWNER, side: "paper" } as const
 
@@ -107,7 +107,7 @@ it("shows every strategy of a set, and where each one trades, before a start", a
   ])
   const answer = await invoke("bot_start", { side: "paper" }, asker)
   expect(answer.ok, JSON.stringify(answer)).toBe(true)
-  const [card] = await listCards(asker)
+  const [card] = await readApprovals(tools.store, OWNER)
   expect(card?.details).toEqual(
     expect.arrayContaining([
       {

@@ -100,8 +100,9 @@ when a rule can ask for something that an older engine would leave out or cannot
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
-levels, and engine 7 a first bid that stands one price step below the offer and a rule with
-a highest edge. `engineNeeded` says which engine a rule needs.
+levels, engine 7 a first bid that stands one price step below the offer and a rule with
+a highest edge, and engine 8 a turn that waits for its minute. `engineNeeded` says which
+engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -362,6 +363,50 @@ the rule with a `bodyHash`.
 
 `/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
 commands use: `version:learned-odds@2` or `saved:<id>`.
+
+## What the last days propose
+
+The Strategies page shows what one contract made in the last 7, 28 and 90 days, in the test
+of each strategy and in each bot's own purchases (`recentEdges` in
+`packages/core/src/strategy/recent.ts`). What those days propose stands at the top.
+
+**The test comes from the backtest engine, and no second one runs with the bot's code.** The
+followed days replay every market with one contract an order. The bot is held to that engine
+order by order in CI (`apps/bot/src/parity*.test.ts`), so another replay would show the same
+again. What no replay can show is what an order really gets: the queue, the depth, and the
+delay. The bot's own purchases show that, so they stand beside the test on the same days.
+
+**A proposal** puts another version of the same strategy in its place in a bot's plan
+(`proposeSwaps` in `packages/core/src/strategy/propose.ts`). On every coin of the place, the
+other version needs:
+
+| Days | What they have to show                                                           |
+| ---- | -------------------------------------------------------------------------------- |
+| 28   | 30 trades on 5 days, an edge above zero by more than its margin, a larger profit |
+| 90   | A profit, and a larger one than the version on duty                              |
+| 7    | No loss beyond the margin                                                        |
+
+Both versions are compared over the whole days that both tests hold (`recentPair`), because
+a longer test makes more for that alone. They have to share the 28 days in full, and the last
+of these days may be three days back at most. So nothing is proposed while a new version is
+still tested on the past, or after the nightly job has failed for days.
+
+- **What it does not ask for:** that the difference between the two is larger than chance
+  allows. That would wait for months of days, and one press takes a change back. The best of
+  many versions also looks better than it is, so expect less than the proposal says.
+- **What it never proposes:** a strategy that the bot does not trade, one less, another coin,
+  or another share. Two strategies of a set stand side by side and do not replace each other.
+  Nor is a version that could buy what another part of the set buys on the same coin
+  (`wantTheSame`): `learned-odds@13` stays behind the main rule. Of two that share the edges
+  between them, one that waits for its minute (`entry.waitsForMinute`) and one that does not
+  can buy in the same turn, because they decide it by other odds. So such a pair is never
+  proposed.
+- **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
+  nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
+  plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
+  for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
+  undoes a later change. During a paper run the page asks first. Agents read the same proposals in
+  `strategies_list`, with the input that carries one out. The owner decides on it.
 
 ## Size and limits
 

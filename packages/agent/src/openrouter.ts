@@ -4,6 +4,7 @@
  * Only providers that do not keep or train on what they are sent may answer
  * (`data_collection`), and only those that know tools (`require_parameters`).
  */
+import { saidWithout } from "./refusal"
 import { readEvents } from "./sse"
 import type { CompletionRequest, CompletionResult, ToolCall } from "./wire"
 
@@ -85,13 +86,13 @@ export function openRouter({
         }
       )
       if (!answer.ok || !answer.body) {
-        const said = (await answer.text().catch(() => "")).slice(0, 300)
+        const said = await answer.text().catch(() => "")
         throw new ModelError(
-          `${model} answered ${answer.status}: ${said}`,
+          `${model} answered ${answer.status}: ${saidWithout(key, said)}`,
           answer.status === 401 || answer.status === 402 ? "key" : "down"
         )
       }
-      return await readAnswer(answer.body, model, { onText, heard, kept })
+      return await readAnswer(answer.body, model, { key, onText, heard, kept })
     } catch (error) {
       if (error instanceof ModelError) throw error
       signal.throwIfAborted()
@@ -134,10 +135,12 @@ async function readAnswer(
   body: ReadableStream<Uint8Array>,
   model: string,
   {
+    key,
     onText,
     heard,
     kept,
   }: {
+    key: string
     onText: (piece: string) => void
     heard: () => void
     kept: Map<string, { model: string; thoughts: Thoughts }>
@@ -154,7 +157,9 @@ async function readAnswer(
     if (data === "[DONE]") break
     const chunk = JSON.parse(data) as Chunk
     if (chunk.error)
-      throw new ModelError(`${model}: ${chunk.error.message ?? "failed"}`)
+      throw new ModelError(
+        `${model}: ${saidWithout(key, chunk.error.message ?? "failed")}`
+      )
     usage = chunk.usage ?? usage
     const [choice] = chunk.choices ?? []
     finish = choice?.finish_reason ?? finish

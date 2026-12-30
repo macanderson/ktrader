@@ -3,10 +3,7 @@
  * the MCP tool, the CLI command and the HTTP address all come from this and share
  * its name. What it does is bound to it in `apps/web/server/capabilities/handlers.ts`.
  */
-import {
-  type CapabilityEffect,
-  PERSON_ONLY,
-} from "@ktrader/core/platform/capability"
+import type { CapabilityEffect } from "@ktrader/core/platform/capability"
 import { z } from "zod"
 
 /** What an account has to include. The same names as `Access` in `apps/web/app/owner.ts`. */
@@ -21,16 +18,6 @@ export const changes = (effect: CapabilityEffect): effect is Changing =>
   !(NO_CHANGE as readonly CapabilityEffect[]).includes(effect)
 
 /**
- * The changes that an agent can only ask for: permissions, money that leaves, and what was
- * recorded. The owner answers each one in the web app: see `approval.ts`. An agent makes
- * every other change itself, at once: starts and stops, strategies and settings.
- */
-export type Asking = (typeof PERSON_ONLY)[number]
-
-export const asksFirst = (effect: CapabilityEffect): effect is Asking =>
-  (PERSON_ONLY as readonly CapabilityEffect[]).includes(effect)
-
-/**
  * One capability with its input. `callProblem` in `@ktrader/core/platform/capability`
  * decides who may use it, by its effect.
  */
@@ -38,18 +25,13 @@ export interface CapabilityContract<
   Input extends z.ZodType = z.ZodType,
   Does extends CapabilityEffect = CapabilityEffect,
 > {
-  /** A few words for a person: a line of what the agent did, or the title of what it asks. */
+  /** A few words for a person: a line of what the agent did. */
   title: string
   /** For the model and for `ktrader help`: what it answers, and when to use it. */
   description: string
   needs: Needs
   effect: Does
   input: Input
-  /**
-   * For one that asks first: words beside those of the title that the owner may use to say
-   * yes to this and to nothing else. See `yes.ts`.
-   */
-  saidAs?: readonly string[]
 }
 
 export const capability = <
@@ -65,8 +47,6 @@ export interface Listed {
   title: string
   description: string
   effect: CapabilityEffect
-  /** True when it only writes down a request, and the owner decides in the web app. */
-  asksFirst: boolean
   /** JSON Schema of the input. */
   input: Record<string, unknown>
 }
@@ -78,7 +58,6 @@ export function listed(name: string, one: CapabilityContract): Listed {
     title: one.title,
     description: one.description,
     effect: one.effect,
-    asksFirst: asksFirst(one.effect),
     input,
   }
 }

@@ -3,12 +3,11 @@ import { programsOften } from "../../../../server/capabilities/often"
 import { openTools } from "../../../../server/capabilities/tools"
 import { isObject, route } from "../../../../server/http"
 
-/** A backtest over many days takes the longest. */
-export const maxDuration = 300
+/** A backtest over many days takes the longest, also as a job: that goes on in the function that answered. */
+export const maxDuration = 800
 
 /**
- * Uses one capability. The answer says `done`, or `asked` for a change that waits for the
- * owner's yes.
+ * Uses one capability. A change happens at once and is written down.
  */
 export const POST = route(
   {
