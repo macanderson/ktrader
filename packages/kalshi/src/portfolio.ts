@@ -118,6 +118,21 @@ export class Portfolio {
     return readMoney(body, "balance_dollars")
   }
 
+  /**
+   * Cash of our subaccount on Kalshi's other exchanges. No order here can use it:
+   * Kalshi takes only what lies on the exchange of the order's market.
+   */
+  async cashElsewhere(): Promise<Micros> {
+    const body = await this.rest.read("/portfolio/subaccounts/balances")
+    return readRows(body, "subaccount_balances")
+      .filter(
+        (row) =>
+          readNumber(row, "subaccount_number") === this.subaccount &&
+          readNumber(row, "exchange_index") !== this.shard
+      )
+      .reduce((sum, row) => sum + readMoney(row, "balance"), 0)
+  }
+
   /** The subaccounts that the key may use. A key that is locked to one is shown only that one. */
   async subaccounts(): Promise<number[]> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")

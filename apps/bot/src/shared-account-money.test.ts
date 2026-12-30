@@ -33,6 +33,9 @@ afterEach(stopAll)
 const fee = (cents: number, qty: number): number =>
   tradeFee(cents * 100, qty, first.fees, "taker")
 
+/** Kalshi's list of what each subaccount has on each exchange. */
+const ELSEWHERE = "GET /portfolio/subaccounts/balances"
+
 /** The newest turn on the first market, as the status tells it. */
 const lastTurn = async (desk: Desk) =>
   (await desk.status())?.turns?.filter(({ ticker }) => ticker === A).at(-1)
@@ -120,6 +123,64 @@ describe("money that is taken out and paid in while the bot trades", () => {
     // Half of the $99.916766 that the account is worth now: the $100 without the fee of the first trade.
     expect(sent(desk)[1]).toEqual({ contracts: 56.29, cents: 98 })
     expect(turnedDown(desk)).toEqual([])
+  })
+})
+
+describe("cash on another of Kalshi's exchanges", () => {
+  it("is told to whoever looks, is never traded with, and counts once a person has moved it", async () => {
+    const { desk, trader } = await started(dollars(100), {}, dollars(25))
+    const { floor } = desk.exchange
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        cash: dollars(100),
+        cashElsewhere: dollars(25),
+      })
+    })
+    await turn(desk, 13, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    await settled(desk, trader)
+    // Half of the $100 here, as without the $25.
+    expect(sent(desk)).toEqual([{ contracts: 56.34, cents: 98 }])
+
+    floor.transfer({ clientId: null, from: 0, to: 2, amount: dollars(25) })
+    await turn(desk, 12, 86, 88)
+    await desk.until(async () => {
+      expect(sent(desk)).toHaveLength(2)
+      expect(await desk.status()).not.toHaveProperty("cashElsewhere")
+    })
+    // Half of the $125 without the fee of the first trade.
+    expect(sent(desk)[1]).toEqual({ contracts: 70.19, cents: 98 })
+    expect(await desk.status()).toMatchObject({ state: "running" })
+    // The one move was the person's.
+    expect(floor.transfers).toHaveLength(1)
+  })
+
+  it("stays as Kalshi said it last while Kalshi does not answer, and the bot trades all the same", async () => {
+    const { desk, trader } = await started(dollars(100), {}, dollars(25))
+    const { exchange } = desk
+    const told = async (cash: number) =>
+      desk.until(async () => {
+        expect(await desk.status()).toMatchObject({ cashElsewhere: cash })
+      })
+    await told(dollars(25))
+    const { arrived, release } = exchange.hold(ELSEWHERE, "answer")
+    exchange.floor.deposit(dollars(5), 0)
+    // More than a minute after the first question.
+    await turn(desk, 12, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    await arrived
+    await settled(desk, trader)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      problem: null,
+      cashElsewhere: dollars(25),
+    })
+    release()
+    await told(dollars(30))
   })
 })
 
