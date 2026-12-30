@@ -14,11 +14,12 @@ import {
   partResult,
   type Parts,
   partsOf,
+  roleOf,
   sellable,
   together,
   unowned,
 } from "./legs"
-import { bench, market, ruleWith } from "./testing/bench"
+import { bench, market, OPEN, ruleWith } from "./testing/bench"
 
 /** Buys one YES contract at the price on offer and holds it to the result. */
 const TAKE = ruleWith()
@@ -357,6 +358,60 @@ describe("a plan of several strategies", () => {
     expect((up?.pnl ?? 0) + (low?.pnl ?? 0)).toBe(status?.pnlRun)
   })
 
+  it("sends the buy of a strategy that buys in turns, also when it sets off what the strategy holds and another one holds that side", async () => {
+    // The first turn, with 14 minutes left, is 30 seconds away.
+    const desk = bench(OPEN + 30_000)
+    const warned: string[] = []
+    const trader = desk.trader("a", {
+      series: SERIES,
+      trace: ({ level, text }) => {
+        if (level === "warn") warned.push(text)
+      },
+    })
+    /** Buys three contracts of the side that is ahead, in every minute, and holds them to the result. */
+    const turns = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      entry: { kind: "leader", pick: "leader" },
+      size: { kind: "contracts", contracts: 3 },
+    })
+    /** Buys six contracts of NO at once and holds them to the result. */
+    const down = ruleWith({
+      entry: { kind: "always", side: "no" },
+      size: { kind: "contracts", contracts: 6 },
+    })
+    const { ticker } = bitcoin
+    desk.list(bitcoin)
+    desk.quote(ticker, 60, 62)
+    await desk.arm(
+      turns,
+      set(
+        { id: "turns", rule: turns, markets: on("BTC15") },
+        { id: "down", rule: down, markets: on("BTC15") }
+      )
+    )
+    // Two turns with YES ahead: six contracts of YES. The other strategy holds six of NO, so the account holds nothing.
+    await pass(desk, 100_000, [ticker, 60, 62])
+    const run = trader.state?.run?.id ?? ""
+    expect(placed(desk)).toEqual([
+      `${run}-down-BTC15-1-1`,
+      `${run}-turns-BTC15-1-1`,
+      `${run}-turns-BTC15-1-2`,
+    ])
+    expect(trader.state?.account.positions[ticker]?.qty ?? 0).toBe(0)
+    // Now NO is ahead, and the third turn buys three of it. That is a buy, and no sale of what it holds.
+    await pass(desk, 60_000, [ticker, 38, 40])
+    expect(placed(desk).slice(3)).toEqual([`${run}-turns-BTC15-1-3`])
+    const parts = trader.state?.parts ?? {}
+    expect(partOf(parts, run, "turns", ticker).qty).toBe(3 * CONTRACT)
+    expect(partOf(parts, run, "down", ticker).qty).toBe(-6 * CONTRACT)
+    expect(trader.state?.account.positions[ticker]?.qty).toBe(-3 * CONTRACT)
+    expect(warned.filter((text) => text.includes("cannot be sold"))).toEqual([])
+    // The turn bought, and the count of the strategy says so.
+    const status = await desk.status()
+    expect(status?.state).toBe("running")
+  })
+
   it("goes on with the same run while the set stays as it is, and starts a new one when it changes", async () => {
     const { desk, trader, run } = await twoCoins()
     const legs: PlanLeg[] = [
@@ -607,6 +662,59 @@ describe("what each strategy holds", () => {
     ])
     // Ten cents a contract, minus the fee.
     expect(sold.gains.map(({ pnl }) => pnl)).toEqual([180_000, 90_000])
+  })
+
+  it("tells a buy of a rule that buys in turns from a sale, and says what the account makes of an order", () => {
+    const turns = { every: 60 }
+    const once = {}
+    const held = (contracts: number) => ({ qty: contracts * CONTRACT })
+    const order = (
+      book: "bid" | "ask",
+      contracts: number,
+      reduceOnly = false
+    ) => ({ book, qty: contracts * CONTRACT, reduceOnly }) as const
+    // A rule that buys in turns holds five of YES and buys three of NO. Another strategy holds five of NO, so the account holds nothing: a new trade.
+    expect(roleOf(order("ask", 3), turns, held(5), held(0))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // Alone on the market, the same buy can only make the position smaller. It is still no sale.
+    expect(roleOf(order("ask", 3), turns, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: true,
+    })
+    // More than it holds opens the other side.
+    expect(roleOf(order("ask", 6), turns, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // The same from the other side: it holds five of NO and buys YES, and the account holds two of NO.
+    expect(roleOf(order("bid", 2), turns, held(-5), held(-2))).toEqual({
+      isSale: false,
+      isClosing: true,
+    })
+    expect(roleOf(order("bid", 3), turns, held(-5), held(-2))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    // A rule with an exit sells what it holds: with an order that waits at its target, or one that can only close.
+    expect(roleOf(order("ask", 5), once, held(5), held(0))).toEqual({
+      isSale: true,
+      isClosing: false,
+    })
+    expect(roleOf(order("ask", 5, true), once, held(5), held(5))).toEqual({
+      isSale: true,
+      isClosing: true,
+    })
+    // Its first buy is no sale, and neither is an order that buys more of what it holds.
+    expect(roleOf(order("bid", 1), once, held(0), held(0))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
+    expect(roleOf(order("bid", 1), once, held(5), held(5))).toEqual({
+      isSale: false,
+      isClosing: false,
+    })
   })
 
   it("counts the result to every strategy that traded the market", () => {

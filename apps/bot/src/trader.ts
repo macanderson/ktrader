@@ -63,6 +63,7 @@ import type {
   Price,
   Quote,
   RiskLimits,
+  Rule,
   RunMode,
   Side,
   SignalHead,
@@ -245,6 +246,7 @@ import {
   ordersOfLeg,
   partFill,
   partResult,
+  roleOf,
   sellable,
   together,
   unowned,
@@ -632,12 +634,6 @@ const withoutRun = <T extends { runId: string }>(row: T): Omit<T, "runId"> => {
   const { runId: _, ...rest } = row
   return rest
 }
-
-/** Whether an order can only make a position smaller. */
-export const closes = (
-  { book, qty }: Pick<OrderRequest, "book" | "qty">,
-  { qty: held }: Pick<Position, "qty">
-): boolean => (book === "ask" ? qty <= held : qty <= -held)
 
 /** The saved books cannot be used. The message says what is missing. */
 class UnreadableBooks extends Error {
@@ -2881,8 +2877,13 @@ export class Trader {
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
+      // The account holds one position on a market for all strategies together.
+      const held =
+        leg.id === null
+          ? view.position
+          : (draft.account.positions[ticker] ?? flatPosition(ticker))
       if (this.closingOnly !== null) {
-        this.cancelOpening(look, view)
+        this.cancelOpening(look, view, rule, held)
         if (view.position.qty === 0) continue
       }
       const before = draft.rules[memory] ?? NEW_RULE_STATE
@@ -2970,11 +2971,17 @@ export class Trader {
           this.cancel(look, planned.clientId)
           continue
         }
-        const isClosing = closes(planned.request, view.position)
-        if (this.closingOnly !== null && !isClosing) continue
-        const isEntry = !planned.request.reduceOnly && !isClosing
+        // A buy of a rule that buys in turns is no sale, also when it sets off what the strategy holds.
+        const { isSale, isClosing } = roleOf(
+          planned.request,
+          rule,
+          view.position,
+          held
+        )
+        const opensNothing = isSale || isClosing
+        if (this.closingOnly !== null && !opensNothing) continue
         const fitted =
-          money !== null && isEntry && isAlone
+          money !== null && !opensNothing && isAlone
             ? this.fit(look, view, planned, money, leg)
             : planned
         if (fitted === null) {
@@ -2982,9 +2989,8 @@ export class Trader {
           this.freeTurn(look, spec, before, leg)
           continue
         }
-        // The account holds one position on a market for all strategies together.
         const command =
-          leg.id !== null && isClosing ? this.sale(look, spec, fitted) : fitted
+          leg.id !== null && isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
         const { request } = command
         const check = checkOrder(
@@ -2994,7 +3000,7 @@ export class Trader {
         const obstacle = request.reduceOnly
           ? null
           : (this.venue?.gateway.problem ??
-            (isClosing ? null : this.positionsProblem) ??
+            (opensNothing ? null : this.positionsProblem) ??
             // It could not leave, and while it waits the rule cannot sell what it holds.
             (this.isLogDown && view.position.qty !== 0 ? NO_LOG : null))
         const refusal = check.ok ? obstacle : check.reason
@@ -3154,15 +3160,36 @@ export class Trader {
     )
   }
 
-  /** Cancels what waits on a market and could open something there. */
-  private cancelOpening(look: Look, { orders, position }: MarketView): void {
-    for (const { clientId, status, book, qty, filledQty } of orders)
+  /**
+   * Cancels what waits on a market and could open something there, for the
+   * strategy or for the account.
+   *
+   * @param held What the account holds on the market.
+   */
+  private cancelOpening(
+    look: Look,
+    { orders, position }: MarketView,
+    rule: Rule,
+    held: Position
+  ): void {
+    for (const {
+      clientId,
+      status,
+      book,
+      qty,
+      filledQty,
+      reduceOnly,
+    } of orders) {
+      const rest = { book, qty: qty - filledQty, reduceOnly }
+      const { isSale, isClosing } = roleOf(rest, rule, position, held)
       if (
         status === "resting" &&
-        !closes({ book, qty: qty - filledQty }, position) &&
+        !isSale &&
+        !isClosing &&
         this.isDue(`cancel:${clientId}`, look.now, AGAIN_MS)
       )
         this.cancel(look, clientId)
+    }
   }
 
   private cancel(look: Look, clientId: string): void {

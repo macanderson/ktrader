@@ -15,6 +15,7 @@ import type {
   Order,
   OrderRequest,
   Position,
+  Rule,
 } from "@ktrader/core"
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
@@ -298,6 +299,52 @@ export const ordersOfLeg = (
     (one) =>
       one.ticker === ticker && (leg === null || legOfOrder(run, one) === leg)
   )
+
+/** Whether an order can only make a position smaller. */
+export const closes = (
+  { book, qty }: Pick<OrderRequest, "book" | "qty">,
+  { qty: held }: Pick<Position, "qty">
+): boolean => (book === "ask" ? qty <= held : qty <= -held)
+
+/** What an order of a rule is to the strategy that sends it, and to the account that all strategies trade. */
+export interface OrderRole {
+  /**
+   * It sells what the strategy holds. In a run of several strategies such an
+   * order is cut to what the account holds (`sellable`), and never opens a
+   * position there.
+   */
+  isSale: boolean
+  /**
+   * It can only make smaller what the strategy holds and what the account holds.
+   * That is no new trade: the limits on new trades are not asked, and a run that
+   * may only close still sends it.
+   */
+  isClosing: boolean
+}
+
+/**
+ * Says what an order of a rule is. A rule that buys in turns only ever buys, and
+ * holds everything to the result. When it buys the other side, the exchange sets
+ * that off against what the strategy holds, and it is a buy all the same: it is
+ * never cut the way a sale is. Where another strategy holds that other side, the
+ * buy opens a position for the account, so there it is a new trade, sized and
+ * checked like one.
+ *
+ * @param part What the strategy holds on the market. For a run of one rule, what the account holds.
+ * @param account What the account holds on the market.
+ */
+export function roleOf(
+  request: Pick<OrderRequest, "book" | "qty" | "reduceOnly">,
+  { every }: Pick<Rule, "every">,
+  part: Pick<Position, "qty">,
+  account: Pick<Position, "qty">
+): OrderRole {
+  const closesPart = closes(request, part)
+  return {
+    isSale: request.reduceOnly || (every === undefined && closesPart),
+    isClosing: closesPart && closes(request, account),
+  }
+}
 
 /**
  * How much of a leg's sale the account can make. The exchange keeps one position
