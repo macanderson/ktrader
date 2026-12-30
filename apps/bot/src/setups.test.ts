@@ -148,6 +148,25 @@ describe("five strategies that start with one press", () => {
     for (const other of others) expect(other / bitcoin).toBeCloseTo(0.25, 1)
   })
 
+  it("tell what each one decided, also the two that look at the same Bitcoin contract", async () => {
+    const { desk } = await started()
+    await shows(desk, 1)
+    const turns = (await desk.status())?.turns ?? []
+    const newest = IDS.map((id) => {
+      const turn = turns.findLast(({ leg }) => leg === id)
+      return [id, turn?.ticker, turn?.why === null]
+    })
+    const [bitcoin = "", ether = "", solana = "", ripple = ""] = SERIES
+    // UP at 85¢: the favorites buy it, and it is far from 98¢.
+    expect(newest).toEqual([
+      ["btc", windowOf(bitcoin, 1).ticker, true],
+      ["btc2", windowOf(bitcoin, 1).ticker, false],
+      ["eth", windowOf(ether, 1).ticker, true],
+      ["sol", windowOf(solana, 1).ticker, true],
+      ["xrp", windowOf(ripple, 1).ticker, true],
+    ])
+  })
+
   it("all go on when the owner stops the bot and starts it again in a terminal", async () => {
     const { desk } = await started()
     await desk.run(2_000)

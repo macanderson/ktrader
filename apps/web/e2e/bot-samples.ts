@@ -93,7 +93,7 @@ import type { BotOwner, BotSide } from "../app/bot/side"
 import type { RunView } from "../lib/backtest/api"
 import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
-import { SET_LEGS, SET_SENT } from "./bot-set"
+import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -911,6 +911,7 @@ async function writeScene(
       armedUntil: control.armedUntil,
       note: `Trading ${SET_LEGS.length} strategies on paper money.`,
       legs: SET_LEGS,
+      turns: SET_TURNS,
       // What the two made is what the run made, and nothing is open.
       cash: PAPER_SETTINGS.money.bankroll + made,
       atRisk: 0,

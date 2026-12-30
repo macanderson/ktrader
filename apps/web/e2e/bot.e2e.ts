@@ -1379,6 +1379,32 @@ test.describe("Bot", () => {
     await expect(panel(main, "Bot status")).toContainText(
       "Trades 2 strategies with paper money"
     )
+    // What each did on its contract. The first one fills the rest of the tab.
+    const now = panel(main, "Every strategy right now").getByRole("button")
+    await expect(now).toHaveCount(2)
+    await expect(now.nth(0)).toContainText("Bitcoin")
+    await expect(now.nth(0)).toContainText("No buy at 2:22 PM")
+    await expect(now.nth(1)).toContainText("Ethereum")
+    await expect(now.nth(1)).toContainText("UPbought at 2:21 PM for 80¢")
+    await expect(panel(main, "Bot status")).toContainText(
+      "Ethereum, called at 2:21 PM"
+    )
+    await expect(panel(main, "Bot's call on Bitcoin")).toContainText(
+      "At 2:22 PM the bot passed"
+    )
+    await now.nth(1).click()
+    await expect(now.nth(1)).toHaveAttribute("aria-pressed", "true")
+    const call = panel(main, "Bot's call on Ethereum")
+    await expect(call).toContainText("UP called at 2:21 PM")
+    // This browser has no prices of Ethereum, so the numbers are those of the bot, with their time.
+    await expect(call).toContainText("UP cost at 2:22 PM83¢")
+    const decided = panel(main, "Every decision on this Ethereum contract")
+    await expect(decided.getByText("Bought", { exact: true })).toHaveCount(1)
+    await expect(decided.getByText("No buy", { exact: true })).toHaveCount(2)
+    await page.screenshot({
+      path: test.info().outputPath("set-live.png"),
+      fullPage: true,
+    })
     await show(main, "Setup")
     const strategies = panel(main, "Strategies")
     const cards = strategies.getByRole("listitem")
