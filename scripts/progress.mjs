@@ -32,10 +32,10 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir, hostname, tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { findFolders, lookAt } from "./progress/git.mjs"
+import { findFolders, git, lookAt } from "./progress/git.mjs"
 import { list, open, take } from "./progress/lanes.mjs"
 import { Store } from "./progress/store.mjs"
 import { Session } from "./progress/words.mjs"
@@ -53,6 +53,13 @@ const STEP = 2_000
 /** A saver without a session that did something for this long ends. */
 const IDLE = 6 * 3600_000
 const IN_CLOUD = process.env.CLAUDE_CODE_REMOTE === "true"
+/** Where the clones of a cloud machine are, and how deep. */
+const CLOUD_ROOTS = [
+  ["/home", 5],
+  [homedir(), 5],
+  [tmpdir(), 7],
+]
+const MARK = "# Written by scripts/progress.mjs of macanderson/ktrader"
 
 /** A problem the reader can act on. Shown without a stack. */
 class Problem extends Error {}
@@ -130,18 +137,32 @@ function startSaver() {
   closeSync(log)
 }
 
-/** What a save holds, or null when nothing changed since the last one. */
+/**
+ * A cloud session with several repositories runs no hooks of Claude Code, and the saver is
+ * gone when its machine was paused. So the next commit in one of its clones starts it again.
+ */
+async function reviveByCommits() {
+  for (const { path } of await findFolders(CLOUD_ROOTS)) {
+    const hook = await git(path, [
+      ...["rev-parse", "--path-format=absolute"],
+      ...["--git-path", "hooks/post-commit"],
+    ])
+    if (existsSync(hook) && !readFileSync(hook, "utf8").includes(MARK)) continue
+    mkdirSync(dirname(hook), { recursive: true })
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n${MARK}\nnode "${fileURLToPath(import.meta.url)}" revive >/dev/null 2>&1 || true\n`,
+      { mode: 0o755 }
+    )
+  }
+}
+
+/** What a save holds. `mark` is the same for two saves with nothing new between them. */
 async function recordOf(entry, words, now) {
   const { state, activeAt, folders: used, title, text } = words.read(now)
   // A cloud machine belongs to one session, so every folder on it is that session's. On
   // a person's computer only the folders that the session worked in are.
-  const roots = entry.cloud
-    ? [
-        ["/home", 5],
-        [homedir(), 5],
-        [tmpdir(), 7],
-      ]
-    : []
+  const roots = entry.cloud ? CLOUD_ROOTS : []
   const problems = []
   const folders = []
   const files = {}
@@ -366,9 +387,11 @@ async function main([command, ...args]) {
   if (command === "loop") return loop()
   if (command === "hook") return hook().catch(() => {})
   if (command === "save") return saveNow()
+  if (command === "revive") return void (saverRuns() || startSaver())
   if (command === "start") {
     thisSession()
     startSaver()
+    if (IN_CLOUD) await reviveByCommits()
     await saveNow()
     console.log(
       `The saver runs and saves every ${EVERY / 1000} seconds. Run this again when the session was paused for long.`

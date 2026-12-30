@@ -10,7 +10,7 @@
  *
  * Notes, branches and copies that nobody touched for a day are one lane, "leftovers".
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -108,10 +108,7 @@ export async function readRepository(repo) {
     pulls,
     merged: closed
       .filter((pull) => pull.merged_at)
-      .map((pull) => ({
-        branch: pull.head.ref,
-        at: Date.parse(pull.merged_at),
-      })),
+      .map((pull) => pull.head.ref),
     branches: loose,
     issues: issues
       .filter((issue) => !issue.pull_request)
@@ -277,24 +274,30 @@ export function lanesOf({ repositories, saves, claims, notes, copies }, now) {
       byBranch.set(key, made)
     }
   }
-  const merged = repositories.flatMap((repository) => repository.merged)
+  const merged = repositories.flatMap(({ repo, merged: some }) =>
+    some.map((branch) => ({ repo, branch }))
+  )
   for (const note of notes) {
     if (ENDED.test(note.status) || now - note.changedAt > 14 * DAY) continue
-    // Its branch is on main, and nobody wrote about anything after that.
-    if (
-      merged.some(
-        ({ branch, at }) =>
-          note.where.includes(branch) && note.changedAt < at + QUIET
-      )
-    )
-      continue
     const top = note.where || note.text.slice(0, 2000)
     const key = [...byBranch.keys()].find((branch) =>
       top.includes(branch.slice(branch.indexOf(":") + 1))
     )
+    // A branch that is on main already: its notes can still name work that is left.
+    const after =
+      !key && merged.find(({ branch }) => note.where.includes(branch))
+    if (after && !byBranch.has(`${after.repo}:${after.branch}`))
+      byBranch.set(
+        `${after.repo}:${after.branch}`,
+        lane(`after-${after.repo}-${safe(after.branch)}`, {
+          kind: "note",
+          title: `${after.branch} is merged. Which work that its notes name is still open?`,
+          changedAt: 0,
+        })
+      )
     const made =
       lanes.find((l) => l.kind === "session" && note.text.includes(l.id)) ??
-      byBranch.get(key) ??
+      byBranch.get(key || `${after?.repo}:${after?.branch}`) ??
       lane(`note-${safe(note.name)}`, {
         kind: "note",
         title: `${note.name}: ${note.status || "no status"}`,
@@ -582,8 +585,16 @@ export async function take(store, id, session, now = Date.now(), read) {
       `Another session took ${id} a moment ago. Take another lane.`
     )
 
-  const folder = join(WORK, id)
-  rmSync(folder, { recursive: true, force: true })
+  // What is in a folder of a lane can be all there is of somebody's work. So it is never
+  // emptied: a session gets its own folder back, and the next one a new folder.
+  let folder = join(WORK, id)
+  if (
+    claim?.state === "taken" &&
+    claim.session === session &&
+    existsSync(folder)
+  )
+    return `${id} is yours already. Go on in ${folder}. Read ${join(folder, "BRIEF.md")} first.`
+  for (let n = 2; existsSync(folder); n++) folder = join(WORK, `${id}-${n}`)
   mkdirSync(folder, { recursive: true })
   const folders = l?.save ? await restore(store, l.save, folder) : []
   const words = l?.save
