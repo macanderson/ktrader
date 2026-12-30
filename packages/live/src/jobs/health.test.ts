@@ -4,11 +4,13 @@ import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
+import { DATASETS } from "./history"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
 import { blobLike } from "./testing/market"
@@ -27,7 +29,7 @@ beforeEach(async () => {
   for (const job of JOBS)
     await saveRun(store, job, { ts: NOW - MINUTE, failed: null })
   const { load } = fakePast()
-  for (const series of ["KXBTC15M", "KXBTCD"] as const)
+  for (const series of PAST_SERIES)
     while (await advanceTrust(store, series, load, NOW));
   await days(TODAY)
   await copied(NOW - 2 * MINUTE, 100)
@@ -37,7 +39,7 @@ const days = async (through: number): Promise<void> => {
   await store.write(
     "jobs/history.json",
     JSON.stringify({
-      through: { "btc-15m": through, "btc-hourly": through },
+      through: Object.fromEntries(DATASETS.map(({ id }) => [id, through])),
       lockedFrom: {},
     })
   )

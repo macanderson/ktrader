@@ -1,7 +1,9 @@
 /**
- * Finished Bitcoin markets, minute by minute, for the backtester and for rating
- * the rules on what just happened. Prices come from Kalshi's candles, the index
- * from its charts, and our own odds are worked out again as they were then.
+ * Finished markets, minute by minute, for the backtester and for rating the rules
+ * on what just happened: the up-or-down contracts of every coin that is followed,
+ * and Bitcoin's hourly price levels. Prices come from Kalshi's candles, each
+ * coin's index from Kalshi's chart of it, and our own odds are worked out again
+ * as they were then.
  */
 import type { MarketBars, MarketSpec, Price, Side } from "@ktrader/core"
 import { PRICE_ONE } from "@ktrader/core"
@@ -9,33 +11,69 @@ import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { PastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import { createIndexHistory } from "@ktrader/kalshi/chart"
+import {
+  BITCOIN_15M,
+  coinOfTicker,
+  UPDOWN_SERIES,
+  upDownOf,
+} from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketFilter } from "@ktrader/kalshi/rest"
-import { formatMarket, nextEvents } from "@ktrader/kalshi/tickers"
+import { formatMarket, nextEvents, windowMs } from "@ktrader/kalshi/tickers"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-const WINDOW = 15 * MINUTE
 /** What signals may look back on from the open. */
 const MINUTES_BEFORE = 30
 /** The forecast behind our odds needs a day, and Kalshi's weekly maintenance leaves a hole of two hours. */
 const HOURS_BEFORE = 30
-/** Kalshi sends 10,000 candles at a time: 25 windows for the six hours they take. */
-const WINDOWS_TOGETHER = 25
+/** What Kalshi sends at a time. */
+const CANDLES_AT_ONCE = 10_000
+
+/**
+ * How many windows are asked for together. Each of them gets the minutes of all:
+ * 25 windows of 15 minutes take six hours, which makes 9,375 candles.
+ */
+const windowsTogether = (minutes: number): number =>
+  Math.max(1, Math.floor(Math.sqrt(CANDLES_AT_ONCE / minutes)))
 
 export type BarsRest = Pick<
   KalshiRest,
   "markets" | "candles" | "cutoff" | "read"
 >
 
-/** The series that finished markets can be loaded for. */
-export const PAST_SERIES = ["KXBTC15M", "KXBTCD"] as const
-export type PastSeries = (typeof PAST_SERIES)[number]
-/** The time from one close to the next. */
-export const STEPS: Record<PastSeries, number> = {
-  KXBTC15M: WINDOW,
-  KXBTCD: HOUR,
+/** Bitcoin's hourly price levels: the one series of hourly contracts whose past is loaded. */
+const HOURLY = "KXBTCD"
+
+/**
+ * The series that finished markets can be loaded for: Bitcoin's 15-minute
+ * contracts and its hourly levels, then the up-or-down series of every other
+ * coin. Each is learned from by itself.
+ */
+export const PAST_SERIES: readonly string[] = [
+  BITCOIN_15M.series,
+  HOURLY,
+  ...UPDOWN_SERIES.filter((one) => one !== BITCOIN_15M).map(
+    ({ series }) => series
+  ),
+]
+/** One of `PAST_SERIES`. */
+export type PastSeries = string
+
+/** The time from one close of a series to the next. */
+export const stepOf = (series: PastSeries): number => {
+  const upDown = upDownOf(series)
+  return upDown ? windowMs(upDown) : HOUR
+}
+
+/** The coin whose index the markets of a series settle on. */
+function coinOfSeries(series: PastSeries): Coin {
+  const coin = PAST_SERIES.includes(series) ? coinOfTicker(series) : null
+  if (!coin)
+    throw new Error(`${series} is not a series whose past can be loaded.`)
+  return coin
 }
 
 export interface BarsRequest {
@@ -75,7 +113,15 @@ export const RESULT_WAIT_MS = 3 * HOUR
  * result yet are left out. Keep the function: it remembers the charts it has read.
  */
 export function createBarsLoader(rest: BarsRest): BarsLoader {
-  const readIndex = createIndexHistory(rest)
+  /** One reader for each coin, kept: it remembers the charts it has read. */
+  const readers = new Map<string, ReturnType<typeof createIndexHistory>>()
+  const indexOf = (coin: Coin): ReturnType<typeof createIndexHistory> => {
+    const known = readers.get(coin.id)
+    if (known) return known
+    const reader = createIndexHistory(rest, coin)
+    readers.set(coin.id, reader)
+    return reader
+  }
 
   async function readGroup(
     { filter, openTs, closeTs }: Group,
@@ -109,13 +155,14 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
     (await rest.cutoff(signal)).marketsTs
 
   const load: BarsLoader = async (request, signal, onWaiting) => {
+    const coin = coinOfSeries(request.series)
     const groups = groupsIn(request)
     const [first, last] = [groups[0], groups.at(-1)]
     if (!first || !last) return []
     const hours = Math.ceil((last.closeTs - first.openTs) / HOUR) + HOURS_BEFORE
     const marketsTs = await archiveEnd(signal)
     const [index, found] = await Promise.all([
-      readIndex(last.closeTs, hours),
+      indexOf(coin)(last.closeTs, hours),
       Promise.all(
         groups.map((group) =>
           readGroup(group, group.openTs < marketsTs, signal, onWaiting)
@@ -124,7 +171,7 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
     ])
     // A hole for want of an answer would stay in the data for good.
     if (index.failed > 0)
-      throw new Error("Kalshi's chart of the Bitcoin index did not load.")
+      throw new Error(`Kalshi's chart of the ${coin.name} index did not load.`)
 
     const closes = new Map(index.minutes.map(({ ts, close }) => [ts, close]))
     const bars = found
@@ -149,13 +196,11 @@ const UNEXPLAINED_WAIT_MS = HOUR
  * minutes at the pace the jobs keep (`BULK_PACE`), which is nearly all the time a
  * run of learning has. This holds outside Kalshi's archive: see `beginningOf`.
  */
-const AT_ONCE: Record<PastSeries, number> = {
-  KXBTC15M: DAY,
-  KXBTCD: 6 * HOUR,
-}
+const atOnce = (series: PastSeries): number =>
+  series === HOURLY ? 6 * HOUR : DAY
 
 const lastClose = (series: PastSeries, ts: number): number =>
-  Math.floor(ts / STEPS[series]) * STEPS[series]
+  Math.floor(ts / stepOf(series)) * stepOf(series)
 
 /** Where to begin for someone who knows nothing yet, if nothing is in Kalshi's archive. */
 export const startFor = (series: PastSeries, now: number): number =>
@@ -231,9 +276,9 @@ export async function nextBars(
   now: number,
   signal?: AbortSignal
 ): Promise<NextBars | null> {
-  const step = STEPS[series]
+  const step = stepOf(series)
   const newest = lastClose(series, now)
-  const to = Math.min(newest, through + AT_ONCE[series])
+  const to = Math.min(newest, through + atOnce(series))
   if (to <= through) return null
   const waiting = new Set<number>()
   const bars = await load(
@@ -263,13 +308,13 @@ export async function nextBars(
  * ends at 5 PM in New York is skipped: its price levels trade for a day or a week.
  */
 export function openBefore(series: PastSeries, openTs: number): number {
-  let before = openTs - STEPS[series]
-  if (series === "KXBTCD") while (!isPlainHour(before + HOUR)) before -= HOUR
+  let before = openTs - stepOf(series)
+  if (series === HOURLY) while (!isPlainHour(before + HOUR)) before -= HOUR
   return before
 }
 
 function isPlainHour(closeTs: number): boolean {
-  const [next] = nextEvents("KXBTCD", closeTs - 1, 1)
+  const [next] = nextEvents(HOURLY, closeTs - 1, 1)
   return next?.closeTs === closeTs && next.length === "hour"
 }
 
@@ -277,8 +322,9 @@ function isPlainHour(closeTs: number): boolean {
 export function eventsIn(request: BarsRequest): number {
   const { series, from, to } = request
   // A group is one event of the hourly contracts, and many of the short ones.
-  if (series === "KXBTCD") return groupsIn(request).length
-  return Math.max(0, Math.floor(to / WINDOW) - Math.ceil(from / WINDOW) + 1)
+  if (series === HOURLY) return groupsIn(request).length
+  const step = stepOf(series)
+  return Math.max(0, Math.floor(to / step) - Math.ceil(from / step) + 1)
 }
 
 type Finished = MarketSpec & { floorStrike: number; result: Side }
@@ -287,10 +333,11 @@ const isFinished = (spec: MarketSpec): spec is Finished =>
   spec.floorStrike !== null && spec.result !== null
 
 function groupsIn({ series, from, to }: BarsRequest): Group[] {
-  if (series === "KXBTCD") {
+  const upDown = upDownOf(series)
+  if (!upDown) {
     // The 5 PM events trade for a day or a week, which is another game.
     const count = Math.max(0, Math.floor((to - from) / HOUR) + 1)
-    return nextEvents(series, from - 1, count)
+    return nextEvents(HOURLY, from - 1, count)
       .filter(({ length, closeTs }) => length === "hour" && closeTs <= to)
       .map(({ eventTicker, openTs, closeTs }) => ({
         filter: { eventTicker },
@@ -298,16 +345,18 @@ function groupsIn({ series, from, to }: BarsRequest): Group[] {
         closeTs,
       }))
   }
+  const step = windowMs(upDown)
+  const together = windowsTogether(upDown.minutes)
   const groups: Group[] = []
-  let next = Math.ceil(from / WINDOW) * WINDOW
+  let next = Math.ceil(from / step) * step
   while (next <= to) {
-    const openTs = next - WINDOW
+    const openTs = next - step
     const tickers: string[] = []
-    for (; next <= to && tickers.length < WINDOWS_TOGETHER; next += WINDOW)
+    for (; next <= to && tickers.length < together; next += step)
       tickers.push(
         formatMarket({ series, closeTs: next, strike: { kind: "updown" } })
       )
-    groups.push({ filter: { tickers }, openTs, closeTs: next - WINDOW })
+    groups.push({ filter: { tickers }, openTs, closeTs: next - step })
   }
   return groups
 }
@@ -320,10 +369,11 @@ const orZero = (price: Price | undefined): Price =>
   price === undefined || price >= PRICE_ONE ? 0 : price
 
 function barsOf(
-  { ticker, kind, openTs, closeTs, floorStrike, capStrike, result }: Finished,
+  spec: Finished,
   candles: readonly Candle[],
   closes: ReadonlyMap<number, number>
 ): PlainBars {
+  const { ticker, kind, openTs, closeTs, floorStrike, capStrike, result } = spec
   const length = (closeTs - openTs) / MINUTE
   const column = (): Uint16Array => new Uint16Array(length)
   const [bid, ask, low, high] = [column(), column(), column(), column()]
@@ -349,6 +399,9 @@ function barsOf(
     floorStrike,
     capStrike,
     result,
+    // Both are left out for Bitcoin, so that its saved days stay as they are.
+    ...(spec.decimals !== undefined && { decimals: spec.decimals }),
+    ...(spec.coin !== undefined && { coin: spec.coin }),
     stepMs: MINUTE,
     bid,
     ask,

@@ -211,6 +211,9 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(Object.keys(await readLearned(store)).sort()).toEqual([
       "KXBTC15M",
       "KXBTCD",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
     ])
     // The past says that our own odds were right, so they count for something now.
     const { predictions } = await readMinutes(store, START, START)

@@ -1,6 +1,7 @@
 /**
- * Builds the data that backtests run on: finished Bitcoin markets, minute by
- * minute, from Kalshi's public API into private storage.
+ * Builds the data that backtests run on: finished markets, minute by minute, from
+ * Kalshi's public API into private storage. One dataset for the up-or-down
+ * contracts of every coin that is followed, and one for Bitcoin's hourly levels.
  *
  * One shard per dataset and UTC day, saved once the day is over and its results
  * are in. A day is never changed afterwards, so a browser can keep its shard for
@@ -22,6 +23,8 @@ import {
   updateDocument,
 } from "@ktrader/db"
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
+import { BITCOIN, BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
 import { eventsIn, goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
@@ -61,26 +64,36 @@ export interface DatasetPlan extends Pick<
   readsArchive: boolean
 }
 
-const SOURCE =
-  "Kalshi's minute candles: the best bid and ask at the end of every minute, and the highest and lowest trade. Bitcoin is Kalshi's chart of the official index."
+const sourceOf = (coin: string): string =>
+  `Kalshi's minute candles: the best bid and ask at the end of every minute, and the highest and lowest trade. ${coin} is Kalshi's chart of the official index.`
 
+/** The dataset of one series of up-or-down contracts. Its id never changes: runs and saved days are filed under it. */
+const upDownPlan = ({
+  series,
+  coin,
+  minutes,
+  dataset,
+}: UpDownSeries): DatasetPlan => ({
+  id: dataset,
+  title: `${coin.name}, ${minutes} minutes`,
+  kind: "updown",
+  series,
+  readsArchive: true,
+  source: sourceOf(coin.name),
+})
+
+/** Bitcoin's two first, then one for every other series of up-or-down contracts. */
 export const DATASETS: readonly DatasetPlan[] = [
-  {
-    id: "btc-15m",
-    title: "Bitcoin, 15 minutes",
-    kind: "updown",
-    series: "KXBTC15M",
-    readsArchive: true,
-    source: SOURCE,
-  },
+  upDownPlan(BITCOIN_15M),
   {
     id: "btc-hourly",
     title: "Bitcoin, hourly levels",
     kind: "above",
     series: "KXBTCD",
     readsArchive: false,
-    source: SOURCE,
+    source: sourceOf(BITCOIN.name),
   },
+  ...UPDOWN_SERIES.filter((one) => one !== BITCOIN_15M).map(upDownPlan),
 ]
 
 /** "jobs/history.json" */

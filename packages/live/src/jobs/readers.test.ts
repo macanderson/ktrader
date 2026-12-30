@@ -255,7 +255,13 @@ describe("the readers, after the jobs have run", () => {
   it("loadWeights leaves out every night that rests on sealed markets", async () => {
     const first = Date.UTC(2026, 11, 6)
     const sealed = await loadWeights(store, OPENED - 1)
-    expect(sealed.map(({ series }) => series)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(sealed.map(({ series }) => series)).toEqual([
+      "KXBTC15M",
+      "KXBTCD",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
+    ])
     const [windows, hours] = sealed
     // Learning went on all the time. Shown is what was known before the seal.
     expect(windows?.nights.length).toBeGreaterThan(0)
@@ -336,6 +342,9 @@ describe("the readers, after the jobs have run", () => {
     expect(datasets.map(({ manifest }) => manifest.info.id)).toEqual([
       "btc-15m",
       "btc-hourly",
+      "eth-15m",
+      "sol-15m",
+      "xrp-15m",
     ])
     // Nothing is held back: up to the last full day.
     expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 28))
@@ -353,7 +362,13 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far every job has come", async () => {
     const fresh = await loadFreshness(store)
     expect(fresh.news).toBe(END)
-    expect(Object.keys(fresh.learned)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(Object.keys(fresh.learned)).toEqual([
+      "KXBTC15M",
+      "KXBTCD",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
+    ])
     for (const through of Object.values(fresh.learned)) {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
       expect(through).toBeLessThanOrEqual(END)
@@ -361,12 +376,21 @@ describe("the readers, after the jobs have run", () => {
     expect(fresh.datasets).toEqual({
       "btc-15m": Date.UTC(2026, 11, 28),
       "btc-hourly": Date.UTC(2026, 11, 28),
+      "eth-15m": Date.UTC(2026, 11, 28),
+      "sol-15m": Date.UTC(2026, 11, 28),
+      "xrp-15m": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
 
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
-      learned: { KXBTC15M: null, KXBTCD: null },
+      learned: {
+        KXBTC15M: null,
+        KXBTCD: null,
+        KXETH15M: null,
+        KXSOL15M: null,
+        KXXRP15M: null,
+      },
       datasets: {},
       archive: {},
     })

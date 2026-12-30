@@ -51,9 +51,13 @@ describe("learn", () => {
     expect(first).toMatchObject({ state: "up_to_date", problem: null })
     // A day at a time: 45 of them for the first series alone.
     expect(first.steps).toBeGreaterThan(45)
+    // Every series by itself: a coin learns from its own contracts only.
     expect(Object.keys(await readLearned(store)).sort()).toEqual([
       "KXBTC15M",
       "KXBTCD",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
     ])
     for (const series of PAST_SERIES)
       expect(await readStrategies(store, viewer, series)).not.toBeNull()
