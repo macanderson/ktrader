@@ -474,9 +474,9 @@ describe("a bot on its way back", () => {
 describe("what the exchange holds", () => {
   /**
    * A bot on real money that bought what was on offer. Then one more contract was
-   * bought by hand on the same account, the run ended over the difference, and the
-   * books took what the exchange holds. `odds` are those of YES that the rule sees:
-   * with them, the bot's own order has an edge to measure.
+   * bought by hand on the same account, and the books took what the exchange holds.
+   * The run goes on. `odds` are those of YES that the rule sees: with them, the bot's
+   * own order has an edge to measure.
    */
   async function withHandTrade(odds: number | null = null) {
     const desk = await setUp("real")
