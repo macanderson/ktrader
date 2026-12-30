@@ -13,6 +13,8 @@ import type {
   Order,
   RiskLimits,
 } from "@ktrader/core"
+import { readSpeed } from "@ktrader/core/records/speed"
+import type { SpeedCounts } from "@ktrader/core/records/speed"
 import { readCounts } from "@ktrader/core/records/turn-counts"
 import type { TurnCounts } from "@ktrader/core/records/turn-counts"
 import { openPositions, totalPnl } from "@ktrader/core/risk/account"
@@ -101,6 +103,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
   counts: TurnCounts | null
+  /** How late the numbers of its turns were. Null before the first measure. */
+  speed: SpeedCounts | null
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
@@ -119,7 +123,8 @@ type Unread = Record<
   | "signalOf"
   | "groups"
   | "edge"
-  | "counts",
+  | "counts"
+  | "speed",
   unknown
 >
 
@@ -276,6 +281,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       groups: listOf(more.groups, isText),
       edge: edgeBooksOf(more.edge),
       counts: readCounts(more.counts),
+      speed: readSpeed(more.speed),
     },
     lost:
       orders.length +

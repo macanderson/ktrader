@@ -282,6 +282,26 @@ export function createEngine(inputs: EngineInputs): Engine {
       if (!hadOdds || !chart.points.has(ts)) draw(window, ts)
   }
 
+  /** How late the numbers were that a decision at `now` rests on. */
+  function lateness(
+    ticker: string,
+    fair: FairValue | null,
+    now: number
+  ): Pick<MarketView, "indexDelayMs" | "minuteAgeMs"> {
+    const quote = quotes.get(ticker)
+    const minute = price.volatility(now + indexAheadMs)?.last
+    const isProven = (dated: Pick<Quote, "provenTs">): boolean =>
+      dated.provenTs !== 0
+    return {
+      // Both moments were put on our clock by the same comparison, so its error drops out.
+      indexDelayMs:
+        fair && quote && isProven(fair) && isProven(quote)
+          ? Math.round(confirmedTs(quote) - confirmedTs(fair))
+          : null,
+      minuteAgeMs: fair && minute ? Math.round(fair.ts - minute.ts) : null,
+    }
+  }
+
   /** @param now By the clock of the index. */
   function indexAt(now: number): IndexView | null {
     const reading = price.latest(now)
@@ -563,6 +583,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         bidQty: quote?.bidQty ?? 0,
         askQty: quote?.askQty ?? 0,
         quoteAgeMs: quote ? quoteAge(quote, now) : Infinity,
+        ...lateness(ticker, view.fair, now),
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
         lastWindowSd,

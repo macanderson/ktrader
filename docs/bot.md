@@ -270,6 +270,7 @@ The fields the page needs most:
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
 | `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
+| `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -382,11 +383,11 @@ everything on the page is about that one. The status and its numbers stay at the
 Below it one of three tabs is open. The address keeps the bot and the tab
 (`?side=paper&tab=history`), and changing the bot keeps the tab.
 
-| Tab     | Holds                                                                                                        |
-| ------- | ------------------------------------------------------------------------------------------------------------ |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys      |
-| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands            |
-| Setup   | What the owner decides: the 90-day run, the trading settings, the strategy, the limits, how far each stop is |
+| Tab     | Holds                                                                                                                   |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is |
+| History | What is over: the trade record, every run, profit, orders, the signal log, the live log, commands                       |
+| Setup   | What the owner decides: the 90-day run, the trading settings, the strategy, the limits, how far each stop is            |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
 `apps/web/components/strategy-results` names the version that this bot trades and shows
@@ -410,6 +411,30 @@ buys, and the page then shows the command that updates it.
 looks it took, how many bought, what became of the orders, and every reason with its
 number. Orders and trades have their own numbers there, because 13 orders in one market are
 one trade.
+
+**How fast it is** shows how late the bot's numbers were when it decided, from
+`status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
+slowest tenth of the last 24 hours, and one sentence names the slowest step.
+
+| Name                                   | Measures                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `index`                                | How far the index was behind the price. `indexDelayMs` of a decision, with one that was ahead counted as zero |
+| `minute`                               | How old the newest minute in the forecast was. `minuteAgeMs` of a decision                                    |
+| `decided`, `saved`, `sent`, `answered` | The steps of an order, each from the end of the one before. A step that was not measured has no row           |
+
+`indexDelayMs` is the moment up to which the bot knows the contract's price to be right,
+less the time of the newest index reading in the odds. Both are put on the bot's clock by
+the same comparison with Kalshi, so an error of that clock drops out. It is below zero when
+the index is ahead. `minuteAgeMs` goes from the end of the newest minute in the forecast to
+that reading. A turn comes right after a minute has ended, so near 0 seconds this minute is
+in the forecast, and near 59 seconds it is missing.
+
+Both are taken at the look that decides. They stand in the `signal` line of the log and in
+each of `status.turns`. The counts have every turn in which the rule looked at the market,
+bought or not. A rule without turns looks all the time, so only its looks that send an
+order are counted. A strategy of several is counted for itself. The counts are part of the
+books, so a restart goes on with them. The server's health file has them too
+(docs/bot-on-aws.md).
 
 **Prices of another contract are never mixed in.** Practice prices carry another
 ticker, so on `?practice` the Live tab says that it has no live prices.
@@ -601,15 +626,15 @@ without gaps. `prev` is the hash of the line before, 64 zeros for the first.
 fixed order. So a line cannot be changed, removed or moved without breaking
 every line after it.
 
-| Line     | Written                                             | Holds                                                                     |
-| -------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
-| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits     |
-| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, the order |
-| `limits` | when the limits change during a run                 | run id, the limits from here on                                           |
-| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                     |
-| `order`  | when a signal's order is over                       | how it ended and how much filled                                          |
-| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                           |
-| `stop`   | when a run ends                                     | the reason and a sentence                                                 |
+| Line     | Written                                             | Holds                                                                                             |
+| -------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                             |
+| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how late the index was, the order |
+| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                   |
+| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                             |
+| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                  |
+| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                   |
+| `stop`   | when a run ends                                     | the reason and a sentence                                                                         |
 
 A `fill` line can come after the `order` line of its order, when the exchange tells
 of a trade late. A quote more than five seconds older than its moment is not written

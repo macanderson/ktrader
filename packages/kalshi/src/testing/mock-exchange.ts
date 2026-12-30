@@ -303,9 +303,16 @@ export class MockExchange {
 
   /**
    * A reading of the Bitcoin index, or of another coin's when `id` names it. Like
-   * Kalshi, it goes only to those who asked for that index.
+   * Kalshi, it goes only to those who asked for that index. `asked` is the name they
+   * asked for, when the reading comes under another one.
    */
-  index(value: number, ts = this.now(), id = "BRTI", decimals = 2): void {
+  index(
+    value: number,
+    ts = this.now(),
+    id = "BRTI",
+    decimals = 2,
+    asked = id
+  ): void {
     const msg = {
       index_id: id,
       received_at: new Date(this.now()).toISOString(),
@@ -317,7 +324,7 @@ export class MockExchange {
       }),
     }
     for (const client of this.clients)
-      if (client.channels.get("cfbenchmarks_value")?.indexes.has(id))
+      if (client.channels.get("cfbenchmarks_value")?.indexes.has(asked))
         this.deliver(client, "cfbenchmarks_value", "cfbenchmarks_value", msg)
   }
 

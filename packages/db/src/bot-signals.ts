@@ -166,6 +166,8 @@ export const isSignalLine = byKind<SignalLine>({
     model: orNull(isOdds),
     blended: orNull(isOdds),
     index: orNull(isNumber),
+    indexDelayMs: orMissing(isInteger),
+    minuteAgeMs: orMissing(isInteger),
     order: orNull(isSent),
     refused: orNull(isText),
   },

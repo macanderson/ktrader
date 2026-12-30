@@ -9,6 +9,7 @@ import {
   INDEX_IDS,
   inMaintenance,
   KRAKEN_SYMBOLS,
+  maintenanceBetween,
 } from "./families"
 
 describe("what is recorded", () => {
@@ -72,6 +73,22 @@ describe("Kalshi's weekly maintenance", () => {
   it("is on no other day", () => {
     expect(inMaintenance(Date.parse("2027-01-06T08:30:00Z"))).toBe(false)
     expect(inMaintenance(Date.parse("2027-01-08T08:30:00Z"))).toBe(false)
+  })
+
+  it("is the same as stretches, in winter and in summer", () => {
+    for (const [day, start, end] of [
+      ["2027-01-07", "07:55", "10:05"],
+      ["2027-07-08", "06:55", "09:05"],
+    ] as const) {
+      const at = (time: string): number => Date.parse(`${day}T${time}:00Z`)
+      const midnight = at("00:00")
+      const windows = maintenanceBetween(midnight, midnight + 86_400_000)
+      expect(windows).toEqual([{ start: at(start), end: at(end) }])
+      for (let ts = midnight; ts < midnight + 86_400_000; ts += 60_000)
+        expect(inMaintenance(ts)).toBe(ts >= at(start) && ts < at(end))
+    }
+    const tuesday = Date.parse("2027-01-05T00:00:00Z")
+    expect(maintenanceBetween(tuesday, tuesday + 86_400_000)).toEqual([])
   })
 
   it("follows New York through the change of the clocks", () => {

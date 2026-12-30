@@ -35,6 +35,7 @@ import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
+import type { SpeedReport } from "./records/speed"
 import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
@@ -816,6 +817,8 @@ export interface BotStatusDetails {
   turns?: BotTurn[]
   /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
   counts?: TurnReport
+  /** How late the numbers were that its turns were decided on, for the last day. */
+  speed?: SpeedReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
@@ -842,6 +845,9 @@ export interface EdgeStatus extends EdgeReading {
 export interface BotTurn extends TurnReading {
   /** Why the order that the rule wanted was not sent. Null when it was sent, or when the rule wanted none. */
   refused: string | null
+  /** How late its numbers were, as `MarketView` has it. Left out while nobody can tell, and by an older bot. */
+  indexDelayMs?: number
+  minuteAgeMs?: number
 }
 
 /** Turns in the status: those of one window, and a few of the one before. */
@@ -1038,6 +1044,10 @@ export type SignalLine =
       blended: number | null
       /** Bitcoin at that moment. */
       index: number | null
+      /** How far the index in the odds was behind the quote, as `MarketView` has it. Below zero when it was ahead. This and the next are left out while nobody can tell, and by an older bot. */
+      indexDelayMs?: number
+      /** From the end of the newest minute in the forecast to that reading of the index. */
+      minuteAgeMs?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

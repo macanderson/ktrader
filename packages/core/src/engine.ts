@@ -34,6 +34,19 @@ export interface MarketView {
   askQty: Qty
   /** Milliseconds since the quote was last known to be right, not since it last changed. */
   quoteAgeMs: number
+  /**
+   * How far the index is behind the price: the moment up to which the price is known
+   * to be right, less the time of the newest index reading in the odds. Below zero
+   * when the index is ahead. Null while nobody can tell, and left out where nobody
+   * measures it.
+   */
+  indexDelayMs?: number | null
+  /**
+   * From the end of the newest minute in the forecast to that reading. At a look right
+   * after a minute has ended, near zero means that this minute is in the forecast, and
+   * near 59 seconds that it is missing. Null and left out like the delay.
+   */
+  minuteAgeMs?: number | null
   /** Odds of YES, 0 to 1. Null when there is no answer yet. */
   model: number | null
   blended: number | null

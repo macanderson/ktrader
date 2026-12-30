@@ -128,7 +128,7 @@ const draft = (
   schemaVersion: body.schemaVersion,
   contentHash: contentHash(body),
   contractTypeId: body.contractTypeId,
-  minEngineVersion: ENGINE_VERSION,
+  minEngineVersion: engineNeeded(body),
   publishedTs: null,
   withdrawnTs: null,
 })

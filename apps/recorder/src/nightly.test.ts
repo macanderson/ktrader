@@ -7,9 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import type { Manifest } from "./archive"
 import { DAY, dayStart, HOUR, MINUTE, nightlyName } from "./format"
 import type { Line } from "./format"
-import { runNightly, span } from "./nightly"
+import { gapFindings, runNightly, span } from "./nightly"
 import type { NightlyOptions, NightlyReport } from "./nightly"
 import { unsafeIn } from "./notify"
+import { hourCounter } from "./pack"
 import type { GapStat } from "./pack"
 import { fakeRest } from "./testing/fake-rest"
 import type { FakeMarket, FakeRest } from "./testing/fake-rest"
@@ -470,50 +471,6 @@ describe("what the line says is missing", () => {
     )
   })
 
-  it("does not count as lost what another gap covers during the maintenance", async () => {
-    const { report } = await check({
-      manifest: entriesOf(FAMILY, (entry) => {
-        if (entry.hour === hourOfDay(8) && entry.stats)
-          entry.stats.gaps = [
-            gap("m", T + 8 * HOUR, T + 10 * HOUR, "maintenance"),
-            gap("a", T + 8 * HOUR + 5_000, T + 10 * HOUR),
-            gap("b", T + 9 * HOUR, T + 9 * HOUR, "sequence gap", "X"),
-          ]
-      }),
-    })
-    expect(report.complete).toBe(true)
-    expect(report.line).toContain(
-      "Expected: KXBTC15M: 2 h 0 min of Kalshi's weekly maintenance."
-    )
-  })
-
-  it("counts what was lost before and after the maintenance", async () => {
-    const { report } = await check({
-      manifest: entriesOf(FAMILY, (entry) => {
-        if (entry.hour === hourOfDay(8) && entry.stats)
-          entry.stats.gaps = [
-            gap("a", T + 8 * HOUR - 2 * MINUTE, T + 10 * HOUR + 3 * MINUTE),
-            gap("m", T + 8 * HOUR, T + 10 * HOUR, "maintenance"),
-          ]
-      }),
-    })
-    expect(report.complete).toBe(false)
-    expect(report.line).toContain("KXBTC15M: 2 gaps, 5 min (lost connection)")
-  })
-
-  it("lets the maintenance of one part excuse nothing in the rest", async () => {
-    const { report } = await check({
-      manifest: entriesOf(FAMILY, (entry) => {
-        if (entry.hour === hourOfDay(8) && entry.stats)
-          entry.stats.gaps = [
-            gap("m", T + 8 * HOUR, T + 9 * HOUR, "maintenance", "news"),
-            gap("a", T + 8 * HOUR, T + 8 * HOUR + 4 * MINUTE),
-          ]
-      }),
-    })
-    expect(report.line).toContain("KXBTC15M: 1 gap, 4 min (lost connection)")
-  })
-
   it("counts the markets that only Kalshi knows, and those that only the recorder knows", async () => {
     const { report } = await check({
       rest: ({ markets }) => {
@@ -768,5 +725,59 @@ describe("writing a length of time", () => {
     [2 * HOUR + 3 * MINUTE, "2 h 3 min"],
   ])("%d ms is %s", (ms, text) => {
     expect(span(ms)).toBe(text)
+  })
+})
+
+describe("other gaps around Kalshi's weekly maintenance", () => {
+  // 7 January 2027 is a Thursday. The maintenance is from 08:00 to 10:00 UTC,
+  // with five minutes on each side.
+  const thursday = dayStart("2027-01-07")
+  const at = (hour: number, minute = 0): number =>
+    thursday + hour * HOUR + minute * MINUTE
+  const stats = hourCounter("2027-01-07T08").done()
+  const found = (...gaps: GapStat[]) => {
+    const { finding, note } = gapFindings(
+      FAMILY,
+      [{ hour: "2027-01-07T08", stats: { ...stats, gaps } }],
+      thursday,
+      thursday + DAY
+    )
+    return { lost: finding?.text ?? null, note }
+  }
+  const NOTE = "KXBTC15M: 2 h 0 min of Kalshi's weekly maintenance"
+
+  it("counts nothing as lost while the maintenance lasts", () => {
+    expect(
+      found(
+        gap("m", at(8), at(10), "maintenance"),
+        gap("a", at(8, 1), at(10)),
+        gap("b", at(9), at(9), "sequence gap", "X")
+      )
+    ).toEqual({ lost: null, note: NOTE })
+  })
+
+  it("counts what was lost before and after it", () => {
+    expect(
+      found(
+        gap("a", at(7, 53), at(10, 8)),
+        gap("m", at(7, 55), at(10, 8), "maintenance")
+      ).lost
+    ).toBe("2 gaps, 5 min (lost connection)")
+  })
+
+  it("counts hours without data after Kalshi came back, also while the first gap is still open", () => {
+    expect(
+      found(gap("m", at(8), at(14), "maintenance"), gap("a", at(10, 6), at(14)))
+        .lost
+    ).toBe("1 gap, 3 h 54 min (lost connection)")
+  })
+
+  it("lets the maintenance of one part excuse nothing in the rest", () => {
+    expect(
+      found(
+        gap("m", at(8), at(9), "maintenance", "news"),
+        gap("a", at(8), at(8, 4))
+      ).lost
+    ).toBe("1 gap, 4 min (lost connection)")
   })
 })

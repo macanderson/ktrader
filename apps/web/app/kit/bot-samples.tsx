@@ -3,6 +3,7 @@
  * was sent: the buttons open their dialogs, and every command is answered
  * with a no.
  */
+import type { SpeedReport } from "@ktrader/core/records/speed"
 import type { TurnReport } from "@ktrader/core/records/turn-counts"
 import type {
   BotControl,
@@ -70,6 +71,14 @@ const TICKER = position?.ticker ?? ""
 const CLOSE = SAMPLE_NOW + 6 * MINUTE + 42 * SECOND
 
 /** A day of looks, most of them at a fair price. */
+const SPEED: SpeedReport = {
+  sinceTs: SAMPLE_NOW - 26 * 60 * MINUTE,
+  day: {
+    index: { count: 1_248, middleMs: 600, slowMs: 1_400 },
+    minute: { count: 1_248, middleMs: 0, slowMs: 59_000 },
+  },
+}
+
 const COUNTS: TurnReport = {
   sinceTs: SAMPLE_NOW - 26 * 60 * MINUTE,
   today: {
@@ -486,7 +495,7 @@ function botSample({
       ...status,
       rule: { checksum: CHECKSUM, counted: false },
       turns,
-      ...(turns.length > 0 && { counts: COUNTS }),
+      ...(turns.length > 0 && { counts: COUNTS, speed: SPEED }),
       signals: head,
       money: DEFAULT_MONEY,
       // The bot reads shares of the account, and says what it measured of its strategy.

@@ -49,6 +49,7 @@ export const LIMITS: RiskLimits = {
 }
 
 type View = Omit<MarketView, "position" | "orders">
+type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs">
 
 /**
  * Stands in for the live engine: it shows a rule the prices it was told, as old
@@ -64,6 +65,7 @@ export function plainEngine() {
   const middles = new Map<string, { ts: number; mid: number }[]>()
   const indexes: { ts: number; value: number }[] = []
   const odds = new Map<string, { model: number; blended: number }>()
+  let late: Lateness = {}
   const engine: Pick<Engine, "push" | "view"> = {
     push(event) {
       if (event.type === "hello") quotes.clear()
@@ -99,6 +101,7 @@ export function plainEngine() {
         blended: known?.blended ?? null,
         lastWindowSd: null,
         newsWindow: false,
+        ...late,
         past: {
           mid: (ago) =>
             before(middles.get(ticker) ?? [], now - ago * 1_000)?.mid ?? null,
@@ -113,6 +116,10 @@ export function plainEngine() {
     /** Sets the odds of YES that a rule sees on one market. */
     setOdds: (ticker: string, model: number, blended = model): void => {
       odds.set(ticker, { model, blended })
+    },
+    /** Sets how late the numbers are that a rule sees from now on. */
+    setLate: (numbers: Lateness): void => {
+      late = numbers
     },
   }
 }
@@ -153,6 +160,8 @@ export interface Bench {
     leased: boolean
   }[]
   setOdds(ticker: string, model: number, blended?: number): void
+  /** How late the numbers are that a rule sees from now on. */
+  setLate(numbers: Lateness): void
   /** A trader on this store. Everything a test does not set is as a paper bot has it. */
   trader(holder: string, options?: Partial<TraderOptions>): Trader
   /** The process of this trader is gone without a word: it hears nothing and looks at nothing from now on. */
@@ -179,7 +188,7 @@ export interface Bench {
 
 export function bench(start = OPEN + 60_000): Bench {
   const store = memoryStore()
-  const { engine, setOdds } = plainEngine()
+  const { engine, setOdds, setLate } = plainEngine()
   const traders: Trader[] = []
   const gateways: PaperGateway[] = []
   const trail: string[] = []
@@ -268,6 +277,7 @@ export function bench(start = OPEN + 60_000): Bench {
     trail,
     sends,
     setOdds,
+    setLate,
     trader(holder, options = {}) {
       const trader = fedWith(engine, {
         store,

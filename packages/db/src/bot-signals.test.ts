@@ -13,6 +13,7 @@ import {
   chainSignal,
   checkSignalLog,
   checkSignals,
+  isSignalLine,
   type LogTail,
   NO_SIGNALS,
   readSignalLines,
@@ -324,6 +325,23 @@ describe("the chain of the signal log", () => {
       at: 2,
       problem: "Line 2 is damaged: it is not a signal line.",
     })
+  })
+
+  it("takes lines from before and after the bot measured how late the index was, and finds a changed measure", () => {
+    const old = signal(1)
+    const late = { ...signal(2), indexDelayMs: -140, minuteAgeMs: 59_000 }
+    const first = chainSignal(NO_SIGNALS, old)
+    const second = chainSignal(first, late)
+    const entries = [first, second]
+    expect(checkSignals(entries, headOf(entries)).ok).toBe(true)
+    const faster = { ...second, line: { ...late, indexDelayMs: 0 } }
+    expect(checkSignals([first, faster], headOf(entries))).toMatchObject({
+      ok: false,
+      at: 2,
+    })
+    expect(isSignalLine(late)).toBe(true)
+    expect(isSignalLine({ ...late, indexDelayMs: "late" })).toBe(false)
+    expect(isSignalLine({ ...late, minuteAgeMs: 0.5 })).toBe(false)
   })
 
   it("finds a log that was written anew from some line on", () => {

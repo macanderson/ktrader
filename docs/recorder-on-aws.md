@@ -158,24 +158,69 @@ put both jobs back into `apps/web/vercel.json` and deploy. Do it soon after the
 switch or at the start of a day. While `recordings/server/health.json` lies in
 the Blob store, the health page keeps talking about the server: delete it.
 
+## New versions
+
+A merge that changes the recorder reaches the server by itself. Any other merge restarts
+nothing.
+
+1. When a commit on `main` has passed every check, CI pushes the recorder's image to
+   `ghcr.io/macanderson/ktrader-recorder`. An image that is there is the proof that its
+   commit passed. GitHub gets no access to AWS. Fetching a public image costs nothing.
+2. Each image has two names: `<commit>`, and `<commit>-<code>`. The code is a hash of the
+   recorder joined with everything it loads into one program, and of how the server starts
+   it (`apps/recorder/deploy/code.mjs`). A test, a page of the docs, or a change to a shared
+   package that the recorder does not use leaves it as it is.
+3. Once a minute the server looks at `main` (`ktrader-recorder-releases.timer`). It asks
+   whether the newest commit that passed has the code that runs here. When it has, there is
+   nothing to fetch. When it has not, the server fetches the image.
+4. The new version first reads this server's settings, while the old one goes on. When it
+   does not accept them, the old one is never stopped.
+5. It starts in the second minute after a five-minute mark, when no contract opens or
+   closes. The old one ends first, because two would write the same files. That leaves a
+   gap of some seconds. The recorder writes it down as one, with the cause `restart`, and
+   reads every order book again.
+6. The server watches the new version for a little over a minute. It has to record, and it
+   has to be healthy when the old one was. Otherwise the old one is started again, before
+   the next five-minute mark. That version is not tried again, and the next one is.
+
+A recorder that somebody has stopped stays stopped. The bot and the recorder use the same
+folder and the same lock, so only one of them changes its version at a time.
+
+**Once, to switch it on**, after the first image is there (on GitHub, the job "Hand the
+recorder's image to its server" of the newest run on `main`):
+
+1. Make the image public, because the server fetches it without a login: on GitHub, the
+   package `ktrader-recorder`, Package settings, Change visibility. Until then CI warns
+   about it, and so does the server's log.
+2. On the server, bring the recorder to a commit that has these scripts. This restarts it,
+   so do it in a quiet minute:
+
+   ```bash
+   sudo ktrader-recorder update <commit>
+   ```
+
+   It is done when it says `ktrader-recorder: updated.`
+
+**When nothing new arrives**, `sudo ktrader-recorder status` says which version runs, what
+waits or was refused, and what the last looks found.
+
+**By hand**, `sudo ktrader-recorder update <commit>` takes any commit that is on `main`. It
+restarts the recorder at once and looks after it in the same way. Whoever goes back to an
+older commit stays there until something newer than the version they left is merged. The
+same command tries a version again that did not work.
+
+Do not change `Commit` or `ImageId` in the stack for this. The first restarts
+the server without updating it, the second replaces it.
+
 ## Later
 
 A change to the bucket in `apps/recorder/deploy/aws/stack.yaml` reaches AWS only
 when the stack is updated. Make a change set first and read it. Keep `Commit` and
-`ImageId` as they are ("Use existing value"), and `AlarmEmail` too once it is set:
+`ImageId` as they are ("Use existing value"), and both alarm addresses too once they are set:
 an empty one removes the alarm. For a change to the bucket it may list
 `Recordings` and `RecordingsPolicy` with `Replacement: False` and nothing else.
 If it lists `Server`, stop: the recorder is running there, and the paper bot may be too
 (`docs/bot-on-aws.md`).
-
-A new version of the code, a commit that is on `main`:
-
-```bash
-sudo ktrader-recorder update <commit>
-```
-
-Do not change `Commit` or `ImageId` in the stack for this. The first restarts
-the server without updating it, the second replaces it.
 
 After changing a parameter, `sudo systemctl restart ktrader-recorder`. Security
 updates of the system: `sudo dnf upgrade --releasever=latest`, then a restart

@@ -108,8 +108,8 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true }))
 
 /** What the program in the container says at the next look. */
-function answer(messages, memory = { seen: messages.length }) {
-  writeFileSync(at("answer"), JSON.stringify({ memory, messages }))
+function answer(messages, memory = { seen: messages.length }, more = {}) {
+  writeFileSync(at("answer"), JSON.stringify({ memory, messages, ...more }))
 }
 const message = (id) => ({ id, subject: `About ${id}`, text: `All of ${id}.` })
 
@@ -343,6 +343,23 @@ describe("the health of the jobs and the recorder", () => {
     assert.deepEqual(health().jobs, { status: 502, body: null })
   })
 
+  it("stands next to how fast the bots are", () => {
+    const index = { count: 3, middleMs: 400, slowMs: 2_100 }
+    const speed = { real: { sinceTs: 1, day: { index } }, paper: null }
+    answer([], undefined, { speed })
+    assert.equal(run().status, 0)
+    assert.deepEqual(health().speed, speed)
+  })
+
+  it("gets along with a version of the bot that does not say how fast it is", () => {
+    assert.equal(run().status, 0)
+    assert.equal(health().speed, null)
+    writeFileSync(at("answer"), "The bot's last sign of life is 9 seconds old.")
+    wait()
+    assert.equal(run().status, 0)
+    assert.equal(health().speed, null)
+  })
+
   it("asks a live recorder on the same server itself, without the web app", () => {
     says(
       "own-recorder",
@@ -426,7 +443,14 @@ describe("the folder that the bot and the recorder share", () => {
       read(`apps/${app}/deploy/aws/ktrader-${app}.sh`)
     )
     assert.equal(lock.exec(recorder)?.[1], lock.exec(bot)?.[1])
-    for (const script of [bot, recorder])
-      assert.match(script, /take_turn\n\s+git -C "\$CODE" checkout/)
+    for (const script of [bot, recorder]) {
+      const [update = ""] = /^update\)\n[^]*?^ {2};;$/m.exec(script) ?? []
+      const [turn, checkout] = [
+        "\n  take_turn\n",
+        '\n  git -C "$CODE" checkout',
+      ].map((step) => update.indexOf(step))
+      // The lock comes first, whatever is asked between the two.
+      assert.ok(turn > 0 && checkout > turn)
+    }
   })
 })
