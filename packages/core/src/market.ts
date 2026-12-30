@@ -251,6 +251,20 @@ export const isOlder = (quote: Quote, last: Quote): boolean =>
     ? quote.ts < last.ts
     : confirmedTs(quote) < confirmedTs(last)
 
+/** A wrong date that is less than this ahead is let stand. It has passed as soon. */
+const MISDATED_MS = 5_000
+
+/**
+ * Whether `last` has a wrong date: `next` was known to be right later, by our own clock,
+ * and yet its time is far earlier. Kalshi can date a message in the future, and at its word
+ * nothing after it would count as newer until then.
+ */
+export const isMisdated = (
+  last: Pick<Quote, "ts" | "provenTs">,
+  next: Pick<Quote, "ts" | "provenTs">
+): boolean =>
+  last.ts - next.ts > MISDATED_MS && confirmedTs(next) >= confirmedTs(last)
+
 /** Best prices further apart than this, 10¢, belong to an almost empty book. Their middle is not a price. */
 const WIDEST_SPREAD: Price = 1_000
 

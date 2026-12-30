@@ -5,6 +5,7 @@ import {
   endingProblem,
   impliedOdds,
   isEnding,
+  isMisdated,
   isOlder,
   isSamePrice,
   oldestQuoteAge,
@@ -89,6 +90,20 @@ describe("the age of a price", () => {
     // One of each: Kalshi's clock is 5 seconds behind, and its price is the newer one.
     expect(isOlder(at(NOW - 5_000, NOW), at(NOW - 100))).toBe(false)
     expect(isOlder(at(NOW - 100), at(NOW - 5_000, NOW))).toBe(true)
+  })
+
+  it("tells a wrong date from a late price by our own clock", () => {
+    const AHEAD = 10 * 60_000
+    const wrong = at(NOW + AHEAD, NOW)
+    expect(isMisdated(wrong, at(NOW + 200, NOW + 200))).toBe(true)
+    // Nothing newer is proven yet, as in the first second of a line.
+    expect(isMisdated(wrong, at(NOW, NOW))).toBe(true)
+    // The later one came first: what follows is simply old.
+    expect(isMisdated(wrong, at(NOW - 100, NOW - 100))).toBe(false)
+    // This has passed by itself as soon as anybody would notice.
+    expect(isMisdated(at(NOW + 5_000, NOW), at(NOW, NOW))).toBe(false)
+    // Without a second time the first one is all there is.
+    expect(isMisdated(at(NOW + AHEAD), at(NOW))).toBe(false)
   })
 })
 

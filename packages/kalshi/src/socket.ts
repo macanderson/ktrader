@@ -63,6 +63,8 @@ const QUIET = 12 * SECOND
 const LATE = 1.5 * SECOND
 /** The index comes once a second. */
 const INDEX_QUIET = 5 * SECOND
+/** The clock of the index may be this far ahead of the one that dates Kalshi's messages. A reading from further ahead has a wrong date. */
+const INDEX_AHEAD = 5 * SECOND
 /** A trade can be published a moment after it was made. */
 const TRADE_OVERLAP = 2 * SECOND
 
@@ -340,12 +342,17 @@ export class KalshiSocket {
           const id = optional(readText, asRow(msg, INDEX), "index_id")
           if (id !== null && id !== this.indexId) return
           const reading = indexTickFrom(msg)
-          // The same reading once more, as after a new start of the channel.
-          if (this.index && reading.ts <= this.index.tick.ts) return
           // No reading is newer than the message that brought it, whatever it says itself.
-          const provenTs =
-            this.connection.dated(Math.min(reading.ts, sentTs ?? Infinity)) ?? 0
-          const tick = { ...reading, provenTs }
+          // At its word, one from the future would stop all the later ones until its date has passed.
+          const mostTs = sentTs ?? Infinity
+          const ts =
+            reading.ts > mostTs + INDEX_AHEAD
+              ? Math.floor(mostTs / SECOND) * SECOND
+              : reading.ts
+          // The same reading once more, as after a new start of the channel.
+          if (this.index && ts <= this.index.tick.ts) return
+          const provenTs = this.connection.dated(Math.min(ts, mostTs)) ?? 0
+          const tick = { ...reading, ts, provenTs }
           this.index = { tick, setBacks: this.connection.setBacks }
           this.indexDelayMs =
             provenTs === 0 ? null : Math.max(0, this.now() - provenTs)

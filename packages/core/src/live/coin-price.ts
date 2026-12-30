@@ -49,7 +49,7 @@ export interface CoinPrice {
   add(tick: IndexTick): boolean
   /** Adds a longer history, oldest first. Minutes seen here are kept if they ended later or were measured by official readings. */
   addHistory(closes: readonly MinuteClose[]): void
-  /** Forgets our own estimates, because the clock that dated them was set back. Finished minutes stay. */
+  /** Forgets our own estimates, because the clock that dated them was wrong. Finished minutes stay, but for those that the next reading finds in the future. */
   dropEstimates(): void
   /** The reading that counts at `ts`: the newest official one, or our own estimate once the official index has been silent for too long. */
   latest(ts: number): IndexTick | null
@@ -204,9 +204,17 @@ export function createCoinPrice(
       if (!insert(readings[tick.source], tick)) return false
       recent[tick.source].add(tick)
 
-      const { ts, value } = latest(newestTs()) ?? tick
+      const newest = newestTs()
+      const { ts, value } = latest(newest) ?? tick
       // A reading exactly on the minute is the last one of the minute that ends there.
       const end = Math.ceil(ts / MINUTE) * MINUTE
+      // The running minute began after the newest reading there is, so estimates began it that were
+      // dropped for their wrong dates. Left there, it would stop every minute until its own time comes.
+      if (running && running.ts - MINUTE >= newest) {
+        running = null
+        minutes = minutes.filter((minute) => minute.ts < end)
+        volatility = forecastFrom(minutes)
+      }
       if (running && end > running.ts) finish(running)
       if (!running || end >= running.ts) running = { ts: end, close: value }
       // With that reading the minute is over at once: a rule that decides on the minute needs it in the odds.
