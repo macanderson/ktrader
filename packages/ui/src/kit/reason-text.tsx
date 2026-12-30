@@ -16,8 +16,8 @@ export type Reason =
   | {
       about: "wait"
       reason: NoTradeReason
-      /** The market's coin, by its symbol. With it, a coin without odds is named. */
-      coin?: string | undefined
+      /** The market's coin, by its symbol: with it, a coin without odds is named. Null when nobody knows what the market is about. */
+      coin?: string | null | undefined
     }
   | { about: "stop"; reason: StopReason }
   | { about: "backtest"; reason: BacktestVerdict }
@@ -26,9 +26,13 @@ export function reasonWords(reason: Reason): Words {
   switch (reason.about) {
     case "wait": {
       const words = NO_TRADE_WORDS[reason.reason]
-      return reason.reason === "no_model" && reason.coin !== undefined
-        ? { ...words, detail: noModelDetail(reason.coin) }
-        : words
+      if (reason.reason !== "no_model" || reason.coin === undefined)
+        return words
+      return {
+        title:
+          reason.coin === null ? "No odds for this contract" : words.title,
+        detail: noModelDetail(reason.coin),
+      }
     }
     case "stop":
       return STOP_WORDS[reason.reason]

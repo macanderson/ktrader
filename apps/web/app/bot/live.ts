@@ -14,7 +14,7 @@ import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
 import { defaultPlan } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
-import { legsOf } from "@ktrader/core/plan-legs"
+import { EVERY_SERIES, legsOf } from "@ktrader/core/plan-legs"
 import {
   type Decision,
   decisionsOf,
@@ -261,9 +261,14 @@ export const livePartsOf = ({
       }))
   )
 
-/** The 15-minute contracts that the tab shows for a part. A rule for the hourly ladders is shown beside Bitcoin's. */
-const upDownFor = ({ series }: LivePart): UpDownSeries =>
-  upDownOf(series) ?? BITCOIN_15M
+/**
+ * The 15-minute contracts that the tab shows for a part. A rule for the hourly ladders is
+ * shown beside Bitcoin's, and so is one for every series. Null for a series that has no
+ * row: the bot trades nothing there.
+ */
+const upDownFor = ({ series }: LivePart): UpDownSeries | null =>
+  upDownOf(series) ??
+  (series === EVERY_SERIES || isHourly(series) ? BITCOIN_15M : null)
 
 /** What a part trades now. A ladder rule waits for the last quarter of the hour, so that is its window from the start of the hour on. */
 function windowOf(part: LivePart, now: number): LiveWindow | null {
@@ -274,7 +279,8 @@ function windowOf(part: LivePart, now: number): LiveWindow | null {
       ? null
       : { market: hour.eventTicker, ...tradingWindow(rule, hour) }
   }
-  const contract = currentWindow(now, upDownFor(part))
+  const of = upDownFor(part)
+  const contract = of && currentWindow(now, of)
   return (
     contract && {
       market: contract.ticker,

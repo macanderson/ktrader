@@ -164,7 +164,11 @@ export function CallCard({
   const text = closed
     ? ENDED
     : shownReason &&
-      reasonWords({ about: "wait", reason: shownReason, coin: market.coin })
+      reasonWords({
+        about: "wait",
+        reason: shownReason,
+        coin: market.kind === "other" ? (market.coin ?? null) : market.coin,
+      })
   // A button never shows a price the desk has stopped standing behind.
   const stale = quote !== null && !standsBehind(quote, score)
   const quantity = qtyFromContracts(trade?.contracts ?? 0)

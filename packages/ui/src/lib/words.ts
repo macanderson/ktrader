@@ -74,12 +74,14 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
 }
 
 /**
- * Why a coin has no odds of ktrader's own, with the coin's symbol. It is core's
- * `modelProblem`, word for word: the kit cannot read core's pricing code, and a
- * test in the web app keeps the two the same.
+ * Why a market has no odds of ktrader's own, with the symbol of its coin, or null when
+ * nobody knows which price decides it. It is core's `modelProblem`, word for word: the
+ * kit cannot read core's pricing code, and a test in the web app keeps the two the same.
  */
-export const noModelDetail = (coin: string): string =>
-  `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
+export const noModelDetail = (coin: string | null): string =>
+  coin === null
+    ? "ktrader does not know which price decides this contract, so it has no odds for it and buys nothing there."
+    : `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
 
 /**
  * What stands in the way of any trade, in the space of a price. Null where nothing

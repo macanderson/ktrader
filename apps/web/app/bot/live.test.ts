@@ -508,6 +508,26 @@ describe("a bot that trades several strategies", () => {
     })
   })
 
+  it("shows no contract for a series that nobody here knows, and not Bitcoin's", () => {
+    const strange = readingWith(
+      {},
+      {
+        plan: {
+          kind: "set",
+          legs: [
+            { id: "oil", rule, markets: [{ series: "KXOIL15M", share: 1 }] },
+          ],
+        },
+      }
+    )
+    const [part] = livePartsOf(strange)
+    expect(viewWith({ reading: strange, part })).toMatchObject({
+      window: null,
+      readsPrices: false,
+      cells: [],
+    })
+  })
+
   it("says what each of them did on its own contract", () => {
     const { parts, calls } = shown("btc")
     expect(

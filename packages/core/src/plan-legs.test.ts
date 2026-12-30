@@ -145,6 +145,17 @@ describe("marketOf", () => {
     })
     expect(only && marketOf(only, market({ kind: "above" }))).toBe(null)
   })
+
+  it("takes no market of an unknown kind, not even for a rule that trades every series", () => {
+    for (const name of ["updown", "above", "range", "ladder"] as const) {
+      const [any] = legsOf(
+        planFor({ ...EVERY_MINUTE, market: name }),
+        {}
+      )
+      expect(any?.markets).toEqual([{ series: EVERY_SERIES, share: 1 }])
+      expect(any && marketOf(any, market({ kind: "other" }))).toBe(null)
+    }
+  })
 })
 
 describe("setProblem", () => {
