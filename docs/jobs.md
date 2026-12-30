@@ -469,6 +469,20 @@ difference or a market without a result it is compared again every hour for thre
 because the repair job finds a lost result a day later. After that it stays as it is. The
 first run begins a week back, or with the first run of the bot.
 
+**The profit of every run, on both sides.** A bot keeps a result for an hour and writes no list
+of them. What it went by shows in the profit curve of its run alone (`bot_equity`). So the job
+plays the run's fills again with the results that Kalshi published and compares the two profits
+(`compareProfit` in `packages/core/src/records/books-profit.ts`). This finds a result that the
+bot had wrong or never got, on every kind of contract.
+
+- It compares at one calm moment for each day: at least three minutes after the last market
+  that the run held was settled, and not within a minute of a fill.
+- A wrong result makes every later total wrong. The gap is followed from day to day, so it
+  counts on one day. One that closes again was a result that came late, and is taken back.
+- ktrader's own journal has results only of the contracts that it makes predictions about, and
+  the bots trade more than those. A market without a result there is no difference. It counts as
+  `unfollowed`, and the profit alone speaks for it.
+
 **With real money** it reads the account at Kalshi: the fills, the settlements and the cash
 of the subaccount that the bot trades in (`packages/kalshi/src/account-record.ts`). Every
 request is a `GET`, signed with the read key of the web app. The bot takes its cash from
@@ -477,22 +491,27 @@ Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only t
 - An order is compared as a whole: contracts, what they traded for, fees. An order that
   ktrader has no fill of is one of the bot's when its own id begins with one of the bot's
   runs. Any other was placed by a person and is left out.
-- A market is compared by what it paid. Where a person held contracts of it too, Kalshi's
-  payout is about both, and only its result is compared.
-- The cash is compared once a day while the bot trades, and every hour after it differed. A
-  difference counts when the bot held nothing at two looks in a row. While it holds something
-  it goes by its own sum, so an order under way, a trade by hand or a deposit makes a
+- A market is compared by what it paid, on the day on which Kalshi settled it. A payout that
+  Kalshi never made belongs to the day of the close. When ktrader learned a result
+  (`outcomes.settled_ts`) says nothing about Kalshi and is not used. Where a person held
+  contracts of the market too, Kalshi's payout is about both, and only its result is compared.
+- The cash is compared once a day while the bot trades, and every hour after it differed. The
+  job looks up to twelve times, 40 seconds apart. A difference counts when the bot held nothing
+  at two looks in a row and booked its last result more than six minutes ago: it adds a payout
+  at once, and Kalshi may take five minutes to make it (`PAYOUT_MS`). While the bot holds
+  something it goes by its own sum, so an order under way, a trade by hand or a deposit makes a
   difference that is none. When nothing can be said, the next run tries again.
 - A difference is one of a cent or more. Smaller ones are added up over the day.
 
-**On paper** there is no account. The job compares the result that ktrader has for each
-market with the one that Kalshi published. It takes its turn with the bulk readers, keeps
+**On paper** there is no account. The job compares the profit of the runs, as above, and the
+result that ktrader's journal has for each market with the one that Kalshi published: the trade
+record goes by the journal, and the bot does not. It takes its turn with the bulk readers, keeps
 what it found after every day, and fails when a day found no turn for a day. Runs on the
 demo exchange are not compared.
 
 What it found is in `books-check.json` beside the bot's documents, with both sides of each
 difference. The Bot page shows it (`docs/bot.md`, "The trade record"), and
-`GET /api/jobs/health` names the days. The math is in
+`GET /api/jobs/health` has each day that differs in `news`, for a mail. The math is in
 `packages/core/src/records/books-check.ts`.
 
 ## The archive job
@@ -578,6 +597,8 @@ interface JobsHealth {
   /** When the journal was last copied, and how full the database was. */
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** What the owner has to hear of once and what is no fault of a job: { id, ts, title, text }. */
+  news: OwnerNews[]
 }
 ```
 
@@ -605,10 +626,12 @@ interface JobsHealth {
   it takes, for thirty days from its first day. A series can end for good, and an alarm that
   never ends would hide the next one. After that `candidates_list` goes on saying for each
   candidate what it is left out for. A series that the watch waits with is no alarm.
-- The books job is late as well while a day that ended less than four days ago differs from
-  Kalshi's, or the cash does (`booksProblems` in `jobs/books.ts`). The sentence names the
-  bot and the days and no amounts. An older day stays on the Bot page: an alarm that never
-  ends would hide the next one.
+- A day whose books differ from Kalshi's, or cash that does, is `news` and makes no job late
+  (`booksNews` in `jobs/books-news.ts`). Nothing says when a difference is over, and as one more
+  problem under one name the first would hide the second. Each bot and day has an `id` of its
+  own, which stays the same, and the bots' server mails each id once. It is named until four
+  days after the last look at it, and that it is no longer named says nothing. The text names
+  the bot, the day and what differs, and no amounts.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.

@@ -1,20 +1,24 @@
+/**
+ * The books job against the stand-in exchange and a real database.
+ *
+ * Its parts, in this order: the tools (`books` runs the job, `list`, `buy`, `settle` and
+ * `note` make a market with its trade and its result, `saveFills` and `madeBy` what the bot
+ * wrote down), then the books of the bot with real money, its cash, the paper bot, many days
+ * at once, the account that is read, and what happens without a store or a database.
+ * What the owner hears of it: `books-news.test.ts`. The math: `core/src/records`.
+ */
 import type { BotStatus, Fill, MarketSpec } from "@ktrader/core"
 import { CONTRACT, DOLLAR, endingOf, PAYOUT_MS } from "@ktrader/core"
-import type {
-  BooksCheck,
-  BooksDifference,
-  DifferenceKind,
-} from "@ktrader/core/records/books-check"
-import type { Db, DocumentStore, Viewer } from "@ktrader/db"
-import { saveBotHistory } from "@ktrader/db"
-import { readBooksCheck } from "@ktrader/db/books-check"
-import { notePayouts } from "@ktrader/db/payouts"
-import { writeBotStatus } from "@ktrader/db/bot"
-import { ensureSchema } from "@ktrader/db/client"
-import { outcomes, predictions } from "@ktrader/db/schema"
-import { NO_SIGNALS } from "@ktrader/db"
-import type { BotSaved } from "@ktrader/db/bot-state"
+import type { BooksDifference } from "@ktrader/core/records/books-check"
 import { openAccount as openBooks } from "@ktrader/core/risk/account"
+import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import { NO_SIGNALS, saveBotHistory } from "@ktrader/db"
+import { readBooksCheck } from "@ktrader/db/books-check"
+import { writeBotStatus } from "@ktrader/db/bot"
+import type { BotSaved } from "@ktrader/db/bot-state"
+import { ensureSchema } from "@ktrader/db/client"
+import { notePayouts } from "@ktrader/db/payouts"
+import { outcomes, predictions } from "@ktrader/db/schema"
 import { openTestDatabase, startOver } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import { followed, outcome, run } from "@ktrader/db/testing/samples"
@@ -40,7 +44,6 @@ import type { Clock } from "../clock"
 import { runBooks } from "./books"
 import { openAccount } from "./books-account"
 import type { BooksRequest } from "./books-days"
-import { booksNews } from "./books-news"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
 
@@ -904,73 +907,5 @@ describe("without a store or a database", () => {
     expect(report.failed).toBeUndefined()
     store = { ...blobLike(), kind: "memory" }
     expect((await books()).missing).toEqual(["file_storage"])
-  })
-})
-
-describe("what the owner hears", () => {
-  const check = (over: Partial<BooksCheck>): BooksCheck => ({
-    days: [],
-    cash: null,
-    problem: null,
-    ...over,
-  })
-  const bad = (
-    day: string,
-    comparedTs = AFTER,
-    kind: DifferenceKind = "fee"
-  ): BooksCheck["days"][number] => ({
-    ...{ day, comparedTs, orders: 1, markets: 0, runs: 0, unfollowed: 0 },
-    ...{ waiting: 0, totals: null, more: 0 },
-    differences: [
-      { kind, ticker: "M", orderId: "o", booked: 0, kalshi: 12_345_678 },
-    ],
-  })
-  const cash = { ts: AFTER, booked: 0, kalshi: 12_345_678 }
-
-  it("is one thing for each bot and day, by a name that stays, and no amount", () => {
-    const news = booksNews(
-      {
-        real: check({
-          days: [bad("2027-01-04"), bad(TODAY)],
-          cash: { ...cash, offSince: AFTER - DAY },
-        }),
-        paper: check({ days: [bad(TODAY, AFTER, "profit")] }),
-      },
-      AFTER
-    )
-    expect(news.map(({ id }) => id)).toEqual([
-      "books-real-2027-01-04",
-      `books-real-${TODAY}`,
-      `books-real-cash-${AFTER - DAY}`,
-      `books-paper-${TODAY}`,
-    ])
-    expect(news[1]?.title).toBe(
-      "the books of the bot with real money differ from Kalshi's"
-    )
-    expect(news[1]?.text).toContain(`on ${TODAY}`)
-    expect(news[1]?.text).toContain("the fees")
-    expect(news[2]?.title).toContain("the cash of the bot with real money")
-    expect(news[3]?.text).toContain("the profit that the bot booked")
-    expect(JSON.stringify(news)).not.toMatch(/12\.34|12345/)
-    // The server writes the id into a file name.
-    for (const { id } of news) expect(id).toMatch(/^[\w.-]+$/)
-  })
-
-  it("is nothing while both sides agree, and once nobody has looked for days", () => {
-    const good = check({
-      days: [{ ...bad(TODAY), differences: [] }],
-      cash: { ts: AFTER, booked: 9_999, kalshi: 0 },
-    })
-    expect(booksNews({ real: good, paper: null }, AFTER)).toEqual([])
-    const old = check({ days: [bad(TODAY)], cash })
-    const later = (days: number) =>
-      booksNews({ real: null, paper: old }, AFTER + days * DAY)
-    expect(later(3)).toHaveLength(2)
-    expect(later(5)).toEqual([])
-  })
-
-  it("is also a day that was compared for the first time long after it ended", () => {
-    const found = check({ days: [bad("2026-12-30", AFTER)] })
-    expect(booksNews({ real: found, paper: null }, AFTER)).toHaveLength(1)
   })
 })

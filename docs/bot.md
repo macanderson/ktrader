@@ -688,10 +688,11 @@ each market of a run.
 
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
-account, on paper the result of each market. The panel says when that was last done and up to
-which day both sides agree, and lists both sides of every difference of the last 30 days. The
-trade record names that day too, and so does `bot_history` for an agent: a report of results
-quotes it. A difference changes nothing in the books and does not stop a bot.
+account, on paper the results that the trade record goes by, and for both what each run made.
+The panel says when that was last done and up to which day both sides agree, and lists both
+sides of every difference of the last 30 days. `bot_history` says the same to an agent, and a
+report of results quotes it. A difference changes nothing in the books and does not stop a bot.
+The server of the bots mails each one once.
 
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a
 mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills

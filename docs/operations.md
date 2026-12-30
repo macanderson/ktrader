@@ -140,11 +140,21 @@ be a wrong clock.
    `job_run` in Vercel's log.
 4. One job is late: run it by hand, see "Settings" in `docs/jobs.md`. Its answer says
    what is wrong.
-5. The books differ from Kalshi's: open the Bot page, "Checked against Kalshi" on the History
-   tab. It has both sides of each difference. When every order of a day is missing at Kalshi,
-   the web app reads another subaccount than the bot trades in: set `KALSHI_TRADE_SUBACCOUNT`
-   on Vercel as on the bot's server and deploy again. Nothing corrects the books by itself.
-6. The database fills up: see "What is stored where" in `docs/jobs.md`.
+5. The database fills up: see "What is stored where" in `docs/jobs.md`.
+
+**"The books of a bot differ from Kalshi's", or its cash does**
+
+Both bots trade on, and nothing corrects the books by itself. No mail says that it is over.
+
+1. Open the Bot page, "Checked against Kalshi" on the History tab. It has both sides of each
+   difference. The day is compared again every hour for three days, so what only came late
+   goes away.
+2. Every order of a day is missing at Kalshi: the web app reads another subaccount than the bot
+   trades in. Set `KALSHI_TRADE_SUBACCOUNT` on Vercel as on the bot's server and deploy again.
+3. "Profit of the run on this day" differs: the bot went by another result than the one that
+   Kalshi published, or never got one. The market is named when it can only be one.
+4. A payout or a result is missing on ktrader's side: the repair job looks for it a day later
+   ("The repair job" in `docs/jobs.md`), and the next look after that agrees.
 
 **"What the bots have learned is old or gone"**
 
