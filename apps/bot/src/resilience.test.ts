@@ -822,16 +822,20 @@ describe("commands that this version of the bot cannot read", () => {
     return { desk, trader, first: trader.state?.run?.id }
   }
   /** Saves the commands with a field that this code does not know, as a web app that is newer than the bot does. */
-  const saveNewer = async (desk: Bench, enabled = true): Promise<string> => {
+  const saveNewer = async (
+    desk: Bench,
+    enabled = true,
+    flattenOnStop = false
+  ): Promise<string> => {
     const { control, problem } = await readBotControl(desk.store, OWNER)
     expect(problem).toBeNull()
-    const known = JSON.stringify({ ...control, enabled })
+    const known = { ...control, enabled, flattenOnStop }
     await desk.store.write(
       FILE,
-      JSON.stringify({ ...control, enabled, somethingNew: true })
+      JSON.stringify({ ...known, somethingNew: true })
     )
     expect((await readBotControl(desk.store, OWNER)).problem).toBe("damaged")
-    return known
+    return JSON.stringify(known)
   }
 
   it("are left aside for the last ones it could read, and the status says so", async () => {
@@ -856,6 +860,35 @@ describe("commands that this version of the bot cannot read", () => {
     })
     expect((await desk.status())?.state).toBe("off")
   })
+
+  it.each([
+    ["sell what is held", "in the process that runs", true, false],
+    ["sell what is held", "in a process that starts", true, true],
+    ["keep what is held", "in the process that runs", false, false],
+    ["keep what is held", "in a process that starts", false, true],
+  ])(
+    "%s when they stop the bot and say so, %s",
+    async (_what, _where, sells, isNext) => {
+      const { desk, trader, first } = await withRun()
+      await saveNewer(desk, false, sells)
+      if (isNext) desk.kill(trader)
+      const last = isNext ? desk.trader("b") : trader
+      desk.list(market())
+      for (let i = 0; i < 10; i++) {
+        desk.quote(TICKER, 48, 50)
+        await desk.run(10_000)
+      }
+      expect(last.state?.run).toMatchObject({
+        id: first,
+        stopReason: "stopped_by_owner",
+      })
+      expect(desk.sends.map(({ reduceOnly }) => reduceOnly)).toEqual(
+        sells ? [false, true] : [false]
+      )
+      const held = openPositions(last.state?.account ?? openAccount(0))
+      expect(held).toHaveLength(sells ? 0 : 1)
+    }
+  )
 
   it("decide nothing in a process that starts, until they can be read", async () => {
     const { desk, trader, first } = await withRun()

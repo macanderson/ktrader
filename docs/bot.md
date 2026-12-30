@@ -1354,9 +1354,10 @@ last commands it read. It does the same when `control.json` has something in it 
 version of the bot does not know, as after an update of the web app alone. `status.problem`
 then says: `The commands were saved in a form that this version of the bot cannot read.
 Update the bot's program. Until then it goes by the last commands it could read, and it
-still obeys a stop.` A stop in such a document is obeyed, because the switch is read on its
-own (`readBotSwitch`). A process that starts in that time decides nothing until it can
-read the commands: it ends no run and starts none.
+still obeys a stop.` A stop in such a document is obeyed, and sells what is held when it
+says so, because the two settings for that are read on their own (`readBotSwitch`). A
+process that starts in that time obeys such a stop too. Otherwise it decides nothing until
+it can read the commands: it ends no run and starts none.
 
 **The bot goes by Kalshi's time** (`apps/bot/src/clock.ts`). A market closes and an order
 ends by Kalshi's clock. Each connection to Kalshi measures how far the clock of the bot's

@@ -229,15 +229,28 @@ describe("the bot's control document", () => {
       }
   })
 
-  it("still tells its switch when the rest cannot be read", async () => {
+  it("still tells its switch, and what a stop does, when the rest cannot be read", async () => {
     // No document at all.
     expect(await readBotSwitch(store, owner)).toBeNull()
     // A field that this code does not know, as a newer web app would write.
-    for (const enabled of [true, false]) {
-      const text = JSON.stringify({ ...armed, enabled, somethingNew: 1 })
+    for (const said of [
+      { enabled: true, flattenOnStop: false },
+      { enabled: false, flattenOnStop: false },
+      { enabled: false, flattenOnStop: true },
+    ]) {
+      const text = JSON.stringify({ ...armed, ...said, somethingNew: 1 })
       await store.write(FILE, text)
       expect((await readBotControl(store, owner)).problem).toBe("damaged")
-      expect(await readBotSwitch(store, owner)).toBe(enabled)
+      expect(await readBotSwitch(store, owner)).toEqual(said)
+    }
+    // A stop that does not say in a known way whether it sells.
+    for (const flattenOnStop of [undefined, 1, null]) {
+      const text = JSON.stringify({ ...armed, enabled: false, flattenOnStop })
+      await store.write(FILE, text)
+      expect(await readBotSwitch(store, owner)).toEqual({
+        enabled: false,
+        flattenOnStop: null,
+      })
     }
     // Not even the switch.
     for (const text of ["{", "[]", "null", JSON.stringify({ enabled: 1 })]) {

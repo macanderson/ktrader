@@ -359,16 +359,25 @@ const writeControl = ({ money, ...rest }: BotControl): unknown => {
 const controlOf = (owner: BotOwner): JsonDocument<StoredControl> =>
   jsonDocument(`${botFolder(owner)}control.json`, parseControl, writeControl)
 
-/** The switch of the command document, read without the rest. */
-const switchOf = (owner: BotOwner): JsonDocument<{ enabled: boolean }> =>
-  jsonDocument(`${botFolder(owner)}control.json`, (saved) =>
-    typeof saved === "object" &&
-    saved !== null &&
-    "enabled" in saved &&
-    typeof saved.enabled === "boolean"
-      ? { enabled: saved.enabled }
-      : null
-  )
+/** What a command document says about stopping, read without the rest. */
+export interface BotSwitch {
+  enabled: boolean
+  /** Whether a stop sells what is held. Null when that cannot be read. */
+  flattenOnStop: boolean | null
+}
+
+const switchOf = (owner: BotOwner): JsonDocument<BotSwitch> =>
+  jsonDocument(`${botFolder(owner)}control.json`, (saved) => {
+    if (typeof saved !== "object" || saved === null) return null
+    const { enabled, flattenOnStop = null }: Record<string, unknown> = {
+      ...saved,
+    }
+    if (typeof enabled !== "boolean") return null
+    return {
+      enabled,
+      flattenOnStop: typeof flattenOnStop === "boolean" ? flattenOnStop : null,
+    }
+  })
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", without a plan. */
@@ -403,18 +412,18 @@ export async function readBotControl(
 }
 
 /**
- * What the command document says about the switch alone: true for on, false for
- * off. This is for a document that cannot be read as a whole, as one that a newer
- * web app wrote for a bot that does not know all of its fields yet. A stop in it
- * still counts. Null when there is no document, or when not even the switch can
+ * What the command document says about the switch alone, and whether a stop sells
+ * what is held. This is for a document that cannot be read as a whole, as one that a
+ * newer web app wrote for a bot that does not know all of its fields yet. A stop in
+ * it still counts. Null when there is no document, or when not even the switch can
  * be read. Throws when the store does not answer.
  */
 export async function readBotSwitch(
   store: DocumentStore,
   owner: BotOwner
-): Promise<boolean | null> {
+): Promise<BotSwitch | null> {
   const { value } = await switchOf(owner).load(store)
-  return value?.enabled ?? null
+  return value ?? null
 }
 
 /**

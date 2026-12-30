@@ -1452,21 +1452,23 @@ export class Trader {
     const last = this.reading
     let { problem } = reading
     if (problem === "damaged") {
-      // A document that this code cannot read as a whole, as one that a newer web app wrote. Its switch still counts: a stop is obeyed.
+      // A document that this code cannot read as a whole, as one that a newer web app wrote. Its switch still counts: a stop is obeyed, and it sells what is held when it says so.
       const lever = await readBotSwitch(store, viewer).then(
-        (isOn) => ({ isOn }),
+        (said) => ({ said }),
         () => null
       )
       if (lever === null) problem = "unreachable"
-      else if (lever.isOn === false) {
-        const control = last
-          ? { ...last.control, enabled: false }
-          : reading.control
-        this.reading = { control, problem }
+      else if (lever.said?.enabled === false) {
+        const { control } = last ?? reading
+        const flattenOnStop = lever.said.flattenOnStop ?? control.flattenOnStop
+        this.reading = {
+          control: { ...control, enabled: false, flattenOnStop },
+          problem,
+        }
         return
       }
       // Without a last word, a document whose switch cannot be read either reads as off, as a missing one does.
-      else if (!last && lever.isOn === null) problem = null
+      else if (!last && lever.said === null) problem = null
     }
     // A store that does not answer says nothing about what the owner wants, and neither does a document that cannot be read. The last word stands.
     if (problem === "unreachable" || problem === "damaged") {
