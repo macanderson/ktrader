@@ -5,7 +5,13 @@
  * needs a signature.
  */
 import { CONTRACT, formatQtyWire } from "@ktrader/core"
-import type { Micros, Order, OrderRequest, Position } from "@ktrader/core"
+import type {
+  KalshiAccount,
+  Micros,
+  Order,
+  OrderRequest,
+  Position,
+} from "@ktrader/core"
 
 import { wait } from "./budget"
 import {
@@ -150,12 +156,19 @@ export class Portfolio {
       .reduce((sum, row) => sum + readMoney(row, "balance"), 0)
   }
 
-  /** The subaccounts that the key may use. A key that is locked to one is shown only that one. */
-  async subaccounts(): Promise<number[]> {
+  /** The accounts that the key may use, by number. A key that is locked to one is shown only that one. */
+  async accounts(): Promise<KalshiAccount[]> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")
-    const rows = readRows(body, "subaccount_balances")
-    // Kalshi has a row for each exchange that a subaccount is on.
-    return [...new Set(rows.map((row) => readNumber(row, "subaccount_number")))]
+    const cash = new Map<number, Micros>()
+    // Kalshi has a row for each exchange that an account is on.
+    for (const row of readRows(body, "subaccount_balances")) {
+      const subaccount = readNumber(row, "subaccount_number")
+      const before = cash.get(subaccount) ?? 0
+      cash.set(subaccount, before + readMoney(row, "balance"))
+    }
+    return [...cash]
+      .map(([subaccount, sum]) => ({ subaccount, cash: sum }))
+      .sort((a, b) => a.subaccount - b.subaccount)
   }
 
   /** Up to when the lists above are complete, by Kalshi's own clock and in its own words approximately. */
