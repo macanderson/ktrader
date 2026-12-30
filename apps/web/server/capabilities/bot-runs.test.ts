@@ -330,6 +330,27 @@ describe("several strategies", () => {
     expect((await stored()).plan).toEqual(before.plan)
   })
 
+  it("names each strategy that others take the place of, with its contracts", async () => {
+    const hourly = {
+      strategy: "version:ladder-above-98@1",
+      markets: [{ series: "KXBTCD", sharePercent: 25 }],
+    }
+    const { yes } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: [...SET, hourly],
+    })
+    await yes()
+    const { said } = await card("bot_assign_strategies", {
+      side: "paper",
+      strategies: SET,
+    })
+    expect(said["Strategies now"]?.split("; ")).toEqual([
+      expect.stringMatching(/^Learned odds 5.* on Bitcoin: 100% of the stake$/),
+      expect.stringMatching(/^Learned odds 5.* on Ethereum: 25% of the stake /),
+      "Hourly levels above 98¢ 1: once an hour on Bitcoin (hourly levels, last 15 minutes): 25% of the stake",
+    ])
+  })
+
   it("refuses a coin that the rule was not made for", async () => {
     expect(
       await invoke(
