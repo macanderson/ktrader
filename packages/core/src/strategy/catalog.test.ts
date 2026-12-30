@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { probeAnswers, ruleChecksum } from "../bot"
+import { behaviourChecksum, probeAnswers, ruleChecksum } from "../bot"
 import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
 import { IDEAS } from "../rules/ideas"
@@ -20,69 +20,81 @@ import {
 import { ENGINE_VERSION, engineNeeded } from "./version"
 
 /**
- * Every version with the checksum of how this code trades it and the hash that
- * names its rule. A version is never edited: when one of these fails, add a
- * version instead.
+ * Every version with the two checksums of how this code trades it, which a run
+ * freezes at its start, and the hash that names its rule. A version is never
+ * edited: when one of these fails, add a version instead.
  */
-const PINS: [id: string, checksum: string, hash: string][] = [
+const PINS: [id: string, r1: string, r2: string, hash: string][] = [
   [
     "learned-odds@1",
     "r1-1b6d588ca912fe0f84f8644cd82d",
+    "r2-04c7d0bc0ab7890c60e148f3b7d5",
     "96b946ffb3614b3db074536458454aa884fe0c2bca418c8a92e3245a29a1e984",
   ],
   [
     "learned-odds@2",
     "r1-0847eec978deb71d3b1611a67156",
+    "r2-0cd07d82d526bb1366f9138b49d0",
     "dc1abd46d44b5c7924a3f9269522153af750e3fa049a53223a7e572102f9fe18",
   ],
   [
     "learned-odds@3",
     "r1-1283cd2029a5481415563c7d9019",
+    "r2-0885ace610b3a319de4af6233935",
     "6db706d8e986381b0986fe110af362b986afdbfbbb518c39e4c602747e516b68",
   ],
   [
     "learned-odds@4",
     "r1-0777cd13f675da1e3104c1d205a5",
+    "r2-1724da593b413819f51f21781cef",
     "03c805ae7066ae932ea7ff731b77930e91137ec1a15d55e26d51beab657da2b4",
   ],
   [
     "learned-odds@5",
     "r1-0b68526461b4561c1ede7fa41766",
+    "r2-0c0613bfaba2470d370a7b2b25ed",
     "288a5d4ccfc642843d5adecdc8907d2605b3328fd693278a75c0334dfb1c413c",
   ],
   [
     "learned-odds@6",
     "r1-09bc87e719c939071ba47b216552",
+    "r2-0cf808d2b662240929127cd2bc5a",
     "e8a9931038fe7018be3ba37a1edaa02e2e2645b054bb82aeb9fef4631aea5726",
   ],
   [
     "learned-odds@7",
     "r1-1bb78ae85396e90035900f35afc5",
+    "r2-16b6ec45c7dfa400d9288f066502",
     "44b2a85e0e11cb94932587dd339f0276fc0095a3fcbcfd9fccacd83763206702",
   ],
   [
     "learned-odds@8",
     "r1-031fc2453d872201ee1eee06d93c",
+    "r2-0cad11ece1a62409210d252a647b",
     "dce7ccd3df055dd2420e0aa851c8ef03e592089525881ac6b5ab6d399251560a",
   ],
   [
     "learned-odds@9",
     "r1-09f577e74c390e1265a507ab31ae",
+    "r2-0200df0bd990d01d4d17dfddeeac",
     "b6ff2c2cd4867be39e98bf2c4fe611b7ab247ece7f1e5b7ab3828e0f0e2ebdb9",
   ],
   [
     "learned-odds@10",
     "r1-11860ca5926ef11b83518c5f69ac",
+    "r2-052288f91d90d01fda16823a6b4d",
     "2bfe5180137747a3beb37393322e02052ceff1a81027c0613b12825fd0d3639a",
   ],
   [
     "learned-odds@11",
     "r1-0984fd370b2cec0cbc4bb36fa077",
+    "r2-09c5e801c8a419194f479904b958",
     "c25a238a44cbd73f721ed6ced117c4c4b48d681be3e4cf4c9a5ed2bcf8cf3b77",
   ],
   [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
+    "r2-06d720c7d176e818357c6196a2d2",
     "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
   ],
   [
@@ -143,6 +155,7 @@ const PINS: [id: string, checksum: string, hash: string][] = [
   [
     "above-98@1",
     "r1-1430e72315b225048cfea8f10dc2",
+    "r2-1b1122a6ee272e0ea16c441aa972",
     "f5bf2b3ff1443d81738552a0f16a6c36f68de76c444f04876687318e67cafaab",
   ],
 ]
@@ -175,9 +188,10 @@ describe("the list of strategies", () => {
     expect(parseRule(rule).ok).toBe(true)
   })
 
-  it.each(PINS)("still trades %s as it was tested", (id, checksum, hash) => {
+  it.each(PINS)("still trades %s as it was tested", (id, r1, r2, hash) => {
     const version = findVersion(id)!
-    expect(ruleChecksum(version.rule)).toBe(checksum)
+    expect(ruleChecksum(version.rule)).toBe(r1)
+    expect(behaviourChecksum(version.rule)).toBe(r2)
     expect(version.hash).toBe(hash)
   })
 
