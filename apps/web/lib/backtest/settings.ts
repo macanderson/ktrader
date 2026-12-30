@@ -171,11 +171,8 @@ export function openRequest(
   }
   const money = checkAccount(settings.account)
   if (!money.ok) {
-    const { start, amount, mostContracts } = money.problems
-    return no({
-      field: "account",
-      text: start ?? amount ?? mostContracts ?? "Check the money settings.",
-    })
+    const text = Object.values(money.problems).find((one) => one !== null)
+    return no({ field: "account", text: text ?? "Check the money settings." })
   }
   if (firstDay === "") return no({ field: "firstDay", text: "Pick a day." })
   if (lastDay === "") return no({ field: "lastDay", text: "Pick a day." })

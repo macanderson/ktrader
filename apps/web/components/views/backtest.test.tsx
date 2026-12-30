@@ -62,6 +62,41 @@ describe("the result of a backtest", () => {
     )
   })
 
+  it("says how the stakes followed the measured edge", () => {
+    const reading = {
+      share: 0.8,
+      measured: 0.8,
+      orders: 900,
+      contracts: 9_000,
+      expected: 90_000_000,
+      made: 70_000_000,
+    }
+    const edge = { lowest: 0.62, reading }
+    expect(
+      words({ ...sampleBacktest, account: { ...account, edge } })
+    ).toContain("The smallest was 62% of the full stake")
+    expect(words(sampleBacktest)).not.toContain("measured edge")
+  })
+
+  it("says what became of the bids of a rule that bids first", () => {
+    const { rule } = sampleBacktest
+    const order = { kind: "take", maxSlippage: 10, bidFirst: 5 } as const
+    const bids = { sent: 1_204, filled: 312, unseen: 0 }
+    expect(
+      words({ ...sampleBacktest, rule: { ...rule, order }, bids })
+    ).toContain("312 of 1,204 bids filled.")
+  })
+
+  it("says why a rule never traded", () => {
+    expect(words(quietBacktest)).toContain("Its signal never came up")
+    expect(words({ ...quietBacktest, unfilled: 1 })).toContain(
+      "It left 1 order waiting, and nobody took one."
+    )
+    expect(words({ ...quietBacktest, missed: 7 })).toContain(
+      "It sent 7 orders, and by the time they arrived the price had gone past the limit."
+    )
+  })
+
   it("shows one contract when no money was given", () => {
     const text = words({ ...sampleBacktest, account: undefined })
     expect(text).toContain("Made on one contract, after fees")

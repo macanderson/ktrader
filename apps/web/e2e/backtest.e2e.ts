@@ -2,6 +2,7 @@ import { BOT_REACTION } from "@ktrader/core"
 import type { BacktestResult } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import type { AccountResult, AccountSettings } from "@ktrader/core/account"
+import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { runChecks } from "@ktrader/core/sim/robust"
@@ -22,7 +23,7 @@ import type { Locator, Page } from "@playwright/test"
 import type { BacktestSetup, Refusal, RunTicket } from "../lib/backtest/api"
 import { PATHS } from "../lib/backtest/api"
 import { checkLines, checksSummary } from "../lib/backtest/checks"
-import { strategyOf } from "../lib/backtest/results"
+import { edgeWords, strategyOf } from "../lib/backtest/results"
 import { SAMPLE_DATASET } from "../lib/backtest/testing"
 import {
   DATABASE,
@@ -88,6 +89,11 @@ const oneContract = (page: Page): Locator =>
   main(page).getByRole("region", { name: "On one contract" })
 const trust = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Can it be trusted?" })
+/** The bot has the same setting under the same name. */
+const follows = (page: Page): Locator =>
+  settings(page).getByRole("switch", {
+    name: "Let the stake follow the measured edge",
+  })
 const runButton = (page: Page): Locator =>
   settings(page).getByRole("button", { name: "Run the test" })
 
@@ -139,6 +145,13 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(form.getByLabel("Largest order")).toHaveValue(
     String(DEFAULT_ACCOUNT.mostContracts ?? "")
   )
+  await expect(follows(page)).toBeChecked()
+  await expect(
+    form.getByLabel("Orders that the strategy's estimate counts for")
+  ).toHaveValue(String(DEFAULT_EDGE.priorOrders))
+  await expect(form.getByLabel("Days until a result counts half")).toHaveValue(
+    String(DEFAULT_EDGE.halfLifeDays)
+  )
   await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
   await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
   await expect(
@@ -180,6 +193,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   ).toBeVisible()
   await expect(verdict.getByText("Deepest fall")).toBeVisible()
   await expect(verdict).toContainText("In 9 of 10 reshuffled histories")
+  const followed = edgeWords(money)
+  if (followed === null) throw new Error("no stake followed the measured edge")
+  await expect(verdict).toContainText(followed)
   await expect(verdict).toContainText(holes)
   await expect(verdict).toContainText(
     "The newest weeks are locked and not part of this."
@@ -291,6 +307,17 @@ test("works the same result out for other money, and counts no new try", async (
   ).toHaveCount(1)
   // Other money changes no trade, so the checks of the result stay as they are.
   await expect(trust(page)).toContainText(checksSummary(trustLines(1)))
+
+  // With the measured edge off its two numbers go away, and the same result is worked out with full stakes.
+  await expect(verdict).toContainText("Stakes followed the measured edge")
+  await follows(page).click()
+  await expect(form.getByLabel("Days until a result counts half")).toHaveCount(
+    0
+  )
+  await again.click()
+  await expect(verdict).not.toContainText("Stakes followed the measured edge")
+  await expect(verdict.getByText("$2,500 became")).toBeVisible()
+  await expect(form).toContainText("This will be run number 2 on this data.")
   await page.screenshot({
     path: testInfo.outputPath("other-money.png"),
     fullPage: true,

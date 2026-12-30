@@ -1,4 +1,4 @@
-import type { AccountResult, BacktestStats } from "@ktrader/core"
+import type { AccountEdge, AccountResult, BacktestStats } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, USUAL_OFFER } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest"
 
 import { DAY, madeUpDays } from "./made-up"
 import {
+  bidsWords,
+  edgeWords,
   limitsWords,
   moneyMeaning,
   monthlyProfit,
@@ -211,6 +213,104 @@ describe("what the account could not buy", () => {
         )
       ),
     ])
+  })
+
+  it("names the trades that the cash made smaller", () => {
+    expect(limitsWords(account({ trimmed: 40 }))).toEqual([
+      "40 of 900 trades were made smaller, because the account did not have the money for all of the stake.",
+    ])
+  })
+
+  it("says why a trade had no size at all", () => {
+    expect(limitsWords(account({ unstaked: 5 }))).toEqual([
+      "5 trades were left out, because the odds did not beat the price with its fee, and then a size by the edge is nothing.",
+    ])
+    const sizing = { kind: "dollars", dollars: 2_000 } as const
+    const settings = {
+      ...DEFAULT_ACCOUNT,
+      money: { ...DEFAULT_ACCOUNT.money, sizing },
+    }
+    expect(limitsWords(account({ settings, unstaked: 1 }))).toEqual([
+      "1 trade was left out, because the money in each trade does not pay for a hundredth of a contract.",
+    ])
+  })
+
+  it("names the orders that came too late", () => {
+    expect(limitsWords(account({ missed: 31 }))).toEqual([
+      "31 orders bought nothing, because the price had gone past their limit by the time they arrived.",
+    ])
+    expect(limitsWords(account({ missed: 1 }))).toEqual([
+      "1 order bought nothing, because the price had gone past its limit by the time it arrived.",
+    ])
+  })
+})
+
+describe("how the stakes followed the measured edge", () => {
+  const words = (lowest: number, share: number, trades = 900) => {
+    const reading: AccountEdge["reading"] = {
+      share,
+      measured: share,
+      orders: 640,
+      contracts: 9_000,
+      expected: 90 * DOLLAR,
+      made: 70 * DOLLAR,
+    }
+    return edgeWords(account({ edge: { lowest, reading }, trades }))
+  }
+
+  it("says how small the stakes got, and where they were at the end", () => {
+    expect(words(0.341, 0.822)).toBe(
+      "Stakes followed the measured edge, as the bot's do. The smallest was 34% of the full stake, and at the end of the test they were at 82% of the full stake."
+    )
+    expect(words(0.9, 1)).toBe(
+      "Stakes followed the measured edge, as the bot's do. The smallest was 90% of the full stake, and at the end of the test stakes were full again."
+    )
+    expect(words(0, 0.4)).toBe(
+      "Stakes followed the measured edge, as the bot's do. At the lowest point a signal bought only a hundredth of a contract, and at the end of the test they were at 40% of the full stake."
+    )
+    expect(words(0, 0)).toBe(
+      "Stakes followed the measured edge, as the bot's do. At the lowest point a signal bought only a hundredth of a contract, and at the end of the test that was still so."
+    )
+  })
+
+  it("says so when no stake had to be smaller", () => {
+    expect(words(1, 1)).toBe(
+      "Stakes followed the measured edge, as the bot's do. The trades brought in enough of it for the full stake each time."
+    )
+  })
+
+  it("is not mentioned when nothing followed it, or nothing was traded", () => {
+    expect(edgeWords(account())).toBeNull()
+    expect(words(1, 1, 0)).toBeNull()
+  })
+})
+
+describe("what became of the bids of a rule that bids first", () => {
+  const rule = ruleWith({
+    order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+  })
+  const waits =
+    "Each turn first waits at the best bid for 5 seconds, and then buys the rest at once."
+
+  it("counts the ones that filled", () => {
+    const bids = { sent: 1_204, filled: 312, unseen: 0 }
+    expect(bidsWords({ rule, bids })).toBe(`${waits} 312 of 1,204 bids filled.`)
+    expect(bidsWords({ rule, bids: { ...bids, unseen: 40 } })).toBe(
+      `${waits} 312 of 1,204 bids filled. For 40 more this data cannot say, and they count as not filled.`
+    )
+  })
+
+  it("says so when the data shows none of them", () => {
+    const bids = { sent: 1_204, filled: 0, unseen: 1_204 }
+    expect(bidsWords({ rule, bids })).toBe(
+      `${waits} The prices in this data are too far apart to show whether such a bid filled, so the test counts every one as not filled. What a filled bid saves is not in this result.`
+    )
+  })
+
+  it("is not mentioned for a rule that sent none", () => {
+    expect(bidsWords({ rule: ruleWith() })).toBeNull()
+    const none = { sent: 0, filled: 0, unseen: 0 }
+    expect(bidsWords({ rule, bids: none })).toBeNull()
   })
 })
 

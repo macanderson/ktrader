@@ -19,6 +19,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { type Column, DataTable } from "@/components/data-table"
 import type { StrategyName } from "@/lib/backtest/results"
 import {
+  edgeWords,
   limitsWords,
   monthlyProfit,
   profitOf,
@@ -120,9 +121,10 @@ export function MoneyTiles({ account }: { account: AccountResult }) {
   )
 }
 
-/** How sure the end is, and what the account could not buy. */
+/** How sure the end is, how the stakes followed the measured edge, and what came between the rule and the money. */
 export function MoneyNotes({ account }: { account: AccountResult }) {
-  const limits = limitsWords(account)
+  const edge = edgeWords(account)
+  const notes = [...(edge === null ? [] : [edge]), ...limitsWords(account)]
   return (
     <div className="grid max-w-[70ch] gap-2 text-ui">
       <p>
@@ -130,7 +132,7 @@ export function MoneyNotes({ account }: { account: AccountResult }) {
           ? "The rule traded, but with these sizes the account never did. Pick another size of each trade to see what the rule makes of this money."
           : rangeWords(account.range, account.tradingDays)}
       </p>
-      {limits.map((text) => (
+      {notes.map((text) => (
         <p key={text} className="text-muted-foreground">
           {text}
         </p>

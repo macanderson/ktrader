@@ -1,5 +1,6 @@
 import type { AccountSettings } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import type { MoneySizing } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
@@ -23,12 +24,14 @@ const problemsOf = (changes: Partial<AccountDraft>) => {
 }
 
 describe("the money of a run", () => {
-  it("opens with a hundred dollars, half of the Kelly stake and no largest order", () => {
+  it("opens with a hundred dollars, half of the Kelly stake that follows the measured edge, and no largest order", () => {
     expect(FIRST_ACCOUNT).toMatchObject({
       start: 100,
       sizing: "kelly",
       amounts: { kelly: 50 },
       mostContracts: null,
+      // The numbers that a new account of the bot starts with.
+      ...DEFAULT_EDGE,
     })
     expect(accountOf(FIRST_ACCOUNT)).toEqual(DEFAULT_ACCOUNT)
   })
@@ -49,6 +52,7 @@ describe("the money of a run", () => {
       sizing: expected,
       minTrade: 0,
       maxTrade: null,
+      edge: DEFAULT_EDGE,
     })
     // And back into the form it is what was typed.
     expect(accountDraft(account)).toMatchObject({
@@ -75,6 +79,8 @@ describe("the money of a run", () => {
       start: "Enter a number.",
       amount: null,
       mostContracts: "Enter a whole number, 1 or more.",
+      priorOrders: null,
+      halfLifeDays: null,
     })
     expect(problemsOf({ start: 0 })?.start).toBe("Enter at least $0.01.")
     const amounts = { ...FIRST_ACCOUNT.amounts, kelly: 0, contracts: 0 }
@@ -127,6 +133,34 @@ describe("the money of a run", () => {
       )
   })
 
+  it("takes any sum to start with, from a dollar and below", () => {
+    for (const start of [0.01, 1, 3.5, 1_000_000])
+      expect(accountOf({ ...FIRST_ACCOUNT, start }).start).toBe(start * DOLLAR)
+  })
+
+  it("lets the stakes follow the measured edge as it was typed", () => {
+    const typed = { ...FIRST_ACCOUNT, priorOrders: 200, halfLifeDays: 7 }
+    const account = accountOf(typed)
+    expect(account.money.edge).toEqual({
+      follows: true,
+      priorOrders: 200,
+      halfLifeDays: 7,
+    })
+    // And back into the form it is what was typed.
+    expect(accountDraft(account)).toEqual(typed)
+    // The tests can count for nothing. A result has to count for a day at least.
+    expect(problemsOf({ priorOrders: 0 })).toBeNull()
+    expect(problemsOf({ priorOrders: -1, halfLifeDays: 0 })).toMatchObject({
+      priorOrders: "Enter a whole number, 0 or more.",
+      halfLifeDays: "Enter a whole number, 1 or more.",
+    })
+    // Nothing goes by the two numbers when no stake follows the edge.
+    const wrong = { priorOrders: null, halfLifeDays: -3 }
+    expect(problemsOf({ ...wrong, follows: false })).toBeNull()
+    expect(problemsOf({ ...wrong, sizing: "percent" })).toBeNull()
+    expect(problemsOf(wrong)?.priorOrders).toBe("Enter a number.")
+  })
+
   it("knows when another run would make the same money", () => {
     const same = accountOf(FIRST_ACCOUNT)
     expect(sameAccount(DEFAULT_ACCOUNT, same)).toBe(true)
@@ -134,5 +168,20 @@ describe("the money of a run", () => {
     expect(sameAccount(same, { ...same, mostContracts: 2_000 })).toBe(false)
     const other = accountOf({ ...FIRST_ACCOUNT, sizing: "percent" })
     expect(sameAccount(same, other)).toBe(false)
+    const off = accountOf({ ...FIRST_ACCOUNT, follows: false })
+    expect(sameAccount(same, off)).toBe(false)
+    for (const slower of [{ priorOrders: 5_000 }, { halfLifeDays: 90 }]) {
+      expect(
+        sameAccount(same, accountOf({ ...FIRST_ACCOUNT, ...slower }))
+      ).toBe(false)
+      // Its numbers change nothing where no stake follows the edge.
+      const draft = { ...FIRST_ACCOUNT, ...slower }
+      expect(sameAccount(off, accountOf({ ...draft, follows: false }))).toBe(
+        true
+      )
+      expect(
+        sameAccount(other, accountOf({ ...draft, sizing: "percent" }))
+      ).toBe(true)
+    }
   })
 })
