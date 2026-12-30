@@ -7,7 +7,10 @@ useradd --system --home-dir /var/lib/ktrader-tape --shell /sbin/nologin tape
 install -d -o tape -g tape -m 0700 /var/lib/ktrader-tape /var/lib/ktrader-tape/files
 
 # The repository is public. go.sum pins every library by its hash.
+# Amazon's build of Go fetches libraries and newer versions of Go straight from their
+# sources unless it is told to use the proxy, and a newer Go cannot be had that way.
 export HOME=/root GOTOOLCHAIN=auto CGO_ENABLED=0
+export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
 git init -q /opt/ktrader
 cd /opt/ktrader
 git fetch -q --depth 1 https://github.com/macanderson/ktrader.git ${commit}
@@ -45,7 +48,7 @@ StartLimitIntervalSec=0
 User=tape
 Environment=TAPE_NODE=${node} TAPE_BUCKET=${bucket} AWS_REGION=${region}
 Environment=TAPE_DIR=/var/lib/ktrader-tape/files
-Environment=TAPE_INDEX_IDS=BRTI,ETHUSD_RTI,SOLUSD_RTI,XRPUSD_RTI
+Environment=TAPE_INDEX_IDS=all
 ExecStart=/usr/local/bin/ktrader-tape-start
 Restart=always
 RestartSec=5

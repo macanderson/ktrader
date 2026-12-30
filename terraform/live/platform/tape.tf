@@ -1,7 +1,9 @@
 locals {
-  # Each node records everything. Two zones, so that no single failure leaves a gap.
+  # Each node records everything, on 8 cores. Two zones, so that no single failure leaves
+  # a gap. `commit` is the version of apps/tape that the machine builds.
   nodes = {
-    a = { zone = "a", type = "c8g.xlarge", commit = "COMMIT" }
+    a = { zone = "a", type = "c8g.2xlarge", commit = "COMMIT" }
+    b = { zone = "b", type = "c8g.2xlarge", commit = "COMMIT" }
   }
 }
 
@@ -136,8 +138,16 @@ resource "aws_instance" "tape" {
   lifecycle {
     # A new image of the system must not replace a machine that records.
     ignore_changes = [ami]
+    precondition {
+      condition     = can(regex("^[0-9a-f]{40}$", each.value.commit))
+      error_message = "commit must be the full id of a commit on GitHub."
+    }
   }
-  depends_on = [aws_iam_role_policy.tape, aws_route_table_association.public]
+  depends_on = [
+    aws_iam_role_policy.tape,
+    aws_iam_role_policy_attachment.tape_sessions,
+    aws_route_table_association.public,
+  ]
 }
 
 output "tape_nodes" {
