@@ -306,6 +306,12 @@ How a new rule earns its place:
      series. The coins move together, so a round is one bet on their sum and never one bet for each market
      (`evidenceOfRound`). The evidence is the same kind as the watch's, turned around: a bet that the round
      earns more than its line (`earnEvidence`). The wealth of a test is what a stake of 1 on that has become.
+   - **A candidate is asked for its place** at the close of a round of its own, and at no other moment
+     (`judgeMoment`). Its wealth holds its closed rounds alone. When another candidate is found, the bar of this
+     one falls at once, but a market of this one may be open then, half known and tied to the other's result.
+     So a bar that falls between two of its rounds is met at the close of the next one, or not. While every
+     series has markets of one length, all rounds close together and this changes nothing. A series of another
+     length is one row away (`UPDOWN_SERIES` in `packages/kalshi/src/coin-rows.ts`).
    - **A day counts for a candidate** only when every market of it can be replayed as the rule would have
      traded it: with the odds of the nightly numbers for a rule that goes by them, and with the trust that our
      odds had when the market opened for a rule that reads it. What is not at hand is waited for. Then the day

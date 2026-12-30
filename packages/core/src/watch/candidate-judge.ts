@@ -19,6 +19,15 @@
  * found at a moment may only follow from the rounds that had closed by then. A judge
  * that read one candidate further than another would let the first see the other's
  * later rounds.
+ *
+ * A candidate is asked for its place only at the close of a round of its own. Its
+ * wealth is what its closed rounds made. While a market of it is open, that wealth
+ * lacks a round whose course is partly known, and another candidate's result at that
+ * moment says something about it, because the coins move together. Asked then, a rule
+ * would be found on the wealth from before a round that is going badly. That cannot
+ * happen while every round closes at the same moments, and it would as soon as a
+ * series of another length is kept (`UPDOWN_SERIES`). So a bar that falls between
+ * two rounds of a candidate is met at the close of its next round, or not.
  */
 import type { BacktestTrade } from "../backtest"
 import { CENT, CONTRACT, PRICE_ONE } from "../units"
@@ -191,15 +200,16 @@ export const foundAmong = (
 
 /**
  * One moment of the judge: gives every candidate the round of it that closed at `ts`,
- * then says who has earned its place by now.
+ * then says which of them have earned their place by now.
  *
  * `judged` holds the candidates in the order of their places, and `rounds` one round
  * at most for each. Call it for every close in the order of time, with every round of
  * that close at once.
  *
- * Who has earned its place is asked again until nobody is added: each one that is
- * found lowers the bar of the others at that same moment. The lowest place is asked
- * first, so the same rounds always find the same candidates in the same order.
+ * Only a candidate whose round closed at this moment and counted is asked (the head
+ * of this file says why). They are asked again until nobody is added: each one that
+ * is found lowers the bar of the others at that same moment. The lowest place is
+ * asked first, so the same rounds always find the same candidates in the same order.
  *
  * @param accepted The share of all found candidates that may be false: the owner's number.
  */
@@ -210,6 +220,8 @@ export function judgeMoment(
   accepted: number
 ): JudgedCandidate[] {
   const roundOf = new Map(rounds.map((round) => [round.place, round]))
+  /** The places whose round closed at this moment and counted. */
+  const closed = new Set<number>()
   const next = judged.map((one): JudgedCandidate => {
     const round = roundOf.get(one.place)
     if (!round || one.stopped) return one
@@ -217,6 +229,7 @@ export function judgeMoment(
     if (evidence === null) return one
     if (typeof evidence === "string")
       return { ...one, last: ts, stopped: { ts, why: evidence } }
+    closed.add(one.place)
     return { ...one, last: ts, test: addToCandidateTest(one.test, evidence) }
   })
 
@@ -224,7 +237,7 @@ export function judgeMoment(
   for (let isAdded = true; isAdded;) {
     isAdded = false
     for (const [at, one] of next.entries()) {
-      if (one.earned || one.stopped) continue
+      if (one.earned || !closed.has(one.place)) continue
       const wealth = candidateWealth(one.test)
       const bar = candidateBar(one.place, found, accepted)
       if (!(wealth >= bar)) continue
@@ -242,6 +255,8 @@ export function judgeMoment(
  * doublings, as `alarmShare` in e-detector.ts measures a sign's: halfway means that
  * its wealth has to grow by as many doublings again. A wealth of 1 or less is no way
  * at all. 1 for a candidate that has earned its place, whatever its wealth is since.
+ * 1 also for one that has not: its bar fell to its wealth after its last round, and it
+ * is asked at the close of its next one (`judgeMoment`).
  * A test that has ended keeps its number, and can never earn its place.
  */
 export function wayToItsPlace(

@@ -176,6 +176,29 @@ describe("the test of one candidate, in plain words", () => {
     })
   })
 
+  it("tells a candidate whose bar fell to its wealth as running, with the whole way behind it", async () => {
+    // It is asked for its place at the close of a round of its own, and has none until then.
+    const entry = await entryOf(wish(ALWAYS))
+    const one: JudgedCandidate = {
+      ...startJudgedCandidate(entry, null),
+      last: momentOf(1, 3 * WINDOW),
+      test: testWith(candidateBar(1, 2, ACCEPTED) * 1.01),
+    }
+    const before = candidateTestTold(entry, one, NOTHING_KEPT, 0, ACCEPTED)
+    expect(before.state).toBe("running")
+    expect(before.wayToItsPlace).toBeLessThan(1)
+
+    // Two others were found since its last round.
+    expect(
+      candidateTestTold(entry, one, NOTHING_KEPT, 2, ACCEPTED)
+    ).toMatchObject({
+      state: "running",
+      needs: candidateBar(1, 2, ACCEPTED),
+      wayToItsPlace: 1,
+      earned: null,
+    })
+  })
+
   it("tells when a place was earned and with what, and what the rule has made since", async () => {
     const entry = await entryOf(wish(ALWAYS))
     const one: JudgedCandidate = {

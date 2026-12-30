@@ -19,7 +19,12 @@ import { playWindow } from "../strategy/window"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 import { CENT } from "../units"
 import type { Price } from "../units"
-import { candidateWealth } from "./candidate"
+import {
+  addToCandidateTest,
+  candidateBar,
+  candidateWealth,
+  startCandidateTest,
+} from "./candidate"
 import {
   CANDIDATE_SIZE,
   candidatePlanOf,
@@ -34,6 +39,7 @@ import { judgeMoment, startJudgedCandidate } from "./candidate-judge"
 import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
 import { addCandidate } from "./candidate-list"
 import type { CandidateEntry } from "./candidate-list"
+import { BET_PARTS } from "./evidence"
 
 const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
@@ -454,6 +460,60 @@ describe("one day of the judge", () => {
         ]
       )[0]
     )
+  })
+
+  it("asks no candidate for its place while a market of it is open, as with a series of another length", () => {
+    // LONG has one market of fifteen minutes, and SHORT one of five minutes that opens
+    // with it and is won. The second candidate is found when SHORT closes, which
+    // lowers the bar of the first to below its wealth. The market of the first is
+    // still open then: it is asked at its own close, with that round in its wealth.
+    const short = barsFrom(
+      Array.from({ length: 5 }, () => [29, 30] as const),
+      {
+        ticker: "T-short",
+        openTs: opensAt(0),
+        result: "yes",
+        expectedMove: 0.002,
+      }
+    )
+    expect(short.closeTs).toBe(opensAt(0) + 5 * MINUTE)
+    const withWealth = (place: number, wealth: number): JudgedCandidate => ({
+      ...candidate(place),
+      test: addToCandidateTest(
+        startCandidateTest(BET_PARTS),
+        Array.from({ length: BET_PARTS }, () => wealth)
+      ),
+    })
+    const enoughOnceOneIsFound = candidateBar(1, 1, ACCEPTED) * 1.001
+    expect(enoughOnceOneIsFound).toBeLessThan(candidateBar(1, 0, ACCEPTED))
+    const start = [
+      withWealth(1, enoughOnceOneIsFound),
+      withWealth(2, candidateBar(2, 0, ACCEPTED)),
+    ]
+    const plans = [
+      plan(1, { series: ["LONG"] }),
+      plan(2, { series: ["SHORT"] }),
+    ]
+    const after = (long: MarketBars): JudgedCandidate[] =>
+      judgeDay(
+        start,
+        plans,
+        [day("LONG", [long]), day("SHORT", [short])],
+        ACCEPTED
+      )
+
+    // Its market ends badly: it has no place, although its wealth was above its bar
+    // from the close of SHORT until its own close.
+    const lost = after(market(0, "no"))
+    expect(lost[1]?.earned).toMatchObject({ ts: short.closeTs, found: 0 })
+    expect(lost[0]?.last).toBe(closesAt(0))
+    expect(wealthOf(lost[0])).toBeLessThan(candidateBar(1, 1, ACCEPTED))
+    expect(lost[0]?.earned).toBeNull()
+
+    // Its market ends well: it has its place from its own close, and not from SHORT's.
+    const won = after(market(0, "yes"))
+    expect(won[0]?.earned).toMatchObject({ ts: closesAt(0), found: 1 })
+    expect(won[0]?.earned?.wealth).toBeGreaterThan(enoughOnceOneIsFound)
   })
 
   it("gives a candidate no round on a day on which one of its series is left out for its rule", () => {

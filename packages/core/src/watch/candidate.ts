@@ -18,11 +18,16 @@
  * The guarantee. Take all candidates that have earned their place by some day. The
  * share of them that in truth earn no more than their line is expected to be at most
  * `accepted`. It holds for every dependence between the candidates, and it holds when
- * every candidate is looked at after every round. And each candidate that in truth
- * earns no more than its line gets its place with a probability of at most
- * `accepted`, whatever the others do. It needs three things:
+ * every candidate is asked after every round of its own. And each candidate that in
+ * truth earns no more than its line gets its place with a probability of at most
+ * `accepted`, whatever the others do. It needs four things:
  *  - The evidence of a round is fair given everything before it, the rounds of the
  *    other candidates included. evidence.ts makes such evidence: `earnEvidence`.
+ *  - A candidate is asked for its place only while no round of it is open, so at the
+ *    close of a round of its own. Its wealth holds its closed rounds alone. A moment
+ *    that another candidate's result picks, with a round of this one half known, is
+ *    no moment that the past of that wealth decides. candidate-judge.ts asks that
+ *    way: `judgeMoment`.
  *  - Only rounds after the entry count. The rule was chosen with the earlier ones in
  *    view, so they are no evidence.
  *  - A candidate that is changed is a new candidate, with a new place. Otherwise the

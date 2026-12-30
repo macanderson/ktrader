@@ -76,7 +76,7 @@ export interface CandidateTestTold {
    * - `not_met`: the judge has not come to the entry. It meets an entry with the first
    *   day that it takes after the entry was written down.
    * - `running`: it takes a round wherever a market of its series counts, and has not
-   *   earned its place.
+   *   earned its place. It is asked for it at the close of each round of its own.
    * - `earned`: it has earned its place, which is never taken back. The test goes on,
    *   to show what the rule makes since. When a later round ended it, `ended` says so.
    * - `ended`: a round broke a limit that makes the test fair before the candidate
@@ -99,7 +99,12 @@ export interface CandidateTestTold {
    * at that moment. Null for one that can no longer earn it, and at a place that is none.
    */
   needs: number | null
-  /** `wayToItsPlace`: from 0 to 1, counted in doublings of the wealth. Null for one that can no longer earn its place. */
+  /**
+   * `wayToItsPlace`: from 0 to 1, counted in doublings of the wealth. Null for one that
+   * can no longer earn its place. 1 while `state` is `running`: its bar fell to its
+   * wealth after its last round, and it is asked for its place when its next round
+   * closes, with that round in its wealth.
+   */
   wayToItsPlace: number | null
   /** When it earned its place, with the numbers of that moment. Null otherwise. */
   earned: {

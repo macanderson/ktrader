@@ -73,6 +73,13 @@ const round = (
   changes: Partial<CandidateRound> = {}
 ): CandidateRound => ({ place, line: 0, mostOrders: 1, trades, ...changes })
 
+/**
+ * A round in which nothing was traded, for each of these places. It leaves the wealth
+ * as it is, and its candidate is asked for its place: only one whose round closed is.
+ */
+const even = (...places: number[]): CandidateRound[] =>
+  places.map((place) => round(place, []))
+
 /** A test whose wealth is this number in every part. */
 const testWith = (wealth: number) =>
   addToCandidateTest(
@@ -358,11 +365,74 @@ describe("one moment of the judge", () => {
 
   it("never lets a candidate earn its place once its test has ended", () => {
     const rich = candidate(1, { test: testAt(1e9) })
-    expect(judgeMoment([rich], [], CLOSE, ACCEPTED)[0]?.earned).not.toBeNull()
+    expect(
+      judgeMoment([rich], even(1), CLOSE, ACCEPTED)[0]?.earned
+    ).not.toBeNull()
 
     const stopped = { ts: ENTRY, why: "below_least" as const }
-    const [after] = judgeMoment([{ ...rich, stopped }], [], CLOSE, ACCEPTED)
+    const [after] = judgeMoment(
+      [{ ...rich, stopped }],
+      even(1),
+      CLOSE,
+      ACCEPTED
+    )
     expect(after?.earned).toBeNull()
+
+    // Nor at the moment of the round that ends it.
+    const [ending] = judgeMoment(
+      [rich],
+      [round(1, [trade(40), trade(40)])],
+      CLOSE,
+      ACCEPTED
+    )
+    expect(ending?.stopped).toEqual({ ts: CLOSE, why: "more_contracts" })
+    expect(ending?.earned).toBeNull()
+  })
+
+  it("asks a candidate for its place only when a round of its own closed at this moment", () => {
+    const bar = candidateBar(1, 0, ACCEPTED)
+    const rich = candidate(1, { test: testAt(bar) })
+    // No round of its own: a market of it may be open, and its wealth lacks that round.
+    expect(judgeMoment([rich], [], CLOSE, ACCEPTED)[0]).toBe(rich)
+    expect(judgeMoment([rich, candidate(2)], even(2), CLOSE, ACCEPTED)[0]).toBe(
+      rich
+    )
+    // Nor with a round that could hold no order: it is no round.
+    expect(
+      judgeMoment([rich], [round(1, [], { mostOrders: 0 })], CLOSE, ACCEPTED)[0]
+    ).toBe(rich)
+
+    expect(judgeMoment([rich], even(1), CLOSE, ACCEPTED)[0]?.earned).toEqual({
+      ts: CLOSE,
+      found: 0,
+      wealth: bar,
+      bar,
+    })
+  })
+
+  it("lets a bar that fell between two rounds of a candidate be met at the close of its next round, or not", () => {
+    // Enough once one other is found. The second is found at a moment at which the
+    // first has no round: a market of the first may be open then, going well or badly.
+    const first = candidate(1, {
+      test: testWith(candidateBar(1, 1, ACCEPTED) * 1.001),
+    })
+    const second = candidate(2, { test: testAt(candidateBar(2, 0, ACCEPTED)) })
+    const between = judgeMoment([first, second], even(2), CLOSE, ACCEPTED)
+    expect(between[1]?.earned).toMatchObject({ ts: CLOSE, found: 0 })
+    expect(between[0]).toBe(first)
+
+    const LATER = CLOSE + 10 * MINUTE
+    const kept = judgeMoment(between, even(1), LATER, ACCEPTED)
+    expect(kept[0]?.earned).toMatchObject({
+      ts: LATER,
+      found: 1,
+      bar: candidateBar(1, 1, ACCEPTED),
+    })
+
+    // The round that was open lost: its wealth is below that bar, and it has no place.
+    const lost = judgeMoment(between, [round(1, [trade(-80)])], LATER, ACCEPTED)
+    expect(lost[0]?.test.seen).toBe(2)
+    expect(lost[0]?.earned).toBeNull()
   })
 
   it("leaves a candidate alone whose round could hold no order", () => {
@@ -391,14 +461,18 @@ describe("one moment of the judge", () => {
       testAt(1 / ACCEPTED - 0.01),
     ])
       expect(
-        judgeMoment([candidate(1, { test }), ...others], [], CLOSE, ACCEPTED)[0]
-          ?.earned
+        judgeMoment(
+          [candidate(1, { test }), ...others],
+          even(1),
+          CLOSE,
+          ACCEPTED
+        )[0]?.earned
       ).toBeNull()
     // What one test alone needs at the accepted share is enough then.
     expect(
       judgeMoment(
         [candidate(1, { test: testAt(1 / ACCEPTED) }), ...others],
-        [],
+        even(1),
         CLOSE,
         ACCEPTED
       )[0]?.earned
@@ -408,10 +482,10 @@ describe("one moment of the judge", () => {
   it("says that a candidate has earned its place at the moment its wealth reaches its bar", () => {
     const bar = candidateBar(1, 0, ACCEPTED)
     const below = candidate(1, { test: testAt(bar * (1 - 1e-12)) })
-    expect(judgeMoment([below], [], CLOSE, ACCEPTED)[0]?.earned).toBeNull()
+    expect(judgeMoment([below], even(1), CLOSE, ACCEPTED)[0]?.earned).toBeNull()
 
     const at = candidate(1, { test: testAt(bar) })
-    const [earned] = judgeMoment([at], [], CLOSE, ACCEPTED)
+    const [earned] = judgeMoment([at], even(1), CLOSE, ACCEPTED)
     expect(earned?.earned).toEqual({ ts: CLOSE, found: 0, wealth: bar, bar })
   })
 
@@ -422,10 +496,11 @@ describe("one moment of the judge", () => {
       test: testAt(candidateBar(2, 1, ACCEPTED)),
     })
     expect(
-      judgeMoment([candidate(1), second], [], CLOSE, ACCEPTED)[1]?.earned
+      judgeMoment([candidate(1), second], even(1, 2), CLOSE, ACCEPTED)[1]
+        ?.earned
     ).toBeNull()
 
-    const next = judgeMoment([first, second], [], CLOSE, ACCEPTED)
+    const next = judgeMoment([first, second], even(1, 2), CLOSE, ACCEPTED)
     expect(next[0]?.earned?.found).toBe(0)
     expect(next[1]?.earned).toMatchObject({ ts: CLOSE, found: 1 })
     expect(next[1]?.earned?.bar).toBe(candidateBar(2, 1, ACCEPTED))
@@ -439,9 +514,9 @@ describe("one moment of the judge", () => {
       test: testAt(candidateBar(2, 0, ACCEPTED)),
     })
     expect(
-      judgeMoment([first, candidate(2)], [], CLOSE, ACCEPTED)[0]?.earned
+      judgeMoment([first, candidate(2)], even(1, 2), CLOSE, ACCEPTED)[0]?.earned
     ).toBeNull()
-    const next = judgeMoment([first, second], [], CLOSE, ACCEPTED)
+    const next = judgeMoment([first, second], even(1, 2), CLOSE, ACCEPTED)
     expect(next[1]?.earned?.found).toBe(0)
     expect(next[0]?.earned).toMatchObject({ ts: CLOSE, found: 1 })
   })
@@ -454,9 +529,9 @@ describe("one moment of the judge", () => {
       test: testAt(candidateBar(2, 1, ACCEPTED)),
     })
     expect(
-      judgeMoment([candidate(1), now], [], CLOSE, ACCEPTED)[1]?.earned
+      judgeMoment([candidate(1), now], even(2), CLOSE, ACCEPTED)[1]?.earned
     ).toBeNull()
-    const next = judgeMoment([earlier, now], [], CLOSE, ACCEPTED)
+    const next = judgeMoment([earlier, now], even(2), CLOSE, ACCEPTED)
     expect(next[1]?.earned?.found).toBe(1)
     expect(foundAmong(next)).toBe(2)
   })
@@ -479,9 +554,13 @@ describe("one moment of the judge", () => {
 
   it("finds nobody with an owner's number that is none", () => {
     const rich = candidate(1, { test: testAt(1e12) })
-    expect(judgeMoment([rich], [], CLOSE, ACCEPTED)[0]?.earned).not.toBeNull()
+    expect(
+      judgeMoment([rich], even(1), CLOSE, ACCEPTED)[0]?.earned
+    ).not.toBeNull()
     for (const accepted of [0, 1, -0.1, Number.NaN])
-      expect(judgeMoment([rich], [], CLOSE, accepted)[0]?.earned).toBeNull()
+      expect(
+        judgeMoment([rich], even(1), CLOSE, accepted)[0]?.earned
+      ).toBeNull()
   })
 
   it("comes to the same answer from the same rounds, and changes nothing it was given", () => {
