@@ -217,8 +217,9 @@ Rules that every use of the watch keeps:
   way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds for a
   rule that trades on learned ones, it rings on the distance between the two, whatever the edge.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
-  For a gap sign `gapSignBlindDays` in `packages/live/src/gap-signs.ts` counts its newest days in a row that
-  gave it nothing, and `/api/jobs/health` names the sign after three.
+  A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
+  reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
+  too few days of its kind does, because it joins the window.
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". What follows either one is a
 setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner

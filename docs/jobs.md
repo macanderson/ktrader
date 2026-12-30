@@ -474,9 +474,10 @@ interface JobsHealth {
   (`silentSigns` in `jobs/health.ts`). A saved day that it has not taken ended more than
   four days ago, while its dataset is not behind: time and no count of days, because the
   history job saves several days at once after a day without a market and while it catches
-  up. Or its newest three days in a row gave it nothing (`gapSignBlindDays` in
-  `gap-signs.ts`): too few of the saved markets carry our odds, or too few days are of one
-  kind. Such a sign takes every day and can never ring.
+  up. Or its newest three days in a row had no reading (`gapSignUnreadDays` in
+  `gap-signs.ts`): too few of the saved markets carry our odds, or the series had no market.
+  Such a sign takes every day and can never ring. A day with a reading and too few days of
+  its kind raises no alarm: it joins the sign's window, so that passes by itself.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.

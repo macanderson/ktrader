@@ -353,11 +353,11 @@ describe("jobsHealth", () => {
     expect(problems).toEqual(["The dataset eth-15m is missing finished days."])
   })
 
-  it("names a sign of the watch that could use none of its last three days", async () => {
+  it("names a sign of the watch that read nothing on its last three days", async () => {
     const eth = GAP_SIGNS.find(({ dataset }) => dataset === "eth-15m")
     if (!eth) throw new Error("Ether's series has no gap sign.")
     const blind =
-      "The signs of the watch for eth-15m could use none of their last 3 days, so they cannot ring. Too few of the saved markets carry our odds, or too few days are of one kind."
+      "The signs of the watch for eth-15m read nothing on their last 3 days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market."
     const fed = async (
       days: readonly (readonly MarketBars[])[]
     ): Promise<void> => {

@@ -15,7 +15,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
-import { GAP_SIGNS, gapSignBlindDays, readGapSigns } from "../gap-signs"
+import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
@@ -59,8 +59,8 @@ const SCORES_LATE_MS = 36 * HOUR
  * is for what no run notices.
  */
 const WATCH_STALE_MS = 4 * DAY
-/** A day that gives a sign nothing can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
-const WATCH_BLIND_DAYS = 3
+/** A day without a reading can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
+const WATCH_UNREAD_DAYS = 3
 /** The journal is copied every quarter of an hour. */
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
@@ -180,7 +180,7 @@ async function hasStaleSet(
  * until the watch job has read the days again. Not asked while the dataset itself is
  * behind: the sign then waits for the history job, which is named for it.
  *
- * `blind`: the newest `WATCH_BLIND_DAYS` days gave the sign nothing (`gapSignBlindDays`).
+ * `unread`: the newest `WATCH_UNREAD_DAYS` days had no reading (`gapSignUnreadDays`).
  *
  * A sign that has not begun takes no day, so it is neither.
  */
@@ -190,10 +190,10 @@ async function silentSigns(
   through: Readonly<Record<string, number>>,
   behind: ReadonlySet<string>,
   now: number
-): Promise<{ stale: string[]; blind: string[] }> {
+): Promise<{ stale: string[]; unread: string[] }> {
   const record = await readGapSigns(store)
   const stale: string[] = []
-  const blind: string[] = []
+  const unread: string[] = []
   for (const plan of GAP_SIGNS) {
     const { dataset, rule } = plan
     if (rule.firstPlace === null) continue
@@ -209,10 +209,10 @@ async function silentSigns(
           )
     if (left && now - (left.from + 1) * DAY > WATCH_STALE_MS)
       stale.push(dataset)
-    if (sign && gapSignBlindDays(plan, sign) >= WATCH_BLIND_DAYS)
-      blind.push(dataset)
+    if (sign && gapSignUnreadDays(plan, sign) >= WATCH_UNREAD_DAYS)
+      unread.push(dataset)
   }
-  return { stale, blind }
+  return { stale, unread }
 }
 
 const when = (ts: number): string =>
@@ -345,10 +345,10 @@ export async function jobsHealth({
       "watch",
       `The signs of the watch have not taken saved days of ${silent.stale.join(", ")} that ended more than ${(WATCH_STALE_MS / DAY).toString()} days ago.`
     )
-  if (silent.blind.length > 0)
+  if (silent.unread.length > 0)
     markLate(
       "watch",
-      `The signs of the watch for ${silent.blind.join(", ")} could use none of their last ${WATCH_BLIND_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or too few days are of one kind.`
+      `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)

@@ -262,27 +262,21 @@ export const readGapSigns = async (
   store: DocumentStore
 ): Promise<GapSignsRecord | null> => (await gapSignsDocument.load(store)).value
 
-/** Whether a day gave its sign something: a reading while the past fills, and evidence once the sign scores. */
-const gaveSomething = (
-  { leastGaps }: GapSignRule,
-  line: GapSignLine
-): boolean =>
-  line.outcome === "counted" ||
-  ((line.outcome === "before_first" || line.outcome === "filling") &&
-    hasGapDayReading(line, leastGaps))
-
 /**
- * How many of a sign's newest days in a row gave it nothing: no reading while its past
- * fills, and no evidence once it scores (the days that `DaySign.refused` counts). A
- * sign that goes on like this is silent whatever happens, and `jobs/health.ts` says so.
+ * How many of a sign's newest days in a row had no reading: too few of the day's markets
+ * carry our odds, or it had no market. Such a sign is silent whatever happens, so
+ * `jobs/health.ts` names it. A day with a reading and too few days of its kind is not
+ * counted: it joins the window, so that passes by itself after `leastSame` such days.
  * Counted among the days that the document keeps (`LINES_KEPT`).
  */
-export function gapSignBlindDays(
+export function gapSignUnreadDays(
   { rule }: GapSignPlan,
   { lines }: SavedGapSign
 ): number {
-  const lastGood = lines.findLastIndex((line) => gaveSomething(rule, line))
-  return lines.length - 1 - lastGood
+  const lastRead = lines.findLastIndex((line) =>
+    hasGapDayReading(line, rule.leastGaps)
+  )
+  return lines.length - 1 - lastRead
 }
 
 /** A sign that has taken no day. */

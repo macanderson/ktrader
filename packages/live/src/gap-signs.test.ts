@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import {
   ALARMS_KEPT,
   GAP_SIGNS,
-  gapSignBlindDays,
+  gapSignUnreadDays,
   gapSignsDocument,
   LINES_KEPT,
   readGapSigns,
@@ -235,35 +235,35 @@ describe("takeGapDay", () => {
   })
 })
 
-describe("gapSignBlindDays", () => {
+describe("gapSignUnreadDays", () => {
   const ETH = planOf("eth-15m")
   /** A day whose markets carry no odds of ours: no gap, and so no reading. */
   const unread = (day: number) => dayOf(day, 70, { odds: new Uint16Array(15) })
-  const blindAfter = (
+  const unreadAfter = (
     days: Parameters<typeof signAfter>[1],
     plan = ETH
-  ): number => gapSignBlindDays(plan, signAfter(plan, days))
+  ): number => gapSignUnreadDays(plan, signAfter(plan, days))
 
-  it("is 0 for a sign that has taken no day, and for one whose newest day gave it something", () => {
-    expect(gapSignBlindDays(ETH, startSavedGapSign())).toBe(0)
+  it("is 0 for a sign that has taken no day, and for one whose newest day had a reading", () => {
+    expect(gapSignUnreadDays(ETH, startSavedGapSign())).toBe(0)
     // While the past fills, and once the sign scores.
-    expect(blindAfter(steady(2))).toBe(0)
-    expect(blindAfter(steady(6))).toBe(0)
-    expect(blindAfter([unread(0), [], ...steady(1, 2)])).toBe(0)
+    expect(unreadAfter(steady(2))).toBe(0)
+    expect(unreadAfter(steady(6))).toBe(0)
+    expect(unreadAfter([unread(0), [], ...steady(1, 2)])).toBe(0)
   })
 
   it("counts the newest days in a row without a reading while the past fills", () => {
-    expect(blindAfter([...steady(2), unread(2)])).toBe(1)
-    expect(blindAfter([...steady(2), unread(2), [], unread(4)])).toBe(3)
+    expect(unreadAfter([...steady(2), unread(2)])).toBe(1)
+    expect(unreadAfter([...steady(2), unread(2), [], unread(4)])).toBe(3)
     // Every day so far.
-    expect(blindAfter([unread(0), unread(1), []])).toBe(3)
+    expect(unreadAfter([unread(0), unread(1), []])).toBe(3)
     // A sign that has not reached its first day keeps the days for its past.
     const later = planOf("eth-15m", 9)
-    expect(blindAfter([...steady(2), unread(2), unread(3)], later)).toBe(2)
-    expect(blindAfter([unread(0), ...steady(1, 1)], later)).toBe(0)
+    expect(unreadAfter([...steady(2), unread(2), unread(3)], later)).toBe(2)
+    expect(unreadAfter([unread(0), ...steady(1, 1)], later)).toBe(0)
   })
 
-  it("counts the newest days in a row that gave no evidence once the sign scores", () => {
+  it("counts them once the sign scores, as the sign itself counts them refused", () => {
     const scored = signAfter(ETH, [...steady(5), unread(5), [], unread(7)])
     expect(scored.lines.map(({ outcome }) => outcome)).toEqual([
       "filling",
@@ -275,11 +275,11 @@ describe("gapSignBlindDays", () => {
       "no_reading",
       "no_reading",
     ])
-    expect(gapSignBlindDays(ETH, scored)).toBe(3)
+    expect(gapSignUnreadDays(ETH, scored)).toBe(3)
     expect(scored.state.sign.refused).toBe(3)
   })
 
-  it("counts a day with a reading and too few days of its kind: it gave no evidence either", () => {
+  it("does not count a day with a reading and too few days of its kind: that passes by itself", () => {
     // Eight days of one kind are asked for, and the seven days hold fewer.
     const strict = planOf("eth-15m", 0, { leastSame: 8 })
     const fed = signAfter(strict, steady(7))
@@ -289,8 +289,8 @@ describe("gapSignBlindDays", () => {
       "too_few_same",
       "too_few_same",
     ])
-    expect(fed.lines.slice(3).every(({ gaps }) => gaps === 26)).toBe(true)
-    expect(gapSignBlindDays(strict, fed)).toBe(4)
+    expect(fed.state.sign.refused).toBe(4)
+    expect(gapSignUnreadDays(strict, fed)).toBe(0)
   })
 
   it("reads a day as the sign did: fewer gaps than the rule asks for are no reading", () => {
@@ -298,7 +298,7 @@ describe("gapSignBlindDays", () => {
     const thin = (day: number) => [still(BEGIN + day * DAY, 70)]
     const fed = signAfter(ETH, [...steady(2), thin(2), thin(3)])
     expect(fed.lines.map(({ gaps }) => gaps)).toEqual([26, 26, 13, 13])
-    expect(gapSignBlindDays(ETH, fed)).toBe(2)
+    expect(gapSignUnreadDays(ETH, fed)).toBe(2)
     expect(fed.state.fill).toHaveLength(2)
   })
 })
