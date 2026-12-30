@@ -180,6 +180,14 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
+  candidate_write: [
+    {
+      rule: defaultPlan().rule,
+      series: ["KXBTC15M"],
+      claim: "It earns more than it pays.",
+    },
+    null,
+  ],
 }
 
 describe("every capability", () => {

@@ -250,8 +250,16 @@ Three loops, from fast to slow. Each is a setting or a click of the owner, and n
 
 How a new rule earns its place:
 
-1. **Written down first.** A candidate is a rule as data, in the form of a `StrategyPackage`, with what it
-   claims and how it will be judged. The entry gets a time and a checksum before any test.
+1. **Written down first.** A candidate is a rule as data, without a size (`StrategyBody`), with what it claims
+   and how it will be judged: the series it is replayed on and the line it has to beat. `addCandidate` in
+   `packages/core/src/watch/candidate-list.ts` gives the entry its place, its time and a hash that holds the hash
+   of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
+   the same series gets no second place. The list is one stored document
+   (`packages/live/src/candidate-store.ts`): two writers get two places, a document that cannot be read is left
+   as it is, and a series on which the rule could never be replayed is refused. The capability
+   `candidates_list` reads it. `candidate_write` writes an entry down, and it asks the owner each time like
+   every capability that reaches something saved: an entry is never taken back, and every later candidate has
+   to show more because of it.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar that
