@@ -272,7 +272,7 @@ describe("the request for a run", () => {
       problemOf({ draft: withValue(settings.draft, "maxEntries", null) })
     ).toEqual({
       field: "rule",
-      text: "Has to be a whole number from 1 to 100.",
+      text: "Has to be a whole number of 1 or more.",
     })
     expect(problemOf({ account: { ...FIRST_ACCOUNT, start: null } })).toEqual({
       field: "account",
