@@ -300,7 +300,15 @@ describe.each(["demo", "real"] as const)(
       const place = await enter("x", "b", "first")
       expect(a.journal.mayOpen(desk.owner)).toBe(true)
       desk.show(B, 45, 47)
-      await desk.pass(100)
+      // The other one takes an order without an answer for one that can have left, and waits
+      // for a minute. So the refusal has to be in the books before it reads them.
+      await desk.until(() => {
+        const { ledger = {} } = a.trader.state ?? {}
+        const orders = Object.values(ledger).map(({ order }) => order)
+        expect(orders).toContainEqual(
+          expect.objectContaining({ ticker: B, status: "rejected" })
+        )
+      })
       expect(sent).toEqual([["a", A]])
       const b = onItsOwn(start("b", "first", place))
       await desk.until(() => {
