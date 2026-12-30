@@ -124,6 +124,8 @@ tests.
   versions are not used again.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
+- **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
+  `packages/core/src/bot.ts`. `docs/bot.md` says when a bot takes it.
 
 `versionOf(rule)` finds the version that a rule belongs to, whatever its size.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in

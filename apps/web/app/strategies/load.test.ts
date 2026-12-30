@@ -141,7 +141,7 @@ describe("the Strategies page", () => {
         coins: [],
         backtested: null,
         // What a bot trades to which nothing was assigned.
-        assigned: row.ref === "version:learned-odds@2" ? ["paper", "real"] : [],
+        assigned: row.ref === "version:learned-odds@5" ? ["paper", "real"] : [],
       })
   })
 
@@ -380,8 +380,8 @@ describe("the Strategies page", () => {
     const tools = toolsFor("asks", store, () => Promise.resolve(db))
     await recordTrial(db, who, trial({ id: "asked", ts: NOW, rule: UNNAMED }))
     expect(await readStrategyResult(tools, { bot: "paper" })).toMatchObject({
-      title: "Learned odds 2: every minute",
-      row: { ref: "version:learned-odds@2", assigned: ["paper", "real"] },
+      title: "Learned odds 5: favorites, pays up to 10¢ more",
+      row: { ref: "version:learned-odds@5", assigned: ["paper", "real"] },
     })
     // It can be assigned by the name of its run, and is not listed until a bot has it.
     const which = { hash: bodyHash(UNNAMED) }
@@ -423,7 +423,8 @@ describe("the Strategies page", () => {
       account,
     })
     await recordTrial(db, who, { ...started, stats, verdict })
-    const found = await readStrategyResult(tools, { bot: "paper" })
+    const tested = { hash: bodyHash(EVERY_MINUTE) }
+    const found = await readStrategyResult(tools, tested)
     expect(found?.row.backtested).toMatchObject({
       id: "money",
       account,

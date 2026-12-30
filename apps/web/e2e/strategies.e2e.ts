@@ -54,22 +54,23 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context)
-    const every = card(main, "2. Every minute")
-    await expect(every).toContainText("Profit a contract")
-    await expect(every).toContainText("Trades a day")
-    await expect(every).toContainText("Assigned to the paper bot")
-    await expect(every).toContainText("on each contract after fees")
-    await expect(every).toContainText("1 trade on 1 day so far")
+    // The paper bot trades what nobody chose: version 5.
+    const traded = card(main, "5. Favorites, pays up to 10¢ more")
+    await expect(traded).toContainText("Profit a contract")
+    await expect(traded).toContainText("Trades a day")
+    await expect(traded).toContainText("Assigned to the paper bot")
+    await expect(traded).toContainText("on each contract after fees")
+    await expect(traded).toContainText("1 trade on 1 day so far")
     // Every line names its coin: the test on each one, and the bot where it traded.
     for (const coin of ["Bitcoin", "Ethereum", "Solana", "XRP"])
       await expect(
-        every.getByRole("rowheader", { name: `${coin} test`, exact: true })
+        traded.getByRole("rowheader", { name: `${coin} test`, exact: true })
       ).toHaveCount(1)
     await expect(
-      every.getByRole("rowheader", { name: "Bitcoin paper bot" })
+      traded.getByRole("rowheader", { name: "Bitcoin paper bot" })
     ).toHaveCount(1)
-    await expect(every).toContainText("its test on Bitcoin made")
-    await expect(every).toContainText("Too few trades on Bitcoin to compare")
+    await expect(traded).toContainText("its test on Bitcoin made")
+    await expect(traded).toContainText("Too few trades on Bitcoin to compare")
     // Money is in dollars, and a range is said in words.
     await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
@@ -78,9 +79,9 @@ test.describe("Strategies", () => {
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()
-    await every.getByRole("button", { name: "The rule" }).click()
+    await traded.getByRole("button", { name: "The rule" }).click()
     await expect(
-      every.getByRole("term").filter({ hasText: "Buys" })
+      traded.getByRole("term").filter({ hasText: "Buys" })
     ).toHaveCount(1)
     const own = card(main, "My patient one")
     await expect(own).toContainText("The newest of its 2 backtests")
@@ -104,7 +105,7 @@ test.describe("Strategies", () => {
     )
     await expect(favorites).toContainText("Assigned to the real-money bot")
     // The paper bot keeps its own.
-    await expect(card(main, "2. Every minute")).toContainText(
+    await expect(card(main, "5. Favorites, pays up to 10¢ more")).toContainText(
       "Assigned to the paper bot"
     )
     await page.goto("/bot?tab=setup")
@@ -124,7 +125,7 @@ test.describe("Strategies", () => {
     await open(page, context)
     await page.goto("/bot?side=paper")
     const strategy = seen(page.getByRole("main")).getByRole("region", {
-      name: "Learned odds 2: every minute",
+      name: "Learned odds 5: favorites, pays up to 10¢ more",
     })
     await expect(strategy).toContainText("Too few trades on Bitcoin to compare")
     await expect(
@@ -132,7 +133,7 @@ test.describe("Strategies", () => {
     ).toHaveCount(1)
     await expect(
       strategy.getByRole("link", { name: "Test it" })
-    ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%402")
+    ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%405")
     await looksRight(page, "bot-strategy")
   })
 

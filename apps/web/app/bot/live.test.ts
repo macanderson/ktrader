@@ -4,13 +4,13 @@ import {
   type BotStatusDetails,
   type BotTurn,
   DEFAULT_LIMITS,
-  defaultPlan,
   type Order,
   planFor,
   type Quote,
   type SignalLine,
 } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { currentWindow } from "@ktrader/kalshi/tickers"
@@ -35,7 +35,8 @@ const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 const listed = currentWindow(NOW)
 if (listed === null) throw new Error("A contract trades at this time.")
 const { ticker: TICKER, openTs: OPEN, closeTs: CLOSE } = listed
-const { rule } = defaultPlan()
+/** The prices below are in the middle, where the rule of every minute buys and the favorites do not. */
+const rule = EVERY_MINUTE
 const spec = market({ ticker: TICKER, openTs: OPEN, closeTs: CLOSE })
 const ZEROS = "0".repeat(64)
 
@@ -92,7 +93,7 @@ function readingWith(
       updatedTs: 0,
       enabled: true,
       mode: "paper",
-      plan: defaultPlan(),
+      plan: planFor(rule),
       limits: DEFAULT_LIMITS,
       money: null,
       armedTs: OPEN,

@@ -5,8 +5,10 @@ import {
   DEFAULT_LIMITS,
   defaultPlan,
   type Order,
+  planFor,
 } from "@ktrader/core"
 import { tradeOf, tradeStats } from "@ktrader/core/records/bot-trades"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { describe, expect, it } from "vitest"
 
 import type {
@@ -771,11 +773,14 @@ describe("the page's way to the server", () => {
 })
 
 it("says when an assigned strategy is traded", () => {
+  // The commands hold the strategy that the command assigned.
+  const from = reading()
+  const control = { ...from.control, plan: planFor(EVERY_MINUTE) }
   const words = (changes: Partial<BotReading>) =>
     doneWords(
       { kind: "assign", strategy: "version:learned-odds@2" },
       {
-        reading: { ...reading(), ...changes },
+        reading: { ...from, control, ...changes },
         entry: {
           id: "1",
           ts: NOW,

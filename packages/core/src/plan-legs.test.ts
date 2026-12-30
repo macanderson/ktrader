@@ -198,7 +198,8 @@ describe("a set in the bot's commands", () => {
     expect(isCounted(null)).toBe(false)
     expect(isCounted({ ...planFor(EVERY_MINUTE), counted: true })).toBe(true)
     expect(ruleOf({ plan })).toBe(LEARNED_ODDS)
-    expect(ruleOf({ plan: null })).toBe(EVERY_MINUTE)
+    // With no plan at all it is the rule of the plan that a bot starts with.
+    expect(ruleOf({ plan: null })).toBe(defaultPlan().rule)
   })
 })
 

@@ -32,6 +32,7 @@ import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
+import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
 import { SAMPLE_RULES } from "./testing/sample-rules"
 import { market, ruleWith } from "./sim/testing"
@@ -164,8 +165,13 @@ describe("the permission to trade", () => {
 })
 
 describe("the rule on duty", () => {
-  it("buys in every minute, on paper, in a run that does not count", () => {
-    expect(defaultPlan()).toEqual(plain(EVERY_MINUTE))
+  it("buys the favorites in every minute, with room for a price that has moved, in a run that does not count", () => {
+    expect(defaultPlan()).toEqual(plain(FAVORITES_PAY_MORE))
+    expect(FAVORITES_PAY_MORE).toEqual({
+      ...EVERY_MINUTE,
+      filters: { ...EVERY_MINUTE.filters, price: { min: 70, max: 98 } },
+      order: { kind: "take", maxSlippage: 10 },
+    })
     expect(EVERY_MINUTE).toEqual({ ...RULE, every: 60, maxEntries: 13 })
   })
 })
@@ -267,9 +273,15 @@ describe("the checksum of a rule", () => {
     expect(ruleChecksum(RULE)).toBe("r1-1b6d588ca912fe0f84f8644cd82d")
   })
 
-  /* The same for the rule on duty, which buys in every minute. */
-  it("of the rule on duty is the one that was frozen", () => {
+  /* The same for the rule that buys in every minute, and for the rule on duty, which is built on it. */
+  it("of the rule that buys in every minute is the one that was frozen", () => {
     expect(ruleChecksum(EVERY_MINUTE)).toBe("r1-0847eec978deb71d3b1611a67156")
+  })
+
+  it("of the rule on duty is the one that was frozen", () => {
+    expect(ruleChecksum(FAVORITES_PAY_MORE)).toBe(
+      "r1-0b68526461b4561c1ede7fa41766"
+    )
   })
 
   it("is made at the turns of a rule that buys in turns, where it acts", () => {

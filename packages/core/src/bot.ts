@@ -30,7 +30,7 @@ import type {
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import type { Rule } from "./rule"
-import { EVERY_MINUTE } from "./rules/learned-odds"
+import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
@@ -76,13 +76,18 @@ export const planFor = (rule: Rule): RulePlan => ({
   checksum: null,
 })
 
-/** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
-export const defaultPlan = (): RulePlan => planFor(EVERY_MINUTE)
+/**
+ * What a bot trades while its owner has not chosen anything: the learned odds in every
+ * minute that qualifies, only for the side that costs 70¢ or more, with an order that may
+ * pay up to 10¢ more than the price it saw. It is version 5 of "Learned odds" in the
+ * catalog.
+ */
+export const defaultPlan = (): RulePlan => planFor(FAVORITES_PAY_MORE)
 
 /** The rule that a bot with these commands trades. Of a set it is the first one, for whoever can show one rule only. */
 export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule => {
   const [first] = rulesOf(plan ?? defaultPlan())
-  return first ?? EVERY_MINUTE
+  return first ?? FAVORITES_PAY_MORE
 }
 
 /** Whether the results of this plan are meant to count as proof. A set never does. */

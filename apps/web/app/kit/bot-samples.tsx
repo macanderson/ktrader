@@ -16,7 +16,7 @@ import type {
 import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
-  defaultPlan,
+  planFor,
   ruleChecksum,
   SIGNAL_GENESIS,
   signalCosts,
@@ -27,6 +27,7 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { buys, readingNow } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { formatMarket } from "@ktrader/kalshi/tickers"
@@ -55,7 +56,8 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const RUN = "sample-run"
 const RUN_START = SAMPLE_NOW - 2 * HOUR
-const RULE_PLAN = defaultPlan()
+/** The prices of these samples are in the middle, where the rule of every minute buys. */
+const RULE_PLAN = planFor(EVERY_MINUTE)
 const CHECKSUM = ruleChecksum(RULE_PLAN.rule)
 
 const [position] = sampleBot.positions

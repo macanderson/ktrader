@@ -38,7 +38,7 @@ it("answers with the strategy that a bot trades", async () => {
   expect(response.status).toBe(200)
   expect(await response.json()).toMatchObject({
     result: {
-      title: "Learned odds 2: every minute",
+      title: "Learned odds 5: favorites, pays up to 10¢ more",
       row: { assigned: ["paper", "real"], trading: [] },
     },
   })

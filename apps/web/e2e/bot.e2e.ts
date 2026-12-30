@@ -182,7 +182,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Running")
     await expect(status).toContainText(/Last heard (just now|\d+ s ago)/)
     await expect(status).toContainText(
-      "Trades Learned odds 2: every minute with paper money, until Dec 29, 1:04 PM."
+      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 29, 1:04 PM."
     )
     await expect(status).toContainText(ON_PAPER)
     // Today's result carries its sign and a mark, not a colour alone.
@@ -220,7 +220,9 @@ test.describe("Bot", () => {
     await expect(stops).toContainText("Ends Dec 29, 1:04 PM")
 
     const rule = panel(main, "Strategy")
-    await expect(rule).toContainText("Learned odds 2: every minute")
+    await expect(rule).toContainText(
+      "Learned odds 5: favorites, pays up to 10¢ more"
+    )
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
     await expect(rule).toContainText("The size in this rule is not used.")
@@ -750,7 +752,7 @@ test.describe("Bot", () => {
     const commands = panel(main, "Commands").getByRole("listitem")
     await expect(status).toContainText("Off")
     await expect(status).toContainText(
-      "Nothing trades now. A start trades Learned odds 2: every minute with paper money."
+      "Nothing trades now. A start trades Learned odds 5: favorites, pays up to 10¢ more with paper money."
     )
     await show(main, "History")
     await expect(commands).toHaveCount(0)
@@ -763,7 +765,7 @@ test.describe("Bot", () => {
     await main.getByRole("button", { name: "Start the bot" }).click()
     const start = page.getByRole("dialog", { name: "Start the bot" })
     await expect(start).toContainText(
-      "The bot trades Learned odds 2: every minute with paper money. No real money is involved."
+      "The bot trades Learned odds 5: favorites, pays up to 10¢ more with paper money. No real money is involved."
     )
     expect(await accessibilityProblems(page)).toEqual([])
     await start.getByLabel("How long it may trade").selectOption("12 hours")

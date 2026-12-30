@@ -44,7 +44,6 @@ import type {
 import {
   BOT_REACTION,
   DEFAULT_LIMITS,
-  defaultPlan,
   feePerContract,
   normCdf,
   opposite,
@@ -52,6 +51,7 @@ import {
 } from "@ktrader/core"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
 import { planOf } from "@ktrader/core/plan"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
@@ -1334,7 +1334,7 @@ export const sampleAccounts: Accounts = {
   paper: { total: 1_036_720_000, ts: SAMPLE_NOW, isOld: false },
   signal: {
     side: "paper",
-    rule: defaultPlan().rule,
+    rule: EVERY_MINUTE,
     name: "Learned odds 2: every minute",
   },
 }

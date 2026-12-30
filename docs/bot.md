@@ -159,10 +159,11 @@ and the Backtest page. A button assigns it to the real-money bot or to the paper
 - A bot that is on ends the run of the old strategy and starts one for the new strategy
   at its next look, within seconds. What it holds stays in its account.
 - A bot that is off trades the new strategy from its next start on.
-- A bot that was assigned nothing takes `defaultPlan()` at its first start: learned odds
-  in every minute that qualifies (`EVERY_MINUTE` in
-  `packages/core/src/rules/learned-odds.ts`). `armBot` never replaces a strategy that was
-  assigned.
+- A bot that was assigned nothing takes `defaultPlan()` at its first start: version 5 of
+  "Learned odds" in the catalog. It buys by the learned odds in every minute that
+  qualifies, only the side that costs 70¢ or more, and its order may pay up to 10¢ more
+  than the price it saw (`FAVORITES_PAY_MORE` in `packages/core/src/rules/favorites.ts`).
+  `armBot` never replaces a strategy that was assigned.
 
 The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id>` of a
 bot or `trial:<id>` of a backtest), and the server looks its rule up. A page never sends a

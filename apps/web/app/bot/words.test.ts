@@ -161,7 +161,7 @@ describe("the headline", () => {
       silent: false,
       stop: null,
       lines: [
-        "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+        "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
         "Trading on paper money.",
       ],
     })
@@ -229,7 +229,7 @@ describe("the headline", () => {
       stop: "daily_loss",
     })
     expect(stopped.lines).toEqual([
-      "Nothing trades now. A start trades Learned odds 2: every minute with paper money.",
+      "Nothing trades now. A start trades Learned odds 5: favorites, pays up to 10¢ more with paper money.",
       "It trades again only after you have looked into this and started it again.",
     ])
   })
@@ -243,7 +243,7 @@ describe("the headline", () => {
     })
     expect(paused).toMatchObject({ word: "Paused for today", trouble: false })
     expect(paused.lines).toEqual([
-      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
       DAY_PAUSE,
     ])
   })
@@ -252,7 +252,7 @@ describe("the headline", () => {
     expect(
       said({ note: "Trading the rule r1-abc on paper money." }).lines
     ).toEqual([
-      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
     ])
   })
 
@@ -277,7 +277,7 @@ describe("the line that says what the bot is doing", () => {
 
   it("names the strategy, the money and the end", () => {
     expect(line()).toBe(
-      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM."
+      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM."
     )
     expect(
       line({ mode: "live" }, { mode: "live", plan, armedUntil: null })
@@ -293,7 +293,7 @@ describe("the line that says what the bot is doing", () => {
 
   it("says what a start would trade while nothing trades", () => {
     const words =
-      "Nothing trades now. A start trades Learned odds 2: every minute with paper money."
+      "Nothing trades now. A start trades Learned odds 5: favorites, pays up to 10¢ more with paper money."
     expect(line({ state: "off" }, { enabled: false })).toBe(words)
     expect(line({ state: "off" }, { enabled: false, plan: null })).toBe(words)
     expect(line({ state: "stopping" }, { armedUntil: NOW })).toBe(words)
@@ -371,7 +371,7 @@ describe("the strategy that a bot is assigned", () => {
 
   it("has its name and its note, also while nothing is chosen", () => {
     const every = {
-      name: "Learned odds 2: every minute",
+      name: "Learned odds 5: favorites, pays up to 10¢ more",
       note: versionOf(defaultPlan().rule)?.note,
       isChosen: true,
       running: null,
@@ -526,7 +526,9 @@ describe("the 90-day paper run", () => {
 
   it("ends with a start on the assigned strategy, which says so", () => {
     const { now } = begun(NOW - DAY)
-    expect(startStrategyName(now)).toBe("Learned odds 2: every minute")
+    expect(startStrategyName(now)).toBe(
+      "Learned odds 5: favorites, pays up to 10¢ more"
+    )
     expect(actionWords("arm", now, NOW)[1]).toBe(
       "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $1,000. The trade record stays."
     )
@@ -577,7 +579,7 @@ describe("what an action will do", () => {
 
   it("says what a start trades and with whose money, also without a choice", () => {
     const first =
-      "The bot trades Learned odds 2: every minute with paper money. No real money is involved."
+      "The bot trades Learned odds 5: favorites, pays up to 10¢ more with paper money. No real money is involved."
     expect(actionWords("arm", reading(), NOW)).toEqual([first])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       first,
