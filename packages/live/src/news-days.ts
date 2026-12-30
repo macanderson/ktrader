@@ -9,8 +9,8 @@
  * offices for their dates, which is every six hours at least (`jobs/news.ts`), so a day
  * is there before it begins. The judge of the candidates (`jobs/candidates.ts`) and the
  * record of the strategies (`strategies.ts`) read them, and the history job copies what
- * they say to each day that it saves, for the backtests (`jobs/history.ts`). A day from before they were kept never gets one: what a bot
- * knew on it is gone.
+ * they say to each day that it saves, for the backtests (`jobs/history.ts`). A day from
+ * before they were kept never gets one: what a bot knew on it is gone.
  */
 import type {
   CalendarEvent,
