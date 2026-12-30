@@ -133,6 +133,15 @@ const bidBelowOffer = (rule: Rule): Rule => ({
   },
 })
 
+/**
+ * The same bid, and what is left pays up to the last price that still has the rule's least
+ * edge. For a small least edge: 10¢ more would pay many times what the trade can make.
+ */
+const bidBelowOfferUpToEdge = (rule: Rule): Rule => ({
+  ...rule,
+  order: ABOVE_98_BID_FIRST.order,
+})
+
 /** The same rule on odds from the numbers that are learned again each night (pricing/nightly.ts). */
 function nightly(rule: Rule): Rule {
   const { entry } = rule
@@ -207,6 +216,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with nightly numbers, bid just below the offer",
         note: "The side that costs 70¢ or more, by odds learned again each night. Waits one price step below the offer for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
         rule: nightly(bidBelowOffer(FAVORITES)),
+      },
+      {
+        name: "Favorites with nightly numbers, edges from half a cent",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Bids one price step below the offer for 5 seconds, then buys what is left while that edge is there.",
+        rule: nightly(bidBelowOfferUpToEdge(withEdge(FAVORITES, 0.5))),
       },
     ]
   ),

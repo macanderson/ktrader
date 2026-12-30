@@ -267,6 +267,21 @@ starts, and the strategy's own trades take it up to a whole stake or down to not
 "Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
 (`BEST_SETUPS`) every part below a whole stake grows.
 
+## Small edges behind the main rule
+
+`learned-odds@13` is `learned-odds@12` with a least edge of 0.5¢ in place of 1¢. What its bid
+leaves is bought only up to the highest price that had this edge when the turn began, because 10¢
+more would pay many times what such a trade can make.
+
+It is made to stand after `learned-odds@12` in a set, with a small share that grows. Then it
+buys where the main rule sees too little, and its own trades say how much it gets. The two
+share one stake on a result (`oneStake` in `packages/core/src/money.ts`):
+
+- Where only the small edge is there, it buys its own share of the stake.
+- Where both see an edge, the main rule takes the stake. The bid on order counts at its own
+  price and without a fee, so a few percent of the stake are left, and `learned-odds@13` buys
+  them. That order counts in its own tally like any other. The rule has no highest edge.
+
 ## Hourly levels above 98¢
 
 `ladder-above-98@1`, the rule in `packages/core/src/rules/ladder-above-98.ts`, for Bitcoin's
