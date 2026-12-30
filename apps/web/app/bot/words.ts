@@ -869,7 +869,7 @@ function lossLimit(
 }
 
 /** The loss limits as one sentence: every one that is set, or that none is. */
-function lossWords(money: MoneySettings, limits: Limits): string {
+export function lossWords(money: MoneySettings, limits: Limits): string {
   const set = LOSSES.flatMap(([name, where]) => {
     const limit = lossLimit(name, money, limits)
     return limit === null ? [] : [`${limit} ${where}`]

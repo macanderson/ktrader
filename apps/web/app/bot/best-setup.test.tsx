@@ -3,11 +3,15 @@ import {
   type BotStatus,
   type BotStatusDetails,
   DEFAULT_EDGE,
-  DEFAULT_LIMITS,
   DEFAULT_MONEY,
   PAPER_LIMITS,
   planFor,
 } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+  paperRunMoney,
+} from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import {
@@ -190,9 +194,9 @@ describe("our best setup", () => {
       "Our best setup",
       versionName(best.version),
       "It opens a new paper account with $100.",
-      "Each trade is 50% of the Kelly stake",
-      "Stakes get smaller when its own trades make less than expected",
-      "There is no limit on a trade or a loss.",
+      "The edge picks the size of each trade, at 50% of the Kelly stake.",
+      "The stake follows the edge that the bot's own trades bring in.",
+      "There is no smallest and no largest trade. There is no limit on a loss. It trades until you stop it.",
       "The trade record stays.",
     ])
       expect(text).toContain(part)
@@ -201,15 +205,16 @@ describe("our best setup", () => {
   })
 
   it("says that a paper run ends with it", () => {
-    const { lines } =
-      setupWords(
-        reading({
-          plan: { ...planFor(EVERY_MINUTE), counted: true, checksum: null },
-          limits: DEFAULT_LIMITS,
-        }),
-        NOW
-      ) ?? {}
-    expect(lines?.join(" ")).toContain("The trade record stays.")
+    const text = card(
+      reading({
+        plan: PAPER_RUN_PLAN,
+        limits: PAPER_RUN_LIMITS,
+        money: paperRunMoney(OPENED),
+      })
+    )
+    expect(text).toContain(
+      "It ends the paper run, which cannot be taken up again. The trade record stays."
+    )
   })
 
   it("asks to move an older bot first, and does not promise what that bot cannot do", () => {
@@ -221,7 +226,7 @@ describe("our best setup", () => {
       NOW,
       choice
     )
-    expect(words?.lines.join(" ")).not.toContain("Stakes get smaller")
+    expect(words?.lines.join(" ")).not.toContain("The stake follows")
     expect(words?.newer).toBe(
       'A newer version of the bot buys parts of a contract and follows what its own trades make. Press "Move both bots" first, and start over after that.'
     )

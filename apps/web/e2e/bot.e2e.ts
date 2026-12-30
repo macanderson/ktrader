@@ -763,7 +763,8 @@ test.describe("Bot", () => {
     const main = await open(page)
     const best = panel(main, "Our best setup")
     await expect(best).toContainText("It opens a new paper account with $100.")
-    await expect(best).toContainText("Each trade is 50% of the Kelly stake")
+    await expect(best).toContainText("at 50% of the Kelly stake")
+    await expect(best).toContainText("There is no limit on a loss.")
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-best-setup.png`,

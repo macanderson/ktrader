@@ -28,10 +28,10 @@ import * as React from "react"
 
 import { Problem, type SendCommand, useSend } from "./actions"
 import type { BotReading } from "./api"
-import { sizingWords } from "./money"
+import { boundsSentence, followsSentence, sizingSentence } from "./money"
 import { isArmed } from "./reading"
 import { releaseNews } from "./release"
-import { NEW_ACCOUNT_OPENS } from "./words"
+import { lossWords, NEW_ACCOUNT_OPENS } from "./words"
 
 const START = dollars(DEFAULT_MONEY.bankroll, 0)
 
@@ -123,13 +123,9 @@ export function setupWords(
     version,
     lines: [
       `It opens a new paper account with ${START}.`,
-      `Each trade is ${sizingWords(DEFAULT_MONEY.sizing).note}: the larger the edge, the larger the trade. It is worked out from what the account is worth at that moment, so trades grow with the account.`,
-      ...(follows
-        ? [
-            "Stakes get smaller when its own trades make less than expected, and grow again when they make more.",
-          ]
-        : []),
-      "There is no limit on a trade or a loss. It trades until you stop it.",
+      sizingSentence(DEFAULT_MONEY.sizing),
+      ...(follows ? [followsSentence(DEFAULT_MONEY)] : []),
+      `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
       ...(entry.kind === "edge" && entry.numbers !== undefined
         ? [
             "It buys nothing until the first nightly numbers are there, and begins by itself then.",
