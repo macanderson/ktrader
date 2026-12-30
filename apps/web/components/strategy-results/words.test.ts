@@ -109,7 +109,9 @@ describe("what the tests say", () => {
   })
 
   it("says when there is none yet, and what to do", () => {
-    expect(testWords(row())).toContain("The scheduled jobs work out")
+    expect(testWords(row())).toContain(
+      "No test of the last weeks yet. The scheduled jobs work them out"
+    )
     expect(testWords(row({ ref: "saved:one" }))).toBe(
       "No saved test yet. Test it on the Backtest page."
     )
