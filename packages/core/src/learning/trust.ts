@@ -101,8 +101,9 @@ export function learnFrom(
     if (event) event.push(market)
     else events.set(market.closeTs, [market])
   }
-  for (const [, event] of [...events].sort(([a], [b]) => a - b)) {
-    const day = dayOf(event[0]?.openTs ?? 0)
+  for (const [closeTs, event] of [...events].sort(([a], [b]) => a - b)) {
+    // Nobody knows a result before the close. At midnight sharp it is still one of the day that ends.
+    const day = dayOf(closeTs - 1)
     if (!learned || day > learned.day)
       nights.push({ ts: day * DAY, trust: trustAt(learned, day * DAY) })
     learned = addEvent(learned, event, day)
