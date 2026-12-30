@@ -49,6 +49,8 @@ User=tape
 Environment=TAPE_NODE=${node} TAPE_BUCKET=${bucket} AWS_REGION=${region}
 Environment=TAPE_DIR=/var/lib/ktrader-tape/files
 Environment=TAPE_INDEX_IDS=all
+# Left out: Kalshi sells this feed for $1,000 a month after seven free days.
+Environment=TAPE_PYTH=false
 ExecStart=/usr/local/bin/ktrader-tape-start
 Restart=always
 RestartSec=5
@@ -64,5 +66,40 @@ ReadWritePaths=/var/lib/ktrader-tape
 [Install]
 WantedBy=multi-user.target
 X
+
+cat > /usr/local/bin/ktrader-tape-heartbeat <<'X'
+${heartbeat}
+X
+chmod 0755 /usr/local/bin/ktrader-tape-heartbeat
+
+cat > /etc/systemd/system/ktrader-tape-heartbeat.service <<'X'
+[Unit]
+Description=Tells AWS that the recorder records
+After=ktrader-tape.service
+
+[Service]
+Type=oneshot
+User=tape
+Environment=TAPE_NODE=${node} AWS_REGION=${region}
+ExecStart=/usr/local/bin/ktrader-tape-heartbeat
+TimeoutStartSec=50
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ktrader-tape
+X
+
+cat > /etc/systemd/system/ktrader-tape-heartbeat.timer <<'X'
+[Unit]
+Description=The recorder's sign of life, every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+X
 systemctl daemon-reload
-systemctl enable --now ktrader-tape
+systemctl enable --now ktrader-tape ktrader-tape-heartbeat.timer
