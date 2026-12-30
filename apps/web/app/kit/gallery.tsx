@@ -51,6 +51,8 @@ import {
   samplePath,
   samplePlan,
   SAMPLE_NOW,
+  SIX_DIGIT_PRICE,
+  sixDigitRanges,
   smallStakes,
   upScore,
   waitScore,
@@ -313,6 +315,14 @@ export function Gallery() {
             caption="Sample picks"
             rows={sampleHour[family]}
             price={PRICE}
+            linkTo={linkTo}
+          />
+        </State>
+        <State name="Ranges with six-digit prices">
+          <PickTable
+            caption="Sample picks above $100,000"
+            rows={sixDigitRanges}
+            price={SIX_DIGIT_PRICE}
             linkTo={linkTo}
           />
         </State>

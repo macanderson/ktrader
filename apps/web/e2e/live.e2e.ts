@@ -355,3 +355,21 @@ test("no sentence under a table of picks moves another one when it comes or goes
     expect(new Set(places).size, places.join("\n")).toBe(1)
   }
 })
+
+test("the prices to buy and sell at fit on a small phone, also when Bitcoin has six digits", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 })
+  await openPractice(page, "/kit")
+  for (const name of ["Sample picks", "Sample picks above $100,000"]) {
+    const picks = page.getByRole("group", { name, exact: true })
+    await expect(picks.getByRole("row").nth(1)).toBeVisible()
+    const { table, room } = await picks.evaluate((group) => ({
+      table: group.scrollWidth,
+      room: group.clientWidth,
+    }))
+    // As wide as on the Markets page, or the test would prove nothing about it.
+    expect(room).toBe(328)
+    expect(table, name).toBeLessThanOrEqual(room)
+  }
+})

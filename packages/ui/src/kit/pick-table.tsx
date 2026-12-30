@@ -171,14 +171,11 @@ function Pick({
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-h-9 items-center gap-1 rounded-md hover:underline pointer-coarse:min-h-11"
+          className="flex min-h-9 items-center rounded-md hover:underline pointer-coarse:min-h-11"
         >
-          {kind === "updown" ? contractName(spec) : levelName(spec)}
-          <ArrowUpRightIcon
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground group-hover/pick:text-foreground"
+          <LinkName
+            name={kind === "updown" ? contractName(spec) : levelName(spec)}
           />
-          <span className="sr-only">(opens Kalshi in a new tab)</span>
         </a>
       </th>
       <td className="text-left!">
@@ -236,6 +233,27 @@ function Pick({
         />
       </td>
     </tr>
+  )
+}
+
+/**
+ * The arrow stays with the last word. A range takes two lines on a phone, and
+ * beside them the arrow would need room that the prices need.
+ */
+function LinkName({ name }: { name: string }) {
+  const last = Math.max(name.lastIndexOf(" "), name.lastIndexOf("–")) + 1
+  return (
+    <span>
+      {name.slice(0, last)}
+      <span className="whitespace-nowrap">
+        {name.slice(last)}
+        <ArrowUpRightIcon
+          aria-hidden="true"
+          className="ml-1 inline size-3.5 align-[-0.125em] text-muted-foreground group-hover/pick:text-foreground"
+        />
+      </span>{" "}
+      <span className="sr-only">(opens Kalshi in a new tab)</span>
+    </span>
   )
 }
 
