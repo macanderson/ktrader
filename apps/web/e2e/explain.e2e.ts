@@ -56,7 +56,12 @@ test("a pointer that rests on it opens it without a press", async ({
   isMobile,
 }) => {
   test.skip(isMobile, "A finger does not rest on a page.")
-  await icon(page, SHORT.about).hover()
+  // The icon is there before the page answers to a pointer. A pointer that came too early comes again.
+  await expect(async () => {
+    await page.mouse.move(5, 600)
+    await icon(page, SHORT.about).hover()
+    await expect(opened(page, SHORT.about)).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 15_000 })
   await expect(opened(page, SHORT.about)).toContainText(SHORT.says)
   await page.mouse.move(5, 600)
   await expect(opened(page, SHORT.about)).toHaveCount(0)
