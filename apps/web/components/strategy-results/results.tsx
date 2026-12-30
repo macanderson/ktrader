@@ -33,6 +33,7 @@ import {
   testAddress,
   testWords,
   tradingWords,
+  unscoredWords,
 } from "./words"
 
 /** Money with its sign, its mark and its colour. */
@@ -146,7 +147,13 @@ export function StrategyResults({
             </p>
           )}
           <p>{testWords(row)}</p>
-          {scores !== null && <KScoresView scores={scores} />}
+          {scores !== null ? (
+            <KScoresView scores={scores} />
+          ) : (
+            <p className="text-ui text-muted-foreground">
+              K scores: {unscoredWords(row.backtested).toLowerCase()}.
+            </p>
+          )}
         </div>
         {hasNumbers && (
           <ScrollBox

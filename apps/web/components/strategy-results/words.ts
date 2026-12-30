@@ -367,7 +367,9 @@ export interface RankedLine {
 }
 
 /** What a backtest that has no scores lacks. */
-const unscoredWords = (backtested: StrategyRow["backtested"]): string => {
+export const unscoredWords = (
+  backtested: StrategyRow["backtested"]
+): string => {
   const account = backtested?.account
   if (!account) return "Not tested yet"
   return account.kScores === null ? "Too few days to score" : "Not scored yet"

@@ -140,4 +140,5 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
 
 it("shows no scores for a strategy whose runs worked none out", () => {
   expect(html).not.toContain("K Profit")
+  expect(html).toContain("K scores: not tested yet.")
 })
