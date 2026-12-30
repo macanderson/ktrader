@@ -227,6 +227,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { side: "paper", sizing: { kind: "contracts", contracts: 5 } },
     null,
   ],
+  bot_set_kalshi_account: [{ side: "real", subaccount: 3 }, /older version/],
   bot_start_paper_run: [{}, null],
   bot_start_over: [{ strategy: "saved:none" }, /no strategy/],
   bot_assign_strategy: [

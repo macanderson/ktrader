@@ -14,6 +14,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { isSubaccount } from "@ktrader/core"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { botFolder, jsonDocument } from "@ktrader/db"
 import { isLimits, isMoney } from "@ktrader/db/bot"
@@ -78,6 +79,8 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
     // No longer given, and still in older lists.
     case "size":
       return isInteger(command.contracts)
+    case "kalshi_account":
+      return isSubaccount(command.subaccount)
     case "clear":
       return isId(command.clientId)
     case "move":

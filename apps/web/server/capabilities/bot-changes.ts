@@ -5,7 +5,12 @@
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import { readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
-import { knowsMoney, usesMoney } from "@ktrader/core"
+import {
+  accountName,
+  knowsAccounts,
+  knowsMoney,
+  usesMoney,
+} from "@ktrader/core"
 import { edgeFollowing } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { dollars } from "@ktrader/ui/lib/format"
@@ -16,6 +21,7 @@ import {
 } from "../../app/bot/money"
 import { deletableRun, deleteRun } from "../../app/api/bot/service"
 import { dayAndTime } from "../../lib/records"
+import { accountProblem, OLD_FOR_ACCOUNTS } from "../../app/bot/kalshi-account"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import {
   OLD_BOT,
@@ -165,6 +171,35 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
           )
         : next
     },
+  },
+
+  bot_set_kalshi_account: {
+    async prepare({ side, subaccount }, context) {
+      const read = await readingOf(side, context)
+      if (!read.ok) return read
+      const { status, control } = read.value
+      if (!knowsAccounts(status)) return no(409, "old_bot", OLD_FOR_ACCOUNTS)
+      const { accounts } = status
+      const now = control.subaccount ?? accounts.used
+      if (subaccount === now)
+        return no(409, "no_change", "The bot trades in this account already.")
+      const problem = accountProblem(accounts, subaccount)
+      return problem === null
+        ? plan(
+            `Change the account at Kalshi of ${BOT[side]}.`,
+            money(side),
+            detail("Account now", accountName(now)),
+            detail("Account from then on", accountName(subaccount))
+          )
+        : no(409, "bad_account", problem)
+    },
+    run: ({ side, subaccount }, context) =>
+      send(
+        side,
+        { kind: "kalshi_account", subaccount },
+        context,
+        `Told ${BOT[side]} to trade in ${accountName(subaccount)}.`
+      ),
   },
 
   bot_clear_order: {

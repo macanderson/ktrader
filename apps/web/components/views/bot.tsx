@@ -68,6 +68,7 @@ import {
   sizingWords,
   worthOf,
 } from "@/app/bot/money"
+import { PickAccount } from "@/app/bot/pick-account"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
 import { nightFacts } from "@/app/bot/night-words"
@@ -258,6 +259,7 @@ export function BotView({
           <div className="grid gap-10">
             {reading.side === "paper" && <PaperRun reading={reading} />}
             <BestSetup {...told} tests={data.setupTests} place="setup" />
+            <PickAccount reading={reading} onCommand={onCommand} />
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">

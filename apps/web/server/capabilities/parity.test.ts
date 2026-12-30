@@ -60,6 +60,7 @@ const COMMANDS: Record<BotCommand["kind"], CapabilityName> = {
   stop: "bot_stop",
   limits: "bot_set_limits",
   money: "bot_set_money",
+  kalshi_account: "bot_set_kalshi_account",
   paper_run: "bot_start_paper_run",
   assign: "bot_assign_strategy",
   assign_set: "bot_assign_strategies",

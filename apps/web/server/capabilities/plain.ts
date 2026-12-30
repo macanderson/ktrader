@@ -361,6 +361,18 @@ export function plainReading(
       run: status.runId,
       cashDollars: inDollars(status.cash),
       cashOutOfReach: elsewhereWords(status),
+      kalshiAccounts: status.accounts
+        ? {
+            used: status.accounts.used,
+            told: control.subaccount ?? null,
+            usable:
+              status.accounts.usable?.map(({ subaccount, cash }) => ({
+                subaccount,
+                cashDollars: inDollars(cash),
+              })) ?? null,
+            hasSomethingOpen: status.accounts.isBound,
+          }
+        : null,
       worthDollars: inDollars(status.worth ?? null),
       limitsInForce: plainLimits(status.limits),
       profitOfTheRunDollars: inDollars(status.pnlRun ?? null),

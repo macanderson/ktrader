@@ -603,6 +603,23 @@ export const CAPABILITIES = {
       limits: limits.optional(),
     }),
   }),
+  bot_set_kalshi_account: capability({
+    title: "Change the Kalshi account",
+    description:
+      "Tells the bot with real money in which account at Kalshi it trades. bot_status lists them, with their cash, under kalshiAccounts. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
+    needs: "practice_bot",
+    effect: "setting",
+    input: z.strictObject({
+      side: z
+        .literal("real")
+        .describe("The bot with real money. The one on paper has no account."),
+      subaccount: z
+        .int()
+        .min(0)
+        .max(63)
+        .describe("The number of the account. 0 is the main one."),
+    }),
+  }),
   bot_start_paper_run: capability({
     title: "Start the paper run",
     description:

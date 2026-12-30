@@ -214,6 +214,29 @@ describe("the orders that Kalshi is asked for", () => {
     expect(await found(undefined)).toEqual([])
   })
 
+  it("are those of the account that the books are about", async () => {
+    const { saved } = await running()
+    const owner = { userId: "owner", role: "owner" } as const
+    const asked: (number | undefined)[] = []
+    const recover = bookRecovery({
+      bookkeeper: (_mode, { subaccount }) => {
+        asked.push(subaccount)
+        return Promise.resolve({
+          orders: () => Promise.resolve([]),
+          market: () => Promise.resolve(null),
+        })
+      },
+      log: () => undefined,
+    })
+    for (const books of [saved, { ...saved, subaccount: 3 }])
+      await recover(JSON.stringify(books), {
+        owner,
+        savedTs: 1,
+        leaseUntil: 2,
+      })
+    expect(asked).toEqual([undefined, 3])
+  })
+
   it("are those of all of Kalshi's exchanges, because the bot may have gone to another one", async () => {
     const desk = await setUp("real")
     const { floor, credentials, hosts } = desk.exchange
