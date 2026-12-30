@@ -170,13 +170,14 @@ describe("a turn and the reading of the index that ends its minute", () => {
   /** A paper bot that has looked at the exact start of its first turn, by odds that lack the minute that ends there. */
   async function atTurn(rule: Rule, odds: number) {
     const { desk, run } = counted()
-    let writes = 0
+    /** When something was written into the store. */
+    const writes: number[] = []
     for (const name of ["write", "compareAndSwap"] as const) {
       const write = desk.store[name].bind(desk.store) as (
         ...of: unknown[]
       ) => Promise<never>
       desk.store[name] = (...of: unknown[]) => {
-        writes += 1
+        writes.push(desk.now)
         return write(...of)
       }
     }
@@ -188,7 +189,7 @@ describe("a turn and the reading of the index that ends its minute", () => {
       await desk.run(1_000)
     }
     expect(desk.now).toBe(OPEN + 60_000)
-    return { desk, run, writes: () => writes }
+    return { desk, run, writes }
   }
 
   it("waits for it when the rule asks for that, and decides by the odds that have the minute", async () => {
@@ -202,26 +203,17 @@ describe("a turn and the reading of the index that ends its minute", () => {
     expect(await run()).not.toHaveProperty("fair")
   })
 
-  it("decides without it after a second", async () => {
-    const { desk } = await atTurn(WAITS, 0.6)
+  it("decides without it after a second, and writes nothing while it waits", async () => {
+    const { desk, writes } = await atTurn(WAITS, 0.6)
     await desk.run(500)
     expect(desk.sends).toHaveLength(0)
+    expect(Math.max(...writes)).toBeLessThan(OPEN + 60_000)
     await desk.run(500)
     expect(desk.sends).toHaveLength(1)
   })
 
   it("does not wait when the rule does not ask for it", async () => {
     expect((await atTurn(BY_EDGE, 0.6)).desk.sends).toHaveLength(1)
-  })
-
-  it("writes nothing more into the store because of the wait", async () => {
-    const written = async (rule: Rule): Promise<number> => {
-      const { desk, writes } = await atTurn(rule, 0.6)
-      await desk.run(20_000)
-      expect(desk.sends).toHaveLength(1)
-      return writes()
-    }
-    expect(await written(WAITS)).toBe(await written(BY_EDGE))
   })
 })
 
