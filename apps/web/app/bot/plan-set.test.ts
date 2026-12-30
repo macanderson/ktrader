@@ -7,6 +7,7 @@ import {
   PATIENT_FAVORITE,
 } from "@ktrader/core/rules/learned-odds"
 import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
+import { TESTED_SERIES, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -75,7 +76,7 @@ describe("how the page names a rule", () => {
   it("names a version of the catalog with another size as a rule of the plan, so its size is kept", () => {
     const larger: Rule = {
       ...FAVORITES_PAY_MORE,
-      sizing: { ...FAVORITES_PAY_MORE.sizing, contracts: 7 },
+      size: { kind: "contracts", contracts: 7 },
     }
     // Only when the size is part of the rule's checksum is it another rule.
     const isOther = ruleChecksum(larger) !== ruleChecksum(FAVORITES_PAY_MORE)
@@ -238,13 +239,24 @@ describe("the editor of a plan", () => {
       expect(shareOf(none)).toBe(null)
   })
 
-  it("offers every coin for a rule on 15-minute contracts, and Bitcoin alone for an hourly rule", () => {
+  it("offers the coins that a rule was tested on for a rule on 15-minute contracts, and Bitcoin alone for an hourly rule", () => {
+    expect(seriesFor("updown")).toEqual(
+      TESTED_SERIES.map(({ series }) => series)
+    )
     expect(seriesFor("updown")).toEqual([
       "KXBTC15M",
       "KXETH15M",
       "KXSOL15M",
       "KXXRP15M",
     ])
+    // A coin that is heard and was not tested yet is not offered, and stays where a plan names it.
+    const heard = UPDOWN_SERIES.find(({ tested }) => !tested)
+    if (heard === undefined) throw new Error("Every series is tested.")
+    expect(seriesFor("updown")).not.toContain(heard.series)
+    expect(coinChoices(PAY_MORE, null, heard.series).at(-1)).toEqual({
+      value: heard.series,
+      label: heard.coin.name,
+    })
     expect(seriesFor("above")).toEqual(["KXBTCD"])
     expect(seriesFor("range")).toEqual(["KXBTC"])
     expect(coinChoices(PAY_MORE, null, "KXETH15M")).toEqual([

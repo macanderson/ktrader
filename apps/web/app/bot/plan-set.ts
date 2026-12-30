@@ -17,7 +17,7 @@ import {
   versionName,
   versionOf,
 } from "@ktrader/core/strategy/catalog"
-import { coinOfTicker, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { coinOfTicker, TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { marketName } from "../strategies/markets"
@@ -201,11 +201,16 @@ export const editOf = (plan: BotPlan | null): EditLeg[] =>
     })
   )
 
-/** The series that a rule for this kind of market can trade. The first is the one that a plan with one rule trades. */
+/**
+ * The series that the editor offers for a rule on this kind of market: the ones
+ * that a rule was tested on. The first is the one that a plan with one rule
+ * trades. The bot trades whatever series a plan names, so a line keeps a series
+ * from outside this list (`coinChoices`).
+ */
 export function seriesFor(market: RuleMarket): string[] {
   const first = DEFAULT_SERIES[market]
   const others =
-    market === "updown" ? UPDOWN_SERIES.map(({ series }) => series) : []
+    market === "updown" ? TESTED_SERIES.map(({ series }) => series) : []
   return [...new Set([...(first === undefined ? [] : [first]), ...others])]
 }
 
