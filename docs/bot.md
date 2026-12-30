@@ -250,6 +250,13 @@ limits and the same check of the cash as a real order, and it names the limit th
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.
+- **A run keeps the way in which it sizes.** The owner's start writes into the run how a
+  stake becomes an order (`SizeChoices` in `packages/core/src/money.ts`): to the hundredth
+  of a contract, by the measured edge, with the largest trade counted at the most that the
+  order may pay, and for no more than the book offers. A choice that is absent means that the
+  run does without it. So a run that an older bot started goes on with its old sizes when a
+  newer bot takes it over, and the status says `oldSizes` until the owner's next start. A new
+  way to size is a new field there. What a field means never changes.
 - **A new paper account** opens when the account value changes or when the owner asks
   to start over. The run ends, and a bot that is on goes on in the new account once
   everything the old one holds has its result. The trade record in the database stays.
@@ -340,7 +347,7 @@ to say what a start would still need. It answers with one sentence.
 
 ### Status
 
-The fields the page needs most:
+The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has all of them:
 
 | Field                                                             | Meaning                                                                                                |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -359,6 +366,7 @@ The fields the page needs most:
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
 | `worth`                                                           | What the account is worth: its cash, and what is open at what it cost. Stakes and shares count from it |
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
+| `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
 | `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot |
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
