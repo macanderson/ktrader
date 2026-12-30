@@ -84,7 +84,7 @@ export interface TurnRule {
 
 /** The markets of the stream, as far as the looks need them. */
 export class FollowedMarkets {
-  private specs = new Map<string, MarketSpec>()
+  private readonly specs = new Map<string, MarketSpec>()
 
   hear(event: LiveEvent): void {
     if (event.type !== "markets") return
@@ -113,7 +113,11 @@ export class FollowedMarkets {
       // The odds of every market rest on it.
       case "index":
         return series.size > 0
-      default:
+      // Trades of the past, the stream's own news and the health of the feeds move no price.
+      case "prints":
+      case "hello":
+      case "health":
+      case "bye":
         return false
     }
   }

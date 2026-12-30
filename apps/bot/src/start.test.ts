@@ -586,15 +586,23 @@ describe("the way from a price to an order", () => {
     await new Promise((done) => setTimeout(done, 50))
     const ts = bot.now()
     bot.tellPrices()
-    await until(() => timesOf(bot) !== undefined)
+    // The order leaves while the made-up time stands still.
+    await until(() =>
+      bot.lines.some(({ message }) => message.includes("Sent: buy"))
+    )
     expect(bot.now()).toBe(ts)
-    expect(timesOf(bot)).toEqual({
+    // The paper exchange takes a moment to answer.
+    await until(
+      () => timesOf(bot) !== undefined,
+      () => bot.wait(10)
+    )
+    expect(timesOf(bot)).toMatchObject({
       priceTs: ts,
       decidedTs: ts,
       savedTs: ts,
       sentTs: ts,
-      answeredTs: ts,
     })
+    expect(timesOf(bot)?.answeredTs).toBeLessThan(ts + STORE_MS)
   })
 
   it("waits for two saves in the shared store without one, and the log says so", async () => {
@@ -602,6 +610,8 @@ describe("the way from a price to an order", () => {
     await bot.wait(100)
     const ts = bot.now()
     bot.tellPrices()
+    // The look that the price starts runs before any more time passes.
+    await bot.settle()
     await until(
       () => timesOf(bot) !== undefined,
       () => bot.wait(10)

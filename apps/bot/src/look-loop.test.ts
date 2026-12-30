@@ -35,7 +35,7 @@ function loopWith(nextTurn: (ts: number) => number | null = () => null) {
     looks,
     state,
     ended,
-    async pass(ms: number): Promise<void> {
+    pass: async (ms: number): Promise<void> => {
       await settle()
       for (let i = 0; i < ms; i++) {
         step.runUntil(step.now() + 1)

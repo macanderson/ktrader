@@ -18,7 +18,14 @@ import { ConfigError } from "./config"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import type { Log } from "./log"
-import { A, positionOf, setUp, stopAll, TAKE } from "./testing/exchange-desk"
+import {
+  A,
+  positionOf,
+  setUp,
+  stopAll,
+  TAKE,
+  TEN_CONTRACTS,
+} from "./testing/exchange-desk"
 import type { Trader, Venue } from "./trader"
 
 let folder: string
@@ -41,6 +48,11 @@ const TIMING = {
   venueRetryMs: 50,
 }
 
+const TWO = {
+  ...TEN_CONTRACTS,
+  sizing: { kind: "contracts" as const, contracts: 2 },
+}
+
 type Desk = Awaited<ReturnType<typeof setUp>>
 
 /** The desk with a shared store whose door for the books can be shut, and processes with a disk. */
@@ -56,6 +68,7 @@ async function journalDesk(side: "demo" | "real") {
     shutOut += 1
     return new Promise(() => undefined)
   }
+  let isSilent = false
   const said: string[] = []
   const log: Log = (_level, message) => void said.push(message)
   const journalOn = (disk: string, remote: DocumentStore = store) =>
@@ -68,11 +81,13 @@ async function journalDesk(side: "demo" | "real") {
         log,
         bookkeeper: () =>
           Promise.resolve(
-            kalshiBookkeeper(
-              desk.exchange.credentials,
-              desk.exchange.hosts,
-              desk.clock.now
-            )
+            isSilent
+              ? "The exchange does not answer."
+              : kalshiBookkeeper(
+                  desk.exchange.credentials,
+                  desk.exchange.hosts,
+                  desk.clock.now
+                )
           ),
       }),
     })
@@ -85,10 +100,14 @@ async function journalDesk(side: "demo" | "real") {
     shut: (is: boolean) => {
       isShut = is
     },
-    start(
+    /** Whether the exchange can be asked what was sent. */
+    silence: (is: boolean) => {
+      isSilent = is
+    },
+    start: (
       holder: string,
       disk: string
-    ): { trader: Trader; journal: JournalStore } {
+    ): { trader: Trader; journal: JournalStore } => {
       const journal = journalOn(disk)
       const open = desk.openFor(holder)
       const trader = desk.trader(holder, {
@@ -111,7 +130,8 @@ async function tradedInTheDark(side: "demo" | "real") {
   const { desk } = all
   desk.show(A, 45, 85)
   const { trader } = all.start("a", "first")
-  await desk.arm(TAKE)
+  // Two contracts with real money too, where the money's size goes before the rule's.
+  await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
   await desk.until(async () => {
     expect((await desk.status())?.state).toBe("running")
   })
@@ -163,17 +183,14 @@ describe.each(["demo", "real"] as const)(
     })
 
     it("dies together with its disk, and the next one asks the exchange before it takes the lease", async () => {
-      const { desk, start, said } = await tradedInTheDark(side)
+      const { desk, start, said, silence } = await tradedInTheDark(side)
       desk.clock.jump(LEASE_MS + 1_000)
       // At first the exchange does not say.
-      desk.exchange.trouble(
-        "GET /portfolio/orders",
-        { kind: "refused", status: 503, code: "unavailable" },
-        6
-      )
+      silence(true)
       const { trader } = start("b", "second")
       await desk.pass(100)
       expect(trader.isHolding).toBe(false)
+      silence(false)
       await expectNothingLost(desk, trader)
       expect(said).toEqual([expect.stringContaining("1 were missing")])
     })
