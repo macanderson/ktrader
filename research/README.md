@@ -32,7 +32,9 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
   `window_quotes.py` (5-minute and 15-minute markets and their quotes),
   `window_tapes.py` (their trades), `ladders.py` (price-level ladders) and
   `near_ladder.py` (only the hourly strikes nearest to a coin's 15-minute strike). They share
-  one pace through `kalshi_api.py`, however many run side by side.
+  one stream through `kalshi_api.py`: one request at a time, however many run. A refusal
+  quiets them all for a time that doubles up to a minute. One quiet stream gets more
+  answers than many impatient ones.
   `test_fetch.py` checks them without the network.
 - `GET /historical/trades` reads `ticker` and ignores `series_ticker` without a word.
 - Batch candles reach back about 45 to 57 days. After that only the slower archive

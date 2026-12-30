@@ -6,6 +6,8 @@ Run: uv run --with httpx --with pandas --with pyarrow --with scipy --with pytest
 from __future__ import annotations
 
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -19,24 +21,72 @@ import ladders  # noqa: E402
 import near_ladder  # noqa: E402
 import official_index  # noqa: E402
 import window_quotes  # noqa: E402
-from kalshi_api import Budget, Kalshi, Refused  # noqa: E402
+from kalshi_api import Kalshi, Refused, Stream  # noqa: E402
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """A clock that only sleeping moves.  Gives the waits."""
+    now, slept = [1_000_000.0], []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(kalshi_api.time, "sleep", sleep)
+    monkeypatch.setattr(kalshi_api.time, "time", lambda: now[0])
+    monkeypatch.setattr(kalshi_api.random, "uniform", lambda a, b: a)
+    return slept
 
 
 def client(tmp_path: Path, answers: list[httpx.Response]) -> Kalshi:
-    api = Kalshi(Budget(tmp_path / "budget", tokens=1e9))
+    api = Kalshi(Stream(tmp_path / "stream", tokens=1e9))
     api.http = httpx.Client(transport=httpx.MockTransport(lambda _: answers.pop(0)))
     return api
 
 
-def test_a_refused_call_waits_for_the_tokens_it_needs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    slept: list[float] = []
-    monkeypatch.setattr(kalshi_api.time, "sleep", slept.append)
-    monkeypatch.setattr(kalshi_api.random, "uniform", lambda a, b: a)
-    full = httpx.Response(429, headers={"x-ratelimit-cost": "50", "x-ratelimit-remaining": "10"})
-    api = client(tmp_path, [full, httpx.Response(200, json={"a": 1})])
+def test_refusals_in_a_row_double_the_wait_and_an_answer_ends_that(tmp_path: Path, clock: list[float]) -> None:
+    refused = httpx.Response(429, headers={"x-ratelimit-cost": "50", "x-ratelimit-remaining": "10"})
+    answer = httpx.Response(200, json={"a": 1})
+    api = client(tmp_path, [*[refused] * 8, answer, refused, answer])
     assert api.get("/x") == {"a": 1}
-    assert max(slept) >= 40 / 200
-    assert (api.answered, api.refused) == (1, 1)
+    assert clock == pytest.approx([1, 2, 4, 8, 16, 32, 64, 64], abs=0.01)
+    assert api.get("/x") == {"a": 1}
+    assert clock[-1] == pytest.approx(1, abs=0.01)
+    assert (api.answered, api.refused) == (2, 9)
+
+
+def test_a_refused_call_waits_as_long_as_the_answer_says(tmp_path: Path, clock: list[float]) -> None:
+    api = client(tmp_path, [httpx.Response(429, headers={"retry-after": "17"}), httpx.Response(200, json={"a": 1})])
+    assert api.get("/x") == {"a": 1}
+    assert clock == pytest.approx([17], abs=0.01)
+
+
+def test_a_refusal_quiets_every_program(tmp_path: Path, clock: list[float]) -> None:
+    first = client(tmp_path, [httpx.Response(429), httpx.Response(429), httpx.Response(200, json={})])
+    first.get("/x")
+    with first.stream.turn() as then:
+        then(kalshi_api.wait_after(3, httpx.Headers(), 10), True)
+    client(tmp_path, [httpx.Response(200, json={})]).get("/y")
+    assert clock[-1] == pytest.approx(4, abs=0.01)
+
+
+def test_programs_ask_one_at_a_time(tmp_path: Path) -> None:
+    inside, most = [0], [0]
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        inside[0] += 1
+        most[0] = max(most[0], inside[0])
+        threading.Event().wait(0.01)
+        inside[0] -= 1
+        return httpx.Response(200, json={})
+
+    programs = [client(tmp_path, []) for _ in range(4)]
+    for program in programs:
+        program.http = httpx.Client(transport=httpx.MockTransport(answer))
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: programs[i % 4].get("/x"), range(24)))
+    assert most == [1]
 
 
 def test_an_unknown_thing_is_none_and_a_closed_door_stops(tmp_path: Path) -> None:
@@ -46,17 +96,15 @@ def test_an_unknown_thing_is_none_and_a_closed_door_stops(tmp_path: Path) -> Non
         api.get("/x")
 
 
-def test_programs_share_one_pace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    slept: list[float] = []
-    monkeypatch.setattr(kalshi_api.time, "sleep", slept.append)
-    monkeypatch.setattr(kalshi_api.time, "monotonic", lambda: 1000.0)
-    first, second = Budget(tmp_path / "b", tokens=100), Budget(tmp_path / "b", tokens=100)
-    for budget in (first, second, first):
-        budget.take(100)
-    assert slept == pytest.approx([1.0, 2.0])
+def test_programs_share_one_pace(tmp_path: Path, clock: list[float]) -> None:
+    first, second = Stream(tmp_path / "s", tokens=100), Stream(tmp_path / "s", tokens=100)
+    for stream in (first, second, first):
+        with stream.turn() as then:
+            then(100 / stream.tokens, False)
+    assert clock == pytest.approx([1.0, 1.0], abs=0.01)
 
 
-def test_the_budget_never_passes_the_documented_limit() -> None:
+def test_the_pace_never_passes_the_documented_limit() -> None:
     assert kalshi_api.TOKENS < kalshi_api.REFILL
 
 

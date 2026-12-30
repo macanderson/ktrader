@@ -158,8 +158,8 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
                 handle.write(json.dumps(line) + "\n")
             print(series, json.dumps(line), f"{asked:,} markets in {(time.monotonic() - began) / 60:.0f} min, {api.told()}", flush=True)
 
-    # Two days at a time, each with many markets side by side: a stop then loses minutes and not hours.
-    with ThreadPoolExecutor(2) as pool, ThreadPoolExecutor(o.workers) as markets:
+    # One day after the other, so a stop loses no more than a day.  The client lets one request through at a time.
+    with ThreadPoolExecutor(1) as pool, ThreadPoolExecutor(o.workers) as markets:
         for _ in pool.map(one, days):
             pass
 
