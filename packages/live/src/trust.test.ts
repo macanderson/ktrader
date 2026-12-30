@@ -4,7 +4,14 @@ import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
 import { fakePast, windowAt } from "./testing/fake-past"
-import { advanceTrust, readLearned, readLearning, readTrust } from "./trust"
+import {
+  advanceTrust,
+  beginNightlyTrust,
+  readLearned,
+  readLearning,
+  readTrust,
+} from "./trust"
+import type { Lessons } from "./trust"
 
 const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
@@ -156,6 +163,124 @@ describe("advanceTrust", () => {
       advanceTrust(store, SERIES, fail, NOW + WINDOW)
     ).rejects.toThrow("no answer")
     expect((await readTrust(store, SERIES))?.through).toBe(CLOSE)
+  })
+})
+
+describe("the trust in the odds of the nightly numbers", () => {
+  /** The midnight that ended the last saved day. */
+  const MIDNIGHT = Date.UTC(2026, 11, 28)
+  const NAME = `trust/nightly/${SERIES}.json`
+
+  /** Saved days, of which the first `without` have no such odds. */
+  async function* days(count: number, without = 0): AsyncGenerator<Lessons> {
+    for (let i = 0; i < count; i++) {
+      const through = MIDNIGHT - (count - 1 - i) * DAY
+      const bars = Array.from({ length: 96 }, (_, at) =>
+        windowAt(
+          through - (95 - at) * WINDOW,
+          0.3,
+          i < without ? undefined : 0.7
+        )
+      )
+      yield await Promise.resolve({ bars, through })
+    }
+  }
+  const windows = (from: number, to: number, ours: number) =>
+    Array.from({ length: (to - from) / WINDOW }, (_, i) =>
+      windowAt(from + (i + 1) * WINDOW, ours)
+    )
+  const nightly = (store: Store) => readTrust(store, SERIES, "nightly")
+
+  it("begins with the saved days and goes on with what has finished since", async () => {
+    const store = memoryStore()
+    const { load, asked } = fakePast({ ours: 0.3, nightly: 0.7 })
+    const go = (now: number) =>
+      advanceTrust(store, SERIES, load, now, undefined, "nightly")
+    // Reading those weeks from Kalshi would take hours, so nobody does.
+    expect(await go(NOW)).toBe(false)
+    expect(asked).toEqual([])
+    expect(await nightly(store)).toBeNull()
+
+    expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(true)
+    const from = MIDNIGHT - 30 * DAY
+    expect(await nightly(store)).toEqual({
+      through: MIDNIGHT,
+      ...learnFrom(null, windows(from, MIDNIGHT, 0.7)),
+    })
+    // It has begun, and is not begun again.
+    expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(false)
+
+    expect(await go(NOW)).toBe(false)
+    expect(asked).toEqual([
+      { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE },
+    ])
+    expect(await nightly(store)).toEqual({
+      through: CLOSE,
+      ...learnFrom(null, windows(from, CLOSE, 0.7)),
+    })
+  })
+
+  it("never touches the trust in the usual odds, and learns nothing from them", async () => {
+    const [alone, both] = [memoryStore(), memoryStore()]
+    const usual = fakePast({ ours: 0.3 })
+    const { load } = fakePast({ ours: 0.3, nightly: 0.7 })
+    await catchUp(alone, usual.load, NOW)
+    await catchUp(both, load, NOW)
+    await beginNightlyTrust(both, SERIES, days(30))
+    await advanceTrust(both, SERIES, load, NOW, undefined, "nightly")
+    const bytes = async (store: Store) =>
+      new TextDecoder().decode((await store.read(`trust/${SERIES}.json`))?.body)
+    expect(await bytes(both)).toBe(await bytes(alone))
+    expect(await readLearned(both)).toEqual(await readLearned(alone))
+
+    // The results were on the side of the nightly odds, and not on that of the usual ones.
+    const shareIn = (learned: Parameters<typeof trustAt>[0] | undefined) =>
+      trustAt(learned ?? null, NOW)[1]?.share ?? 0
+    const learning = await readLearning(both, [SERIES], "nightly")
+    expect(shareIn(learning.learned[SERIES])).toBeGreaterThan(0.5)
+    expect(learning.through).toEqual({ [SERIES]: CLOSE })
+    expect(shareIn((await readLearned(both))[SERIES])).toBeLessThan(0)
+  })
+
+  it("leaves out the days from before there were such odds", async () => {
+    const store = memoryStore()
+    expect(await beginNightlyTrust(store, SERIES, days(5, 5))).toBe(false)
+    expect(await nightly(store)).toBeNull()
+    expect(await beginNightlyTrust(store, SERIES, days(30, 10))).toBe(true)
+    const from = MIDNIGHT - 20 * DAY
+    expect(await nightly(store)).toEqual({
+      through: MIDNIGHT,
+      ...learnFrom(null, windows(from, MIDNIGHT, 0.7)),
+    })
+  })
+
+  it("waits for markets whose night is not there yet", async () => {
+    const store = memoryStore()
+    await beginNightlyTrust(store, SERIES, days(20))
+    const before = await store.read(NAME)
+    const { load } = fakePast({ ours: 0.3 })
+    expect(
+      await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
+    ).toBe(false)
+    expect((await store.read(NAME))?.etag).toBe(before?.etag)
+  })
+
+  it("adds once what the months before had taught", async () => {
+    const old = windows(Date.UTC(2026, 8, 1), Date.UTC(2026, 10, 1), 0.7)
+    const earlier = JSON.stringify(learnFrom(null, old).learned)
+    const name = `trust/nightly/earlier/${SERIES}.json`
+    const { load } = fakePast({ nightly: 0.7 })
+    const doubtIn = async (store: Store): Promise<number> =>
+      trustAt((await nightly(store))?.learned ?? null, NOW)[1]?.error ?? 9
+    const [without, early, late] = [memoryStore(), memoryStore(), memoryStore()]
+    await early.write(name, earlier)
+    for (const store of [without, early, late])
+      await beginNightlyTrust(store, SERIES, days(20))
+    await late.write(name, earlier)
+    for (const store of [without, early, late])
+      await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
+    expect(await doubtIn(early)).toBeLessThan(await doubtIn(without))
+    expect(await doubtIn(late)).toBeCloseTo(await doubtIn(early), 12)
   })
 })
 

@@ -6,10 +6,13 @@
 import type { MarketBars } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 
-import type { BarsLoader, BarsRequest } from "../bars"
+import type { BarsLoader, BarsRequest, PastSeries } from "../bars"
 import { countBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
+import { nightsHoldUntil, readNightsState } from "../nights"
+import type { NightsState } from "../nights"
 import { advanceStrategies } from "../strategies"
 import { advanceTrust } from "../trust"
 import { KALSHI_LEASE, takeLease } from "./lease"
@@ -135,11 +138,27 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   /** Asked anew each time: the time runs out while a step reads. */
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
+  let nights: NightsState | null = null
+  /** The trust in the odds of the nightly numbers learns from the same markets, as far as their nights are there. */
+  const advanceNightly = async (series: PastSeries): Promise<boolean> => {
+    nights ??= await readNightsState(store)
+    const until = nightsHoldUntil(nights, coinOfTicker(series)?.id ?? "")
+    if (until === 0) return false
+    const ts = Math.min(now(), until)
+    return advanceTrust(store, series, load, ts, signal, "nightly")
+  }
   // The strategies come right after the trust in their series, while that has its markets at hand.
   const advances = PAST_SERIES.map((series) => ({
     series,
     advance: async (): Promise<boolean> => {
-      const isBehind = await advanceTrust(store, series, load, now(), signal)
+      const isTrustBehind = await advanceTrust(
+        store,
+        series,
+        load,
+        now(),
+        signal
+      )
+      const isBehind = (await advanceNightly(series)) || isTrustBehind
       return (
         (await advanceStrategies(store, viewer, series, load, now(), signal)) ||
         isBehind

@@ -10,13 +10,12 @@
  * stopped. A night that fails changes nothing. The next run tries again, and makes up
  * for every night that was missed.
  *
- * "jobs/nights.json" remembers how far each coin has come.
+ * "jobs/nights.json" remembers how far each coin has come (`NightsState`).
  */
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import type { DocumentStore } from "@ktrader/db"
-import { jsonDocument, loadDataset, updateDocument } from "@ktrader/db"
-import { isMoment, recordOf, shape } from "@ktrader/db/check"
+import { loadDataset } from "@ktrader/db"
 import { COINS, coinOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 
@@ -30,7 +29,12 @@ import {
   saveIndexDay,
 } from "../index-days"
 import type { ReadIndexDay } from "../index-days"
-import { addNights, readNights } from "../nights"
+import {
+  addNights,
+  readNights,
+  readNightsState,
+  rememberNights,
+} from "../nights"
 import { DATASETS } from "./history"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
@@ -56,27 +60,6 @@ const DAYS_KEPT = 80
 export const NIGHTLY_COINS: readonly Coin[] = COINS.filter(
   ({ id }) => modelOf(id) !== null
 )
-
-/** "jobs/nights.json" */
-export interface NightsState {
-  /** By coin: the newest night in its document. */
-  nights: Record<string, number>
-  /** By coin: the last day of its index that did not load, by its last midnight, and when that was first so. */
-  stuck: Record<string, { to: number; since: number }>
-}
-
-const isState = shape<NightsState>({
-  nights: recordOf(isMoment),
-  stuck: recordOf(shape({ to: isMoment, since: isMoment })),
-})
-const stateDocument = jsonDocument<NightsState>("jobs/nights.json", (saved) =>
-  isState(saved) ? saved : null
-)
-const NOTHING: NightsState = { nights: {}, stuck: {} }
-
-export const readNightsState = async (
-  store: DocumentStore
-): Promise<NightsState> => (await stateDocument.load(store)).value ?? NOTHING
 
 export interface NightsRequest extends JobTools {
   /** `createIndexDays` of a coin, a new one for each run: it keeps charts in memory. */
@@ -172,7 +155,7 @@ export async function runNights(
         await saveIndexDay(store, id, day)
       } catch (error) {
         if (stuck?.to !== to)
-          await remember(store, { stuck: { [id]: { to, since: now } } })
+          await rememberNights(store, { stuck: { [id]: { to, since: now } } })
         throw error
       }
       one.missing.shift()
@@ -190,7 +173,7 @@ export async function runNights(
       if (one.state !== "open" || one.missing.length > 0) return
       const added = await learnCoin(store, one, newest)
       if (added > 0) did.nights[id] = added
-      await remember(store, { nights: { [id]: newest } })
+      await rememberNights(store, { nights: { [id]: newest } })
       one.state = "learned"
       await removeIndexDays(store, id, newest - (DAYS_KEPT - 1) * DAY)
     }
@@ -234,16 +217,6 @@ const stateOf = (work: readonly Work[]): NightsDid["state"] =>
     : work.some(({ state }) => state === "waiting")
       ? "waiting"
       : "up_to_date"
-
-/** Adds to what the state says about single coins. */
-const remember = (
-  store: DocumentStore,
-  { nights, stuck }: Partial<NightsState>
-): Promise<void> =>
-  updateDocument(store, stateDocument, (saved) => ({
-    nights: { ...saved?.nights, ...nights },
-    stuck: { ...saved?.stuck, ...stuck },
-  }))
 
 /** What a coin needs until it has its night of midnight `newest`. */
 async function workFor(

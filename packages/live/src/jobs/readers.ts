@@ -52,13 +52,13 @@ import {
 
 import { PAST_SERIES } from "../bars"
 import type { PastSeries } from "../bars"
+import { readNightsState } from "../nights"
 import { readTrust } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
 import { readDatasets, readHistoryState } from "./history"
 import type { DatasetReading } from "./history"
 import { readNewsDocument } from "./news"
-import { readNightsState } from "./nights"
 import type { NewsPage } from "./news"
 import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
 
