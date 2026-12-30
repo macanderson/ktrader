@@ -16,15 +16,17 @@ import { contentHash } from "./canonical"
  *
  * 2: an order that buys at once can pay up to the edge (`order.upTo`).
  * 3: an order can wait at the best bid first (`order.bidFirst`).
- * 4: a size in a rule ends only where counting does (`rules/schema.ts`). The engines
- *    before it stop at `isSizeOfEngine3`.
+ * 4: how much a rule buys, and how often, ends only where counting does
+ *    (`rules/schema.ts`). The engines before it stop at `isSizeOfEngine3` and at
+ *    `MOST_BUYS_OF_ENGINE_3`.
  * 5: the odds can come from the numbers that are learned again each night
  *    (`entry.numbers`). It goes to 5 together with the code that works those odds
  *    out. Until then no bot is given such a rule, and none starts on one.
  */
 export const ENGINE_VERSION = 4
 
-/** The sizes that engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
+/** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
+const MOST_BUYS_OF_ENGINE_3 = 100
 function isSizeOfEngine3(size: Sizing): boolean {
   switch (size.kind) {
     case "contracts":
@@ -45,7 +47,8 @@ function isSizeOfEngine3(size: Sizing): boolean {
 }
 
 /** What decides which engine a rule needs. The body of a strategy version has no size. */
-type Asks = Pick<Rule, "entry" | "order"> & { size?: Sizing }
+type Asks = Pick<Rule, "entry" | "order"> &
+  Partial<Pick<Rule, "maxEntries" | "size">>
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
@@ -54,8 +57,14 @@ type Asks = Pick<Rule, "entry" | "order"> & { size?: Sizing }
  * were not there. So the web app asks `engineGap` before a bot gets a rule and before
  * it is started on one.
  */
-export function engineNeeded({ entry, order, size }: Asks): number {
+export function engineNeeded({
+  entry,
+  order,
+  maxEntries = 1,
+  size,
+}: Asks): number {
   if (entry.kind === "edge" && entry.numbers !== undefined) return 5
+  if (maxEntries > MOST_BUYS_OF_ENGINE_3) return 4
   if (size !== undefined && !isSizeOfEngine3(size)) return 4
   if (order.kind !== "take") return 1
   if (order.bidFirst !== undefined) return 3

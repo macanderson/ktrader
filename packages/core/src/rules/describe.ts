@@ -25,7 +25,7 @@ export function ruleInWords(rule: Rule): RuleWords {
   const { every, maxEntries } = rule
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${maxEntries} times`}, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${grouped(maxEntries)} times`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -167,9 +167,7 @@ function exitPart(exit: ExitPlan): string {
 function sizePart(size: Rule["size"]): string {
   switch (size.kind) {
     case "contracts":
-      return size.contracts === 1
-        ? "1 contract"
-        : `${size.contracts.toLocaleString("en-US")} contracts`
+      return counted(size.contracts, "contract")
     case "dollars":
       return dollars(size.dollars)
     case "kelly": {
@@ -191,7 +189,7 @@ function oftenPart({ every, maxEntries, cooldown }: Rule): string {
   }
   return maxEntries === 1
     ? "Once per contract"
-    : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`
+    : `Up to ${grouped(maxEntries)} times per contract, ${span(cooldown)} apart`
 }
 
 /* The sentences */
@@ -284,9 +282,12 @@ function article(amount: number): string {
 
 const cents = (amount: number): string => counted(amount, "cent")
 
-/** "1 contract", but "2 contracts" and "0.5 contracts". */
+const grouped = (count: number): string =>
+  count.toLocaleString("en-US", { maximumFractionDigits: 20 })
+
+/** "1 contract", but "2,000 contracts" and "0.5 contracts". */
 const counted = (count: number, thing: string): string =>
-  `${count} ${thing}${count === 1 ? "" : "s"}`
+  `${grouped(count)} ${thing}${count === 1 ? "" : "s"}`
 
 /** "$1,000", and with its cents when it is no whole sum: "$1,234.50". */
 const dollars = (amount: number): string =>

@@ -98,8 +98,8 @@ to nobody new. A bot that trades it is not moved to another one.
 `minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
 when a rule can ask for something that an older engine would leave out or cannot read:
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
-4 a size of any height in the rule, and engine 5 odds from the numbers that are learned
-again each night. `engineNeeded` says which engine a rule needs.
+4 a size of any height and any number of buys per contract, and engine 5 odds from the
+numbers that are learned again each night. `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by

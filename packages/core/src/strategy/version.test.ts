@@ -63,6 +63,11 @@ describe("the engine that a rule needs", () => {
       { kind: "kelly", fraction: 1, maxDollars: 10_000.01 },
     ] as const)
       expect(sized(size)).toBe(4)
+    // They stop at 100 buys of one contract as well.
+    const often = (maxEntries: number) =>
+      engineNeeded({ entry: ALWAYS, order: take, maxEntries })
+    expect(often(100)).toBe(1)
+    expect(often(101)).toBe(4)
     // The newest thing in a rule decides, and a body without a size asks for nothing.
     const size = { kind: "contracts", contracts: 10_001 } as const
     const order = { ...take, bidFirst: 5 }

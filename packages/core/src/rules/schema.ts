@@ -73,9 +73,9 @@ const entry = z.discriminatedUnion("kind", [
 ])
 
 /**
- * The sizes are the owner's, and the code sets no limit of its own (ADR 0002). So a
- * size ends only where counting does: at the least that two sizes can differ by, and
- * at the most that is still exact.
+ * How much a rule buys, and how often, is the owner's choice, and the code sets no
+ * limit of its own (ADR 0002). So these numbers end only where counting does: at the
+ * least that two of them can differ by, and at the most that is still exact.
  */
 const beyondCounting = (most: number): string =>
   `Has to be ${most.toLocaleString("en-US")} or less. More cannot be counted exactly.`
@@ -93,14 +93,21 @@ const kellyFraction = amount(
   Math.floor(Number.MAX_SAFE_INTEGER / 10_000)
 )
 
-const FEW_CONTRACTS = "Has to be a whole number of 1 or more."
+/** A whole number of 1 or more. */
+function count(most: number) {
+  const error = "Has to be a whole number of 1 or more."
+  // The most comes first: a number far above it is no exact whole number either.
+  return z
+    .number(error)
+    .max(most, { error: beyondCounting(most), abort: true })
+    .int({ error, abort: true })
+    .min(1, error)
+}
+
 const contractsSize = z.strictObject({
   kind: z.literal("contracts"),
   // Each pays a dollar, so as many of them can be counted as dollars.
-  contracts: z
-    .int(FEW_CONTRACTS)
-    .min(1, FEW_CONTRACTS)
-    .max(MOST_DOLLARS, beyondCounting(MOST_DOLLARS)),
+  contracts: count(MOST_DOLLARS),
 })
 const dollarsSize = z.strictObject({
   kind: z.literal("dollars"),
@@ -153,7 +160,7 @@ const fields = z.strictObject({
       cap: stake.nullable(),
     }),
   ]),
-  maxEntries: whole(1, 100),
+  maxEntries: count(Number.MAX_SAFE_INTEGER),
   cooldown: whole(0, 3_600),
   every: whole(30, 900).optional(),
 }) satisfies z.ZodType<Rule>
