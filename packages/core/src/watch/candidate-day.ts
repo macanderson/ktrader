@@ -11,6 +11,8 @@
  *    after it. That is the kind end.
  *  - An order fills whole. The bars do not say how much was on offer.
  *  - Every series charges the usual fees (`STANDARD_FEES`).
+ *  - The odds always have the minute that has just ended, so a rule that waits for it
+ *    (`entry.waitsForMinute`) trades here as one that does not.
  *
  * What counts is decided before a replay, and never by what a market did:
  *  - A market counts by its opening alone (`countsInRound`).
