@@ -12,6 +12,7 @@ import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { LoadingSteps } from "@ktrader/ui/kit/brand"
 import { type ChoiceCard, ChoiceCards } from "@ktrader/ui/kit/choice-cards"
 import { type Choice, SelectField, TextField } from "@ktrader/ui/kit/field"
+import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon, TriangleAlertIcon } from "lucide-react"
 import * as React from "react"
 
@@ -156,9 +157,12 @@ function ProviderForm({
     const { works, text } = await testAgentSettings()
     return { kind: works ? "good" : "bad", text }
   }
-  /** Leaves the key as it is, takes the one that was typed, or removes it. */
-  async function save(key: string | null | undefined): Promise<void> {
-    const { id, api, endpoint, model, effort } = draft
+  /** Leaves the key as it is when none is given, and removes it for null. */
+  async function save(
+    { api, endpoint, model, effort }: Omit<ProviderShown, "key">,
+    key: string | null | undefined
+  ): Promise<void> {
+    const { id } = draft
     const next = await saveAgentSettings({
       kind: "save",
       id,
@@ -178,7 +182,7 @@ function ProviderForm({
       onSubmit={(event) => {
         event.preventDefault()
         void work("Saving, then asking the model for one word", async () => {
-          await save(draft.key.trim() || undefined)
+          await save(draft, draft.key.trim() || undefined)
           const result = await test()
           return { ...result, text: `Saved. ${result.text}` }
         })
@@ -201,16 +205,25 @@ function ProviderForm({
           setStatus(null)
         }}
       />
-      {draft.id === "other" && (
-        <div className="grid gap-6 sm:grid-cols-[2fr_1fr] sm:gap-4">
-          <TextField
-            label="Endpoint"
-            hint="The address from the provider's documentation."
-            placeholder="https://api.example.com/v1"
-            value={draft.endpoint}
-            disabled={isBusy}
-            onChange={(endpoint) => change({ endpoint })}
-          />
+      <div
+        className={cn(
+          "grid gap-6 sm:gap-4",
+          draft.id === "other" && "sm:grid-cols-[2fr_1fr]"
+        )}
+      >
+        <TextField
+          label="Endpoint"
+          hint={
+            draft.id === "other"
+              ? "The address from the provider's documentation."
+              : `${PROVIDER_NAMES[draft.id]} is always at this address.`
+          }
+          placeholder="https://api.example.com/v1"
+          value={draft.endpoint}
+          disabled={isBusy || draft.id !== "other"}
+          onChange={(endpoint) => change({ endpoint })}
+        />
+        {draft.id === "other" && (
           <SelectField
             label="API"
             hint="Whose way of asking it speaks."
@@ -219,8 +232,8 @@ function ProviderForm({
             disabled={isBusy}
             onChange={(api) => change({ api })}
           />
-        </div>
-      )}
+        )}
+      </div>
       <TextField
         label="API key"
         type="password"
@@ -271,7 +284,8 @@ function ProviderForm({
             disabled={isBusy}
             onClick={() =>
               void work("Removing the key", async () => {
-                await save(null)
+                // What else was changed in the form and not saved is no part of it.
+                await save(saved, null)
                 return { kind: "good", text: "Removed the key." }
               })
             }

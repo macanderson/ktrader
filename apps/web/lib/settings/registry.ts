@@ -219,7 +219,7 @@ const LISTED = [
         icon: MessageSquareTextIcon,
         sections: [
           {
-            title: "Model",
+            title: "Provider and model",
             fields: [
               {
                 type: "custom",

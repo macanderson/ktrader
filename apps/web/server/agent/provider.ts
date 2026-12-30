@@ -283,7 +283,7 @@ export async function connectAgent(
 
 export type Saving = Omit<Extract<AgentSettingsAsked, { kind: "save" }>, "kind">
 
-/** Saves one provider and makes it the one that answers. */
+/** Saves one provider and makes it the one that answers. Taking a key away changes nothing about who answers. */
 export async function saveProvider(
   { store, viewer, env, now }: ProviderTools,
   { id, api, endpoint, model, effort, key }: Saving
@@ -346,7 +346,7 @@ export async function saveProvider(
       }
       return {
         version: 1,
-        used: id,
+        used: key === null ? (saved?.used ?? id) : id,
         providers: { ...saved?.providers, [id]: { ...provider, key: sealed } },
       }
     }

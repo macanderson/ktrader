@@ -136,7 +136,7 @@ function Conversation() {
     <>
       <SheetHeader className="border-b pr-24">
         <SheetTitle>
-          <StellaLockup />
+          <StellaLockup className="mb-1.5" />
           <span className="sr-only">, the agent of ktrader</span>
         </SheetTitle>
         <SheetDescription>

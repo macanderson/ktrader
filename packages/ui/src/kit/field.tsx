@@ -239,7 +239,7 @@ export function InlineSelect<T extends string>({
           const picked = pickedOf(choices, event)
           if (picked !== undefined) onChange(picked)
         }}
-        className="[field-sizing:content] h-7 max-w-full min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pr-6 pl-2 text-base text-muted-foreground transition-colors outline-none touch-target hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-xs [&_option]:bg-background [&_option]:text-foreground"
+        className="[field-sizing:content] h-7 max-w-full min-w-0 cursor-pointer appearance-none truncate rounded-md bg-transparent pr-6 pl-2 text-base text-soft transition-colors outline-none touch-target hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-xs [&_option]:bg-background [&_option]:text-foreground"
       >
         <Options choices={choices} />
       </select>

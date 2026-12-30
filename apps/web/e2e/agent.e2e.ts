@@ -344,7 +344,7 @@ test("takes any other provider with its address, its model and its effort", asyn
   await page.getByLabel("Endpoint").fill("https://api.example.com/v1")
   await page.getByLabel("API", { exact: true }).selectOption("Anthropic")
   await page.getByLabel("API key").fill("made-up-key-0123456789")
-  await page.getByLabel("Model").fill("maker-large")
+  await page.getByLabel("Model", { exact: true }).fill("maker-large")
   await page.getByRole("button", { name: "Save" }).click()
   await expect(page.getByText("Saved. It works.")).toBeVisible()
   expect(asked[0]).toEqual({
@@ -364,8 +364,16 @@ for (const colorScheme of SCHEMES)
   }) => {
     await page.emulateMedia({ colorScheme })
     await settings(page)
-    // An answer that does not come, so that the spinner stays.
-    await page.route("**/api/agent/turn", () => undefined)
+    // The answer waits until the spinner was looked at.
+    let answer = (): void => undefined
+    const looked = new Promise<void>((resolve) => (answer = resolve))
+    await page.route("**/api/agent/turn", async (route) => {
+      await looked
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify(end("Both are up."))}\n\n`,
+      })
+    })
     const picture = async (name: string): Promise<void> => {
       if (process.env.E2E_PICTURES)
         await page.screenshot({
@@ -380,12 +388,16 @@ for (const colorScheme of SCHEMES)
     await expect(page.getByText("Thinking")).toBeVisible()
     expect(await accessibilityProblems(page)).toEqual([])
     await picture("thinking")
-    await page.getByRole("button", { name: "Stop" }).click()
+    answer()
+    await expect(page.getByText("Both are up.")).toBeVisible()
     await page.goto("/settings/agent?practice")
     await page.getByRole("radio", { name: "Another provider" }).check()
     await expect(page.getByLabel("Endpoint")).toBeVisible()
     expect(await accessibilityProblems(page)).toEqual([])
     await picture("other-provider")
     await page.getByRole("radio", { name: "Anthropic" }).check()
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled()
+    await expect(page.getByLabel("Endpoint")).toBeDisabled()
+    await page.mouse.move(0, 0)
     await picture("settings")
   })

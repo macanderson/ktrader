@@ -121,7 +121,7 @@ function Answering({
   if (!choice) {
     const { model, effort } = settings.providers[settings.used]
     return (
-      <p className="truncate px-1.5 text-xs text-muted-foreground">
+      <p className="truncate px-1.5 text-xs text-soft">
         {model}
         {effort !== null && `, ${EFFORT_NAMES[effort].toLowerCase()} effort`}
       </p>

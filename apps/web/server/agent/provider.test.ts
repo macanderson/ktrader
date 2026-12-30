@@ -162,6 +162,13 @@ describe("a key that was entered in the app", () => {
     ).toBe(OTHER_KEY)
   })
 
+  it("goes without a change of who answers", async () => {
+    await saveProvider(withEnv({}), saving("openrouter"))
+    await saveProvider(withEnv({}), saving("anthropic"))
+    await saveProvider(withEnv({}), saving("openrouter", { key: null }))
+    expect((await connected(withEnv({}))).provider.api).toBe("anthropic")
+  })
+
   it("has to be entered again after the secret of the server has changed", async () => {
     await saveProvider(withEnv({}), saving("anthropic"))
     const later = withEnv({ OWNER_ACCESS_KEY: "another-made-up-access-key" })
