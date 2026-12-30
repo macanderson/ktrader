@@ -27,7 +27,14 @@
 import { describe, expect, it } from "vitest"
 
 import type { MarketView } from "../engine"
-import type { Book, BookLevel, MarketSpec, Print, Side } from "../market"
+import type {
+  Book,
+  BookLevel,
+  FeeSchedule,
+  MarketSpec,
+  Print,
+  Side,
+} from "../market"
 import type { Fill, Order, OrderRequest, FullLimits } from "../orders"
 import {
   drawdown,
@@ -147,6 +154,12 @@ interface Moment {
 const opensOn = (seed: number): number =>
   seed % 3 === 0 ? MIDNIGHT - LIFE_MS : OPEN
 
+/** The second market charges twice the usual fee. */
+const feesOf = (ticker: string): FeeSchedule => ({
+  ...STANDARD_FEES,
+  multiplier: ticker === TICKERS[1] ? 2 : 1,
+})
+
 /** Two minutes of two thin markets, their close, and their results some seconds later. */
 function feedOf(seed: number, opens = opensOn(seed)): Moment[] {
   const random = createRandom(seed)
@@ -154,7 +167,7 @@ function feedOf(seed: number, opens = opensOn(seed)): Moment[] {
   const chance = (p: number): boolean => random.uniform() < p
   const closes = opens + LIFE_MS
   const specs = TICKERS.map((ticker) =>
-    market({ ticker, openTs: opens, closeTs: closes })
+    market({ ticker, openTs: opens, closeTs: closes, fees: feesOf(ticker) })
   )
   const middle = new Map<string, number>(
     TICKERS.map((ticker) => [ticker, 30 + pick(41)])
@@ -480,7 +493,7 @@ function run(
     must(total <= request.qty, "more filled than was ordered")
     filled.set(clientId, total)
     const liquidity = fill.maker ? "maker" : "taker"
-    const fee = feeOnFill(book, price, qty, STANDARD_FEES, liquidity)
+    const fee = feeOnFill(book, price, qty, feesOf(ticker), liquidity)
     must(fill.fee === fee, "a fee that is not the one Kalshi takes")
     const isBid = book === "bid"
     must(
@@ -792,7 +805,16 @@ function run(
     const sentTimes = Object.values(saved.ledger)
       .map(({ order }) => order.createdTs)
       .filter((ts) => ts > now - 60_000)
-    return { now, spec, quoteAgeMs, account, orders, sentTimes, limits }
+    return {
+      now,
+      spec,
+      quoteAgeMs,
+      account,
+      orders,
+      feesOf,
+      sentTimes,
+      limits,
+    }
   }
 
   /**
@@ -937,20 +959,21 @@ function run(
     for (const { clientId } of able)
       must(known.has(clientId), `${clientId} can trade and is out of sight`)
 
-    const risk = totalRisk(openPositions(truth), able)
+    const risk = totalRisk(openPositions(truth), able, feesOf)
     must(risk <= limits.maxOpenLoss, "too much at risk")
     must(risk - totalPnl(truth) <= limits.maxTotalLoss, "the total loss")
     const today = Math.max(0, -pnlOnDay(truth, now))
     must(risk + today <= limits.maxDailyLoss, "the loss of the day")
     for (const position of Object.values(truth.positions)) {
       const here = able.filter(({ ticker }) => ticker === position.ticker)
+      const charged = feesOf(position.ticker)
       const worst =
-        marketRisk(position, here) + position.fees - position.realized
+        marketRisk(position, here, charged) + position.fees - position.realized
       must(worst <= limits.maxMarketLoss, "too much at risk on one market")
     }
     // The best point depends on the order in which trades are booked, so this one goes by the bot's own books.
     const { account } = saved
-    const ownRisk = totalRisk(openPositions(account), mine)
+    const ownRisk = totalRisk(openPositions(account), mine, feesOf)
     const fall = ownRisk + drawdown(account)
     must(
       fall <= limits.maxDrawdown,

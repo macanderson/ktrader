@@ -139,7 +139,7 @@ import {
   turnReport,
 } from "@ktrader/core/records/turn-counts"
 import type { CountKey, TurnOutcome } from "@ktrader/core/records/turn-counts"
-import type { Account } from "@ktrader/core/risk/account"
+import type { Account, FeesOf } from "@ktrader/core/risk/account"
 import {
   drawdown,
   flatPosition,
@@ -2918,6 +2918,11 @@ export class Trader {
 
   /* Orders */
 
+  /** What a market charges: by the newest list of markets, and by the books for one that is not in it. */
+  private feesOf({ markets }: Pick<Books, "markets">): FeesOf {
+    return (ticker) => (this.specs.get(ticker) ?? markets[ticker])?.fees
+  }
+
   private contextOf(
     look: Look,
     spec: MarketSpec,
@@ -2936,6 +2941,7 @@ export class Trader {
       // Less than the balance shows, right after the exchange refused an order that the balance pays for.
       account: account.cash > most ? withCash(account, most) : account,
       orders: openOrders(draft.ledger),
+      feesOf: this.feesOf(draft),
       sentTimes,
       limits,
     }
@@ -4457,7 +4463,7 @@ export class Trader {
       worth: accountValue(account.cash, openPositions(account)),
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
-      atRisk: totalRisk(openPositions(account), orders),
+      atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),
       pnlToday: pnlOnDay(account, now),
       pnlTotal: totalPnl(account),
       pnlRun: run ? pnlOf(saved, run) : 0,

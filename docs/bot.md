@@ -570,10 +570,16 @@ sound orders and not about money: how old a price may be, how close to the close
 still buys, and how many orders it sends.
 
 `checkOrder` counts orders that wait and orders whose fate is unknown at their full size.
-It counts the most that an order can lose: the price that the order names, the fee, and
-room for rounding. That room is a hundredth of a cent for each hundredth of a contract, and
-one cent at most. An order never leaves when the cash does not cover that, whatever the
-limits say.
+It counts the most that an order can lose: the price that the order names, the fee that the
+market charges, and room for rounding. That room is a hundredth of a cent for each hundredth
+of a contract, and one cent at most. An order never leaves when the cash does not cover
+that, whatever the limits say.
+
+**When Kalshi raises a fee**, the bot goes on buying. It reads the fee with the list of
+markets: a new one counts at once for a single event, and within 15 minutes for a whole
+series. From then on the edge, the stake, the cash, and the limits all count with it. The
+stakes get smaller, because a higher fee leaves less edge. The bot refuses only a market
+with a flat fee, because what it reads of a market does not say how high that fee is.
 
 A refused order is not sent. The signal is still written to the log, once per
 market, side and reason, with `order: null` and the reason in `refused`. A rule

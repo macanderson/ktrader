@@ -57,6 +57,25 @@ describe("an order that has to fit the limits", () => {
     expect(checkOrder(sized(fitted.qty + 1), limited).ok).toBe(false)
   })
 
+  it.each([
+    // $9.99 by 50¢, by 51.75¢, and by 53.5¢. The other cent of the $10 is kept for rounding.
+    ["no fee", 0, 1_998],
+    ["the usual fee", 1, 1_930],
+    ["twice the usual fee", 2, 1_867],
+  ])(
+    "becomes what the cash pays for on a market with %s",
+    (_name, multiplier, qty) => {
+      const fitted = fitOrder(
+        order(100),
+        context({
+          spec: { ...spec, fees: { kind: "quadratic", multiplier } },
+          account: openAccount(10 * DOLLAR),
+        })
+      )
+      expect(fitted).toMatchObject({ ok: true, qty })
+    }
+  )
+
   it("is cut by nothing but the cash when no limit is an amount of money", () => {
     // 5,000 contracts at 50 cents cost $2,587.50 with the fee, and the account has $1,000.
     const fitted = fitOrder(order(5_000), context())

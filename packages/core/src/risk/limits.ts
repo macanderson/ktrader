@@ -36,7 +36,13 @@ import {
   totalPnl,
   totalRisk,
 } from "./account"
-import type { Account, MarketTrades, OpenOrder, SettledMarket } from "./account"
+import type {
+  Account,
+  FeesOf,
+  MarketTrades,
+  OpenOrder,
+  SettledMarket,
+} from "./account"
 
 /** A waiting order expires this soon unless it is renewed, so it does not outlive the bot for long. */
 export const MAX_ORDER_LIFE_MS = 10_000
@@ -71,6 +77,8 @@ export interface OrderContext {
   account: Account
   /** Every own order on any market that may still trade: pending, resting and unknown. `openOrders` of the order machine lists them. */
   orders: readonly OpenOrder[]
+  /** What the markets of those orders charge. This order's own market says it in `spec`. Left out, the other markets count with the usual fees. */
+  feesOf?: FeesOf
   /** When orders were sent, at least for the last minute. Renewals do not count. */
   sentTimes: readonly number[]
   /** Null when no limits could be read. */
@@ -503,26 +511,34 @@ function paceProblem(
     : null
 }
 
-/** With fees higher than the ones the worst case assumes, that worst case would be too low. */
+/**
+ * A flat fee is set for each market alone, and what is read of a market does not say
+ * how high it is. So neither the edge nor the worst case could be worked out. Every
+ * other fee is counted as the market charges it, however high.
+ */
 const feesProblem = ({ spec }: OrderContext): string | null =>
-  spec.fees.kind === "flat" || !(spec.fees.multiplier <= 1)
-    ? "The fees of this market are not known."
-    : null
+  spec.fees.kind === "flat" ? "The fees of this market are not known." : null
 
 /** What could be lost if this order and everything else went wrong. */
 function lossProblem(
   request: OrderRequest,
-  { now, spec, account, orders }: OrderContext,
+  { now, spec, account, orders, feesOf }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  const position = account.positions[spec.ticker] ?? flatPosition(spec.ticker)
-  const here = orders.filter((order) => order.ticker === spec.ticker)
-  const before = marketRisk(position, here)
-  const after = marketRisk(position, [...here, { ...request, filledQty: 0 }])
+  const { ticker, fees } = spec
+  const position = account.positions[ticker] ?? flatPosition(ticker)
+  const here = orders.filter((order) => order.ticker === ticker)
+  const before = marketRisk(position, here, fees)
+  const after = marketRisk(
+    position,
+    [...here, { ...request, filledQty: 0 }],
+    fees
+  )
   if (after <= before) return null
 
   const open = openPositions(account)
-  const everything = totalRisk(open, orders) - before + after
+  const charged: FeesOf = (one) => (one === ticker ? fees : feesOf?.(one))
+  const everything = totalRisk(open, orders, charged) - before + after
   // Profit made earlier today does not count: this may settle after midnight, when that profit belongs to yesterday.
   const today = everything + Math.max(0, -pnlOnDay(account, now))
   const worst: [loss: Micros, limit: Micros | null, where: string][] = [
