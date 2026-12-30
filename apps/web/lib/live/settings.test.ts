@@ -7,7 +7,8 @@ const OWNERS = "ktrader.account.owner.settings"
 
 const chosen = {
   bankroll: 250_000_000,
-  risk: "careful",
+  risk: 500,
+  maxTrade: 25_000_000,
   sound: true,
   notifications: true,
   backgroundAlerts: true,
@@ -41,6 +42,16 @@ describe("readSettings", () => {
     expect(readSettings(JSON.stringify(chosen))).toEqual(chosen)
   })
 
+  it.each([
+    ["careful", 500],
+    ["standard", 1_000],
+  ])("reads the size %s from before it was a percentage", (name, share) => {
+    expect(readSettings(JSON.stringify({ ...chosen, risk: name }))).toEqual({
+      ...chosen,
+      risk: share,
+    })
+  })
+
   it.each([null, "", "{", "null", "[]", "7", '"sound"', '{"other":1}'])(
     "falls back to the defaults for %s",
     (saved) => {
@@ -58,6 +69,12 @@ describe("readSettings", () => {
       { bankroll: null },
       { risk: "bold" },
       { risk: "toString" },
+      { risk: 0 },
+      { risk: 10_001 },
+      { risk: 12.5 },
+      { maxTrade: -10_000 },
+      { maxTrade: 9_999 },
+      { maxTrade: null },
       { sound: 1 },
       { notifications: "yes" },
       { botAlerts: 1 },
@@ -119,16 +136,16 @@ describe("createSettingsStore", () => {
     }
     for (const storage of [null, blocked]) {
       const store = createSettingsStore(storage, null, () => "owner")
-      store.change({ risk: "careful" })
-      expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: "careful" })
+      store.change({ risk: 500 })
+      expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: 500 })
     }
   })
 
   it("keeps nothing while nobody is signed in", () => {
     const { kept, storage } = browser()
     const store = createSettingsStore(storage, null, () => null)
-    store.change({ risk: "careful" })
-    expect(store.get().risk).toBe("careful")
+    store.change({ risk: 500 })
+    expect(store.get().risk).toBe(500)
     expect(store.account).toBeNull()
     expect([...kept]).toEqual([])
   })
@@ -137,7 +154,7 @@ describe("createSettingsStore", () => {
     const { kept, storage } = browser()
     let here: string | null = "owner"
     const store = createSettingsStore(storage, null, () => here)
-    store.change({ risk: "careful" })
+    store.change({ risk: 500 })
     expect([...kept.keys()]).toEqual([OWNERS])
     for (const next of [null, "somebody-else"]) {
       here = next

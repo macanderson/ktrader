@@ -85,11 +85,17 @@ it("a changed bankroll changes the suggested number of contracts at once", () =>
     return verdict?.kind === "trade" ? verdict.contracts : null
   }
 
-  // 2% of $1,000 at 61¢ and a fee of 1.67¢: $20 / $0.6267 = 31 contracts.
-  expect(contracts()).toBe(31)
+  change({ bankroll: 1_000 * DOLLAR, risk: 1_000 })
+  const tenth = contracts() ?? 0
+  expect(tenth).toBeGreaterThan(50)
   change({ bankroll: 2_000 * DOLLAR })
-  expect(contracts()).toBe(63)
-  change({ risk: "careful" })
+  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
+  change({ bankroll: 1_000 * DOLLAR, risk: 2_000 })
+  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
+  // $20 at 61¢ and a fee of 1.67¢: $20 / $0.6267 = 31 contracts.
+  change({ maxTrade: 20 * DOLLAR })
   expect(contracts()).toBe(31)
+  change({ maxTrade: 0 })
+  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
   session.stop()
 })

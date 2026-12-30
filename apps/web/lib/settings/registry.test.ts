@@ -1,7 +1,8 @@
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import { isValid, moneyText, parseMoney } from "./fields"
+import { MAX_TRADE_FIELD, SIZING_FIELDS } from "../../app/bot/money"
+import { amountText, isValid, parseAmount } from "./fields"
 import {
   fieldsOf,
   findPage,
@@ -50,7 +51,8 @@ describe("the registry", () => {
   it("keeps the names and defaults that browsers have saved", () => {
     expect(DEFAULT_SETTINGS).toEqual({
       bankroll: 1_000 * DOLLAR,
-      risk: "standard",
+      risk: 1_000,
+      maxTrade: 0,
       sound: false,
       notifications: false,
       backgroundAlerts: false,
@@ -58,20 +60,29 @@ describe("the registry", () => {
     })
   })
 
-  it("says what the size is worked out from, and argues for no ceiling", () => {
+  it("lets any share of the Kelly stake be chosen, and argues for no ceiling", () => {
     const size = SETTING_FIELDS.find(({ key }) => key === "risk")
-    expect(size?.help).toContain("bankroll")
-    expect(size?.help).not.toMatch(/research|no larger|at most/i)
+    if (size?.type !== "percent") throw new Error("the size is a percentage")
+    expect([size.min, size.max]).toEqual([1, 10_000])
+    expect(size.help).not.toMatch(/research|no larger|at most/i)
+  })
+
+  it("calls the size of a trade what the Bot page calls it", () => {
+    const labelOf = (name: string) =>
+      SETTING_FIELDS.find(({ key }) => key === name)?.label
+    expect(labelOf("risk")).toBe(SIZING_FIELDS.kelly.label)
+    expect(labelOf("maxTrade")).toBe(MAX_TRADE_FIELD.label)
   })
 
   it("keeps money with the person and alerts with the device", () => {
-    expect(ACCOUNT_KEYS).toEqual(["bankroll", "risk"])
+    expect(ACCOUNT_KEYS).toEqual(["bankroll", "risk", "maxTrade"])
   })
 
   it("gives every setting its own type", () => {
     expectTypeOf<Settings>().toEqualTypeOf<{
       bankroll: number
-      risk: "careful" | "standard"
+      risk: number
+      maxTrade: number
       sound: boolean
       notifications: boolean
       backgroundAlerts: boolean
@@ -108,7 +119,7 @@ describe("money", () => {
     ["1", DOLLAR],
     ["10,000,000", 10_000_000 * DOLLAR],
   ])("reads %s", (typed, value) => {
-    expect(parseMoney(field, typed)).toEqual({ value })
+    expect(parseAmount(field, typed)).toEqual({ value })
   })
 
   it.each([
@@ -121,12 +132,52 @@ describe("money", () => {
     ["10000000.01", "Enter at most $10,000,000."],
     ["9".repeat(40), "Enter at most $10,000,000."],
   ])("says what is wrong with %j", (typed, problem) => {
-    expect(parseMoney(field, typed)).toEqual({ problem })
+    expect(parseAmount(field, typed)).toEqual({ problem })
   })
 
   it("shows an amount the way it is typed", () => {
-    expect(moneyText(1_000 * DOLLAR)).toBe("1,000")
-    expect(moneyText(250.5 * DOLLAR)).toBe("250.50")
-    expect(moneyText(1.05 * DOLLAR)).toBe("1.05")
+    expect(amountText(field, 1_000 * DOLLAR)).toBe("1,000")
+    expect(amountText(field, 250.5 * DOLLAR)).toBe("250.50")
+    expect(amountText(field, 1.05 * DOLLAR)).toBe("1.05")
+  })
+})
+
+describe("money that may be left out", () => {
+  const field = findSetting("maxTrade")
+  if (field?.type !== "money") throw new Error("the largest trade is money")
+
+  it("is none when the field is empty, and shown that way", () => {
+    expect(parseAmount(field, " ")).toEqual({ value: 0 })
+    expect(amountText(field, 0)).toBe("")
+    expect(parseAmount(field, "0.01")).toEqual({ value: DOLLAR / 100 })
+    expect(parseAmount(field, "0")).toEqual({
+      problem: "Enter at least $0.01.",
+    })
+  })
+})
+
+describe("a percentage", () => {
+  const field = findSetting("risk")
+  if (field?.type !== "percent") throw new Error("the size is a percentage")
+
+  it.each([
+    ["50", 5_000, "50"],
+    ["12.5%", 1_250, "12.5"],
+    ["0.01", 1, "0.01"],
+    ["33.33 %", 3_333, "33.33"],
+    ["100", 10_000, "100"],
+  ])("reads %s and shows it again", (typed, value, shown) => {
+    expect(parseAmount(field, typed)).toEqual({ value })
+    expect(amountText(field, value)).toBe(shown)
+  })
+
+  it.each([
+    ["", "Enter a percentage."],
+    ["half", "Enter a percentage such as 25 or 12.5."],
+    ["0", "Enter at least 0.01%."],
+    ["100.01", "Enter at most 100%."],
+    ["1.234", "Enter at most 2 digits after the point."],
+  ])("says what is wrong with %j", (typed, problem) => {
+    expect(parseAmount(field, typed)).toEqual({ problem })
   })
 })

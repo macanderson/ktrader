@@ -19,6 +19,8 @@ const PAGES = [
 ] as const
 
 const bankroll = (page: Page) => page.getByLabel("Bankroll", { exact: true })
+const share = (page: Page) => page.getByLabel("Share of the Kelly stake")
+const largest = (page: Page) => page.getByLabel("Largest trade")
 const atRisk = (page: Page) => page.locator("output")
 
 async function openPage(page: Page, path: string): Promise<void> {
@@ -71,24 +73,29 @@ test("the account menu leads to the settings, a screen without the app around it
   await expectLive(page)
 })
 
-test("a bankroll changes the size at once and is still there after a reload", async ({
+test("a bankroll and a size count at once and is still there after a reload", async ({
   page,
 }) => {
   await openPage(page, "/settings/position-size")
   await expect(bankroll(page)).toHaveValue("1,000")
-  await expect(atRisk(page)).toHaveText("$20.00")
+  await expect(atRisk(page)).toHaveText("$100.00")
 
   await bankroll(page).fill("$2,500")
   await bankroll(page).press("Enter")
   await expect(bankroll(page)).toHaveValue("2,500")
-  await expect(atRisk(page)).toHaveText("$50.00")
-  await page.getByRole("radio", { name: "Careful" }).check()
-  await expect(atRisk(page)).toHaveText("$25.00")
+  await expect(atRisk(page)).toHaveText("$250.00")
+  await share(page).fill("100")
+  await share(page).press("Enter")
+  await expect(atRisk(page)).toHaveText("$2,500.00")
+  await largest(page).fill("75")
+  await largest(page).press("Enter")
+  await expect(atRisk(page)).toHaveText("$75.00")
 
   await page.reload()
   await expect(bankroll(page)).toHaveValue("2,500")
-  await expect(page.getByRole("radio", { name: "Careful" })).toBeChecked()
-  await expect(atRisk(page)).toHaveText("$25.00")
+  await expect(share(page)).toHaveValue("100")
+  await expect(largest(page)).toHaveValue("75")
+  await expect(atRisk(page)).toHaveText("$75.00")
 })
 
 test("an amount that makes no sense is explained and changes nothing", async ({
@@ -104,7 +111,7 @@ test("an amount that makes no sense is explained and changes nothing", async ({
     await bankroll(page).blur()
     await expect(bankroll(page)).toHaveAccessibleDescription(words)
     await expect(bankroll(page)).toHaveAttribute("aria-invalid", "true")
-    await expect(atRisk(page)).toHaveText("$20.00")
+    await expect(atRisk(page)).toHaveText("$100.00")
   }
   await bankroll(page).press("Escape")
   await expect(bankroll(page)).toHaveValue("1,000")

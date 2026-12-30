@@ -1,35 +1,59 @@
 import { describe, expect, it } from "vitest"
 
 import { DOLLAR } from "../units"
-import { mostAtRisk, sizingBankroll } from "./risk-profile"
+import { KELLY_ONE, mostOnOneTrade, sizesOf } from "./risk-profile"
 
-const of = (dollars: number, risk: "careful" | "standard") => ({
-  bankroll: dollars * DOLLAR,
-  risk,
-})
+const bankroll = 1_000 * DOLLAR
 
-describe("sizingBankroll", () => {
-  it("is all of the money, or half of it for somebody careful", () => {
-    expect(sizingBankroll(of(1_000, "standard"))).toBe(1_000 * DOLLAR)
-    expect(sizingBankroll(of(1_000, "careful"))).toBe(500 * DOLLAR)
+describe("sizesOf", () => {
+  it("takes any share of the Kelly stake, in hundredths of a percent", () => {
+    for (const [risk, kellyShare] of [
+      [1, 0.0001],
+      [1_250, 0.125],
+      [5_000, 0.5],
+      [KELLY_ONE, 1],
+    ] as const)
+      expect(sizesOf({ bankroll, risk })).toEqual({
+        bankroll,
+        kellyShare,
+        maxTrade: null,
+      })
   })
 
-  it("stays a whole number of micro-dollars", () => {
-    expect(sizingBankroll({ bankroll: 5, risk: "careful" })).toBe(2)
+  it("still knows the two sizes there were before", () => {
+    expect(sizesOf({ bankroll, risk: "standard" }).kellyShare).toBe(0.1)
+    expect(sizesOf({ bankroll, risk: "careful" }).kellyShare).toBe(0.05)
+  })
+
+  it("has a largest trade only when one is set", () => {
+    const of = (maxTrade: number) =>
+      sizesOf({ bankroll, risk: 5_000, maxTrade }).maxTrade
+    expect(of(25 * DOLLAR)).toBe(25 * DOLLAR)
+    expect(of(0)).toBeNull()
   })
 })
 
-describe("mostAtRisk", () => {
-  it("is 2% of the money that counts", () => {
-    expect(mostAtRisk(of(1_000, "standard"))).toBe(20 * DOLLAR)
-    expect(mostAtRisk(of(1_000, "careful"))).toBe(10 * DOLLAR)
-    expect(mostAtRisk(of(2_500, "standard"))).toBe(50 * DOLLAR)
+describe("mostOnOneTrade", () => {
+  it("is the share of the bankroll that a sure thing would get", () => {
+    expect(mostOnOneTrade({ bankroll, risk: 5_000 })).toBe(500 * DOLLAR)
+    expect(mostOnOneTrade({ bankroll, risk: KELLY_ONE })).toBe(bankroll)
+    expect(mostOnOneTrade({ bankroll, risk: "standard" })).toBe(100 * DOLLAR)
+  })
+
+  it("is the largest trade where that is less", () => {
+    const of = (maxTrade: number) =>
+      mostOnOneTrade({ bankroll, risk: 5_000, maxTrade })
+    expect(of(20 * DOLLAR)).toBe(20 * DOLLAR)
+    expect(of(900 * DOLLAR)).toBe(500 * DOLLAR)
+    expect(of(0)).toBe(500 * DOLLAR)
   })
 
   it("is a whole number, and nothing when there is no money", () => {
-    for (const bankroll of [1, 333_330_000, 12_345_670_000])
-      for (const risk of ["careful", "standard"] as const)
-        expect(Number.isSafeInteger(mostAtRisk({ bankroll, risk }))).toBe(true)
-    expect(mostAtRisk(of(0, "standard"))).toBe(0)
+    for (const money of [1, 333_330_000, 12_345_670_000])
+      for (const risk of [1, 3_333, "careful"] as const)
+        expect(
+          Number.isSafeInteger(mostOnOneTrade({ bankroll: money, risk }))
+        ).toBe(true)
+    expect(mostOnOneTrade({ bankroll: 0, risk: KELLY_ONE })).toBe(0)
   })
 })

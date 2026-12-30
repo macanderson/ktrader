@@ -41,7 +41,7 @@ import { isQuiet, nextEvent } from "./calendar"
 import { hourView, QUOTE_MS } from "./hour"
 import { createRecent } from "./recent"
 import type { Recent } from "./recent"
-import { sizingBankroll } from "./risk-profile"
+import { sizesOf } from "./risk-profile"
 import type { Sizing } from "./risk-profile"
 import { createTrades } from "./trades"
 
@@ -281,7 +281,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     const indexNow = now + indexAheadMs
     const index = indexAt(indexNow)
     const newsWindow = isQuiet(events, now)
-    const bankroll = sizingBankroll(settings)
+    const sizes = sizesOf(settings)
     /** One exchange alone can be wrong without anyone noticing. */
     const isConfirmed = bitcoin.latest(indexNow)?.venues !== 1
     const trusts = new Map(
@@ -328,7 +328,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         modelWeight: combined?.share ?? 0,
         oddsError: isSound && combined ? combined.error : null,
         newsWindow,
-        bankroll,
+        ...sizes,
         atRisk,
       }
       return {
@@ -345,7 +345,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     }
 
     /**
-     * Contracts that close together win and lose together, so they share one limit.
+     * Contracts that close together are paid for from one bankroll.
      * The best trade is served first. What is left for the others can be too little.
      */
     function look(contracts: readonly MarketSpec[]): Map<string, ContractView> {

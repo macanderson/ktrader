@@ -463,7 +463,7 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
    interface and a check in `fields.ts` and a renderer in
    `components/settings/fields.tsx`. The compiler names what is missing.
 4. A number shown beside it is computed in `packages/core`, like
-   `mostAtRisk` in `live/risk-profile.ts`.
+   `mostOnOneTrade` in `live/risk-profile.ts`.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
 
