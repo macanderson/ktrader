@@ -1,10 +1,10 @@
 /**
  * The strategies of a setup (`BEST_SETUPS` of the catalog), each with the series that it
- * trades: the catalog names coins, and this finds their 15-minute contracts. The card
- * "Our best setup" starts a bot with them and the scores job tests them, so both take
+ * trades: the catalog names coins, and this finds the contracts that the rule is for. The
+ * card "Our best setup" starts a bot with them and the scores job tests them, so both take
  * them from here. Safe in the browser.
  */
-import type { BotStatusDetails } from "@ktrader/core"
+import type { BotStatusDetails, RuleMarket } from "@ktrader/core"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import {
   type BestChoice,
@@ -13,7 +13,8 @@ import {
   type StrategySetup,
 } from "@ktrader/core/strategy/catalog"
 
-import { UPDOWN_SERIES } from "./coins"
+import { BITCOIN, UPDOWN_SERIES } from "./coins"
+import { DEFAULT_SERIES } from "./plan-series"
 
 /** One strategy of a setup, as a bot trades it. */
 export interface SetupPart extends BestChoice {
@@ -23,8 +24,20 @@ export interface SetupPart extends BestChoice {
 }
 
 /**
+ * The series of a coin that a rule for this kind of market trades: its 15-minute contracts,
+ * or the hourly ones, which only Bitcoin has here. Undefined when nobody follows them.
+ */
+const seriesOf = (market: RuleMarket, coin: string): string | undefined => {
+  if (market === "updown")
+    return UPDOWN_SERIES.find(
+      (one) => one.coin.id === coin && one.minutes === 15
+    )?.series
+  return coin === BITCOIN.id ? DEFAULT_SERIES[market] : undefined
+}
+
+/**
  * The strategies of a setup for the engine of this bot, and for the newest one with no
- * status. Null when that engine cannot trade one of them, or nobody follows its coin.
+ * status. Null when that engine cannot trade one of them, or nobody follows its contracts.
  */
 export function partsOfSetup(
   { strategies }: Pick<StrategySetup, "strategies">,
@@ -33,9 +46,7 @@ export function partsOfSetup(
   const parts: SetupPart[] = []
   for (const { versions, coin, share, grows } of strategies) {
     const best = bestFor(status, versions)
-    const series = UPDOWN_SERIES.find(
-      (one) => one.coin.id === coin && one.minutes === 15
-    )?.series
+    const series = best ? seriesOf(best.version.rule.market, coin) : undefined
     if (best === null || series === undefined) return null
     // A whole stake has nowhere to grow to.
     const market = { series, share, ...(grows && share < 1 && { grows }) }

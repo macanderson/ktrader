@@ -35,6 +35,20 @@ describe("the strategies of a setup", () => {
     ])
   })
 
+  it("trade the hourly levels when their rule is for them, which only Bitcoin has", () => {
+    const hourly: SetupStrategy = {
+      versions: ["ladder-above-98@1"],
+      coin: "BTC",
+      share: 0.25,
+      grows: true,
+    }
+    expect(partsOf([bitcoin, hourly])?.map(({ market }) => market)).toEqual([
+      { series: "KXBTC15M", share: 1 },
+      { series: "KXBTCD", share: 0.25, grows: true },
+    ])
+    expect(partsOf([bitcoin, { ...hourly, coin: "ETH" }])).toBeNull()
+  })
+
   it("are the newest that the engine of a bot can trade, and none when it can trade one of them not at all", () => {
     const both = { ...bitcoin, versions: [LEARNED, OLDER] }
     expect(partsOf([both])?.[0]).toMatchObject({
