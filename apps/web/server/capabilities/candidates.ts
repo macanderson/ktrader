@@ -1,10 +1,13 @@
 /**
  * The list of candidate rules behind its two capabilities (`docs/shepherd.md`, section 3).
- * `candidates_list` reads it. `candidate_write` asks the owner, and the entry is written
- * down by their yes: an entry is never taken back, and every later candidate has to show
- * more because of it, so it reaches what is already saved (`registry.test.ts`).
+ * `candidates_list` reads it, with how the test of each entry stands as the judge last
+ * wrote it (`@ktrader/live/candidate-standing`). `candidate_write` asks the owner, and
+ * the entry is written down by their yes: an entry is never taken back, and every later
+ * candidate has to show more because of it, so it reaches what is already saved
+ * (`registry.test.ts`).
  *
- * Nothing here can assign a rule, start a bot or change what one trades.
+ * Nothing here can assign a rule, start a bot or change what one trades, and nothing
+ * here runs the judge or changes a test.
  */
 import type { InputOf } from "@ktrader/capabilities/registry"
 import type { Rule } from "@ktrader/core"
@@ -16,10 +19,10 @@ import type {
   CandidateEntry,
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
+import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
 import {
   candidateSeriesOf,
   type CandidateWritten,
-  readCandidateList,
   type WaitingSeries,
   wouldWriteCandidateDown,
   writeCandidateDown,
@@ -86,7 +89,8 @@ export const waitingTold = (waiting: readonly WaitingSeries[]) =>
 
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async ({ before, most }, { tools }) => {
-    const { entries, problem } = await readCandidateList(tools.store)
+    const { list, tests, ...judged } = await readCandidatesStanding(tools.store)
+    const { entries, problem } = list
     const upTo = Math.min(
       before === null ? Infinity : before - 1,
       entries.length
@@ -98,7 +102,15 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     const upOrDown = candidateSeriesOf("updown", now)
     return yes({
       listed: entries.length,
-      candidates: entries.slice(from, upTo).reverse().map(told),
+      candidates: entries
+        .slice(from, upTo)
+        // By where an entry stands, as its test is kept: `candidateTestsStanding`.
+        // Null while `judged.problem` says why no test is shown.
+        .map((entry, at) => ({
+          ...told(entry),
+          test: tests?.[from + at] ?? null,
+        }))
+        .reverse(),
       older: from > 0 ? from + 1 : null,
       problem,
       // Empty for a kind of market on which no candidate is judged yet.
@@ -108,9 +120,8 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
         range: candidateSeriesOf("range", now).open,
       },
       waitingForATest: waitingTold(upOrDown.waiting),
-      // Until candidates are replayed: `advanceStrategies` follows only the catalog.
-      rounds:
-        "No candidate has rounds yet. Its markets are counted from its entry on, once ktrader replays candidates.",
+      // What the judge last wrote (`runCandidates`). Whether it still runs: `system_health`.
+      judged,
     })
   },
 }

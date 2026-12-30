@@ -27,6 +27,7 @@ const ROOT = join(import.meta.dirname, "../..")
 /** The code of the watch, as paths from the top of the repository. */
 const WATCH = [
   /^packages\/core\/src\/watch\//,
+  /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
   /^packages\/live\/src\/candidate-tests\.ts$/,
   /^packages\/live\/src\/gap-sign-standing\.ts$/,

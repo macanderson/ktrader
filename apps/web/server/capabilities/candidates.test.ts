@@ -9,6 +9,8 @@
  * 5. two requests at once, and a rule that was written down while its request waited
  * 6. a list that cannot be trusted, a rule by its name, a time that no date holds
  * 7. who may use the two capabilities
+ * 8. how the test of each candidate stands: its own test on every page, tests that
+ *    cannot be shown, and a candidate that the judge's job has taken rounds for
  */
 import { isChange } from "@ktrader/capabilities/registry"
 import { defaultPlan, type Rule } from "@ktrader/core"
@@ -20,11 +22,30 @@ import {
   versionName,
   versionOf,
 } from "@ktrader/core/strategy/catalog"
+import { candidateBar } from "@ktrader/core/watch/candidate"
+import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import type {
+  CandidatesStanding,
+  CandidateTestTold,
+} from "@ktrader/live/candidate-standing"
 import {
   candidateListDocument,
   readCandidateList,
 } from "@ktrader/live/candidate-store"
+import {
+  CANDIDATES_ACCEPTED,
+  candidateTestsDocument,
+  startCandidateTests,
+} from "@ktrader/live/candidate-tests"
+import { ALWAYS, judge, tookDays } from "@ktrader/live/jobs/testing/candidates"
 import { seriesOfMarket } from "@ktrader/live/strategies"
+import {
+  momentOf,
+  ONE as SAVED,
+  windowsOf,
+} from "@ktrader/live/testing/candidate-days"
+import { saveDays } from "@ktrader/live/testing/gap-days"
 import { beforeEach, expect, it } from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
@@ -73,13 +94,33 @@ interface Listed {
     ruleHash: string
     series: string[]
     lineCents: number
+    test: CandidateTestTold | null
   }[]
   older: number | null
   problem: string | null
   replayedOn: Record<string, string[]>
   waitingForATest: { series: string; openFrom: string | null }[]
-  rounds: string
+  judged: Pick<
+    CandidatesStanding,
+    "lastDay" | "acceptedFalseShare" | "found" | "problem"
+  >
 }
+
+/** The test of an entry that the judge has not met, at this place and with so many found. */
+const notMet = (place: number, found = 0): CandidateTestTold => ({
+  state: "not_met",
+  countsFrom: null,
+  lastRound: null,
+  rounds: 0,
+  roundsRefused: 0,
+  wealth: 1,
+  needs: candidateBar(place, found, CANDIDATES_ACCEPTED),
+  wayToItsPlace: 0,
+  earned: null,
+  ended: null,
+  daysLeftOut: 0,
+  leftOutNow: [],
+})
 
 /** What the reader answered. `invoke` gives every answer as `unknown`. */
 const list = async (input: object = {}): Promise<Listed> => {
@@ -124,7 +165,13 @@ it("lists nothing before the first candidate, and names where a rule can be repl
       range: [],
     },
     waitingForATest: [{ series: BITCOIN, openFrom: null }],
-    rounds: expect.stringMatching(/No candidate has rounds yet/) as string,
+    // The judge has taken no day and met nobody.
+    judged: {
+      lastDay: null,
+      acceptedFalseShare: CANDIDATES_ACCEPTED,
+      found: 0,
+      problem: null,
+    },
   })
 })
 
@@ -293,6 +340,7 @@ it("lists the newest first, in plain words, a page at a time", async () => {
     ruleHash: bodyHash(FAVORITES),
     series: [ONE],
     lineCents: 0,
+    test: notMet(1),
   })
   expect(all.candidates.map(({ lineCents }) => lineCents)).toEqual([2, 1, 0])
   expect(new Set(all.candidates.map(({ rule }) => rule)).size).toBe(3)
@@ -571,4 +619,199 @@ it("needs the owner for the writing, and an account that may backtest for both",
       status: 403,
       refusal: { reason: "not_allowed" },
     })
+})
+
+/** As many parts as a stored test has, each holding this wealth. */
+const testWith = (wealth: number, seen: number): JudgedCandidate["test"] => ({
+  parts: startJudgedCandidate(
+    { place: 1, hash: "h", ts: 0 },
+    null
+  ).test.parts.map(() => wealth),
+  seen,
+  refused: 0,
+})
+
+/** Three candidates, a minute apart, as the store holds them. */
+async function threeWrittenDown() {
+  for (const [i, rule] of [
+    FAVORITES,
+    FAVORITES_PAY_MORE,
+    LEARNED_ODDS,
+  ].entries()) {
+    tools.clock.now = NOW + i * MINUTE
+    await yesTo(await ask(wish(rule)))
+  }
+  return (await readCandidateList(tools.store)).entries
+}
+
+it("tells each candidate its own test, newest first and on every page", async () => {
+  const [first, second] = await threeWrittenDown()
+  if (!first || !second) throw new Error("The entries were not written down.")
+  const bar = candidateBar(2, 0, CANDIDATES_ACCEPTED)
+  // The judge has met the first two. The second has earned its place.
+  await candidateTestsDocument.save(tools.store, {
+    ...startCandidateTests(),
+    through: Date.UTC(2026, 11, 30),
+    judged: [
+      {
+        ...startJudgedCandidate(first, null),
+        last: NOW + 20 * MINUTE,
+        test: testWith(2, 11),
+      },
+      {
+        ...startJudgedCandidate(second, null),
+        last: NOW + 20 * MINUTE,
+        test: testWith(bar, 22),
+        earned: { ts: NOW + 20 * MINUTE, found: 0, wealth: bar, bar },
+      },
+    ],
+  })
+  const shown = ({ candidates }: Listed) =>
+    candidates.map(({ place, test }) => [place, test?.state, test?.rounds])
+  const ALL = [
+    [3, "not_met", 0],
+    [2, "earned", 22],
+    [1, "running", 11],
+  ]
+
+  const all = await list()
+
+  expect(shown(all)).toEqual(ALL)
+  expect(all.judged).toEqual({
+    lastDay: "2026-12-29",
+    acceptedFalseShare: CANDIDATES_ACCEPTED,
+    found: 1,
+    problem: null,
+  })
+  expect(all.problem).toBeNull()
+  // One was found: the third needs half of what its place asks alone.
+  expect(all.candidates[0]?.test).toEqual(notMet(3, 1))
+  expect(all.candidates[1]?.test).toMatchObject({
+    countsFrom: new Date(NOW + MINUTE).toISOString(),
+    lastRound: new Date(NOW + 20 * MINUTE).toISOString(),
+    needs: bar,
+    wayToItsPlace: 1,
+    earned: {
+      at: new Date(NOW + 20 * MINUTE).toISOString(),
+      wealth: bar,
+      needed: bar,
+      foundBefore: 0,
+    },
+  })
+  expect(all.candidates[2]?.test).toMatchObject({
+    countsFrom: new Date(NOW).toISOString(),
+    needs: candidateBar(1, 1, CANDIDATES_ACCEPTED),
+    earned: null,
+    ended: null,
+    daysLeftOut: 0,
+    leftOutNow: [],
+  })
+  expect(all.candidates[2]?.test?.wealth).toBeCloseTo(2, 12)
+
+  // A page at a time, each candidate keeps its own.
+  const pages: unknown[][] = []
+  let before: number | null = null
+  for (let page = 0; page < 3; page++) {
+    const one = await list({ most: 1, before })
+    pages.push(...shown(one))
+    expect(one.judged).toEqual(all.judged)
+    before = one.older
+  }
+  expect(before).toBeNull()
+  expect(pages).toEqual(ALL)
+  const two = await list({ most: 2, before: 3 })
+  expect(shown(two)).toEqual(ALL.slice(1))
+
+  const outcome = await invoke("candidates_list", {}, asker)
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome))
+  expect(forModel("candidates_list", outcome.value)).not.toMatch(
+    /undefined|NaN/
+  )
+})
+
+it("shows the list without a test, and says why, when the stored tests cannot be used", async () => {
+  const [first, second] = await threeWrittenDown()
+  if (!first || !second) throw new Error("The entries were not written down.")
+  const NOTHING = {
+    lastDay: null,
+    acceptedFalseShare: CANDIDATES_ACCEPTED,
+    found: null,
+  }
+
+  // They cannot be read.
+  await tools.store.write("watch/candidate-tests.json", "{")
+  const unread = await list()
+  expect(unread.listed).toBe(3)
+  expect(unread.problem).toBeNull()
+  expect(unread.candidates.map(({ place, test }) => [place, test])).toEqual([
+    [3, null],
+    [2, null],
+    [1, null],
+  ])
+  expect(unread.judged).toEqual({
+    ...NOTHING,
+    problem: expect.stringMatching(/cannot be read/) as string,
+  })
+
+  // They are those of another list: the test at place 1 was kept for the second entry.
+  await candidateTestsDocument.save(tools.store, {
+    ...startCandidateTests(),
+    through: Date.UTC(2026, 11, 30),
+    judged: [{ ...startJudgedCandidate(second, null), place: 1 }],
+  })
+  const unfit = await list()
+  expect(unfit.candidates.map(({ test }) => test)).toEqual([null, null, null])
+  expect(unfit.judged).toEqual({
+    ...NOTHING,
+    problem: expect.stringMatching(
+      /place 1 is not the one that its test was kept for.*is not written over/
+    ) as string,
+  })
+})
+
+it("lists a candidate with the rounds that the judge's job counted for it", async () => {
+  // The series of the made-up saved days is one that a candidate can name.
+  expect([ONE, OTHER]).toContain(SAVED.series)
+  // Written down at the first midnight of the made-up days, by the owner's yes.
+  tools.clock.now = momentOf(0)
+  await yesTo(
+    await ask({
+      rule: ALWAYS,
+      series: [SAVED.series],
+      claim: "It makes more than nothing a contract.",
+    })
+  )
+  await saveDays(tools.store, SAVED.id, [windowsOf(0), windowsOf(1)])
+  expect((await list()).candidates[0]?.test).toEqual(notMet(1))
+
+  // The job takes the first day: its eight windows close by two in the morning.
+  expect((await judge(tools.store, momentOf(1, 5 * MINUTE))).did).toEqual(
+    tookDays(1)
+  )
+
+  const { candidates, judged } = await list()
+  expect(judged).toEqual({
+    lastDay: "2026-12-20",
+    acceptedFalseShare: CANDIDATES_ACCEPTED,
+    found: 0,
+    problem: null,
+  })
+  expect(candidates).toHaveLength(1)
+  const test = candidates[0]?.test
+  expect(test).toMatchObject({
+    state: "running",
+    countsFrom: "2026-12-20T00:00:00.000Z",
+    lastRound: "2026-12-20T02:00:00.000Z",
+    rounds: 8,
+    roundsRefused: 0,
+    needs: candidateBar(1, 0, CANDIDATES_ACCEPTED),
+    earned: null,
+    ended: null,
+    daysLeftOut: 0,
+    leftOutNow: [],
+  })
+  // Eight rounds are far from a place, and they are a number that JSON holds.
+  expect(test?.wealth).toBeGreaterThan(0)
+  expect(test?.wayToItsPlace).toBeGreaterThanOrEqual(0)
+  expect(test?.wayToItsPlace).toBeLessThan(1)
 })
