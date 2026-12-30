@@ -142,8 +142,8 @@ export function sizingWords({ money: { sizing } }: AccountSettings): string {
 }
 
 /**
- * What the verdict means for money, in one sentence. `bar` is what the tries on
- * this data ask of the result: with it the sentence says the same as `triesWords`.
+ * What the verdict means for money, and how sure that is. `bar` is what the tries
+ * on this data ask of the result: with it this says the same as `triesWords`.
  */
 export function moneyMeaning(
   {
@@ -152,14 +152,20 @@ export function moneyMeaning(
     all,
     tried,
   }: Pick<BacktestResult, "verdict" | "account" | "all" | "tried">,
-  bar?: Pick<TriesBar, "clears">
+  bar?: Pick<TriesBar, "clears" | "margin">
 ): string {
-  const moreThanLuck = `more than luck explains after ${counted(tried, "try", "tries")}`
-  // The verdict asks for more than the whole time: each half has to hold too. A result
-  // that clears the bar of its tries over the whole time is not one that luck alone explains.
-  const couldBeLuck = bar?.clears
-    ? `${moreThanLuck} over the whole time, but not in both halves of it, so it can still be luck`
-    : "and luck alone could explain that"
+  const tries = counted(tried, "try", "tries")
+  const moreThanLuck = `more than luck explains after ${tries}`
+  // The verdict asks for more than the whole time: each half has to hold too. So a
+  // result that clears the bar over the whole time could be luck for that reason alone.
+  // Under the bar the reader sees how much is missing.
+  const couldBeLuck = (came: string, made: string): string => {
+    if (bar?.clears)
+      return `${came}, ${moreThanLuck} over the whole time, but not in both halves of it, so it can still be luck.`
+    if (!bar || bar.margin === null)
+      return `${came}, too little to rule luck out after ${tries}.`
+    return `${came}. After ${tries} a contract has to make ${eachDollars(bar.margin)} to be more than luck${made}.`
+  }
   // Without an account, one contract at a time is all that is known.
   if (!account || account.trades === 0) {
     const each = `On average it made ${perContract(all.net)}`
@@ -169,7 +175,7 @@ export function moneyMeaning(
       case "too_few":
         return `${each} on ${counted(all.days, "day", "days")}, too few to expect the same again.`
       case "could_be_luck":
-        return `${each}, ${couldBeLuck}.`
+        return couldBeLuck(each, "")
       case "promising":
         return `${each}, ${moreThanLuck}.`
     }
@@ -192,7 +198,7 @@ export function moneyMeaning(
       return `${came} on ${counted(account.tradingDays, "day", "days")} with a trade, too few to expect the same again.`
     case "could_be_luck":
       return isUp
-        ? `${came}, ${couldBeLuck}.`
+        ? couldBeLuck(came, `, and this rule made ${eachDollars(all.net)}`)
         : `${came}, although the average contract made money, so the loss comes from how the trades were sized.`
     case "promising":
       return isUp

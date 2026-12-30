@@ -7,7 +7,7 @@ import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import { DEFAULT_MONEY, moneySizer } from "../money"
 import type { MoneySizing } from "../money"
-import { BOT_REACTION, HAND_REACTION } from "../rule"
+import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { SAMPLE_RULES } from "../testing/sample-rules"
@@ -399,8 +399,8 @@ describe("an account that trades a rule", () => {
   /** The same, and after one second up there YES costs 8 to 10 cents. */
   const back = secondsOf((bar) => (bar === 1 ? [88, 90] : [8, 10]))
   /**
-   * The jump in bars of a minute. Nobody knows the price a second later there, so it
-   * is taken a sixtieth of the way up: 51 cents, at the closest price.
+   * The jump in bars of a minute. The bar that shows it ends after an order is priced,
+   * so the order meets the 50 cents that the rule saw.
    */
   const drifting = barsFrom(
     Array.from({ length: 15 }, (_, bar): Row =>
@@ -475,41 +475,27 @@ describe("an account that trades a rule", () => {
 
   it("keeps the cash for the most that an order can cost, and pays the price that the order finds", () => {
     // All of $100 goes in: 193 contracts at the 50¢ that the rule saw. The order may pay 55¢, where
-    // a contract costs 56.74¢ with its fee, so the cash lets 176 of them go out.
+    // a contract costs 56.7325¢ with its fee, so the cash lets 176 of them go out.
     const account = money({ kind: "percent", percent: 100 })
-    // They find 51¢: $89.76 and a fee of $3.078768, which the balance rounds up to $3.0788.
-    const fees = 3_078_800
+    // A second later the bars show 53¢: $93.28 and a fee of $3.068912, which the balance rounds up to $3.069.
+    const fees = 3_069_000
+    expect(
+      trade(WITH_ROOM, [secondsOf(() => [51, 53])], account)
+    ).toMatchObject({
+      end: 100 * DOLLAR + 176 * 470_000 - fees,
+      lowest: 100 * DOLLAR - fees,
+      fees,
+      trades: 1,
+      trimmed: 1,
+      missed: 0,
+    })
+    // In bars of a minute the order meets the 50¢ that the rule saw: $88 and a fee of $3.08.
     expect(trade(WITH_ROOM, [drifting], account)).toMatchObject({
-      end: 100 * DOLLAR + 176 * 490_000 - fees,
-      lowest: 100 * DOLLAR - fees,
-      fees,
+      end: 100 * DOLLAR + 176 * 500_000 - 3_080_000,
+      lowest: 100 * DOLLAR - 3_080_000,
+      fees: 3_080_000,
       trades: 1,
       trimmed: 1,
-      missed: 0,
-    })
-  })
-
-  it("sets the cash aside for the price that a person finds, and pays that price", () => {
-    // All of $100 goes in: 193 contracts at the 50¢ that the rule saw. The person gets to it six seconds
-    // later, when YES costs 54¢: a tenth of the way up. A contract costs 55.7388¢ with its fee there,
-    // so the cash lets 179 of them go out.
-    const account = money({ kind: "percent", percent: 100 })
-    // $96.66 and a fee of $3.112452, which the balance rounds up to $3.1125.
-    const fees = 3_112_500
-    const byHand = { reaction: HAND_REACTION }
-    expect(trade(BUY, [drifting], account, byHand)).toMatchObject({
-      end: 100 * DOLLAR + 179 * 460_000 - fees,
-      lowest: 100 * DOLLAR - fees,
-      fees,
-      trades: 1,
-      trimmed: 1,
-      missed: 0,
-    })
-    // A bot's order keeps the 50¢, and inside a bar of a minute it does not miss.
-    expect(trade(BUY, [drifting], account)).toMatchObject({
-      end: 100 * DOLLAR + 193 * WIN,
-      trades: 1,
-      trimmed: 0,
       missed: 0,
     })
   })

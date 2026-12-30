@@ -110,8 +110,8 @@ describe("checkLines", () => {
 describe("luck in the results", () => {
   const luck = checksWith().luck
   const runs =
-    "Each run settles the trades again that were held to the result, 880 of 900, each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. On average such a run loses its fees and nothing else. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. The rule made $0.11 a contract."
-  const how = `${runs} To be more than luck, it has to beat 976 of them.`
+    "Each run takes the 880 of 900 trades that were held to the result and settles each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. The rule made $0.11 a contract."
+  const how = `${runs} To be more than luck, it has to beat 976 runs.`
 
   it("holds for a rule that beat as many runs as the engine asks for", () => {
     expect(lineOf("luck")).toMatchObject({
@@ -123,6 +123,15 @@ describe("luck in the results", () => {
       answer: "holds",
       title: "The rule beat 976 of 1,000 runs on luck alone",
     })
+  })
+
+  it("says it shorter when every trade was held to its result", () => {
+    expect(lineOf("luck", { luck: { ...luck, held: 900 } }).detail).toBe(
+      how.replace(
+        "the 880 of 900 trades that were held to the result and settles each",
+        "every trade and settles it"
+      )
+    )
   })
 
   it("stays open for a rule that beat most of them, but one too few", () => {
@@ -139,7 +148,7 @@ describe("luck in the results", () => {
 
   it("asks for more after more tries on the same data, and says so", () => {
     const tenth = { ...luck, runs: 2_000, tries: 10, needed: 1_996 }
-    const after = `${runs} To be more than luck after 10 tries on this data, it has to beat 1,996 of them.`
+    const after = `${runs} To be more than luck after 10 tries on this data, it has to beat 1,996 runs.`
     expect(lineOf("luck", { luck: { ...tenth, beaten: 0.998 } })).toMatchObject(
       {
         answer: "holds",
@@ -176,7 +185,7 @@ describe("luck in the results", () => {
     expect(line).toMatchObject({
       id: "luck",
       answer: "holds",
-      detail: `${how} The result itself is still called "Could be luck", because that answer asks for more: it goes by how much the days differ from each other, and each half of the days has to clear a bar of its own.`,
+      detail: `${how} The result is still called "Could be luck", because that answer asks for more: it goes by how much the days differ, and each half of them has to hold on its own.`,
     })
     // Only where the two differ: a result that is called promising needs no word, and a check that is open says the same as the result.
     expect(checkLines(checksWith(), "promising")[0]?.detail).toBe(how)
@@ -417,9 +426,9 @@ describe("orders a second later", () => {
   const how = (made: string) =>
     `${arrived} Then the rule ${made} a contract in 950 trades. ${asItIs}`
   const gone =
-    "An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to 210 orders, and the rule looked again later. Bought at the price they saw and held to the result, they would have made $0.099 a contract."
+    "210 orders that may pay no more than the price they saw bought nothing, because the next price in the data was higher or nobody sold any more. At the price they saw they would have made $0.099 a contract."
   const bounds =
-    "The data shows that a price moved, not when. The result as it is takes each of these orders as filled at the price it saw, and this run takes the move as done before the order arrives, so the truth lies between the two. An order that may pay more fills at the price that is there."
+    "The data shows that a price moved, not when. The result as it is takes these orders as filled and this run takes them as missed, so the truth lies between the two. An order that may pay more can still fill."
 
   it("holds when the rule keeps half or more of its profit", () => {
     expect(lineOf("later")).toEqual({
@@ -487,14 +496,14 @@ describe("orders a second later", () => {
       name: "Orders a second later",
       answer: "holds",
       title: "With every order a second later the rule still made money",
-      detail: `${arrived} ${gone} Without them the rule made $0.080 a contract in 760 trades. ${asItIs} That leaves 62% of its profit.`,
+      detail: `${arrived} ${gone} Without them the rule looked again later and made $0.080 a contract in 760 trades. ${asItIs} That leaves 62% of its profit.`,
     })
     const one = later(
       { net: 800, trades: 899, pnl: 97 * DOLLAR },
       { orders: 1, qty: 3 * CONTRACT, paper: -1.56 * DOLLAR }
     )
     expect(lineOf("later", one).detail).toContain(
-      "That happened to 1 order, and the rule looked again later. Bought at the price it saw and held to the result, it would have lost $0.52 a contract. Without it the rule made $0.080 a contract in 899 trades."
+      "1 order that may pay no more than the price it saw bought nothing, because the next price in the data was higher or nobody sold any more. At the price it saw it would have lost $0.52 a contract. Without it the rule looked again later and made $0.080 a contract in 899 trades."
     )
   })
 
@@ -504,7 +513,7 @@ describe("orders a second later", () => {
       answer: "open",
       title:
         "More than half of the profit depends on orders whose price can be gone a second later",
-      detail: `${arrived} ${gone} Without them the rule made $0.030 a contract in 700 trades. ${asItIs} That leaves 21% of its profit. ${bounds}`,
+      detail: `${arrived} ${gone} Without them the rule looked again later and made $0.030 a contract in 700 trades. ${asItIs} That leaves 21% of its profit. ${bounds}`,
     })
   })
 
@@ -514,7 +523,7 @@ describe("orders a second later", () => {
       answer: "open",
       title:
         "All of the profit depends on orders whose price can be gone a second later",
-      detail: `${arrived} ${gone} Without them the rule lost $0.004 a contract in 700 trades. ${asItIs} ${bounds}`,
+      detail: `${arrived} ${gone} Without them the rule looked again later and lost $0.004 a contract in 700 trades. ${asItIs} ${bounds}`,
     })
     // Also when the rule never got in again.
     const never = later({ net: 0, trades: 0, pnl: 0 }, GONE)
@@ -530,7 +539,7 @@ describe("orders a second later", () => {
     const more = later({ net: 1_150, trades: 880, pnl: 101 * DOLLAR }, GONE)
     expect(lineOf("later", more)).toMatchObject({
       answer: "holds",
-      detail: `${arrived} ${gone} Without them the rule made $0.12 a contract in 880 trades. ${asItIs} That is no less than its profit as it is.`,
+      detail: `${arrived} ${gone} Without them the rule looked again later and made $0.12 a contract in 880 trades. ${asItIs} That is no less than its profit as it is.`,
     })
   })
 
@@ -553,7 +562,7 @@ describe("orders a second later", () => {
     expect(lineOf("later", both)).toMatchObject({
       answer: "fails",
       title: "With every order a second later the rule made no money",
-      detail: `${arrived} ${gone} Without them the rule lost $0.008 a contract in 950 trades. ${lostAsItIs}`,
+      detail: `${arrived} ${gone} Without them the rule looked again later and lost $0.008 a contract in 950 trades. ${lostAsItIs}`,
     })
   })
 

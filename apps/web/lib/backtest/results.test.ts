@@ -134,11 +134,15 @@ describe("what the account could not buy", () => {
   })
 
   it("names the trades that were cut and the trades that were left out", () => {
-    expect(limitsWords(account({ capped: 312, skipped: 4 }))).toEqual([
-      "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
-      "4 trades were left out, because the account did not have the money for one contract.",
-    ])
-    expect(limitsWords(account({ capped: 1, skipped: 1 }))).toEqual([
+    // No order has a largest size unless the owner sets one.
+    const settings = { ...DEFAULT_ACCOUNT, mostContracts: 2_000 }
+    expect(limitsWords(account({ settings, capped: 312, skipped: 4 }))).toEqual(
+      [
+        "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
+        "4 trades were left out, because the account did not have the money for one contract.",
+      ]
+    )
+    expect(limitsWords(account({ settings, capped: 1, skipped: 1 }))).toEqual([
       "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
       "1 trade was left out, because the account did not have the money for one contract.",
     ])
@@ -179,12 +183,14 @@ describe("what the verdict means for money", () => {
       bar
     )
 
-  it("is one sentence for each verdict of a rule that made money", () => {
+  it("says for each verdict of a rule that made money how sure that is", () => {
     expect(meaning("promising", up)).toBe(
       "It made $1,140 on $100, more than luck explains after 14 tries."
     )
-    expect(meaning("could_be_luck", up)).toBe(
-      "It made $1,140 on $100, and luck alone could explain that."
+    expect(
+      meaning("could_be_luck", up, 230, { clears: false, margin: 410 })
+    ).toBe(
+      "It made $1,140 on $100. After 14 tries a contract has to make $0.041 to be more than luck, and this rule made $0.023."
     )
     expect(meaning("too_few", up)).toBe(
       "It made $1,140 on $100 on 58 days with a trade, too few to expect the same again."
@@ -193,17 +199,20 @@ describe("what the verdict means for money", () => {
 
   it("does not put down to luck alone what clears the bar over the whole time", () => {
     // The words about the tries say the same of such a result: it is one half of the time that does not hold.
-    const clears = { clears: true }
+    const clears = { clears: true, margin: 210 }
     expect(meaning("could_be_luck", up, 230, clears)).toBe(
       "It made $1,140 on $100, more than luck explains after 14 tries over the whole time, but not in both halves of it, so it can still be luck."
     )
     expect(meaning("could_be_luck", undefined, 230, clears)).toBe(
       "On average it made $0.023 a contract, more than luck explains after 14 tries over the whole time, but not in both halves of it, so it can still be luck."
     )
-    // A result under the bar is one that luck alone explains.
-    expect(meaning("could_be_luck", up, 230, { clears: false })).toBe(
-      "It made $1,140 on $100, and luck alone could explain that."
-    )
+    // Nobody said how high the bar is: a page without it, or a result whose error is not known.
+    const plain =
+      "It made $1,140 on $100, too little to rule luck out after 14 tries."
+    expect(meaning("could_be_luck", up)).toBe(plain)
+    expect(
+      meaning("could_be_luck", up, 230, { clears: false, margin: null })
+    ).toBe(plain)
     // No other verdict reads the bar.
     for (const verdict of ["promising", "too_few", "loses"] as const)
       expect(meaning(verdict, up, 230, clears)).toBe(meaning(verdict, up))
@@ -239,8 +248,13 @@ describe("what the verdict means for money", () => {
     expect(meaning("loses", undefined, -560)).toBe(
       "On average it lost $0.056 a contract after fees."
     )
-    expect(meaning("could_be_luck", account({ trades: 0 }))).toBe(
-      "On average it made $0.023 a contract, and luck alone could explain that."
+    expect(
+      meaning("could_be_luck", account({ trades: 0 }), 230, {
+        clears: false,
+        margin: 410,
+      })
+    ).toBe(
+      "On average it made $0.023 a contract. After 14 tries a contract has to make $0.041 to be more than luck."
     )
     expect(meaning("too_few")).toMatch(/on 58 days, too few/)
   })

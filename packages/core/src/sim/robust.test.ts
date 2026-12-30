@@ -921,9 +921,9 @@ describe("withLaterFills", () => {
     expect(input.reaction).toBe(BOT_REACTION)
   })
 
-  it("pays the price on the way to the next bar, and its limit at worst", () => {
-    // YES costs 50¢ at the end of the third bar and 60¢ a minute later. An order
-    // that is on its way for half of that minute finds it halfway there.
+  it("pays what the bars show by the time the order arrives", () => {
+    // YES costs 50¢ at the end of the third bar and 60¢ a minute later. Until that
+    // minute is over the bars show 50¢, and an order pays that, however late it is.
     const rising = Array.from({ length: 60 }, (_, day) =>
       barsFrom(
         [
@@ -943,13 +943,21 @@ describe("withLaterFills", () => {
     const withRoom = inputOf(upToTen, rising)
     expect(paid(everyTrade(withRoom))).toEqual([60, 5_000])
     expect(paid(everyTrade(withLaterFills(withRoom, 30_000)))).toEqual([
-      60, 5_500,
+      60, 5_000,
     ])
-    // An order that may pay no more than the 50¢ it saw arrives inside a bar, and
-    // no bar shows the price of that moment. As a result has it, the order pays its
-    // 50¢: inside a bar no order misses for its price. That is the kind end.
+    // A minute later the bars show 60¢, and the order pays them.
+    expect(paid(everyTrade(withLaterFills(withRoom, 60_000)))).toEqual([
+      60, 6_000,
+    ])
+    // An order that may pay no more than the 50¢ it saw finds 60¢ then and buys
+    // nothing. The rule looks again and pays the 60¢ that stay.
     const noRoom = inputOf(ruleWith(), rising)
     expect(paid(everyTrade(noRoom))).toEqual([60, 5_000])
+    expect(paid(everyTrade(withLaterFills(noRoom, 60_000)))).toEqual([
+      60, 6_000,
+    ])
+    // Half a minute later it pays its 50¢: inside a bar no order misses for its
+    // price. That is the kind end.
     expect(paid(everyTrade(withLaterFills(noRoom, 30_000)))).toEqual([
       60, 5_000,
     ])
@@ -980,7 +988,7 @@ describe("laterFills", () => {
   it("buys nothing with an order that allows no more than the price it saw, once that price is gone", () => {
     // YES costs 50¢ when the rule decides and 55¢ a minute later.
     const input = inputOf(ruleWith(), moving([53, 55]))
-    // On a line between the two prices a second is next to nothing: the replay fills at 50¢.
+    // The bars still show 50¢ when the order arrives, so the replay fills there.
     expect(paid(everyTrade(input))).toEqual([
       [5_000, WIN],
       [5_000, WIN],
@@ -1094,20 +1102,20 @@ describe("laterFills", () => {
     expect(missed).toEqual(NOTHING_MISSED)
   })
 
-  it("fills an order that may pay up to 10¢ more, at the price that is there", () => {
+  it("fills an order that may pay up to 10¢ more, at the price that the bars show", () => {
     const upToTen = ruleWith({ order: { kind: "take", maxSlippage: 10 } })
-    // On the way from 50¢ to 75¢ a second and a quarter is half a cent: the order pays 51¢.
+    // The minute that ends at 75¢ is not over when the order arrives. Until then the bars show 50¢.
     const fast = inputOf(upToTen, moving([73, 75]))
     expect(everyTrade(fast).map(({ entryPrice }) => entryPrice)).toEqual([
       5_000, 5_000, 5_000,
     ])
     expect(laterFills(fast).missed).toEqual(NOTHING_MISSED)
     expect(paid(laterFills(fast).trades)).toEqual([
-      [5_100, WIN - CENT * CONTRACT],
-      [5_100, WIN - CENT * CONTRACT],
-      [5_100, WIN - CENT * CONTRACT],
+      [5_000, WIN],
+      [5_000, WIN],
+      [5_000, WIN],
     ])
-    // On the way to 55¢ it is a tenth of a cent: the order still pays 50¢.
+    // The same with a minute that ends at 55¢.
     const slow = inputOf(upToTen, moving([53, 55]))
     expect(laterFills(slow).missed).toEqual(NOTHING_MISSED)
     expect(paid(laterFills(slow).trades)).toEqual([
@@ -1256,18 +1264,20 @@ describe("laterFills", () => {
     expect(missed).toEqual(NOTHING_MISSED)
   })
 
-  it("finds no price gone where a person places the orders", () => {
-    // A person makes the order when it gets there, at the price that is there:
-    // seven seconds on the way from 50¢ to 55¢ that is 51¢.
+  it("takes the same hard case where a person places the orders", () => {
     const byHand = inputOf(ruleWith(), moving([53, 55]), {
       reaction: HAND_REACTION,
     })
+    // Seven seconds after the decision the bars still show 50¢.
+    expect(plainly(byHand).map(({ entryPrice }) => entryPrice)).toEqual([
+      5_000, 5_000, 5_000,
+    ])
+    // In the hard case the price was gone by then. The rule looks again and pays 55¢.
     const { trades, missed } = laterFills(byHand)
     expect(trades.map(({ entryPrice }) => entryPrice)).toEqual([
-      5_100, 5_100, 5_100,
+      5_500, 5_500, 5_500,
     ])
-    expect(trades).toEqual(plainly(byHand))
-    expect(missed).toEqual(NOTHING_MISSED)
+    expect(missed).toEqual({ orders: 3, qty: 3 * CONTRACT, paper: 3 * WIN })
   })
 
   it("is the run a second later where every order has room", () => {

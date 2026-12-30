@@ -509,6 +509,9 @@ const PAPER_RUN_NOTES = {
 const UNREAD_COMMANDS =
   "The commands were saved in a form that this version of the bot cannot read. Update the bot's program."
 
+/** How long the bot waits before it tries again to put an old signal log aside. */
+const ASIDE_RETRY_MS = 5_000
+
 /** Not a stop either: the bot starts by itself after that. */
 const ACCOUNT_WAITS =
   "The new paper account opens once everything the old one holds has its result."
@@ -761,6 +764,8 @@ export class Trader {
   private readonly logTail: LogTail = { last: null }
   /** The break after which the files of the old signal log are put aside. */
   private asideSince: number | null = null
+  /** The putting aside of an old signal log that is under way. It runs beside the looks. */
+  private asideWork: Promise<void> | null = null
   /** Checks the signal log and joins its old files, next to the trading. */
   private readonly logKeeper: LogKeeper
   private statusText = ""
@@ -3296,7 +3301,13 @@ export class Trader {
     this.unsent = this.unsent.filter(({ request }) => !isWanted(request))
     for (const { request, since } of going) {
       this.tellSent(request)
-      gateway.place(request).then(tell, () => {
+      gateway.place(request).then(tell, (error: unknown) => {
+        if (this.isDue("send failed", since, 60_000))
+          this.say(
+            "error",
+            "order_not_sent",
+            `An order on ${request.ticker} could not be sent. ${sentence(reasonOf(error))} The exchange is asked whether it arrived.`
+          )
         // It may have left or not. Only the exchange can say.
         tell({
           ...request,
@@ -3590,8 +3601,7 @@ export class Trader {
         // It ends at its next file, because of the break.
         if (this.logKeeper.isWorking) return false
         if (this.asideSince !== signalBreak.ts)
-          await putSignalsAside(store, viewer, signalBreak.ts)
-        this.asideSince = signalBreak.ts
+          this.putAside(signalBreak.ts, now)
         return false
       }
       // Known to be refused: the next look begins a new log.
@@ -3613,6 +3623,37 @@ export class Trader {
     // So that alone is no reason to save again.
     this.savedText = textOf(this.saved)
     return true
+  }
+
+  /**
+   * Puts the old signal log into a folder of its own, beside the looks. After
+   * years the log has many files, and moving them takes minutes. In that time
+   * the bot goes on reading its commands, renewing its lease and writing its
+   * status. `mendSignals` begins the new log once this is done.
+   */
+  private putAside(ts: number, now: number): void {
+    if (this.asideWork !== null) return
+    // After a failure the next try waits a little, so that a store in trouble is not asked at every look.
+    if (!this.isDue("signals aside", now, ASIDE_RETRY_MS)) return
+    const { store, viewer } = this.options
+    const { session } = this
+    const isMine = (): boolean => this.session === session && this.isHolding
+    this.asideWork = putSignalsAside(store, viewer, ts, isMine)
+      .then(
+        (isDone) => {
+          if (isDone && isMine()) this.asideSince = ts
+        },
+        (error: unknown) => {
+          this.say(
+            "error",
+            "signal_log_failed",
+            `The old signal log could not be put aside. ${sentence(reasonOf(error))} The bot tries again.`
+          )
+        }
+      )
+      .finally(() => {
+        this.asideWork = null
+      })
   }
 
   /* Housekeeping */
@@ -3908,7 +3949,7 @@ export class Trader {
 
   /** What the bot does after a run that ended over something it could not know, and when it tries next. The moment, not the seconds until then: a text that counts would be written down again every second. */
   private comebackWords(
-    { ledger }: Books,
+    { ledger, signalBreak }: Books,
     run: TradedRun,
     { tries, nextTs }: Comeback
   ): string {
@@ -3917,12 +3958,18 @@ export class Trader {
     const parts = [
       `The last run ended: ${sentence(run.note)}`,
       GOES_ON,
-      // Why the last try did not get there: the exchange could not be read, or it has not said yet what became of an order.
-      this.venueProblem ??
-        (lost
-          ? `The exchange has not said yet what became of an order on ${lost.ticker}.`
-          : null),
-      `The ${nth(tries + 1)} try comes at ${at} UTC.`,
+      ...(signalBreak === null
+        ? [
+            // Why the last try did not get there: the exchange could not be read, or it has not said yet what became of an order.
+            this.venueProblem ??
+              (lost
+                ? `The exchange has not said yet what became of an order on ${lost.ticker}.`
+                : null),
+            `The ${nth(tries + 1)} try comes at ${at} UTC.`,
+          ]
+        : [
+            "Before that it puts the old signal log aside, which can take some minutes.",
+          ]),
     ]
     return parts.filter((part) => part !== null).join(" ")
   }

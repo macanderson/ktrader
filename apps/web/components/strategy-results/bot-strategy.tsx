@@ -32,7 +32,7 @@ export function BotStrategy() {
       }
     >
       {result !== null ? (
-        <StrategyResults row={result.row} side={side} />
+        <StrategyResults row={result.row} title={result.title} side={side} />
       ) : problem !== null ? (
         <EmptyState
           size="small"

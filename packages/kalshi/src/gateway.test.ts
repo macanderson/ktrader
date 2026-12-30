@@ -951,6 +951,34 @@ describe("a lost answer", () => {
     expect(halts).toEqual([])
   })
 
+  it("is looked up as well when the request could not even be made", async () => {
+    const { gateway, clock, request, latest, created } = await setUp()
+    // The key does not sign, once.
+    const { portfolio } = gateway as unknown as {
+      portfolio: { create: () => Promise<never> }
+    }
+    vi.spyOn(portfolio, "create").mockRejectedValueOnce(
+      new Error("The key could not sign.")
+    )
+    const lost = request()
+    await expect(gateway.place(lost)).rejects.toThrow("The key could not sign.")
+    expect(created()).toBe(0)
+    expect(latest(lost.clientId)).toMatchObject({ status: "unknown" })
+
+    // Its market waits like that of any order without an answer, and not for good.
+    const next = await gateway.place(request())
+    expect(next.error).toContain("not known yet what became")
+    clock.jump((lost.expiresTs ?? 0) + 10_001 - clock.now())
+    await eventually(() => {
+      expect(latest(lost.clientId)).toMatchObject({
+        status: "rejected",
+        filledQty: 0,
+        error: "Kalshi never answered, and the order never turned up.",
+      })
+    })
+    expect((await gateway.place(request())).status).toBe("resting")
+  })
+
   it("needs two lists of different ages, not the same one twice", async () => {
     const { gateway, exchange, clock, request, latest } = await setUp()
     exchange.trouble(CREATE, { kind: "request lost" })

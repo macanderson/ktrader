@@ -95,19 +95,18 @@ export function replayRun(input: BacktestInput): BacktestRun {
 }
 
 /**
- * What a run sets alike in the replay of every market: the rule, who places the
- * orders and how long they are on their way, the fees and the steps of a price.
- * It is said here once, so that a check which replays other markets trades them
- * the way the run trades its own.
+ * What a run sets alike in the replay of every market: the rule, how long its
+ * orders are on their way, the fees and the steps of a price. It is said here
+ * once, so that a check which replays other markets trades them the way the run
+ * trades its own.
  */
 export function runSettings(
   input: BacktestInput
-): Pick<ReplaySettings, "rule" | "delayMs" | "byHand" | "fees" | "bands"> {
+): Pick<ReplaySettings, "rule" | "delayMs" | "fees" | "bands"> {
   const { rule, reaction } = input
   return {
     rule,
     delayMs: reaction.delayMs,
-    byHand: reaction.kind === "hand",
     fees: input.fees ?? STANDARD_FEES,
     bands: input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
   }

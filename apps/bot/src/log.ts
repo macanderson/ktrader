@@ -36,6 +36,7 @@ export type LogEvent =
   | "cancel_unconfirmed"
   | "switch_off_failed"
   | "order_cleared"
+  | "order_not_sent"
   | "exchange_reread"
   | "position_taken"
   | "result_without_value"

@@ -270,9 +270,13 @@ function waysToBreak({
       ],
     ],
     [["results"], NO_RECORD],
+    // A payout between yes and no is a whole price: more than nothing, less than a dollar.
     [
       ["results", "TEST-8"],
-      [undefined, null, "", "maybe", 1, true],
+      [
+        ...[undefined, null, "", "maybe", true, "1", {}, NaN, Infinity],
+        ...[0, -1, 0.5, PRICE_ONE, PRICE_ONE + 1],
+      ],
     ],
     [
       ["results", spec.ticker],
