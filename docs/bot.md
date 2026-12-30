@@ -224,14 +224,14 @@ The strategy decides what to buy, at what price and when. Everything about the
 money is the owner's, in "Trading settings" on the Bot page: `BotMoney` in
 `packages/core/src/money.ts`, next to the limits in `control.json`. Each bot has its own.
 
-| Setting    | Meaning                                                                                | On paper at first         | With real money at first  |
-| ---------- | -------------------------------------------------------------------------------------- | ------------------------- | ------------------------- |
-| `bankroll` | What a new paper account starts with                                                   | $100                      | The cash at Kalshi        |
-| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts   | half of the Kelly stake   | half of the Kelly stake   |
-| `minTrade` | A smaller trade is raised to this                                                      | none                      | none                      |
-| `maxTrade` | A larger trade is cut to this. Null for no cap                                         | none                      | none                      |
-| `shares`   | The amounts that are shares of the account, in place of the sums of the same name      | none                      | none                      |
-| `edge`     | Whether the stakes follow the measured edge, what the tests weigh, and how orders fade | on, 1,000 orders, 30 days | on, 1,000 orders, 30 days |
+| Setting    | Meaning                                                                                   | On paper at first         | With real money at first  |
+| ---------- | ----------------------------------------------------------------------------------------- | ------------------------- | ------------------------- |
+| `bankroll` | What a new paper account starts with                                                      | $100                      | The cash at Kalshi        |
+| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts      | half of the Kelly stake   | half of the Kelly stake   |
+| `minTrade` | A smaller trade is raised to this                                                         | none                      | none                      |
+| `maxTrade` | A larger trade is cut to this. Null for no cap                                            | none                      | none                      |
+| `shares`   | The amounts that are shares of the account, in place of the sums of the same name         | none                      | none                      |
+| `edge`     | Whether the stakes follow the measured edge, what the tests weigh, and how orders fade    | on, 1,000 orders, 30 days | on, 1,000 orders, 30 days |
 | `moveCash` | Whether the bot brings the account's cash to the exchange of its markets. Left out for on | not used                  | on                        |
 
 The values in the table are what a first start writes (`DEFAULT_MONEY`, `REAL_MONEY`, and

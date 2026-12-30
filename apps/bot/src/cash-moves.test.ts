@@ -225,8 +225,12 @@ describe("what one process knows", () => {
     moves.places = places
     moves.answered(transfers)
   }
-  const decide = (moves: CashMoves, books: CashBooks, now: number, may = true) =>
-    moves.decide(books, HERE, now, may, uuid)
+  const decide = (
+    moves: CashMoves,
+    books: CashBooks,
+    now: number,
+    may = true
+  ) => moves.decide(books, HERE, now, may, uuid)
 
   it("names a move so that the list tells it from a person's", () => {
     const moves = new CashMoves()

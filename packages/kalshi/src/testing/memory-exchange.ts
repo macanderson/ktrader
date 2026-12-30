@@ -679,7 +679,11 @@ export class MemoryExchange {
       fees: 0,
     }
     wallet.positions.set(order.ticker, position)
-    this.add(wallet, order.shard, addTrade(position, order.book, price, qty) - fee)
+    this.add(
+      wallet,
+      order.shard,
+      addTrade(position, order.book, price, qty) - fee
+    )
     position.fees += fee
     order.filled += qty
     order.fees[role] += fee
@@ -754,11 +758,7 @@ export class MemoryExchange {
     this.remember()
   }
 
-  private add(
-    { money, changed }: Wallet,
-    shard: number,
-    amount: Micros
-  ): void {
+  private add({ money, changed }: Wallet, shard: number, amount: Micros): void {
     money.set(shard, (money.get(shard) ?? 0) + amount)
     changed.set(shard, this.now())
   }

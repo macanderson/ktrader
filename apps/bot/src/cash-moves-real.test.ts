@@ -11,13 +11,7 @@ import { windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { shardOf } from "./saved"
-import {
-  A,
-  first,
-  positionOf,
-  setUp,
-  stopAll,
-} from "./testing/exchange-desk"
+import { A, first, positionOf, setUp, stopAll } from "./testing/exchange-desk"
 import {
   dollars,
   FAVORITE,
@@ -240,7 +234,12 @@ describe("cash stays where it is", () => {
     const { desk, trader } = await started(dollars(100))
     const { floor } = desk.exchange
     await reads(desk, 1)
-    floor.transfer({ clientId: null, from: CRYPTO, to: MAIN, amount: dollars(40) })
+    floor.transfer({
+      clientId: null,
+      from: CRYPTO,
+      to: MAIN,
+      amount: dollars(40),
+    })
     await reads(desk)
     desk.kill(trader)
     const other = desk.trader("b")
@@ -384,7 +383,9 @@ describe("a move of cash that does not go through", () => {
     await desk.until(async () => {
       expect(await desk.status()).toMatchObject({
         cashElsewhere: dollars(90),
-        cashStuck: expect.stringMatching(/did not say what was moved/) as string,
+        cashStuck: expect.stringMatching(
+          /did not say what was moved/
+        ) as string,
       })
     })
     expect(moves(desk)).toEqual([])

@@ -157,9 +157,7 @@ function waitsUntil(transfers: readonly CashTransfer[], from: number): number {
   const worked = mine.findIndex(({ status }) => status !== "failed")
   const failures = worked === -1 ? mine.length : worked
   const [last] = mine
-  return last && failures > 0
-    ? last.createdTs + retryWait(failures)
-    : -Infinity
+  return last && failures > 0 ? last.createdTs + retryWait(failures) : -Infinity
 }
 
 /**

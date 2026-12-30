@@ -623,15 +623,15 @@ export function elsewhereWords({
   cashElsewhere = 0,
   movesCash = false,
   cashStuck,
-}: Pick<
-  BotStatusDetails,
-  "cashElsewhere" | "movesCash" | "cashStuck"
->): string | null {
+}: Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck">):
+  string | null {
   if (cashElsewhere < DOLLAR / 100) return null
   const words = `Another ${dollars(cashElsewhere)} is in your Kalshi account, outside the part for crypto.`
   return movesCash && cashStuck === undefined
     ? `${words} The bot is moving it.`
-    : [words, "The bot can't use it there.", cashStuck].filter(Boolean).join(" ")
+    : [words, "The bot can't use it there.", cashStuck]
+        .filter(Boolean)
+        .join(" ")
 }
 
 /** What could not be read of the bot's two documents, and what that means. */

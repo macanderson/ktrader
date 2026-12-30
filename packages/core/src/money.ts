@@ -105,9 +105,8 @@ export interface BotMoney {
 }
 
 /** Whether these settings let the bot bring the cash on Kalshi's other exchanges to the exchange that it trades on. */
-export const movesCash = (
-  money: Pick<BotMoney, "moveCash"> | null
-): boolean => money?.moveCash !== false
+export const movesCash = (money: Pick<BotMoney, "moveCash"> | null): boolean =>
+  money?.moveCash !== false
 
 /** How these settings follow the measured edge. */
 export const edgeFollowing = ({

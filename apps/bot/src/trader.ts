@@ -5064,7 +5064,10 @@ export class Trader {
     saved: Books
   ): Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck"> {
     const isReal = this.options.viewer.side === "real"
-    const cash = (this.moves.places ?? []).reduce((sum, one) => sum + one.cash, 0)
+    const cash = (this.moves.places ?? []).reduce(
+      (sum, one) => sum + one.cash,
+      0
+    )
     const stuck = isReal && cash > 0 ? this.cashStuck(saved) : null
     return {
       ...(isReal && { movesCash: true }),
