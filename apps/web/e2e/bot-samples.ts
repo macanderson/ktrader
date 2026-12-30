@@ -81,6 +81,8 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DOLLAR = 1_000_000
+/** In hundredths of a contract. */
+const CONTRACT = 100
 
 export const BOT_SCENES = [
   /** Trading on paper: a position, a waiting order, a signal log that adds up, a history in the database. */
