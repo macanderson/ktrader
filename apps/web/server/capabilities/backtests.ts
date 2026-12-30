@@ -22,7 +22,6 @@ import { edgeFollowing } from "@ktrader/core/money"
 import type { MoneySizing } from "@ktrader/core/money"
 import type { Checks } from "@ktrader/core/sim/robust"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
-import { triesBar } from "@ktrader/core/tries"
 import {
   DOLLAR,
   type Micros,
@@ -38,13 +37,13 @@ import {
 import { ruleOf } from "../../app/strategies/names"
 import type {
   DatasetView,
+  EndReport,
   RunTicket,
   SavedRuleView,
 } from "../../lib/backtest/api"
 import { checkLines, checksSummary } from "../../lib/backtest/checks"
 import { dayStart, openDays, periodOf } from "../../lib/backtest/draft"
 import type { FromWorker } from "../../lib/backtest/messages"
-import { triesWords } from "../../lib/backtest/results"
 import { runTicket } from "../../lib/backtest/run"
 import {
   finishRun,
@@ -56,11 +55,10 @@ import { REACTIONS } from "../../lib/backtest/settings"
 import type { Answer } from "../http"
 import { logError } from "../log"
 
-import { atWork, brokeOff, readAnswer, saveAnswer } from "./backtest-answers"
+import { atWork, plainTries, readAnswer, saveAnswer } from "./backtest-answers"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
-  inCents,
   inDollars,
   inPercent,
   plainMoney,
@@ -282,11 +280,7 @@ export function plainResult(
     whyFewerDaysWereTested: fewerDays ?? null,
     isLockedLook: run.locked,
     verdict,
-    runsSoFar: bar.tries,
-    neededCentsAboveZero: inCents(bar.margin),
-    neededCentsHadThisBeenTheFirstRun: inCents(triesBar(all, 1).margin),
-    isAboveThat: bar.clears,
-    whatTheRunsSoFarAsk: triesWords(all, bar, verdict),
+    ...plainTries(all, bar, verdict),
     all: plainStats(all),
     firstHalf: plainStats(result.firstHalf),
     secondHalf: plainStats(result.secondHalf),
@@ -325,6 +319,22 @@ async function replay(
   { tools: { backtest } }: Context
 ): Promise<Answer<object>> {
   const { run, dataset } = ticket
+  /**
+   * Whether the record of runs has the end. The run counts without it, so whoever waits gets
+   * the answer either way, as on the page.
+   */
+  const report = async (end: EndReport): Promise<boolean> => {
+    try {
+      const saved = await finishRun(backtest, run.id, {
+        datasetId: dataset.id,
+        end,
+      })
+      return saved.ok
+    } catch (error) {
+      logError("saving how a backtest ended", error)
+      return false
+    }
+  }
   const ends: Extract<FromWorker, { type: "done" | "failed" }>[] = []
   let checked: Checks | null | undefined = checks ? null : undefined
   await runTicket(ticket, accountOf(account), {
@@ -343,26 +353,18 @@ async function replay(
   const [end] = ends
   if (end?.type !== "done") {
     const problem = end?.problem ?? "The run ended without a result."
-    await finishRun(backtest, run.id, {
-      datasetId: dataset.id,
-      end: { kind: "problem", problem },
-    })
+    await report({ kind: "problem", problem })
     return no(422, "no_result", problem)
   }
   const { all, verdict, account: made } = end.result
   // The result counts from here on, so it is written down before anybody sees it.
-  const saved = await finishRun(backtest, run.id, {
-    datasetId: dataset.id,
-    end: {
-      kind: "result",
-      stats: all,
-      verdict,
-      ...(made && {
-        account: runMoneyOf(made),
-      }),
-    },
+  const isSaved = await report({
+    kind: "result",
+    stats: all,
+    verdict,
+    ...(made && { account: runMoneyOf(made) }),
   })
-  return yes({ ...plainResult(ticket, end, checked), isSaved: saved.ok })
+  return yes({ ...plainResult(ticket, end, checked), isSaved })
 }
 
 /**
@@ -385,33 +387,48 @@ export async function runHere(
     )
   const started = await startRun(tools.backtest, request)
   if (!started.ok) return started
-  const { run } = started.value
+  const { run, dataset, tried } = started.value
   const about = {
     run: run.id,
+    datasetId: dataset.id,
+    tried,
     startedTs: run.ts,
     cutOffTs: tools.cutOffTs(),
   }
-  const keep = (answer: Answer<object> | null): Promise<void> =>
-    saveAnswer(store, viewer, { ...about, answer })
-  await keep(null)
-  const work = async (): Promise<Answer<object>> => {
-    const answer = await replay(started.value, asked, context)
-    // Whoever waits gets the answer, whether or not it could be kept.
-    await keep(answer).catch((error: unknown) => {
+  /**
+   * Whether it could be kept. The run counts by now, and a look is used up, so it goes on
+   * when this fails.
+   */
+  const keep = async (
+    answer: Answer<object> | null,
+    cutOffTs = about.cutOffTs
+  ): Promise<boolean> => {
+    try {
+      await saveAnswer(store, viewer, { ...about, cutOffTs, answer })
+      return true
+    } catch (error) {
       logError("keeping the answer of a backtest", error)
-    })
-    return answer
+      return false
+    }
   }
-  if (!asked.asJob) return work()
+  const work = async (): Promise<Answer<object>> => {
+    try {
+      const answer = await replay(started.value, asked, context)
+      await keep(answer)
+      return answer
+    } catch (error) {
+      // Nobody works on it any more. `readAnswer` says what that means.
+      await keep(null, tools.now())
+      throw error
+    }
+  }
+  const isNoted = await keep(null)
+  // Nobody could ask for the result of a job that has no note, so it is waited for.
+  if (!asked.asJob || !isNoted) return work()
   tools.waitUntil(
-    work()
-      .catch((error: unknown) => {
-        logError("running a backtest as a job", error)
-        return keep(brokeOff())
-      })
-      .catch((error: unknown) => {
-        logError("keeping the answer of a backtest", error)
-      })
+    work().catch((error: unknown) => {
+      logError("running a backtest as a job", error)
+    })
   )
   return atWork(about)
 }

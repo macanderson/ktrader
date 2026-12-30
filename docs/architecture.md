@@ -265,6 +265,9 @@ and compares the results, so an input that is added to the page has to be added 
   work goes on in the same function until its time limit (`maxDuration` of the route).
   `backtest_result` has the answer, for a run that was waited for as well: reading it again is no
   new try. The answers are in `backtest/<userId>/answers/<run>.json` (`backtest-answers.ts`).
+- **When a write fails.** From the moment a run is counted, no failed write ends it, because a look at
+  the locked weeks cannot be repeated. The answer then says `isSaved: false`, or `backtest_result`
+  gives the part of the result that the record of runs has.
 
 **How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
 by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at

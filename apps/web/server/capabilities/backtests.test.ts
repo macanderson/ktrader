@@ -1,7 +1,7 @@
 /**
  * `backtest_run` and `backtest_result`: what a run answers, which days it reads, how it goes
- * on as a job, and what is refused. That its numbers are those of the page:
- * `backtests-worker.test.ts`.
+ * on as a job, what is refused, and what is left of a run when the storage or the server
+ * fails. That its numbers are those of the page: `backtests-worker.test.ts`.
  */
 import { BOT_REACTION } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
@@ -9,6 +9,7 @@ import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { runTicket } from "../../lib/backtest/run"
 import { commit, readSetup } from "../../lib/backtest/server/service"
 import {
   publishSample,
@@ -19,6 +20,9 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { accountOf, runHere } from "./backtests"
 import { type Asker, invoke } from "./invoke"
+
+/** As it is, until a test lets it fail. */
+vi.mock("../../lib/backtest/run", { spy: true })
 
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
@@ -266,11 +270,13 @@ describe("the days of a run", () => {
   })
 })
 
-it("names the locked days that a look tested, and says how many it only learned from", async () => {
+/** A bench with a rule that is final and was tried on the open days, and its one look. */
+async function lookBench() {
   const database = await openTestDatabase()
   onTestFinished(() => database.close())
   await ensureSchema(database.db)
-  const { tools, asker, run, result } = await bench()
+  const one = await bench()
+  const { tools, asker, run } = one
   const backtest = {
     ...tools.backtest,
     database: () => Promise.resolve(database.db),
@@ -278,27 +284,38 @@ it("names the locked days that a look tested, and says how many it only learned 
   const saved = await commit(backtest, { name: "Final", rule: RULE })
   if (!saved.ok) throw new Error(saved.refusal.error)
   await run()
-  // What `backtest_look` does once the owner said yes.
-  const look = await runHere(
-    {
-      datasetId: SAMPLE_DATASET,
-      locked: true,
-      ruleId: saved.value.rule.id,
-      reaction: BOT_REACTION,
+  return {
+    ...one,
+    /** What `backtest_look` does once the owner said yes. */
+    look: async () => {
+      const answer = await runHere(
+        {
+          datasetId: SAMPLE_DATASET,
+          locked: true,
+          ruleId: saved.value.rule.id,
+          reaction: BOT_REACTION,
+        },
+        ASKED,
+        { ...asker, tools: { ...tools, backtest } }
+      )
+      return answer.ok
+        ? (answer.value as Record<string, unknown>)
+        : { refused: answer.refusal.reason }
     },
-    ASKED,
-    { ...asker, tools: { ...tools, backtest } }
-  )
-  if (!look.ok) throw new Error(look.refusal.error)
-  expect(look.value).toMatchObject({
+  }
+}
+
+it("names the locked days that a look tested, and says how many it only learned from", async () => {
+  const { look, result } = await lookBench()
+  const answer = await look()
+  expect(answer).toMatchObject({
     isLockedLook: true,
     firstDay: day(8),
     lastDay: day(1),
     days: 8,
     openDaysToLearnFrom: 12,
   })
-  const { run: id } = look.value as { run?: string }
-  expect(await result(id)).toEqual(look.value)
+  expect(await result(answer.run)).toEqual(answer)
 })
 
 it("refuses a largest trade below the smallest one, before the run counts", async () => {
@@ -351,29 +368,29 @@ it("reads the money that was asked for in the units of the engine", () => {
   })
 })
 
-describe("a run as a job", () => {
-  /** A bench whose days do not arrive before `open` is called. */
-  async function held() {
-    const one = await bench()
-    const { store } = one.tools
-    let letIn = (): void => undefined
-    const gate = new Promise<void>((resolve) => {
-      letIn = resolve
-    })
-    const read = store.read.bind(store)
-    vi.spyOn(store, "read").mockImplementation(async (name) => {
-      if (name.startsWith("datasets/shards/")) await gate
-      return read(name)
-    })
-    return {
-      ...one,
-      open: async () => {
-        letIn()
-        await Promise.all(one.tools.goingOn)
-      },
-    }
+/** A bench whose days do not arrive before `open` is called. */
+async function held() {
+  const one = await bench()
+  const { store } = one.tools
+  let letIn = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    letIn = resolve
+  })
+  const read = store.read.bind(store)
+  vi.spyOn(store, "read").mockImplementation(async (name) => {
+    if (name.startsWith("datasets/shards/")) await gate
+    return read(name)
+  })
+  return {
+    ...one,
+    open: async () => {
+      letIn()
+      await Promise.all(one.tools.goingOn)
+    },
   }
+}
 
+describe("a run as a job", () => {
   it("answers at once, goes on alone, and gives the answer that the request would have had", async () => {
     const { run, result, tries, open } = await held()
     const started = await run({ asJob: true, checks: true })
@@ -398,18 +415,6 @@ describe("a run as a job", () => {
     const { run, result } = await bench()
     const answer = await run()
     expect(await result(answer.run)).toEqual(answer)
-  })
-
-  it("says at once that it broke off when the server fails", async () => {
-    const { tools, run, result, open } = await held()
-    const started = await run({ asJob: true })
-    vi.spyOn(console, "error").mockImplementation(() => undefined)
-    // The record of runs is changed this way, and the answers are not.
-    vi.spyOn(tools.store, "compareAndSwap").mockRejectedValue(
-      new Error("The store is down.")
-    )
-    await open()
-    expect(await result(started.run)).toMatchObject({ refused: "broke_off" })
   })
 
   it("says that it was cut off, and that it counts", async () => {
@@ -440,5 +445,137 @@ describe("a run as a job", () => {
     const { result } = await bench()
     expect(await result("gone")).toMatchObject({ refused: "no_run" })
     expect(await result("../approvals")).toMatchObject({ refused: "bad_input" })
+  })
+})
+
+describe("when the storage or the server fails", () => {
+  const DOWN = new Error("The store is down.")
+  const quiet = () =>
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+
+  /** Writes only the answers of runs. The record of runs is changed with `compareAndSwap`. */
+  const loseNextAnswer = ({ store }: TestTools) =>
+    vi.spyOn(store, "write").mockRejectedValueOnce(DOWN)
+
+  /** The record takes the start of the next run, and not its end. */
+  const loseNextEnd = ({ store }: TestTools) => {
+    const swap = store.compareAndSwap.bind(store)
+    vi.spyOn(store, "compareAndSwap")
+      .mockRejectedValue(DOWN)
+      .mockImplementationOnce(swap)
+  }
+
+  it("replays a run whose start could not be noted, and keeps its answer", async () => {
+    quiet()
+    const { tools, run, result, tries } = await bench()
+    loseNextAnswer(tools)
+    const answer = await run()
+    expect(answer).toMatchObject({ state: "done", days: 12, isSaved: true })
+    expect(await result(answer.run)).toEqual(answer)
+    expect(await tries()).toBe(1)
+  })
+
+  it("does not use up a look for nothing when its start could not be noted", async () => {
+    quiet()
+    const { tools, look } = await lookBench()
+    loseNextAnswer(tools)
+    expect(await look()).toMatchObject({ state: "done", days: 8 })
+    expect(await look()).toEqual({ refused: "already_looked" })
+  })
+
+  it("waits for a job that nobody could ask for", async () => {
+    quiet()
+    const { tools, run } = await bench()
+    loseNextAnswer(tools)
+    expect(await run({ asJob: true })).toMatchObject({ state: "done" })
+    expect(tools.goingOn).toEqual([])
+  })
+
+  it("gives the answer when the record could not take the end, as the page does", async () => {
+    quiet()
+    const { tools, run, result, tries } = await bench()
+    loseNextEnd(tools)
+    const answer = await run()
+    expect(answer).toMatchObject({ state: "done", isSaved: false })
+    expect(await result(answer.run)).toEqual(answer)
+    expect(await tries()).toBe(1)
+
+    const one = await lookBench()
+    loseNextEnd(one.tools)
+    expect(await one.look()).toMatchObject({ days: 8, isSaved: false })
+  })
+
+  it("says why a run has no result when the record could not take that", async () => {
+    quiet()
+    const { tools, run } = await bench()
+    loseNextEnd(tools)
+    const numbers = { kind: "edge", minEdge: 0, odds: "model" } as const
+    const rule = ruleWith({ entry: { ...numbers, numbers: "nightly" } })
+    expect(await run({ rule })).toMatchObject({ refused: "no_result" })
+  })
+
+  it.each([{ asJob: true }, { asJob: false }])(
+    "says at once that a run broke off, with $asJob for asJob",
+    async (input) => {
+      quiet()
+      const { tools, run, result, tries } = await bench()
+      vi.mocked(runTicket).mockRejectedValueOnce(new Error("A fault."))
+      if (input.asJob) await run(input)
+      else await expect(run(input)).rejects.toThrow("A fault.")
+      await Promise.all(tools.goingOn)
+      expect(await result("id-1")).toMatchObject({
+        refused: "broke_off",
+        error: expect.stringMatching(/Run it again/) as string,
+      })
+      expect(await tries()).toBe(1)
+    }
+  )
+
+  it("does not ask for a second look when the one look broke off", async () => {
+    quiet()
+    const { look, result } = await lookBench()
+    vi.mocked(runTicket).mockRejectedValueOnce(new Error("A fault."))
+    await expect(look()).rejects.toThrow("A fault.")
+    expect(await result("id-2")).toMatchObject({
+      refused: "broke_off",
+      error: expect.stringMatching(/cannot be run again/) as string,
+    })
+  })
+
+  it("has the result from the record when the answer could not be kept", async () => {
+    quiet()
+    const whole = await (await bench()).run()
+    const { tools, run, result, open } = await held()
+    const started = await run({ asJob: true })
+    loseNextAnswer(tools)
+    await open()
+    // The answer could still be on its way into the storage.
+    expect(await result(started.run)).toEqual(started)
+    tools.clock.now += 60_000
+    const { leftOut, ...answer } = await result(started.run)
+    expect(leftOut).toMatch(/halves, the months, the checks/)
+    expect(whole).toMatchObject(answer)
+    expect(answer).toMatchObject({
+      state: "done",
+      run: started.run,
+      runsSoFar: 1,
+      verdict: expect.any(String) as string,
+      all: { trades: expect.any(Number) as number },
+      account: { startDollars: 100 },
+    })
+    tools.clock.now = tools.cutOffTs()
+    expect(await result(started.run)).toEqual({ leftOut, ...answer })
+  })
+
+  it("has the reason from the record when the answer could not be kept", async () => {
+    quiet()
+    const { tools, run, result, open } = await held()
+    const numbers = { kind: "edge", minEdge: 0, odds: "model" } as const
+    const rule = ruleWith({ entry: { ...numbers, numbers: "nightly" } })
+    const started = await run({ asJob: true, rule })
+    loseNextAnswer(tools)
+    await open()
+    tools.clock.now += 60_000
+    expect(await result(started.run)).toMatchObject({ refused: "no_result" })
   })
 })
