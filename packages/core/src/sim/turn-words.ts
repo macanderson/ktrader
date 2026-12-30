@@ -46,7 +46,8 @@ const WHY: Record<Exclude<Turn["why"], null>, string> = {
   hours: "it is outside the rule's hours",
   "no signal": "the rule has no signal",
   price: "the price is outside the rule's range",
-  size: "the order would be too small or too late",
+  // The last part: other strategies of the bot, or a person, hold all that one result may take.
+  size: "the order would be too small or too late, or the whole stake is already bought",
 }
 
 /** Why a turn ended without an order, as the end of a sentence. Null when it wanted one. */
