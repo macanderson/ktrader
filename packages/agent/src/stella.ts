@@ -147,7 +147,7 @@ export function connectStella({
           ? { status: "ok", result: answer.result }
           : {
               status: "error",
-              // Every other model was tried already, so Stella does not try again.
+              // `turn.ts` has tried again already, so Stella does not.
               error: { kind: "terminal", message: answer.problem },
             }),
       }),

@@ -1,42 +1,57 @@
-/** A stand-in for OpenRouter: answers that a test wrote, streamed as OpenRouter streams them. */
+/** A stand-in for a provider with OpenAI's API: answers that a test wrote, streamed as OpenRouter streams them. */
 
 export type Said =
   | {
       text?: string
       calls?: { name: string; input: object | string }[]
-      cost?: number
+      /** Null: the provider does not say what it cost. */
+      cost?: number | null
       thoughts?: object[]
+      /** What it thought, in the way of DeepSeek. */
+      thought?: string
     }
-  | { status: number }
+  | { status: number; message?: string }
 
-export interface FakeOpenRouter {
+export interface FakeOpenAi {
   fetch: typeof fetch
   /** What it was asked, in order. */
-  asked: { model: string; messages: Record<string, unknown>[] }[]
+  asked: AskedOfOpenAi[]
+  /** Where each request went, and how. */
+  sent: { url: string; init: RequestInit }[]
+}
+export interface AskedOfOpenAi extends Record<string, unknown> {
+  model: string
+  messages: Record<string, unknown>[]
 }
 
-export function fakeOpenRouter(
-  answer: (
-    asked: { model: string; messages: Record<string, unknown>[] },
-    count: number
-  ) => Said
-): FakeOpenRouter {
-  const asked: FakeOpenRouter["asked"] = []
+export function fakeOpenAi(
+  answer: (asked: AskedOfOpenAi, count: number) => Said
+): FakeOpenAi {
+  const asked: FakeOpenAi["asked"] = []
+  const sent: FakeOpenAi["sent"] = []
   let calls = 0
   return {
     asked,
-    fetch: (_url, init) => {
-      const body = JSON.parse(init?.body as string) as (typeof asked)[number]
+    sent,
+    fetch: (url, init = {}) => {
+      const body = JSON.parse(init.body as string) as AskedOfOpenAi
       asked.push(body)
+      sent.push({ url: url as string, init })
       const said = answer(body, asked.length)
       if ("status" in said)
-        return Promise.resolve(new Response("{}", { status: said.status }))
+        return Promise.resolve(
+          Response.json(
+            { error: { message: said.message ?? "No." } },
+            { status: said.status, headers: { "retry-after": "0" } }
+          )
+        )
       const lines: object[] = []
       const delta = (value: object): void => {
         lines.push({ choices: [{ delta: value }] })
       }
       for (const thought of said.thoughts ?? [])
         delta({ reasoning_details: [thought] })
+      if (said.thought) delta({ reasoning_content: said.thought })
       for (const word of (said.text ?? "").split(/(?<= )/))
         if (word) delta({ content: word })
       for (const [index, { name, input }] of (said.calls ?? []).entries()) {
@@ -59,7 +74,7 @@ export function fakeOpenRouter(
         usage: {
           prompt_tokens: 100,
           completion_tokens: 10,
-          cost: said.cost ?? 0.001,
+          ...(said.cost !== null && { cost: said.cost ?? 0.001 }),
           prompt_tokens_details: { cached_tokens: 40 },
         },
       })
