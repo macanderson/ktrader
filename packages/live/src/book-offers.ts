@@ -92,7 +92,7 @@ export async function measureOffers(
   const logs = await Promise.all(
     (["paper", "real"] as const).map(async (side) => {
       const owner = { ...viewer, side }
-      const end = (await readBotStatus(store, owner))?.signals?.seq ?? 0
+      const end = (await readBotStatus(store, owner))?.signals.seq ?? 0
       return end === 0
         ? []
         : readSignals(store, owner, Math.max(1, end - LINES_READ + 1))
