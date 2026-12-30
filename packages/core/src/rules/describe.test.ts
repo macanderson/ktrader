@@ -34,6 +34,10 @@ describe("describeRule", () => {
       "the side that ktrader's own odds put at least 1 cent above its price after the fee",
     ],
     [
+      { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+      "the side that ktrader's own odds put at least 1 cent above its price after the fee, worked out with the numbers that are learned again each night",
+    ],
+    [
       { kind: "price_move", move: 8, seconds: 60, stance: "follow" },
       "the side that rose by at least 8 cents within 60 seconds",
     ],
@@ -250,6 +254,10 @@ describe("the parts of a rule", () => {
     [
       { kind: "edge", minEdge: 3, odds: "blended" },
       "The combined odds beat the price by 3¢ or more after the fee",
+    ],
+    [
+      { kind: "edge", minEdge: 3, odds: "blended", numbers: "nightly" },
+      "The combined odds beat the price by 3¢ or more after the fee, worked out with the numbers that are learned again each night",
     ],
     [
       { kind: "edge", minEdge: 1.5, odds: "model" },

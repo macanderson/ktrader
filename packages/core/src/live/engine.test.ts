@@ -760,6 +760,21 @@ describe("a new window", () => {
     expect(engine.read(at(903)).alerts).toEqual([])
   })
 
+  it("announces what the old one paid when it was settled between yes and no", () => {
+    const other = start()
+    play(other, hello(0), markets(window, nextWindow))
+    const done = { ...window, status: "settled", payout: 4_000 } as const
+    play(other, tick(902, 50_010), markets(done, nextWindow))
+    const settled = (s: number) =>
+      other.read(at(s)).alerts.filter(({ kind }) => kind === "settled")
+    expect(settled(902)).toEqual([
+      expect.objectContaining({ spec: done, result: 4_000, call: null }),
+    ])
+    // Told once, like any other result.
+    play(other, markets(done, nextWindow))
+    expect(settled(903)).toEqual([])
+  })
+
   it("does not go back for a late reading of the old one", () => {
     play(engine, tick(898.5, 40_000))
     const { path } = current(engine.read(at(903)).desk)

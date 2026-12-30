@@ -419,7 +419,7 @@ describe("orders a second later", () => {
   const gone =
     "An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to 210 orders, and the rule looked again later. Bought at the price they saw and held to the result, they would have made $0.099 a contract."
   const bounds =
-    "The data shows that a price moved, not when. The result as it is spreads each move evenly over the time between two prices, and this run takes it as done before such an order arrives, so the truth lies between the two. An order that may pay more fills at the price that is there."
+    "The data shows that a price moved, not when. The result as it is takes each of these orders as filled at the price it saw, and this run takes the move as done before the order arrives, so the truth lies between the two. An order that may pay more fills at the price that is there."
 
   it("holds when the rule keeps half or more of its profit", () => {
     expect(lineOf("later")).toEqual({

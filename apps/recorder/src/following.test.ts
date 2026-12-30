@@ -92,6 +92,29 @@ describe("which markets to record", () => {
     expect(following.size).toBeLessThanOrEqual(3)
   })
 
+  it("never misses a window of five minutes, though it lists only what is open", () => {
+    const window = 5 * MINUTE
+    const following = new Following(["KXBTC5M"])
+    let listedTs = T
+    const unseen: string[] = []
+    for (let now = T; now < T + HOUR; now += SECOND) {
+      const i = Math.floor((now - T) / window)
+      const open = `KXBTC5M-${i}`
+      if (now === T || now >= following.nextList("KXBTC5M", listedTs, window)) {
+        const start = T + i * window
+        following.list("KXBTC5M", [market(open, start, start + window)], now)
+        listedTs = now
+      }
+      // Two seconds after the close the list is read again.
+      if (
+        (now - T) % window >= 3 * SECOND &&
+        !tickers(following, now).includes(open)
+      )
+        unseen.push(open)
+    }
+    expect(unseen).toEqual([])
+  })
+
   it("follows a market at once when the news names it, before any list has it", () => {
     const following = new Following(["KXSOL15M"])
     const news = { event_type: "created", market_ticker: "KXSOL15M-NEW" }

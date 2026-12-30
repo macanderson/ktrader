@@ -47,11 +47,6 @@ export interface KalshiFeedOptions {
   listMs: number
   agent?: Agent
   timing?: Partial<Timing>
-  /**
-   * Called when order book messages were lost, or may have been, just before
-   * the loss is written down. A shift uses it: see `shift/shift.ts`.
-   */
-  onLoss?: () => void
   /** The three below are for tests: a made-up line, timers and randomness of their own. */
   dial?: Dial
   timers?: Timers
@@ -243,7 +238,6 @@ export class KalshiFeed {
         this.contracts.unlist(cause, fromTs)
         if (this.connection.isOpen) this.listAllNow()
       } else {
-        this.options.onLoss?.()
         this.contracts.lose(cause, fromTs)
       }
     }

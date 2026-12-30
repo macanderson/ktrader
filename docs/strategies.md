@@ -6,14 +6,14 @@ the network. Other parts of ktrader build on these types.
 
 ## The parts
 
-| Part    | What it is                                                                  | File           |
-| ------- | --------------------------------------------------------------------------- | -------------- |
-| Body    | What the strategy does: a `Rule` without its size                           | `body.ts`      |
-| Hash    | The name of exactly this body: SHA-256 of one canonical text                | `canonical.ts` |
-| Version | One body with a number. It is never edited                                  | `version.ts`   |
-| Channel | `stable` or `beta`. It points at one version and can point at another later | `follow.ts`    |
-| Pin     | The version that one bot trades now, and what it follows                    | `follow.ts`    |
-| Size    | How much one bot buys. It belongs to the bot and not to the strategy        | `sizing.ts`    |
+| Part             | What it is                                                                           | File           |
+| ---------------- | ------------------------------------------------------------------------------------ | -------------- |
+| Body             | What the strategy does: a `Rule` without its size                                    | `body.ts`      |
+| Hash             | The name of exactly this body: SHA-256 of one canonical text                         | `canonical.ts` |
+| Strategy version | One body with a number. It is never edited                                           | `version.ts`   |
+| Channel          | `stable` or `beta`. It points at one strategy version and can point at another later | `follow.ts`    |
+| Pin              | The strategy version that one bot trades now, and what it follows                    | `follow.ts`    |
+| Size             | How much one bot buys. It belongs to the bot and not to the strategy                 | `sizing.ts`    |
 
 Import a file by its path, for example `@ktrader/core/strategy/body`.
 
@@ -43,7 +43,7 @@ rewritten.
 - `parseBody` checks a new body strictly, before it is saved.
 - `readBody` reads what was saved at any time. It runs one small step for each schema
   version up to today's. It checks that every field is there, but not today's bounds: a
-  bound that gets tighter must not stop a bot that trades an older version.
+  bound that gets tighter must not stop a bot that trades an older strategy version.
 - `contentHash` works on the body as it was stored, with the rounding of its own schema
   version.
 
@@ -61,11 +61,11 @@ To add a schema version:
 3. Add the rounding of the new version in `canonical.ts`. Leave the old ones alone.
 4. Add an example with its hash to `frozen.ts`. Never change one that is there.
 
-Then update the bot before the web app writes the new version, and do not roll either back
-afterwards. An older bot takes a new plan for a damaged one: it ends its run and holds its
+Then update the bot before the web app writes the new schema version, and do not roll
+either back afterwards. An older bot takes a new plan for a damaged one: it ends its run and holds its
 positions to the result.
 
-A test fails when a frozen hash moves, or when a version has no step or no example.
+A test fails when a frozen hash moves, or when a schema version has no step or no example.
 
 ### Rules saved with their size
 
@@ -86,50 +86,107 @@ the same steps. A rule without a `schemaVersion` is at version 1.
 stored document for each reader. Never change one that is there. A test fails when it can
 no longer be read. Add one when the shape changes.
 
-## Versions
+## Strategy versions
 
 `firstVersion` and `nextVersion` make drafts. `nextVersion` refuses a body with the hash of
-the version before it, and a body for another contract type. To go back to an older
-version, point the channel at it.
+the strategy version before it, and a body for another contract type. To go back to an
+older strategy version, point the channel at it.
 
-`publishedTs` and `withdrawnTs` are set once each. A withdrawn version is offered to nobody
-new. A bot that trades it is not moved to another one.
+`publishedTs` and `withdrawnTs` are set once each. A withdrawn strategy version is offered
+to nobody new. A bot that trades it is not moved to another one.
 
-`minEngineVersion` says which engine a version needs. `ENGINE_VERSION` goes up when a body
-can ask for something that an older engine would leave out.
+`minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
+when a body can ask for something that an older engine would leave out: engine 2 knows an
+order that pays up to the edge, engine 3 an order that bids first, and engine 4 odds from
+the numbers that are learned again each night. `engineNeeded` says which engine a rule
+needs.
+
+A bot never trades a rule that its engine cannot work out:
+
+- The bot says which engine it has in its status (`engine`). One that does not say has
+  engine 1.
+- The web app assigns a bot no rule that needs a newer engine, and starts it on none
+  (`engineGap`). It says which engine the strategy needs and which one the bot has, and
+  that the bot is updated first, with "Move both bots" on the Bot page.
+- The bot starts no plan that needs a newer engine than its own code has (`planProblem`).
+
+## The numbers behind the odds
+
+A rule that goes by an edge can name where the numbers behind its odds come from:
+`entry.numbers`. Left out, they are the fixed numbers. `"nightly"` are the numbers that are
+learned again each night.
+
+The field is written only when it is set. So a rule that leaves it out keeps its hash, its
+checksum and its place in the catalog, and a test holds that for every strategy version. A
+rule that sets it is another strategy with another name, and it needs engine 4.
 
 ## Upgrades
 
-Each bot stays on its version until its owner upgrades it. A new version in a channel is an
-offer. `dueUpgrade` answers with the version to move to only when all of this is true:
+Each bot stays on its strategy version until its owner upgrades it. A new strategy version
+in a channel is an offer. `dueUpgrade` answers with the strategy version to move to only
+when all of this is true:
 
-- the bot follows a channel, and the channel points at a published version of the same
-  strategy that was not withdrawn,
-- the owner has agreed to exactly this version,
+- the bot follows a channel, and the channel points at a published strategy version of the
+  same strategy that was not withdrawn,
+- the owner has agreed to exactly this strategy version,
 - the bot holds no position and has no order that may still trade.
 
-A position is always closed by the version that opened it.
+A position is always closed by the strategy version that opened it.
 
 ## The catalog
 
 `packages/core/src/strategy/catalog.ts` is the list of strategies that ktrader offers. A
-strategy has versions, counted from 1, and a version has a name, a sentence about it and a
-rule. `learned-odds@2` names a version everywhere: in the commands, on the pages and in the
-tests.
+strategy has strategy versions, counted from 1, and each one has a name, a sentence about it
+and a rule. `learned-odds@2` names a strategy version everywhere: in the commands, on the
+pages and in the tests.
 
-- **A new idea is a new version**, added at the end. Never change the rule of a version that
-  exists: its results would then belong to something else.
+- **A new idea is a new strategy version**, added at the end. Never change the rule of one
+  that exists: its results would then belong to something else.
 - **What is in it** earned something in at least one of its tests, or could not be tested
-  yet and says so. A version that only ever lost is taken out. The numbers of removed
-  versions are not used again.
+  yet and says so. A strategy version that only ever lost is taken out. The numbers of
+  removed ones are not used again.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
 - **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
   `packages/core/src/bot.ts`. `docs/bot.md` says when a bot takes it.
 
-`versionOf(rule)` finds the version that a rule belongs to, whatever its size.
+`versionOf(rule)` finds the strategy version that a rule belongs to, whatever its size.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
-`packages/live` follows every version on Kalshi's prices. `docs/architecture.md` says how.
+`packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
+says how.
+
+## How a rule buys
+
+The `order` of a rule says how it buys. A strategy version of the catalog that does not buy
+in the plain way says so in its name, in the words below.
+
+- **Buys at once, at the price it saw** (`{ kind: "take", maxSlippage: 0 }`). The order asks
+  for the price that the rule saw and for no more, so it buys nothing when that price is
+  gone by the time the order arrives. It is the right one when a worse price is not worth
+  paying.
+- **Pays up to 10¢ more** (`maxSlippage: 10`, or any other number of cents). The order may
+  pay that much more than the price it saw, never more than the highest price of the rule's
+  price filter, and it pays what is offered when it arrives. It is the right one when the
+  signals whose price moves on the way are the ones to have.
+- **Pays up to the edge** (`upTo: "edge"`, with `maxSlippage: 0`). The order may pay up to
+  the highest price that still leaves the edge the rule needs after the fee. It is the right
+  one for a rule that must never pay a price at which its odds see no edge, and it misses a
+  signal whose price runs past that.
+- **Bids first** (`bidFirst: 5`, in seconds, for a rule that buys in turns). The order waits
+  at the best bid for that long as a bid that cannot trade at once, then buys what is left
+  at once with the limit that the turn decided, without a new look at the signal. It is the
+  right one when part of the contracts can be had at the bid, where they cost less.
+- **Waits** (`{ kind: "wait" }`). The order is a bid at or above the best bid that stays
+  until it fills, its time is over or Bitcoin moves against it. It is the right one for a
+  rule that should never pay the price on offer, and it buys only when somebody sells to it.
+
+An order that buys at once ends by itself within four seconds. The bid of a rule that bids
+first ends at most a second after its wait, and what follows it has to be sent five seconds
+before the next turn.
+
+A rule that bids first needs engine 3, and one that pays up to the edge needs engine 2. A
+bot with an older engine would refuse the rule and end its run, so it is never given one:
+"Strategy versions" above says how.
 
 ## The results of a strategy
 
@@ -164,6 +221,27 @@ is zero, with a reason, only when not one contract fits.
 
 It asks `checkOrder`, so there is one place that knows the limits. `checkOrder` is still
 the last gate, and looks at every order before it leaves.
+
+## Size and the book
+
+The room that an order has above the price it saw is for a price that has moved on the way.
+It is not a way to buy size: a large order would walk up the book and pay that room for
+most of its contracts. So the bot holds the size of an order that buys at once against the
+book (`withinBook` in `packages/core/src/rules/within-book.ts`):
+
+- The order never asks for more than the book offers at prices that the rule still buys at.
+  That is up to the order's limit, and for a rule that goes by an edge no further than the
+  highest price that still leaves that edge after the fee.
+- The price that the rule saw always counts. The order's limit stays what the rule says.
+- The book counts when its best price is the price that the rule saw. Without such a book
+  the size that the quote names at that price counts. Without either, nothing is held back.
+- The answer is in whole contracts. When less than one is offered, the rule buys nothing in
+  that turn.
+
+A rule that bids first bids for that size too, so what follows the bid never asks for more.
+An order that waits takes nothing from the book and keeps its size. So does a run that
+counts as proof: its checksum names its size. A backtest has no book and leaves the size as
+it is.
 
 ## Strategies and packages
 

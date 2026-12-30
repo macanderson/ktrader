@@ -2,6 +2,8 @@ import { DEFAULT_LIMITS } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import {
+  isLossShare,
+  isShareText,
   LIMIT_FIELDS,
   type LimitField,
   limitsProblem,
@@ -10,6 +12,11 @@ import {
   limitWords,
   parseLimit,
   parseLimits,
+  parseShare,
+  shareProblem,
+  shareText,
+  shareWords,
+  SUMS_ONLY,
 } from "./limits"
 
 const field = (key: LimitField["key"]): LimitField => {
@@ -87,6 +94,7 @@ describe("the form of limits", () => {
     expect(parseLimits(limitTexts(DEFAULT_LIMITS))).toEqual({
       ok: true,
       limits: DEFAULT_LIMITS,
+      shares: {},
     })
   })
 
@@ -113,7 +121,7 @@ describe("the form of limits", () => {
     }
     const texts = limitTexts(limits)
     expect(texts).toMatchObject({ maxDailyLoss: "", maxOrderContracts: "" })
-    expect(parseLimits(texts)).toEqual({ ok: true, limits })
+    expect(parseLimits(texts)).toEqual({ ok: true, limits, shares: {} })
     expect(parseLimits(texts, false)).toEqual({
       ok: false,
       problems: {
@@ -123,6 +131,127 @@ describe("the form of limits", () => {
     })
     // A zero is a mistake and never means "no limit".
     expect(parseLimits({ ...texts, maxDailyLoss: "0" }).ok).toBe(false)
+  })
+})
+
+describe("an amount as a share of the account", () => {
+  it("is told from a sum by its percent sign", () => {
+    expect(isShareText("5%")).toBe(true)
+    expect(isShareText(" 12.5 % ")).toBe(true)
+    expect(isShareText("5")).toBe(false)
+    expect(isShareText("$5")).toBe(false)
+    expect(isShareText("")).toBe(false)
+  })
+
+  it.each([
+    ["5%", 0.05],
+    [" 20 % ", 0.2],
+    ["12.5%", 0.125],
+    ["0.01%", 0.0001],
+    ["100%", 1],
+    // A float would make this 0.07000000000000001.
+    ["7%", 0.07],
+  ])("reads %j as %d", (typed, share) => {
+    expect(parseShare(typed)).toEqual({ share })
+  })
+
+  it.each([
+    ["%", "Enter a number."],
+    ["five%", "Enter a number, such as 25 or 2.5."],
+    ["0%", "Enter at least 0.01%."],
+    ["-5%", "Enter at least 0.01%."],
+    ["100.01%", "Enter at most 100%."],
+    ["0.005%", "Enter at most 2 digits after the point."],
+  ])("says what is wrong with %j", (typed, problem) => {
+    expect(parseShare(typed)).toEqual({ problem })
+  })
+
+  it("is shown the way it can be typed back", () => {
+    for (const share of [0.0001, 0.05, 0.07, 0.125, 0.29, 0.3333, 1]) {
+      expect(parseShare(shareText(share))).toEqual({ share })
+    }
+    expect(shareText(0.05)).toBe("5%")
+    expect(shareText(0.125)).toBe("12.5%")
+    expect(shareText(1)).toBe("100%")
+  })
+
+  it("says what it is a share of", () => {
+    expect(shareWords("maxTrade", 0.1)).toBe("10% of the account")
+    expect(shareWords("maxMarketLoss", 0.05)).toBe("5% of the account")
+    expect(shareWords("maxDailyLoss", 0.2)).toBe(
+      "20% of the account when the day began"
+    )
+    expect(shareWords("maxTotalLoss", 0.5)).toBe(
+      "50% of the account when the run began"
+    )
+    expect(shareWords("maxDrawdown", 0.25)).toBe(
+      "25% of the account at its best point"
+    )
+  })
+
+  it("can stand for a loss limit, and for no other limit", () => {
+    expect(LIMIT_FIELDS.filter((one) => isLossShare(one.key))).toEqual([
+      field("maxMarketLoss"),
+      field("maxOpenLoss"),
+      field("maxDailyLoss"),
+      field("maxTotalLoss"),
+      field("maxDrawdown"),
+    ])
+  })
+
+  it("takes the place of the sum in the form and comes back from it", () => {
+    const limits = { ...DEFAULT_LIMITS, maxDailyLoss: null, maxDrawdown: null }
+    const shares = { maxDailyLoss: 0.2, maxDrawdown: 0.125 }
+    const texts = limitTexts(limits, shares)
+    expect(texts).toMatchObject({ maxDailyLoss: "20%", maxDrawdown: "12.5%" })
+    expect(parseLimits(texts, true, true)).toEqual({
+      ok: true,
+      limits,
+      shares,
+    })
+    // The share counts and the sum of the same name does not, so the form shows the share.
+    expect(limitTexts(DEFAULT_LIMITS, { maxDailyLoss: 0.2 }).maxDailyLoss).toBe(
+      "20%"
+    )
+  })
+
+  it("is a mistake where the bot reads sums only, and for a limit that is no amount of money", () => {
+    const texts = limitTexts(DEFAULT_LIMITS)
+    expect(parseLimits({ ...texts, maxDailyLoss: "20%" })).toEqual({
+      ok: false,
+      problems: { maxDailyLoss: SUMS_ONLY },
+    })
+    expect(parseLimits({ ...texts, maxOpenOrders: "20%" }, true, true)).toEqual(
+      {
+        ok: false,
+        problems: { maxOpenOrders: "Enter a number, such as 25 or 2.5." },
+      }
+    )
+    expect(parseLimits({ ...texts, maxDailyLoss: "0%" }, true, true)).toEqual({
+      ok: false,
+      problems: { maxDailyLoss: "Enter at least 0.01%." },
+    })
+  })
+
+  it.each([
+    [0.05, null],
+    [1, null],
+    [0.0001, null],
+    [0.07, null],
+    [0, "no"],
+    [1.0001, "no"],
+    [-0.5, "no"],
+    [0.00005, "no"],
+    [Number.NaN, "no"],
+    ["5%", "no"],
+    [null, "no"],
+  ])("checks %j when it arrives over the network", (value, problem) => {
+    const said = shareProblem(value)
+    if (problem === null) expect(said).toBeNull()
+    else
+      expect(said).toBe(
+        "Enter a share of the account from 0.01% to 100%, with at most 2 digits after the point."
+      )
   })
 })
 

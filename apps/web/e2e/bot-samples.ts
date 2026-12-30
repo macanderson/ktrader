@@ -19,12 +19,17 @@ import {
   type BotStatus,
   type BotMoney,
   type BotStatusDetails,
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
   defaultPlan,
+  type EdgeStatus,
+  type EdgeTally,
+  edgeSentence,
   type EquityPoint,
   type Fill,
   type Order,
   planFor,
+  readEdge,
   type RiskLimits,
   ruleChecksum,
   type SignalEntry,
@@ -171,6 +176,30 @@ const REAL_SETTINGS: { money: BotMoney; limits: RiskLimits } = {
     minSecondsToClose: 5,
   },
 }
+
+/**
+ * What the sample bot measured of its strategy. The numbers are made up: 200
+ * settled orders of 5 contracts each made $10.00, where the strategy expected
+ * $40.00 of them. With the strategy's own estimate counted in, that is 88% of
+ * the edge.
+ */
+const SAMPLE_TALLY: EdgeTally = {
+  ts: BOT_SAMPLE_NOW,
+  orders: 200,
+  contracts: 1_000,
+  expected: 8 * DOLLAR,
+  made: 2 * DOLLAR,
+  expectedMoney: 40 * DOLLAR,
+  madeMoney: 10 * DOLLAR,
+}
+const MEASURED = readEdge(SAMPLE_TALLY, BOT_SAMPLE_NOW, DEFAULT_EDGE)
+
+/** What a bot says about it. Only a size by the edge follows the measured edge. */
+const measuredEdge = (follows: boolean): EdgeStatus => ({
+  ...MEASURED,
+  follows,
+  sentence: edgeSentence(MEASURED, follows),
+})
 
 const windowClosing = (closeTs: number): string =>
   formatMarket({ series: "KXBTC15M", closeTs, strike: { kind: "updown" } })
@@ -554,14 +583,24 @@ const RUNNING: BotStatus & BotStatusDetails = {
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
   strategy: bodyHash(defaultPlan().rule),
   openEnds: true,
+  shares: true,
+  // The cash, and what is open at what it cost.
+  worth: 995_750_000,
+  edge: measuredEdge(true),
 }
 
-/** An older bot: it says nothing about money settings or open ends, because it does not know them. */
+/**
+ * An older bot: it says nothing about money settings, open ends, shares of the
+ * account or the measured edge, because it does not know them.
+ */
 const {
   money: _money,
   paperOpenedTs: _openedTs,
   strategy: _strategy,
   openEnds: _openEnds,
+  shares: _shares,
+  worth: _worth,
+  edge: _edge,
   ...OLDER
 } = RUNNING
 const OFF: BotStatus = {
@@ -588,7 +627,11 @@ const REAL_OFF: BotStatus & BotStatusDetails = {
   ...REAL_SETTINGS,
   strategy: null,
   openEnds: true,
+  shares: true,
   cash: 412_380_000,
+  worth: 412_380_000,
+  // Nothing is measured while no strategy is on duty.
+  edge: null,
 }
 
 const noAnswer = (): Promise<never> =>
@@ -758,6 +801,9 @@ async function writeScene(
       feesTotal: 610_000,
       drawdown: 6_460_000,
       positions: RUNNING.positions,
+      worth: 416_080_000,
+      // Each trade is for 10 contracts there, so no stake follows the measured edge.
+      edge: measuredEdge(false),
     })
   }
   if (scene === "proof") {
@@ -780,8 +826,11 @@ async function writeScene(
       rule: { checksum, counted: true },
       limits: PAPER_RUN_LIMITS,
       money: null,
+      // The size in the rule trades, so there is no stake to follow anything.
+      edge: null,
       paperOpenedTs: begun,
       cash: PAPER_RUN.bankroll + 310 * DOLLAR,
+      worth: PAPER_RUN.bankroll + 310 * DOLLAR,
       atRisk: 0,
       pnlToday: 45 * DOLLAR,
       pnlTotal: 310 * DOLLAR,

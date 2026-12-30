@@ -33,6 +33,7 @@ import type { Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
+import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
 import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
@@ -142,6 +143,9 @@ export interface BotControl {
    */
   clearedOrders: string[]
 }
+
+/** A part of the commands that the owner chose, and that a damaged document takes with it. */
+export type OwnChoice = "plan" | "money" | "limits"
 
 /** Which exchange the bot's process is connected to. */
 export interface BotSwitches {
@@ -264,9 +268,19 @@ export function probeAnswers(rule: Rule): unknown[][] {
   return answers
 }
 
-/** Why a plan cannot be traded as it is. Null when it can. */
-export function planProblem(plan: BotPlan | null): string | null {
+/**
+ * Why a plan cannot be traded as it is. Null when it can.
+ *
+ * @param engine The engine of the code that would trade it. A rule that needs a newer one is never started: this code would trade it as if what is new were not there.
+ */
+export function planProblem(
+  plan: BotPlan | null,
+  engine: number = ENGINE_VERSION
+): string | null {
   if (plan === null) return "No strategy is chosen."
+  const needed = Math.max(...rulesOf(plan).map(engineNeeded))
+  if (needed > engine)
+    return `This strategy needs engine ${needed}, and this version has engine ${engine}. Update the bot first.`
   if (plan.kind === "set") return setProblem(plan.legs)
   if (!plan.counted) return null
   const checksum = checksumLike(plan.checksum ?? "", plan.rule)
@@ -810,6 +824,8 @@ export interface BotStatusDetails {
   edge?: EdgeStatus | null
   /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
   sets?: boolean
+  /** The engine that it has: `ENGINE_VERSION` of its code. A bot that leaves this out has the first one. It refuses a rule that needs a newer one, so the web app asks `engineGap` first. */
+  engine?: number
   /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
   legs?: LegStatus[]
 }

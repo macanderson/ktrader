@@ -76,6 +76,17 @@ describe("readBody", () => {
     expect(readBody(old)).toEqual({ ok: true, body: old })
   })
 
+  it("reads a body that names the numbers behind its odds, and keeps its hash", () => {
+    const nightly = {
+      ...body,
+      entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+    }
+    expect(readBody(nightly)).toEqual({ ok: true, body: nightly })
+    const stored: unknown = JSON.parse(JSON.stringify(nightly))
+    const read = readBody(stored)
+    expect(read.ok && contentHash(read.body)).toBe(contentHash(nightly))
+  })
+
   it("keeps a field that it does not know", () => {
     const newer = { ...body, later: 1 }
     expect(readBody(newer)).toEqual({ ok: true, body: newer })
@@ -104,6 +115,14 @@ describe("readBody", () => {
       "a limit that nobody knows",
       { ...body, order: { kind: "take", maxSlippage: 0, upTo: "price" } },
       "order.upTo",
+    ],
+    [
+      "numbers that nobody knows",
+      {
+        ...body,
+        entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "weekly" },
+      },
+      "entry.numbers",
     ],
   ])("refuses %s", (_name, stored, field) => {
     const read = readBody(stored)

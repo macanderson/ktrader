@@ -5,11 +5,12 @@ import {
   knowsMoney,
   knowsOpenEnds,
   moneyOf,
+  ruleOf,
   runPnl,
   usesMoney,
 } from "@ktrader/core/bot"
 import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
-import { accountValue } from "@ktrader/core/money"
+import { accountValue, DEFAULT_MONEY } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -56,19 +57,27 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
-import { settingsNow, sizingWords } from "@/app/bot/money"
+import { LIMIT_FIELDS } from "@/app/bot/limits"
+import {
+  boundWords,
+  nextTrades,
+  settingsNow,
+  sizingWords,
+  worthOf,
+} from "@/app/bot/money"
+import { NextTrades } from "@/app/bot/next-trade"
 import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { ChangeSettings } from "@/app/bot/settings"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import {
-  askedWords,
   checkWords,
   commandWords,
+  edgeWords,
   headline,
   limitChangeWords,
+  limitLine,
   logWords,
   MODE_WORDS,
   momentWords,
@@ -232,6 +241,7 @@ export function BotView({
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
+                <MeasuredEdge reading={reading} />
                 <Strategy reading={reading} />
               </div>
               <div className="grid min-w-0 content-start gap-10">
@@ -1025,9 +1035,14 @@ function Settings({
   onCommand: SendCommand
 }) {
   if (!usesMoney(reading.control)) return null
-  const { money } = settingsNow(reading)
+  const { money, limits } = settingsNow(reading)
   const size = sizingWords(money.sizing)
+  const least = boundWords("minTrade", money, "None")
+  const most = boundWords("maxTrade", money, "No cap")
   const isKnown = knowsMoney(reading.status)
+  // What the sizes are worked out from. Null while nobody knows it: real money that the bot has not read yet.
+  const worth = worthOf(reading)
+  const rule = ruleOf(reading.control)
   return (
     <Panel
       title="Trading settings"
@@ -1051,13 +1066,13 @@ function Settings({
             <StatTile label="Trade size" value={size.value} note={size.note} />
             <StatTile
               label="Smallest trade"
-              value={money.minTrade === 0 ? "None" : dollars(money.minTrade)}
+              value={least.value}
+              note={least.note}
             />
             <StatTile
               label="Largest trade"
-              value={
-                money.maxTrade === null ? "No cap" : dollars(money.maxTrade)
-              }
+              value={most.value}
+              note={most.note}
             />
           </StatRow>
           {reading.control.money === null && (
@@ -1065,10 +1080,64 @@ function Settings({
               These apply from the next start.
             </p>
           )}
+          <div className="grid gap-2">
+            <h3 className="eyebrow text-muted-foreground">
+              The next trade with these settings
+            </h3>
+            <NextTrades
+              trades={nextTrades(
+                money,
+                limits,
+                worth ?? DEFAULT_MONEY.bankroll,
+                rule,
+                reading.status?.edge?.share
+              )}
+              rule={rule}
+              first={worth === null ? "An account of" : "The account now"}
+            />
+          </div>
         </div>
       ) : (
         <OldBot problem={OLD_BOT} commit={reading.commit} />
       )}
+    </Panel>
+  )
+}
+
+/**
+ * How much of the edge that the strategy expected its own trades brought in, and
+ * what that does to the stakes. Nothing where the size in the rule trades.
+ */
+function MeasuredEdge({ reading }: { reading: BotReading }) {
+  const words = edgeWords(reading)
+  if (words === null) return null
+  return (
+    <Panel
+      title="Measured edge"
+      description="What the strategy's own trades made, held against what it expected of them"
+    >
+      <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
+        {words.figures.length > 0 && (
+          <StatRow>
+            {words.figures.map(({ label, value, note, amount }) => (
+              <StatTile
+                key={label}
+                label={label}
+                value={value}
+                note={note}
+                direction={
+                  amount === undefined ? undefined : directionOf(amount)
+                }
+              />
+            ))}
+          </StatRow>
+        )}
+        <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
+          {words.lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      </div>
     </Panel>
   )
 }
@@ -1083,7 +1152,6 @@ function Limits({
   onCommand: SendCommand
 }) {
   const { status, control } = reading
-  const inForce = status?.limits ?? control.limits
   // An older bot has ceilings of its own.
   const isAlone =
     knowsOpenEnds(status) ||
@@ -1108,8 +1176,7 @@ function Limits({
     >
       <dl className={ROWS}>
         {LIMIT_FIELDS.map((field) => {
-          const value = inForce[field.key]
-          const asked = askedWords(reading, field)
+          const { value, note } = limitLine(reading, field)
           return (
             <div
               key={field.key}
@@ -1117,12 +1184,10 @@ function Limits({
             >
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="text-right">
-                <span className="figure font-medium">
-                  {value === null ? NO_LIMIT : limitWords(field, value)}
-                </span>
-                {asked !== null && (
+                <span className="figure font-medium">{value}</span>
+                {note !== null && (
                   <span className="block text-xs text-muted-foreground tabular-nums">
-                    {asked}
+                    {note}
                   </span>
                 )}
               </dd>
@@ -1145,7 +1210,9 @@ function Strategy({ reading }: { reading: BotReading }) {
       {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
       {!isChosen && (
         <p className="text-ui text-muted-foreground">
-          Nothing is assigned yet, so the first start takes this one.
+          {reading.lost?.includes("plan")
+            ? "This is the standard strategy. The one that you chose is lost, so assign it again."
+            : "Nothing is assigned yet, so the first start takes this one."}
         </p>
       )}
       {other !== null && (

@@ -1,12 +1,13 @@
 /**
  * Log lines for whoever runs the bot: one JSON object on each line, with one plain
- * sentence in it. Never a key.
+ * sentence in it. Never a key: every message goes through `redact`.
  *
  * {"ts":"2026-12-28T15:00:00.000Z","level":"warn","event":"prices","botId":"owner","runId":null,"message":"..."}
  */
 import type { LiveEvent } from "@ktrader/core"
 
 import type { FiveTimes } from "./order-times"
+import { redact } from "./redact"
 
 export type Level = "info" | "warn" | "error"
 
@@ -17,6 +18,8 @@ export type LogEvent =
   | "bot_told_to_stop"
   | "lease_taken"
   | "lease_waiting"
+  | "lease_abandoned"
+  | "clock_set_back"
   | "lease_lost"
   | "lease_released"
   | "shift_ending"
@@ -58,6 +61,7 @@ export type LogEvent =
   | "books_not_copied"
   | "books_recovered"
   | "unhandled"
+  | "crashed"
 
 export interface LogAbout {
   event: LogEvent
@@ -65,6 +69,8 @@ export interface LogAbout {
   runId?: string | null
   /** For `order_times`: the five moments of one order, in epoch milliseconds. */
   times?: FiveTimes
+  /** More for whoever looks for the cause, such as where in the code it went wrong. Only in the log. */
+  detail?: string
 }
 
 export type Log = (level: Level, message: string, about: LogAbout) => void
@@ -80,16 +86,24 @@ export const jsonLog =
     botId: () => string | null,
     write: (line: string) => void = toStandardOutput
   ): Log =>
-  (level, message, { event, runId = null, times }) => {
+  (level, message, { event, runId = null, detail, times }) => {
     const ts = new Date(now()).toISOString()
-    const about = { event, botId: botId(), runId, message }
-    const line = { ts, level, ...about, ...(times && { times }) }
+    const line = {
+      ts,
+      level,
+      event,
+      botId: botId(),
+      runId,
+      message: redact(message),
+      ...(detail !== undefined && { detail: redact(detail) }),
+      ...(times && { times }),
+    }
     write(`${JSON.stringify(line)}\n`)
   }
 
-/** What went wrong, as one sentence. */
+/** What went wrong, as one sentence without a key in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+  redact(error instanceof Error ? error.message || error.name : String(error))
 
 /** The same words, ending like a sentence. */
 export const sentence = (text: string): string =>

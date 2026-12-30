@@ -1,6 +1,8 @@
 import {
   type BotStatus,
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
   planFor,
   type Order,
@@ -17,6 +19,7 @@ import {
 import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { findVersion } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
@@ -25,6 +28,7 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  notePayouts,
   readBotControl,
   saveBotHistory,
   saveRule,
@@ -33,6 +37,8 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
+import { copyPayouts } from "@ktrader/db/payouts"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
@@ -40,7 +46,13 @@ import type { BotCommand, BotReading } from "../../bot/api"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { lostOrders } from "../../bot/reading"
 import type { BotOwner } from "../../bot/side"
-import { checkWords, headline, isSilent, type Reported } from "../../bot/words"
+import {
+  checkWords,
+  headline,
+  isSilent,
+  oldForStrategy,
+  type Reported,
+} from "../../bot/words"
 import { commandsName, readCommands } from "./audit"
 import {
   type BotTools,
@@ -641,6 +653,65 @@ describe("a command", () => {
     expect((await readBotControl(real.store, owner)).problem).toBe("missing")
   })
 
+  it("saves shares of the account and the setting for the measured edge for a bot that reads them", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, { ...REPORT, shares: true })
+    const shares = { minTrade: 0.01, maxTrade: 0.1, maxDailyLoss: 0.2 }
+    const edge = { follows: false, priorOrders: 250, halfLifeDays: 7 }
+    const { reading } = valueOf(
+      await sendCommand(tools, setMoney({ shares, edge }))
+    )
+    expect(reading.control.money).toMatchObject({ ...SETTINGS, shares, edge })
+    // With real money too, and before any bot has reported: nobody has to read them yet.
+    const real = bench(REAL)
+    const sent = setMoney({ bankroll: 0, shares, edge: DEFAULT_EDGE })
+    expect(
+      valueOf(await sendCommand(real, sent)).reading.control.money
+    ).toMatchObject({ shares, edge: DEFAULT_EDGE })
+  })
+
+  it.each([[{ shares: { maxTrade: 0.1 } }], [{ edge: DEFAULT_EDGE }]])(
+    "never writes %j for a bot that reads sums only, which would take the commands for damaged",
+    async (newer) => {
+      const tools = bench()
+      // This bot reads money settings, and says nothing of shares.
+      await writeBotStatus(tools.store, owner, REPORT)
+      const answer = await sendCommand(tools, setMoney(newer))
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "old_bot" },
+      })
+      expect(!answer.ok && answer.refusal.error).toBe(
+        "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
+      )
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+      // The same settings as sums are saved.
+      valueOf(await sendCommand(tools, setMoney()))
+    }
+  )
+
+  it.each([
+    [{ shares: { maxTrade: 1.5 } }, "Largest trade: Enter a share"],
+    [{ shares: { other: 0.1 } }, "is no amount that can be a share"],
+    [{ shares: { minTrade: 0.2, maxTrade: 0.1 } }, "below the smallest"],
+    [{ edge: { follows: true } }, "measured edge is incomplete"],
+    [
+      { edge: { ...DEFAULT_EDGE, halfLifeDays: 0 } },
+      "Days until a result counts half",
+    ],
+  ])("refuses the newer money settings %j", async (changes, says) => {
+    const tools = bench()
+    const answer = await sendCommand(tools, setMoney(changes))
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_money" },
+    })
+    expect(!answer.ok && answer.refusal.error).toContain(says)
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
   it("never writes money settings for a bot that cannot read them", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, STATUS)
@@ -724,10 +795,11 @@ describe("a command", () => {
     const other = valueOf(
       await sendCommand(tools, { kind: "arm", forMs: HOUR })
     )
+    // A new paper account, with what a new account starts with.
     expect(other.reading.control).toMatchObject({
       enabled: true,
       plan: defaultPlan(),
-      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+      money: { ...DEFAULT_MONEY, openedTs: tools.clock.now },
       armedUntil: tools.clock.now + HOUR,
     })
   })
@@ -768,7 +840,7 @@ describe("a command", () => {
     expect(reading.control).toMatchObject({
       enabled: true,
       plan: planFor(FAVORITES),
-      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+      money: { ...DEFAULT_MONEY, openedTs: tools.clock.now },
     })
   })
 
@@ -839,6 +911,84 @@ describe("a command", () => {
         await sendCommand(tools, { kind: "assign", strategy })
       ).toMatchObject({ ok: false, status: 400 })
     expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("assigns no strategy that the bot's engine cannot trade, and says to update the bot first", async () => {
+    const tools = bench()
+    const bidsFirst = findVersion("learned-odds@6")?.rule ?? LEARNED_ODDS
+    const command = { kind: "assign", strategy: "version:learned-odds@6" }
+    // A bot that does not say which engine it has is from before there was a second one.
+    await writeBotStatus(tools.store, owner, REPORT)
+    const words = oldForStrategy({ needed: 3, has: 1 })
+    expect(words).toBe(
+      'This strategy needs engine 3, and the bot on your server has engine 1. Update the bot first with "Move both bots" on the Bot page, then try again.'
+    )
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot", error: words },
+    })
+    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+    // What every engine can read is still assigned to it.
+    expect(
+      valueOf(await sendCommand(tools, ASSIGN)).reading.control.plan
+    ).toEqual(planFor(FAVORITES))
+    // An engine that is too old gets the same answer as one that says nothing.
+    await writeBotStatus(tools.store, owner, { ...REPORT, engine: 2 })
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      refusal: {
+        reason: "old_bot",
+        error: oldForStrategy({ needed: 3, has: 2 }),
+      },
+    })
+    await writeBotStatus(tools.store, owner, {
+      ...REPORT,
+      engine: ENGINE_VERSION,
+    })
+    expect(
+      valueOf(await sendCommand(tools, command)).reading.control.plan
+    ).toEqual(planFor(bidsFirst))
+  })
+
+  it("assigns any strategy while no bot has reported", async () => {
+    const tools = bench()
+    const bidsFirst = findVersion("learned-odds@6")?.rule ?? LEARNED_ODDS
+    const answer = await sendCommand(tools, {
+      kind: "assign",
+      strategy: "version:learned-odds@6",
+    })
+    expect(valueOf(answer).reading.control.plan).toEqual(planFor(bidsFirst))
+  })
+
+  it("starts no bot on a strategy that its engine cannot trade", async () => {
+    const tools = bench()
+    // Assigned while no bot had reported. Then an older bot reports.
+    await sendCommand(tools, {
+      kind: "assign",
+      strategy: "version:learned-odds@6",
+    })
+    await writeBotStatus(tools.store, owner, { ...REPORT, openEnds: true })
+    const start = { kind: "arm", forMs: 4 * HOUR }
+    expect(await sendCommand(tools, start)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error: oldForStrategy({ needed: 3, has: 1 }),
+      },
+    })
+    expect((await readBotControl(tools.store, owner)).control.enabled).toBe(
+      false
+    )
+    await writeBotStatus(tools.store, owner, {
+      ...REPORT,
+      openEnds: true,
+      engine: ENGINE_VERSION,
+    })
+    expect(
+      valueOf(await sendCommand(tools, start)).reading.control.enabled
+    ).toBe(true)
   })
 
   it("begins another 90-day run when the last one is over", async () => {
@@ -1002,18 +1152,26 @@ describe("a command", () => {
     valueOf(await sendCommand(real, { kind: "stop" }))
   })
 
-  it("starts real money at 10 contracts an order and 60 dollars a day", async () => {
+  it("starts real money at half of the Kelly stake, with no limit that is an amount of money", async () => {
     const real = bench(REAL)
     await writeBotStatus(real.store, REAL, REAL_BOT)
-    const before = valueOf(await readBot(real)).control.limits
-    expect(before).toMatchObject({
-      maxOrderContracts: 10,
-      maxDailyLoss: 60_000_000,
+    const before = valueOf(await readBot(real)).control
+    expect(before).toMatchObject({ money: REAL_MONEY, limits: REAL_LIMITS })
+    expect(before.money?.sizing).toEqual({ kind: "kelly", fraction: 0.5 })
+    expect(before.limits).toMatchObject({
+      maxOrderContracts: null,
+      maxMarketLoss: null,
+      maxOpenLoss: null,
+      maxDailyLoss: null,
       maxTotalLoss: null,
       maxDrawdown: null,
     })
+    // A start changes none of it.
     const armed = valueOf(await sendCommand(real, { kind: "arm", forMs: HOUR }))
-    expect(armed.reading.control.limits).toEqual(before)
+    expect(armed.reading.control).toMatchObject({
+      money: before.money,
+      limits: before.limits,
+    })
   })
 
   it.each([
@@ -1651,6 +1809,79 @@ describe("the history", () => {
     expect(history.log.state).toBe("ready")
     expect(history.commands).toEqual({ state: "ready", entries: [] })
   })
+
+  it.each([
+    ["with the table of payouts", MIGRATIONS],
+    [
+      "before that table is there",
+      MIGRATIONS.filter(({ tag }) => tag < "0011"),
+    ],
+  ])(
+    "shows a trade as settled at what it paid, %s",
+    async (_name, migrations) => {
+      const database = await openTestDatabase()
+      try {
+        await ensureSchema(database.db, migrations)
+        const ticker = "KXBTC15M-26DEC281415-15"
+        await saveBotHistory(database.db, owner, {
+          run: {
+            id: "run-1",
+            mode: "paper",
+            plan: defaultPlan(),
+            limits: DEFAULT_LIMITS,
+            limitChanges: [],
+            startedTs: NOW - HOUR,
+            updatedTs: NOW,
+            endedTs: null,
+            stopReason: null,
+            pnl: 0,
+            fees: 0,
+          },
+          // Ten contracts of YES at 30 cents, with a fee of 15 cents.
+          fills: [
+            {
+              id: "fill",
+              orderId: "order",
+              clientId: "order",
+              ticker,
+              book: "bid",
+              price: 3_000,
+              qty: 1_000,
+              fee: 150_000,
+              ts: NOW - 20 * MINUTE,
+              maker: false,
+            },
+          ],
+        })
+        const tools = bench(owner, blobStore(), database.db)
+        const read = async () => valueOf(await readHistory(tools, ask)).record
+        expect(await read()).toMatchObject({
+          all: { trades: { settled: 0, waiting: 1 } },
+        })
+
+        await notePayouts(tools.store, [
+          {
+            ticker,
+            eventTicker: "KXBTC15M-26DEC281415",
+            seriesTicker: "KXBTC15M",
+            closeTs: NOW - 7 * MINUTE,
+            payout: 4_000,
+            settledTs: NOW - MINUTE,
+          },
+        ])
+        // Each contract brought 40 cents: ten cents more than it cost, less the fee.
+        const settled = {
+          state: "ready",
+          all: { trades: { settled: 1, waiting: 0, net: 850_000 } },
+        }
+        expect(await read()).toMatchObject(settled)
+        await copyPayouts(tools.store, database.db)
+        expect(await read()).toMatchObject(settled)
+      } finally {
+        await database.close()
+      }
+    }
+  )
 
   it("lists every order of a run with its reason, newest first, a page at a time", async () => {
     const database = await openTestDatabase()

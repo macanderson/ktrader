@@ -24,21 +24,20 @@ import { learnFrom, trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
 import { impliedOdds, paidFor } from "../market"
-import type { FeeSchedule } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
-import { feeOnFill, STANDARD_FEES } from "../risk/account"
+import type { BookSide } from "../orders"
+import { feeOnFill } from "../risk/account"
 import type { Rule } from "../rule"
-import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 import { newYorkDay } from "../time"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
-import { backtestProblem, replayRun } from "./backtest"
+import { backtestProblem, replayRun, runSettings } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
-import { priceIsGone } from "./gone"
-import { replayMarket } from "./replay"
-import type { Fit, ReplaySettings } from "./replay"
+import { offeredAt } from "./gone"
+import { replayMarket, startReplay } from "./replay"
+import type { ReplaySettings } from "./replay"
 import { joinDays, summarize, summarizeDays, tallyDays } from "./stats"
 import type { DayTally } from "./stats"
 
@@ -99,12 +98,13 @@ const compare = <T extends string | number>(a: T, b: T): number =>
   a < b ? -1 : a > b ? 1 : 0
 
 /**
- * Trades other markets the way one run trades its own. `fitOf` can take orders
- * away in each of them: see `goneFor`.
+ * Trades other markets the way one run trades its own. With `missed` it is the
+ * hard case of the replay, and the orders that bought nothing there are added to
+ * `missed`: see `hardReplay`.
  */
 type Replay = (
   markets: readonly MarketBars[],
-  fitOf?: (market: MarketBars, fees: FeeSchedule) => Fit
+  missed?: MissedOrders
 ) => BacktestTrade[]
 
 /** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
@@ -119,31 +119,28 @@ function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
   if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
     throw new Error("The reaction time has to be zero or more.")
 
-  const settings: Omit<ReplaySettings, "trust" | "isQuiet"> = {
-    rule,
-    delayMs: reaction.delayMs,
-    fees: input.fees ?? STANDARD_FEES,
-    bands: input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
-  }
+  // What the run sets alike in every market, said once by the run itself.
+  const same = runSettings(input)
   // How far our own odds were trusted, night by night: learned from the real markets.
   const nights: Night[] = learnFrom(
     null,
     usesBlendedOdds(rule) ? known : []
   ).nights
-  const on: Replay = (markets, fitOf) => {
+  const on: Replay = (markets, missed) => {
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
     return markets
       .flatMap((market, i) => {
         const events = news[i] ?? []
-        const { trades } = replayMarket(market, {
-          ...settings,
+        const settings: ReplaySettings = {
+          ...same,
           trust: trustOn(nights, market.openTs),
           isQuiet: (ts) => isQuiet(events, ts),
-          ...(fitOf && { fit: fitOf(market, settings.fees) }),
-        })
-        return trades
+        }
+        return missed
+          ? hardReplay(market, settings, missed)
+          : replayMarket(market, settings).trades
       })
       .sort(
         (a, b) =>
@@ -702,7 +699,7 @@ export const withLaterFills = (
   },
 })
 
-/** Orders to get in that bought nothing, because the price they saw was gone. */
+/** Orders to get in at the very price they saw that bought nothing, because that price was gone. */
 export interface MissedOrders {
   orders: number
   qty: Qty
@@ -710,47 +707,66 @@ export interface MissedOrders {
   paper: Micros
 }
 
-/**
- * Takes away the orders of one market that find their price gone, and counts them.
- *
- * The replay prices an order on a straight line between two bars, and lets it miss
- * when that price is past its limit. Across a bar a second moves the line little,
- * so an order at the price it saw misses less often there than at the exchange.
- * `priceIsGone` is the other end: an order to get in that allows no more than the
- * price it saw buys nothing when the next price of the bars is beyond it, or when
- * nobody is left on that side. What it would have bought can be the best of a
- * rule's trades.
- *
- * The rule looks again later and may buy at the price of that moment. The hook can
- * only keep an order back, so this order never goes out: unlike an order that the
- * replay itself lets miss, it is none of the buys that a rule that buys in turns
- * may make. Orders that wait, orders with room and orders that get out of a trade
- * are left to the replay: with room an order pays the price on the replay's line,
- * which is the price that is there.
- */
-function goneFor(
-  market: MarketBars,
-  fees: FeeSchedule,
-  missed: MissedOrders
-): Fit {
-  const { openTs, stepMs, result } = market
-  return ({ book, price: limit, qty, postOnly }, ts, held) => {
-    const buysYes = book === "bid"
-    const getsOut = buysYes ? held.qty < 0 : held.qty > 0
-    if (postOnly || getsOut) return qty
-    // The last bar that had ended when the rule decided.
-    const bar = Math.floor((ts - openTs) / stepMs) - 1
-    if (!priceIsGone(market, book, limit, bar)) return qty
+/** An order to get in at the very price it saw, as it went out. */
+interface AtPriceSeen {
+  /** The name the replay knows it by. */
+  id: string
+  book: BookSide
+  limit: Price
+  qty: Qty
+}
 
-    // Only an order at the price it saw finds it gone, so its limit is that price.
+/**
+ * One market in the hard case of the replay, and what it missed there.
+ *
+ * Bars show that a price moved, not when. Inside a bar the replay lets no order
+ * miss for its price, so an order at the price it saw looks better there than it
+ * is. `gone: "by the next bar"` of the replay is the other end: such an order buys
+ * nothing where the next price of the bars is beyond it, or where nobody is left on
+ * that side (`priceIsGone`), as if every move had come before the order. What it
+ * would have bought can be the best of a rule's trades.
+ *
+ * The replay alone decides which order trades. The order goes out and misses, as
+ * the bot's order does: for a rule that buys in turns it was one of the buys, and
+ * the rule hears of it at its next look. This only keeps books. It writes down
+ * every order to get in at the price it saw as it goes out, and adds the ones that
+ * the replay never let trade to `missed`, with what they would have made at that
+ * price. Orders that wait, orders with room and orders that get out of a trade are
+ * not counted: with room an order pays the price that is there.
+ */
+function hardReplay(
+  market: MarketBars,
+  settings: ReplaySettings,
+  missed: MissedOrders
+): BacktestTrade[] {
+  const { openTs, stepMs, result } = market
+  const out: AtPriceSeen[] = []
+  const steps = startReplay(market, {
+    ...settings,
+    gone: "by the next bar",
+    fit: ({ clientId, book, price: limit, qty, postOnly }, ts, held) => {
+      const getsOut = book === "bid" ? held.qty < 0 : held.qty > 0
+      // The last bar that had ended when the rule decided.
+      const bar = Math.floor((ts - openTs) / stepMs) - 1
+      if (!postOnly && !getsOut && limit === offeredAt(market, book, bar))
+        out.push({ id: clientId, book, limit, qty })
+      return qty
+    },
+  })
+  while (steps.nextTs() !== null) steps.step()
+
+  const traded = new Set(steps.traded())
+  for (const { id, book, limit, qty } of out) {
+    if (traded.has(id)) continue
+    const buysYes = book === "bid"
     const paid = buysYes ? limit : PRICE_ONE - limit
     const got = paidFor(buysYes ? "yes" : "no", result)
     missed.orders += 1
     missed.qty += qty
     missed.paper +=
-      (got - paid) * qty - feeOnFill(book, limit, qty, fees, "taker")
-    return 0
+      (got - paid) * qty - feeOnFill(book, limit, qty, settings.fees, "taker")
   }
+  return steps.result().trades
 }
 
 /** A run in which every order is on its way for longer, and what it missed. */
@@ -762,18 +778,18 @@ export interface LaterFills {
 
 /**
  * The same run with every order reaching the exchange later, a second if not said
- * otherwise. An order to get in that allows no more than the price it saw buys
- * nothing where that price was gone by the next bar (`priceIsGone`): that is the
- * hard case, because bars show that a price moved and not when. An order with room
- * fills at the price that is there. The money of a run is left out, as in every
- * check.
+ * otherwise, in the hard case of the replay: an order to get in that allows no more
+ * than the price it saw buys nothing where that price was gone by the next bar
+ * (`hardReplay`). The run as it is stands at the other end, because bars show that
+ * a price moved and not when. An order with room fills at the price that is there.
+ * The money of a run is left out, as in every check.
  */
 export function laterFills(input: BacktestInput, laterMs = 1_000): LaterFills {
   const { own, on } = replayOf(
     withLaterFills({ ...input, account: undefined }, laterMs)
   )
   const missed: MissedOrders = { orders: 0, qty: 0, paper: 0 }
-  const trades = on(own, (market, fees) => goneFor(market, fees, missed))
+  const trades = on(own, missed)
   return { trades, missed }
 }
 

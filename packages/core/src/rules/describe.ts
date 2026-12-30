@@ -103,12 +103,16 @@ function filterWords(filters: Filters): FilterWords[] {
     .filter((words) => words !== null)
 }
 
+/** What a rule says about odds that are not worked out with the fixed numbers. */
+const NIGHTLY =
+  ", worked out with the numbers that are learned again each night"
+
 /* The parts */
 
 function entryPart(entry: Entry): string {
   switch (entry.kind) {
     case "edge":
-      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee`
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     case "price_move":
       return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
     case "bitcoin_move":
@@ -193,7 +197,7 @@ function entryWords(entry: Entry, market: RuleMarket): string {
   switch (entry.kind) {
     case "edge": {
       const odds = entry.odds === "blended" ? "the blended" : "ktrader's own"
-      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee`
+      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     }
     case "price_move": {
       const went = entry.stance === "follow" ? "rose" : "fell"

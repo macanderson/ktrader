@@ -18,8 +18,9 @@ import { TimeLeft } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { openCalls } from "@/lib/calls"
-import { useDesk, useLiveState } from "@/lib/live"
+import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { bitcoinPrice, hourAt, hourCloses, windowSpecs } from "@/lib/live/parts"
+import { offTitle } from "@/lib/live/problem-words"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
@@ -31,6 +32,7 @@ type Show = "picks" | "odds"
 /** Every hourly contract near the price, with room for both families and the hours after this one. */
 export function LevelsView({ setup }: { setup?: React.ReactNode }) {
   const state = useLiveState()
+  const problem = useProblem()
   const [closeTs, setCloseTs] = React.useState<number | null>(null)
   const [family, setFamily] = React.useState<Family>("above")
   const [show, setShow] = React.useState<Show>("picks")
@@ -48,7 +50,7 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
             icon={<LayersIcon />}
             title={
               state === "off"
-                ? "Live prices are not connected"
+                ? offTitle(problem)
                 : "No hourly contracts are open"
             }
             description="Each level Kalshi lists for the hour, from high to low: its price, ktrader's odds and the edge after fees on both sides."

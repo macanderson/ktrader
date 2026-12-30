@@ -119,6 +119,13 @@ not have arrived. A stop is carried out even when it cannot be written down, and
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
 
+A missing or damaged `control.json` reads as off. A damaged one also loses what the owner
+chose: the strategy, the trade size and the limits. Until each of them is saved again,
+`control.json` names the missing ones under `lost`, and a start is refused with a reason
+that the page shows. This is the same with real money and on paper, so a start never
+trades the standard settings in place of the owner's. A stop always works. The 90-day
+run can start as well, because it brings settings of its own.
+
 ### Commands
 
 The Bot page and the Strategies page call these functions of `@ktrader/db`. Each one
@@ -211,13 +218,20 @@ rule's size also trades while `money` is null.
 
 **An older bot.** A bot from before there were money settings, or from before a limit
 could be switched off, takes a document that has them for a damaged one and goes off. A
-bot says in its status what it knows (`money`, `openEnds`). For an older one the page
-writes nothing it cannot read, and shows the command that brings the bot to the commit
-the web app itself runs. An older web app reads newer documents and a newer list of
+bot says in its status what it knows (`money`, `openEnds`, and its `engine`). For an older
+one the page writes nothing it cannot read, and shows the command that brings the bot to
+the commit the web app itself runs. A strategy that needs a newer engine than the bot has
+is not assigned to it, and the bot is not started on one: the page says "Update the bot
+first", and `docs/strategies.md` says which engine a rule needs. An older web app reads newer documents and a newer list of
 commands as damaged too. So going back, put the bot back first and the web app after it.
 
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
 pay up to that much more for each contract. The limits count the highest price.
+
+After the stake comes the book. An order that buys at once never asks for more contracts
+than the book offers at prices that the rule still buys at, so a large stake does not walk
+up the book. "Size and the book" in `docs/strategies.md` says how. A run that counts as
+proof keeps the size in its rule.
 
 A bot that reads a new account and a new start at once ends the run and does not start
 another, because a start has to be newer than the end of the last run. So while a run
@@ -417,7 +431,12 @@ contract market, however many orders and runs went into it. The database adds up
 the fills of each market (`listTradeTallies`) and joins the result from the
 journal. `packages/core/src/records/bot-trades.ts` works out every figure from
 that, after fees. A trade without a result counts as waiting and is in no other
-figure. The break-even win rate is the share of trades that has to win for wins and
+figure. What a market paid that was settled between yes and no is not in the journal,
+which scores odds against the side that was right. The minute job notes it in
+`journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
+of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
+before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
+the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
 run that is chosen there. The newest 5,000 lines are read, one for
@@ -506,9 +525,9 @@ than the best bid. Without it positions are held to the result.
 - Kalshi can settle a market at a value between yes and no (`result: scalar`). Then
   each YES contract gets that value and each NO contract gets $1 less it, in the
   books, the limits, the edge tally and the backtests. Learning leaves such a market
-  out, because neither side was right. It gets no line in the journal either, so the
-  trade record on the Bot page counts its trade as waiting. If Kalshi names no value,
-  the log says so and the position stays until it does.
+  out, because neither side was right. The trade record shows the trade as settled at
+  that value. If Kalshi names no value, the log says so and the position stays until it
+  does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
   (`unknown_order`). The order stays in the books as open, and the bot stays
@@ -913,6 +932,23 @@ exchange again first.
 **Ends that follow the owner's money settings.** `total_loss` and `drawdown` do what the
 settings say: the bot switches itself off, and the owner starts it again. The loss limit
 of the day is a pause until midnight in New York.
+
+**Commands that cannot be read.** When the store does not answer, the bot goes by the
+last commands it read. It does the same when `control.json` has something in it that this
+version of the bot does not know, as after an update of the web app alone. `status.problem`
+then says: `The commands were saved in a form that this version of the bot cannot read.
+Update the bot's program. Until then it goes by the last commands it could read, and it
+still obeys a stop.` A stop in such a document is obeyed, because the switch is read on its
+own (`readBotSwitch`). A process that starts in that time decides nothing until it can
+read the commands: it ends no run and starts none.
+
+**A clock that is set back.** The bot waits between its reads of the commands, its saves
+and its signs of life. When the clock of its computer is set back, as a correction of a
+clock that ran ahead does, these waits move back with it (`clockSetBack` in the trader).
+The live log gets one line, `clock_set_back`. A process that waits for another one's lease
+does not go by the end that the lease names alone: a lease that nobody has renewed for a
+whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
+(`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
 
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when

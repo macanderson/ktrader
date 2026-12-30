@@ -16,13 +16,13 @@ import type { Viewer } from "@ktrader/db"
 import type { Check } from "@ktrader/db/check"
 import { connection } from "next/server"
 
-import { requireOwner, viewerWith } from "../app/owner"
+import { askingAccount, requireOwner, viewerWith } from "../app/owner"
 import type { Access } from "../app/owner"
 import { senderOf } from "../lib/owner/sender"
 
 import { networkAddressOf } from "./limits"
 import type { Limiter } from "./limits"
-import { inRequest, logError, whereOf } from "./log"
+import { inRequest, logError, logRefusal, whereOf } from "./log"
 
 const HEADERS = { "Cache-Control": "no-store" }
 
@@ -207,7 +207,11 @@ export function route<B = unknown>(
       return refuse(403, OTHER_SITE)
     return send(request, async () => {
       const viewer = await viewerWith(checks.feature)
-      if (!viewer) return refuse(403, NOT_ALLOWED)
+      if (!viewer) {
+        if (checks.changes)
+          logRefusal(NOT_ALLOWED.reason, await askingAccount())
+        return refuse(403, NOT_ALLOWED)
+      }
       const read = await bodyOf(request, checks)
       if (read instanceof Response) return read
       const { body } = read

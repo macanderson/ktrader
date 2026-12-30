@@ -30,7 +30,7 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { STOP_WORDS } from "@ktrader/ui/lib/words"
+import { payoutWords, STOP_WORDS } from "@ktrader/ui/lib/words"
 import * as React from "react"
 
 import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
@@ -256,11 +256,18 @@ function Recent({
           {
             head: "Profit",
             numeric: true,
-            cell: ({ pnl }) =>
+            cell: ({ ticker, pnl, result }) =>
               pnl === null ? (
                 <span className="text-muted-foreground">No result yet</span>
               ) : (
-                <Money amount={pnl} />
+                <>
+                  <Money amount={pnl} />
+                  {typeof result === "number" && (
+                    <span className="block text-xs text-muted-foreground">
+                      Settled at {payoutWords(result, sideOn(ticker, "yes"))}
+                    </span>
+                  )}
+                </>
               ),
           },
         ]}

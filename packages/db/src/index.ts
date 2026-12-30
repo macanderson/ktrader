@@ -34,8 +34,10 @@ export {
   clearBotOrder,
   type ControlReading,
   type MoneySettings,
+  neededOf,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,
@@ -153,6 +155,7 @@ export {
   saveRule,
   saveSetting,
 } from "./personal"
+export { type MarketPayout, notedPayouts, notePayouts } from "./payouts"
 export {
   type AccountScope,
   type Operator,

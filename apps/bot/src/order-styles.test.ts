@@ -2,15 +2,24 @@
  * The orders of a rule that buys in turns, as the real trader sends them: through the real
  * gateway to the stand-in exchange on this computer. Nothing here reaches Kalshi.
  */
-import type { Rule } from "@ktrader/core"
+import type { BotControl, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import type { MockOrder } from "@ktrader/kalshi/testing/memory-exchange"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { A, first, positionOf, setUp, stopAll } from "./testing/exchange-desk"
+import {
+  A,
+  first,
+  LIMITS,
+  positionOf,
+  setUp,
+  stopAll,
+} from "./testing/exchange-desk"
+import { frozen } from "./testing/bench"
 import type { Trader } from "./trader"
 
 afterEach(stopAll)
@@ -38,10 +47,13 @@ const twoWith = (order: TakeOrder): Rule =>
  * gateway trusts nothing older than five seconds. So the long jump ends three seconds before the
  * turn, and the short one waits until the gateway has read the exchange's records again.
  */
-async function atTurn(rule: Rule): Promise<{ desk: Desk; trader: Trader }> {
+async function atTurn(
+  rule: Rule,
+  changes: Partial<BotControl> = {}
+): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp()
   const trader = desk.trader("a")
-  await desk.arm(rule)
+  await desk.arm(rule, changes)
   await desk.until(async () => {
     expect((await desk.status())?.state).toBe("running")
   })
@@ -277,5 +289,129 @@ describe("an order that bids first", () => {
       "The rule always wants this side. This is what the bid did not buy.",
     ])
     expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
+  })
+})
+
+describe("the size of an order, against the book", () => {
+  /** Wants 50 contracts of the side that the odds put at least 1 cent above its price after the fee, for up to 10 cents more. */
+  const FIFTY = ruleWith({
+    every: 60,
+    entry: { kind: "edge", minEdge: 1, odds: "model" },
+    size: { kind: "contracts", contracts: 50 },
+    order: PAYS_MORE,
+  })
+  /** No limit of the bot's is in the way of 50 contracts. */
+  const WIDE: Partial<BotControl> = {
+    limits: {
+      ...LIMITS,
+      maxOrderContracts: null,
+      maxMarketLoss: null,
+      maxOpenLoss: null,
+      maxDailyLoss: null,
+      maxTotalLoss: null,
+      maxDrawdown: null,
+    },
+  }
+  const BEST = { price: 6_200, qty: 5 * CONTRACT }
+  const NEXT = { price: 6_300, qty: 100 * CONTRACT }
+  const BID = { price: 6_000, qty: 5 * CONTRACT }
+
+  /** The exchange offers 5 contracts at 62 cents and 100 at 63. The bot hears the prices, and the book too when `withBook`. */
+  const thinThenDeep = (desk: Desk, withBook: boolean): void => {
+    const ts = desk.clock.now()
+    desk.exchange.floor.setBook(A, {
+      bid: [[BID.price, BID.qty]],
+      ask: [
+        [BEST.price, BEST.qty],
+        [NEXT.price, NEXT.qty],
+      ],
+    })
+    for (const trader of desk.traders) {
+      trader.hear(
+        {
+          type: "quotes",
+          quotes: [
+            {
+              ticker: A,
+              ts,
+              bid: BID.price,
+              bidQty: BID.qty,
+              ask: BEST.price,
+              askQty: BEST.qty,
+              last: null,
+            },
+          ],
+        },
+        ts
+      )
+      if (withBook)
+        trader.hear(
+          {
+            type: "book",
+            book: { ticker: A, ts, bids: [BID], asks: [BEST, NEXT] },
+          },
+          ts
+        )
+    }
+  }
+  const fiftyWanted = async (odds: number, withBook = true) => {
+    const { desk, trader } = await atTurn(FIFTY, WIDE)
+    desk.setOdds(A, odds)
+    thinThenDeep(desk, withBook)
+    return { desk, trader }
+  }
+
+  it("asks for the 5 contracts at the best price when the edge ends before the next one", async () => {
+    // Odds of 65%: after the fee, 62 cents leave more than a cent and 63 cents do not.
+    const { desk, trader } = await fiftyWanted(0.65)
+    await settled(desk, trader, 5, 5 * 62)
+    // The room above the price is still there: it is for a price that moves on the way.
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, qty: 5 * CONTRACT, filled: 5 * CONTRACT },
+    ])
+    await desk.pass(600)
+    expect(desk.created()).toHaveLength(1)
+  })
+
+  it("asks for all 50 when the edge reaches past the next price", async () => {
+    // Odds of 70%: the edge is there up to 67 cents, so both prices count.
+    const { desk, trader } = await fiftyWanted(0.7)
+    await settled(desk, trader, 50, 5 * 62 + 45 * 63)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, qty: 50 * CONTRACT, filled: 50 * CONTRACT },
+    ])
+  })
+
+  it("goes by the size that the quote names at the best price when it has no book", async () => {
+    const { desk, trader } = await fiftyWanted(0.7, false)
+    await settled(desk, trader, 5, 5 * 62)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, qty: 5 * CONTRACT, filled: 5 * CONTRACT },
+    ])
+  })
+
+  it("leaves a run that counts with the size in its rule", async () => {
+    const { desk, trader } = await atTurn(FIFTY, {
+      ...WIDE,
+      plan: frozen(FIFTY),
+    })
+    desk.setOdds(A, 0.65)
+    thinThenDeep(desk, true)
+    await settled(desk, trader, 50, 5 * 62 + 45 * 63)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, qty: 50 * CONTRACT, filled: 50 * CONTRACT },
+    ])
+  })
+})
+
+describe("the engine of a bot", () => {
+  it("is in its status, so that the web app gives it no rule that it cannot trade", async () => {
+    const desk = await setUp()
+    desk.trader("a")
+    await desk.arm(twoWith(PAYS_MORE))
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+    })
+    expect((await desk.status())?.engine).toBe(ENGINE_VERSION)
   })
 })

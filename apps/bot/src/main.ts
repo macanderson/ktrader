@@ -6,6 +6,8 @@
  * This file only names the real clients. What the process does with them is in
  * `start.ts`, where a test can run it.
  */
+import "./crash"
+
 import { getDb, openDocuments } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
 import { createMinuteHistories } from "@ktrader/live/history"

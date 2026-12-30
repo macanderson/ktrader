@@ -165,6 +165,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0001, 0002 and 0004 only make the database refuse what the app never writes.
  * 0009 and 0010 let it take a reason to wait that no prediction is written with:
  * a market without odds of our own gets no row.
+ * 0011 makes the table of what a market settled between yes and no paid. Until it is
+ * there, `payouts.ts` keeps that in the document store.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -172,6 +174,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0004_validate_saved_pick",
   "0009_predictions_no_model",
   "0010_validate_predictions_no_model",
+  "0011_market_payouts",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

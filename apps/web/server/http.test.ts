@@ -118,6 +118,25 @@ describe("route", () => {
     expect((await route({ feature: "signed_in" }, done)()).status).toBe(200)
   })
 
+  it("leaves a line in the log when an account may not make a change", async () => {
+    const warned = vi.spyOn(console, "warn").mockReturnValue()
+    getViewer.mockResolvedValue(member)
+    await change(post('{"kind":"stop"}'))
+    await route({ feature: "journal" }, done)()
+    expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+      [
+        {
+          event: "request_refused",
+          route: "/api/thing",
+          method: "POST",
+          requestId: null,
+          reason: "not_allowed",
+          account: "someone",
+        },
+      ]
+    )
+  })
+
   it("refuses what is too large before it is parsed", async () => {
     const parse = vi.spyOn(JSON, "parse")
     const large = JSON.stringify({ text: "x".repeat(MOST_BYTES) })

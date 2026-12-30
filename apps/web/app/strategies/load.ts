@@ -21,7 +21,13 @@ import {
   type RunsOfStrategy,
   tradesADay,
 } from "@ktrader/core/strategy/results"
-import { listRules, listRuns, listTradeTallies, listTrials } from "@ktrader/db"
+import {
+  listRules,
+  listRuns,
+  listTradeTallies,
+  listTrials,
+  notedPayouts,
+} from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { PAST_SERIES } from "@ktrader/live/bars"
@@ -138,15 +144,22 @@ const NOTHING: FromDatabase = {
 async function readDatabase({
   viewer,
   openDb,
-}: Pick<BotTools, "viewer" | "openDb">): Promise<FromDatabase> {
+  store,
+}: Pick<BotTools, "viewer" | "openDb" | "store">): Promise<FromDatabase> {
   const db = await openDb()
   if (!db) return NOTHING
+  const noted = await notedPayouts(store).catch((error: unknown) => {
+    logError("reading what markets paid", error)
+    return undefined
+  })
   const runsOf = async (side: BotSide): Promise<Runs[]> => {
     const modes = MODES_OF[side]
     const [{ rows }, tallies] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST, modes }),
       Promise.all(
-        modes.map((mode) => listTradeTallies(db, viewer, mode, MOST_TRADES))
+        modes.map((mode) =>
+          listTradeTallies(db, viewer, mode, MOST_TRADES, noted)
+        )
       ),
     ])
     // A run of several strategies stands under its first one.
@@ -302,6 +315,7 @@ const inOrder = (series: readonly string[]): string[] => {
 function assignedHash(reading: BotReading | null): string | null {
   if (
     reading === null ||
+    reading.lost?.includes("plan") ||
     reading.controlProblem === "damaged" ||
     reading.controlProblem === "unreachable"
   )

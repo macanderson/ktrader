@@ -7,10 +7,19 @@
  * through a floating-point number on the way.
  */
 import type { RiskLimits } from "@ktrader/core"
+import type { MoneyShares, ShareName } from "@ktrader/core/money"
+import { SHARE_NAMES } from "@ktrader/core/money"
 import { DOLLAR, parseFixed } from "@ktrader/core/units"
 import { delay, dollars } from "@ktrader/ui/lib/format"
 
 export type LimitKey = keyof RiskLimits
+
+/** The limits that are amounts of money. Each can be a sum, or a share of the account. */
+export type LossShare = Exclude<ShareName, "minTrade" | "maxTrade">
+
+/** Whether a limit is an amount of money, which can be a share of the account. */
+export const isLossShare = (key: LimitKey): key is LossShare =>
+  (SHARE_NAMES as readonly string[]).includes(key)
 
 type Unit = "dollars" | "count" | "percent" | "seconds" | "seconds_as_ms"
 
@@ -203,42 +212,129 @@ export function parseLimit(
   return problem === null ? { value } : { problem }
 }
 
+/* An amount as a share of the account: typed with a percent sign, "5%". */
+
+/** A share of the account in hundredths of a percent: more than nothing, and all of it at most. */
+const SHARE: AmountField = {
+  label: "Share of the account",
+  unit: "%",
+  hint: "",
+  kind: "percent",
+  min: 1,
+  max: 10_000,
+}
+
+/** Whether what was typed is a share of the account and no sum: it ends with a percent sign. */
+export const isShareText = (typed: string): boolean =>
+  typed.trim().endsWith("%")
+
+/** A share of the account as it is typed: 0.05 is "5%". Shares are kept in hundredths of a percent, so nothing is lost on the way. */
+export const shareText = (share: number): string =>
+  `${limitText(SHARE, Math.round(share * 10_000))}%`
+
+/** "5%" as the share the bot reads, 0.05, or the sentence that says what is wrong with it. */
+export function parseShare(
+  typed: string
+): { share: number } | { problem: string } {
+  const parsed = parseLimit(SHARE, typed.trim().replace(/\s*%$/, ""))
+  return "problem" in parsed ? parsed : { share: parsed.value / 10_000 }
+}
+
+/** Why a value that arrived over the network is no share of the account. Null when it is one. */
+export const shareProblem = (value: unknown): string | null =>
+  typeof value === "number" &&
+  limitProblem(SHARE, Math.round(value * 10_000)) === null &&
+  Math.abs(value * 10_000 - Math.round(value * 10_000)) < 1e-6
+    ? null
+    : "Enter a share of the account from 0.01% to 100%, with at most 2 digits after the point."
+
+/** What each share is a share of. */
+const SHARE_OF: Record<ShareName, string> = {
+  minTrade: "of the account",
+  maxTrade: "of the account",
+  maxMarketLoss: "of the account",
+  maxOpenLoss: "of the account",
+  maxDailyLoss: "of the account when the day began",
+  maxTotalLoss: "of the account when the run began",
+  maxDrawdown: "of the account at its best point",
+}
+
+/** A share within a sentence: "5% of the account", "20% of the account when the day began". */
+export const shareWords = (name: ShareName, share: number): string =>
+  `${shareText(share)} ${SHARE_OF[name]}`
+
+/** Said below a field where a share was typed and the bot cannot read one. */
+export const SUMS_ONLY =
+  "The bot on your server is an older version and reads sums only. Enter a sum in dollars, or update the bot first."
+
 export type LimitTexts = Record<LimitKey, string>
 
-/** The limits as the form shows them first. One that is not set is an empty field. */
-export const limitTexts = (limits: RiskLimits): LimitTexts =>
+/** The limits as the form shows them first. One that is not set is an empty field, and one that is a share of the account says so: "5%". */
+export const limitTexts = (
+  limits: RiskLimits,
+  shares: MoneyShares = {}
+): LimitTexts =>
   Object.fromEntries(
     LIMIT_FIELDS.map((field) => {
+      const share = isLossShare(field.key) ? shares[field.key] : undefined
       const value = limits[field.key]
-      return [field.key, value === null ? "" : limitText(field, value)]
+      return [
+        field.key,
+        share !== undefined
+          ? shareText(share)
+          : value === null
+            ? ""
+            : limitText(field, value),
+      ]
     })
   ) as LimitTexts
 
 /**
- * The form as limits, or what is wrong with each field that is wrong.
+ * The form as limits, or what is wrong with each field that is wrong. A loss
+ * limit that was typed with a percent sign is a share of the account: it comes
+ * back in `shares`, and the sum of the same name is not set.
  *
  * @param mayBeOff Whether an empty field means no limit. For an older bot, which
  *   could not read that, it is a mistake.
+ * @param mayBeShare Whether a loss limit may be a share of the account. Only
+ *   with the trading settings, and only for a bot that reads shares.
  */
 export function parseLimits(
   texts: LimitTexts,
-  mayBeOff = true
+  mayBeOff = true,
+  mayBeShare = false
 ):
-  | { ok: true; limits: RiskLimits }
+  | {
+      ok: true
+      limits: RiskLimits
+      shares: Partial<Record<LossShare, number>>
+    }
   | { ok: false; problems: Partial<Record<LimitKey, string>> } {
   const problems: Partial<Record<LimitKey, string>> = {}
   const limits: Partial<RiskLimits> = {}
+  const shares: Partial<Record<LossShare, number>> = {}
   for (const field of LIMIT_FIELDS) {
-    if (mayBeOff && texts[field.key].trim() === "") {
-      limits[field.key] = null
+    const { key } = field
+    const typed = texts[key]
+    if (mayBeOff && typed.trim() === "") {
+      limits[key] = null
       continue
     }
-    const parsed = parseLimit(field, texts[field.key])
-    if ("problem" in parsed) problems[field.key] = parsed.problem
-    else limits[field.key] = parsed.value
+    if (isLossShare(key) && isShareText(typed)) {
+      const parsed = mayBeShare ? parseShare(typed) : { problem: SUMS_ONLY }
+      if ("problem" in parsed) problems[key] = parsed.problem
+      else {
+        limits[key] = null
+        shares[key] = parsed.share
+      }
+      continue
+    }
+    const parsed = parseLimit(field, typed)
+    if ("problem" in parsed) problems[key] = parsed.problem
+    else limits[key] = parsed.value
   }
   return Object.keys(problems).length === 0
-    ? { ok: true, limits: limits as RiskLimits }
+    ? { ok: true, limits: limits as RiskLimits, shares }
     : { ok: false, problems }
 }
 

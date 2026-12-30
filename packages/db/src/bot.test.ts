@@ -32,6 +32,7 @@ import {
   clearBotOrder,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,
@@ -97,6 +98,8 @@ describe("the bot's control document", () => {
     flattenOnStop: false,
     clearedOrders: [],
   }
+  /** What a damaged document takes with it. */
+  const lost = ["plan", "money", "limits"]
 
   it("is read back as it was written", async () => {
     await store.write(FILE, JSON.stringify(armed))
@@ -208,8 +211,31 @@ describe("the bot's control document", () => {
         expect(await readBotControl(store, owner), text).toEqual({
           control: off,
           problem: "damaged",
+          lost,
         })
       }
+  })
+
+  it("still tells its switch when the rest cannot be read", async () => {
+    // No document at all.
+    expect(await readBotSwitch(store, owner)).toBeNull()
+    // A field that this code does not know, as a newer web app would write.
+    for (const enabled of [true, false]) {
+      const text = JSON.stringify({ ...armed, enabled, somethingNew: 1 })
+      await store.write(FILE, text)
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+      expect(await readBotSwitch(store, owner)).toBe(enabled)
+    }
+    // Not even the switch.
+    for (const text of ["{", "[]", "null", JSON.stringify({ enabled: 1 })]) {
+      await store.write(FILE, text)
+      expect(await readBotSwitch(store, owner), text).toBeNull()
+    }
+    // A store that does not answer is not a switch that is off.
+    store.read = () => Promise.reject(new Error("The store is down."))
+    await expect(readBotSwitch(store, owner)).rejects.toThrow(
+      "The store is down."
+    )
   })
 
   it("means off when it was saved before the limit for the fall from the best point existed", async () => {
@@ -218,6 +244,7 @@ describe("the bot's control document", () => {
     expect(await readBotControl(store, owner)).toEqual({
       control: off,
       problem: "damaged",
+      lost,
     })
   })
 
@@ -273,6 +300,7 @@ describe("the bot's control document", () => {
       expect(await readBotControl(store, owner)).toEqual({
         control: off,
         problem: "damaged",
+        lost,
       })
     }
   })
@@ -352,6 +380,7 @@ describe("the bot's control document", () => {
     expect(await readBotControl(store, owner)).toEqual({
       control: { ...off, flattenOnStop: true, revision: NOW, updatedTs: NOW },
       problem: null,
+      lost,
     })
   })
 
@@ -743,7 +772,7 @@ describe("the commands", () => {
   }
 
   it("never name the money settings to a bot from before there were any", async () => {
-    const commands: (() => Promise<void>)[] = [
+    const commands: (() => Promise<unknown>)[] = [
       () => armBot(store, owner, NOW, 3_600_000, false),
       () => setBotLimits(store, owner, NOW + 1, PAPER_LIMITS),
       () => clearBotOrder(store, owner, NOW + 2, "run-1-A-1"),

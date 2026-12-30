@@ -27,14 +27,17 @@ import { setTimeout as sleep } from "node:timers/promises"
 import {
   type BotControl,
   knowsMoney,
+  knowsShares,
   knowsOpenEnds,
   planProblem,
+  type Rule,
   type RunMode,
   signalCosts,
   type SignalHead,
   usesMoney,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
+import { rulesOf } from "@ktrader/core/plan-legs"
 import {
   mergeTallies,
   orderStats,
@@ -42,6 +45,7 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { moveProblem, withMove } from "@ktrader/core/release"
+import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { Db, DocumentStore } from "@ktrader/db"
 import {
@@ -56,6 +60,8 @@ import {
   listOrderTallies,
   listRuns,
   listTradeTallies,
+  neededOf,
+  notedPayouts,
   readBotActivity,
   readBotControl,
   readBotRelease,
@@ -93,7 +99,7 @@ import type {
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
-import { moneyProblem } from "../../bot/money"
+import { moneyProblem, needsShares } from "../../bot/money"
 import {
   choosesSale,
   keepsPaperRun,
@@ -103,11 +109,14 @@ import {
 } from "../../bot/reading"
 import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
+  lostWords,
   noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
+  OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
+  oldForStrategy,
 } from "../../bot/words"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
@@ -184,7 +193,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
-  const [{ control, problem }, release] = await Promise.all([
+  const [{ control, problem, lost = [] }, release] = await Promise.all([
     readBotControl(store, viewer, (error) =>
       logError("reading the bot's commands", error)
     ),
@@ -209,6 +218,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       commit: tools.commit,
       control,
       controlProblem: problem,
+      lost: neededOf(lost, knowsMoney(status)),
       status,
       statusUnreachable,
       release,
@@ -383,9 +393,12 @@ async function readRecord({
     const db = await openDb()
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
+    const noted = await notedPayouts(store).catch(
+      unread("reading what markets paid")
+    )
     const [runs, tallies, orders] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
-      listTradeTallies(db, viewer, mode, MOST_TRADES),
+      listTradeTallies(db, viewer, mode, MOST_TRADES, noted ?? undefined),
       listOrderTallies(db, viewer, mode),
     ])
     const viewOf = (isIn: (runId: string) => boolean): RecordView => {
@@ -677,6 +690,17 @@ async function mustKnowOpenLimits(
     throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
 }
 
+/** An older bot refuses a rule that it cannot read, and ends its run over it. So it gets no such rule, and no start on one. */
+function mustKnowRules(
+  status: { engine?: number } | null,
+  rules: readonly Rule[]
+): void {
+  for (const rule of rules) {
+    const gap = engineGap(status, rule)
+    if (gap !== null) throw new Refused("old_bot", oldForStrategy(gap))
+  }
+}
+
 /** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
 async function carryOut(
   tools: BotTools,
@@ -708,6 +732,8 @@ async function carryOut(
         now
       )
       if (missing !== null) throw new Refused("no_bot", missing)
+      // A bot that was assigned nothing takes the plan of its own code.
+      mustKnowRules(status, plan === null ? [] : rulesOf(plan))
       const { forMs } = command
       if (
         !knowsOpenEnds(status) &&
@@ -715,7 +741,14 @@ async function carryOut(
       )
         throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
       // An older bot takes commands with money settings for damaged ones.
-      await armBot(store, viewer, now, command.forMs, knowsMoney(status))
+      const lost = await armBot(
+        store,
+        viewer,
+        now,
+        command.forMs,
+        knowsMoney(status)
+      )
+      if (lost.length > 0) throw new Refused("lost_settings", lostWords(lost))
       break
     }
     case "stop": {
@@ -747,8 +780,11 @@ async function carryOut(
           "not_paper",
           "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
         )
-      if (!knowsMoney(await readBotStatus(store, viewer)))
-        throw new Refused("old_bot", OLD_BOT)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
+      // A bot from before there were shares takes commands that name one for damaged, and stays off.
+      if (needsShares(money) && !knowsShares(status))
+        throw new Refused("old_bot", OLD_FOR_SHARES)
       await mustKnowOpenLimits(tools, limits)
       await setBotMoney(store, viewer, now, money, limits, newAccount)
       break
@@ -782,6 +818,7 @@ async function carryOut(
           "no_such_strategy",
           "This strategy is not there any more. Load the page again and choose another one."
         )
+      mustKnowRules(await readBotStatus(store, viewer), [rule])
       await controlNow(store, viewer)
       await assignRule(store, viewer, now, rule)
       break

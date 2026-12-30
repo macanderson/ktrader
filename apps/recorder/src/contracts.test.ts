@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest"
 
 import { ContractRecorder, NEWS } from "./contracts"
 import type { ContractLink } from "./contracts"
-import { MINUTE, SECOND } from "./format"
+import { HOUR, MINUTE, SECOND } from "./format"
 import type { Line, LineOf } from "./format"
 import { restartGapId } from "./journal"
-import { replayBooks } from "./replay"
+import { bookAt, replayBooks } from "./replay"
 import { only } from "./testing/files"
 
 const T = Date.parse("2027-01-05T17:00:00Z")
@@ -364,13 +364,76 @@ describe("gaps", () => {
     expect(test.lines.at(-2)).toMatchObject({ t: "snapshot", src: "kalshi" })
   })
 
-  it("keeps the first cause when a second loss comes before the first is mended", () => {
+  it("writes down both causes when a second loss comes before the first is mended", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(5_000)
+    test.recorder.lose("lost connection", T + 4_000)
+    test.tick(2_000)
+    test.recorder.lose("sequence gap", T + 6_000)
+    const gaps = gapsOf(test.lines)
+    expect(gaps).toEqual([
+      expect.objectContaining({ cause: "lost connection", fromTs: T + 4_000 }),
+      expect.objectContaining({ cause: "sequence gap", fromTs: T + 6_000 }),
+    ])
+    test.recorder.startHour("KXBTC15M")
+    expect(
+      gapsOf(test.lines)
+        .filter(({ carried }) => carried)
+        .map(({ id }) => id)
+    ).toEqual(gaps.map(({ id }) => id))
+    test.snapshot(A, [["0.4000", "10.00"]])
+    expect(only(test.lines, "resume").map(({ id }) => id)).toEqual(
+      gaps.map(({ id }) => id)
+    )
+    test.recorder.tick()
+    expect(test.recorder.hasGap).toBe(false)
+  })
+
+  it("does not blame the second cause for what the first had already lost", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(5_000)
+    test.recorder.lose("maintenance", T + 4_000)
+    test.tick(60_000)
+    test.recorder.lose("lost connection", T + 4_000)
+    expect(gapsOf(test.lines).map(({ fromTs }) => fromTs)).toEqual([
+      T + 4_000,
+      T + 5_000,
+    ])
+  })
+
+  it("says the open gap again when books read since are in doubt once more, and only then", async () => {
+    const test = setup()
+    test.whole(A, B)
+    test.tick(1_000)
+    test.recorder.lose("sequence gap", T + 1_000)
+    // Nobody trusts a book now, so there is nothing to take back.
+    test.recorder.lose("sequence gap", T + 1_000)
+    expect(gapsOf(test.lines)).toHaveLength(1)
+    test.tick(1_000)
+    test.snapshot(A, [["0.4000", "10.00"]])
+    test.tick(1_000)
+    test.recorder.lose("sequence gap", T + 2_500)
+    const gaps = gapsOf(test.lines)
+    expect(gaps).toEqual([
+      expect.objectContaining({ fromTs: T + 1_000 }),
+      expect.objectContaining({ fromTs: T + 2_500, id: gaps[0]?.id }),
+    ])
+    test.tick(1_000)
+    expect(await bookAt(test.lines, A, T + 2_200)).not.toBeNull()
+    expect(await bookAt(test.lines, A, T + 3_500)).toBeNull()
+  })
+
+  it("writes down lost news with a cause of its own while everything is in doubt", () => {
     const test = setup()
     test.whole(A)
     test.recorder.lose("lost connection", T)
-    test.recorder.lose("sequence gap", T + 1)
-    expect(gapsOf(test.lines).map(({ cause }) => cause)).toEqual([
-      "lost connection",
+    test.recorder.unlist("lost connection", T)
+    test.recorder.unlist("slow consumer", T + 1)
+    expect(gapsOf(test.lines)).toEqual([
+      expect.objectContaining({ cause: "lost connection" }),
+      expect.objectContaining({ cause: "slow consumer", scope: "news" }),
     ])
   })
 
@@ -402,6 +465,38 @@ describe("gaps", () => {
       test.recorder.tick()
     }
     expect(test.link.restarts).toBe(2)
+  })
+
+  it("connects again once an hour at most for a family whose book never comes while the other books arrive", () => {
+    const test = setup()
+    const stuck = "KXBTCD-STUCK"
+    test.whole(A)
+    test.recorder.follow([
+      { ticker: A, openTs: T, closeTs: T + 5 * HOUR },
+      { ticker: stuck, openTs: T, closeTs: T + 5 * HOUR },
+    ])
+    test.link.books.add(stuck)
+    const pass = (seconds: number): void => {
+      for (let i = 0; i < seconds; i++) {
+        test.tick(SECOND)
+        test.recorder.tick()
+      }
+    }
+    pass(10 * 60)
+    // A new connection did not bring it, so another one would only cost the others a gap.
+    expect(test.link.restarts).toBe(1)
+    // The book itself is asked for all the same.
+    const asked = test.link.refreshed.length
+    expect(test.link.refreshed.at(-1)).toEqual([stuck])
+    pass(60)
+    expect(test.link.refreshed.length).toBeGreaterThan(asked)
+    pass(55 * 60)
+    expect(test.link.restarts).toBe(2)
+
+    // Once no book comes at all, the connection itself is of no use.
+    test.recorder.lose("sequence gap", test.now())
+    pass(2 * 60)
+    expect(test.link.restarts).toBeGreaterThanOrEqual(3)
   })
 
   it("does not wait for the book of a market that Kalshi has not confirmed", () => {
