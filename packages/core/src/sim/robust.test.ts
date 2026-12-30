@@ -974,6 +974,34 @@ describe("laterFills", () => {
     })
   })
 
+  it("counts a missed order at what the market paid when it settled between yes and no", () => {
+    // YES paid 80¢ here. Bought at the 50¢ it saw, a YES contract made 30¢ less the fee.
+    const between = inputOf(ruleWith(), moving([53, 55], { result: 8_000 }))
+    const asItIs = everyTrade(between)
+    expect(paid(asItIs)).toEqual([
+      [5_000, 30 * CENT * CONTRACT - FEE],
+      [5_000, 30 * CENT * CONTRACT - FEE],
+      [5_000, 30 * CENT * CONTRACT - FEE],
+    ])
+    expect(laterFills(between).missed).toEqual({
+      orders: 3,
+      qty: 3 * CONTRACT,
+      paper: 3 * (30 * CENT * CONTRACT - FEE),
+    })
+    // NO cost 52¢ and got the 20¢ that were left of the dollar.
+    const buysNo = ruleWith({ entry: { kind: "always", side: "no" } })
+    const forNo = inputOf(buysNo, moving([43, 45], { result: 8_000 }))
+    const [first] = everyTrade(forNo)
+    expect(first).toMatchObject({ side: "no", entryPrice: 5_200 })
+    const each = (2_000 - 5_200) * CONTRACT - (first?.fees ?? 0)
+    expect(first?.pnl).toBe(each)
+    expect(laterFills(forNo).missed).toEqual({
+      orders: 3,
+      qty: 3 * CONTRACT,
+      paper: 3 * each,
+    })
+  })
+
   it("fills the order when its price stayed or came back", () => {
     for (const then of [
       [48, 50],

@@ -23,7 +23,7 @@ import { logit, sigmoid } from "../learning/odds"
 import { learnFrom, trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
-import { impliedOdds } from "../market"
+import { impliedOdds, paidFor } from "../market"
 import type { FeeSchedule } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
@@ -699,12 +699,11 @@ function goneFor(
 
     // Only an order at the price it saw finds it gone, so its limit is that price.
     const paid = buysYes ? limit : PRICE_ONE - limit
-    const won = result === (buysYes ? "yes" : "no")
+    const got = paidFor(buysYes ? "yes" : "no", result)
     missed.orders += 1
     missed.qty += qty
     missed.paper +=
-      (won ? PRICE_ONE - paid : -paid) * qty -
-      feeOnFill(book, limit, qty, fees, "taker")
+      (got - paid) * qty - feeOnFill(book, limit, qty, fees, "taker")
     return 0
   }
 }
