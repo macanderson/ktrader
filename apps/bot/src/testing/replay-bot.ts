@@ -31,8 +31,8 @@ import { engineWithOdds } from "./replay-odds"
 const LOOK_EVERY_MS = 250
 /** Far from a turn nothing can happen that the bot decides on, so it looks less often there. That keeps a day short. */
 const QUIET_LOOK_MS = 5 * SECOND
-const BUSY_BEFORE = 12 * SECOND
-const BUSY_AFTER = 8 * SECOND
+const BUSY_BEFORE = 1.5 * SECOND
+const BUSY_AFTER = 7 * SECOND
 
 /** One buy of the bot, with what became of it. */
 export interface BotOrder extends SentOrder {
@@ -98,6 +98,13 @@ const NO_LIMITS: RiskLimits = {
   // The two technical ones, as every bot has them.
   maxQuoteAgeMs: 5_000,
   minSecondsToClose: 5,
+}
+
+/** Whether a look at this moment could decide something, or a restart is about to come. */
+function isWatching(ts: number, restart: Restart | undefined): boolean {
+  const into = ts % MINUTE
+  const isNearTurn = into <= BUSY_AFTER || into >= MINUTE - BUSY_BEFORE
+  return isNearTurn || (restart !== undefined && restart.at - ts < MINUTE)
 }
 
 const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
@@ -237,10 +244,6 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     }
   }
 
-  const isBusy = (ts: number): boolean => {
-    const into = ((ts % MINUTE) + MINUTE) % MINUTE
-    return into <= BUSY_AFTER || into >= MINUTE - BUSY_BEFORE
-  }
   const end = last.at + 10 * SECOND
   let next = first.at + phaseMs
   let waits = restart
@@ -269,11 +272,14 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       // Another look in the same moment, once the first one is over.
       if (run.looksTwice) await look(bot.trader)
     }
-    const isNear = isBusy(started) || (waits && waits.at - started < MINUTE)
-    next = Math.max(
-      clock,
-      started + (isNear || !bot ? LOOK_EVERY_MS : QUIET_LOOK_MS)
-    )
+    next = Math.max(clock, started + LOOK_EVERY_MS)
+    // The looks it leaves out are the ones where nothing is near, never the first one that is.
+    if (bot && !isWatching(started, waits))
+      while (
+        next + LOOK_EVERY_MS <= started + QUIET_LOOK_MS &&
+        !isWatching(next, waits)
+      )
+        next += LOOK_EVERY_MS
     if (passTime && clock < next) {
       const passed = next - clock
       goTo(next)

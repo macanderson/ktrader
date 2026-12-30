@@ -25,45 +25,51 @@ export interface Days {
 
 export interface DaysOptions {
   seed: number
-  /** How many of the traded day's windows there are, from midnight on. All 96 unless said otherwise. */
+  /** How many of the traded day's windows there are, from midnight on. All of them unless said otherwise. */
   windows?: number
   /** How far our odds lean from the price toward the result they expect: 0.15 is a seventh of the way. */
   lean?: number
   /** How often they expect the right one. */
   right?: number
+  /** `above` gives price levels that trade for an hour, 24 of them on a day. */
+  kind?: "updown" | "above"
 }
 
-const PER_DAY = 96
-
-/** Fifteen days of 15-minute windows to learn from, and one that is traded. */
+/** Fifteen days of markets to learn from, one after the other, and one day that is traded. */
 export function madeUpDays({
   seed,
-  windows = PER_DAY,
+  kind = "updown",
+  windows = kind === "updown" ? 96 : 24,
   lean = 0.15,
   right = 0.65,
 }: DaysOptions): Days {
   const random = createRandom(seed + 1_000)
-  const before = DAYS_BEFORE * PER_DAY
+  const bars = kind === "updown" ? 15 : 60
+  const life = bars * MINUTE
+  const before = (DAYS_BEFORE * DAY) / life
   const first = TRADED_DAY - DAYS_BEFORE * DAY
   const all = fairMarkets({
     seed,
     count: before + windows,
-    bars: 15,
+    bars,
     stepMs: MINUTE,
   }).map((market, number): MarketBars => {
-    const openTs = first + number * 15 * MINUTE
+    const openTs = first + number * life
     const isRight = random.uniform() < right
     const target = (market.result === "yes") === isRight ? 9_900 : 100
     return {
       ...market,
+      kind,
       openTs,
-      closeTs: openTs + 15 * MINUTE,
+      closeTs: openTs + life,
       odds: market.odds.map((_, bar) => {
         // The backtest has no odds at the close itself.
         if (bar === market.odds.length - 1) return 0
         const middle =
           ((market.bid[bar] ?? 0) + (market.ask[bar] || 10_000)) / 2
-        return Math.round(middle + lean * (target - middle))
+        // Now more and now less, so that one buy is seldom all that a window gives.
+        const now = 2 * lean * random.uniform()
+        return Math.round(middle + now * (target - middle))
       }),
     }
   })
