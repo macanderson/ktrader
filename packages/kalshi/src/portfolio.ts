@@ -7,7 +7,7 @@
 import { CONTRACT, formatQtyWire } from "@ktrader/core"
 import type {
   CashMover,
-  CashPlace,
+  CashSplit,
   CashTransfer,
   Micros,
   Order,
@@ -151,22 +151,24 @@ export class Portfolio {
   }
 
   /**
-   * Cash of our subaccount on Kalshi's other exchanges. No order here can use it:
-   * Kalshi takes only what lies on the exchange of the order's market.
+   * The cash of our subaccount on each of Kalshi's exchanges. An order here can only use
+   * what lies on the exchange of its market.
    */
-  async cashElsewhere(): Promise<CashPlace[]> {
+  async cashSplit(): Promise<CashSplit> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")
-    return readRows(body, "subaccount_balances")
-      .filter(
-        (row) =>
-          readNumber(row, "subaccount_number") === this.subaccount &&
-          readNumber(row, "exchange_index") !== this.shard
-      )
+    const places = readRows(body, "subaccount_balances")
+      .filter((row) => readNumber(row, "subaccount_number") === this.subaccount)
       .map((row) => ({
         shard: readNumber(row, "exchange_index"),
         cash: readMoney(row, "balance"),
         changedTs: readSeconds(row, "updated_ts"),
       }))
+    const isHere = ({ shard }: { shard: number }): boolean =>
+      shard === this.shard
+    return {
+      here: places.find(isHere)?.cash ?? 0,
+      elsewhere: places.filter((place) => !isHere(place)),
+    }
   }
 
   /** The newest hundred moves of cash between Kalshi's exchanges, the newest first. Those to and from the account for perpetuals are none. */

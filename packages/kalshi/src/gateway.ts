@@ -22,7 +22,7 @@ import type { Agent } from "node:http"
 import { PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
 import type {
   CashMover,
-  CashPlace,
+  CashSplit,
   Fill,
   Micros,
   Order,
@@ -801,8 +801,8 @@ export class KalshiGateway implements OrderGateway {
     return this.reading(() => this.portfolio.balance())
   }
 
-  cashElsewhere(): Promise<CashPlace[]> {
-    return this.reading(() => this.portfolio.cashElsewhere())
+  cashSplit(): Promise<CashSplit> {
+    return this.reading(() => this.portfolio.cashSplit())
   }
 
   // What stands in the way of an order

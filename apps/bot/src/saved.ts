@@ -30,7 +30,7 @@ import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
-import type { CashBooks } from "./cash-lists"
+import type { CashBooks, LeftCash } from "./cash-lists"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
@@ -210,6 +210,11 @@ const isOpenMove = (value: unknown): value is CashBooks["open"] =>
   [value.from, value.to].every(isShard) &&
   [value.amount, value.decidedTs].every(Number.isSafeInteger)
 
+const isLeftCash = (value: unknown): value is LeftCash =>
+  isRecord(value) &&
+  isShard(value.shard) &&
+  [value.amount, value.ts].every(Number.isSafeInteger)
+
 /** What the bot noted about moves of cash. A note that cannot be read is left out: Kalshi's list of the transfers says what happened. */
 function cashBooksOf(value: unknown): CashBooks | null {
   if (!isRecord(value)) return null
@@ -217,11 +222,7 @@ function cashBooksOf(value: unknown): CashBooks | null {
   return {
     open: isOpenMove(open) ? open : null,
     seen: isText(seen) ? seen : null,
-    left: Object.fromEntries(
-      Object.entries(isRecord(left) ? left : {}).filter(
-        (one): one is [string, number] => Number.isSafeInteger(one[1])
-      )
-    ),
+    left: Array.isArray(left) ? left.filter(isLeftCash) : [],
   }
 }
 

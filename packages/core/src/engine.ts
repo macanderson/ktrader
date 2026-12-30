@@ -79,6 +79,13 @@ export interface CashPlace {
   changedTs: number
 }
 
+/** All cash of the account as one answer of the exchange told it, so that no move between two of its parts can be missing in it or be in it twice. */
+export interface CashSplit {
+  /** What orders of this gateway can use: `OrderGateway.balance` at that moment. */
+  here: Micros
+  elsewhere: CashPlace[]
+}
+
 /** Cash that went from one exchange of the account to another, whoever asked for it. */
 export interface CashTransfer {
   id: string
@@ -139,8 +146,8 @@ export interface OrderGateway {
   openOrders(): Promise<Order[]>
   positions(): Promise<Position[]>
   balance(): Promise<Micros>
-  /** Cash of the same account that `balance` leaves out, because the exchange keeps it where orders here cannot use it. A gateway without such a place, as on paper, leaves this out. */
-  cashElsewhere?(): Promise<CashPlace[]>
+  /** The cash of the same account with what `balance` leaves out, because the exchange keeps it where orders here cannot use it. A gateway without such a place, as on paper, leaves this out. */
+  cashSplit?(): Promise<CashSplit>
   /** Brings that cash here. Only for real money, and only in the main account: every other gateway leaves this out. */
   readonly cashMover?: CashMover
   /** Calls back for every fill exactly once, and before the order that contains it. Returns the unsubscribe function. */

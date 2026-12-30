@@ -40,13 +40,16 @@ describe("cash that an order here cannot use", () => {
     floor.open(100_000_000, 25_500_000)
     // Another subaccount has cash too. It is not ours.
     floor.openSubaccount(3, 7_000_000, 9_000_000)
-    expect(await portfolio.cashElsewhere()).toEqual([
-      { shard: 0, cash: 25_500_000, changedTs: 0 },
-    ])
+    expect(await portfolio.cashSplit()).toEqual({
+      here: 100_000_000,
+      elsewhere: [{ shard: 0, cash: 25_500_000, changedTs: 0 }],
+    })
     expect(await portfolio.balance()).toBe(100_000_000)
     const movedTs = clock.now()
     floor.transfer({ clientId: null, from: 0, to: 2, amount: 25_500_000 })
-    const [place] = await portfolio.cashElsewhere()
+    const { here, elsewhere } = await portfolio.cashSplit()
+    const [place] = elsewhere
+    expect(here).toBe(125_500_000)
     expect(place).toMatchObject({ shard: 0, cash: 0 })
     // Kalshi says it in whole seconds.
     expect(Math.abs((place?.changedTs ?? 0) - movedTs)).toBeLessThan(1_000)

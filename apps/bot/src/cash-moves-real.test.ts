@@ -6,7 +6,7 @@
  * move of cash of these tests leaves it.
  */
 import type { BotMoney } from "@ktrader/core"
-import { planFor } from "@ktrader/core"
+import { DAY_PAUSE, planFor } from "@ktrader/core"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -51,10 +51,11 @@ const moves = (desk: Desk) =>
 const asked = (desk: Desk, call: string): number =>
   desk.exchange.requests.filter((one) => one.call === call).length
 
-/** The books have this much cash, to the hundredth of a cent. */
+/** The books have this much cash. The exchange tells it to the hundredth of a cent. */
 const has = (desk: Desk, trader: Trader, cash: number): Promise<void> =>
   desk.until(() => {
-    expect(trader.state?.account.cash).toBeCloseTo(cash, -2)
+    const { cash: booked = NaN } = trader.state?.account ?? {}
+    expect(Math.abs(booked - cash)).toBeLessThan(100)
   })
 
 /** The bot has read what lies on the other exchanges so many times more. */
@@ -83,13 +84,16 @@ async function buys(
   await settled(desk, trader)
 }
 
-/** Everything that the bot writes in its live log. */
+/** Everything that the bot writes in its live log, and what it tells of its orders. */
 function listener() {
   const said: string[] = []
+  const told: string[] = []
   return {
     said,
+    told,
     log: (_level: string, message: string, { event }: { event: string }) =>
       void said.push(`${event}: ${message}`),
+    trace: ({ text }: { text: string }) => void told.push(text),
     about: (event: string) => said.filter((line) => line.startsWith(event)),
   }
 }
@@ -251,7 +255,8 @@ describe("cash stays where it is", () => {
     expect(moves(desk)).toHaveLength(1)
     expect(await desk.status()).toMatchObject({
       cashElsewhere: dollars(40),
-      cashStuck: "Someone moved it there by hand, so the bot leaves it there.",
+      cashStuck:
+        "Somebody else moved it there, by hand or with an order in Kalshi's app. The bot leaves it there for a day.",
     })
   })
 
@@ -260,19 +265,59 @@ describe("cash stays where it is", () => {
     const { floor } = desk.exchange
     floor.open(dollars(10), dollars(90))
     floor.openSubaccount(3, dollars(50), dollars(25))
-    desk.trader("a", { open: desk.openFor("a", { tradeSubaccount: 3 }) })
+    desk.trader("a", {
+      switches: { allowDemo: false, tradeSubaccount: 3 },
+      open: desk.openFor("a", { tradeSubaccount: 3 }),
+    })
+    /** The same before the start: no page promises a move that never comes. */
+    const says = () =>
+      desk.until(async () => {
+        expect(await desk.status()).toMatchObject({
+          cash: dollars(50),
+          cashElsewhere: dollars(25),
+          movesCash: false,
+          cashStuck: expect.stringMatching(/numbered subaccount/) as string,
+        })
+      })
+    await desk.control({ plan: planFor(FAVORITE), money: HALF })
+    await says()
+    expect(await desk.status()).toMatchObject({ state: "off" })
     await start(desk)
     await running(desk)
-    await desk.until(async () => {
-      expect(await desk.status()).toMatchObject({
-        cash: dollars(50),
-        cashElsewhere: dollars(25),
-        cashStuck: expect.stringMatching(/numbered subaccount/) as string,
-      })
-    })
+    await says()
     await desk.pass(300)
     expect(moves(desk)).toEqual([])
     expect(asked(desk, TRANSFERS)).toBe(0)
+  })
+
+  it("while the bot opens no new trades because of the day's loss", async () => {
+    const { desk, trader } = await started(dollars(100))
+    const { floor } = desk.exchange
+    await buys(desk, trader, 13)
+    desk.settle(A, "no")
+    await desk.until(() => {
+      expect(trader.state?.account.results[A]).toBeDefined()
+    })
+    // Half of the account was lost.
+    await desk.control({ limits: { ...NO_LIMITS, maxDailyLoss: dollars(10) } })
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "halted",
+        problem: DAY_PAUSE,
+      })
+    })
+    floor.deposit(dollars(30), MAIN)
+    await reads(desk)
+    expect(moves(desk)).toEqual([])
+    expect(await desk.status()).toMatchObject({
+      cashElsewhere: dollars(30),
+      cashStuck: "The bot moves it when it opens new trades again.",
+    })
+    // The pause ends, and it goes at once.
+    await desk.control({ limits: NO_LIMITS })
+    await desk.until(() => {
+      expect(floor.elsewhere).toBe(0)
+    })
   })
 
   it("for a bot on the demo exchange", async () => {
@@ -369,7 +414,37 @@ describe("a move of cash that does not go through", () => {
     expect(await desk.status()).not.toHaveProperty("cashStuck")
   })
 
+  it("is on the page and in the log once Kalshi has had it on its way for a minute", async () => {
+    const { log, about } = listener()
+    const { desk } = await started(dollars(10), {}, 0, { log })
+    const { floor } = desk.exchange
+    floor.transferring = "pending"
+    floor.deposit(dollars(90), MAIN)
+    await reads(desk)
+    expect(floor.transfers).toHaveLength(1)
+    // For the first minute it counts as money that is coming.
+    const status = await desk.status()
+    expect(status).toMatchObject({
+      cash: dollars(10),
+      worth: dollars(100),
+      cashElsewhere: dollars(90),
+      movesCash: true,
+    })
+    expect(status).not.toHaveProperty("cashStuck")
+    await reads(desk, 4)
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        worth: dollars(10),
+        cashElsewhere: dollars(90),
+        cashStuck: expect.stringMatching(/more than a minute/) as string,
+      })
+    })
+    expect(about("cash_not_moved")).toHaveLength(1)
+  })
+
   it("leaves the cash there while Kalshi does not say what was moved", async () => {
+    const { log, about } = listener()
     const desk = await setUp("real")
     desk.exchange.floor.open(dollars(10), dollars(90))
     desk.exchange.trouble(
@@ -377,22 +452,55 @@ describe("a move of cash that does not go through", () => {
       { kind: "refused", status: 403, code: "forbidden" },
       1_000
     )
-    desk.trader("a")
+    desk.trader("a", { log })
     await start(desk)
     await running(desk)
+    await seconds(desk, 66)
     await desk.until(async () => {
       expect(await desk.status()).toMatchObject({
         cashElsewhere: dollars(90),
         cashStuck: expect.stringMatching(
-          /did not say what was moved/
+          /does not say what was moved/
         ) as string,
       })
     })
     expect(moves(desk)).toEqual([])
+    expect(about("cash_not_moved")).toHaveLength(1)
   })
 })
 
 describe("a move of cash whose answer never comes", () => {
+  it("is in the log at once and on the page after a minute when Kalshi only ever answers with an error, and the run goes on", async () => {
+    const { log, about } = listener()
+    const desk = await setUp("real")
+    const { floor } = desk.exchange
+    floor.open(0, dollars(60))
+    desk.exchange.trouble(
+      MOVE,
+      { kind: "refused", status: 503, code: "service_unavailable" },
+      1_000
+    )
+    desk.trader("a", { log })
+    await start(desk)
+    await running(desk)
+    await desk.until(() => {
+      expect(about("cash_not_moved")).toEqual([
+        expect.stringMatching(/does not know what came of it\. .*503/),
+      ])
+    })
+    await reads(desk, 5)
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        cashElsewhere: dollars(60),
+        cashStuck: expect.stringMatching(/503/) as string,
+      })
+    })
+    // One line for all its tries.
+    expect(about("cash_not_moved")).toHaveLength(1)
+    expect(moves(desk)).toEqual([])
+  })
+
   it("happens once when Kalshi took it in and the answer got lost", async () => {
     const desk = await setUp("real")
     const { floor } = desk.exchange
@@ -453,5 +561,94 @@ describe("a move of cash whose answer never comes", () => {
     const names = moves(desk).map(({ body }) => body?.client_transfer_id)
     expect(names.slice(0, 2)).toEqual([names[0], names[0]])
     expect(floor.transfers).toHaveLength(1)
+  })
+})
+
+describe("the size of an order while cash is on its way", () => {
+  /** $20 are here and $80 on their way, a few seconds before the turn with 12 minutes left. */
+  const halfway = async () => {
+    const { log, trace, told } = listener()
+    const { desk, trader } = await started(dollars(20), {}, 0, { log, trace })
+    const { floor } = desk.exchange
+    await toTurn(desk, 13)
+    floor.transferring = "pending"
+    floor.deposit(dollars(80), MAIN)
+    await seconds(desk, 9)
+    await desk.until(() => {
+      expect(floor.transfers).toHaveLength(1)
+    })
+    return { desk, trader, floor, told }
+  }
+
+  it("is worked out from both and cut to what is here, and the bot says so", async () => {
+    const { desk, trader, told } = await halfway()
+    await turn(desk, 12, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    // Half of $100 are $50. The $20 that are here pay for 20 contracts at the limit of 98 cents, with the fee.
+    expect(sent(desk)[0]?.contracts).toBeGreaterThan(20)
+    expect(turnedDown(desk)).toEqual([])
+    expect(told).toContainEqual(
+      expect.stringMatching(
+        /^Made smaller .* \$20\.00 in cash does not cover this order .* Another \$80\.00 is on its way from another of Kalshi's exchanges\.$/
+      )
+    )
+  })
+
+  it("is half of all of it once it has arrived", async () => {
+    const { desk, trader, floor } = await halfway()
+    floor.finishTransfers()
+    await has(desk, trader, dollars(100))
+    await turn(desk, 12, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    expect(sent(desk)).toEqual([{ contracts: 56.34, cents: 98 }])
+  })
+
+  it("is nothing when nothing is here yet, and the turn says what is coming", async () => {
+    const { desk, floor } = await halfway()
+    floor.deposit(-dollars(20))
+    await turn(desk, 12, 86, 88)
+    await desk.until(async () => {
+      const { turns = [] } = (await desk.status()) ?? {}
+      expect(turns.at(-1)?.refused).toMatch(
+        /^\$0\.00 is there\..* Another \$80\.00 is on its way/
+      )
+    })
+    expect(sent(desk)).toEqual([])
+  })
+})
+
+describe("an order that Kalshi refuses for lack of money", () => {
+  it("makes the bot ask for the cash on every exchange at once, and it brings what is elsewhere", async () => {
+    const { desk, trader } = await started(dollars(100))
+    const { floor } = desk.exchange
+    await toTurn(desk, 13)
+    // The $100 are gone from here, and other money has been on the main exchange for a while.
+    floor.deposit(dollars(5) - floor.cash)
+    desk.trouble({ kind: "refused", status: 400, code: "insufficient_balance" })
+    await desk.pass(300)
+    const before = asked(desk, TRANSFERS)
+    desk.show(A, 86, 88, PLENTY)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    // The clock of the test stood still meanwhile, so no usual question was due.
+    expect(asked(desk, TRANSFERS)).toBeGreaterThan(before)
+  })
+})
+
+describe("a clock that is set back", () => {
+  it("does not keep the bot from asking what lies elsewhere and from bringing it", async () => {
+    const { desk, trader } = await started(dollars(100))
+    const { floor } = desk.exchange
+    await reads(desk, 1)
+    desk.clock.jump(-3_600_000)
+    await desk.pass(100)
+    floor.deposit(dollars(30), MAIN)
+    await reads(desk, 2)
+    await has(desk, trader, dollars(130))
   })
 })

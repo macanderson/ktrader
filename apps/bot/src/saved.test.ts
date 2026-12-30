@@ -203,6 +203,42 @@ describe("the saved state", () => {
     expect(byHand).toEqual({ BESIDE: 50, ALONE: 70, SOLD: -100 })
   })
 
+  it("leaves out what it cannot read of its note about moves of cash, and never sends a move that it guessed", () => {
+    const open = {
+      id: "6b747264-aaaa",
+      from: 0,
+      to: 2,
+      amount: 5 * DOLLAR,
+      decidedTs: 1,
+    }
+    const left = { shard: 0, amount: DOLLAR, ts: 1 }
+    const note = { open, seen: "transfer-1", left: [left] }
+    const read = (cashMoves: unknown) =>
+      booksOf({ ...old([]), cashMoves } as BotSaved).books.cashMoves
+    expect(read(note)).toEqual(note)
+    expect(read(undefined)).toBeUndefined()
+    for (const damaged of ["text", 7, []]) expect(read(damaged)).toBeUndefined()
+    const broken: Record<string, unknown>[] = [
+      { id: 7 },
+      { from: -1 },
+      { to: "2" },
+      { amount: 0.5 },
+      { decidedTs: null },
+    ]
+    for (const part of broken)
+      expect(read({ ...note, open: { ...open, ...part } })).toEqual({
+        ...note,
+        open: null,
+      })
+    expect(read({ open: "x", seen: 3, left: { 0: DOLLAR } })).toEqual({
+      open: null,
+      seen: null,
+      left: [],
+    })
+    const parts = [{ ...left, shard: "0" }, left, { ...left, amount: NaN }, 5]
+    expect(read({ ...note, left: parts })).toEqual(note)
+  })
+
   it("reads back what it wrote, and leaves out what makes no sense", () => {
     const { books } = booksOf(old([order("rabcx-TEST-1-1")]))
     const full = {

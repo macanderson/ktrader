@@ -72,7 +72,14 @@ describe("the next move of cash", () => {
   })
 })
 
-describe("cash that a person moved by hand", () => {
+/** What somebody else moved to the main exchange, still there. */
+const theirs = (dollars: number, ts = NOW - MINUTE) => ({
+  shard: MAIN,
+  amount: dollars * DOLLAR,
+  ts,
+})
+
+describe("cash that somebody else than the bot moved", () => {
   it("stays where they put it, and what lay there before does not", () => {
     const byHand = transfer({ amount: 10 * DOLLAR })
     const one = lists([place(25, MAIN, byHand.createdTs)], [byHand])
@@ -81,7 +88,7 @@ describe("cash that a person moved by hand", () => {
     expect(books).toEqual({
       open: null,
       seen: byHand.id,
-      left: { [MAIN]: 10 * DOLLAR },
+      left: [theirs(10)],
     })
     // Counted once, however often the list shows it.
     expect(hearLists(books, one, HERE).books).toEqual(books)
@@ -89,11 +96,11 @@ describe("cash that a person moved by hand", () => {
 
   it("is no longer theirs once it is gone from there", () => {
     const byHand = transfer({ amount: 10 * DOLLAR })
-    const left = { [MAIN]: 10 * DOLLAR }
+    const left = [theirs(10)]
     const before = { open: null, seen: byHand.id, left }
     // They took it out. What is paid in later is nobody's.
     const { books } = hearLists(before, lists([place(0)], [byHand]), HERE)
-    expect(books.left).toEqual({})
+    expect(books.left).toEqual([])
     expect(moved(lists([place(30)], [byHand]), books)).toEqual({
       from: MAIN,
       amount: 30 * DOLLAR,
@@ -104,6 +111,32 @@ describe("cash that a person moved by hand", () => {
       from: MAIN,
       amount: 5 * DOLLAR,
     })
+  })
+
+  it("is cash like any other a day later, each part a day after it was moved", () => {
+    // Kalshi moves cash by itself too, for an order placed in its app, and what the order does not use stays there.
+    const first = transfer({ createdTs: NOW - 23 * HOUR })
+    const second = transfer({ amount: 4 * DOLLAR })
+    const at = (afterMs: number) => {
+      const now = NOW + afterMs
+      const { books } = hearLists(
+        NO_MOVES,
+        lists([place(14)], [second, first]),
+        HERE
+      )
+      return moved(lists([place(14)], [second, first], now), books)
+    }
+    expect(at(0)).toBeNull()
+    expect(at(HOUR - SECOND)).toBeNull()
+    expect(at(HOUR)).toEqual({ from: MAIN, amount: 10 * DOLLAR })
+    expect(at(24 * HOUR)).toEqual({ from: MAIN, amount: 14 * DOLLAR })
+  })
+
+  it("is used up from the oldest part on", () => {
+    const [old, young] = [theirs(10, NOW - 20 * HOUR), theirs(4)]
+    const before = { open: null, seen: null, left: [old, young] }
+    const { books } = hearLists(before, lists([place(6)]), HERE)
+    expect(books.left).toEqual([{ ...old, amount: 2 * DOLLAR }, young])
   })
 
   it("is looked for one day back at the first look", () => {
@@ -157,13 +190,13 @@ describe("a move that the books have open", () => {
   it("is given up when its cash is gone, once the list had a minute to say where to", () => {
     const gone = [place(5)]
     expect(moved(lists(gone), before)).toBeNull()
-    expect(moved(lists(gone, [], NOW + MINUTE), before)).toBe("give up")
+    expect(moved(lists(gone, [], NOW + MINUTE), before)).toBe("gone")
     const wrongWay = { ...before, open: { ...open, to: 5 } }
     expect(moved(lists([place(25)]), wrongWay)).toBeNull()
   })
 
   it("is given up after an hour in which nothing came of it", () => {
-    expect(moved(lists([place(25)], [], NOW + HOUR), before)).toBe("give up")
+    expect(moved(lists([place(25)], [], NOW + HOUR), before)).toBe("no end")
   })
 
   it("is over when the list says how it ended", () => {
@@ -219,12 +252,12 @@ describe("what one process knows", () => {
   const hears = (
     moves: CashMoves,
     now: number,
-    places: CashPlace[],
-    transfers: CashTransfer[] = []
+    elsewhere: CashPlace[],
+    transfers: CashTransfer[] = [],
+    here = 0
   ) => {
-    expect(moves.isDue(now, NO_MOVES)).toBe(true)
-    moves.places = places
-    moves.answered(transfers)
+    expect(moves.isDue(now, NO_MOVES, false)).toBe(true)
+    moves.answered({ here: here * DOLLAR, elsewhere }, transfers)
   }
   const decide = (
     moves: CashMoves,
@@ -232,6 +265,20 @@ describe("what one process knows", () => {
     now: number,
     may = true
   ) => moves.decide(books, HERE, now, may, uuid)
+  /** One look, and its books are saved. */
+  const look = (moves: CashMoves, books: CashBooks, now: number) => {
+    const step = decide(moves, books, now)
+    moves.done(step, now)
+    return step
+  }
+  /** A process that has just asked Kalshi to move the $25 on the main exchange. */
+  const asking = () => {
+    const moves = new CashMoves()
+    hears(moves, NOW, [place(25)])
+    const { books, send } = look(moves, NO_MOVES, NOW)
+    if (send === null) throw new Error("Nothing is moved.")
+    return { moves, books, send }
+  }
 
   it("names a move so that the list tells it from a person's", () => {
     const moves = new CashMoves()
@@ -297,15 +344,13 @@ describe("what one process knows", () => {
       while (sent === null) {
         now += 15 * SECOND
         hears(moves, now, [place(25)])
-        const step = decide(moves, books, now)
-        moves.done(step, now)
+        const step = look(moves, books, now)
         ;({ books } = step)
         sent = step.send
       }
       waits.push(now - began)
-      moves.told(sent, "Kalshi says no.")
-      const step = decide(moves, books, now)
-      moves.done(step, now)
+      moves.heard(sent, "Kalshi says no.")
+      const step = look(moves, books, now)
       ;({ books } = step)
       expect(books.open).toBeNull()
       problems.push(step.problem)
@@ -316,29 +361,294 @@ describe("what one process knows", () => {
       null,
       null,
     ])
-    expect(moves.stuckWords(books)).toContain("Kalshi says no.")
+    expect(moves.stuckWords(books, HERE, now)).toContain("Kalshi says no.")
   })
 
-  it("asks every fifteen seconds, and every two while a move or new cash is on its way", () => {
+  it("waits after a refusal that it takes in together with new lists", () => {
+    const { moves, books, send } = asking()
+    hears(moves, NOW + 15 * SECOND, [place(25)])
+    moves.heard(send, "Kalshi says no.")
+    const now = NOW + 16 * SECOND
+    const step = look(moves, books, now)
+    expect(step).toMatchObject({ send: null, books: { open: null } })
+    // Nothing is due before half a minute has passed since the refusal.
+    for (const [after, sends] of [
+      [29 * SECOND, false],
+      [45 * SECOND, true],
+    ] as const) {
+      hears(moves, now + after, [place(25)])
+      const next = decide(moves, step.books, now + after)
+      expect(next.send !== null).toBe(sends)
+    }
+  })
+
+  it("waits after a move that Kalshi's newest list says has failed", () => {
+    const { moves, books, send } = asking()
+    const row = { clientId: send.id, from: MAIN, to: HERE, amount: send.amount }
+    // By the time of the list it is over long enough to be tried again. The bot learns of it only now.
+    const failed = transfer({ ...row, status: "failed", createdTs: NOW })
+    hears(moves, NOW + MINUTE, [place(25)], [failed])
+    const step = look(moves, books, NOW + MINUTE)
+    expect(step).toMatchObject({
+      send: null,
+      failed: { from: MAIN },
+      books: { open: null },
+    })
+  })
+
+  it("asks every fifteen seconds, and every two while a move or new cash is on its way or a turn is near", () => {
     const moves = new CashMoves()
     hears(moves, NOW, [place(25)])
-    expect(moves.isDue(NOW + 14 * SECOND, NO_MOVES)).toBe(false)
+    expect(moves.isDue(NOW + 14 * SECOND, NO_MOVES, false)).toBe(false)
     const { books } = decide(moves, NO_MOVES, NOW)
-    expect(moves.isDue(NOW + 2 * SECOND, books)).toBe(true)
+    expect(moves.isDue(NOW + 2 * SECOND, books, false)).toBe(true)
     // One question at a time.
-    expect(moves.isDue(NOW + MINUTE, books)).toBe(false)
-    moves.places = [place(25, MAIN, NOW + SECOND)]
-    moves.answered([])
-    expect(moves.isDue(NOW + 4 * SECOND, NO_MOVES)).toBe(true)
+    expect(moves.isDue(NOW + MINUTE, books, true)).toBe(false)
+    const elsewhere = [place(25, MAIN, NOW + SECOND)]
+    moves.answered({ here: 0, elsewhere }, [])
+    expect(moves.isDue(NOW + 4 * SECOND, NO_MOVES, false)).toBe(true)
+    moves.answered({ here: 0, elsewhere: [place(25)] }, [])
+    expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, false)).toBe(false)
+    expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, true)).toBe(true)
+    moves.answered({ here: 0, elsewhere: [place(25)] }, [])
+    // After an order that was refused for lack of money.
+    moves.want()
+    expect(moves.isDue(NOW + 6 * SECOND, NO_MOVES, false)).toBe(true)
   })
 
-  it("tells the page when a person left everything there, or when Kalshi says nothing", () => {
+  it("asks at once when a move is over, because the balances are from before the list", () => {
+    const { moves, books, send } = asking()
+    const over = transfer({ clientId: send.id, from: MAIN, to: HERE })
+    hears(moves, NOW + 15 * SECOND, [place(0)], [over])
+    look(moves, books, NOW + 15 * SECOND)
+    expect(moves.isDue(NOW + 15 * SECOND, NO_MOVES, false)).toBe(true)
+  })
+
+  describe("when the clock of this computer is set back", () => {
+    const now = NOW - HOUR
+    const elsewhere = [place(25, MAIN, now - HOUR)]
+
+    it("asks Kalshi again after its usual wait", () => {
+      const moves = new CashMoves()
+      hears(moves, NOW, elsewhere)
+      moves.setBack(HOUR)
+      expect(moves.isDue(now + 14 * SECOND, NO_MOVES, false)).toBe(false)
+      expect(moves.isDue(now + 15 * SECOND, NO_MOVES, false)).toBe(true)
+    })
+
+    it("tries again after its usual wait what was refused or not answered", () => {
+      for (const isRefused of [true, false]) {
+        const { moves, books, send } = asking()
+        if (isRefused) moves.heard(send, "Kalshi says no.")
+        const known = look(moves, books, NOW)
+        moves.setBack(HOUR)
+        hears(moves, now + 15 * SECOND, elsewhere)
+        const early = look(moves, known.books, now + 15 * SECOND)
+        expect(early.send).toBeNull()
+        hears(moves, now + 30 * SECOND, elsewhere)
+        const due = look(moves, early.books, now + 30 * SECOND)
+        expect(due.send).not.toBeNull()
+      }
+    })
+
+    it("gives a move up after its usual hour", () => {
+      const { moves, books } = asking()
+      const { books: known } = look(moves, books, now)
+      expect(known.open).toMatchObject({ decidedTs: now })
+      hears(moves, now + HOUR, elsewhere)
+      const step = look(moves, known, now + HOUR)
+      expect(step).toMatchObject({ books: { open: null } })
+    })
+
+    it("tells the page after a minute that Kalshi does not answer", () => {
+      const moves = new CashMoves()
+      moves.missed(null, "No answer.", NOW)
+      moves.setBack(HOUR)
+      const words = (after: number) =>
+        moves.stuckWords(NO_MOVES, HERE, now + after)
+      expect(words(MINUTE - SECOND)).toBeNull()
+      expect(words(MINUTE)).toContain("No answer.")
+    })
+  })
+
+  it("tells the page when somebody else moved everything there", () => {
     const moves = new CashMoves()
     hears(moves, NOW, [place(10)])
-    expect(moves.stuckWords(NO_MOVES)).toBeNull()
-    const left = { [MAIN]: 10 * DOLLAR }
-    expect(moves.stuckWords({ ...NO_MOVES, left })).toMatch(/by hand/)
-    moves.answered(null, "Kalshi did not answer in time.")
-    expect(moves.stuckWords(NO_MOVES)).toMatch(/in time/)
+    expect(moves.stuckWords(NO_MOVES, HERE, NOW)).toBeNull()
+    const books = { ...NO_MOVES, left: [theirs(10)] }
+    expect(moves.stuckWords(books, HERE, NOW)).toMatch(/by hand/)
+    // What the newest list says counts before the books have it.
+    hears(moves, NOW + 15 * SECOND, [place(10)], [transfer({})])
+    expect(moves.stuckWords(NO_MOVES, HERE, NOW)).toMatch(/by hand/)
+  })
+})
+
+describe("a move that has no end", () => {
+  const uuids = Array.from(
+    { length: 9 },
+    (_, i) => `01234567-89ab-4cde-8f01-23456789abc${i}`
+  )
+  /**
+   * Looks every 15 seconds for so long. `answer` is what comes of each request, and
+   * `list` what Kalshi's list of transfers shows.
+   */
+  const lives = (
+    forMs: number,
+    answer: (moves: CashMoves, sent: NonNullable<CashBooks["open"]>) => void,
+    list: (now: number) => CashTransfer[] | null = () => []
+  ) => {
+    const moves = new CashMoves()
+    const names = new Set<string>()
+    const said: string[] = []
+    let books = NO_MOVES
+    let stuckAt: number | null = null
+    let now = NOW
+    for (; now <= NOW + forMs; now += 15 * SECOND) {
+      if (moves.isDue(now, books, false)) {
+        const split = { here: 0, elsewhere: [place(60)] }
+        const transfers = list(now)
+        if (transfers) moves.answered(split, transfers)
+        else moves.missed(split, "Kalshi did not answer in time.", now)
+      }
+      const step = moves.decide(books, HERE, now, true, uuids[names.size] ?? "")
+      moves.done(step, now)
+      ;({ books } = step)
+      if (step.problem !== null) said.push(step.problem)
+      if (step.send) {
+        names.add(step.send.id)
+        answer(moves, step.send)
+      }
+      const words = moves.stuckWords(books, HERE, now)
+      if (words !== null) stuckAt ??= now
+      if (stuckAt !== null) expect(words).not.toBeNull()
+    }
+    return { moves, books, names, said, stuckAt: (stuckAt ?? Infinity) - NOW }
+  }
+
+  it("is said at once in the log and after a minute on the page while Kalshi answers nothing of use, and after each hour that it was tried", () => {
+    const { names, said, stuckAt } = lives(5 * HOUR, (moves, sent) => {
+      moves.unheard(sent, "Kalshi answered with status 503.")
+    })
+    expect(stuckAt).toBe(MINUTE)
+    expect(names.size).toBe(5)
+    expect(said[0]).toBe(
+      "The bot asked Kalshi to move $60.00 from Kalshi's main exchange and does not know what came of it. Kalshi answered with status 503. The bot asks again."
+    )
+    // One line for each move that nobody answers, and one when the first of them is given up for the same reason.
+    expect(said).toHaveLength(6)
+    expect(said[1]).toBe(
+      "$60.00 could not be moved from Kalshi's main exchange. Kalshi answered with status 503. The bot goes on and tries again later."
+    )
+  })
+
+  it("is said when Kalshi took it in and its list never shows it", () => {
+    const { said, stuckAt } = lives(5 * MINUTE, (moves, sent) => {
+      moves.heard(sent, null)
+    })
+    expect(stuckAt).toBe(MINUTE)
+    expect(said).toEqual([
+      expect.stringContaining("Kalshi's list does not show the move."),
+    ])
+  })
+
+  it("is said when Kalshi has a transfer on its way for more than a minute, whoever asked for it", () => {
+    const slow = transfer({ status: "pending", createdTs: NOW })
+    const { said, stuckAt, names } = lives(
+      5 * MINUTE,
+      () => undefined,
+      () => [slow]
+    )
+    expect(names.size).toBe(0)
+    expect(stuckAt).toBe(MINUTE)
+    expect(said).toEqual([
+      "Kalshi has had $10.00 on its way from Kalshi's crypto exchange to Kalshi's main exchange for more than a minute. The bot moves nothing else until that is over.",
+    ])
+  })
+
+  it("is said when Kalshi does not list what was moved for a minute", () => {
+    const { said, stuckAt } = lives(
+      5 * MINUTE,
+      () => undefined,
+      () => null
+    )
+    expect(stuckAt).toBe(MINUTE)
+    expect(said).toEqual([
+      expect.stringContaining("Kalshi did not answer in time."),
+    ])
+  })
+
+  it("is no trouble any more once the cash has arrived", () => {
+    const { moves, books } = lives(2 * MINUTE, (one, sent) => {
+      one.unheard(sent, "Kalshi answered with status 503.")
+    })
+    const now = NOW + 10 * MINUTE
+    expect(moves.stuckWords(books, HERE, now)).not.toBeNull()
+    const arrived = transfer({ clientId: books.open?.id ?? null, to: HERE })
+    expect(moves.isDue(now, books, false)).toBe(true)
+    moves.answered({ here: 60 * DOLLAR, elsewhere: [place(0)] }, [arrived])
+    const step = moves.decide(books, HERE, now, true, "")
+    expect(step).toMatchObject({ arrived, problem: null })
+    expect(moves.stuckWords(step.books, HERE, now)).toBeNull()
+  })
+})
+
+describe("the cash that is on its way here", () => {
+  const send = {
+    id: OWN,
+    from: MAIN,
+    to: HERE,
+    amount: 25 * DOLLAR,
+    decidedTs: NOW,
+  }
+  const open = { ...NO_MOVES, open: send }
+  const row = { clientId: OWN, from: MAIN, to: HERE, amount: send.amount }
+  /** After Kalshi's two answers. `here` is what the first one says of the bot's exchange. */
+  const knows = (
+    here: number,
+    elsewhere: CashPlace[],
+    transfers: CashTransfer[] = []
+  ) => {
+    const moves = new CashMoves()
+    moves.answered({ here: here * DOLLAR, elsewhere }, transfers)
+    return moves
+  }
+  const coming = (moves: CashMoves, books: CashBooks, booked: number) =>
+    moves.coming(books, HERE, booked * DOLLAR) / DOLLAR
+
+  it("is all that nobody left on the other exchanges", () => {
+    const places = [place(25), place(7, 1)]
+    expect(coming(knows(10, places), NO_MOVES, 10)).toBe(32)
+    const books = { ...NO_MOVES, left: [theirs(20)] }
+    expect(coming(knows(10, places), books, 10)).toBe(12)
+    expect(coming(knows(10, places, [transfer({})]), NO_MOVES, 10)).toBe(22)
+  })
+
+  it("is nothing before Kalshi has said what was moved, or where nothing is", () => {
+    const moves = new CashMoves()
+    expect(coming(moves, NO_MOVES, 10)).toBe(0)
+    moves.answered({ here: 0, elsewhere: [place(25)] }, null)
+    expect(coming(moves, NO_MOVES, 10)).toBe(0)
+    expect(coming(knows(10, []), NO_MOVES, 10)).toBe(0)
+  })
+
+  it("stays the same sum while a move is under way, and is never counted twice", () => {
+    const pending = transfer({ ...row, status: "pending" })
+    const complete = transfer({ ...row, status: "complete" })
+    // Asked for, and still where it was.
+    const asked = knows(10, [place(25)])
+    asked.heard(send, null)
+    expect(coming(asked, open, 10)).toBe(25)
+    expect(asked.elsewhere(open, HERE)).toBe(25 * DOLLAR)
+    // Gone from there, and not here yet.
+    const between = knows(10, [place(0)], [pending])
+    expect(coming(between, open, 10)).toBe(25)
+    expect(between.elsewhere(open, HERE)).toBe(25 * DOLLAR)
+    const unlisted = knows(10, [place(0)])
+    unlisted.heard(send, null)
+    expect(coming(unlisted, open, 10)).toBe(25)
+    // The books have it already, and Kalshi's answer is from before.
+    expect(coming(asked, open, 35)).toBe(0)
+    // Here for both.
+    expect(coming(knows(35, [place(0)], [complete]), open, 35)).toBe(0)
   })
 })
