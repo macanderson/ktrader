@@ -55,7 +55,11 @@ export class OrderTimes {
   /** The same store. It notes when the books are saved. */
   watch(store: DocumentStore): DocumentStore {
     return {
-      ...store,
+      kind: store.kind,
+      read: (name) => store.read(name),
+      write: (name, body) => store.write(name, body),
+      list: (prefix, next) => store.list(prefix, next),
+      remove: (names) => store.remove(names),
       compareAndSwap: async (name, body, expected) => {
         if (!name.endsWith("/state.json") || typeof body !== "string")
           return store.compareAndSwap(name, body, expected)

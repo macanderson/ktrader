@@ -1,0 +1,143 @@
+/** When a trader looks: at once after an event, at the exact end of a turn, and never twice at a time. */
+import type { LiveEvent } from "@ktrader/core"
+import { StepClock } from "@ktrader/kalshi/testing/step-clock"
+import { describe, expect, it } from "vitest"
+
+import { FollowedMarkets, LOOK_EVERY_MS, lookLoop } from "./look-loop"
+import { market, OPEN } from "./testing/bench"
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await new Promise((done) => setImmediate(done))
+}
+
+function loopWith(nextTurn: (ts: number) => number | null = () => null) {
+  const step = new StepClock(OPEN)
+  const looks: number[] = []
+  const state = { isOver: false, running: 0, most: 0, takesMs: 0 }
+  const loop = lookLoop({
+    clock: { now: step.now, ...step.timers },
+    async look(now) {
+      looks.push(now - OPEN)
+      state.running += 1
+      state.most = Math.max(state.most, state.running)
+      if (state.takesMs > 0)
+        await new Promise<void>((done) =>
+          step.timers.after(state.takesMs, done)
+        )
+      state.running -= 1
+    },
+    isOver: () => state.isOver,
+    nextTurn,
+  })
+  const ended = loop.run()
+  return {
+    loop,
+    looks,
+    state,
+    ended,
+    async pass(ms: number): Promise<void> {
+      await settle()
+      for (let i = 0; i < ms; i++) {
+        step.runUntil(step.now() + 1)
+        await settle()
+      }
+    },
+  }
+}
+
+describe("the look loop", () => {
+  it("looks every quarter of a second while nothing happens", async () => {
+    const { looks, pass } = loopWith()
+    await pass(3 * LOOK_EVERY_MS)
+    expect(looks).toEqual([0, 250, 500, 750])
+  })
+
+  it("looks at the very moment of an event", async () => {
+    const { loop, looks, pass } = loopWith()
+    await pass(100)
+    loop.wake()
+    await pass(0)
+    expect(looks).toEqual([0, 100])
+    // The net counts from there.
+    await pass(LOOK_EVERY_MS)
+    expect(looks).toEqual([0, 100, 350])
+  })
+
+  it("makes one look of a burst", async () => {
+    const { loop, looks, pass } = loopWith()
+    await pass(100)
+    for (let i = 0; i < 500; i++) loop.wake()
+    await pass(1)
+    expect(looks).toEqual([0, 100])
+    // What comes right after it is seen together, a moment later.
+    for (let i = 0; i < 10; i++) {
+      loop.wake()
+      await pass(1)
+    }
+    await pass(30)
+    expect(looks).toEqual([0, 100, 120])
+  })
+
+  it("never overlaps, and looks once more after what happened during a look", async () => {
+    const { loop, looks, state, pass } = loopWith()
+    state.takesMs = 60
+    await pass(100)
+    loop.wake()
+    for (let i = 0; i < 50; i++) {
+      await pass(1)
+      loop.wake()
+    }
+    await pass(60)
+    expect(looks).toEqual([0, 100, 160])
+    expect(state.most).toBe(1)
+  })
+
+  it("looks at the exact end of a turn", async () => {
+    const { looks, pass } = loopWith((ts) =>
+      ts < OPEN + 333 ? OPEN + 333 : null
+    )
+    await pass(400)
+    expect(looks).toEqual([0, 250, 333])
+  })
+
+  it("ends when the trader is gone", async () => {
+    const { ended, state, pass } = loopWith()
+    await pass(10)
+    state.isOver = true
+    await pass(LOOK_EVERY_MS)
+    await ended
+  })
+})
+
+describe("the followed markets", () => {
+  const spec = market({ seriesTicker: "ONE" })
+  const followed = new FollowedMarkets()
+  followed.hear({ type: "markets", markets: [spec] })
+  const quotes = (ticker: string): LiveEvent => ({
+    type: "quotes",
+    quotes: [
+      { ticker, ts: OPEN, bid: 1, bidQty: 1, ask: 2, askQty: 1, last: null },
+    ],
+  })
+
+  it("tell which events are worth a look", () => {
+    const one = new Set(["ONE"])
+    expect(followed.isAbout(quotes(spec.ticker), one)).toBe(true)
+    expect(followed.isAbout(quotes("OTHER"), one)).toBe(false)
+    expect(followed.isAbout(quotes(spec.ticker), new Set(["TWO"]))).toBe(false)
+    expect(followed.isAbout(quotes(spec.ticker), new Set())).toBe(false)
+    expect(followed.isAbout({ type: "health", feeds: [] }, one)).toBe(false)
+  })
+
+  it("know the end of the next turn, counted back from the close", () => {
+    const every = (series: string, seconds?: number) => [
+      { rule: { every: seconds }, markets: [{ series }] },
+    ]
+    const at = spec.closeTs - 120_000
+    expect(followed.nextTurn(every("ONE", 60), at - 1)).toBe(at)
+    expect(followed.nextTurn(every("ONE", 60), at)).toBe(at + 60_000)
+    expect(followed.nextTurn(every("ONE"), at)).toBeNull()
+    expect(followed.nextTurn(every("TWO", 60), at)).toBeNull()
+    expect(followed.nextTurn(every("ONE", 60), spec.closeTs)).toBeNull()
+  })
+})

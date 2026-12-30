@@ -92,7 +92,9 @@ Resources:
             VolumeType: gp3
             VolumeSize: 20
             Encrypted: true
-            # Nothing on it is worth keeping. The books and the signal log are in the Blob store.
+            # The bot's journal is on it: the newest books and lines of the signal log, until
+            # they are copied to the Blob store a moment later. Without the disk the next
+            # server goes on from the copy and asks Kalshi for orders after it.
             DeleteOnTermination: true
       Tags:
         - Key: Name

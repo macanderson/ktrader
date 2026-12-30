@@ -1,6 +1,9 @@
 /** The bot's process from its start to its end, with a made-up environment and stand-ins for everything outside it. */
 import { generateKeyPairSync } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import type { BotControl, LiveEvent } from "@ktrader/core"
 import { CONTRACT, DOLLAR } from "@ktrader/core"
@@ -16,9 +19,10 @@ import {
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 
 import type { Env } from "./config"
+import type { FiveTimes } from "./order-times"
 import { EXIT, findTradeKey, runBot } from "./start"
 import type { BotClients } from "./start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./testing/bench"
@@ -44,6 +48,7 @@ interface Line {
   event: string
   botId: string | null
   message: string
+  times?: FiveTimes
 }
 
 /** A process on made-up time. Nothing it does leaves this computer. */
@@ -56,11 +61,12 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
   const hubs: OpenHubOptions[] = []
   const hub = { isRunning: false, listeners: new Set<(e: LiveEvent) => void>() }
   const seen = { databases: 0, minutes: 0 }
+  const shown = { bid: 4_800, ask: 5_000 }
 
   const prices = (): LiveEvent[] => {
     const ts = step.now()
-    const bid = { price: 4_800, qty: 100 * CONTRACT }
-    const ask = { price: 5_000, qty: 100 * CONTRACT }
+    const bid = { price: shown.bid, qty: 100 * CONTRACT }
+    const ask = { price: shown.ask, qty: 100 * CONTRACT }
     const quote = {
       ticker: TICKER,
       ts,
@@ -140,6 +146,18 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
       return code
     },
     now: step.now,
+    after: step.timers.after,
+    shown,
+    /** The prices come in now, and no time passes. */
+    tellPrices(): void {
+      for (const event of prices())
+        for (const listener of hub.listeners) listener(event)
+    },
+    /** Lets time pass without a word from the exchange. */
+    async wait(ms: number): Promise<void> {
+      step.runUntil(step.now() + ms)
+      await settle()
+    },
     events: () => lines.map(({ event }) => event),
     /** Lets time pass, with fresh prices at every step. */
     async run(ms: number): Promise<void> {
@@ -512,5 +530,85 @@ describe("the shutdown", () => {
       expect.objectContaining({ level: "error", event: "unhandled" })
     )
     expect(bot.code).toBeNull()
+  })
+})
+
+describe("the way from a price to an order", () => {
+  const folders: string[] = []
+  afterEach(async () => {
+    for (const one of folders.splice(0))
+      await rm(one, { recursive: true, force: true })
+  })
+  const STORE_MS = 400
+
+  /** Waits for work on the real disk. The made-up time stands still, unless `meanwhile` moves it. */
+  const until = async (
+    check: () => boolean,
+    meanwhile: () => Promise<void> = () => Promise.resolve()
+  ): Promise<void> => {
+    for (let i = 0; i < 4_000 && !check(); i++) {
+      await meanwhile()
+      await new Promise((done) => setTimeout(done, 1))
+    }
+    expect(check()).toBe(true)
+  }
+
+  /** On, with a price that is no good. From now on the shared store takes `STORE_MS` for every save. */
+  async function waitingForAPrice(env: Env): Promise<Started> {
+    const bot = processWith(env)
+    bot.shown.ask = 8_000
+    await bot.arm()
+    await until(
+      () => bot.events().includes("run_started"),
+      () => bot.run(LOOK_MS)
+    )
+    await bot.run(2_000)
+    await until(() => true)
+    expect(bot.events()).not.toContain("order_times")
+    const { store } = bot
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = async (name, body, expected) => {
+      await new Promise<void>((done) => bot.after(STORE_MS, done))
+      return swap(name, body, expected)
+    }
+    bot.shown.ask = 5_000
+    return bot
+  }
+  const timesOf = (bot: Started): FiveTimes | undefined =>
+    bot.lines.find(({ event }) => event === "order_times")?.times
+
+  it("takes no time at all with a journal, however slow the shared store is", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "bot-start-"))
+    folders.push(folder)
+    const bot = await waitingForAPrice({ BOT_JOURNAL_DIR: folder })
+    // Between two looks, so that only the price can start the next one.
+    await bot.wait(100)
+    await new Promise((done) => setTimeout(done, 50))
+    const ts = bot.now()
+    bot.tellPrices()
+    await until(() => timesOf(bot) !== undefined)
+    expect(bot.now()).toBe(ts)
+    expect(timesOf(bot)).toEqual({
+      priceTs: ts,
+      decidedTs: ts,
+      savedTs: ts,
+      sentTs: ts,
+      answeredTs: ts,
+    })
+  })
+
+  it("waits for two saves in the shared store without one, and the log says so", async () => {
+    const bot = await waitingForAPrice({})
+    await bot.wait(100)
+    const ts = bot.now()
+    bot.tellPrices()
+    await until(
+      () => timesOf(bot) !== undefined,
+      () => bot.wait(10)
+    )
+    const times = timesOf(bot)
+    expect(times).toMatchObject({ priceTs: ts, decidedTs: ts })
+    expect(times?.savedTs).toBe(ts + STORE_MS)
+    expect(times?.sentTs).toBe(ts + 2 * STORE_MS)
   })
 })
