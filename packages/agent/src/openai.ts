@@ -208,6 +208,13 @@ async function readAnswer(
   const cost = usage?.cost ?? null
   if (finish === null)
     throw new ModelError(`${model} broke off.`, "down", { cost })
+  // The input of a call that was cut off can look whole, and none at all is read as {} below.
+  if (calls.size > 0 && (finish === "length" || finish === "content_filter"))
+    throw new ModelError(
+      `${model} broke off in the middle of a tool call.`,
+      "unfit",
+      { cost }
+    )
   const made = [...calls.values()].map(({ id, name, json }): ToolCall => {
     const input = objectFrom(json)
     if (!id || !name || input === null)

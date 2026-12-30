@@ -98,3 +98,14 @@ it("gives the model its thoughts back, in the way they came", async () => {
     reasoning_content: "Look first.",
   })
 })
+
+// What a tool does with no input can be something else than what the model was about to ask for.
+it.each(["length", "content_filter"])(
+  "does not take a call that was cut off by %s, also when its input looks whole",
+  async (finish) => {
+    for (const input of ["", '{"side":"paper"}']) {
+      const { ask } = model([{ calls: [{ name: "bot_stop", input }], finish }])
+      await expect(ask()).rejects.toMatchObject({ kind: "unfit", cost: 0.001 })
+    }
+  }
+)

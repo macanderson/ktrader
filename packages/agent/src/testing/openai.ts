@@ -9,6 +9,8 @@ export type Said =
       thoughts?: object[]
       /** What it thought, in the way of DeepSeek. */
       thought?: string
+      /** Why it stopped, when that is not the usual reason. */
+      finish?: string
     }
   | { status: number; message?: string }
 
@@ -66,7 +68,10 @@ export function fakeOpenAi(
       }
       lines.push({
         choices: [
-          { delta: {}, finish_reason: said.calls ? "tool_calls" : "stop" },
+          {
+            delta: {},
+            finish_reason: said.finish ?? (said.calls ? "tool_calls" : "stop"),
+          },
         ],
       })
       lines.push({
