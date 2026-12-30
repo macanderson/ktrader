@@ -136,7 +136,12 @@ export function compareProfit(
     const booked = to.pnl - from.pnl
     const gap = {
       ticker: marketOf(
-        moments(to.ts).filter(({ ts }) => ts >= from.ts),
+        [
+          from,
+          ...moments(to.ts).filter(
+            ({ ts, calm }) => ts > from.ts && calm >= LEAST_CALM_MS
+          ),
+        ],
         markets,
         ({ ts, pnl }) => isNear(lookAt(ts, pnl).off, base)
       ),
@@ -257,15 +262,14 @@ function calmest(moments: readonly Moment[], after: number): Moment | null {
   return best
 }
 
-/** The one market that ended between the last calm moment at which both sides agreed and the next one. Null when several did. */
+/** The one market that ended between the last of these moments at which both sides agreed and the next one. Null when several did. */
 function marketOf(
-  moments: readonly Moment[],
+  moments: readonly Pick<Moment, "ts" | "pnl">[],
   markets: readonly Traded[],
-  agrees: (moment: Moment) => boolean
+  agrees: (moment: Pick<Moment, "ts" | "pnl">) => boolean
 ): string | null {
-  const calm = moments.filter((one) => one.calm >= LEAST_CALM_MS)
-  const at = calm.findLastIndex(agrees)
-  const [last, next] = [calm[at], calm[at + 1]]
+  const at = moments.findLastIndex(agrees)
+  const [last, next] = [moments[at], moments[at + 1]]
   if (!last || !next) return null
   const [market, ...others] = markets.filter(
     ({ held, published }) =>
