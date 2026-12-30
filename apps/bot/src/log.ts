@@ -6,6 +6,8 @@
  */
 import type { LiveEvent } from "@ktrader/core"
 
+import type { FiveTimes } from "./order-times"
+
 export type Level = "info" | "warn" | "error"
 
 /** What a line is about. A filter or an alarm may look for these, so a code never changes its meaning. */
@@ -35,6 +37,7 @@ export type LogEvent =
   | "position_taken"
   | "result_without_value"
   | "order_news"
+  | "order_times"
   | "rule_turn"
   | "look_failed"
   | "look_slow"
@@ -51,12 +54,17 @@ export type LogEvent =
   | "inputs_failed"
   | "inputs_read"
   | "settings"
+  | "books_copied"
+  | "books_not_copied"
+  | "books_recovered"
   | "unhandled"
 
 export interface LogAbout {
   event: LogEvent
   /** Null when the line is not about a run. */
   runId?: string | null
+  /** For `order_times`: the five moments of one order, in epoch milliseconds. */
+  times?: FiveTimes
 }
 
 export type Log = (level: Level, message: string, about: LogAbout) => void
@@ -72,9 +80,10 @@ export const jsonLog =
     botId: () => string | null,
     write: (line: string) => void = toStandardOutput
   ): Log =>
-  (level, message, { event, runId = null }) => {
+  (level, message, { event, runId = null, times }) => {
     const ts = new Date(now()).toISOString()
-    const line = { ts, level, event, botId: botId(), runId, message }
+    const about = { event, botId: botId(), runId, message }
+    const line = { ts, level, ...about, ...(times && { times }) }
     write(`${JSON.stringify(line)}\n`)
   }
 

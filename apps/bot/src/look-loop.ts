@@ -1,0 +1,136 @@
+/**
+ * When a trader looks. An event about a market that it follows starts the next
+ * look at once, and so does the exact end of a turn. While nothing happens it
+ * still looks every quarter of a second, because some work has no event: an answer
+ * that never came, a wait that is over.
+ *
+ * Looks never overlap. What happens during a look starts one more right after it,
+ * however much it was. Events that arrive together make one look.
+ */
+import type { LiveEvent, MarketSpec } from "@ktrader/core"
+import { sinceTurn } from "@ktrader/core/sim/rule-engine"
+import type { Clock } from "@ktrader/live/clock"
+
+/** The longest time between two looks. */
+export const LOOK_EVERY_MS = 250
+/** The shortest time from one look to the next. In a storm of events a look sees what has gathered since the last one. */
+const LOOK_GAP_MS = 20
+
+export interface LookLoop {
+  /** Something happened that is worth a look. */
+  wake(): void
+  /** Looks until `isOver`. */
+  run(): Promise<void>
+}
+
+export interface LookLoopOptions {
+  clock: Clock
+  /** One look. It never throws. */
+  look: (now: number) => Promise<void>
+  isOver: () => boolean
+  /** The end of the first turn after `ts`. Null when no rule trades in turns. */
+  nextTurn: (ts: number) => number | null
+}
+
+export function lookLoop(options: LookLoopOptions): LookLoop {
+  const { clock, look, isOver, nextTurn } = options
+  let isWanted = false
+  /** Set while the loop waits for its next look. */
+  let hurry: (() => void) | null = null
+
+  const pause = (started: number): Promise<void> =>
+    new Promise((resolve) => {
+      const cancels: (() => void)[] = []
+      const go = (): void => {
+        hurry = null
+        for (const cancel of cancels) cancel()
+        resolve()
+      }
+      const at = (ts: number): void => {
+        cancels.push(clock.after(Math.max(0, ts - clock.now()), go))
+      }
+      at(Math.min(started + LOOK_EVERY_MS, nextTurn(started) ?? Infinity))
+      hurry = () => {
+        hurry = null
+        if (clock.now() < started + LOOK_GAP_MS) at(started + LOOK_GAP_MS)
+        // After everything that arrived together with this event.
+        else setImmediate(go)
+      }
+      if (isWanted) hurry()
+    })
+
+  return {
+    wake() {
+      isWanted = true
+      hurry?.()
+    },
+    async run() {
+      while (!isOver()) {
+        isWanted = false
+        const started = clock.now()
+        await look(started)
+        if (isOver()) return
+        await pause(started)
+      }
+    },
+  }
+}
+
+/** A rule that trades in turns, and the series it trades. */
+export interface TurnRule {
+  rule: { every?: number | undefined }
+  markets: readonly { series: string }[]
+}
+
+/** The markets of the stream, as far as the looks need them. */
+export class FollowedMarkets {
+  private specs = new Map<string, MarketSpec>()
+
+  hear(event: LiveEvent): void {
+    if (event.type !== "markets") return
+    for (const spec of event.markets) this.specs.set(spec.ticker, spec)
+  }
+
+  /** Markets that have closed say nothing about a turn any more. */
+  forget(now: number): void {
+    for (const [ticker, { closeTs }] of this.specs)
+      if (closeTs < now - 60_000) this.specs.delete(ticker)
+  }
+
+  /** Whether an event is about a market of one of these series. */
+  isAbout(event: LiveEvent, series: ReadonlySet<string>): boolean {
+    const follows = (ticker: string): boolean =>
+      series.has(this.specs.get(ticker)?.seriesTicker ?? "")
+    switch (event.type) {
+      case "quotes":
+        return event.quotes.some(({ ticker }) => follows(ticker))
+      case "book":
+        return follows(event.book.ticker)
+      case "markets":
+        return event.markets.some(({ seriesTicker }) =>
+          series.has(seriesTicker)
+        )
+      // The odds of every market rest on it.
+      case "index":
+        return series.size > 0
+      default:
+        return false
+    }
+  }
+
+  /** The end of the first turn after `ts`. The turns are counted back from the close. */
+  nextTurn(legs: readonly TurnRule[], ts: number): number | null {
+    let next: number | null = null
+    for (const { rule, markets } of legs) {
+      if (rule.every === undefined) continue
+      const everyMs = rule.every * 1_000
+      for (const { seriesTicker, closeTs, openTs } of this.specs.values()) {
+        if (closeTs <= ts || openTs > ts + LOOK_EVERY_MS) continue
+        if (!markets.some(({ series }) => series === seriesTicker)) continue
+        const turn = ts - sinceTurn(everyMs, closeTs, ts) + everyMs
+        next = Math.min(next ?? turn, turn)
+      }
+    }
+    return next
+  }
+}
