@@ -197,6 +197,10 @@ export interface LogCheck {
   at: number | null
   /** One sentence that says what is wrong. Null when all is well. */
   problem: string | null
+  /** The check began at this line, up to which an earlier check had read the log. Null when it read every line. */
+  checkpoint: number | null
+  /** What else was not as it should be, one sentence each. */
+  notes: string[]
 }
 
 /** One run in the history, as the bot wrote it to the database. */

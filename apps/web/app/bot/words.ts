@@ -821,6 +821,7 @@ export function checkWords(
   written: number | null
 ): CheckWords {
   const when = `at ${timeWithSeconds(check.ts)}`
+  const notes = check.notes.map((note) => ` ${note}`).join("")
   if (!check.ok)
     return {
       ok: false,
@@ -828,7 +829,7 @@ export function checkWords(
         check.at === null
           ? "The signal log is broken: lines are missing at the end"
           : `The signal log is broken at line ${check.at}`,
-      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.`,
+      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.${notes}`,
     }
   const lines = check.count.toLocaleString("en-US")
   const since =
@@ -839,12 +840,22 @@ export function checkWords(
     return {
       ok: true,
       title: "The signal log is empty",
-      detail: `Checked ${when}. The first line is written when a run starts.${since}`,
+      detail: `Checked ${when}. The first line is written when a run starts.${since}${notes}`,
     }
+  const read =
+    check.checkpoint !== null
+      ? `The newest ${lines} lines were`
+      : check.count === 1
+        ? "The 1 line was"
+        : `All ${lines} lines were`
+  const before =
+    check.checkpoint === null
+      ? ""
+      : ` The lines up to ${check.checkpoint.toLocaleString("en-US")} were read by earlier checks.`
   return {
     ok: true,
     title: "The chain check passed",
-    detail: `${check.count === 1 ? "The 1 line was" : `All ${lines} lines were`} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${since}`,
+    detail: `${read} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${before}${since}${notes}`,
   }
 }
 

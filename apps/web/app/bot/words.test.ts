@@ -965,6 +965,8 @@ describe("the result of the chain check", () => {
     expected: head,
     at: null,
     problem: null,
+    checkpoint: null,
+    notes: [],
   }
 
   it("says that it passed, how much was read and when", () => {
@@ -974,6 +976,25 @@ describe("the result of the chain check", () => {
       detail:
         "All 13 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends.",
     })
+  })
+
+  it("does not pass off lines that an earlier check read as read again", () => {
+    expect(checkWords({ ...passed, count: 3, checkpoint: 12_000 }, 13)).toEqual(
+      {
+        ok: true,
+        title: "The chain check passed",
+        detail:
+          "The newest 3 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends. The lines up to 12,000 were read by earlier checks.",
+      }
+    )
+  })
+
+  it("says what else was not as it should be", () => {
+    const notes = ["The checkpoint does not fit."]
+    for (const ok of [true, false])
+      expect(checkWords({ ...passed, ok, notes }, 13).detail).toMatch(
+        / The checkpoint does not fit\.$/
+      )
   })
 
   it("does not pass off lines written since as checked", () => {

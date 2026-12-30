@@ -552,6 +552,8 @@ function botSample({
             expected: head,
             at: null,
             problem: null,
+            checkpoint: null,
+            notes: [],
           },
         }}
       />

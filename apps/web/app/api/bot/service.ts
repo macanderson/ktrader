@@ -227,8 +227,8 @@ export async function readAccounts(
 }
 
 export interface HistoryRequest {
-  /** Also prove the chain of the signal log, which reads every line of it. */
-  check: boolean
+  /** Also prove the chain of the signal log, from the newest checkpoint on. `all` reads every line of it. */
+  check: boolean | "all"
   /** The run whose orders are wanted. Null for the newest. */
   run: string | null
   /** `older` of the answer before, for the next page of orders. */
@@ -238,25 +238,24 @@ export interface HistoryRequest {
 async function readCheck(
   { store, viewer }: BotTools,
   expected: SignalHead | null,
+  all: boolean,
   now: number
 ): Promise<LogCheck> {
-  const { ok, count, head, at, problem } = await checkSignalLog(
-    store,
-    viewer,
-    expected
-  )
-  return { ts: now, ok, count, head, expected, at, problem }
+  const check = await checkSignalLog(store, viewer, expected, { all })
+  return { ts: now, expected, ...check }
 }
 
 async function readLog(
   tools: BotTools,
-  check: boolean,
+  check: HistoryRequest["check"],
   now: number
 ): Promise<Pick<BotHistory, "check" | "log">> {
   const { store, viewer } = tools
   try {
     const expected = (await readBotStatus(store, viewer))?.signals ?? null
-    const proof = check ? await readCheck(tools, expected, now) : null
+    const proof = check
+      ? await readCheck(tools, expected, check === "all", now)
+      : null
     // The newest lines, wherever the chain says it ends.
     const end = Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
     const from = end === 0 ? 1 : Math.max(1, end - LOG_LINES + 1)

@@ -1542,6 +1542,8 @@ describe("the history", () => {
       expected: head,
       at: null,
       problem: null,
+      checkpoint: null,
+      notes: [],
     })
     expect(log).toMatchObject({
       state: "ready",
@@ -1574,6 +1576,33 @@ describe("the history", () => {
     expect(check && checkWords(check, 12)).toMatchObject({
       ok: false,
       title: "The signal log is broken at line 7",
+    })
+  })
+
+  it("begins the check at the newest checkpoint, and at line 1 when every line is asked for", async () => {
+    const tools = bench()
+    const entries = await writeLog(tools, 2_250)
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      signals: endOf(entries),
+    })
+    // The first check has no checkpoint yet, and leaves one.
+    expect(valueOf(await readHistory(tools, ask)).check).toMatchObject({
+      ok: true,
+      count: 2_250,
+      checkpoint: null,
+    })
+    expect(valueOf(await readHistory(tools, ask)).check).toMatchObject({
+      ok: true,
+      count: 450,
+      checkpoint: 2_000,
+      head: endOf(entries),
+    })
+    const all = await readHistory(tools, { ...ask, check: "all" })
+    expect(valueOf(all).check).toMatchObject({
+      ok: true,
+      count: 2_250,
+      checkpoint: null,
     })
   })
 

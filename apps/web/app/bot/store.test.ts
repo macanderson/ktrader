@@ -132,6 +132,8 @@ const history = (
         expected: null,
         at: null,
         problem: null,
+        checkpoint: null,
+        notes: [],
       }
     : null,
   log: { state: "ready", entries: [], costs: [] },
@@ -648,6 +650,8 @@ describe("the page's side of the bot", () => {
     await settle()
     await desk.checkLog()
     expect(asked.at(-1)).toEqual({ check: true, run: "run-1", before: null })
+    await desk.checkLog("start")
+    expect(asked.at(-1)).toEqual({ check: "all", run: "run-1", before: null })
   })
 
   it("asks for a decision when it is woken, also while nobody looks, and not in between", async () => {
@@ -721,14 +725,16 @@ describe("the page's way to the server", () => {
     await server.reading()
     await server.history({ check: false, run: null, before: null })
     await server.history({ check: true, run: "run 1", before: "abc" })
+    await server.history({ check: "all", run: null, before: null })
     await server.command({ kind: "stop" })
     expect(sent.map(({ url }) => url)).toEqual([
       `${PATHS.reading}?side=real`,
       `${PATHS.history}?side=real`,
       `${PATHS.history}?check=1&run=run+1&before=abc&side=real`,
+      `${PATHS.history}?check=all&side=real`,
       `${PATHS.commands}?side=real`,
     ])
-    expect(sent[3]?.init).toMatchObject({
+    expect(sent[4]?.init).toMatchObject({
       method: "POST",
       body: '{"kind":"stop"}',
     })

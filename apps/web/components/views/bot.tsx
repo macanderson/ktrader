@@ -109,8 +109,8 @@ export interface BotData {
 /** What the page can be asked to do. The view itself changes nothing. */
 export interface BotHandlers {
   onCommand: SendCommand
-  /** Reads the whole signal log again and proves its chain. */
-  onCheck: () => void
+  /** Reads the signal log again and proves its chain, from the newest checkpoint on or from the first line. */
+  onCheck: (from: "checkpoint" | "start") => void
   /** Lists the orders of another run. */
   onRun: (runId: string) => void
   /** Adds older orders of the run. */
@@ -720,10 +720,12 @@ function CheckResult({
   check,
   written,
   isChecking,
+  onCheck,
 }: {
   check: LogCheck | null
   written: number | null
   isChecking: boolean
+  onCheck: BotHandlers["onCheck"]
 }) {
   if (check === null)
     return (
@@ -741,8 +743,8 @@ function CheckResult({
             {isChecking ? "Checking the chain" : "The chain is not checked yet"}
           </p>
           <p className="text-muted-foreground">
-            Every line of the log names the one before it. The check reads them
-            all and proves that none was changed, added or taken away.
+            Every line of the log names the one before it. The check reads the
+            lines and proves that none was changed, added or taken away.
           </p>
         </div>
       </div>
@@ -763,6 +765,19 @@ function CheckResult({
       <div>
         <p className="font-medium">{title}</p>
         <p className="text-muted-foreground">{detail}</p>
+        {check.checkpoint !== null && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isChecking}
+            onClick={() => {
+              onCheck("start")
+            }}
+            className="mt-3 touch-target"
+          >
+            Check every line
+          </Button>
+        )}
       </div>
     </div>
   )
@@ -781,7 +796,7 @@ function SignalLog({
   check: LogCheck | null
   written: number | null
   isChecking: boolean
-  onCheck: () => void
+  onCheck: BotHandlers["onCheck"]
 }) {
   const log = history?.log ?? null
   const costs = new Map(
@@ -795,7 +810,9 @@ function SignalLog({
         <Button
           variant="outline"
           disabled={isChecking}
-          onClick={onCheck}
+          onClick={() => {
+            onCheck("checkpoint")
+          }}
           className="touch-target"
         >
           {isChecking ? "Checking" : "Check the chain"}
@@ -803,7 +820,12 @@ function SignalLog({
       }
     >
       <div aria-live="polite" className="mb-4">
-        <CheckResult check={check} written={written} isChecking={isChecking} />
+        <CheckResult
+          check={check}
+          written={written}
+          isChecking={isChecking}
+          onCheck={onCheck}
+        />
       </div>
       <div
         role="group"
