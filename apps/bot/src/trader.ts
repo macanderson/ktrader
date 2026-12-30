@@ -393,6 +393,8 @@ export interface TraderOptions {
   checksumLike?: typeof checksumLike
   /** Writes the history to Postgres. Left out, there is none. */
   saveHistory?: (history: BotHistory) => Promise<void>
+  /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
+  indexes?: () => string | null
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -4064,6 +4066,7 @@ export class Trader {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,
       },
+      ...(this.options.indexes && { indexes: this.options.indexes() }),
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
       turns: this.decided,

@@ -102,28 +102,29 @@ official index is never republished, and nobody but the account holder sees it w
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
 
-**More coins.** The coins and their up-or-down series are data and nothing else:
-one row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts`
-(nine coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
+**More coins.** The coins and their up-or-down series are data and nothing else: one
+row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
 Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
 how many decimals a reading and a result have, and the series whose events draw the
-index of the past: the coin's hourly price levels, or its own 15-minute series
-where Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets,
-what the app learns, the archive and the live side follow from the rows, so another
-coin or a series of another length is a row and no code. A series' row also says
-whether a rule was tested on that series' own history (`tested`, read through
+index of the past: the coin's hourly price levels, or its own 15-minute series where
+Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets, what
+the app learns, the archive and the live side follow from the rows, so another coin
+or a series of another length is a row and no code. A series' row also says whether
+a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
-to trade. Every series is heard, kept, and learned from either way, and a bot
-trades whatever series its owner's plan names. A row says nothing about what a rule
-earns on a coin. A hub is about one series and its coin
-(`createHub({ of })`): the coin's own index, its own contracts, and its own estimate
-from the exchanges' price of that coin. Bitcoin's hub also carries Bitcoin's hourly
-contracts. Whoever builds an engine for a hub takes the coin from the hub (`hub.of`),
-as the minute job does. A reading of the index names its coin, and one that names none
-is Bitcoin's. An engine drops the readings of every coin but its own. Each series learns from its own results and keeps its own weights
-(`trust/<series>.json`). A series without two weeks of results of its own has no
-weights. Its odds stay Kalshi's price, so a rule that buys on an edge of those
-odds buys nothing there. Nothing is borrowed from Bitcoin.
+to trade. Every series is heard, kept, and learned from either way, and a bot trades
+whatever series its owner's plan names. A row says nothing about what a rule earns
+on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+own index, its own contracts, and its own estimate from the exchanges' price of that
+coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
+engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
+reading of the index names its coin, and one that names none is Bitcoin's. An engine
+drops the readings of every coin but its own. Each series learns from its own
+results and keeps its own weights (`trust/<series>.json`). A series without two
+weeks of results of its own has no weights. Its odds stay Kalshi's price, so a rule
+that buys on an edge of those odds buys nothing there. Nothing is borrowed from
+Bitcoin.
 
 **The bot's desk.** The bot follows several series through one desk
 (`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
@@ -140,6 +141,12 @@ traded on its official index alone: its engine never hears the estimate, and whi
 the index has not come for five seconds the desk gives no view of the coin's
 contracts and one sentence that says why (`desk.problem`). So nothing is bought on
 a price that nobody vouches for.
+
+Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
+once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
+`indexlist`), on a short line of its own. The answer is one line in the log and
+`indexes` in the bot's status. It is news and nothing else: the bot goes by the
+readings that arrive, and when Kalshi does not say, nothing changes.
 
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices

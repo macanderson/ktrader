@@ -815,7 +815,8 @@ const isTurn = shape<BotTurn>({
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, counts, speed, worth, edge, sets, legs, ...rest } = saved
+  const { turns, counts, speed, worth, edge, sets, legs, indexes, ...rest } =
+    saved
   const report = readTurnReport(counts)
   const measured = readSpeedReport(speed)
   return {
@@ -827,6 +828,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
     ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
+    ...(orNull(isText)(indexes) && { indexes }),
   }
 }
 

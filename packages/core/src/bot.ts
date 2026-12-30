@@ -807,6 +807,8 @@ export interface BotStatusDetails {
   paperOpenedTs?: number
   /** Where the prices come from that it decides on and fills against. */
   prices?: BotPrices
+  /** Of which coins Kalshi sends the official index to the bot's key, as one sentence. Null while Kalshi has not said. */
+  indexes?: string | null
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
   unsold?: string | null
   /** What the run trades, as `bodyHash` names it. Null while no run has started. */
