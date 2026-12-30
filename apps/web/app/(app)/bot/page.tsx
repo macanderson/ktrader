@@ -12,7 +12,6 @@ import { Desk } from "@/app/bot/desk"
 import { readSetupTests } from "@/app/bot/setup-tests"
 import { shownSide } from "@/app/bot/side"
 import { SideSwitch } from "@/app/bot/side-switch"
-import { readBotWatch } from "@/app/bot/watch-signs"
 import { SampleNote } from "@/app/journal/sample-note"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
@@ -50,10 +49,9 @@ async function Bot({ searchParams }: Asked) {
   const side = shownSide((await searchParams).side)
   const tools = await botTools(side)
   const requestId = requestIdOf(await headers())
-  const [read, setupTests, watch] = await inRequest(
+  const [read, setupTests] = await inRequest(
     { route: "/bot", method: "GET", requestId },
-    () =>
-      Promise.all([readBot(tools), readSetupTests(tools), readBotWatch(tools)])
+    () => Promise.all([readBot(tools), readSetupTests(tools)])
   )
   if (!read.ok)
     return (
@@ -82,12 +80,7 @@ async function Bot({ searchParams }: Asked) {
     <>
       <SampleNote sample={reading.sample} />
       {/* Each bot has a desk of its own, so nothing of one is ever shown or sent for the other. */}
-      <Desk
-        key={side}
-        initial={reading}
-        setupTests={setupTests}
-        watch={watch}
-      />
+      <Desk key={side} initial={reading} setupTests={setupTests} />
     </>
   )
 }

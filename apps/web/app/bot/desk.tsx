@@ -7,7 +7,7 @@ import { useClock } from "@/components/live-provider"
 import { BotView } from "@/components/views/bot"
 import { ownerFetch } from "@/lib/owner/leave"
 
-import type { BotReading, BotWatch, SetupTests } from "./api"
+import type { BotReading, SetupTests } from "./api"
 import { useBuyAlert } from "./buy-alert"
 import { createApi } from "./client"
 import { LiveLog } from "./live-log"
@@ -23,13 +23,10 @@ import { readingProblems } from "./words"
 export function Desk({
   initial,
   setupTests,
-  watch,
 }: {
   initial: BotReading
   /** They change once a night, so the page does not ask for them again. */
   setupTests: SetupTests | null
-  /** They change twice an hour at most, so neither does it ask for these. */
-  watch: BotWatch | null
 }) {
   const [desk] = React.useState(() =>
     createDesk({
@@ -80,7 +77,6 @@ export function Desk({
         historyProblem: state.historyProblem,
         check: state.check,
         setupTests,
-        watch,
       }}
       now={now}
       tab={tab}

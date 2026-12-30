@@ -38,13 +38,7 @@ import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 import * as React from "react"
 
-import type {
-  BotHistory,
-  BotWatch,
-  CommandEntry,
-  RecordView,
-  WatchedSign,
-} from "@/app/bot/api"
+import type { BotHistory, CommandEntry, RecordView } from "@/app/bot/api"
 import { readingOf } from "@/app/bot/reading"
 import type { Tab } from "@/app/bot/tabs"
 import {
@@ -64,53 +58,6 @@ import {
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
-
-const watched = (changes: Partial<WatchedSign>): WatchedSign => ({
-  stage: "watching",
-  wayToAlarm: 0.12,
-  inDoubt: false,
-  rangAt: null,
-  read: 310,
-  refused: 2,
-  ...changes,
-})
-/** One sign of every kind. */
-const WATCH: BotWatch = {
-  falseAlarmsAYear: 1,
-  dividedAmong: 8,
-  strategies: [
-    {
-      key: "eth",
-      strategy: "Learned odds",
-      contracts: "Ethereum's 15-minute windows",
-      results: watched({}),
-      odds: watched({ inDoubt: true, wayToAlarm: 0.74 }),
-      roundsToSee: 420,
-    },
-    {
-      key: "sol",
-      strategy: "a rule of your own",
-      contracts: "Solana's 15-minute windows",
-      results: watched({ rangAt: SAMPLE_NOW - 26 * 60 * MINUTE }),
-      odds: watched({ stage: "cannot" }),
-      roundsToSee: null,
-    },
-  ],
-  gaps: [
-    {
-      series: "btc-15m",
-      contracts: "Bitcoin's 15-minute windows",
-      sign: watched({ stage: "waits", read: 0, refused: 0 }),
-    },
-    {
-      series: "eth-15m",
-      contracts: "Ethereum's 15-minute windows",
-      sign: watched({ stage: "learning", read: 0, refused: 0 }),
-    },
-  ],
-  waits: ["Bitcoin's 15-minute windows"],
-  problems: [],
-}
 const HOUR = 60 * MINUTE
 const RUN = "sample-run"
 const RUN_START = SAMPLE_NOW - 2 * HOUR
@@ -656,7 +603,6 @@ function botSample({
             notes: [],
           },
           setupTests: {},
-          watch: WATCH,
         }}
       />
     </>
