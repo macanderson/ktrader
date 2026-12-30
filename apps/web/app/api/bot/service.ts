@@ -112,7 +112,7 @@ import type {
   TradeRecord,
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
-import { accountProblem, OLD_FOR_ACCOUNTS } from "../../bot/kalshi-account"
+import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem, needsShares } from "../../bot/money"
 import {
@@ -1048,8 +1048,10 @@ async function carryOut(
       const { subaccount } = command
       await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
-      // An older bot takes commands that name an account for damaged ones.
-      if (!knowsAccounts(status)) throw new Refused("old_bot", OLD_FOR_ACCOUNTS)
+      if (!knowsAccounts(status)) {
+        const no = withoutAccounts({ status, statusUnreachable: false })
+        throw new Refused(no.reason, no.error)
+      }
       const problem = accountProblem(status.accounts, subaccount)
       if (problem !== null) throw new Refused("bad_account", problem)
       await setKalshiAccount(store, viewer, now, subaccount)

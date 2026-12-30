@@ -15,8 +15,8 @@ import { PickAccount } from "./pick-account"
 import { readingOf } from "./reading"
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
-const MAIN = { subaccount: 0, cash: 500_000_000 }
-const OTHER = { subaccount: 3, cash: 100_250_000 }
+const MAIN = { subaccount: 0, cash: 500_000_000, cashElsewhere: 0 }
+const OTHER = { subaccount: 3, cash: 100_250_000, cashElsewhere: 0 }
 
 const STATUS: BotStatus & BotStatusDetails = {
   runId: null,
@@ -114,6 +114,25 @@ describe("the choice of the account at Kalshi", () => {
       '<option value="0" selected="">Main account: $500.00 in cash</option>'
     )
     expect(page).toContain("Trade in this account")
+  })
+
+  it("names apart what lies where the bot can't use it, and says so", () => {
+    // Money that a person moved into the subaccount, and not yet to the exchange with the crypto markets.
+    const empty = { subaccount: 3, cash: 0, cashElsewhere: 100_000_000 }
+    // Less than a cent is not worth a word.
+    const crumbs = { ...MAIN, cashElsewhere: 9_900 }
+    const shown = reading({ usable: [crumbs, empty] })
+    expect(accountPick(shown)).toMatchObject({
+      choices: [
+        { subaccount: 0, label: "Main account: $500.00 in cash" },
+        {
+          subaccount: 3,
+          label:
+            "Subaccount 3: $0.00 in cash, and $100.00 outside the part for crypto",
+        },
+      ],
+      note: "The next start trades with the cash of the account that you pick. The bot can only trade with what is in the part for crypto.",
+    })
   })
 
   it.each([

@@ -21,7 +21,7 @@ import {
 } from "../../app/bot/money"
 import { deletableRun, deleteRun } from "../../app/api/bot/service"
 import { dayAndTime } from "../../lib/records"
-import { accountProblem, OLD_FOR_ACCOUNTS } from "../../app/bot/kalshi-account"
+import { accountProblem, withoutAccounts } from "../../app/bot/kalshi-account"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import {
   OLD_BOT,
@@ -178,7 +178,10 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
       const read = await readingOf(side, context)
       if (!read.ok) return read
       const { status, control } = read.value
-      if (!knowsAccounts(status)) return no(409, "old_bot", OLD_FOR_ACCOUNTS)
+      if (!knowsAccounts(status)) {
+        const { reason, error } = withoutAccounts(read.value)
+        return no(409, reason, error)
+      }
       const { accounts } = status
       const now = control.subaccount ?? accounts.used
       if (subaccount === now)

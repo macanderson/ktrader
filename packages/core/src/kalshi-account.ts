@@ -8,8 +8,10 @@ import type { Micros } from "./units"
 export interface KalshiAccount {
   /** 0 is the main account. */
   subaccount: number
-  /** Its cash on all of Kalshi's exchanges together. */
+  /** Its cash on the exchange that the bot trades on. No order can use more. */
   cash: Micros
+  /** Its cash on Kalshi's other exchanges, as in the status of the account in use. */
+  cashElsewhere: Micros
 }
 
 /** What the bot with real money says about them in its status. */

@@ -2205,19 +2205,21 @@ describe("a subaccount of its own", () => {
     {
       key: "a key that is locked to another one",
       lockedTo: 3,
-      accounts: [{ subaccount: 3, cash: 700_000_000 }],
+      accounts: [
+        { subaccount: 3, cash: 500_000_000, cashElsewhere: 200_000_000 },
+      ],
     },
     {
       key: "a key that may use every account",
       lockedTo: null,
       accounts: [
-        { subaccount: 0, cash: 1_000_000_000 },
-        { subaccount: 3, cash: 700_000_000 },
-        { subaccount: 12, cash: 0 },
+        { subaccount: 0, cash: 1_000_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 500_000_000, cashElsewhere: 200_000_000 },
+        { subaccount: 12, cash: 0, cashElsewhere: 0 },
       ],
     },
   ])(
-    "lists the accounts with all their cash, before a start, for $key",
+    "lists the accounts, before a start, with the cash that it could use there and the rest apart, for $key",
     async ({ lockedTo, accounts }) => {
       const setting = await openExchange()
       const { exchange } = setting

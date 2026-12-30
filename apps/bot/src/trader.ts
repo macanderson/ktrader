@@ -38,6 +38,7 @@ import { createHash } from "node:crypto"
 
 import type {
   ActivityLine,
+  BotAccounts,
   Book,
   BotControl,
   BotMoney,
@@ -554,6 +555,13 @@ type News =
       fills: string[]
       points: string[]
     }
+
+/** News of the bot's own orders and of its history. It counts wherever the books go. All other news is about the place to trade that told it. */
+const OF_THE_BOT: ReadonlySet<News["kind"]> = new Set([
+  "fill",
+  "order",
+  "saved history",
+])
 
 /** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
@@ -1787,8 +1795,10 @@ export class Trader {
    * other not, a trade by hand that the books have not taken yet, or a fill that
    * is still to be reported. That last wait ends by itself after a while. An
    * order that waits in the book is no reason to wait: it moves no cash before it
-   * trades. And the first balance after a refusal for lack of money always counts:
-   * the exchange has said that the books' number is wrong.
+   * trades. Two balances always count, because the books' number is known to be
+   * wrong: the first after a refusal for lack of money, and the first of an account
+   * or exchange that the books have just gone to (`Books.awaitsCash`). That one
+   * comes with the answer that opens the place, so nothing is bought there before.
    *
    * @param bookedAt When something was last booked that this answer did not show itself.
    */
@@ -1806,7 +1816,9 @@ export class Trader {
       return
     }
     const wasShort = this.cash.hear(cash, askedAt, now)
-    if (bookedAt > askedAt) return
+    const isFirst = draft.awaitsCash === true
+    delete draft.awaitsCash
+    if (bookedAt > askedAt && !isFirst) return
     const isApart = this.holdsApart(look, theirs)
     // The exchange tells its cash to a hundredth of a cent, and the books count finer. Books that say the same are left alone.
     const { cash: mine } = draft.account
@@ -1818,7 +1830,7 @@ export class Trader {
     const isBusy =
       held.length > 0 ||
       openOrders(draft.ledger).some(({ status }) => status !== "resting")
-    if (!wasShort && (isBusy || isApart)) return
+    if (!isFirst && !wasShort && (isBusy || isApart)) return
     this.moveCash(look, cash)
     look.hasNews = true
   }
@@ -3187,22 +3199,25 @@ export class Trader {
 
   /**
    * The books go on at another place at Kalshi, where cash, orders and positions are
-   * kept apart from those here. They take the cash that lies there, as after a payment.
-   * Only once `hasNothingOpen`. What a person holds by hand here is out of their sight.
+   * kept apart from those here. They take the cash that lies there with its first
+   * answer, as after a payment, whatever a person holds there. Only once
+   * `hasNothingOpen`. What a person holds by hand here is out of their sight.
    */
   private openElsewhere(look: Look, event: LogEvent, words: string[]): void {
     const { draft, now } = look
     for (const { ticker } of openPositions(draft.account))
       draft.account = withPosition(draft.account, flatPosition(ticker))
     draft.byHand = {}
+    draft.awaitsCash = true
     look.isMoving = true
     look.after.push(() => {
       this.dropVenue(now, null)
-      // What the old place said since this look began about what the account holds there. The books are no longer about that.
-      this.inbox = this.inbox.filter(
-        ({ kind }) => kind !== "positions" && kind !== "seen"
-      )
+      // What the old place said since this look began is not about the new one. Of its own orders everything counts.
+      this.inbox = this.inbox.filter(({ kind }) => OF_THE_BOT.has(kind))
       this.differedAt = null
+      this.apartSince = null
+      // Which part of each account's cash the bot can use depends on the place.
+      this.asked.delete("accounts")
       this.startVenue(now)
       this.say("info", event, words.join(" "))
     })
@@ -5049,6 +5064,18 @@ export class Trader {
     return null
   }
 
+  /** The accounts at Kalshi. The cash of the one in use is that of the books, which are newer than the list. */
+  private accountsStatus(saved: Books): BotAccounts {
+    const used = kalshiAccountOf(saved, this.options.switches)
+    const usable =
+      this.usableAccounts?.map((one) =>
+        one.subaccount === used && !saved.awaitsCash
+          ? { ...one, cash: saved.account.cash }
+          : one
+      ) ?? null
+    return { used, usable, isBound: !hasNothingOpen(saved, this.held) }
+  }
+
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
@@ -5101,13 +5128,7 @@ export class Trader {
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
       ...(this.cashElsewhere && { cashElsewhere: this.cashElsewhere }),
-      ...(saved.mode === "live" && {
-        accounts: {
-          used: kalshiAccountOf(saved, this.options.switches),
-          usable: this.usableAccounts,
-          isBound: !hasNothingOpen(saved, this.held),
-        },
-      }),
+      ...(saved.mode === "live" && { accounts: this.accountsStatus(saved) }),
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),

@@ -156,19 +156,23 @@ export class Portfolio {
       .reduce((sum, row) => sum + readMoney(row, "balance"), 0)
   }
 
-  /** The accounts that the key may use, by number. A key that is locked to one is shown only that one. */
+  /** The accounts that the key may use, by number. A key that is locked to one is shown only that one. `cash` is what lies on our exchange. */
   async accounts(): Promise<KalshiAccount[]> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")
-    const cash = new Map<number, Micros>()
+    const accounts = new Map<number, KalshiAccount>()
     // Kalshi has a row for each exchange that an account is on.
     for (const row of readRows(body, "subaccount_balances")) {
       const subaccount = readNumber(row, "subaccount_number")
-      const before = cash.get(subaccount) ?? 0
-      cash.set(subaccount, before + readMoney(row, "balance"))
+      const account = accounts.get(subaccount) ?? {
+        subaccount,
+        cash: 0,
+        cashElsewhere: 0,
+      }
+      const isHere = readNumber(row, "exchange_index") === this.shard
+      account[isHere ? "cash" : "cashElsewhere"] += readMoney(row, "balance")
+      accounts.set(subaccount, account)
     }
-    return [...cash]
-      .map(([subaccount, sum]) => ({ subaccount, cash: sum }))
-      .sort((a, b) => a.subaccount - b.subaccount)
+    return [...accounts.values()].sort((a, b) => a.subaccount - b.subaccount)
   }
 
   /** Up to when the lists above are complete, by Kalshi's own clock and in its own words approximately. */

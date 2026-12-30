@@ -733,8 +733,8 @@ describe("the bot's status", () => {
     const accounts = {
       used: 0,
       usable: [
-        { subaccount: 0, cash: 500_000_000 },
-        { subaccount: 3, cash: 0 },
+        { subaccount: 0, cash: 500_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 0, cashElsewhere: 100_000_000 },
       ],
       isBound: false,
     }
@@ -747,7 +747,7 @@ describe("the bot's status", () => {
     }
     for (const broken of [
       { ...accounts, used: 64 },
-      { ...accounts, usable: [{ subaccount: 3 }] },
+      { ...accounts, usable: [{ subaccount: 3, cash: 0 }] },
       { ...accounts, isBound: "no" },
       null,
     ]) {

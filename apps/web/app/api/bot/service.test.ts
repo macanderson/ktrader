@@ -2028,8 +2028,8 @@ describe("a command", () => {
     const ACCOUNTS: BotAccounts = {
       used: 0,
       usable: [
-        { subaccount: 0, cash: 500_000_000 },
-        { subaccount: 3, cash: 100_000_000 },
+        { subaccount: 0, cash: 500_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 100_000_000, cashElsewhere: 0 },
       ],
       isBound: false,
     }
@@ -2082,7 +2082,7 @@ describe("a command", () => {
       },
       {
         about: "that the key can't use",
-        accounts: { usable: [{ subaccount: 0, cash: 500_000_000 }] },
+        accounts: { usable: ACCOUNTS.usable?.slice(0, 1) },
         reason: "bad_account",
         says: /can't use subaccount 3/,
       },
@@ -2108,6 +2108,19 @@ describe("a command", () => {
       expect(control).toEqual(before)
       expect((await entriesOf(tools))[0]?.outcome).toMatchObject({
         kind: "refused",
+      })
+    })
+
+    it("is refused in other words before a bot has reported", async () => {
+      const tools = bench(REAL)
+      await sendCommand(tools, { kind: "stop" })
+      expect(await sendCommand(tools, IN_SUBACCOUNT)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason: "no_bot",
+          error: expect.stringMatching(/has reported yet/) as string,
+        },
       })
     })
 

@@ -7,15 +7,38 @@
 import {
   accountName,
   type BotAccounts,
+  DOLLAR,
   type KalshiAccount,
   knowsAccounts,
 } from "@ktrader/core"
 import { dollars } from "@ktrader/ui/lib/format"
 
-import type { BotReading } from "./api"
+import type { BotReading, Refusal } from "./api"
 
-export const OLD_FOR_ACCOUNTS =
-  "The bot on your server is an older version that can't change its account at Kalshi. Update the bot on its server, then pick the account here."
+/** Why no account can be picked for a bot that has not said which ones there are: one for which `knowsAccounts` is false. */
+export function withoutAccounts({
+  status,
+  statusUnreachable,
+}: Pick<BotReading, "status" | "statusUnreachable">): Refusal {
+  if (statusUnreachable)
+    return {
+      reason: "unreachable",
+      error:
+        "File storage does not answer, so nobody can tell which accounts the bot can use. Try again in a minute.",
+    }
+  return status === null
+    ? {
+        reason: "no_bot",
+        error:
+          "No bot for real money has reported yet, so nobody can tell which accounts it can use. Start the bot's program, then pick the account.",
+      }
+    : {
+        reason: "old_bot",
+        // It takes commands that name an account for damaged ones.
+        error:
+          "The bot on your server is an older version that can't change its account at Kalshi. Update the bot on its server, then pick the account.",
+      }
+}
 
 /** Why the bot can't be told to trade in this account. Null when it can. */
 export function accountProblem(
@@ -39,9 +62,18 @@ const capital = (text: string): string =>
 const nameOf = (subaccount: number): string =>
   subaccount === 0 ? "Main account" : capital(accountName(subaccount))
 
-/** An account as the page and the agent name it: "Main account: $500.00 in cash". */
-export const accountLine = ({ subaccount, cash }: KalshiAccount): string =>
-  `${nameOf(subaccount)}: ${dollars(cash)} in cash`
+/** Whether an account has cash where no order of the bot can use it. Less than a cent does not count. */
+const hasCashElsewhere = ({ cashElsewhere }: KalshiAccount): boolean =>
+  cashElsewhere >= DOLLAR / 100
+
+/** An account as the page names it: "Main account: $500.00 in cash". That is what the bot could trade with there. The rest is named apart. */
+export const accountLine = (account: KalshiAccount): string => {
+  const { subaccount, cash, cashElsewhere } = account
+  const line = `${nameOf(subaccount)}: ${dollars(cash)} in cash`
+  return hasCashElsewhere(account)
+    ? `${line}, and ${dollars(cashElsewhere)} outside the part for crypto`
+    : line
+}
 
 export interface AccountPick {
   /** Every account that can be chosen, by number. */
@@ -80,15 +112,18 @@ export function accountPick({
   const problems = choices
     .filter(({ subaccount }) => subaccount !== chosen)
     .map(({ subaccount }) => accountProblem(accounts, subaccount))
+  const note =
+    chosen !== used
+      ? `The bot goes to ${accountName(chosen)} as soon as nothing of its own is open in ${accountName(used)}.`
+      : permission.ok
+        ? "The bot is on. When you pick another account, it ends its run and goes on there in a new one."
+        : "The next start trades with the cash of the account that you pick."
   return {
     choices,
     chosen,
     locked: problems.includes(null) ? null : (problems[0] ?? null),
-    note:
-      chosen !== used
-        ? `The bot goes to ${accountName(chosen)} as soon as nothing of its own is open in ${accountName(used)}.`
-        : permission.ok
-          ? "The bot is on. When you pick another account, it ends its run and goes on there in a new one."
-          : "The next start trades with the cash of the account that you pick.",
+    note: usable.some(hasCashElsewhere)
+      ? `${note} The bot can only trade with what is in the part for crypto.`
+      : note,
   }
 }

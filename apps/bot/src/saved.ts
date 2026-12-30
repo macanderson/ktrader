@@ -134,6 +134,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   shard?: number
   /** Which account at Kalshi these books are about, once one was picked (`BotControl.subaccount`). Read it with `kalshiAccountOf`. */
   subaccount?: number
+  /** True from the moment that the books go to another account or exchange until the first balance there: `account.cash` is still what lay in the place before. Left out otherwise. */
+  awaitsCash?: true
   /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
   edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
@@ -173,6 +175,7 @@ type Unread = Record<
   | "groups"
   | "shard"
   | "subaccount"
+  | "awaitsCash"
   | "edge"
   | "counts"
   | "speed",
@@ -343,13 +346,14 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
-  const { shard, subaccount, ...others } = more
+  const { shard, subaccount, awaitsCash, ...others } = more
   const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
       ...others,
       ...(isShard(shard) && { shard }),
       ...(isSubaccount(subaccount) && { subaccount }),
+      ...(awaitsCash === true && { awaitsCash }),
       run: runOf(saved.run),
       unsaved,
       pastRuns,

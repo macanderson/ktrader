@@ -911,7 +911,13 @@ const isTurn = shape<BotTurn>({
 const isBotAccounts = shape<BotAccounts>({
   used: isSubaccount,
   usable: orNull(
-    listOf(shape<KalshiAccount>({ subaccount: isSubaccount, cash: isInteger }))
+    listOf(
+      shape<KalshiAccount>({
+        subaccount: isSubaccount,
+        cash: isInteger,
+        cashElsewhere: isInteger,
+      })
+    )
   ),
   isBound: isBoolean,
 })

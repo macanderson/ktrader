@@ -366,9 +366,10 @@ export function plainReading(
             used: status.accounts.used,
             told: control.subaccount ?? null,
             usable:
-              status.accounts.usable?.map(({ subaccount, cash }) => ({
-                subaccount,
-                cashDollars: inDollars(cash),
+              status.accounts.usable?.map((one) => ({
+                subaccount: one.subaccount,
+                cashDollars: inDollars(one.cash),
+                cashElsewhereDollars: inDollars(one.cashElsewhere),
               })) ?? null,
             hasSomethingOpen: status.accounts.isBound,
           }

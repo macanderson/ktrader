@@ -1181,9 +1181,11 @@ time. In a subaccount its money, its positions, its orders and its order group a
 from yours, and you can trade by hand in the main account while it runs.
 
 **You pick the account on the Bot page**, under "Setup", "Kalshi account". The page lists
-each account that the bot's key may use, by number and with its cash. With only one it shows
-no choice. An agent and the command line do the same with `bot_set_kalshi_account`. Rules for
-all three are in `accountProblem` (`apps/web/app/bot/kalshi-account.ts`).
+each account that the bot's key may use, by number and with the cash that the bot could trade
+with there: what lies on the exchange of its markets. Cash on Kalshi's other exchanges is named
+apart. With only one account it shows no choice. An agent and the command line do the same with
+`bot_set_kalshi_account`. Rules for all three are in `accountProblem`
+(`apps/web/app/bot/kalshi-account.ts`).
 
 - **When it goes there.** A bot that is off goes at its next look, so the page shows the
   other account's cash before you start it. A bot that runs ends its run and goes on there
@@ -1193,7 +1195,9 @@ all three are in `accountProblem` (`apps/web/app/bot/kalshi-account.ts`).
   that has its result, and buys nothing more until then. What you hold by hand does not count,
   stays yours, and leaves the books.
 - **What goes along.** The strategy, the size, the limits, the record, and the profit and loss
-  of the day. The books take the cash of the other account, as after a payment.
+  of the day. The books take the cash of the other account, as after a payment, with the first
+  answer from there and before the first order, also when a person holds contracts there
+  (`awaitsCash` in `state.json`, the same after a move to another exchange).
 - **Nobody picked one.** The bot trades in the account that `KALSHI_TRADE_SUBACCOUNT` names, or
   else in the main one. A choice on the page comes before that setting, for good: `state.json` keeps
   it as `subaccount`, also when the commands are damaged later. Without a choice nothing is
@@ -1207,7 +1211,8 @@ all three are in `accountProblem` (`apps/web/app/bot/kalshi-account.ts`).
   enough. Another key or setting needs a restart.
 - **An older version of the bot** takes commands that name an account for damaged ones, and
   looks for its contracts in the account of its server. So the page offers the choice only to a
-  bot whose status has `accounts`. A bot that is moved back to such a version after a choice
+  bot whose status has `accounts`, and `withoutAccounts` says why there is none: no bot has
+  reported yet, or it is an older one. A bot that is moved back to such a version after a choice
   trades nothing until it is moved to a newer one, and its contracts have to end before.
 - **The demo exchange** always uses the main account of the demo key.
 
