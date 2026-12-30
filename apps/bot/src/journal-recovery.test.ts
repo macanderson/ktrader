@@ -15,7 +15,7 @@ import {
   kalshiBookkeeper,
   withLostOrders,
 } from "./journal-recovery"
-import { shardOf } from "./saved"
+import { booksOf, shardOf } from "./saved"
 import { market } from "./testing/bench"
 import { dollars } from "./testing/shared-account"
 import { A, setUp, stopAll, TAKE } from "./testing/exchange-desk"
@@ -243,5 +243,50 @@ describe("the orders that Kalshi is asked for", () => {
     expect(found.map(({ clientId }) => clientId).sort()).toEqual(
       [A, there.ticker].sort()
     )
+  })
+
+  it("take books that name no exchange to the one of the market that was traded", async () => {
+    const { saved, runId } = await running()
+    expect(saved).not.toHaveProperty("shard")
+    const { exchange, clock, list } = await setUp("real")
+    const there = windowSpec(NOON, { ticker: "THERE", shard: 5 })
+    list(there)
+    exchange.floor.deposit(dollars(10), 5)
+    exchange.floor.place({
+      clientId: `${runId}-${there.ticker}-1`,
+      ticker: there.ticker,
+      book: "bid",
+      price: 1_000,
+      qty: CONTRACT,
+      tif: "gtc",
+      postOnly: false,
+      reduceOnly: false,
+      expiresTs: null,
+      groupId: null,
+    })
+    const recover = bookRecovery({
+      bookkeeper: () =>
+        Promise.resolve(
+          kalshiBookkeeper(
+            exchange.credentials,
+            exchange.hosts,
+            clock.now,
+            undefined
+          )
+        ),
+      log: () => undefined,
+    })
+    const owner = { userId: "owner", role: "owner" } as const
+    const shelf = memoryStore()
+    const lost = { owner, savedTs: NOON, leaseUntil: NOON }
+    await shelf.write(
+      "bot/owner/state.json",
+      await recover(JSON.stringify({ ...saved, mode: "live" }), lost)
+    )
+    const { saved: whole } = await readBotState(shelf, owner)
+    if (!whole) throw new Error("There are no books.")
+    expect(Object.keys(whole.ledger)).toEqual([`${runId}-${there.ticker}-1`])
+    expect(whole.markets[there.ticker]?.shard).toBe(5)
+    expect(shardOf(booksOf(whole).books)).toBe(5)
   })
 })

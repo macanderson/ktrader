@@ -26,6 +26,7 @@ it("looks an order without an answer up at once after its clock was set back", a
     mode: "demo",
     credentials: exchange.credentials,
     hosts: exchange.hosts,
+    shard: market.shard,
     now,
     timing: { silenceMs: 1e9, spacingMs: 1, tickMs: 5, unclearMs: 20 },
     ownGroups: new Set(),
