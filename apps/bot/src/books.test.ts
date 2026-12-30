@@ -19,6 +19,8 @@ import {
   sharedMarkets,
   shareFill,
   shareResult,
+  unbookedPart,
+  withUnbooked,
 } from "./books"
 import type { Shares } from "./books"
 
@@ -350,5 +352,115 @@ describe("the comparison with the exchange", () => {
     expect(positionMismatch(openAccount(0), theirs(CONTRACT), [TICKER])).toBe(
       "On TEST-1 the exchange shows 1 contracts and the bot's books show 0."
     )
+  })
+})
+
+describe("whose contracts they are that the books do not have", () => {
+  type Traded = [
+    clientId: string,
+    book: Order["book"],
+    filled: number,
+    price: number,
+    qty?: number,
+  ]
+  /** The ledger with orders on one market: what each traded by the exchange's totals. */
+  const ledgerOf = (...orders: Traded[]) =>
+    Object.fromEntries(
+      orders.map(([clientId, book, filled, price, qty = filled]) => [
+        clientId,
+        {
+          order: {
+            clientId,
+            ticker: TICKER,
+            book,
+            price,
+            qty: qty * CONTRACT,
+            filledQty: filled * CONTRACT,
+            avgPrice: filled === 0 ? null : price,
+          } as Order,
+          until: null,
+          booked: filled * CONTRACT,
+          mayHaveClosed: 0,
+        },
+      ])
+    )
+  /** What the shares of run r1 hold: so many contracts at so many cents each. */
+  const sharesOf = (n: number, cents: number): Shares => ({
+    [TICKER]: {
+      r1: {
+        ticker: TICKER,
+        qty: n * CONTRACT,
+        cost: Math.abs(n) * cents * 10_000,
+        realized: 0,
+        fees: 0,
+      },
+    },
+  })
+  const part = (
+    ledger: ReturnType<typeof ledgerOf>,
+    shares: Shares,
+    difference: number,
+    cleared: string[] = []
+  ) =>
+    unbookedPart(
+      { ledger, shares },
+      TICKER,
+      difference * CONTRACT,
+      new Set(cleared)
+    )
+
+  it("gives a person what no order of the bot explains, on either side", () => {
+    const ledger = ledgerOf(["a", "bid", 10, 8_800])
+    expect(part(ledger, sharesOf(10, 88), 5)).toBeNull()
+    expect(part(ledger, sharesOf(10, 88), -4)).toBeNull()
+    expect(part(ledger, sharesOf(10, 88), -14)).toBeNull()
+    expect(part({}, {}, 5)).toBeNull()
+  })
+
+  it("gives the bot what its order traded and no fill told of, and a person the rest", () => {
+    // The exchange says that the order bought ten contracts at 48 cents, and the shares have none of them.
+    const ledger = ledgerOf(["a", "bid", 10, 4_800])
+    const ten = { qty: 10 * CONTRACT, price: 4_800 }
+    expect(part(ledger, {}, 10)).toEqual(ten)
+    expect(part(ledger, {}, 15)).toEqual(ten)
+    // A person sold six of them by hand before anybody looked: four are left, and they are the bot's.
+    expect(part(ledger, {}, 4)).toEqual({ ...ten, qty: 4 * CONTRACT })
+    expect(withUnbooked({}, "r1", TICKER, ten)).toEqual(sharesOf(10, 48))
+  })
+
+  it("counts an order in full that the owner cleared, because nobody knows what it traded", () => {
+    const ledger = ledgerOf(["a", "bid", 0, 9_100, 10])
+    expect(part(ledger, {}, 10)).toBeNull()
+    expect(part(ledger, {}, 10, ["a"])).toEqual({
+      qty: 10 * CONTRACT,
+      price: 9_100,
+    })
+  })
+
+  it("books a sale that no fill told of at its price", () => {
+    const ledger = ledgerOf(["a", "bid", 10, 8_800], ["b", "ask", 10, 9_300])
+    const sold = part(ledger, sharesOf(10, 88), -10)
+    expect(sold).toEqual({ qty: -10 * CONTRACT, price: 9_300 })
+    const after = withUnbooked(sharesOf(10, 88), "r1", TICKER, sold!)
+    // Ten contracts, bought at 88 cents and sold at 93.
+    expect(after[TICKER]?.r1).toMatchObject({
+      qty: 0,
+      cost: 0,
+      realized: 10 * 5 * 10_000,
+    })
+  })
+
+  it("takes contracts back at their cost when their fill was told after all", () => {
+    // The order bought ten. They were counted once without a fill, and once more when the fill came.
+    const ledger = ledgerOf(["a", "bid", 10, 8_800])
+    const twice = part(ledger, sharesOf(20, 88), -10)
+    expect(twice).toEqual({ qty: -10 * CONTRACT, price: 8_800 })
+    expect(
+      withUnbooked(sharesOf(20, 88), "r1", TICKER, twice!)[TICKER]?.r1
+    ).toMatchObject({
+      qty: 10 * CONTRACT,
+      cost: 10 * 88 * 10_000,
+      realized: 0,
+    })
   })
 })

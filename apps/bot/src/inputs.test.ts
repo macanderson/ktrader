@@ -1,4 +1,7 @@
+import type { Rule } from "@ktrader/core"
 import type { EngineInputs } from "@ktrader/core/live/engine"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
+import { ruleWith } from "@ktrader/core/sim/testing"
 import { describe, expect, it } from "vitest"
 
 import { inputNews, learnedNews, seriesLearned } from "./inputs"
@@ -71,11 +74,35 @@ describe("what was learned", () => {
   })
 })
 
-it("asks for no learning about ranges, because there is none", () => {
-  expect(seriesLearned(["KXBTC", "KXETH15M", "KXBTC15M", "KXBTC15M"])).toEqual([
-    "KXBTC15M",
-    "KXETH15M",
-  ])
+describe("the series that the bot needs learning about", () => {
+  const edge = { kind: "edge", minEdge: 1, odds: "blended" } as const
+  const leg = (rule: Rule, ...series: string[]): TradedLeg => ({
+    id: null,
+    rule,
+    markets: series.map((one) => ({ series: one, share: 1 })),
+  })
+
+  it("leave out ranges, because nothing is learned about them", () => {
+    const legs = [
+      leg(ruleWith(), "KXBTC", "KXETH15M", "KXBTC15M"),
+      leg(ruleWith(), "KXBTC15M"),
+    ]
+    expect(seriesLearned(legs)).toEqual(["KXBTC15M", "KXETH15M"])
+    expect(seriesLearned(legs, "nightly")).toEqual([])
+  })
+
+  it("are told apart by the numbers behind the odds", () => {
+    const legs = [
+      leg(ruleWith({ entry: edge }), "KXBTC15M"),
+      leg(
+        ruleWith({ entry: { ...edge, numbers: "nightly" } }),
+        "KXBTC15M",
+        "KXSOL15M"
+      ),
+    ]
+    expect(seriesLearned(legs)).toEqual(["KXBTC15M"])
+    expect(seriesLearned(legs, "nightly")).toEqual(["KXBTC15M", "KXSOL15M"])
+  })
 })
 
 describe("the news about an input", () => {

@@ -6,7 +6,7 @@ import type { MarketView } from "../engine"
 import { feePerContract } from "../fees"
 import type { Side } from "../market"
 import type { Rule, Stance } from "../rule"
-import { CONTRACT, DOLLAR, PRICE_ONE, priceFromCents } from "../units"
+import { CONTRACT, DOLLAR, MOST_QTY, PRICE_ONE, priceFromCents } from "../units"
 import type { Price, Qty } from "../units"
 import { bestBid, bestOffer, onGrid } from "./side"
 import { kellyMoney } from "./size"
@@ -228,11 +228,13 @@ export type EntrySizer = (
  * A stake in money buys as many hundredths of a contract as it pays for, the fee
  * included, because Kalshi takes orders down to one hundredth. So a small stake
  * buys a part of a contract, and nothing only when it does not pay for a hundredth.
+ * A size has no limit but counting: it never asks for more than `MOST_QTY`.
  */
 export const entrySize: EntrySizer = sizeInRule(
   // What a contract costs in price units is what a hundredth of it costs in millionths of a dollar.
   // A hair above, so that a stake that pays for exactly ten contracts does not buy 9.99.
-  (dollars, each) => Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12))
+  (dollars, each) =>
+    Math.min(MOST_QTY, Math.floor(((dollars * DOLLAR) / each) * (1 + 1e-12)))
 )
 
 /**

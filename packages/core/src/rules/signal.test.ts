@@ -4,7 +4,7 @@ import type { Lookback, MarketView } from "../engine"
 import type { Entry, Rule } from "../rule"
 import { market, ruleWith, viewWith } from "../sim/testing"
 import { highestPrice } from "../sim/turn-reading"
-import { DOLLAR, priceFromCents } from "../units"
+import { DOLLAR, MOST_DOLLARS, MOST_QTY, priceFromCents } from "../units"
 import { bestBid, bestOffer, onGrid } from "./side"
 import {
   edgeAt,
@@ -267,6 +267,21 @@ describe("the price and the size of an entry", () => {
         buy({ ...kelly, bankroll: maxDollars, cap: null })
       )
     expect(buy({ ...kelly, maxDollars: 100 })).toBe(16.52)
+  })
+
+  it("asks for no more contracts than can be counted, however large the size is", () => {
+    const view = viewWith({ blended: 0.6 })
+    const buy = (size: Rule["size"]) =>
+      entrySize(ruleWith({ size }), "yes", 10, view)
+    const most = MOST_DOLLARS
+    // At 0.1¢ these stakes would pay for hundreds of times as many.
+    expect(buy({ kind: "dollars", dollars: most })).toBe(MOST_QTY)
+    const all = { kind: "kelly", fraction: 900_719_925_474 } as const
+    expect(buy({ ...all, bankroll: most, cap: null })).toBe(MOST_QTY)
+    expect(buy({ ...all, maxDollars: most })).toBe(MOST_QTY)
+    expect(buy({ kind: "contracts", contracts: most })).toBe(most * 100)
+    // A large size below that is what its owner asked for.
+    expect(buy({ kind: "contracts", contracts: 250_000 })).toBe(25_000_000)
   })
 
   it("buys exactly what a stake pays for, and never more than it", () => {

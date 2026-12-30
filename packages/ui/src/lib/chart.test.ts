@@ -6,6 +6,7 @@ import {
   nearest,
   pad,
   scale,
+  stretches,
   thin,
   ticks,
 } from "@ktrader/ui/lib/chart"
@@ -96,6 +97,20 @@ describe("thin", () => {
   it("leaves a short list alone", () => {
     const short = items.slice(0, 200)
     expect(thin(short, 200, (item) => item.value)).toBe(short)
+  })
+})
+
+describe("stretches", () => {
+  const at = (...times: number[]) => times.map((ts) => ({ ts }))
+
+  it("cuts a series only where two neighbours are too far apart", () => {
+    expect(stretches(at(0, 10, 20, 50, 60), 10)).toEqual([
+      at(0, 10, 20),
+      at(50, 60),
+    ])
+    expect(stretches(at(0, 10, 20), 10)).toEqual([at(0, 10, 20)])
+    expect(stretches(at(0, 11), 10)).toEqual([at(0), at(11)])
+    expect(stretches([], 10)).toEqual([])
   })
 })
 

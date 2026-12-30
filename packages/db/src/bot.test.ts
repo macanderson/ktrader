@@ -37,6 +37,7 @@ import {
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  startOver,
   startPaperRun,
   stopBot,
   writeBotStatus,
@@ -581,6 +582,18 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps the night behind the odds of each series, and does without them when they are damaged", async () => {
+    const store = memoryStore()
+    const nights = { KXBTC15M: Date.UTC(2026, 11, 30), KXETH15M: null }
+    await writeBotStatus(store, owner, { ...status, nights })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, nights })
+    for (const broken of [[], "last night", { KXBTC15M: "today" }, null]) {
+      const saved = { ...status, nights: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps what Kalshi says about the official indexes, and does without it when it is no text", async () => {
     const store = memoryStore()
     for (const indexes of [
@@ -802,6 +815,21 @@ describe("the commands", () => {
     expect((await read()).limits).toEqual(DEFAULT_LIMITS)
   })
 
+  it("keep the orders a minute and the waiting orders that a paper bot was started with", async () => {
+    // A first start once wrote these two. The bot goes on with them until its owner changes them.
+    const before = {
+      ...PAPER_LIMITS,
+      maxOrdersPerMinute: 60,
+      maxOpenOrders: 20,
+    }
+    await armBot(store, owner, NOW, 3_600_000)
+    await setBotLimits(store, owner, NOW + 1, before)
+    await stopBot(store, owner, NOW + 2)
+    await assignRule(store, owner, NOW + 3, RULE)
+    await armBot(store, owner, NOW + 4, 3_600_000)
+    expect(await read()).toMatchObject({ enabled: true, limits: before })
+  })
+
   it("keep limits that the owner chose before there were money settings", async () => {
     const limits = { ...DEFAULT_LIMITS, maxMarketLoss: 15_000_000 }
     await setBotLimits(store, owner, NOW, limits)
@@ -925,6 +953,43 @@ describe("the commands", () => {
     expect(paperRunStart(await read())).toBe(NOW + 1)
     await startPaperRun(store, owner, NOW + 4, true)
     expect(paperRunStart(await read())).toBe(NOW + 4)
+  })
+
+  it("start over on one rule as one change, whatever the commands were before", async () => {
+    const before: [string, () => Promise<unknown>][] = [
+      ["nothing", () => Promise.resolve()],
+      ["a bot that is on", () => armBot(store, owner, NOW, 3_600_000)],
+      ["the paper run", () => startPaperRun(store, owner, NOW + 1, true)],
+      ["a stop that sells", () => stopBot(store, owner, NOW + 2, true)],
+      ["damage", () => store.write("bot/owner/control.json", "{")],
+    ]
+    let ts = NOW + 10
+    for (const [name, leave] of before) {
+      await leave()
+      let changes = 0
+      const counting: DocumentStore = {
+        ...store,
+        compareAndSwap: (...change) => {
+          changes += 1
+          return store.compareAndSwap(...change)
+        },
+      }
+      await startOver(counting, owner, ++ts, RULE)
+      expect([name, changes]).toEqual([name, 1])
+      expect(await readBotControl(store, owner), name).toMatchObject({
+        problem: null,
+        control: {
+          enabled: true,
+          armedTs: ts,
+          armedUntil: null,
+          flattenOnStop: false,
+          mode: "paper",
+          plan: planFor(RULE),
+          limits: PAPER_LIMITS,
+          money: { ...DEFAULT_MONEY, openedTs: ts },
+        },
+      })
+    }
   })
 
   it("begin the paper run where there is none to go on with", async () => {

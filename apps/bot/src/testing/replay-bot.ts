@@ -8,6 +8,7 @@ import type {
   Fill,
   LiveEvent,
   MarketBars,
+  Micros,
   Order,
   RiskLimits,
   Rule,
@@ -15,6 +16,7 @@ import type {
 import { DEFAULT_EDGE } from "@ktrader/core"
 import type { Night } from "@ktrader/core/learning/trust"
 import type { Tally } from "@ktrader/core/records/turn-counts"
+import { openAccount } from "@ktrader/core/risk/account"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore } from "@ktrader/db"
@@ -86,6 +88,11 @@ export interface BotRun {
   storeOf?: (store: DocumentStore) => DocumentStore
   /** For a store that takes its time: moves the timers of the test by so many milliseconds. */
   passTime?: (ms: number) => Promise<void>
+  /**
+   * Trades in the mode for real money, against the paper exchange in the place of Kalshi. No order leaves this
+   * process. At `at` a person takes `amount` out of the account, which the bot learns from the balance alone.
+   */
+  withdrawal?: { at: number; amount: Micros }
   /** What our odds do between two bars. They hold unless said otherwise. */
   oddsBetween?: "hold" | "line"
 }
@@ -133,7 +140,7 @@ const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
 export async function runBot(run: BotRun): Promise<BotResult> {
   const { arrivals, markets, nights, rule, settings, restart } = run
   const { phaseMs = 90, everyMs = LOOK_EVERY_MS } = run
-  const { clockAheadMs = 0, passTime } = run
+  const { clockAheadMs = 0, passTime, withdrawal } = run
   const [first, last] = [arrivals[0], arrivals.at(-1)]
   if (!first || !last) throw new Error("There is nothing to run the bot on.")
   const documents = memoryStore()
@@ -151,8 +158,15 @@ export async function runBot(run: BotRun): Promise<BotResult> {
 
   const open =
     (holder: string): TraderOptions["open"] =>
-    (_mode, account, now) => {
+    (_mode, books, now) => {
+      // On paper the bot's books are the account. With real money the exchange has its own.
+      const account = withdrawal ? openAccount(settings.start) : books
       const gateway = createPaperGateway({ account, id: holder, now })
+      if (withdrawal) {
+        const balance = gateway.balance.bind(gateway)
+        gateway.balance = async () =>
+          (await balance()) - (clock >= withdrawal.at ? withdrawal.amount : 0)
+      }
       const place = gateway.place.bind(gateway)
       gateway.place = (request) => {
         const market = markets.find(({ ticker }) => ticker === request.ticker)
@@ -167,6 +181,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
           book: request.book,
           price: request.price,
           qty: request.qty,
+          isSale: request.reduceOnly,
           filledQty: 0,
           filledAt: null,
           fee: 0,
@@ -228,7 +243,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
 
   await changeBotControl(documents, OWNER, clockAt(clock), () => ({
     enabled: true,
-    mode: "paper",
+    mode: withdrawal ? "live" : "paper",
     plan: { kind: "rule", rule, counted: false, checksum: null },
     limits: { ...NO_LIMITS, ...run.limits },
     money: {

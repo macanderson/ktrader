@@ -17,7 +17,7 @@ import type { BarsLoader } from "./bars"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
 import { fakePast, windowAt } from "./testing/fake-past"
-import { advanceTrust, readTrust } from "./trust"
+import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
 
 const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
@@ -135,9 +135,7 @@ describe("advanceStrategies", () => {
     const { nights } = learnFrom(null, bars)
     const trades = bars.flatMap(
       (one) =>
-        playWindow(
-          one,
-          [{ id: "it", rule: LEARNED_ODDS }],
+        playWindow(one, [{ id: "it", rule: LEARNED_ODDS }], () =>
           trustOn(nights, one.openTs)
         ).trades.get("it") ?? []
     )
@@ -146,6 +144,79 @@ describe("advanceStrategies", () => {
     expect(trades.length).toBeLessThan(32 * 96)
     const record = await read(store)
     expect(record?.versions[0]?.days).toEqual(tallyDays(trades))
+  })
+
+  it("rates a version with nightly numbers by their odds and their own trust, in a record of its own", async () => {
+    const store = memoryStore()
+    // The usual odds are worthless here, and the nightly ones are right.
+    const { load, asked } = fakePast({ ours: 0.5, nightly: 0.7 })
+    const { entry } = LEARNED_ODDS
+    if (entry.kind !== "edge") return
+    const nightly = versionOf({
+      ...LEARNED_ODDS,
+      entry: { ...entry, numbers: "nightly" },
+    })
+    const catalog = [UP, nightly]
+    const follow = async () => {
+      while (
+        await advanceStrategies(
+          store,
+          ME,
+          "KXBTC15M",
+          load,
+          NOW,
+          undefined,
+          catalog,
+          "nightly"
+        )
+      );
+    }
+    await catchUp(store, load, NOW, catalog)
+    asked.length = 0
+    await follow()
+    // Nobody has learned yet how far those odds can be trusted.
+    expect(asked).toEqual([])
+    const ofNightly = () => readStrategies(store, ME, "KXBTC15M", "nightly")
+    expect(await ofNightly()).toBeNull()
+
+    const days = async function* () {
+      for (let closeTs = CLOSE - 45 * DAY; closeTs < CLOSE; closeTs += DAY) {
+        const request = { series: "KXBTC15M", from: closeTs + WINDOW }
+        const through = closeTs + DAY
+        yield { bars: await load({ ...request, to: through }), through }
+      }
+    }
+    await beginNightlyTrust(store, "KXBTC15M", days())
+    await follow()
+    // Neither record has the other's versions, and the usual one is as it would be alone.
+    const usual = await read(store)
+    expect(usual?.versions.map(({ hash }) => hash)).toEqual([UP.hash])
+    const alone = memoryStore()
+    await catchUp(alone, load, NOW, [UP])
+    expect(usual).toEqual(await read(alone))
+
+    const record = await ofNightly()
+    expect(record?.through).toBe(CLOSE)
+    expect(record?.versions.map(({ hash }) => hash)).toEqual([nightly.hash])
+    const [version] = record?.versions ?? []
+    const { nights } = (await readTrust(store, "KXBTC15M", "nightly")) ?? {}
+    // Two weeks pass before any odds are trusted. They do not count as quiet ones.
+    expect(version?.from).toBe(
+      nights?.find(({ trust }) => trust.some(({ share }) => share > 0))?.ts
+    )
+    expect(version?.from).toBeGreaterThan(CLOSE - 32 * DAY)
+    // From then on it is what the same rule makes where those odds are the usual ones.
+    const bars = Array.from({ length: 45 * 96 }, (_, i) =>
+      windowAt(CLOSE - (45 * 96 - 1 - i) * WINDOW, 0.7)
+    ).filter(({ closeTs }) => closeTs > (version?.from ?? Infinity))
+    const trades = bars.flatMap(
+      (one) =>
+        playWindow(one, [{ id: "it", rule: LEARNED_ODDS }], () =>
+          trustOn(nights ?? [], one.openTs)
+        ).trades.get("it") ?? []
+    )
+    expect(trades.length).toBeGreaterThan(2_000)
+    expect(version?.days).toEqual(tallyDays(trades))
   })
 
   it("does not get ahead of what is known about our odds", async () => {

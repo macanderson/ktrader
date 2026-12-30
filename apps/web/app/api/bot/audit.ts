@@ -52,6 +52,7 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
     case "disarm":
       return true
     case "assign":
+    case "start_over":
       return isText(command.strategy)
     case "stop":
       // An older line does not say whether the bot was told to sell.

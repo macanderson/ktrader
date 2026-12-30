@@ -153,6 +153,12 @@ server sends a message. The bot trades on with the weights that it has.
    runs of `/api/cron/minute` in Vercel's log.
 2. When the job runs again, the learning catches up by itself, day by day.
 3. "Gone or damaged": the job makes the document again from the last 45 days.
+4. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
+   nights job" in `docs/jobs.md`). "There are none yet": such a strategy buys nothing until
+   they are there. A coin that is new takes the job several runs. "Nights old": the bot
+   trades on with them. Look at `nights` in the answer of `/api/jobs/health`, and run
+   `/api/cron/nights` by hand, see "Settings" in `docs/jobs.md`. Each run goes on where the
+   last one stopped.
 
 **"The recorder needs a look", or `/api/recorder/health` names a problem**
 

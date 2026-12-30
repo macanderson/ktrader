@@ -2,6 +2,7 @@
 
 import type { BotStatusDetails, Desk } from "@ktrader/core"
 import { ruleOf } from "@ktrader/core/bot"
+import { contractsText } from "@ktrader/core/orders"
 import type { Decision } from "@ktrader/core/records/decisions"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { betterSide } from "@ktrader/core/sim/turn-reading"
@@ -22,14 +23,11 @@ import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
 import {
+  bitcoin,
   cents,
-  contracts,
   countdown,
-  dollars,
   odds,
   signedCents,
-  signedDollars,
-  strike,
   timeOfDay,
   timeRange,
 } from "@ktrader/ui/lib/format"
@@ -58,6 +56,7 @@ import {
   liveWords,
   nextWords,
 } from "@/app/bot/live-words"
+import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
@@ -174,7 +173,7 @@ export function ContractTiles({ now }: { now: number }) {
         label="Holding"
         value={
           held
-            ? `${contracts(held.worth.qty)} ${callWord(held.kind, held.worth.side)}`
+            ? `${contractsText(held.worth.qty)} ${callWord(held.kind, held.worth.side)}`
             : "Nothing"
         }
         direction={held && directionFor(held.worth.side)}
@@ -188,7 +187,7 @@ export function ContractTiles({ now }: { now: number }) {
         label="If sold now"
         value={
           held && held.worth.ifSold !== null
-            ? signedDollars(held.worth.ifSold)
+            ? signedPaidDollars(held.worth.ifSold)
             : null
         }
         direction={
@@ -321,7 +320,7 @@ function BotCall({
       description={
         window === null
           ? "No contract trades right now"
-          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target, decimals)} or above`}`
+          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
       }
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>
@@ -562,7 +561,7 @@ function Amount({ amount }: { amount: number }) {
       )}
     >
       <DirectionMark direction={direction} className="size-2" />
-      {signedDollars(amount)}
+      {signedPaidDollars(amount)}
     </span>
   )
 }
@@ -581,7 +580,7 @@ function HoldingCard({ holding }: { holding: Holding }) {
         )}
       >
         <DirectionMark direction={direction} className="size-4" />
-        {contracts(qty)} {callWord(kind, side)}
+        {contractsText(qty)} {callWord(kind, side)}
       </p>
       <p className="mt-1 text-ui text-soft">
         {tickerName(ticker)}.{" "}
@@ -589,7 +588,7 @@ function HoldingCard({ holding }: { holding: Holding }) {
       </p>
       <dl className="mt-3 divide-y text-ui">
         <Row label="Entry price">
-          {cents(entry)} each, {dollars(position.cost)} in all
+          {cents(entry)} each, {paidDollars(position.cost)} in all
         </Row>
         {!isOver && (
           <Row label="Sells for now">
@@ -673,12 +672,12 @@ function WaitingRow({
   return (
     <li className="grid gap-0.5 py-3">
       <p className="font-medium">
-        {verb} {contracts(order.qty)} <SideMark kind={kind} side={side} /> at{" "}
-        {cents(price)}
+        {verb} {contractsText(order.qty)} <SideMark kind={kind} side={side} />{" "}
+        at {cents(price)}
       </p>
       <p className="text-muted-foreground tabular-nums">
-        {tickerName(order.ticker)}, {contracts(order.filledQty)} of{" "}
-        {contracts(order.qty)} filled. {order.reason}
+        {tickerName(order.ticker)}, {contractsText(order.filledQty)} of{" "}
+        {contractsText(order.qty)} filled. {order.reason}
       </p>
     </li>
   )

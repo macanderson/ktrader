@@ -1,6 +1,6 @@
 /** Runs one rule both ways over the same days, and holds the orders next to each other. */
 import type { AccountSettings, BotMoney, Rule } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core"
+import { DEFAULT_EDGE, DOLLAR } from "@ktrader/core"
 
 import { ordersOfBacktest } from "./replay-backtest"
 import type { BacktestOrders, BuyOrder, SentOrder } from "./replay-backtest"
@@ -11,13 +11,18 @@ import type { FeedOptions } from "./replay-feed"
 import { MINUTE } from "./replay-markets"
 import type { Days } from "./replay-markets"
 
-/** An account with $1,000 and no smallest and no largest trade. */
+/** An account with $1,000 and no smallest and no largest trade. Its stakes do not follow the measured edge, as with `runBot`. */
 export const accountWith = (
   sizing: BotMoney["sizing"],
   start = 1_000
 ): AccountSettings => ({
   start: start * DOLLAR,
-  money: { sizing, minTrade: 0, maxTrade: null },
+  money: {
+    sizing,
+    minTrade: 0,
+    maxTrade: null,
+    edge: { ...DEFAULT_EDGE, follows: false },
+  },
   mostContracts: null,
 })
 

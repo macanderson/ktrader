@@ -10,6 +10,10 @@
  * one is due. The newest four weeks are locked: a rule may look at them once, after its
  * owner has committed to it.
  *
+ * The one thing a day gets later are the odds of the nightly numbers, when its coin had
+ * no night for it yet (`nightly-days.ts`). They stand beside everything else, and the
+ * trust in them begins with these days.
+ *
  * "jobs/history.json" remembers how far each dataset has come.
  */
 import type { DatasetInfo } from "@ktrader/core"
@@ -22,8 +26,13 @@ import {
   saveShard,
   updateDocument,
 } from "@ktrader/db"
-import { isMoment, recordOf, shape } from "@ktrader/db/check"
-import { BITCOIN, BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { isMoment, orMissing, recordOf, shape } from "@ktrader/db/check"
+import {
+  BITCOIN,
+  BITCOIN_15M,
+  coinOfTicker,
+  UPDOWN_SERIES,
+} from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
@@ -34,9 +43,12 @@ import {
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
+import { readNightsState } from "../nights"
+import { beginNightlyTrust } from "../trust"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
+import { addNightlyOdds, savedDays } from "./nightly-days"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
 import { sealedFrom } from "./seal"
@@ -49,6 +61,8 @@ const WEEK = 7 * DAY
 /** A day of hourly contracts takes more than three minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
 const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
+/** Publishing a dataset, and beginning the trust from its days, is not started with less time than this. */
+const PUBLISH_MARGIN_MS = 60 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 const LOCKED_WEEKS = 4
 /**
@@ -108,11 +122,14 @@ export interface HistoryState {
   through: Record<string, number>
   /** By dataset: where the locked weeks began when it was last published. */
   lockedFrom: Record<string, number>
+  /** By dataset: every saved day that ended by then has the odds of the nightly numbers, or can never get them. */
+  nightly?: Record<string, number>
 }
 
 const isState = shape<HistoryState>({
   through: recordOf(isMoment),
   lockedFrom: recordOf(isMoment),
+  nightly: orMissing(recordOf(isMoment)),
 })
 const document = jsonDocument<HistoryState>("jobs/history.json", (saved) =>
   isState(saved) ? saved : null
@@ -122,6 +139,9 @@ export const readHistoryState = async (
   store: DocumentStore
 ): Promise<HistoryState> =>
   (await document.load(store)).value ?? { through: {}, lockedFrom: {} }
+
+const coinIdOf = ({ series }: DatasetPlan): string =>
+  coinOfTicker(series)?.id ?? ""
 
 const dayStart = (ts: number): number => Math.floor(ts / DAY) * DAY
 
@@ -176,6 +196,8 @@ export interface HistoryDid {
   between: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
+  /** Saved days that got the odds of the nightly numbers, by dataset. */
+  nightly: Record<string, number>
   /**
    * What went wrong. A dataset that could not be read waits for the next run, and
    * the others go on without it: the sentence then names the dataset.
@@ -196,6 +218,7 @@ export async function runHistory(
     unsettled: 0,
     between: 0,
     relocked: [],
+    nightly: {},
     problem: null,
   }
   const done = (left: string | null = null) =>
@@ -244,7 +267,20 @@ export async function runHistory(
     const isStale = (plan: DatasetPlan): boolean =>
       state.lockedFrom[plan.id] !== undefined &&
       state.lockedFrom[plan.id] !== lockedFrom
-    if (!DATASETS.some((plan) => isBehind(plan) || isStale(plan))) return done()
+    const { nights } = await readNightsState(store)
+    /**
+     * Until when the saved days of a dataset can get the odds of the nightly numbers: a
+     * coin's index is there up to its newest night. A dataset that has not begun has no days.
+     */
+    const nightlyUntil = (plan: DatasetPlan): number =>
+      state.lockedFrom[plan.id] === undefined
+        ? 0
+        : Math.min(through(plan), nights[coinIdOf(plan)] ?? 0)
+    const lacksNightly = (plan: DatasetPlan): boolean =>
+      (state.nightly?.[plan.id] ?? 0) < nightlyUntil(plan)
+    const hasWork = (plan: DatasetPlan): boolean =>
+      isBehind(plan) || isStale(plan) || lacksNightly(plan)
+    if (!DATASETS.some(hasWork)) return done()
 
     lease = await waitForLease({
       store,
@@ -273,6 +309,7 @@ export async function runHistory(
         const before = saved ?? { through: {}, lockedFrom: {} }
         const reached = Math.max(dayEnd, before.through[plan.id] ?? 0)
         return {
+          ...before,
           through: { ...before.through, [plan.id]: reached },
           lockedFrom: { ...before.lockedFrom, [plan.id]: lockedFrom },
         }
@@ -355,6 +392,43 @@ export async function runHistory(
         await remember(plan, through(plan))
         did.relocked.push(plan.id)
       }
+    }
+
+    const isOver = (): boolean =>
+      signal.aborted || end - clock.now() < PUBLISH_MARGIN_MS
+    for (const plan of DATASETS.filter(lacksNightly)) {
+      if (isOver()) {
+        did.state = "behind"
+        break
+      }
+      const until = nightlyUntil(plan)
+      const from = state.nightly?.[plan.id] ?? 0
+      let saved = await loadDataset(store, plan.id)
+      let reached = until
+      if (saved) {
+        const coin = coinIdOf(plan)
+        const days = await addNightlyOdds(
+          store,
+          coin,
+          saved,
+          from,
+          until,
+          isOver
+        )
+        reached = days.through
+        if (days.added > 0) {
+          saved = await publish(plan, days.shards, saved.emptyDays ?? [])
+          did.nightly[plan.id] = days.added
+        }
+        // From a dataset with days to come, learning would have to read those from Kalshi once more.
+        if (reached === until && !isBehind(plan))
+          await beginNightlyTrust(store, plan.series, savedDays(store, saved))
+      }
+      await updateDocument(store, document, (before) => ({
+        ...(before ?? { through: {}, lockedFrom: {} }),
+        nightly: { ...before?.nightly, [plan.id]: reached },
+      }))
+      if (reached < until) did.state = "behind"
     }
   } catch (error) {
     did.state = "behind"

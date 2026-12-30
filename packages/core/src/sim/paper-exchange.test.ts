@@ -292,6 +292,16 @@ describe("an order that trades at once", () => {
       { status: "rejected", error: "There is not enough cash." },
     ])
 
+    // At twice the fee, which is $6.99 then, it is that much more.
+    const specs = [market({ fees: { kind: "quadratic", multiplier: 2 } })]
+    for (const [dollars, status] of [
+      [103, "resting"],
+      [102.99, "rejected"],
+    ] as const)
+      expect(
+        ordersIn(open({ dollars, specs }).order({ ...JOIN, contracts: 200 }))
+      ).toMatchObject([{ status }])
+
     // Ten contracts for $5.18 leave $14.82 of $20. Each further one takes 49.7¢ of it, fee included.
     for (const [contracts, status] of [
       [29, "resting"],

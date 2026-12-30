@@ -320,3 +320,10 @@ export function dayOfYear(ts: number): string {
 export function fullDate(ts: number): string {
   return `${dayOfYear(ts)}, ${newYork(ts).year}`
 }
+
+/** From here on the same day of the year can come up twice. */
+const LONG = 330 * 86_400_000
+
+/** How to name a day in data that covers `span` milliseconds: with the year only once it takes one to tell two days apart. */
+export const dayWithin = (span: number): ((ts: number) => string) =>
+  span < LONG ? dayOfYear : fullDate

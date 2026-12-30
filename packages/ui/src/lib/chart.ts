@@ -84,6 +84,24 @@ export function thin<T>(
   return kept
 }
 
+/**
+ * Cuts a series, oldest first, wherever two neighbours are more than `step`
+ * milliseconds apart. A line through both would show values that nobody knows.
+ */
+export function stretches<T extends { ts: number }>(
+  points: readonly T[],
+  step: number
+): T[][] {
+  const found: T[][] = []
+  for (const point of points) {
+    const line = found.at(-1)
+    const before = line?.at(-1)
+    if (line && before && point.ts - before.ts <= step) line.push(point)
+    else found.push([point])
+  }
+  return found
+}
+
 /** Index of the position closest to `x`. -1 when there are none. */
 export function nearest(positions: readonly number[], x: number): number {
   let best = -1

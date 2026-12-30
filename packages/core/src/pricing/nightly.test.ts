@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest"
+import type { MarketBars } from "../backtest"
 import { squaredMoves } from "../readings"
+import { barsFrom, ruleWith } from "../sim/testing"
 import golden from "./nightly-golden.json"
 import {
   DAYS_BEHIND_A_NIGHT,
   learnNights,
+  marketsWith,
   minuteMoves,
   modelOn,
   nightAt,
+  numbersOf,
+  onNightly,
 } from "./nightly"
 import type { MinuteMoves, ModelNight } from "./nightly"
 import { BITCOIN_MODEL, modelOf } from "./volatility-coins"
@@ -218,5 +223,60 @@ describe("modelOn", () => {
       minutes,
       horizons,
     })
+  })
+})
+
+describe("past markets with the odds of the nights", () => {
+  const odds = (value: number): Uint16Array => new Uint16Array(15).fill(value)
+  const usual: MarketBars = barsFrom(
+    Array.from({ length: 15 }, () => [48, 50] as const),
+    { odds: odds(6_000), expectedMove: 0.002, lastWindowSd: 1.5 }
+  )
+  const learned = { odds: odds(7_000), expectedMove: 0.003, lastWindowSd: 1.1 }
+  const both: MarketBars = { ...usual, nightly: learned }
+  const swapped: MarketBars = { ...usual, ...learned, numbers: "nightly" }
+
+  it("have the three of the nights in place, and nothing else changed", () => {
+    expect(onNightly(both)).toEqual(swapped)
+    expect(marketsWith("nightly", [both])).toEqual([swapped])
+  })
+
+  it("are none for a market without them", () => {
+    expect(onNightly(usual)).toBeNull()
+    // It stays among the markets, because it was open. It only has no odds.
+    expect(marketsWith("nightly", [both, usual])).toEqual([
+      swapped,
+      {
+        ...usual,
+        odds: odds(0),
+        expectedMove: null,
+        lastWindowSd: null,
+        numbers: "nightly",
+      },
+    ])
+  })
+
+  it("stay as they are when they have the right ones", () => {
+    const [once] = marketsWith("nightly", [both])
+    expect(once && onNightly(once)).toBe(once)
+    expect(once && marketsWith("nightly", [once])[0]).toBe(once)
+    // A rule that asks for nothing gets the very markets that it was given.
+    expect(marketsWith(undefined, [both, usual])).toEqual([both, usual])
+    expect(marketsWith(undefined, [both])[0]).toBe(both)
+  })
+
+  it("never pass for the usual odds", () => {
+    expect(marketsWith(undefined, [swapped])).toEqual([
+      { ...usual, odds: odds(0), expectedMove: null, lastWindowSd: null },
+    ])
+  })
+
+  it("are what a rule asks for with its entry", () => {
+    const edge = { kind: "edge", minEdge: 1, odds: "blended" } as const
+    const asks = (entry: Parameters<typeof ruleWith>[0]) =>
+      numbersOf(ruleWith(entry))
+    expect(asks({ entry: { ...edge, numbers: "nightly" } })).toBe("nightly")
+    expect(asks({ entry: edge })).toBeUndefined()
+    expect(asks({ entry: { kind: "always", side: "yes" } })).toBeUndefined()
   })
 })

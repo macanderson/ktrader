@@ -176,3 +176,37 @@ describe.each(WAYS_OUT)("$name", ({ rule, sellNow, restart }) => {
     expect(ownContracts(trader, A)).toBe(10)
   })
 })
+
+it("leaves what a person bought while the bot had to start its run again", async () => {
+  const { desk, trader } = await started(dollars(100), {
+    plan: {
+      kind: "rule",
+      rule: WAYS_OUT[0]!.rule,
+      counted: false,
+      checksum: null,
+    },
+    money: contracts(10),
+  })
+  const { floor } = desk.exchange
+  desk.show(A, 86, 88, PLENTY)
+  await holds(desk, trader, 10)
+  await settled(desk, trader)
+  const first = trader.state?.run?.id
+  // Kalshi stops the bot's order group. The run ends over it, and the bot reads the exchange again and starts the next one by itself.
+  for (const { id } of floor.groups.values()) floor.trip(id)
+  await desk.until(() => {
+    expect(trader.state?.run).toMatchObject({ stopReason: "too_many_errors" })
+  })
+  byHand(desk, "yes", 5)
+  await desk.until(() => {
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(positionOf(trader, A)).toBe(15 * CONTRACT)
+  })
+  expect(trader.state?.byHand).toEqual({ [A]: 5 * CONTRACT })
+  await WAYS_OUT[0]!.sellNow(desk)
+  await holds(desk, trader, 5)
+  await settled(desk, trader)
+  expect(sales(desk)).toEqual([10])
+  expect(desk.held(A)).toBe(5 * CONTRACT)
+})
