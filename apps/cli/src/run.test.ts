@@ -15,7 +15,6 @@ const LIST = {
       name: "bot_start",
       title: "Start the bot",
       description: "Starts it.",
-      asksFirst: true,
       input: {
         type: "object",
         properties: {
@@ -29,7 +28,6 @@ const LIST = {
       name: "news_read",
       title: "Read news",
       description: "Reads it.",
-      asksFirst: false,
       input: { type: "object", properties: {} },
     },
   ],
@@ -67,18 +65,18 @@ describe("ktrader", () => {
     expect(JSON.parse(out)).toEqual({ a: 1 })
   })
 
-  it("says so when a change only waits for a yes", async () => {
-    const { code, asked, err } = await type(
+  it("makes a change at once, and prints what was done", async () => {
+    const { code, asked, out } = await type(
       ["bot_start", "--side", "real", "--minutes", "none"],
       {
         "/api/capabilities/bot_start": [
           200,
-          { kind: "asked", approval: { state: "waiting" } },
+          { kind: "done", value: { done: "Started the bot." } },
         ],
       }
     )
-    expect(code).toBe(EXIT.asked)
-    expect(err).toContain("Nothing has happened yet")
+    expect(code).toBe(EXIT.done)
+    expect(JSON.parse(out)).toEqual({ done: "Started the bot." })
     const [, sent] = asked
     expect(JSON.parse(sent?.init.body as string)).toEqual({
       side: "real",
@@ -87,13 +85,13 @@ describe("ktrader", () => {
     expect(sent?.init.headers).toMatchObject({ "X-Ktrader-Client": "cli" })
   })
 
-  it("has no command that approves", async () => {
+  it("has no command for an approval", async () => {
     for (const word of ["approve", "yes", "approvals"])
       expect((await type([word])).code).toBe(EXIT.usage)
   })
 
   it("lists what there is, and what one takes", async () => {
-    expect((await type(["help"])).out).toMatch(/bot_start +Start the bot \*/)
+    expect((await type(["help"])).out).toMatch(/bot_start +Start the bot$/m)
     const { out } = await type(["help", "bot_start"])
     expect(out).toContain("--side  real | paper  (needed)")
     expect(out).toContain("--minutes  integer or none")

@@ -221,7 +221,7 @@ up most:
 | [Architecture](docs/architecture.md) | How the parts work together today                     |
 | [Platform](docs/platform.md)         | The design for many customers                         |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove   |
-| [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and approvals |
+| [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and its rules |
 | [Scheduled jobs](docs/jobs.md)       | The seven jobs and when they run                      |
 | [Running it](docs/operations.md)     | What watches what, and what to do when it fails       |
 | [Recorder](apps/recorder/README.md)  | What is recorded, and how to run it                   |

@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
+  "globalDependencies": ["tsconfig.json", "turbo.json"],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
@@ -49,6 +50,32 @@
     "test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"]
+    },
+    "@ktrader/ui#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/app/**",
+        "$TURBO_ROOT$/apps/web/components/**",
+        "$TURBO_ROOT$/apps/web/lib/**",
+        "$TURBO_ROOT$/apps/web/worker/**"
+      ]
+    },
+    "@ktrader/db#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/**"]
+    },
+    "web#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/cli/**"]
     },
     "@ktrader/eslint-config#test": {
       "dependsOn": ["transit"],

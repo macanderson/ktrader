@@ -7,7 +7,7 @@ import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
-import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { backtestHash, tradeHash } from "@ktrader/core/rules/trade-hash"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
@@ -209,7 +209,7 @@ export interface LockSteps {
   days: number
   /** It has shown a result on the open days. */
   tested: boolean
-  /** The committed rule that trades exactly like this one, if there is one. */
+  /** The committed rule that trades exactly like this one, in the bot too, if there is one. */
   committed: SavedRuleView | null
   /** Its look at the locked weeks, once it has been asked for. */
   look: RunView | null
@@ -224,7 +224,8 @@ export function lockSteps(
   if (!rule) return { days, tested: false, committed: null, look: null }
   // The names that the server goes by: worked out from the rules, because an older record holds other hashes.
   const missing = missingIn(dataset.days)
-  const here = tradeHash(rule, missing)
+  const here = backtestHash(rule, missing)
+  // A commitment is for the bot too, and the bot can tell rules apart that are one rule here.
   const everywhere = tradeHash(rule)
   return {
     days,
@@ -235,7 +236,7 @@ export function lockSteps(
           saved.committedTs !== null && tradeHash(saved.rule) === everywhere
       ) ?? null,
     look:
-      dataset.looks.find((run) => tradeHash(run.rule, missing) === here) ??
+      dataset.looks.find((run) => backtestHash(run.rule, missing) === here) ??
       null,
   }
 }

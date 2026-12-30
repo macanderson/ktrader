@@ -96,12 +96,6 @@ export interface Reading {
 
 /** One contract as a trading rule sees it, before what the account holds there. */
 export type LiveView = Omit<MarketView, "position" | "orders"> & {
-  /**
-   * When the newest minute ended that the odds rest on, by the exchange's clock.
-   * Null without odds. The reading that ends a minute arrives a moment after it, so
-   * whoever decides on the minute waits until it is this one.
-   */
-  minuteTs?: number | null
   /** Midnight UTC of the night whose numbers the odds were made with. Null when they are the coin's fixed ones. */
   nightTs?: number | null
 }

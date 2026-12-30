@@ -32,7 +32,7 @@ flowchart LR
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
 | `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `packages/capabilities` | What the backend can do, as contracts. The rules of an approval                       | core                          |
+| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
 | `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
@@ -104,7 +104,8 @@ break (`live/coin-price.ts`). The odds also rest on how much the coin moved in e
 minute that has ended. A minute ends with the reading that is dated exactly on it, and
 it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
 minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
-decision on the minute waits for it: one second at most. The
+decision on the minute waits for it: one second at most. Only a rule that asks for it
+waits (`entry.waitsForMinute`). The
 official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
@@ -452,7 +453,7 @@ for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
 
 ## The agent
 
-`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and what waits for a yes.
+`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and the two guards of agents.
 
 ## Records and learning
 

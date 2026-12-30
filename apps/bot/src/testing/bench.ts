@@ -49,7 +49,7 @@ export const LIMITS: RiskLimits = {
   minSecondsToClose: 5,
 }
 
-type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs">
+type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs" | "minuteTs">
 
 /** The odds of YES by the numbers of a night, for the rules that ask for them (`entry.numbers`). */
 export interface NightOdds {
@@ -182,7 +182,7 @@ export interface Bench {
   setOdds(ticker: string, model: number, blended?: number): void
   /** What a rule sees that asks for the nightly numbers. Null for a market without a night. */
   setNight(ticker: string, night: NightOdds | null): void
-  /** How late the numbers are that a rule sees from now on. */
+  /** How late the numbers are that a rule sees from now on. Without `minuteTs` the odds say nothing about their newest minute, and no rule waits for one. */
   setLate(numbers: Lateness): void
   /** A trader on this store. Everything a test does not set is as a paper bot has it. */
   trader(holder: string, options?: Partial<TraderOptions>): Trader
