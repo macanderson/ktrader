@@ -16,7 +16,6 @@ import {
   HALF_KELLY,
   linesOf,
   runBoth,
-  SAME_SECOND,
   TEN_CONTRACTS,
 } from "./testing/replay-compare"
 import { madeUpDays } from "./testing/replay-markets"
@@ -40,27 +39,17 @@ const quarterDay = madeUpDays({ seed: 1, windows: 24 })
 
 const LONG = 240_000
 
-describe("when both fill in the same second", () => {
+describe("at the pace of the real bot, while prices move inside a minute", () => {
   it.each(inTurns)(
     "$id sends the same orders and ends with the same money",
     async ({ rule }) => {
-      const { backtest, bot } = await runBoth(
-        quarterDay,
-        rule,
-        HALF_KELLY,
-        { between: "line" },
-        SAME_SECOND
-      )
-      // From the first order that misses on, the two have other money: see parity-differences.test.ts.
-      const missed = bot.orders.findIndex(({ filledQty }) => filledQty === 0)
-      const same = missed < 0 ? bot.orders.length : missed
-      expect(same).toBeGreaterThan(5)
-      expect(linesOf(bot.orders.slice(0, same))).toEqual(
-        linesOf(backtest.orders.slice(0, same))
-      )
-      expect(fillsOf(bot.orders.slice(0, same))).toEqual(
-        fillsOf(backtest.orders.slice(0, same))
-      )
+      const { backtest, bot } = await runBoth(quarterDay, rule, HALF_KELLY, {
+        between: "line",
+      })
+      expect(bot.orders.length).toBeGreaterThan(5)
+      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+      expect(fillsOf(bot.orders)).toEqual(fillsOf(backtest.orders))
+      expect(bot.end).toBe(backtest.account.end)
       // And these are the numbers that a backtest shows.
       expect(backtest.result.account?.end).toBe(backtest.account.end)
     },
@@ -77,26 +66,39 @@ describe("when both fill in the same second", () => {
       accountWith({ kind: "contracts", contracts: 40 }, 100),
     ],
   ])(
-    "sends the same orders with %s, until one misses",
+    "sends the same orders with %s",
     async (_name, settings) => {
       const { backtest, bot } = await runBoth(
         quarterDay,
         EVERY_MINUTE,
         settings,
-        { between: "line" },
-        SAME_SECOND
+        { between: "line" }
       )
-      // From the first order that misses on, the two have other money: see parity-differences.test.ts.
-      const missed = bot.orders.findIndex(({ filledQty }) => filledQty === 0)
-      const same = missed < 0 ? bot.orders.length : missed
-      expect(same).toBeGreaterThan(5)
-      expect(linesOf(bot.orders.slice(0, same))).toEqual(
-        linesOf(backtest.orders.slice(0, same))
-      )
-      expect(fillsOf(bot.orders.slice(0, same))).toEqual(
-        fillsOf(backtest.orders.slice(0, same))
-      )
+      expect(bot.orders.length).toBeGreaterThan(5)
+      expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+      expect(fillsOf(bot.orders)).toEqual(fillsOf(backtest.orders))
+      expect(bot.end).toBe(backtest.account.end)
     },
     LONG
   )
 })
+
+it.each([
+  ["ten contracts", TEN_CONTRACTS, 716],
+  ["half Kelly", HALF_KELLY, 222],
+])(
+  "sends the same orders over a whole day of 96 windows with %s",
+  async (_name, settings, orders) => {
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1 }),
+      EVERY_MINUTE,
+      settings,
+      { between: "line" }
+    )
+    expect(bot.orders).toHaveLength(orders)
+    expect(linesOf(bot.orders)).toEqual(linesOf(backtest.orders))
+    expect(fillsOf(bot.orders)).toEqual(fillsOf(backtest.orders))
+    expect(bot.end).toBe(backtest.account.end)
+  },
+  LONG
+)
