@@ -33,7 +33,7 @@ server=$("${AWS[@]}" cloudformation describe-stack-resource \
 [[ $server == i-* ]] || fail "the stack $STACK has no server. Nothing was changed."
 
 say "updating the bot on $server to $commit."
-say "It is done when it says \"ktrader-bot: updated.\" Keep this window open until then."
+say "It is done when it says \"ktrader-bot: updated.\" or \"ktrader-bot: nothing to do.\" Keep this window open until then."
 # AWS does not hand on how the command ended, so the words above are what counts.
 "${AWS[@]}" ssm start-session --target "$server" \
   --document-name AWS-StartInteractiveCommand \

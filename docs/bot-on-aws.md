@@ -222,7 +222,8 @@ pnpm bot:update <commit>
 It finds the server and runs `sudo ktrader-bot update <commit>` there. It needs
 the AWS CLI with the profile `ktrader`, and the Session Manager plugin
 (`brew install --cask session-manager-plugin`). It is done when it says
-`ktrader-bot: updated.`
+`ktrader-bot: updated.` When both bots already trade that version, it says
+`ktrader-bot: nothing to do.` and moves nothing.
 
 When the bot is too old for the trading settings, the Bot page shows the command
 for the server, with the commit that the web app runs. That commit is the one to
