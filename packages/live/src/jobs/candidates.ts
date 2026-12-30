@@ -30,6 +30,7 @@ import type {
   SeriesDay,
 } from "@ktrader/core/watch/candidate-day"
 import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import type { DocumentStore } from "@ktrader/db"
 
 import { readCandidateList } from "../candidate-store"
 import {
@@ -40,10 +41,12 @@ import {
   candidateTestsDocument,
   candidateTestsListProblem,
   GAP_IN_WORDS,
+  ongoingCandidateGaps,
   readCandidateTests,
   startCandidateTests,
 } from "../candidate-tests"
 import type {
+  CandidateGap,
   CandidateGapReason,
   CandidateTestsRecord,
   LackingPart,
@@ -125,6 +128,67 @@ function nextPlaceOf(
   return (place + 1) * DAY <= now ? place : null
 }
 
+/** Where the judge stands as the store has it, or why nothing may be judged. */
+async function standingOf(
+  store: DocumentStore
+): Promise<Standing | { problem: string }> {
+  const [list, tests] = await Promise.all([
+    readCandidateList(store),
+    readCandidateTests(store),
+  ])
+  const record = tests.record ?? startCandidateTests()
+  const problem =
+    list.problem ??
+    tests.problem ??
+    candidateTestsListProblem(list.entries, record)
+  if (problem !== null) return { problem }
+  const planOf = new Map<number, CandidatePlan>()
+  for (const entry of list.entries) {
+    const plan = candidatePlanOf(entry)
+    // Not skipped: the rule of an entry stays readable for as long as the catalog's
+    // published versions do, so this is a version of the code from before the entry.
+    if (!plan)
+      return {
+        problem: `The rule at place ${entry.place.toString()} of the list of candidates cannot be read by this version of ktrader. No candidate is judged until a version runs that reads it.`,
+      }
+    planOf.set(entry.place, plan)
+  }
+  const met = list.entries
+    .slice(record.judged.length)
+    .map((entry) => startJudgedCandidate(entry, record.through))
+  return {
+    record: { ...record, judged: [...record.judged, ...met] },
+    etag: tests.etag,
+    planOf,
+  }
+}
+
+/** What `jobs/health.ts` asks of the judge. */
+export interface CandidatesDue {
+  /** The UTC day that the judge takes next, in days since 1970. Null when none waits: no candidate takes rounds, or that day has not ended. */
+  due: number | null
+  /** The parts that the judge leaves out right now (`ongoingCandidateGaps`). */
+  ongoing: CandidateGap[]
+}
+
+/**
+ * Null while nothing may be judged: the runs of the job then fail, and say why.
+ *
+ * @param now The moment that is asked about.
+ */
+export async function readCandidatesDue(
+  store: DocumentStore,
+  now: number
+): Promise<CandidatesDue | null> {
+  const standing = await standingOf(store)
+  return "problem" in standing
+    ? null
+    : {
+        due: nextPlaceOf(standing.record, now),
+        ongoing: ongoingCandidateGaps(standing.record),
+      }
+}
+
 export async function runCandidates(
   request: CandidatesRequest
 ): Promise<JobReport<CandidatesDid>> {
@@ -157,40 +221,11 @@ export async function runCandidates(
 
   /** Null when nothing may be judged: `did` then says why, and that the judge is behind. */
   const stand = async (): Promise<Standing | null> => {
-    const [list, tests] = await Promise.all([
-      readCandidateList(store),
-      readCandidateTests(store),
-    ])
-    const record = tests.record ?? startCandidateTests()
-    const cannot = (problem: string): null => {
-      did.state = "behind"
-      did.problem = problem
-      return null
-    }
-    const problem =
-      list.problem ??
-      tests.problem ??
-      candidateTestsListProblem(list.entries, record)
-    if (problem !== null) return cannot(problem)
-    const planOf = new Map<number, CandidatePlan>()
-    for (const entry of list.entries) {
-      const plan = candidatePlanOf(entry)
-      // Not skipped: the rule of an entry stays readable for as long as the catalog's
-      // published versions do, so this is a version of the code from before the entry.
-      if (!plan)
-        return cannot(
-          `The rule at place ${entry.place.toString()} of the list of candidates cannot be read by this version of ktrader. No candidate is judged until a version runs that reads it.`
-        )
-      planOf.set(entry.place, plan)
-    }
-    const met = list.entries
-      .slice(record.judged.length)
-      .map((entry) => startJudgedCandidate(entry, record.through))
-    return {
-      record: { ...record, judged: [...record.judged, ...met] },
-      etag: tests.etag,
-      planOf,
-    }
+    const standing = await standingOf(store)
+    if (!("problem" in standing)) return standing
+    did.state = "behind"
+    did.problem = standing.problem
+    return null
   }
 
   /**

@@ -93,6 +93,16 @@ export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
   no_trust: "the trust in our odds does not reach its day",
 }
 
+/** Whose rounds a part takes away (`LeftOutFor`), as a sentence about its series. */
+export const LEFT_OUT_IN_WORDS: Readonly<Record<LeftOutFor, string>> = {
+  every: "No candidate on it takes a round.",
+  nightly: "The candidates on it that go by the nightly numbers take no round.",
+  fixed_trust:
+    "The candidates on it that read the trust in the odds of the fixed numbers take no round.",
+  nightly_trust:
+    "The candidates on it that read the trust in the odds of the nightly numbers take no round.",
+}
+
 /** Days in a row on which the markets of one series were left out for some rules, for one reason. */
 export interface CandidateGap {
   series: string

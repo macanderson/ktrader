@@ -4,6 +4,14 @@
  *
  * A job is late in two ways. No run of it ended well for too long, or its runs end
  * well and what they are there for falls behind all the same.
+ *
+ * Its parts, in this order:
+ *  1. The limits: `LATE_AFTER_MS` for a job without a good run, then one for each
+ *     thing that can fall behind.
+ *  2. What the answer holds: `JobsHealth`.
+ *  3. The checks that read more than one document: `incompleteDays`, `staleScores`,
+ *     `hasStaleSet`, `silentSigns` for the watch and `silentJudge` for the candidates.
+ *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
@@ -15,9 +23,11 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
+import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
+import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
 import { loadFreshness } from "./readers"
@@ -48,6 +58,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   archive: 3 * HOUR,
   scores: 3 * HOUR,
   watch: 3 * HOUR,
+  candidates: 3 * HOUR,
 }
 /** A test is made again with every new day, one a day. So one that is this far behind has missed its turn. */
 const SCORES_LATE_MS = 36 * HOUR
@@ -61,6 +72,19 @@ const SCORES_LATE_MS = 36 * HOUR
 const WATCH_STALE_MS = 4 * DAY
 /** A day without a reading can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
 const WATCH_UNREAD_DAYS = 3
+/**
+ * How long ago a day may have ended that the judge of the candidates has not taken.
+ * Longer than the judge ever waits for a part (`CANDIDATE_PATIENCE_MS`), and a run that
+ * waits fails long before this (`jobs/candidates.ts`). So this is for runs that end
+ * well and judge nothing, and for a judge that catches up after a long stop.
+ */
+const CANDIDATES_STALE_MS = 8 * DAY
+/**
+ * For how many days from its first a part that the judge leaves out is named here. A
+ * series can end for good, and an alarm that never ends would hide the next one.
+ * `candidates_list` goes on saying for each candidate what it is left out for.
+ */
+const CANDIDATES_GAP_TOLD_DAYS = 30
 /** The journal is copied every quarter of an hour. */
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
@@ -218,6 +242,38 @@ async function silentSigns(
 const when = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
+/** A UTC day, counted in days since 1970, as its date: "2026-12-30". */
+const dateOf = (place: number): string =>
+  new Date(place * DAY).toISOString().slice(0, 10)
+
+/**
+ * What is wrong with the judge of the candidates although its runs end well, one
+ * sentence each: a finished day that it has not taken for `CANDIDATES_STALE_MS`, and
+ * every part that it has left out for less than `CANDIDATES_GAP_TOLD_DAYS` days.
+ * Nothing while it cannot judge at all: its runs fail then, and say why.
+ */
+async function silentJudge(
+  store: DocumentStore,
+  now: number
+): Promise<string[]> {
+  const judge = await readCandidatesDue(store, now)
+  if (!judge) return []
+  const { due, ongoing } = judge
+  return [
+    ...(due !== null && now - (due + 1) * DAY > CANDIDATES_STALE_MS
+      ? [
+          `The judge of the candidates has not taken ${dateOf(due)}, and that day ended more than ${(CANDIDATES_STALE_MS / DAY).toString()} days ago.`,
+        ]
+      : []),
+    ...ongoing
+      .filter(({ first, last }) => last - first < CANDIDATES_GAP_TOLD_DAYS)
+      .map(
+        ({ series, who, why, first }) =>
+          `The judge of the candidates leaves ${series} out since ${dateOf(first)}: ${GAP_IN_WORDS[why]}. ${LEFT_OUT_IN_WORDS[who]}`
+      ),
+  ]
+}
+
 export async function jobsHealth({
   store,
   now,
@@ -350,6 +406,7 @@ export async function jobsHealth({
       "watch",
       `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
+  for (const why of await silentJudge(store, now)) markLate("candidates", why)
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

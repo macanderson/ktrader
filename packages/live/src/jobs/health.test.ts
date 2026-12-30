@@ -1,15 +1,20 @@
 import type { MarketBars } from "@ktrader/core"
 import { prediction } from "@ktrader/core/records/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
+import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
+import type { CandidateGap } from "../candidate-tests"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
 import { scoresDocument, setScoresDocument } from "../scores"
+import { ONE } from "../testing/candidate-days"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
@@ -18,6 +23,13 @@ import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
+import {
+  ALWAYS,
+  BY_NIGHTLY,
+  LIST_DOCUMENT,
+  wish,
+  writeDown,
+} from "./testing/candidates"
 import { blobLike } from "./testing/market"
 
 const MINUTE = 60_000
@@ -382,6 +394,148 @@ describe("jobsHealth", () => {
     // One day that the sign can use, and it sees again.
     await fed([unread(2), unread(3), [], unread(5), unread(6), ...steady(1, 7)])
     expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+  })
+
+  it("gives the judge of the candidates three hours without a good run before it is late", async () => {
+    const ended = NOW - MINUTE
+    expect((await look(ended + 3 * HOUR)).jobs.candidates).toMatchObject({
+      lateAfterMs: 3 * HOUR,
+      isLate: false,
+    })
+    const later = await look(ended + 3 * HOUR + 1)
+    expect(later.jobs.candidates?.isLate).toBe(true)
+    expect(later.problems).toContain(
+      "The candidates job is late. Its last good run ended at 2026-12-28 17:01 UTC."
+    )
+  })
+
+  it("names a finished day that the judge of the candidates has not taken for more than eight days", async () => {
+    // Written down at noon on 19 December. Its first day ended eight days before this test's midnight.
+    const entry = await writeDown(
+      store,
+      TODAY - 9 * DAY + 12 * HOUR,
+      wish(ALWAYS)
+    )
+    const firstDayEnded = TODAY - 8 * DAY
+    /** The judge as it stands after the days up to the midnight `through`. */
+    const judged = (
+      through: number | null,
+      more: Partial<JudgedCandidate> = {}
+    ): Promise<void> =>
+      candidateTestsDocument.save(store, {
+        ...startCandidateTests(),
+        through,
+        judged: [{ ...startJudgedCandidate(entry, null), ...more }],
+      })
+    const staleOn = (date: string): string =>
+      `The judge of the candidates has not taken ${date}, and that day ended more than 8 days ago.`
+    const well = { ok: true, late: [], problems: [] }
+
+    // No test is kept yet, so the judge has to begin with the day of the entry. To the millisecond.
+    expect(await look(firstDayEnded + 8 * DAY)).toMatchObject(well)
+    const late = await look(firstDayEnded + 8 * DAY + 1)
+    expect(late.late).toEqual(["candidates"])
+    expect(late.problems).toEqual([staleOn("2026-12-19")])
+    // The same with tests that have taken no day.
+    await judged(null)
+    expect((await look()).problems).toEqual([staleOn("2026-12-19")])
+
+    // It has taken that day. The next one ended 7 days and 17 hours ago.
+    await judged(firstDayEnded)
+    expect(await look()).toMatchObject(well)
+    // A day later every job is late, and this is one sentence among theirs.
+    const nextDay = staleOn("2026-12-20")
+    expect((await look(firstDayEnded + 9 * DAY)).problems).not.toContain(
+      nextDay
+    )
+    expect((await look(firstDayEnded + 9 * DAY + 1)).problems).toContain(
+      nextDay
+    )
+
+    // A candidate whose test has ended waits for no day, however long ago it was.
+    await judged(firstDayEnded, {
+      last: firstDayEnded,
+      stopped: { ts: firstDayEnded, why: "below_least" },
+    })
+    expect(
+      (await look(firstDayEnded + 30 * DAY)).problems.filter((problem) =>
+        problem.includes("has not taken")
+      )
+    ).toEqual([])
+
+    // While the judge cannot judge at all, its runs fail and say why. This check adds nothing.
+    await judged(null)
+    await store.write(LIST_DOCUMENT, "{")
+    expect(await look()).toMatchObject(well)
+  })
+
+  it("names what the judge of the candidates leaves out, for thirty days from the first", async () => {
+    const entry = await writeDown(store, TODAY - 40 * DAY, wish(BY_NIGHTLY))
+    /** 27 December: the last day that the judge took. */
+    const last = TODAY / DAY - 1
+    const leftOut = (gaps: CandidateGap[]): Promise<void> =>
+      candidateTestsDocument.save(store, {
+        ...startCandidateTests(),
+        through: TODAY,
+        judged: [startJudgedCandidate(entry, null)],
+        gaps,
+      })
+    const nightly = {
+      series: ONE.series,
+      who: "nightly",
+      why: "no_nightly_odds",
+    } as const
+    const well = { ok: true, late: [], problems: [] }
+
+    await leftOut([{ ...nightly, first: last - 2, last }])
+    const found = await look()
+    expect(found.late).toEqual(["candidates"])
+    expect(found.problems).toEqual([
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-25: its markets have no odds of the nightly numbers. The candidates on it that go by the nightly numbers take no round.`,
+    ])
+
+    // Every part with its own sentence, and each says whose rounds it takes away.
+    await leftOut([
+      { series: ONE.series, who: "every", why: "no_days", first: last, last },
+      {
+        series: ONE.series,
+        who: "fixed_trust",
+        why: "no_trust",
+        first: last - 1,
+        last,
+      },
+      {
+        series: ONE.series,
+        who: "nightly_trust",
+        why: "no_trust",
+        first: last - 1,
+        last,
+      },
+    ])
+    expect((await look()).problems).toEqual([
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-27: its saved day did not come or cannot be read. No candidate on it takes a round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day. The candidates on it that read the trust in the odds of the fixed numbers take no round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day. The candidates on it that read the trust in the odds of the nightly numbers take no round.`,
+    ])
+
+    // Thirty days, and then it is a fact of the candidate that `candidates_list` tells.
+    await leftOut([{ ...nightly, first: last - 29, last }])
+    expect((await look()).late).toEqual(["candidates"])
+    await leftOut([{ ...nightly, first: last - 30, last }])
+    expect(await look()).toMatchObject(well)
+
+    // A gap that has ended is no news, and neither is a series that is set aside for a test.
+    await leftOut([
+      { ...nightly, first: last - 5, last: last - 1 },
+      {
+        series: ONE.series,
+        who: "every",
+        why: "watch_waits",
+        first: last - 2,
+        last,
+      },
+    ])
+    expect(await look()).toMatchObject(well)
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {
