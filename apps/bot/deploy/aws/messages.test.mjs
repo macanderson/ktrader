@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS, SIGNAL_GENESIS } from "@ktrader/core"
+import { DEFAULT_LIMITS, DOLLAR, SIGNAL_GENESIS } from "@ktrader/core"
 import { DAY_PAUSE } from "@ktrader/core/bot"
 import { describe, expect, it } from "vitest"
 
@@ -394,6 +394,41 @@ describe("a bot that halts", () => {
     expect(paper()).toEqual([])
     expect(paper(paused)).toEqual([])
     expect(paper(paused, {}, 24 * HOUR)).toHaveLength(1)
+  })
+})
+
+describe("an account with its cash on another of Kalshi's exchanges", () => {
+  const STRANDED = { cash: 0, worth: 0, cashElsewhere: 60 * DOLLAR }
+
+  it("is told once, with the amount and where to move it", () => {
+    const { look } = owner()
+    const real = (changes) =>
+      look({
+        bots: { real: { status: status(changes), before: null, startedTs: 0 } },
+      })
+    expect(real({ cash: 60 * DOLLAR, worth: 60 * DOLLAR })).toEqual([])
+    const [message, ...rest] = real(STRANDED)
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(
+      "ktrader: the bot with real money has no money where it trades"
+    )
+    expect(message?.text).toContain("$60.00")
+    expect(message?.text).toContain("kalshi.com/account/exchange-indexes")
+    expect(real(STRANDED)).toEqual([])
+    // Somebody moved it, and later it is the same again.
+    expect(real({ cash: 60 * DOLLAR, worth: 60 * DOLLAR })).toEqual([])
+    expect(real(STRANDED)).toHaveLength(1)
+  })
+
+  it("is not told while the bot has something to trade with, or no run is on", () => {
+    for (const changes of [
+      // All of its cash is in what it bought.
+      { ...STRANDED, worth: 5 * DOLLAR },
+      { ...STRANDED, cash: DOLLAR, worth: undefined },
+      { ...STRANDED, cashElsewhere: undefined },
+      { ...STRANDED, runId: null },
+    ])
+      expect(owner().paper(changes)).toEqual([])
   })
 })
 

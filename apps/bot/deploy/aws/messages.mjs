@@ -32,6 +32,7 @@
  * @property {string | null} pausedDay The day in New York whose loss the owner was told of.
  * @property {number | null} ending The end of the permission that the owner was told of beforehand.
  * @property {number | null} inUse The end of the permission that the bot traded under at the last look.
+ * @property {boolean} isStranded Whether the owner was told that all the cash is where the bot cannot use it.
  *
  * @typedef {object} ServerFacts
  * @property {string} boot Another one after every start of the server.
@@ -76,6 +77,7 @@
  * @property {{ problem: string | null } | null} [learning] What is wrong with the learning that the bots trade by. Null when no bot trades or nobody can tell.
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
+import { DOLLAR } from "@ktrader/core/units"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -119,6 +121,7 @@ const NEW_SIDE = {
   pausedDay: null,
   ending: null,
   inUse: null,
+  isStranded: false,
 }
 
 /** What was remembered, or nothing when it cannot be read. @param {string} text @returns {Memory} */
@@ -146,6 +149,9 @@ const moment = (ts) =>
     .format(ts)
     .replaceAll("\u202f", " ")} in New York`
 
+const CENT = DOLLAR / 100
+/** Kalshi's page on which a person moves cash from one exchange to another. */
+const MOVE_CASH = "https://kalshi.com/account/exchange-indexes"
 const PAGE = "Open the Bot page to see what it holds."
 const START = "It trades again once you start it on the Bot page."
 
@@ -326,6 +332,16 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
       `The permission of ${name.replace("The", "the")} to trade ended on ${moment(armedUntil)}.`,
       START,
       PAGE,
+    ])
+
+  // Kalshi keeps the cash of an account apart for each of its exchanges.
+  const elsewhere = status.cashElsewhere ?? 0
+  next.isStranded =
+    isOn && elsewhere >= CENT && (status.worth ?? status.cash) < CENT
+  if (next.isStranded && !memory.isStranded)
+    say(`stranded-${now}`, "has no money where it trades", [
+      `The contracts of ${name.replace("The", "the")} are in a part of your Kalshi account that has no money in it. $${(elsewhere / DOLLAR).toFixed(2)} lies in another part, where the bot cannot use it.`,
+      `The bot moves no money, so it buys nothing until you move it: ${MOVE_CASH}. After that it goes on by itself.`,
     ])
   return { memory: next, messages }
 }
