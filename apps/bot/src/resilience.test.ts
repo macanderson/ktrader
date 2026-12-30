@@ -9,6 +9,7 @@ import {
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
 import { readBotControl, stopBot } from "@ktrader/db"
+import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { withPosition } from "./books"
@@ -496,6 +497,133 @@ describe("what the exchange holds", () => {
     const { control } = await readBotControl(desk.store, desk.owner)
     expect(control.enabled).toBe(true)
   })
+})
+
+describe("a pause of the exchange", () => {
+  type Desk = Awaited<ReturnType<typeof setUp>>
+  type Prices = [bid: number, ask: number]
+  const QUARTER = 15 * 60_000
+  const STEP = 5 * 60_000
+  const TWO_HOURS = 2 * 3_600_000
+
+  /** Rejected orders in the bot's own log so far. */
+  const refusals = async (desk: Desk): Promise<number> =>
+    (await desk.signals()).filter(
+      (line) => line.kind === "order" && line.status === "rejected"
+    ).length
+  const nothingOpen = (desk: Desk, trader: Trader): Promise<void> =>
+    desk.until(() => {
+      expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
+    })
+  /**
+   * Moves the clock to `ts`. An answer that is on its way during a long jump looks as old as the
+   * jump, and the gateway trusts nothing older than five seconds. So the long jump ends three
+   * seconds earlier, and the short one waits until the gateway has read the exchange's records again.
+   */
+  const jumpTo = async (desk: Desk, ts: number): Promise<void> => {
+    const { clock, exchange } = desk
+    const readings = () =>
+      exchange.requests.filter(
+        ({ call }) => call === "GET /exchange/user_data_timestamp"
+      ).length
+    clock.jump(ts - 3_000 - clock.now())
+    const before = readings()
+    await desk.until(() => {
+      expect(readings()).toBeGreaterThanOrEqual(before + 2)
+    })
+    clock.jump(ts - clock.now())
+  }
+  /** Lists the 15-minute contract that trades right now, shows its prices, and answers its ticker. */
+  const showWindow = (desk: Desk, trader: Trader, prices: Prices): string => {
+    const now = desk.clock.now()
+    const spec = windowSpec(NOON + Math.floor((now - NOON) / QUARTER) * QUARTER)
+    const { floor } = desk.exchange
+    if (!floor.markets.has(spec.ticker)) floor.addMarket(spec)
+    trader.hear({ type: "markets", markets: [spec] }, now)
+    desk.show(spec.ticker, ...prices)
+    return spec.ticker
+  }
+
+  // Kalshi pauses trading every Thursday from 3 to 5 in the morning, New York time. Orders can be canceled then, and none can be placed.
+  it.each<[string, "trading" | "exchange", typeof TAKE, Prices]>([
+    ["Kalshi pauses trading", "trading", TAKE, [45, 47]],
+    ["Kalshi pauses the whole exchange", "exchange", TAKE, [45, 47]],
+    [
+      "Kalshi pauses trading while an order of the bot waits",
+      "trading",
+      WAIT,
+      [45, 55],
+    ],
+  ])(
+    "goes on with its run when %s for two hours, and trades again by itself",
+    async (_name, kind, rule, prices) => {
+      const desk = await setUp("real")
+      const trader = desk.trader("a")
+      // Without an end: a permission that runs out is the owner's own setting, and another test.
+      await desk.arm(rule, { armedUntil: null })
+      await desk.until(async () => {
+        expect((await desk.status())?.state).toBe("running")
+      })
+      const run = trader.state?.run?.id
+      expect(run).toBeDefined()
+      const { floor } = desk.exchange
+      if (rule === WAIT) {
+        showWindow(desk, trader, prices)
+        await desk.until(() => {
+          expect(floor.resting()).toHaveLength(1)
+          expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+            { status: "resting" },
+          ])
+        })
+      }
+      const placed = desk.created().length
+
+      floor.paused = kind
+      const start = desk.clock.now()
+      // The order that waits cannot be renewed now, so it ends on time.
+      if (rule === WAIT) desk.clock.jump(11_000)
+      let refused = await refusals(desk)
+      for (let ts = start + STEP; ts <= start + TWO_HOURS; ts += STEP) {
+        await nothingOpen(desk, trader)
+        await jumpTo(desk, ts)
+        showWindow(desk, trader, prices)
+        // Kalshi turns at least one more order away, and the bot takes that as a no and nothing else.
+        const before = refused
+        await desk.until(async () => {
+          refused = await refusals(desk)
+          expect(refused).toBeGreaterThan(before)
+        })
+        expect(trader.state?.run).toMatchObject({ id: run, endedTs: null })
+      }
+      await nothingOpen(desk, trader)
+      expect(desk.clock.now() - start).toBeGreaterThanOrEqual(TWO_HOURS)
+      expect(desk.created()).toHaveLength(placed)
+      expect(floor.resting()).toEqual([])
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        stopReason: null,
+        runId: run,
+      })
+
+      floor.paused = null
+      desk.clock.jump(2_500)
+      const ticker = showWindow(desk, trader, prices)
+      await desk.until(() => {
+        expect(desk.created().length).toBeGreaterThan(placed)
+        if (rule === TAKE) {
+          expect(desk.held(ticker)).toBeGreaterThan(0)
+          expect(positionOf(trader, ticker)).toBe(desk.held(ticker))
+        } else expect(floor.resting(ticker)).toHaveLength(1)
+      })
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        stopReason: null,
+        runId: run,
+      })
+      const { control } = await readBotControl(desk.store, desk.owner)
+      expect(control.enabled).toBe(true)
+    }
+  )
 })
 
 describe("a restart while the bid of a turn waits", () => {
