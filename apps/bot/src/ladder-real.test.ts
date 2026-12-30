@@ -1,8 +1,8 @@
 /**
  * Bitcoin's hourly levels above 98¢ with real money: the order as the exchange gets it,
  * strikes that take whole contracts only, a person who trades the same hour by hand, a
- * process that dies between an order and its fill, and an hour on another of Kalshi's
- * exchanges.
+ * process that dies between an order and its fill, one whose disk is gone, and an hour on
+ * another of Kalshi's exchanges.
  *
  * Everything runs against the stand-in exchange on this computer. No order of these
  * tests leaves it. The same strategy on paper: `ladder-above-98.test.ts`.
@@ -14,10 +14,11 @@ import { openOrders } from "@ktrader/core/risk/order-machine"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import { WHOLE_CENTS } from "@ktrader/core/ticks"
-import { checkSignalLog } from "@ktrader/db"
+import { checkSignalLog, readBotState, replaceBotState } from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { kalshiBookkeeper, withLostOrders } from "./journal-recovery"
 import {
   A,
   CREATE,
@@ -252,6 +253,11 @@ describe("strikes that take whole contracts only", () => {
       `hour-${strikeAt(59_900)}-1`,
       `hour-${strikeAt(60_000)}-2`,
     ])
+    // Only the first strike is known to take no parts of a contract.
+    expect(tried(trader)).toEqual([
+      { contracts: 39.62, status: "rejected" },
+      { contracts: 39.62, status: "filled" },
+    ])
     await desk.until(async () => {
       const status = await desk.status()
       expect(status?.counts?.run).toEqual({
@@ -379,6 +385,51 @@ describe("a process that dies between the order and its fill", () => {
     expect(await checkSignalLog(desk.store, desk.owner)).toMatchObject({
       ok: true,
     })
+  })
+})
+
+describe("a process whose disk is gone", () => {
+  it("knows the purchase of the hour from the exchange, also before any contract is listed", async () => {
+    const { desk, trader: old } = await started()
+    const { exchange, store, owner, clock } = desk
+    const { saved: copy } = await readBotState(store, owner)
+    await toTurn(desk, 13)
+    show(desk, { 59_900: [99, 99.8] })
+    await holds(desk, old, 59_900)
+    await settled(desk, old)
+    desk.kill(old)
+
+    // The last copy of the books is from before the order. What `bookRecovery` does with it.
+    const kalshi = kalshiBookkeeper(
+      exchange.credentials,
+      exchange.hosts,
+      clock.now,
+      undefined
+    )
+    const { saved, count } = await withLostOrders(
+      copy!,
+      await kalshi.orders(0, 0),
+      (ticker) => kalshi.market(ticker)
+    )
+    expect(count).toBe(1)
+    const { etag } = await readBotState(store, owner)
+    await replaceBotState(store, owner, saved, etag)
+
+    const next = desk.trader("b", {
+      series: { updown: first.seriesTicker, ladder: HOURLY },
+    })
+    const listed = (markets: MarketSpec[]): void => {
+      next.hear({ type: "markets", markets }, clock.now())
+    }
+    listed([])
+    await holds(desk, next, 59_900)
+    await settled(desk, next)
+    listed([first, ...hourOn()])
+    // The better odds of another strike would buy eight dollars more.
+    await toTurn(desk, 12)
+    show(desk, { 60_000: [99, 99.95] })
+    await desk.pass(300)
+    expect(names(desk)).toEqual([`hour-${strikeAt(59_900)}-1`])
   })
 })
 
