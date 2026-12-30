@@ -771,12 +771,14 @@ test.describe("Bot", () => {
       path: `${SCREENS}/${test.info().project.name}/bot-best-setup.png`,
       fullPage: true,
     })
+    // This bot is of before several strategies and nightly numbers, so it gets the one that it can trade.
     const setups = best.getByRole("button", { name: "Start over with $100 on" })
-    await expect(setups).toHaveCount(3)
-    await best
-      .getByRole("button", { name: "on Four coins, five strategies" })
-      .click()
-    // It runs from now on, so the card makes room. The other setups stay under "Setup".
+    await expect(setups).toHaveCount(1)
+    await expect(best).toContainText(
+      'A newer version of the bot trades "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 10'
+    )
+    await setups.click()
+    // It runs from now on, so the card makes room.
     await expect(best).toHaveCount(0)
     await expect(main).toContainText(
       "The new account opens within seconds, or once everything the old one holds has its result."
@@ -787,20 +789,44 @@ test.describe("Bot", () => {
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
-    ).toContainText(
+    ).toContainText("Start over with $100 on Learned odds")
+  })
+
+  test("starts over on five strategies with one click, and on another setup from there", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "set", true)
+    const main = await open(page)
+    const best = panel(main, "Our best setup")
+    const setups = best.getByRole("button", { name: "Start over with $100 on" })
+    await expect(setups).toHaveCount(3)
+    await expect(best).toContainText(
+      "Ethereum, Solana, and XRP, 25% of the stake each: Learned odds 10"
+    )
+    await looksRight(page, "bot-best-setups")
+    await best
+      .getByRole("button", { name: "on Four coins, five strategies" })
+      .click()
+    await expect(best).toHaveCount(0)
+    await expect(main).toContainText("The bot is started on 5 strategies.")
+    await show(main, "History")
+    const newest = panel(main, "Commands").getByRole("listitem").first()
+    await expect(newest).toContainText(
       "Start over with $100 on 5 strategies on Bitcoin, Ethereum, Solana, and XRP"
     )
+    // The others stay one click away.
     await show(main, "Setup")
     await expect(best).toContainText("The bot is on with this.")
     await expect(setups).toHaveCount(2)
-    await best
-      .getByRole("button", { name: "on Bitcoin favorites only" })
-      .click()
+    await looksRight(page, "bot-best-setups-on")
+    await best.getByRole("button", { name: "on Bitcoin, both rules" }).click()
+    await expect(best).toContainText("The bot is started on 2 strategies.")
     await expect(setups).toHaveCount(2)
     await show(main, "History")
-    await expect(
-      panel(main, "Commands").getByRole("listitem").first()
-    ).toContainText("Start over with $100 on Learned odds")
+    await expect(newest).toContainText(
+      "Start over with $100 on 2 strategies on Bitcoin"
+    )
   })
 
   test("starts, changes limits and stops, each after saying what it will do", async ({

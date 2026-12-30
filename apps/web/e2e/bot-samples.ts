@@ -56,6 +56,7 @@ import {
   findVersion,
   STRATEGY_VERSIONS,
 } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
   activityOf,
   appendSignals,
@@ -880,7 +881,8 @@ async function writeScene(
   }
   if (scene === "set") {
     // A bot that can trade several strategies was there first: the page asks before it assigns them.
-    await writeBotStatus(store, viewer, { ...RUNNING, revision, sets: true })
+    const newest = { ...RUNNING, engine: ENGINE_VERSION, sets: true }
+    await writeBotStatus(store, viewer, { ...newest, revision })
     clock.now = RUN_START - 40 * SECOND
     const assigned = await sendCommand(tools, {
       kind: "assign_set",
@@ -894,11 +896,10 @@ async function writeScene(
     const { control } = started.value.reading
     const made = SET_LEGS.reduce((sum, { pnl }) => sum + pnl, 0)
     return writeBotStatus(store, viewer, {
-      ...RUNNING,
+      ...newest,
       revision: control.revision,
       armedUntil: control.armedUntil,
       note: `Trading ${SET_LEGS.length} strategies on paper money.`,
-      sets: true,
       legs: SET_LEGS,
       // What the two made is what the run made, and nothing is open.
       cash: PAPER_SETTINGS.money.bankroll + made,
