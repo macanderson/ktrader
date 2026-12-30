@@ -13,6 +13,7 @@ import {
   BET_PARTS,
   earnEvidence,
   oddsEvidence,
+  oddsRoundsToSee,
   roundsToSee,
   shortfallEvidence,
 } from "./evidence"
@@ -114,7 +115,7 @@ describe("evidence that a stream earns more than its line", () => {
   })
 })
 
-describe("evidence that other odds fit better than ours", () => {
+describe("evidence that our odds say more than the results hold", () => {
   it("is fair while our odds are right, whatever theirs are", () => {
     for (const ours of [0.03, 0.5, 0.81])
       for (const theirs of [0, 0.2, 0.5, 0.97, 1]) {
@@ -221,5 +222,165 @@ describe("a detector on the results of a rule", () => {
     // The price a few minutes later scatters far less, so the same loss shows far sooner there.
     expect(roundsToSee(0.02, 0.08, TEN_YEARS)).toBe(409)
     expect(roundsToSee(0, 0.5, TEN_YEARS)).toBe(Number.POSITIVE_INFINITY)
+  })
+})
+
+/** How many made-up streams each case below has. */
+const STREAMS = 20
+const SIX_YEARS = runLengthFor(QUARTER_HOUR, 6)
+
+/**
+ * The rounds to the alarm of each of `STREAMS` made-up streams that rang within `rounds`,
+ * at six years. A round happens with the chance `truth`.
+ */
+function ringsOf(
+  evidence: (happened: boolean, round: number) => number[] | null,
+  truth: number,
+  rounds: number
+): number[] {
+  const after: number[] = []
+  for (let stream = 0; stream < STREAMS; stream++) {
+    const random = createRandom(stream)
+    let detector = startEDetector(BET_PARTS)
+    for (let round = 1; round <= rounds; round++) {
+      detector = addEvidence(
+        detector,
+        evidence(random.uniform() < truth, round)
+      )
+      if (!isAlarm(detector, SIX_YEARS)) continue
+      after.push(round)
+      break
+    }
+  }
+  return after
+}
+
+describe("what a detector on our odds against theirs rings on", () => {
+  // We say 60% and the price says 50%, on every round.
+  const [OURS, THEIRS] = [0.6, 0.5]
+  const ROUNDS = 30_000
+  const odds = (happened: boolean): number[] | null =>
+    oddsEvidence(OURS, THEIRS, happened)
+  /** How much nearer our odds were than theirs, as squared errors: a stream with the line 0. */
+  const squaredErrors = (happened: boolean): number[] | null => {
+    const result = happened ? 1 : 0
+    return shortfallEvidence((THEIRS - result) ** 2 - (OURS - result) ** 2, 1)
+  }
+
+  it("never rings while our odds are right, or while the truth lies beyond them", () => {
+    expect(ringsOf(odds, OURS, ROUNDS)).toEqual([])
+    expect(ringsOf(odds, 0.62, ROUNDS)).toEqual([])
+  })
+
+  it("rings while our odds are the nearer of the two, as surely as when theirs are right, only later", () => {
+    // A truth of 56% lies four points from ours and six from theirs.
+    const whileNearer = ringsOf(odds, 0.56, ROUNDS)
+    const whileTheirsAreRight = ringsOf(odds, THEIRS, ROUNDS)
+    expect(whileNearer).toHaveLength(STREAMS)
+    expect(whileTheirsAreRight).toHaveLength(STREAMS)
+    expect(median(whileNearer)).toBeGreaterThan(3 * median(whileTheirsAreRight))
+  })
+
+  it("rings about when the rule of thumb says, which asks only how far the truth is from our odds", () => {
+    for (const truth of [0.56, THEIRS]) {
+      const thumb = roundsToSee(
+        OURS - truth,
+        Math.sqrt(truth * (1 - truth)),
+        SIX_YEARS
+      )
+      const after = median(ringsOf(odds, truth, ROUNDS))
+      expect(after).toBeGreaterThan(thumb / 2)
+      expect(after).toBeLessThan(thumb * 2)
+    }
+  })
+
+  it("is not the sign for which odds fit better: squared errors are, and they take longer", () => {
+    expect(ringsOf(squaredErrors, 0.56, ROUNDS)).toEqual([])
+    const whileTheirsAreRight = ringsOf(squaredErrors, THEIRS, ROUNDS)
+    expect(whileTheirsAreRight).toHaveLength(STREAMS)
+    const times =
+      median(whileTheirsAreRight) / median(ringsOf(odds, THEIRS, ROUNDS))
+    expect(times).toBeGreaterThan(4)
+    expect(times).toBeLessThan(8)
+  })
+})
+
+describe("how soon results can show that an edge is gone", () => {
+  const DAY = 96 // rounds of 15 minutes
+
+  it("follows from how far our odds lie from the price, before any result", () => {
+    const at = (points: number): number =>
+      oddsRoundsToSee([{ ours: 0.5 + points / 100, theirs: 0.5 }], SIX_YEARS)
+    expect(at(10)).toBe(601)
+    expect(at(3)).toBe(6_798)
+    expect(at(1)).toBe(61_272)
+    // Six days, ten weeks and almost two years of 15-minute markets.
+    expect(at(10) / DAY).toBeLessThan(7)
+    expect(at(3) / DAY).toBeGreaterThan(70)
+    expect(at(1) / DAY).toBeGreaterThan(600)
+  })
+
+  it("is the rule of thumb near even odds", () => {
+    for (const ours of [0.6, 0.53, 0.45]) {
+      const thumb = roundsToSee(Math.abs(ours - 0.5), 0.5, SIX_YEARS)
+      const exact = oddsRoundsToSee([{ ours, theirs: 0.5 }], SIX_YEARS)
+      expect(Math.abs(exact / thumb - 1)).toBeLessThan(0.03)
+    }
+  })
+
+  it("adds up what each round tells, so the few rounds where the odds differ most count most", () => {
+    const far = { ours: 0.6, theirs: 0.5 }
+    const near = { ours: 0.51, theirs: 0.5 }
+    const mixed = [far, ...Array.from({ length: 9 }, () => near)]
+    expect(oddsRoundsToSee(mixed, SIX_YEARS)).toBe(5_519)
+    // One round in ten at ten points tells more than the other nine together.
+    expect(oddsRoundsToSee(mixed, SIX_YEARS)).toBeLessThan(
+      2 * 10 * oddsRoundsToSee([far], SIX_YEARS)
+    )
+    const after = median(
+      ringsOf(
+        (happened, round) => {
+          const { ours, theirs } = round % 10 === 0 ? far : near
+          return oddsEvidence(ours, theirs, happened)
+        },
+        0.5,
+        60_000
+      )
+    )
+    expect(after).toBeGreaterThan(oddsRoundsToSee(mixed, SIX_YEARS) / 2)
+    expect(after).toBeLessThan(oddsRoundsToSee(mixed, SIX_YEARS) * 2)
+  })
+
+  it("gains little from a shorter run length", () => {
+    const pair = [{ ours: 0.53, theirs: 0.5 }]
+    const sixYears = oddsRoundsToSee(pair, SIX_YEARS)
+    const oneYear = oddsRoundsToSee(pair, runLengthFor(QUARTER_HOUR, 1))
+    expect(oneYear / sixYears).toBeGreaterThan(0.85)
+  })
+
+  it("counts a price of 0 or 1, where one result can settle it", () => {
+    // They say it never happens and we say 10%: each result that is a no tells ln(1 / 0.9).
+    expect(oddsRoundsToSee([{ ours: 0.1, theirs: 0 }], SIX_YEARS)).toBe(
+      Math.ceil(Math.log(SIX_YEARS) / Math.log(1 / 0.9))
+    )
+  })
+
+  it.each<[string, { ours: number; theirs: number }[], number]>([
+    ["there is no round", [], SIX_YEARS],
+    ["ours and theirs never differ", [{ ours: 0.4, theirs: 0.4 }], SIX_YEARS],
+    ["no pair is one of chances", [{ ours: 1, theirs: 0.5 }], SIX_YEARS],
+    ["the run length is 1", [{ ours: 0.6, theirs: 0.5 }], 1],
+  ])("is never when %s", (_name, pairs, runLength) => {
+    expect(oddsRoundsToSee(pairs, runLength)).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  it("leaves out a pair that is no pair of chances", () => {
+    const good = { ours: 0.6, theirs: 0.5 }
+    expect(
+      oddsRoundsToSee(
+        [good, { ours: Number.NaN, theirs: 0.5 }, { ours: 0.5, theirs: 1.2 }],
+        SIX_YEARS
+      )
+    ).toBe(oddsRoundsToSee([good], SIX_YEARS))
   })
 })

@@ -141,14 +141,14 @@ round into fair evidence, multiplies it up, and rings when the level reaches the
 comes at most once in a run length of rounds on average, whatever the distribution of the stream. The owner
 sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts or seconds.
 
-| Sign                 | Stream, one value a round or a day                                                | Evidence                          | What it shows, and how soon                                                                                                    |
-| -------------------- | --------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Results              | What a contract made after fees, minus its line                                   | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                   |
-| The price afterwards | The price some minutes after an order, minus what was paid                        | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close |
-| Our odds             | Our odds and the market's price at each decision, with the result                 | `oddsEvidence`                    | The market forecasts better than the model, on every market, traded or not                                                     |
-| Chances              | Signals a day, and the gap between our odds and the price                         | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                    |
-| Orders               | Cost above the price seen, the share that fills, the age of the price at decision | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                     |
-| Inputs               | Gaps and delays of each price source and of Kalshi's stream                       | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                               |
+| Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Results              | What a contract made after fees, minus its line                                      | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                                                                           |
+| The price afterwards | The price some minutes after an order, minus what was paid                           | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close                                                         |
+| Our odds             | The odds the rule trades on and the market's price at each decision, with the result | `oddsEvidence`                    | The rule's odds say more than the results hold: the truth lies part of the way toward the price. On every market, traded or not. As slow as the two odds are close (`oddsRoundsToSee`) |
+| Chances              | Signals a day, and the gap between our odds and the price                            | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                                                                            |
+| Orders               | Cost above the price seen, the share that fills, the age of the price at decision    | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                                                                             |
+| Inputs               | Gaps and delays of each price source and of Kalshi's stream                          | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                                                                                       |
 
 Rules that every use of the watch keeps:
 
@@ -171,6 +171,14 @@ Rules that every use of the watch keeps:
   A gap is chosen on real days, by a rule that was written down first. Made-up days look better with a gap
   whatever it costs, because they cannot show a level that moves for a reason that is no loss.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
+- **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
+  that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
+  15-minute markets, at 3 points ten weeks, at 1 point almost two years, and no detector with the same rate of
+  false alarms is much sooner. So where an edge is thin, the signs on results guard against a break, and what
+  tells a fade in time is a sign that needs no result.
+- **The sign on our odds is fed the odds that the rule trades on.** It rings when the truth lies part of the
+  way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds for a
+  rule that trades on learned ones, it rings on the distance between the two, whatever the edge.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". What follows either one is a
