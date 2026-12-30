@@ -831,7 +831,13 @@ export class KalshiGateway implements OrderGateway {
 
   /** A key that is not locked hears of every subaccount, and an id of ours can exist in another one too. */
   private isElsewhere(row: Row): boolean {
-    return (subaccountOf(row) ?? this.subaccount) !== this.subaccount
+    const stated = subaccountOf(row)
+    if (stated !== null) return stated !== this.subaccount
+    if (this.subaccount === 0) return false
+    // Kalshi may leave the number out. Then an order with our id and another number of Kalshi's is not ours.
+    const name = orderNameFrom(row)
+    const known = this.log.find(name)?.order.orderId ?? null
+    return known !== null && known !== name.orderId
   }
 
   private takeOrder(row: Row): void {

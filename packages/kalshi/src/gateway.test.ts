@@ -2093,10 +2093,10 @@ describe("a subaccount of its own", () => {
         book: "bid",
         price: 4_800,
         qty: 500,
-        tif: "ioc",
+        tif: "gtc",
         postOnly: false,
         reduceOnly: false,
-        expiresTs: null,
+        expiresTs: inSeconds(clock.now(), 10),
         reason: "test",
       })
       expect(order).toMatchObject({ status: "filled", filledQty: 500 })
@@ -2253,6 +2253,7 @@ describe("an order that meets one placed by hand in another subaccount", () => {
 
       // The next order trades as always once the other one is gone.
       exchange.floor.cancel(hand.orderId)
+      exchange.floor.setBook(A, { bid: [[4_500, 1_000]], ask: [[4_700, 500]] })
       clock.jump(100)
       expect(await gateway.place(entry(200, { price: 4_800 }))).toMatchObject({
         filledQty: 200,
