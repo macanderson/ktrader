@@ -85,10 +85,12 @@ export function averagesFrom(
 async function readChart(
   rest: Pick<KalshiRest, "read">,
   eventTicker: string,
-  decimals: number
+  decimals: number,
+  signal?: AbortSignal
 ): Promise<Stretch[]> {
   const body = await rest.read("/live_data/events/{event_ticker}", {
     params: { event_ticker: eventTicker },
+    signal,
   })
   if (!body.live_data) return []
   const details = asRow(asRow(body.live_data, "live_data").details, "details")
@@ -141,16 +143,17 @@ export interface IndexHistory {
 export function createIndexHistory(
   rest: Pick<KalshiRest, "read">,
   coin: Coin = BITCOIN
-): (now: number, hours: number) => Promise<IndexHistory> {
+): (now: number, hours: number, signal?: AbortSignal) => Promise<IndexHistory> {
   const plan = chartPlanOf(coin)
   let finished = new Map<number, Stretch[]>()
 
-  return async (now, hours) => {
+  return async (now, hours, signal) => {
     const charts = await Promise.all(
       chartsFor(now, hours, plan).map(async (closeTs) => {
         const event = formatEvent(coin.chart, closeTs)
         const known =
-          finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)
+          finished.get(closeTs) ??
+          readChart(rest, event, coin.indexDecimals, signal)
         return {
           closeTs,
           index: await Promise.resolve(known).catch(() => null),

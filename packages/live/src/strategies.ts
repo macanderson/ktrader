@@ -181,10 +181,10 @@ export async function advanceStrategies(
   const reached = value && isComplete ? value.through : null
   const through = Math.max(
     begins,
-    await goOnFrom(load, series, reached, now, signal)
+    await goOnFrom(load, series, reached, now, signal, numbers)
   )
   const until = Math.min(now, trust.through)
-  const finished = await nextBars(load, series, through, until, signal)
+  const finished = await nextBars(load, series, through, until, signal, numbers)
   const next =
     finished && followed.some(({ rule }) => isLadder(rule))
       ? await withStrikes(finished, stepOf(series), load, now, signal)
@@ -233,8 +233,14 @@ async function withStrikes(
 ): Promise<NextBars | null> {
   const [first, last] = [hours.bars[0], hours.bars.at(-1)]
   if (!first || !last) return hours
-  const period = { from: first.closeTs, to: last.closeTs }
-  const windows = await load({ series: BITCOIN_15M.series, ...period }, signal)
+  const asked = {
+    series: BITCOIN_15M.series,
+    from: first.closeTs,
+    to: last.closeTs,
+  }
+  const saved = await load.saved?.(asked)
+  const windows =
+    saved?.to === asked.to ? saved.bars : await load(asked, signal)
   const bars = withWindowStrikes(hours.bars, windows)
   const waiting = bars.find(
     ({ closeTs, windowStrike }) =>

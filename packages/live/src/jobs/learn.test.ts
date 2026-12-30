@@ -266,16 +266,20 @@ describe("learn", () => {
     )
     let until = 0
     let reached = 0
-    for (let run = 0; run < 5; run++) {
-      until = clock.now() + 270 * SECOND
-      const report = await learn({
-        store,
-        load,
-        viewer,
-        clock,
-        until,
-      })
-      expect(report.problem).toBeNull()
+    // A run has time for two steps or three, and the ten series take turns.
+    for (let turn = 0; turn < 5; turn++) {
+      for (let run = 0; run < 5; run++) {
+        until = clock.now() + 270 * SECOND
+        const report = await learn({
+          store,
+          load,
+          viewer,
+          clock,
+          until,
+        })
+        expect(report.problem).toBeNull()
+        clock.pass(MINUTE)
+      }
       const through = (await readTrust(store, "KXBTCD"))?.through ?? 0
       expect(through).toBeGreaterThan(reached)
       reached = through
@@ -283,7 +287,6 @@ describe("learn", () => {
       expect((await readStrategies(store, viewer, "KXBTCD"))?.through).toBe(
         through
       )
-      clock.pass(MINUTE)
     }
     const hourly = past.asked.filter(({ series }) => series === "KXBTCD")
     expect(hourly[0]?.from).toBe(archivedTs + 25 * HOUR)

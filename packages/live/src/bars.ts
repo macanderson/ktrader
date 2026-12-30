@@ -9,6 +9,7 @@
 import type { MarketBars, MarketSpec, Price } from "@ktrader/core"
 import { endingOf, PRICE_ONE } from "@ktrader/core"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import type { PastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import { createIndexHistory } from "@ktrader/kalshi/chart"
@@ -99,10 +100,27 @@ export interface BarsLoader {
     request: BarsRequest,
     signal?: AbortSignal,
     /** Hears the close time of every event that was left out because Kalshi has no result for it yet. */
-    onWaiting?: (closeTs: number) => void
+    onWaiting?: (closeTs: number) => void,
+    /**
+     * For a loader that reads a long period in parts (`jobs/saved-bars.ts`): waited for
+     * before each part that comes from Kalshi. What it throws ends the loading.
+     */
+    beforePart?: () => Promise<void>
   ): Promise<MarketBars[]>
   /** Everything settled before this moment is only in Kalshi's archive. Not there when nothing is. */
   archiveEnd?: (signal?: AbortSignal) => Promise<number>
+  /**
+   * The first days of a period, as far as they are saved without a gap. Null when not even
+   * the first one is. Kalshi is asked nothing. With "nightly" a day counts only when all
+   * its markets have the odds of the nightly numbers. Not there when nothing is saved.
+   */
+  saved?: (request: BarsRequest, numbers?: Numbers) => Promise<SavedBars | null>
+}
+
+/** Every market of a period that closed by `to`. */
+export interface SavedBars {
+  bars: MarketBars[]
+  to: number
 }
 
 /**
@@ -177,7 +195,7 @@ export function createBarsLoader(
       ? AbortSignal.any([signal, givenUp.signal])
       : givenUp.signal
     const [index, found] = await Promise.all([
-      indexOf(coin)(last.closeTs, hours).then((read) => {
+      indexOf(coin)(last.closeTs, hours, wanted).then((read) => {
         // A hole for want of an answer would stay in the data for good.
         if (read.failed > 0)
           throw new Error(
@@ -221,10 +239,12 @@ const UNEXPLAINED_WAIT_MS = HOUR
 /**
  * What `nextBars` reads at once. A day of hourly contracts takes more than three
  * minutes at the pace the jobs keep (`BULK_PACE`), which is nearly all the time a
- * run of learning has. This holds outside Kalshi's archive: see `beginningOf`.
+ * run of learning has. The newest hours come one by one: nobody keeps the parts of what
+ * is not over (`jobs/saved-bars.ts`), so a run that is cut off would read them for
+ * nothing. This holds outside Kalshi's archive: see `beginningOf`.
  */
-const atOnce = (series: PastSeries): number =>
-  series === HOURLY ? 6 * HOUR : DAY
+const atOnce = (series: PastSeries, behindMs: number): number =>
+  series !== HOURLY ? DAY : behindMs < 6 * HOUR ? HOUR : 6 * HOUR
 
 const lastClose = (series: PastSeries, ts: number): number =>
   Math.floor(ts / stepOf(series)) * stepOf(series)
@@ -244,19 +264,25 @@ export async function beginningOf(
   load: BarsLoader,
   series: PastSeries,
   now: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  numbers?: Numbers
 ): Promise<number> {
-  return outsideArchive(load, series, startFor(series, now), now, signal)
+  const start = startFor(series, now)
+  return outsideArchive(load, series, start, now, signal, numbers)
 }
 
-/** `start`, or a day after the end of Kalshi's archive when that is later. */
+/** `start`, or a day after the end of Kalshi's archive when that is later. What is saved need not come from there. */
 async function outsideArchive(
   load: BarsLoader,
   series: PastSeries,
   start: number,
   now: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  numbers?: Numbers
 ): Promise<number> {
+  const first = start + stepOf(series)
+  if (await load.saved?.({ series, from: first, to: first }, numbers))
+    return start
   const archived = await load.archiveEnd?.(signal)
   return archived === undefined
     ? start
@@ -276,11 +302,12 @@ export async function goOnFrom(
   series: PastSeries,
   through: number | null,
   now: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  numbers?: Numbers
 ): Promise<number> {
-  if (through === null) return beginningOf(load, series, now, signal)
+  if (through === null) return beginningOf(load, series, now, signal, numbers)
   if (now - through < NEVER_ARCHIVED_MS) return through
-  return outsideArchive(load, series, through, now, signal)
+  return outsideArchive(load, series, through, now, signal, numbers)
 }
 
 export interface NextBars {
@@ -294,25 +321,27 @@ export interface NextBars {
 /**
  * What has finished since `through`, a day of it at most and less of the hourly
  * contracts, so that the caller can save its work as it goes. Null when that is
- * nothing.
+ * nothing. What is saved is not read from Kalshi again.
  */
 export async function nextBars(
   load: BarsLoader,
   series: PastSeries,
   through: number,
   now: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  numbers?: Numbers
 ): Promise<NextBars | null> {
   const step = stepOf(series)
   const newest = lastClose(series, now)
-  const to = Math.min(newest, through + atOnce(series))
-  if (to <= through) return null
+  const upTo = Math.min(newest, through + atOnce(series, newest - through))
+  if (upTo <= through) return null
+  const asked = { series, from: through + step, to: upTo }
   const waiting = new Set<number>()
-  const bars = await load(
-    { series, from: through + step, to },
-    signal,
-    (closeTs) => waiting.add(closeTs)
-  )
+  const saved = await load.saved?.(asked, numbers)
+  const { bars, to } = saved ?? {
+    bars: await load(asked, signal, (closeTs) => waiting.add(closeTs)),
+    to: upTo,
+  }
   // The newest results can still be on their way. Older ones that are missing will not come.
   const closes = new Set(bars.map(({ closeTs }) => closeTs))
   const isIn = (closeTs: number): boolean =>
