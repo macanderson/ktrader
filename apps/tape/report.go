@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// Files wait longer than this only when the bucket refuses them or cannot be reached. The
+// disk holds about a day of them.
+const bucketWithin = 10 * time.Minute
+
 type lineReport struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
@@ -67,12 +71,25 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		if s.channelsRefused.Load() > 0 {
 			h.Problems = append(h.Problems, l.name+" was refused by Kalshi")
 		}
+		l.mu.Lock()
+		refusals := l.patience.refusals
+		l.mu.Unlock()
+		if refusals > 0 {
+			h.Problems = append(h.Problems, fmt.Sprintf("%s waits: Kalshi did not take %d commands in a row", l.name, refusals))
+		}
 		h.Markets += r.Have
 		h.Wanted += r.Want
 		h.Frames += r.Frames
 		h.Bytes += r.Bytes
 		h.Missed += r.Missed
 		h.Lines = append(h.Lines, r)
+	}
+	last := started
+	if took := bucket.took.Load(); took > 0 {
+		last = time.Unix(0, took)
+	}
+	if since := time.Since(last); h.Waiting > 0 && since > bucketWithin {
+		h.Problems = append(h.Problems, fmt.Sprintf("the bucket has taken no file for %d minutes, and %d wait", int(since.Minutes()), h.Waiting))
 	}
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(set.dir, &disk); err == nil && disk.Blocks > 0 {

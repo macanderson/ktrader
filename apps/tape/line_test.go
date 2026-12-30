@@ -38,6 +38,8 @@ type fake struct {
 	commands chan command
 	conns    chan *websocket.Conn
 	conn     *websocket.Conn
+	// Messages to the line, on all connections.
+	said int64
 }
 
 // start runs a line against a new fake. The line's frames are collected until it ends.
@@ -69,6 +71,8 @@ func start(t *testing.T, l *line) (*fake, func() []string) {
 	l.creds = credentials{"id", key}
 	l.url = "ws" + strings.TrimPrefix(server.URL, "http")
 	l.spacing = time.Millisecond
+	l.pause = time.Millisecond
+	l.part = func() float64 { return 0 }
 
 	var taped []string
 	written := make(chan struct{})
@@ -127,6 +131,15 @@ func (f *fake) say(format string, values ...any) {
 	if err := f.conn.Write(ctx, websocket.MessageText, fmt.Appendf(nil, format, values...)); err != nil {
 		f.t.Fatal(err)
 	}
+	f.said++
+}
+
+// heard waits until the line has dealt with everything that was said to it so far. It deals
+// with one message after the other, and counts each one first.
+func (f *fake) heard(l *line) {
+	f.t.Helper()
+	f.say(`{"type":"nothing"}`)
+	until(f.t, func() bool { return l.stats.frames.Load() == f.said })
 }
 
 func (f *fake) subscribed(c command) {
@@ -134,6 +147,11 @@ func (f *fake) subscribed(c command) {
 }
 
 func (f *fake) ok(c command) { f.say(`{"id":%d,"sid":7,"type":"ok"}`, c.ID) }
+
+// book is one of the books that the command asked for in full.
+func (f *fake) book(c command, ticker string) {
+	f.say(`{"id":%d,"type":"orderbook_snapshot","sid":7,"msg":{"market_ticker":%q}}`, c.ID, ticker)
+}
 func (f *fake) fail(c command, code int) {
 	f.say(`{"id":%d,"type":"error","msg":{"code":%d,"msg":"no"}}`, c.ID, code)
 }
@@ -156,7 +174,7 @@ func until(t *testing.T, done func() bool) {
 }
 
 func TestBooksAreAskedForAddedRefreshedAndRemoved(t *testing.T) {
-	l := newLine("books-00", credentials{})
+	l := newLine("books-00", credentials{}, &pacer{})
 	l.follow("A", "B")
 	f, stop := start(t, l)
 
@@ -204,7 +222,7 @@ func TestBooksAreAskedForAddedRefreshedAndRemoved(t *testing.T) {
 }
 
 func TestOneBadMarketIsFoundAndTriedAgainWhenItOpens(t *testing.T) {
-	l := newLine("books-00", credentials{})
+	l := newLine("books-00", credentials{}, &pacer{})
 	l.follow("A", "B", "BAD", "C", "D")
 	f, _ := start(t, l)
 
@@ -238,7 +256,7 @@ func TestOneBadMarketIsFoundAndTriedAgainWhenItOpens(t *testing.T) {
 }
 
 func TestAnswersNobodyWaitsForDoNotStopReading(t *testing.T) {
-	l := newLine("books-00", credentials{})
+	l := newLine("books-00", credentials{}, &pacer{})
 	l.follow("A")
 	f, _ := start(t, l)
 	c := f.next()
@@ -253,7 +271,7 @@ func TestAnswersNobodyWaitsForDoNotStopReading(t *testing.T) {
 }
 
 func TestABreakAsksForEverythingAgain(t *testing.T) {
-	l := newLine("books-00", credentials{})
+	l := newLine("books-00", credentials{}, &pacer{})
 	l.follow("A")
 	f, stop := start(t, l)
 	f.subscribed(f.next())
@@ -266,7 +284,7 @@ func TestABreakAsksForEverythingAgain(t *testing.T) {
 }
 
 func TestARefusedChannelShowsInHealth(t *testing.T) {
-	l := newLine("pyth", credentials{})
+	l := newLine("pyth", credentials{}, &pacer{})
 	l.channels = []map[string]any{{"channels": []string{"pyth_value"}}}
 	f, _ := start(t, l)
 	c := f.next()
@@ -286,6 +304,9 @@ func TestEveryChannelAndEveryBookHasAConnection(t *testing.T) {
 	var channels []string
 	var life func(envelope)
 	for _, l := range lines {
+		if l.gate != lines[0].gate {
+			t.Errorf("%s opens its connections past the gate of the others", l.name)
+		}
 		for _, c := range l.channels {
 			channels = append(channels, c["channels"].([]string)...)
 		}
