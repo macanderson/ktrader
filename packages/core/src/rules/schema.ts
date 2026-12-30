@@ -40,6 +40,7 @@ const entry = z.discriminatedUnion("kind", [
     numbers: z
       .literal("nightly", 'Has to be "nightly", or left out.')
       .optional(),
+    waitsForMinute: z.literal(true, "Has to be true, or left out.").optional(),
   }),
   z.strictObject({
     kind: z.literal("price_move"),
@@ -318,6 +319,16 @@ function* contradictions({
         `The wait at the bid has to end ${BID_FIRST_LEAD} seconds before the next turn, so that what is left can still be bought. Here that is ${longest} seconds at most.`,
       ]
   }
+
+  if (
+    entry.kind === "edge" &&
+    entry.waitsForMinute !== undefined &&
+    every === undefined
+  )
+    yield [
+      "entry.waitsForMinute",
+      "Only a rule that buys in turns can wait for the minute. Say how often it buys, or leave this out.",
+    ]
 
   if (every === undefined) return
   const { target, stop, after, beforeClose, onReversal } = exit

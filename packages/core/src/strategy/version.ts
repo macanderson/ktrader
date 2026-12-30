@@ -24,8 +24,10 @@ import { contentHash } from "./canonical"
  * 6: a rule can trade all strikes of an hour as one market (`"ladder"` in `RuleMarket`).
  * 7: the first bid of an order can stand one price step below the offer (`order.bidAt`),
  *    and a rule can leave the larger edges to another one (`entry.maxEdge`).
+ * 8: a turn can wait until the odds have the minute that ends with it
+ *    (`entry.waitsForMinute`).
  */
-export const ENGINE_VERSION = 7
+export const ENGINE_VERSION = 8
 
 /** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
 const MOST_BUYS_OF_ENGINE_3 = 100
@@ -66,6 +68,7 @@ export function engineNeeded({
   maxEntries = 1,
   size,
 }: Asks): number {
+  if (entry.kind === "edge" && entry.waitsForMinute !== undefined) return 8
   if (order.kind === "take" && order.bidAt !== undefined) return 7
   if (entry.kind === "edge" && entry.maxEdge !== undefined) return 7
   if (market === "ladder") return 6

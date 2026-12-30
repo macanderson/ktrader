@@ -17,7 +17,7 @@
 import type { Rule, RuleMarket } from "@ktrader/core"
 import { contractKind } from "@ktrader/core/rule"
 import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
-import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { backtestHash } from "@ktrader/core/rules/trade-hash"
 import type {
   DatasetManifest,
   DatasetShard,
@@ -196,7 +196,7 @@ export function opensAt(lockedFrom: number): number {
 /** One name for all rules that make the same trades on these days. A rule's one look goes by it. */
 const namesOn = (days: readonly DayView[]): ((rule: Rule) => string) => {
   const missing = missingIn(days)
-  return (rule) => tradeHash(rule, missing)
+  return (rule) => backtestHash(rule, missing)
 }
 
 /** Whether the database knows of a look at the locked weeks by a rule with this name. */
