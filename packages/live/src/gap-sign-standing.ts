@@ -79,8 +79,9 @@ export interface GapSignStanding {
   daysRefused: number
   /**
    * Its newest days in a row without a reading (`gapSignUnreadDays`): too few of the
-   * day's markets carried our odds, or it had no market. From three on the sign reads
-   * nothing and cannot ring, and `jobsHealth` names it.
+   * day's markets carried our odds, or it had no market. A day on which the price of the
+   * series is not made is not counted. From three on the sign reads nothing and cannot
+   * ring, and `jobsHealth` names it.
    */
   unreadDays: number
   /** How often it rang, ever. */

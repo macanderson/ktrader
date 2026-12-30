@@ -34,12 +34,12 @@ export interface DayView {
   events?: CalendarEvent[]
 }
 
-/** A day of a dataset that nothing came back for. There is no file to load. */
+/** A day of a dataset without a market (`EmptyDay` in `packages/db/src/documents.ts`). There is no file to load. */
 export interface EmptyDayView {
   /** The UTC day, as "2026-11-30". */
   day: string
   to: number
-  /** All events that closed on it. */
+  /** All events that close on it. 0 while the price of the contracts is not made, as on a weekend. */
   missingEvents: number
   locked: boolean
 }
