@@ -200,8 +200,8 @@ describe("the list of strategies", () => {
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
       ["learned-odds@6", 3],
       ["learned-odds@9", 3],
-      ["learned-odds@10", 4],
-      ["learned-odds@11", 4],
+      ["learned-odds@10", 5],
+      ["learned-odds@11", 5],
     ])
   })
 

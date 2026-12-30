@@ -20,10 +20,9 @@ import { contentHash } from "./canonical"
  *    (`rules/schema.ts`). The engines before it stop at `isSizeOfEngine3` and at
  *    `MOST_BUYS_OF_ENGINE_3`.
  * 5: the odds can come from the numbers that are learned again each night
- *    (`entry.numbers`). It goes to 5 together with the code that works those odds
- *    out. Until then no bot is given such a rule, and none starts on one.
+ *    (`entry.numbers`).
  */
-export const ENGINE_VERSION = 4
+export const ENGINE_VERSION = 5
 
 /** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
 const MOST_BUYS_OF_ENGINE_3 = 100

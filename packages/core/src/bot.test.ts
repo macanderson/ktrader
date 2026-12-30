@@ -319,6 +319,7 @@ describe("the checksum of a rule", () => {
       ...LEARNED_ODDS,
       entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
     }
+    expect(planProblem(planFor(nightly))).toBe(null)
     expect(planProblem(planFor(nightly), 5)).toBe(null)
     expect(planProblem(planFor(nightly), 4)).toBe(
       "This strategy needs engine 5, and this version has engine 4. Update the bot first."

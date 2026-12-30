@@ -127,6 +127,8 @@ import type {
   PlanLeg,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   countSpeed,
   latenessOf,
@@ -3070,15 +3072,17 @@ export class Trader {
   /**
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
-   * own. Without `leg` it is the whole account's.
+   * own. Without `leg` it is the whole account's. `numbers` are those that the rule
+   * asks for behind the odds.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
-    leg: string | null = null
+    leg: string | null = null,
+    numbers?: Numbers
   ): MarketView | null {
-    const seen = this.options.engine.view(spec.ticker, now)
+    const seen = this.options.engine.view(spec.ticker, now, numbers)
     if (!seen) return null
     const { ticker } = spec
     const orders = openOrders(draft.ledger)
@@ -3115,7 +3119,7 @@ export class Trader {
       const { rule } = leg
       // Each strategy is measured by itself, so one that loses its edge lowers its own stakes and no others.
       const tally = tallyKey(run.mode, rule, leg.id ?? undefined)
-      const view = this.viewOf(look, spec, run, leg.id)
+      const view = this.viewOf(look, spec, run, leg.id, numbersOf(rule))
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
