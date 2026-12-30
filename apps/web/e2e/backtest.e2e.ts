@@ -6,10 +6,12 @@ import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { runChecks } from "@ktrader/core/sim/robust"
+import type { Checks } from "@ktrader/core/sim/robust"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { DOLLAR } from "@ktrader/core/units"
 import {
+  dayOfYear,
   perContract,
   plainDollars,
   rangeEach,
@@ -23,6 +25,7 @@ import type { Locator, Page } from "@playwright/test"
 import type { BacktestSetup, Refusal, RunTicket } from "../lib/backtest/api"
 import { PATHS } from "../lib/backtest/api"
 import { checkLines, checksSummary } from "../lib/backtest/checks"
+import { edgeStory } from "../lib/backtest/edge"
 import { edgeWords, strategyOf } from "../lib/backtest/results"
 import { SAMPLE_DATASET } from "../lib/backtest/testing"
 import {
@@ -65,11 +68,14 @@ const expected = (
   account: AccountSettings = DEFAULT_ACCOUNT
 ): BacktestResult => runBacktest(inputOf(tried, account))
 
-/** How far that result can be trusted, in the page's words, beside the answer the page gives the result. */
+/** How far that result can be trusted. */
+const checksOf = (tried: number): Checks => runChecks(inputOf(tried))
+
+/** The same in the page's words, beside the answer the page gives the result. */
 function trustLines(tried: number): CheckLine[] {
   const { all, verdict } = expected(tried)
   return checkLines(
-    runChecks(inputOf(tried)),
+    checksOf(tried),
     verdictAfterTries(verdict, triesBar(all, tried))
   )
 }
@@ -94,6 +100,8 @@ const follows = (page: Page): Locator =>
   settings(page).getByRole("switch", {
     name: "Let the stake follow the measured edge",
   })
+const edge = (page: Page): Locator =>
+  main(page).getByRole("region", { name: "The edge over time" })
 const runButton = (page: Page): Locator =>
   settings(page).getByRole("button", { name: "Run the test" })
 
@@ -230,6 +238,17 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     await expect(question).toContainText(detail)
   }
 
+  // What a contract made as the days went by, from the same checks.
+  const story = edgeStory(checksOf(1))
+  const newest = story?.points.at(-1)
+  if (!story || !newest) throw new Error("the sample has too few days")
+  await expect(edge(page)).toContainText(story.sentence)
+  if (story.fall) await expect(edge(page)).toContainText(story.fall)
+  await expect(edge(page).getByRole("slider")).toHaveAttribute(
+    "aria-valuetext",
+    `30 days up to ${dayOfYear(newest.ts)}: ${signedEachDollars(newest.net)} a contract`
+  )
+
   // The line of the chart, and the same points as a table next to it.
   await expect(
     main(page).getByRole("slider", { name: /What the account was worth/ })
@@ -344,20 +363,37 @@ test("practices on made-up contracts without storage", async ({
     fullPage: true,
   })
 
-  // The numbers behind the chart open below it, in a box that scrolls. The keyboard has to get there too.
-  const numbers = main(page).getByRole("group", {
-    name: "What the account was worth over time",
-  })
-  await expect(numbers).toBeHidden()
-  await main(page).getByText("Show as a table").press("Enter")
-  await expect(numbers).toBeVisible()
-  expect(await accessibilityProblems(page)).toEqual([])
-  await page.keyboard.press("Tab")
-  await expect(numbers).toBeFocused()
-  await page.keyboard.press("End")
-  await expect
-    .poll(() => numbers.evaluate((box) => box.scrollTop))
-    .toBeGreaterThan(0)
+  // The keyboard reads the edge day by day.
+  const line = edge(page).getByRole("slider")
+  await line.press("Home")
+  await expect(line).toHaveAttribute(
+    "aria-valuetext",
+    /^30 days up to Oct 6: [+−]?\$0\.\d+ a contract$/
+  )
+  await line.press("ArrowRight")
+  await expect(line).toHaveAttribute("aria-valuetext", /^30 days up to Oct 7:/)
+
+  // The numbers behind a chart open below it, in a box that scrolls. The keyboard has to get there too.
+  for (const [panel, name] of [
+    ["What the account was worth", "What the account was worth over time"],
+    [
+      "The edge over time",
+      "What a contract made over the 30 days up to each day",
+    ],
+  ] as const) {
+    const chart = main(page).getByRole("region", { name: panel })
+    const numbers = chart.getByRole("group", { name })
+    await expect(numbers).toBeHidden()
+    await chart.getByText("Show as a table").press("Enter")
+    await expect(numbers).toBeVisible()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.keyboard.press("Tab")
+    await expect(numbers).toBeFocused()
+    await page.keyboard.press("End")
+    await expect
+      .poll(() => numbers.evaluate((box) => box.scrollTop))
+      .toBeGreaterThan(0)
+  }
 })
 
 test("stays usable while a run is under way, and stops it", async ({

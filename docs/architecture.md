@@ -295,6 +295,9 @@ it is no new try.
   worst one, and the later half of the days against the earlier half. Then what a contract
   made over the 30 days up to each day, and whether the newest 30 days made less than the
   days before them by more than chance allows. A day counts as one observation here too.
+  The page draws what a contract made up to each day as a line (`edgeOverTime`). A day has
+  a point there only when all of its 30 days lie in the data and five of them have a trade:
+  with fewer, one lucky day would be the best that the rule ever was.
 - **Fills.** The same run with every order a second later (`laterFills`), and the same
   trades with every fill a cent worse. Bars have one price each, and they show that a price
   moved, not when. Inside a bar the replay lets no order miss for its price, so an order at
