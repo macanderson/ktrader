@@ -215,10 +215,11 @@ it is no new try.
   more than the price it saw buys nothing where the next price of the bars is beyond it,
   or where nobody is left on that side (`priceIsGone` in `sim/gone.ts`). The rule looks
   again later. The run counts those orders and says what they would have made at the price
-  they saw. This is the hard case: bars show that a price moved, not when, and live part
-  of these orders still fill. An order with room for the move fills at the price that is
-  there. What is left is measured by the whole profit, because fewer orders fill. A cent
-  worse is worked out on the trades, because the rule decided on the price it saw.
+  they saw. The result as it is takes all of these orders as filled, and this run takes
+  none: bars show that a price moved, not when, so the truth lies between the two. An
+  order with room for the move fills at the price that is there. What is left is measured
+  by the whole profit, because fewer orders fill. A cent worse is worked out on the
+  trades, because the rule decided on the price it saw.
 
 `runBacktest` keeps only its newest 200 trades. The checks need all of them and take them
 from `replayRun`, the replay that `runBacktest` itself sums up. Only the run on old signals
@@ -229,12 +230,13 @@ take about three times as long as the backtest.
 The Backtest page shows them below the money, under "Can it be trusted?", each as one
 question with its answer: holds, fails or open. The numbers are per contract, or of the
 rule at its own size, because they are about the rule and not about the money: a result
-that is counted again with other money keeps them. A weak result under the hard case of
-the later run is open, not failed. The worker posts the result first and then goes on to
-the checks, which arrive as a message of their own (`checks`), so no number of the result
-waits for them. The page keeps that worker until they are there and takes them only from
-the worker of the last result. When they cannot be worked out, the page says so and the
-result stands. The sentences are in `apps/web/lib/backtest/checks.ts`.
+that is counted again with other money keeps them. A weak result of the later run is open,
+not failed, where orders found their price gone. The worker posts the result first and
+then goes on to the checks, which arrive as a message of their own (`checks`), so no
+number of the result waits for them. The page keeps that worker until they are there and
+takes them only from the worker of the last result. When they cannot be worked out, the
+page says so and the result stands. The sentences are in
+`apps/web/lib/backtest/checks.ts`.
 
 `runBacktest` takes no period and reports no progress, on purpose:
 

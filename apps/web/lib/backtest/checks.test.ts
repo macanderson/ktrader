@@ -365,8 +365,8 @@ describe("orders a second later", () => {
     `${arrived} Then the rule ${made} a contract in 950 trades. ${asItIs}`
   const gone =
     "An order that may pay no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more. That happened to 210 orders, and the rule looked again later. Bought at the price they saw and held to the result, they would have made $0.099 a contract."
-  const hardCase =
-    "This is the hard case: the data shows that a price moved, not when, and every such move counts as one that came before the order. Live, part of these orders still fill."
+  const bounds =
+    "The result as it is takes all of these orders as filled, and this run takes none. The data shows that a price moved, not when, so the truth lies between the two. An order that may pay more fills at the price that is there."
 
   it("holds when the rule keeps half or more of its profit", () => {
     expect(lineOf("later")).toEqual({
@@ -451,7 +451,7 @@ describe("orders a second later", () => {
       answer: "open",
       title:
         "More than half of the profit depends on orders whose price can be gone a second later",
-      detail: `${arrived} ${gone} Then the rule made $0.030 a contract in 700 trades. ${asItIs} That leaves 21% of its profit. ${hardCase}`,
+      detail: `${arrived} ${gone} Then the rule made $0.030 a contract in 700 trades. ${asItIs} That leaves 21% of its profit. ${bounds}`,
     })
   })
 
@@ -461,7 +461,7 @@ describe("orders a second later", () => {
       answer: "open",
       title:
         "All of the profit depends on orders whose price can be gone a second later",
-      detail: `${arrived} ${gone} Then the rule lost $0.004 a contract in 700 trades. ${asItIs} ${hardCase}`,
+      detail: `${arrived} ${gone} Then the rule lost $0.004 a contract in 700 trades. ${asItIs} ${bounds}`,
     })
     // Also when the rule never got in again.
     const never = later({ net: 0, trades: 0, pnl: 0 }, GONE)
@@ -469,7 +469,7 @@ describe("orders a second later", () => {
       answer: "open",
       title:
         "All of the profit depends on orders whose price can be gone a second later",
-      detail: `${arrived} ${gone} Then the rule made no trade. ${asItIs} ${hardCase}`,
+      detail: `${arrived} ${gone} Then the rule made no trade. ${asItIs} ${bounds}`,
     })
   })
 

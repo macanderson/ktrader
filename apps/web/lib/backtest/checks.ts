@@ -234,8 +234,8 @@ function laterLine({ later, real }: Checks): CheckLine {
       : `Then the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
   const asItIs = `As it is, it ${madeEach(real.net)} in ${counted(real.trades, "trade", "trades")}.`
   const detail = [arrived, ...gone, then, asItIs].join(" ")
-  const hardCase =
-    "This is the hard case: the data shows that a price moved, not when, and every such move counts as one that came before the order. Live, part of these orders still fill."
+  const bounds =
+    "The result as it is takes all of these orders as filled, and this run takes none. The data shows that a price moved, not when, so the truth lies between the two. An order that may pay more fills at the price that is there."
 
   // A rule that loses as it is has nothing to keep.
   if (real.pnl <= 0)
@@ -258,7 +258,7 @@ function laterLine({ later, real }: Checks): CheckLine {
           ...line,
           answer: "open",
           title: `All of the profit depends on orders whose price can be gone ${wait} later`,
-          detail: `${detail} ${hardCase}`,
+          detail: `${detail} ${bounds}`,
         }
       : {
           ...line,
@@ -280,7 +280,7 @@ function laterLine({ later, real }: Checks): CheckLine {
         ...line,
         answer: "open",
         title: `More than half of the profit depends on orders whose price can be gone ${wait} later`,
-        detail: `${left} ${hardCase}`,
+        detail: `${left} ${bounds}`,
       }
     : {
         ...line,
