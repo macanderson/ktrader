@@ -539,10 +539,19 @@ describe("the death of a process", () => {
   })
 
   it("while the next one takes the lease: the one after it finds the same books", async () => {
-    const bot = start("a")
+    // The first process dies for good: what it still copies never arrives.
+    let isDead = false
+    const mortal: DocumentStore = {
+      ...remote.store,
+      compareAndSwap: (name, body, expected) =>
+        isDead
+          ? Promise.reject(new Error("No answer."))
+          : remote.store.compareAndSwap(name, body, expected),
+    }
+    const bot = start("a", { remote: mortal })
     await bot.take()
     await settle()
-    remote.trouble = "before"
+    isDead = true
     await bot.order(1)
     now += LEASE_MS + 1
     for (const trouble of ["before", "after"] as const) {
@@ -853,5 +862,42 @@ describe("a lease that names a later end, taken from a holder that was given up 
     expect(await next.take(true)).toBe(true)
     expect((await stored()).orders).toEqual(["found"])
     expect(asked).toMatchObject([{ leaseUntil: now }])
+  })
+})
+
+describe("a lease measured on a clock that was set back, or on a computer that slept", () => {
+  /** A process with a fresh lease, and both clocks in the test's hand. */
+  async function confirmed() {
+    let steady = 0
+    const bot = start("a", { monotonic: () => steady })
+    await bot.take()
+    await settle()
+    const may = (): [boolean, boolean] => [
+      bot.store.mayOpen(owner),
+      bot.store.mayClose(owner),
+    ]
+    expect(may()).toEqual([true, true])
+    return {
+      may,
+      pass: (steadyMs: number, wallMs: number) => {
+        steady += steadyMs
+        now += wallMs
+      },
+    }
+  }
+
+  it.each([
+    ["the wall clock went back an hour", LEASE_MS + 1, -3_600_000],
+    ["the steady clock stood still in a sleep", 0, LEASE_MS + 1],
+  ])("%s: nothing leaves after the lease", async (_name, steadyMs, wallMs) => {
+    const { may, pass } = await confirmed()
+    pass(steadyMs, wallMs)
+    expect(may()).toEqual([false, false])
+  })
+
+  it("with less than the room left it closes, and opens nothing", async () => {
+    const { may, pass } = await confirmed()
+    pass(LEASE_MS - 1_000, LEASE_MS - 1_000)
+    expect(may()).toEqual([false, true])
   })
 })
