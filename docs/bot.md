@@ -105,6 +105,8 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped        |
 | `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end         |
 | `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                  |
+| `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
+| `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
@@ -593,11 +595,61 @@ it is in the store before its order is sent. The checker refuses a signal dated
 at or after its close. The bot has no signal for a market whose result is
 known.
 
-**Checking it.** `checkSignalLog(store, viewer, expected?)` reads every line
-and proves the chain. With `expected` set to `status.signals` it also proves
-that the log ends where the bot says it ends, which is what finds lines cut off
-at the end. It answers `{ok, count, head, at, problem}`: `at` is the number of
-the first wrong line, and `problem` is one sentence.
+**Checking it.** `checkSignalLog(store, viewer, expected?, { all }?)` reads the log
+and proves the chain. It begins at the newest checkpoint, and with `all` at line 1.
+With `expected` set to `status.signals` it also proves that the log ends where the
+bot says it ends, which is what finds lines cut off at the end. It answers
+`{ok, count, head, at, problem, checkpoint, notes}`: `at` is the number of the first
+wrong line, `problem` is one sentence, `checkpoint` is the line it began at, and
+`notes` says what else was not as it should be.
+
+**Checkpoints.** The log grows for as long as the bot trades, and a check of all of it
+takes longer every month. So a check that passed writes down a checkpoint for every
+2,000 lines it has read: the number and the hash of that line. The next check reads
+the 200 lines that end with the newest checkpoint, which have to add up to its hash,
+and every line after it. So each line was read by one check at least. The bot itself
+does this every 2,000 lines and once a day while it trades.
+
+- A checkpoint that does not fit the log proves nothing, and neither does a list of
+  them that cannot be read. The check says so and reads every line from the first one.
+- A line that is changed after a check has read it is behind the checkpoint. Only a
+  check of every line finds it.
+
+**Reading every line.** On the Bot page, press **Check every line** in the panel
+**Signal log**. With the lines of some years that takes minutes. On the server it
+takes no page. `sudo ktrader-bot status` says in which place the bot runs. For place
+`a`:
+
+```bash
+sudo docker run --rm --read-only --tmpfs /tmp --memory 512m \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --volume /run/ktrader/bot-a.env:/run/ktrader/bot.env:ro ktrader-bot:a \
+  node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts
+```
+
+It reads both logs, the paper bot's and the one of the bot with real money, and says
+for each how many lines it read and with which hash the log ends. The bot trades on.
+
+**One file for each past month.** The bot joins the small files of a month once the month
+is over (in UTC) into `signals/months/<month>-<first line>-<last line>.jsonl.gz`. The
+lines in it are the same, byte for byte, so every hash stays the same. `zcat` shows
+them. The newest 40 small files always stay as they are, so a month of a quiet bot is
+joined later. A month with more than 250,000 lines gets more than one file.
+
+No line can get lost on the way, whenever the bot is stopped:
+
+1. The bot writes the month's file.
+2. It reads that file back, proves every line in it again, and compares it with each
+   small file.
+3. Only then it removes the small files. A run that was cut off goes on from step 2.
+
+In between a line is in both files, and a reader takes the small one. A month with a
+damaged or missing line is not joined, and the live log says why. A month's file that
+is cut off or damaged is made again while all its small files are there. After that a
+check names the file and the line from which on it cannot be read.
+
+A version of the web app or the bot from before these files calls the joined lines
+missing. So the web app is updated before the bot here too.
 
 **When the log was changed under the bot.** The bot adds lines only to the
 chain it knows. A log that no longer ends where the bot left it ends the run

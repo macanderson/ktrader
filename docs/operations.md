@@ -54,6 +54,7 @@ change of the stack or of the address.
 | An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                                        |
 | An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it                         |
 | The store does not answer               | Nothing is sent that could not be saved first. It tries again at every look                                                            |
+| The bot has lost its books              | It checks the signal log from the newest checkpoint on and goes on after its last line. "The signal log" in `docs/bot.md`              |
 | The database does not answer            | It trades on and saves the history later. It keeps up to 2,000 rows of each kind for that                                              |
 | The settings are wrong (exit code 78)   | It is not started again. `sudo ktrader-bot status` names the setting                                                                   |
 | A run ends by itself                    | You get a message, and the Bot page says why. "Limits and stops" and "Orders" in `docs/bot.md` list every reason and what happens next |
@@ -169,3 +170,4 @@ last deployment, and go back to the one before when that one broke it.
 | The payment cards at AWS, Vercel and Neon        | Before they expire | On each provider's billing page                                         |
 | A new key for Kalshi or the store                | When it changes    | Parameter Store and Vercel's settings, then a restart of both processes |
 | Reading the paper bot's results against its test | Every month        | The Strategies page                                                     |
+| A check of every line of the signal log          | Once a year        | "Reading every line" in `docs/bot.md`                                   |
