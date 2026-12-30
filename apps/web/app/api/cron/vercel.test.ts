@@ -137,7 +137,7 @@ describe("vercel.json", () => {
   })
 
   it("compares the books two minutes after that, with the results that came late", () => {
-    // Every other minute of the hour is taken by a job that works longer.
+    // The database is still awake then.
     const books = settings.crons.find(({ path }) => path.endsWith("/books"))
     expect(books?.schedule).toBe("18 * * * *")
   })

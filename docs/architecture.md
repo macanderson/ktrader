@@ -730,7 +730,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
-| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own             |
+| `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | Real orders in a subaccount of its own             |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |

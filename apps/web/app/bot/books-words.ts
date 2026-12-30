@@ -85,9 +85,7 @@ export function amountWords(
 ): string {
   switch (kind) {
     case "contracts":
-      return amount === null
-        ? "None"
-        : `${contractWords(Math.abs(amount))} of ${amount < 0 ? "NO" : "YES"}`
+      return amount === null ? "None" : contractWords(amount)
     case "result":
       return amount === null
         ? "No result"

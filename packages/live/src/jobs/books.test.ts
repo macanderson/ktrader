@@ -13,6 +13,7 @@ import { outcomes } from "@ktrader/db/schema"
 import { openTestDatabase, startOver } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import { outcome, run } from "@ktrader/db/testing/samples"
+import { createBudget } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
@@ -31,6 +32,7 @@ import {
 import type { Clock } from "../clock"
 import { booksProblems, openAccount, runBooks } from "./books"
 import type { BooksRequest } from "./books"
+import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
 
 const MINUTE = 60_000
@@ -66,6 +68,8 @@ beforeEach(async () => {
     hosts,
     sign: (method, path, ts) => authHeaders(credentials, method, path, ts),
     now: () => now,
+    // The clock stands still, so what is spent never comes back.
+    budget: createBudget({ capacity: 100_000, perSecond: 1 }),
     tries: 1,
   })
   floor.open(100 * DOLLAR)
@@ -94,7 +98,7 @@ const books = (over: Partial<BooksRequest> = {}) =>
   runBooks({
     store,
     clock,
-    deadline: now + 5 * MINUTE,
+    deadline: now + 13 * MINUTE,
     viewer: ME,
     openDb: () => Promise.resolve(db),
     rest,
@@ -422,6 +426,23 @@ describe("the cash of the bot with real money", () => {
     expect(await cash()).toMatchObject(found)
   })
 
+  it("is left open while the bot holds something and goes by its own sum", async () => {
+    await saveFills([])
+    now = AFTER
+    const { ticker } = list()
+    const holding = status({
+      ...{ cash: 90 * DOLLAR, heartbeatTs: now + 5 * MINUTE },
+      positions: [{ ticker, qty: 100, cost: 400_000, fees: 0, realized: 0 }],
+    })
+    await writeBotStatus(store, REAL, holding)
+    await books()
+    expect(await cash()).toBeNull()
+    // The same on both sides counts all the same.
+    await writeBotStatus(store, REAL, { ...holding, cash: 100 * DOLLAR })
+    await books()
+    expect(await cash()).toMatchObject({ booked: 100 * DOLLAR })
+  })
+
   it("is not compared with what a bot left behind that is off", async () => {
     await saveFills([])
     now = AFTER
@@ -478,6 +499,64 @@ describe("the results that the paper bot went by", () => {
       exchange.requests.filter(({ call }) => call.includes("/portfolio"))
     ).toEqual([])
     expect(endingOf(missing)).toBeNull()
+  })
+})
+
+describe("many days of the paper bot at once", () => {
+  /** One contract that closes at noon of the day `ago` days before. */
+  const trade = (ago: number) => {
+    const market = list(NOON - ago * DAY)
+    exchange.floor.settle(market.ticker, "yes")
+    return market
+  }
+  const bought = async (markets: MarketSpec[]) => {
+    await saveBotHistory(db, ME, {
+      run: run({ id: "m1", mode: "paper", startedTs: NOON - 3 * DAY }),
+      orders: [],
+      fills: markets.map(({ ticker, openTs }, index) => ({
+        ...{ id: `f${index}`, orderId: `p${index}`, clientId: `m1-${index}` },
+        ...{ ticker, book: "bid", price: 4_000, qty: 100, maker: false },
+        ...{ fee: 0, ts: openTs + MINUTE },
+      })),
+    })
+    for (const market of markets) await note(market)
+  }
+
+  it("are kept one by one, and the next run goes on where the time ran out", async () => {
+    await bought([trade(2), trade(1), trade(0)])
+    now = AFTER
+    // Room for one day: the first is always tried.
+    const cut = await books({ deadline: now + MINUTE })
+    expect(cut.did.paper).toMatchObject({ state: "behind" })
+    expect(cut.did.paper?.days).toHaveLength(1)
+    expect(cut.left).toMatch(/left to compare/)
+    expect(cut.failed).toBeUndefined()
+    const rest = await books()
+    expect(rest.did.paper).toMatchObject({ state: "compared", differ: [] })
+    expect(rest.did.paper?.days.at(-1)).toBe(TODAY)
+    expect((await books()).did.paper?.state).toBe("up_to_date")
+  })
+
+  it("wait for the job that reads Kalshi in bulk, and leave Kalshi alone when it does not end", async () => {
+    await bought([trade(0)])
+    now = AFTER
+    const lease = await takeLease(store, KALSHI_LEASE, now, now + HOUR)
+    const report = await books()
+    expect(report.did.paper?.state).toBe("busy")
+    expect(report.left).toMatch(/next run tries again/)
+    expect(report.failed).toBeUndefined()
+    expect(
+      exchange.requests.filter(({ call }) => call.includes("/markets"))
+    ).toEqual([])
+    await lease?.release()
+    // A day later that is a failure, so that the health check hears of it.
+    now = AFTER + DAY
+    const other = await takeLease(store, KALSHI_LEASE, now, now + HOUR)
+    expect((await books()).failed).toMatch(/still waits for its turn\.$/)
+    await other?.release()
+    expect((await books()).did.paper?.days).toContain(TODAY)
+    // It gave the lease back.
+    expect(await takeLease(store, KALSHI_LEASE, now, now + 1)).not.toBeNull()
   })
 })
 

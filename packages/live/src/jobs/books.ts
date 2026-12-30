@@ -56,8 +56,9 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 
 import type { ReadKey } from "../open-hub"
-import { QUICK_PACE } from "./kalshi"
 import { sentenceOf } from "./learn"
+import { KALSHI_LEASE, waitForLease } from "./lease"
+import type { Lease } from "./lease"
 import { keyProblemOf } from "./record/settings"
 import type { JobReport, JobTools } from "./report"
 import { reportOf, sleep } from "./report"
@@ -75,6 +76,17 @@ const DAYS_BACK = 7
 const OPEN_MARKETS_MS = 45 * DAY
 /** The most markets that Kalshi takes in one request. */
 const AT_ONCE = 100
+/** The most markets of a day that a bot can trade take this long at the pace of the bulk readers. */
+const LONGEST_DAY_MS = 90 * SECOND
+const LEASE_MARGIN_MS = 30 * SECOND
+/** A day that found no turn for this long is a failure, or nobody would hear that nothing is compared. */
+const OVERDUE_MS = DAY
+/**
+ * A signed request counts against the account and not against the address. The bot trades
+ * with the same account, so this leaves it nearly all of the allowance: five requests at
+ * once, then one a second.
+ */
+const ACCOUNT_PACE = { capacity: 50, perSecond: 10 }
 /** The bot reads its cash every 30 seconds and right after a trade. */
 const CASH_AGAIN_MS = 40 * SECOND
 const CASH_TRIES = 3
@@ -91,7 +103,7 @@ export interface BooksRequest extends JobTools {
   viewer: Viewer
   /** The permanent journal. Null when there is none. */
   openDb: () => Promise<Db | null>
-  /** Kalshi without a key, for the results that it published. */
+  /** Kalshi without a key, for the results that it published. At the pace of the bulk readers: the job takes its turn with them. */
   rest: Pick<KalshiRest, "markets">
   /** The account at Kalshi, or why it cannot be read. */
   account: AccountToRead | { problem: string }
@@ -127,14 +139,22 @@ export function openAccount(
   return {
     subaccount,
     rest: new KalshiRest({
-      budget: createBudget(QUICK_PACE),
+      budget: createBudget(ACCOUNT_PACE),
       sign: (method, path, ts) => authHeaders(credentials, method, path, ts),
     }),
   }
 }
 
 export interface SideDid {
-  state: "compared" | "up_to_date" | "never_traded" | "failed"
+  state:
+    | "compared"
+    | "up_to_date"
+    | "never_traded"
+    | "failed"
+    /** The time ran out with days left. */
+    | "behind"
+    /** Another job read Kalshi in bulk all the while. */
+    | "busy"
   /** The days that this run compared. */
   days: string[]
   /** Those among them on which something differs. */
@@ -204,7 +224,12 @@ export async function runBooks(
   }
   return reportOf("books", request, startedTs, {
     did,
-    left: null,
+    left:
+      did.paper?.state === "busy"
+        ? "Another job is reading Kalshi's past right now. The next run tries again."
+        : did.paper?.state === "behind"
+          ? "There are finished days left to compare. The next run carries on."
+          : null,
     failed: failed.length === 0 ? null : failed.join(" "),
   })
 }
@@ -312,9 +337,14 @@ function ordersOf(fills: readonly FillReport[]): OrderBooks[] {
 }
 
 /**
- * The cash by the bot's last status and by Kalshi. A trade can lie between the two, so
- * what differs is looked at again. Null while no bot trades with real money: its number
- * is then as old as its last run.
+ * The cash by the bot's last status and by Kalshi. Null while no bot trades with real
+ * money: its number is then as old as its last run.
+ *
+ * What differs is looked at again, and only counts when the bot held nothing at the last
+ * two looks. While it holds something it goes by its own sum, so an order under way, a
+ * trade by hand or a deposit makes a difference that is none. Once it holds nothing it
+ * takes the number of Kalshi (`takeCash` in `apps/bot/src/trader.ts`). Null as well when
+ * nothing can be said, and the next run tries again.
  */
 async function compareCash(
   { store, clock, signal }: Pick<BooksRequest, "store" | "clock" | "signal">,
@@ -325,13 +355,18 @@ async function compareCash(
   // Kalshi is left alone while there is nothing to compare its number with.
   if (!status) return null
   const shard = shardOf((await readBotState(store, owner)).saved)
+  let wasIdle = false
   for (let attempt = 1; ; attempt++) {
     const kalshi = await readCash(rest, { subaccount, shard }, signal)
     const ts = clock.now()
     status = await tradingStatus(store, owner, ts)
     if (!status) return null
     const found = { ts, booked: status.cash, kalshi }
-    if (!isCashOff(found) || attempt === CASH_TRIES) return found
+    if (!isCashOff(found)) return found
+    const isIdle =
+      status.positions.length === 0 && status.openOrders.length === 0
+    if (attempt === CASH_TRIES) return isIdle && wasIdle ? found : null
+    wasIdle = isIdle
     await sleep(clock, CASH_AGAIN_MS)
   }
 }
@@ -357,16 +392,16 @@ const shardOf = (saved: object | null): number =>
     ? saved.shard
     : CRYPTO_SHARD
 
+/** Day by day, so that a run that is cut off keeps what it found. */
 async function comparePaper(
-  { store, clock, viewer, rest, signal }: BooksRequest,
+  { store, clock, viewer, rest, deadline, signal }: BooksRequest,
   db: Db,
   owner: BotOwner
 ): Promise<SideDid> {
-  const now = clock.now()
   const [first] = await listRunStarts(db, viewer, "paper")
   if (!first) return NEVER
   const saved = await readBooksCheck(store, owner)
-  const due = daysDue(saved, first.startedTs, now)
+  const due = daysDue(saved, first.startedTs, clock.now())
   const [oldest] = due
   if (!oldest) {
     if (saved?.problem) await saveBooksCheck(store, owner, {})
@@ -379,31 +414,59 @@ async function comparePaper(
     oldest.from - OPEN_MARKETS_MS,
     await notedPayouts(store)
   )
-  const asked = markets
-    .filter(
-      ({ closeTs }) =>
-        closeTs === null ||
-        due.some(({ from, to }) => closeTs >= from && closeTs < to)
-    )
-    .map(({ ticker }) => ticker)
-  const published: PublishedResult[] = []
-  for (let at = 0; at < asked.length; at += AT_ONCE) {
-    const tickers = asked.slice(at, at + AT_ONCE)
-    for (const { spec } of await rest.markets({ tickers }, signal))
-      published.push({
-        ticker: spec.ticker,
-        closeTs: spec.closeTs,
-        result: endingOf(spec),
-      })
+  const published = new Map<string, PublishedResult>()
+  /** Nobody knows when these closed. Kalshi says it, once for all days. */
+  const undated = markets.filter(({ closeTs }) => closeTs === null)
+  const done: BooksDay[] = []
+  let lease: Lease | null = null
+  try {
+    for (const { day, from, to } of due) {
+      if (done.length > 0 && clock.now() + LONGEST_DAY_MS > deadline)
+        return { ...didWith(done), state: "behind" }
+      const asked = [
+        ...undated,
+        ...markets.filter(
+          ({ closeTs }) => closeTs !== null && closeTs >= from && closeTs < to
+        ),
+      ]
+        .map(({ ticker }) => ticker)
+        .filter((ticker) => !published.has(ticker))
+      if (asked.length > 0 && !lease) {
+        lease = await waitForLease({
+          ...{ store, job: KALSHI_LEASE, clock, signal },
+          until: deadline + LEASE_MARGIN_MS,
+        })
+        if (!lease) {
+          const isKnown = saved?.days.some((one) => one.day === day) ?? false
+          if (!isKnown && clock.now() - to > OVERDUE_MS)
+            throw new Error(
+              `Other jobs read Kalshi's past all the while, so ${day} still waits for its turn.`
+            )
+          return { ...didWith(done), state: "busy" }
+        }
+      }
+      for (let at = 0; at < asked.length; at += AT_ONCE) {
+        const tickers = asked.slice(at, at + AT_ONCE)
+        for (const { spec } of await rest.markets({ tickers }, signal))
+          published.set(spec.ticker, {
+            ticker: spec.ticker,
+            closeTs: spec.closeTs,
+            result: endingOf(spec),
+          })
+      }
+      const days = compareResults(
+        [day],
+        markets,
+        [...published.values()],
+        clock.now()
+      )
+      await saveBooksCheck(store, owner, { days })
+      done.push(...days)
+    }
+    return didWith(done)
+  } finally {
+    await lease?.release().catch(() => undefined)
   }
-  const days = compareResults(
-    due.map(({ day }) => day),
-    markets,
-    published,
-    clock.now()
-  )
-  await saveBooksCheck(store, owner, { days })
-  return didWith(days)
 }
 
 /**

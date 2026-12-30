@@ -60,7 +60,7 @@ describe("the check against Kalshi", () => {
       ])
     )
     expect(text).toMatch(
-      /SOME-MARKET Dec 29\. Order o-1 Contracts that filled None 10 contracts of YES/
+      /SOME-MARKET Dec 29\. Order o-1 Contracts that filled None 10 contracts /
     )
     expect(text).toMatch(/All of the day together Dec 29 Fee \$1\.00 \$2\.00/)
     expect(text).toContain("2 differences")

@@ -140,7 +140,11 @@ be a wrong clock.
    `job_run` in Vercel's log.
 4. One job is late: run it by hand, see "Settings" in `docs/jobs.md`. Its answer says
    what is wrong.
-5. The database fills up: see "What is stored where" in `docs/jobs.md`.
+5. The books differ from Kalshi's: open the Bot page, "Checked against Kalshi" on the History
+   tab. It has both sides of each difference. When every order of a day is missing at Kalshi,
+   the web app reads another subaccount than the bot trades in: set `KALSHI_TRADE_SUBACCOUNT`
+   on Vercel as on the bot's server and deploy again. Nothing corrects the books by itself.
+6. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
 **"What the bots have learned is old or gone"**
 

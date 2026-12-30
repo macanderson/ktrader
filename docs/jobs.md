@@ -14,6 +14,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/record`     | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`       | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
+| `/api/cron/books`      | at 18 past every hour | 800 s | Compares each finished day of both bots with Kalshi      |
 | `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
 | `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
@@ -55,6 +56,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | history, archive | something went wrong before a single day was added                                               |
   | nights           | something went wrong before a single night was learned                                           |
   | repair           | the database or the store did not answer                                                         |
+  | books            | the books of one of the two bots could not be compared                                           |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. So does the answer of a job that has nothing to work with because
@@ -91,8 +93,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
-  the 40 a second the project allows itself. Learning, the datasets, the archive and
-  the nights share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
+  the 40 a second the project allows itself. Learning, the datasets, the archive,
+  the nights and the books share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
   bulk at a time. All but learning wait up to five minutes for their
   turn, and say in the lease that somebody waits. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
@@ -105,9 +107,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
   that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
-- **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
+- **Neon.** Only three jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
-  after that, once an hour, while Neon is still awake.
+  after that, once an hour, while Neon is still awake, and the books job two minutes later.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
@@ -459,6 +461,40 @@ chance and not one an hour for ever. The first run begins 45 days back. It never
 past the oldest minute of the journal that is not in the database yet. It sees the
 contracts that have a prediction in the database (see "What is stored where").
 
+## The books job
+
+`runBooks` in `jobs/books.ts` compares what ktrader booked with what Kalshi says, for every
+day of New York on its own. A day is due three hours after it ended. While it has a
+difference or a market without a result it is compared again every hour for three days,
+because the repair job finds a lost result a day later. After that it stays as it is. The
+first run begins a week back, or with the first run of the bot.
+
+**With real money** it reads the account at Kalshi: the fills, the settlements and the cash
+of the subaccount that the bot trades in (`packages/kalshi/src/account-record.ts`). Every
+request is a `GET`, signed with the read key of the web app. The bot takes its cash from
+Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only this finds it.
+
+- An order is compared as a whole: contracts, what they traded for, fees. An order that
+  ktrader has no fill of is one of the bot's when its own id begins with one of the bot's
+  runs. Any other was placed by a person and is left out.
+- A market is compared by what it paid. Where a person held contracts of it too, Kalshi's
+  payout is about both, and only its result is compared.
+- The cash is compared once a day while the bot trades. A difference counts when the bot
+  held nothing at two looks in a row. While it holds something it goes by its own sum, so
+  an order under way, a trade by hand or a deposit makes a difference that is none. When
+  nothing can be said, the next run tries again.
+- A difference is one of a cent or more. Smaller ones are added up over the day.
+
+**On paper** there is no account. The job compares the result that ktrader has for each
+market with the one that Kalshi published. It takes its turn with the bulk readers, keeps
+what it found after every day, and fails when a day found no turn for a day. Runs on the
+demo exchange are not compared.
+
+What it found is in `books-check.json` beside the bot's documents, with both sides of each
+difference. The Bot page shows it (`docs/bot.md`, "The trade record"), and
+`GET /api/jobs/health` names the days. The math is in
+`packages/core/src/records/books-check.ts`.
+
 ## The archive job
 
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
@@ -547,7 +583,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, candidates, nights, repair, scores, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, candidates, nights, repair, scores, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -569,6 +605,10 @@ interface JobsHealth {
   it takes, for thirty days from its first day. A series can end for good, and an alarm that
   never ends would hide the next one. After that `candidates_list` goes on saying for each
   candidate what it is left out for. A series that the watch waits with is no alarm.
+- The books job is late as well while a day that ended less than four days ago differs from
+  Kalshi's, or the cash does (`booksProblems` in `jobs/books.ts`). The sentence names the
+  bot and the days and no amounts. An older day stays on the Bot page: an alarm that never
+  ends would hide the next one.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
@@ -612,6 +652,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `archive/<series>/<day>.json.gz`            | archive           | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                               |
 | `jobs/archive.json`                         | archive           | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                       |
 | `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                             |
+| `bot/<userId>/books-check.json`             | books             | `BooksCheck` of the paper bot: its days, both sides of each difference. Under `real/` for the other one. The newest 400 days         |
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                               |
 | `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                               |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
@@ -722,6 +763,8 @@ Notes for whoever wires a page:
 | `DATABASE_URL`                            | The permanent journal                                  |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set        |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
+|                                           | The books job, once a bot has traded with real money   |
+| `KALSHI_TRADE_SUBACCOUNT`                 | The books job. The same value as on the bot's server   |
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md` |
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"    |
 

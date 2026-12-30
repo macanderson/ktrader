@@ -70,8 +70,7 @@ it("says what was found on a day, with the differences that found no room", () =
 })
 
 it("names both sides of every kind of difference", () => {
-  expect(amountWords("contracts", 10 * CONTRACT)).toBe("10 contracts of YES")
-  expect(amountWords("contracts", -CONTRACT)).toBe("1 contract of NO")
+  expect(amountWords("contracts", 10 * CONTRACT)).toBe("10 contracts")
   expect(amountWords("contracts", null)).toBe("None")
   expect(amountWords("fee", CENT * CONTRACT)).toBe("$0.01")
   expect(amountWords("payout", null)).toBe("None")

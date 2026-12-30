@@ -111,6 +111,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
+| `books-check.json`             | the books job | What the comparison with Kalshi found. The bot never reads it       |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
@@ -680,6 +681,13 @@ markets, orders, contracts and profit in dollars. Profit and orders below it are
 run that is chosen there. The newest 5,000 lines are read, one for
 each market of a run.
 
+**Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
+("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
+account, on paper the result of each market. The panel says when that was last done and up to
+which day both sides agree, and lists both sides of every difference of the last 30 days. The
+trade record names that day too, and so does `bot_history` for an agent: a report of results
+quotes it. A difference changes nothing in the books and does not stop a bot.
+
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a
 mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
 and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
@@ -1181,6 +1189,8 @@ are then apart from yours, and you can trade by hand in the main account while i
   says what to change. It asks again by itself, so a change at Kalshi is enough. A change
   of the setting or the key needs a restart.
 - **Without the setting** the bot trades in the main account and asks nothing more.
+- **The web app needs the same setting.** The books job compares the bot's trades with this
+  subaccount. With another one it finds none of them at Kalshi and says that every day differs.
 - **The demo exchange** always uses the main account of the demo key.
 
 You make the subaccount yourself. Neither the bot nor the web app does any of these steps.
