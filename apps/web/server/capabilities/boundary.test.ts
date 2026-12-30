@@ -63,6 +63,9 @@ it("keeps the changes away from everything else", () => {
   expect(thatMatch(/from "[^"]*\/changes"/)).toEqual([
     "apps/web/server/capabilities/handlers.ts",
   ])
+  expect(thatMatch(/from "[^"]*\/bot-changes"/)).toEqual([
+    "apps/web/server/capabilities/changes.ts",
+  ])
 })
 
 it("has no way to carry a change out where programs come in", () => {
