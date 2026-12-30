@@ -21,7 +21,6 @@ import { hashOf } from "./rules/hash"
 import { parseRule } from "./rules/schema"
 import { entrySize } from "./rules/signal"
 import type { EntrySizer } from "./rules/signal"
-import { CONTRACT } from "./units"
 import type { Micros } from "./units"
 
 /** One series of contracts that a leg trades. */
@@ -188,9 +187,9 @@ export const legsKey = (
   })
 
 /**
- * The sizer of one leg on one market: what `sizeOf` gives, times the share, in
- * whole contracts. Less than one contract buys nothing. With a share of 1 it is
- * `sizeOf` itself, so a plan with one rule sizes as before.
+ * The sizer of one leg on one market: what `sizeOf` gives, times the share, to
+ * the hundredth of a contract. Less than a hundredth buys nothing. With a share
+ * of 1 it is `sizeOf` itself, so a plan with one rule sizes as before.
  *
  * @param sizeOf Left out, the size that is written in the rule.
  */
@@ -201,9 +200,8 @@ export function shareSizer(
   if (share === 1) return sizeOf
   const whole = sizeOf ?? entrySize
   return (rule, side, price, view) =>
-    // A hair above, so that a share that gives exactly three contracts does not give two.
-    Math.floor((whole(rule, side, price, view) * share) / CONTRACT + 1e-9) *
-    CONTRACT
+    // A hair above, so that a share that gives exactly 29 hundredths does not give 28.
+    Math.floor(whole(rule, side, price, view) * share + 1e-9)
 }
 
 /**

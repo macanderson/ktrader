@@ -284,6 +284,44 @@ describe("a plan of several strategies", () => {
     ])
   })
 
+  it.each([
+    { what: "the size in the rule", money: null },
+    {
+      what: "the size in the money settings",
+      money: {
+        bankroll: 1_000 * DOLLAR,
+        openedTs: 0,
+        sizing: { kind: "contracts" as const, contracts: 4 },
+        minTrade: 0,
+        maxTrade: null,
+      },
+    },
+  ])(
+    "takes a share above one and a part of a contract as they are, of $what",
+    async ({ money }) => {
+      const desk = bench()
+      const trader = desk.trader("a", { series: SERIES })
+      /** Four contracts a trade. The money settings say the same. */
+      const four = ruleWith({ size: { kind: "contracts", contracts: 4 } })
+      desk.list(bitcoin, ether)
+      desk.quote(bitcoin.ticker, 48, 50)
+      desk.quote(ether.ticker, 48, 50)
+      await desk.arm(four, {
+        ...set(
+          { id: "btc", rule: four, markets: on("BTC15", 2.5) },
+          { id: "eth", rule: four, markets: on("ETH15", 0.04) }
+        ),
+        money,
+      })
+      await desk.run(5_000)
+      const positions: Partial<Record<string, Position>> =
+        trader.state?.account.positions ?? {}
+      // Two and a half times four contracts are ten. A twenty-fifth of four is sixteen hundredths.
+      expect(positions[bitcoin.ticker]?.qty).toBe(10 * CONTRACT)
+      expect(positions[ether.ticker]?.qty).toBe(16)
+    }
+  )
+
   it("lets two strategies trade one market, each with what it bought itself", async () => {
     const desk = bench()
     const trader = desk.trader("a", { series: SERIES })
@@ -579,9 +617,9 @@ describe("a plan of several strategies", () => {
     await desk.arm(TAKE)
     await pass(desk, 6_000, prices[0]!)
     expect(placed(desk)).toHaveLength(1)
-    // Ten contracts a trade, of which the strategy gets a twentieth: less than one.
+    // Ten contracts a trade, of which the strategy gets one in two thousand: half of a hundredth of a contract.
     await desk.control({
-      ...set({ id: "btc", rule: TAKE, markets: on("BTC15", 0.05) }),
+      ...set({ id: "btc", rule: TAKE, markets: on("BTC15", 0.0005) }),
       money: {
         bankroll: 1_000 * DOLLAR,
         openedTs: 0,
@@ -593,12 +631,13 @@ describe("a plan of several strategies", () => {
     await pass(desk, 20_000, prices[0]!)
     const run = trader.state?.run
     expect(run?.legs).toHaveLength(1)
-    // A stake that is too small for one contract buys nothing where the account holds that side.
+    // A stake that is too small for a hundredth buys nothing where the account holds that side.
     expect(placed(desk)).toHaveLength(1)
-    // Where nothing is held, it buys one.
+    // Where nothing is held, it buys one hundredth.
     desk.list(bitcoin, second)
     await pass(desk, 6_000, ...prices)
     expect(placed(desk).slice(1)).toEqual([`${run?.id}-btc-BTC15-2-1`])
+    expect(trader.state?.account.positions[second.ticker]?.qty).toBe(1)
     // What no strategy bought is in no strategy's record.
     expect(Object.keys(trader.state?.parts ?? {})).toEqual([second.ticker])
   })
