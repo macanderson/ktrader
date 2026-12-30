@@ -1,10 +1,9 @@
 /**
  * The list of candidate rules behind its two capabilities (`docs/shepherd.md`, section 3).
  * `candidates_list` reads it, with how the test of each entry stands as the judge last
- * wrote it (`@ktrader/live/candidate-standing`). `candidate_write` asks the owner, and
- * the entry is written down by their yes: an entry is never taken back, and no later
- * candidate has to show less because of it and most have to show more, so it reaches
- * what is already saved (`registry.test.ts`).
+ * wrote it (`@ktrader/live/candidate-standing`). `candidate_write` writes an entry
+ * down at once. An entry is never taken back, no later candidate has to show less because
+ * of it and most have to show more, so it is a change (`registry.test.ts`).
  *
  * Nothing here can assign a rule, start a bot or change what one trades, and nothing
  * here runs the judge or changes a test.
@@ -62,10 +61,7 @@ function told(entry: CandidateEntry) {
     place: entry.place,
     // Null for a time that is none: the list is then shown with its problem.
     written: Math.abs(entry.ts) <= LAST_DATE ? at(entry.ts) : null,
-    by:
-      entry.by.kind === "person"
-        ? "a signed-in person"
-        : `the agent ${entry.by.id}`,
+    by: entry.by.kind === "person" ? "a signed-in person" : "an agent",
     claim: entry.claim,
     // As `strategies_list` and `strategy_read` name it, when the catalog has this very rule.
     strategy: version ? `version:${version.id}` : null,
@@ -140,9 +136,8 @@ const wishOf = (
   series,
   claim,
   line: priceFromCents(lineCents),
-  // Written down by the owner's yes: `approve.ts` is the only caller of `run`
-  // (`boundary.test.ts`).
-  by: { kind: "person", id: viewer.userId },
+  // Only agents come this way (`invoke.ts`), and each works for one account.
+  by: { kind: "agent", id: viewer.userId },
 })
 
 /**

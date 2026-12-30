@@ -1,35 +1,24 @@
 /**
- * What makes it impossible for a program to give the owner's yes: nothing but the two
- * routes that need the owner's own page can reach the code that says it. And every change
- * goes through `carry.ts`, which checks who asks and writes down what came of it.
+ * Every change goes through `invoke.ts` and `carry.ts`, which check who asks and write down
+ * what came of it. Nothing else reaches the code that changes something.
  */
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 
-import { listAll, NAMES } from "@ktrader/capabilities/registry"
+import { listAll } from "@ktrader/capabilities/registry"
 import { expect, it } from "vitest"
 
 const WEB = path.resolve(import.meta.dirname, "..", "..")
 const ROOT = path.resolve(WEB, "..", "..")
 
-/** Who may import `approve.ts`. A new line here lets something else say yes for the owner. */
-const MAY_APPROVE = [
-  // The buttons of a card.
-  "apps/web/app/api/agent/approvals/route.ts",
-  // The owner's own message, read by `@ktrader/capabilities/yes`.
-  "apps/web/server/agent/turn.ts",
-]
 /** Who may import the handlers that change something. */
 const MAY_CHANGE = [
   "apps/web/server/capabilities/carry.ts",
   // Only prepares: the test below reads it.
   "apps/web/server/capabilities/invoke.ts",
 ]
-/** Who may import `carry.ts`: the owner's yes, and an agent's own change. */
-const MAY_CARRY = [
-  "apps/web/server/capabilities/approve.ts",
-  "apps/web/server/capabilities/invoke.ts",
-]
+/** Who may import `carry.ts`. */
+const MAY_CARRY = ["apps/web/server/capabilities/invoke.ts"]
 
 const sources = (
   await Promise.all(
@@ -55,14 +44,8 @@ const texts = new Map(
 const thatMatch = (pattern: RegExp): string[] =>
   [...texts].filter(([, text]) => pattern.test(text)).map(([file]) => file)
 
-it("lets only the owner's page and the owner's message approve", () => {
-  expect(texts.size).toBeGreaterThan(200)
-  expect(thatMatch(/(?:from|import\()\s*"[^"]*\/approve"/).sort()).toEqual(
-    MAY_APPROVE
-  )
-})
-
 it("keeps the changes away from everything else", () => {
+  expect(texts.size).toBeGreaterThan(200)
   expect(thatMatch(/(?:from|import\()\s*"[^"]*\/carry"/).sort()).toEqual(
     MAY_CARRY
   )
@@ -89,33 +72,31 @@ it("keeps the changes away from everything else", () => {
   ])
 })
 
-it("carries out for a program only its own change, and never in the owner's name", () => {
+it("only prepares in the way in, and leaves the rest to carry.ts", () => {
   const invoke = texts.get("apps/web/server/capabilities/invoke.ts") ?? ""
   expect(invoke).toContain("change.prepare(")
   expect(invoke).not.toMatch(/\.run\b|\brun\s*[(}:,]|\btake\b|\bsettle\b/)
   expect(invoke.match(/\bcarry\(/g)).toHaveLength(1)
-  expect(invoke).toContain("by: null")
-  expect(invoke).toContain("asking: false")
-  expect(invoke).not.toContain("personProblem")
 })
 
-it("refuses programs and other sites where an approval is given", () => {
-  for (const file of [
-    "apps/web/app/api/agent/approvals/route.ts",
-    "apps/web/app/api/agent/turn/route.ts",
-  ]) {
-    const text = texts.get(file) ?? ""
-    expect(text, file).toContain('senderOf(request.headers) !== "this_site"')
-    expect(text, file).not.toContain("programs:")
-  }
+it("asks both guards of agents where a change comes in", () => {
+  expect(texts.get("apps/web/server/capabilities/invoke.ts")).toContain(
+    "agentProblem("
+  )
+  // Whatever chooses a strategy asks whether it is one of our best.
+  const runs = texts.get("apps/web/server/capabilities/bot-runs.ts") ?? ""
+  expect(runs.match(/\? notOurBest\(|= notOurBest\(/g)).toHaveLength(4)
 })
 
-it("gives a model no tool that answers a request", () => {
-  for (const { name, effect } of listAll()) {
-    if (/approv|confirm|answer/.test(name)) expect(effect, name).toBe("read")
-    // Whatever a bot is told is a change, so it is written down.
+it("refuses programs and other sites where the owner writes to the agent", () => {
+  const file = "apps/web/app/api/agent/turn/route.ts"
+  const text = texts.get(file) ?? ""
+  expect(text).toContain('senderOf(request.headers) !== "this_site"')
+  expect(text).not.toContain("programs:")
+})
+
+it("writes down whatever a bot is told", () => {
+  for (const { name, effect } of listAll())
     if (name.startsWith("bot_") && effect === "read")
       expect(name).toMatch(/^bot_(status|history|activity)$/)
-  }
-  expect(NAMES).toContain("approvals_list")
 })
