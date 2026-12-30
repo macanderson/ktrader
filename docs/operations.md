@@ -77,14 +77,15 @@ change of the stack or of the address.
 
 ### Prices
 
-| What happens             | What ktrader does                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------------------ |
-| Kraken or Bitstamp stops | The index is estimated from what is left, and the page names the source                    |
-| The official index stops | The estimate takes its place, and the health line says how old the last one is             |
-| The clock is set back    | Prices from before are thrown away, and the difference to Kalshi's clock is measured again |
+| What happens             | What ktrader does                                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kraken or Bitstamp stops | The index is estimated from what is left, and the page names the source                                                                         |
+| The official index stops | The estimate takes its place, and the health line says how old the last one is                                                                  |
+| The clock is set back    | A bot goes by Kalshi's time and trades on. Elsewhere prices from before are thrown away, and the difference to Kalshi's clock is measured again |
 
-Kalshi refuses every signed request whose time is more than 30 seconds off. So a key
-that is suddenly refused can be a wrong clock.
+Kalshi refuses every signed request whose time is more than 30 seconds off. The bots and
+every live connection sign by Kalshi's time. Elsewhere a key that is suddenly refused can
+be a wrong clock.
 
 ### The recorder
 

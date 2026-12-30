@@ -271,4 +271,19 @@ describe("the paper gateway", () => {
     expect(gateway.problem).toBe(null)
     expect(gateway.quietSinceTs).toBe(null)
   })
+
+  it("goes on by a clock that was set back", async () => {
+    const { gateway, orders } = await open()
+    gateway.setBack(40_000)
+    const now = START - 40_000
+    // The time without a price is counted by the clock as it is now.
+    gateway.advance(now + 14_000)
+    expect(gateway.problem).toBe(null)
+    gateway.advance(now + 16_000)
+    expect(gateway.quietSinceTs).toBe(now)
+    const placed = gateway.place(request({ expiresTs: now + 19_000 }))
+    gateway.advance(now + 17_000)
+    expect(await placed).toMatchObject({ status: "filled" })
+    expect(orders.at(-1)).toMatchObject({ createdTs: now + 16_000 })
+  })
 })

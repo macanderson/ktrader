@@ -418,6 +418,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `turns`                                                           | Its newest decisions as numbers, bought or not. In a set each names its strategy (`leg`)               |
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
+| `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500  |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -1252,6 +1253,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
 | `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
+| `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
@@ -1270,23 +1272,16 @@ only.
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) the order is
   refused. The refusal is in the log.
-- **A wrong clock on the bot's computer** does not change the age of a quote or of
-  the official Bitcoin index. The bot dates Kalshi's messages by its own clock:
-  what comes after the answer to a question left Kalshi after the question left the
-  bot. The age is never younger than that proves, and it can come out older by about
-  the time a ping takes there and back. When somebody sets the clock back, no price
-  and no index reading counts until Kalshi answers again, about a second later. The
-  bot's own estimate of the index starts over then too. It is not used while nobody can
-  tell how far the two clocks are apart, as on a line that takes over half a second. When
-  the two clocks differ by a second or more, the log says so once, and so does the
-  live log on the Bot page. Set the clock right then. The time to a market's close
-  is still measured with it. A rule that looks at past prices of a contract or at big
-  orders finds them by Kalshi's time, so with a wrong clock it looks at a moment that
-  is off by as much. On paper a trade fills a waiting order when it is newer than the
-  order, and that compares the two clocks too: paper results from a wrong clock can be
-  too good or too bad.
+- **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
+  the answer left Kalshi after the question left the bot. An age is never younger than that
+  proves, and it can come out older by about the time a ping takes there and back. The
+  bot's own estimate of the index is not used while nobody can tell how far the two
+  clocks are apart, as on a line that takes over half a second.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
-  answers slowly they are too old for the limits, and the order is refused.
+  answers slowly they are too old for the limits, and the order is refused. Nobody
+  compares the clocks then, so the bot goes by its computer's: see "The bot goes by
+  Kalshi's time". The turns, the close of a market and the paper fills of a waiting order
+  are off by as much as that clock is.
 - **Operations on the store.** A running bot saves about twice a minute when
   nothing happens, and once per look in which something does. Reading the
   commands every five seconds is about 17,000 reads a day.
@@ -1363,13 +1358,28 @@ still obeys a stop.` A stop in such a document is obeyed, because the switch is 
 own (`readBotSwitch`). A process that starts in that time decides nothing until it can
 read the commands: it ends no run and starts none.
 
-**A clock that is set back.** The bot waits between its reads of the commands, its saves
-and its signs of life. When the clock of its computer is set back, as a correction of a
-clock that ran ahead does, these waits move back with it (`clockSetBack` in the trader).
-The live log gets one line, `clock_set_back`. A process that waits for another one's lease
-does not go by the end that the lease names alone: a lease that nobody has renewed for a
-whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
-(`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
+**The bot goes by Kalshi's time** (`apps/bot/src/clock.ts`). A market closes and an order
+ends by Kalshi's clock. Each connection to Kalshi measures how far the clock of the bot's
+computer is off (`ConnectionOptions.measure`), and the whole process reads the corrected
+one: turns, ages, orders, signatures, the lease and every date it saves. The first look
+waits up to 5 seconds for the first measurement. After that it makes no difference when
+the computer's clock is set back or leaps ahead: the bot's time runs on by the time that
+passes, a sleep of the computer included. Kalshi refuses a signature that is more than 30
+seconds off, and its refusal says what time it is, so a connection comes about on a
+computer whose clock is hours off too. While the two clocks are half a second or more
+apart, `status.clockGapMs`, the Bot page, the live log (`clock`) and the server's
+`health.json` say so. Nobody has to do anything about it.
+
+**A bot whose time is set back.** Without a key, or when Kalshi said nothing in those 5
+seconds, the bot goes by the computer's clock until it knows better. When that clock is set
+back, or the first measurement shows that it ran ahead, every wait moves back with it:
+`clockSetBack` in the trader and in the gateway, and `withoutFuture` for the pause of a
+rule. The live log gets one line, `clock_set_back`. A process that waits for another one's
+lease does not go by the end that the lease names alone: a lease that nobody has renewed
+for a whole lease time, 90 seconds, has no holder any more, and the waiting process takes
+it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
+Whether a start is new is told by its own date in the books (`usedArmedTs` of the run, see
+`isNewStart` in `saved.ts`), not by whether it is later than the end of the last run.
 
 **A signal log with a line of somebody else.** Nothing may be added to such a log, so the
 run ends and the old files go into a folder of their own, `signals-<time>/`. After years

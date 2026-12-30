@@ -331,7 +331,9 @@ works without the two parameters and while the web app is down. Its trial is not
 What the last round said is in `/var/lib/ktrader-bot/health.json`, without the secret.
 Under `speed` the file also has how late the numbers of each bot's turns were, for the last
 24 hours: `real` and `paper`, null for a bot that has not measured anything. The times are
-in milliseconds, and "How fast it is" in docs/bot.md explains them.
+in milliseconds, and "How fast it is" in docs/bot.md explains them. `clockGapMs` is how many
+milliseconds Kalshi's clock is ahead of the server's, null while they agree. The bots go by
+Kalshi's time, so a gap costs them nothing.
 
 ## New versions
 

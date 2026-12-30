@@ -242,6 +242,7 @@ export function LiveTab({
   hasReport,
   counts,
   speed,
+  clockGapMs,
   commit,
   record,
   failed,
@@ -256,6 +257,8 @@ export function LiveTab({
   counts: BotStatusDetails["counts"]
   /** How late its numbers were. An older bot does not say. */
   speed: BotStatusDetails["speed"]
+  /** How far its computer's clock is off. Undefined while it is right. */
+  clockGapMs: BotStatusDetails["clockGapMs"]
   /** The version that runs on the web, for the command that updates an older bot. */
   commit: string | null
   /** Null until it has been read. */
@@ -282,7 +285,7 @@ export function LiveTab({
       </div>
       <Minutes commit={commit} />
       {hasReport && <TurnsPanel counts={counts} />}
-      {hasReport && <SpeedPanel speed={speed} />}
+      {hasReport && <SpeedPanel speed={speed} clockGapMs={clockGapMs} />}
       <LastResults record={record} failed={failed} onHistory={onHistory} />
     </div>
   )

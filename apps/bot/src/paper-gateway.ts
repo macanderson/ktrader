@@ -40,6 +40,8 @@ export interface PaperGateway extends OrderGateway {
   hear(event: LiveEvent, now: number): void
   /** Lets time pass, so that orders arrive and expire while the stream is quiet. */
   advance(now: number): void
+  /** The clock that tells `now` was set back by `ms`. */
+  setBack(ms: number): void
   /** Since when no prices have arrived. Null while they do. */
   readonly quietSinceTs: number | null
   /** A book without what the bot's paper orders took from prices that it still shows. */
@@ -226,6 +228,12 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
     advance(now) {
       clock = Math.max(clock, now)
       tell(exchange.advance(clock))
+    },
+
+    setBack(ms) {
+      clock -= ms
+      lastPriceTs -= ms
+      exchange.setBack(ms)
     },
   }
 }

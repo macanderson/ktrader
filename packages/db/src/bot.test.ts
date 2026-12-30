@@ -593,6 +593,19 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps how far the computer's clock is off, and does without it when it is no whole number", async () => {
+    const store = memoryStore()
+    await writeBotStatus(store, owner, { ...status, clockGapMs: -600_000 })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      clockGapMs: -600_000,
+    })
+    for (const clockGapMs of ["2 s", 0.5, null]) {
+      await writeBotStatus(store, owner, { ...status, clockGapMs } as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps the night behind the odds of each series, and does without them when they are damaged", async () => {
     const store = memoryStore()
     const nights = { KXBTC15M: Date.UTC(2026, 11, 30), KXETH15M: null }

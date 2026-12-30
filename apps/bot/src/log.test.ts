@@ -44,39 +44,19 @@ describe("what the log says about prices", () => {
 describe("what the log says about the clock", () => {
   it("tells once when it clearly differs from Kalshi's, and once when it is right again", () => {
     const lines: string[] = []
-    const hear = clockNews((level, message, { event }) => {
-      lines.push(`${level} ${event} ${message}`)
-    })
-    const say = (clockGapMs?: number): void => {
-      hear({
-        type: "health",
-        feeds: [
-          {
-            id: "kalshi",
-            label: "Kalshi",
-            state: "live",
-            lastTs: null,
-            delayMs: null,
-            clockGapMs,
-            note: null,
-          },
-        ],
-      })
-    }
-    say(0)
-    say(-900)
-    say(-4_960)
-    say(-4_990)
-    // Nobody can tell after a new connection, which is no news.
-    say()
-    say(-700)
-    say(-200)
-    say(0)
-    say(5_010)
+    let gapMs = 0
+    const hear = clockNews(
+      (level, message, { event }) => {
+        lines.push(`${level} ${event} ${message}`)
+      },
+      () => gapMs
+    )
+    for (gapMs of [0, -400, -4_960, -4_990, -300, -200, 0, 5_010])
+      hear({ type: "health", feeds: [] })
     expect(lines).toEqual([
-      "warn clock This computer's clock is at least 4.9 seconds ahead of Kalshi's, so set it right: the bot measures the time to a market's close with it.",
+      "warn clock This computer's clock is at least 4.9 seconds ahead of Kalshi's. The bot goes by Kalshi's time, so nothing has to be done.",
       "info clock This computer's clock and Kalshi's agree again.",
-      "warn clock This computer's clock is at least 5.0 seconds behind Kalshi's, so set it right: the bot measures the time to a market's close with it.",
+      "warn clock This computer's clock is at least 5.0 seconds behind Kalshi's. The bot goes by Kalshi's time, so nothing has to be done.",
     ])
   })
 })

@@ -430,6 +430,7 @@ export function createHub(options: HubOptions): Hub {
         options.watchExchanges?.({
           onQuote: (quote) => estimator.addQuote(quote),
           exchanges: exchangesFor(of.coin.id, of.coin.exchanges),
+          now: () => clock.now(),
         }) ?? null
       feedTs = clock.now()
       if (options.openFeed) feed = options.openFeed(sink)

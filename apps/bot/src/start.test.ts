@@ -13,6 +13,8 @@ import {
   memoryStore,
   readBotState,
   readBotStatus,
+  readSignals,
+  stopBot,
 } from "@ktrader/db"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
@@ -23,7 +25,7 @@ import type { FiveTimes } from "./order-times"
 import { EXIT, findTradeKey } from "./start"
 import { Trader } from "./trader"
 import type { BotClients } from "./start"
-import { OWNER, ruleWith } from "./testing/bench"
+import { OPEN, OWNER, ruleWith } from "./testing/bench"
 import {
   BITCOIN,
   ETHER,
@@ -366,25 +368,6 @@ describe("the start", () => {
     expect(told().slice(1)).toEqual(["The nightly numbers can be read again."])
   })
 
-  it("says when this computer's clock is wrong", async () => {
-    const bot = processWith({})
-    await bot.settle()
-    const kalshi = {
-      id: "kalshi",
-      label: "Kalshi",
-      state: "live",
-      lastTs: null,
-      delayMs: null,
-      clockGapMs: 5_000,
-      note: null,
-    } as const
-    for (const listener of bot.hub.listeners)
-      listener({ type: "health", feeds: [kalshi] })
-    expect(bot.lines).toContainEqual(
-      expect.objectContaining({ level: "warn", event: "clock" })
-    )
-  })
-
   it("reads the demo exchange with the demo's key when that is allowed", async () => {
     const bot = processWith({
       NODE_ENV: "production",
@@ -480,6 +463,158 @@ describe("the start", () => {
     const bot = await trading({ DATABASE_URL: "postgres://made-up" })
     expect(bot.seen.databases).toBeGreaterThan(0)
   })
+})
+
+describe("the clock of the bot's computer", () => {
+  /** It reads prices. The one for real money is none, or the bot would really call Kalshi. */
+  const KEY = {
+    KALSHI_API_KEY_ID: "one",
+    KALSHI_PRIVATE_KEY: privateKey,
+    KALSHI_TRADE_API_KEY_ID: "one",
+    KALSHI_TRADE_PRIVATE_KEY: "none",
+  }
+  const [MINUTE, HOUR] = [60_000, 3_600_000]
+  /** Buys one contract in every minute that it may. */
+  const BUYS = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    filters: { secondsLeft: { min: 120, max: 840 } },
+  })
+  const start = (bot: Started) =>
+    bot.arm({
+      plan: { kind: "rule", rule: BUYS, counted: false, checksum: null },
+    })
+  /** In which minutes since the open of the market the bot bought, by the dates that it wrote down. */
+  const minutes = async (bot: Started): Promise<number[]> =>
+    (await readSignals(bot.store, OWNER)).flatMap(({ line }) =>
+      line.kind === "signal" ? [Math.floor((line.ts - OPEN) / MINUTE)] : []
+    )
+  /** How many contracts it holds: what it wanted was also sent and filled. */
+  const held = async (bot: Started): Promise<number> =>
+    (openPositions((await bot.state())!.account)[0]?.qty ?? 0) / CONTRACT
+  const status = (bot: Started) => readBotStatus(bot.store, OWNER)
+  /** With a key, on a computer whose clock is wrong. */
+  const wrongFrom = (
+    made: Parameters<typeof processWith>[2],
+    changes: Partial<BotClients> = {}
+  ) =>
+    processWith(
+      KEY,
+      { askIndexList: () => Promise.resolve(null), ...changes },
+      made
+    )
+  const holder = async ({ store }: Started) =>
+    (await readBotState(store, OWNER)).saved?.lease.holder
+
+  it.each([
+    ["set back by ten minutes", -10 * MINUTE],
+    // Longer than the owner's start is good for.
+    ["set ahead by two hours", 2 * HOUR],
+  ])(
+    "costs no order and ends no run when it is %s",
+    async (_words, aheadMs) => {
+      const bot = processWith({})
+      await start(bot)
+      await bot.run(150_000)
+      expect(await minutes(bot)).toEqual([1, 2, 3])
+      const before = await bot.state()
+      bot.computer.aheadMs = aheadMs
+      // Until a connection has compared the clocks again, and after that.
+      await bot.run(90_000)
+      bot.compareClocks()
+      await bot.run(90_000)
+      expect(await minutes(bot)).toEqual([1, 2, 3, 4, 5, 6])
+      expect(await held(bot)).toBe(6)
+      const after = await bot.state()
+      expect(after?.run).toMatchObject({ id: before?.run?.id, endedTs: null })
+      expect(bot.events()).not.toContain("clock_set_back")
+      // A stop by the owner is dated by a clock that is right, and obeyed at once.
+      await stopBot(bot.store, OWNER, bot.now())
+      await bot.run(5_000)
+      expect((await bot.state())?.run?.stopReason).toBe("stopped_by_owner")
+    }
+  )
+
+  it.each([
+    ["2 seconds behind", -2_000],
+    ["2 seconds ahead", 2_000],
+    ["10 minutes behind", -10 * MINUTE],
+    ["10 minutes ahead", 10 * MINUTE],
+  ])(
+    "costs no order when it is %s from the start, and the status and the log say so",
+    async (_words, aheadMs) => {
+      const bot = wrongFrom({ aheadMs })
+      await start(bot)
+      await bot.run(1_000)
+      bot.compareClocks()
+      await bot.run(200_000)
+      expect(await minutes(bot)).toEqual([1, 2, 3, 4])
+      expect(await held(bot)).toBe(4)
+      expect((await bot.state())?.run?.endedTs).toBeNull()
+      expect(await status(bot)).toMatchObject({
+        state: "running",
+        clockGapMs: -aheadMs,
+      })
+      expect(bot.lines).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          event: "clock",
+          message: expect.stringMatching(
+            aheadMs < 0 ? /seconds behind/ : /seconds ahead of/
+          ) as string,
+        })
+      )
+      // Somebody puts it right.
+      bot.computer.aheadMs = 0
+      await bot.run(61_000)
+      expect(await minutes(bot)).toEqual([1, 2, 3, 4, 5])
+      expect((await status(bot))?.clockGapMs).toBeUndefined()
+    }
+  )
+
+  it("does not take a lease that still runs: the first look waits for Kalshi's time", async () => {
+    const other = processWith({})
+    await other.run(1_000)
+    const theirs = await holder(other)
+    const bot = wrongFrom(
+      { aheadMs: 10 * MINUTE, isCompared: false },
+      { openDocuments: () => other.store }
+    )
+    await bot.run(4_000)
+    expect(bot.events()).not.toContain("lease_taken")
+    bot.compareClocks()
+    await bot.run(4_000)
+    expect(bot.events()).toContain("lease_waiting")
+    expect(await holder(other)).toBe(theirs)
+  })
+
+  it("looks after 5 seconds in any case, by the only clock that there is", async () => {
+    const bot = wrongFrom({ isCompared: false })
+    await bot.run(4_750)
+    expect(bot.events()).not.toContain("lease_taken")
+    await bot.run(500)
+    expect(bot.events()).toContain("lease_taken")
+  })
+
+  it.each([
+    // The first purchase is dated by the wrong clock.
+    ["ahead", 10 * MINUTE, [11, 2, 3, 4]],
+    // By that clock the market was not open yet.
+    ["behind", -10 * MINUTE, [2, 3, 4]],
+  ])(
+    "goes on in the next minute when it ran %s, nobody could tell, and it is put right",
+    async (_way, aheadMs, bought) => {
+      const bot = processWith({}, {}, { aheadMs, isCompared: false })
+      await start(bot)
+      await bot.run(6_000)
+      bot.computer.aheadMs = 0
+      await bot.run(200_000)
+      expect(bot.events().includes("clock_set_back")).toBe(aheadMs > 0)
+      expect(await minutes(bot)).toEqual(bought)
+      expect(await held(bot)).toBe(bought.length)
+      expect((await bot.state())?.run?.endedTs).toBeNull()
+    }
+  )
 })
 
 describe("a refusal to start", () => {

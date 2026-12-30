@@ -59,6 +59,7 @@ import type {
   Order,
   OrderGateway,
   OrderRequest,
+  Permission,
   Position,
   Price,
   Quote,
@@ -199,6 +200,7 @@ import {
   bidOverTs,
   sinceTurn,
   stepRule,
+  withoutFuture,
 } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { turnsOf } from "@ktrader/core/sim/turn-reading"
@@ -258,6 +260,7 @@ import {
   withUnbooked,
 } from "./books"
 import { CashWatch } from "./cash"
+import { CLOCK_GAP_MS } from "./clock"
 import type { RunGain } from "./books"
 import {
   forgetEdge,
@@ -294,6 +297,7 @@ import { recordWith } from "./paper-record"
 import {
   booksOf,
   gainOfRun,
+  isNewStart,
   nextSizes,
   runIdOf,
   shardOf,
@@ -310,8 +314,9 @@ export interface Venue {
   gateway: OrderGateway
   /** For a gateway that fills on paper: the live stream. */
   hear?(event: LiveEvent, now: number): void
-  /** For a gateway without a clock: the time. */
+  /** For a gateway without a clock: the time, and by how much it was set back. */
   advance?(now: number): void
+  setBack?(ms: number): void
   /** For a gateway that goes by the live stream: since when it shows no prices. Null while it does. */
   quietSinceTs?(): number | null
   /** For a gateway that fills on paper: a book without what the bot's orders took of it. A real book shows that by itself. */
@@ -456,6 +461,8 @@ export interface TraderOptions {
   saveHistory?: (history: BotHistory) => Promise<void>
   /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
   indexes?: () => string | null
+  /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
+  clockGapMs?: () => number
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -623,6 +630,7 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     shift: { ...status.shift, leaseUntil: 0 },
     positionsCheckedTs: status.positionsCheckedTs == null ? null : 0,
     prices: status.prices && { source: status.prices.source },
+    clockGapMs: Math.sign(status.clockGapMs ?? 0),
   })
 
 /** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
@@ -988,12 +996,14 @@ export class Trader {
     if (this.apartSince !== null) this.apartSince -= ms
     if (this.differedAt !== null) this.differedAt -= ms
     if (this.positionsCheckedTs !== null) this.positionsCheckedTs -= ms
+    if (this.lastPriceTs !== null) this.lastPriceTs -= ms
     if (this.leaseSeen) this.leaseSeen.since -= ms
     for (const [what, at] of this.asked) this.asked.set(what, at - ms)
     for (const [ticker, at] of this.lastFillAt)
       this.lastFillAt.set(ticker, at - ms)
     this.unsent = this.unsent.map((one) => ({ ...one, since: one.since - ms }))
     this.held = this.held.map((one) => ({ ...one, since: one.since - ms }))
+    this.venue?.setBack?.(ms)
     // A correction of a few milliseconds happens all the time and is not worth a line.
     if (ms >= 1_000)
       this.say(
@@ -2478,14 +2488,17 @@ export class Trader {
     const { draft, now, limits, lost } = look
     const { switches } = this.options
     const { control } = this
-    const { run } = draft
+    let { run } = draft
     this.blocked = null
     this.isComingBack = false
     const wasClosingOnly = this.closingOnly
     this.closingOnly = null
 
     if (run?.endedTs === null) {
-      const allowed = permission(control, switches, 0, now)
+      // The run goes by this start already, so it is past, whatever its date says: the clock may have been set back since.
+      const isKnown = run.armedTs === control.armedTs
+      const armedTs = Math.min(control.armedTs, isKnown ? now : Infinity)
+      const allowed = permission({ ...control, armedTs }, switches, 0, now)
       const { plan } = control
       const doubt = openOrders(draft.ledger).find((order) =>
         isHopeless(order, now, this.timing)
@@ -2497,6 +2510,7 @@ export class Trader {
           allowed.stop ?? "stopped_by_owner",
           allowed.reason
         )
+      if (!isKnown) run = draft.run = { ...run, armedTs: control.armedTs }
       if (!plan) return
       if (control.mode !== run.mode)
         return this.replaceRun(
@@ -2554,7 +2568,7 @@ export class Trader {
       else this.alarm = look.mismatch
     }
     if (this.phase !== "holding") return
-    if (!permission(control, switches, lastEndOf(run), now).ok) return
+    if (!this.mayStart(run, now).ok) return
     const { plan } = control
     if (!plan || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
@@ -2638,6 +2652,7 @@ export class Trader {
       limits,
       limitsKey: limitSettings(this.control),
       behaviour,
+      armedTs: this.control.armedTs,
       ...(tenths && { tenths }),
       ...(legs && { legs }),
       ...(last?.comeback && { cameBackAfter: last.comeback.tries }),
@@ -2742,6 +2757,7 @@ export class Trader {
       endedTs: now,
       stopReason: reason,
       note,
+      usedArmedTs: this.control.armedTs,
       ...(comesBack && { comeback: this.firstComeback(run, now) }),
     }
     look.hasNews = true
@@ -3154,9 +3170,10 @@ export class Trader {
     quoteAgeMs: number
   ): OrderContext {
     const { draft, now, limits, lost } = look
+    // One that is dated in the future left before the clock was set back.
     const sentTimes = Object.values(draft.ledger)
       .map(({ order }) => order.createdTs)
-      .filter((ts) => ts > now - 60_000)
+      .filter((ts) => ts > now - 60_000 && ts <= now)
     const { account } = draft
     const most = this.cash.most(now)
     return {
@@ -3432,7 +3449,9 @@ export class Trader {
       const memory = ruleKey(leg.id, ticker)
       // The account holds one position on a market for all strategies together, and for a person who trades there by hand.
       const held = draft.account.positions[ticker] ?? flatPosition(ticker)
-      const before = draft.rules[memory] ?? NEW_RULE_STATE
+      const saved = draft.rules[memory] ?? NEW_RULE_STATE
+      const before = withoutFuture(rule, saved, view)
+      if (before !== saved) draft.rules = { ...draft.rules, [memory]: before }
       // No order can go to that market, or nobody vouches for the price of its coin right now. What is held there can still be sold.
       const hindrance = this.isOutOfReach(draft, spec)
         ? "exchange"
@@ -3862,7 +3881,7 @@ export class Trader {
       this.phase !== "holding" ||
       this.venueState !== "ready" ||
       // It goes on, with another strategy or by itself after an end over something it could not know. That is no stop, so what it holds stays.
-      permission(this.control, this.options.switches, lastEndOf(run), now).ok
+      this.mayStart(run, now).ok
     )
       return
     for (const position of openPositions(draft.account)) {
@@ -4619,7 +4638,13 @@ export class Trader {
 
   /* Status */
 
-  private stateOf(saved: BotSaved, now: number): BotState {
+  /** Whether the owner's commands let a run start that comes after `last`. */
+  private mayStart(last: TradedRun | null, now: number): Permission {
+    const { control, options } = this
+    return permission(control, options.switches, lastEndOf(last, control), now)
+  }
+
+  private stateOf(saved: Books, now: number): BotState {
     const { run } = saved
     const isReady = this.venueState === "ready"
     if (run?.endedTs === null) {
@@ -4632,10 +4657,8 @@ export class Trader {
     )
     if (isCanceling) return "stopping"
     // Armed, and only the place to trade is missing.
-    const { switches } = this.options
     const wants =
-      permission(this.control, switches, lastEndOf(run), now).ok &&
-      planProblem(this.control.plan) === null
+      this.mayStart(run, now).ok && planProblem(this.control.plan) === null
     if (wants)
       return this.blocked === null || this.blocked === ACCOUNT_WAITS
         ? "starting"
@@ -4675,8 +4698,7 @@ export class Trader {
         return why === null ? words : `${sentence(words)} ${why}`
       }
       case "off": {
-        const { switches } = this.options
-        const allowed = permission(this.control, switches, lastEndOf(run), now)
+        const allowed = this.mayStart(run, now)
         if (allowed.ok) return planProblem(this.control.plan) ?? "Starting."
         // An arm that is older than the end of the last run: why that run ended says more.
         return (allowed.stop === null && run?.note) || allowed.reason
@@ -4726,6 +4748,7 @@ export class Trader {
 
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
+    const clockGapMs = this.options.clockGapMs?.() ?? 0
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
     const [first] = signals.outbox
@@ -4813,6 +4836,7 @@ export class Trader {
       turns: this.decided,
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
+      ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
     }
   }
 
@@ -4972,12 +4996,17 @@ const accountAsked = ({
   mode === "paper" ? money : null
 
 /**
- * When the last run ended, for `permission`: an arm from before that starts no new
- * one. 0 when the run only made room for another strategy, or ended over something
- * the bot could not know: then the next one needs no new arm.
+ * What `permission` compares the date of the arm with: 0 for one that may start a run
+ * after `last`, Infinity for one that may not. No new arm is needed after a run that only
+ * made room for another strategy, or that ended over something the bot could not know.
  */
-const lastEndOf = (run: TradedRun | null): number =>
-  run === null || run.isReplaced || run.comeback ? 0 : (run.endedTs ?? 0)
+const lastEndOf = (
+  last: TradedRun | null,
+  { armedTs }: Pick<BotControl, "armedTs">
+): number =>
+  last === null || last.isReplaced || last.comeback || isNewStart(last, armedTs)
+    ? 0
+    : Infinity
 
 /** "1st", "2nd", "3rd", "4th", "11th", "22nd". */
 const nth = (count: number): string => {

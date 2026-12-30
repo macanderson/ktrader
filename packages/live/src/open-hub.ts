@@ -7,6 +7,7 @@ import type { Agent } from "node:http"
 
 import { createBudget } from "@ktrader/kalshi/budget"
 import type { TokenBudget } from "@ktrader/kalshi/budget"
+import type { ClockMeasure } from "@ktrader/kalshi/connection"
 import { BITCOIN_15M, seriesWith } from "@ktrader/kalshi/coins"
 import { LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { KalshiHosts } from "@ktrader/kalshi/hosts"
@@ -91,6 +92,8 @@ export interface OpenHubOptions
   hosts?: KalshiHosts
   /** The allowance of requests: `hubBudget`. One of its own unless given. */
   budget?: TokenBudget
+  /** For a `clock` that goes by Kalshi's time: how the connection corrects it. See `ConnectionOptions.measure`. */
+  measure?: ClockMeasure
   /** Both are for networks that need a proxy. */
   agent?: Agent
   fetch?: typeof globalThis.fetch
@@ -103,6 +106,7 @@ export function openHub(options: OpenHubOptions): Hub {
     agent,
     fetch,
     budget,
+    measure,
     ...rest
   } = options
   const { clock = systemClock, of = BITCOIN_15M } = options
@@ -130,6 +134,7 @@ export function openHub(options: OpenHubOptions): Hub {
     url: hosts.socket,
     agent,
     now,
+    measure,
     // The coin's own index, and the news of this series and nothing else.
     index: of.coin.index,
     series: seriesWith(of),

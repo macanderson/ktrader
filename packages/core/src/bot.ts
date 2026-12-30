@@ -896,6 +896,8 @@ export interface BotStatusDetails {
   counts?: TurnReport
   /** How late the numbers were that its turns were decided on, for the last day. */
   speed?: SpeedReport
+  /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
+  clockGapMs?: number
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */

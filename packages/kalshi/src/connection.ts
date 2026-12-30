@@ -80,8 +80,8 @@ export interface LineEvents {
   /** Kalshi's answer to our own ping, with the text we sent. */
   onPong: (text: string) => void
   onMessage: (text: string) => void
-  /** The end, once. With the status when Kalshi turned the line down. */
-  onClose: (refusal: number | null) => void
+  /** The end, once. With the status when Kalshi turned the line down, and the time that its answer gives, to the second. */
+  onClose: (refusal: number | null, theirTs?: number | null) => void
 }
 
 /**
@@ -119,7 +119,16 @@ export interface DialOptions {
   credentials: KalshiCredentials
   /** For networks that need a proxy. */
   agent?: Agent
+  /** What Kalshi's clock shows, as well as we know. */
   now: () => number
+}
+
+/** For a caller that goes by Kalshi's time: its clock without that correction, and where to say how large it has to be. */
+export interface ClockMeasure {
+  /** The caller's `now` before it was corrected. It may never go back. */
+  base: () => number
+  /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. */
+  set: (ms: number) => void
 }
 
 /** Opens a signed line to Kalshi's socket. */
@@ -128,6 +137,7 @@ export function dialKalshi(
   events: LineEvents
 ): Line {
   let refusal: number | null = null
+  let theirTs: number | null = null
   const socket = new WebSocket(url, {
     // Signed right before dialing: Kalshi turns down a signature older than 30 seconds.
     headers: authHeaders(credentials, "GET", SOCKET_SIGN_PATH, now()),
@@ -146,12 +156,13 @@ export function dialKalshi(
   })
   socket.on("unexpected-response", (_request, response) => {
     refusal = response.statusCode ?? 0
+    theirTs = Date.parse(response.headers.date ?? "") || null
     socket.terminate()
   })
   // Always followed by "close", which does the work.
   socket.on("error", () => undefined)
   socket.on("close", () => {
-    events.onClose(refusal)
+    events.onClose(refusal, theirTs)
   })
   return {
     send: (text) => {
@@ -173,6 +184,8 @@ export interface ConnectionOptions {
   /** For networks that need a proxy. */
   agent?: Agent
   now?: () => number
+  /** Moves the caller's clock to Kalshi's time. Left out, `now` is only compared with it. */
+  measure?: ClockMeasure
   /** From 0 up to 1, for the pauses. The real thing unless told otherwise. */
   random?: () => number
   /** Kalshi's socket at `url` unless told otherwise. */
@@ -266,6 +279,8 @@ const DRIFT = 0.001
 const LEAP_MS = 1_000
 /** With more doubt than this about the difference between the clocks, nobody can say that they agree. */
 const DOUBT_MS = 500
+/** The time in the answer to a refused line has no milliseconds, and it took a while to get here. A clock that is off by more than this is wrong. */
+const TOLD_MS = 5_000
 /** The line is given up after three commands without an answer, so there are never more to remember. */
 const UNANSWERED_KEPT = 3
 
@@ -277,12 +292,16 @@ interface Limit {
 
 export class Connection {
   isOpen = false
-  /** When the last message or ping arrived. */
-  heardTs: number | null = null
   /** When Kalshi sent the last message on this connection, by its own clock. Null when it did not say. */
   sentTs: number | null = null
   /** Why the last attempt failed, as one sentence. */
   problem: string | null = null
+  /**
+   * Our own clock, by which everything in here is dated. With `measure` it is the one
+   * without the correction: on a corrected clock each measurement would find only what
+   * the last one left over, and undo it. What the caller gets to see is dated by the
+   * caller's clock: see `shift`.
+   */
   private readonly now: () => number
   private readonly random: () => number
   private readonly dial: Dial
@@ -301,8 +320,13 @@ export class Connection {
   private asked: { text: string; ts: number } | null = null
   /** The latest moment that an answered ping vouches for, by Kalshi's clock where it says the time. */
   private pongTs: number | null = null
-  /** The latest time that our own clock has shown. */
+  /** When the last message or ping arrived, by our own clock. */
+  private heard: number | null = null
+  /** How far Kalshi's clock is ahead of ours by the answer to a refused line. Null when that is no news. */
+  private toldAhead: number | null = null
+  /** The latest time that our own clock has shown, and the caller's. */
   private lastNow = -Infinity
+  private lastShown = -Infinity
   /** When the last question left that Kalshi has answered: a ping, a command, or the call that opened this line. By our clock. */
   private answeredTs: number | null = null
   /** The least that Kalshi's clock is ahead of ours: no message arrives before it was sent. */
@@ -310,8 +334,7 @@ export class Connection {
   /** The most that it can be ahead: no answer leaves before the question was asked. */
   private mostAhead: Limit | null = null
   /**
-   * Up to when everything Kalshi sent has arrived, by our own clock, and never
-   * later than what is proven. This is what the age of a price is counted from.
+   * `provenTs` by our own clock.
    *
    * One message cannot tell a wrong clock from a long way here. A question can:
    * whatever arrives after its answer left Kalshi after the question left us.
@@ -319,7 +342,7 @@ export class Connection {
    * minus the time of the question, and with that every later message gets a
    * date by our clock that is never too late. Null while nothing is proven.
    */
-  provenTs: number | null = null
+  private proven: number | null = null
   /** How often our clock was set back. Whatever was dated by it before then has no date any more. */
   setBacks = 0
   /** Between Kalshi's clock when it sent a message and ours when it came, for the latest ones. Below zero when our clock is behind. */
@@ -328,9 +351,11 @@ export class Connection {
   private stopRetrying: (() => void) | undefined
 
   constructor(private readonly options: ConnectionOptions) {
-    const read = options.now ?? Date.now
+    const { measure } = options
+    const read = measure?.base ?? options.now ?? Date.now
     this.now = () => {
       const now = read()
+      if (measure) this.noteShown()
       if (now < this.lastNow) this.clockSetBack(this.lastNow - now)
       // It was set forward, or this computer slept. Proven times from before then seem older than they are, never younger.
       else if (this.isOpen && now - this.lastNow > LEAP_MS) this.forgetGap()
@@ -340,7 +365,8 @@ export class Connection {
     this.random = options.random ?? (() => Math.random())
     this.dial =
       options.dial ??
-      ((events) => dialKalshi({ ...options, now: this.now }, events))
+      ((events) =>
+        dialKalshi({ ...options, now: () => this.theirNow() }, events))
     this.timers = options.timers ?? REAL_TIMERS
     this.timing = { ...TIMING, ...options.timing }
     this.subscriptions = new Map(
@@ -389,11 +415,34 @@ export class Connection {
    * behind, 0 when the two may agree. Null while nobody can tell.
    */
   get clockGapMs(): number | null {
-    const gap = this.gap()
-    if (!gap) return null
-    return gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS
-      ? null
-      : gap.ms
+    const ms = this.clearGap()
+    return ms === null ? null : ms - this.shift
+  }
+
+  /** When the last message or ping arrived. */
+  get heardTs(): number | null {
+    return this.heard === null ? null : this.heard + this.shift
+  }
+
+  /**
+   * Up to when everything Kalshi sent has arrived, by the clock of the caller, and
+   * never later than what is proven. This is what the age of a price is counted from.
+   * Null while nothing is proven.
+   */
+  get provenTs(): number | null {
+    return this.proven === null ? null : this.proven + this.shift
+  }
+
+  /** How far the caller's clock is ahead of ours. */
+  private get shift(): number {
+    const { measure, now } = this.options
+    return measure && now ? now() - measure.base() : 0
+  }
+
+  /** What Kalshi's clock shows, as well as we know. */
+  private theirNow(): number {
+    const now = this.now()
+    return now + (this.toldAhead ?? this.gap()?.ms ?? this.shift)
   }
 
   /**
@@ -404,7 +453,7 @@ export class Connection {
     // Notices first when our clock was changed, because then nothing is known.
     this.now()
     const { mostAhead } = this
-    return mostAhead && theirTs - mostAhead.ms - this.slackMs
+    return mostAhead && theirTs - mostAhead.ms - this.slackMs + this.shift
   }
 
   /** How far the clocks may have drifted since they were last compared. A `ping` makes a new comparison possible. */
@@ -421,15 +470,26 @@ export class Connection {
     return { ms: Math.max(least, Math.min(most, 0)), doubt: most - least }
   }
 
+  /** The same when it says something. Null when the clocks may agree and may also be far apart. */
+  private clearGap(): number | null {
+    const gap = this.gap()
+    const isDoubtful =
+      !gap || (gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS)
+    return isDoubtful ? null : gap.ms
+  }
+
   /**
    * Up to when everything Kalshi sent has arrived, by its own clock where it
    * says the time. A message moves this on, and so does the answer to a `ping`.
    * Null before the first connection.
    */
   get asOfTs(): number | null {
-    const { sentTs, heardTs, pongTs } = this
-    const saidTs = sentTs ?? heardTs
-    return saidTs === null ? null : Math.max(saidTs, pongTs ?? -Infinity)
+    const { sentTs, heard, pongTs } = this
+    const saidTs = sentTs ?? heard
+    if (saidTs === null) return null
+    // As long as Kalshi says no time, both are by our own clock.
+    const moved = sentTs === null ? this.shift : 0
+    return Math.max(saidTs, pongTs ?? -Infinity) + moved
   }
 
   /**
@@ -493,11 +553,11 @@ export class Connection {
         this.isOpen = true
         this.refusals = 0
         this.problem = null
-        this.sentTs = this.pongTs = this.asked = null
+        this.sentTs = this.pongTs = this.asked = this.toldAhead = null
         this.forgetGap()
-        this.openedTs = this.heardTs = this.now()
+        this.openedTs = this.heard = this.now()
         // Nothing can come over a line before it was dialed, unless the clock was set back since.
-        this.provenTs = this.answeredTs =
+        this.proven = this.answeredTs =
           dialedTs <= this.openedTs ? dialedTs : null
         this.stopTicking = this.timers.every(this.timing.tickMs, () => {
           this.tick()
@@ -505,7 +565,7 @@ export class Connection {
         this.tick()
       },
       onPing: () => {
-        this.heardTs = this.now()
+        this.heard = this.now()
       },
       onPong: (text) => {
         if (this.line === line) this.answered(text)
@@ -514,11 +574,25 @@ export class Connection {
         // Several messages arrive in one piece, and handling one of them may have stopped us.
         if (this.line === line) this.receive(text)
       },
-      onClose: (refusal) => {
-        if (this.line === line) this.closed(refusal)
+      onClose: (refusal, theirTs = null) => {
+        if (this.line !== line) return
+        if (refusal !== null && theirTs !== null) this.told(theirTs)
+        this.closed(refusal)
       },
     })
     this.line = line
+  }
+
+  /**
+   * Kalshi turned the line down and said what time it is. It takes no signature that is
+   * more than half a minute off, so on a computer whose clock is, this is the only way to
+   * ever get a line.
+   */
+  private told(theirTs: number): void {
+    const known = this.theirNow()
+    const now = this.now()
+    if (Math.abs(theirTs - known) > TOLD_MS) this.toldAhead = theirTs - now
+    this.options.measure?.set(this.toldAhead ?? known - now)
   }
 
   /** Nothing carries over to the next connection: not the subscriptions, not the numbering. */
@@ -568,7 +642,7 @@ export class Connection {
 
   private tick(): void {
     const now = this.now()
-    if (now - (this.heardTs ?? now) > this.timing.silenceMs) {
+    if (now - (this.heard ?? now) > this.timing.silenceMs) {
       this.line?.cut()
       return
     }
@@ -687,10 +761,10 @@ export class Connection {
   /** Everything that Kalshi sent before `ts` has arrived, and whatever comes from now on left it later. By our clock. */
   private vouch(ts: number): void {
     this.answeredTs = Math.max(ts, this.answeredTs ?? -Infinity)
-    this.provenTs = Math.max(ts, this.provenTs ?? -Infinity)
+    this.proven = Math.max(ts, this.proven ?? -Infinity)
   }
 
-  /** Dates a message by our clock. `sentTs` is Kalshi's word on when it left, `heardTs` when it came. */
+  /** Dates a message by our clock, and corrects the caller's. `sentTs` is Kalshi's word on when it left, `heardTs` when it came. */
   private compareClocks(sentTs: number, heardTs: number): void {
     const { answeredTs } = this
     /** How far a limit may have moved since it was found. */
@@ -717,7 +791,16 @@ export class Connection {
     }
     if (!this.mostAhead) return
     const ts = sentTs - this.mostAhead.ms - drift(this.mostAhead)
-    this.provenTs = Math.max(ts, this.provenTs ?? -Infinity)
+    this.proven = Math.max(ts, this.proven ?? -Infinity)
+    const ahead = this.clearGap()
+    if (ahead !== null) this.options.measure?.set(ahead)
+  }
+
+  /** The caller's clock goes back when the last correction of it was too large. */
+  private noteShown(): void {
+    const shown = this.options.now?.() ?? 0
+    if (shown < this.lastShown) this.setBacks += 1
+    this.lastShown = shown
   }
 
   /** What was known about the difference between the clocks no longer holds. */
@@ -733,11 +816,11 @@ export class Connection {
    */
   private clockSetBack(ms: number): void {
     this.setBacks += 1
-    this.provenTs = this.answeredTs = this.asked = null
+    this.proven = this.answeredTs = this.asked = null
     this.forgetGap()
     // As long as Kalshi says no time, this one is ours too.
     if (this.sentTs === null) this.pongTs = null
-    if (this.heardTs !== null) this.heardTs -= ms
+    if (this.heard !== null) this.heard -= ms
     this.openedTs -= ms
     for (const subscription of this.subscriptions.values()) {
       const { command, waiting } = subscription
@@ -750,7 +833,7 @@ export class Connection {
   }
 
   private receive(text: string): void {
-    this.heardTs = this.now()
+    this.heard = this.now()
     let frame: Frame
     try {
       frame = readFrame(text)
@@ -767,7 +850,7 @@ export class Connection {
       // Until now the only clock was ours, and what it said does not compare.
       if (this.sentTs === null) this.pongTs = null
       this.sentTs = frame.sentTs
-      this.compareClocks(frame.sentTs, this.heardTs)
+      this.compareClocks(frame.sentTs, this.heard)
     }
     const owner = [...this.subscriptions.values()].find(
       ({ sid, command, strays }) =>

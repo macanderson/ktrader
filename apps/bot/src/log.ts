@@ -6,6 +6,7 @@
  */
 import type { LiveEvent } from "@ktrader/core"
 
+import { CLOCK_GAP_MS } from "./clock"
 import type { FiveTimes } from "./order-times"
 import { redact } from "./redact"
 
@@ -147,27 +148,31 @@ export function priceNews(log: Log): (event: LiveEvent) => void {
   }
 }
 
-/** Clocks that differ by more than this clearly differ. A gap has to shrink to half of it before they agree again. */
-const CLOCK_GAP_MS = 1_000
-
-/** Says when this computer's clock and Kalshi's clearly differ, and when they agree again, each time once. */
-export function clockNews(log: Log): (event: LiveEvent) => void {
+/**
+ * Says when this computer's clock and Kalshi's clearly differ, and when they agree again,
+ * each time once. The gap has to shrink to half of `CLOCK_GAP_MS` before they do.
+ *
+ * @param gapMs `KalshiClock.gapMs`. The hubs run on the corrected clock, so they see no gap.
+ */
+export function clockNews(
+  log: Log,
+  gapMs: () => number
+): (event: LiveEvent) => void {
   /** Which way the clock was wrong when we last said so. */
   let told: "ahead of" | "behind" | null = null
   return (event) => {
     if (event.type !== "health") return
-    const gapMs = event.feeds.find(({ id }) => id === "kalshi")?.clockGapMs
-    if (gapMs === undefined) return
-    const size = Math.abs(gapMs)
+    const gap = gapMs()
+    const size = Math.abs(gap)
     if (size >= CLOCK_GAP_MS) {
-      const way = gapMs > 0 ? "behind" : "ahead of"
+      const way = gap > 0 ? "behind" : "ahead of"
       if (way === told) return
       told = way
       // Rounded down, because it is the least that the clocks differ.
       const seconds = (Math.floor(size / 100) / 10).toFixed(1)
       log(
         "warn",
-        `This computer's clock is at least ${seconds} seconds ${way} Kalshi's, so set it right: the bot measures the time to a market's close with it.`,
+        `This computer's clock is at least ${seconds} seconds ${way} Kalshi's. The bot goes by Kalshi's time, so nothing has to be done.`,
         { event: "clock" }
       )
     } else if (told !== null && size <= CLOCK_GAP_MS / 2) {

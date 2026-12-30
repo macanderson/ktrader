@@ -43,8 +43,10 @@ export class ActivityLog {
   /** Saves new lines when it is time to. */
   flush(now: number): Promise<void> {
     if (this.saving) return this.saving
-    if (this.fresh.length === 0 || now - this.triedAt < SAVE_EVERY_MS)
-      return Promise.resolve()
+    const sinceMs = now - this.triedAt
+    // Below zero once the clock was set back. The old time is nothing to wait for.
+    const isEarly = sinceMs >= 0 && sinceMs < SAVE_EVERY_MS
+    if (this.fresh.length === 0 || isEarly) return Promise.resolve()
     this.triedAt = now
     return this.start()
   }
