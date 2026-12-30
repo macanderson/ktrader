@@ -360,8 +360,8 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   up the whole stake there.
 - **A signal without an order counts too**, when it was a loss limit, the smallest trade, or
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
-  to the result. A signal that failed for another reason, such as an old price, does not
-  count.
+  to the result. For a rule that bids first that is the price of the offer, as if nobody had
+  met its bid. A signal that failed for another reason, such as an old price, does not count.
 - **What is measured** is each strategy by itself, on paper and with real money apart, and
   only the bot's own orders. A market whose position the books took from the exchange is
   left out. Strategies that differ in their size alone share one measure.

@@ -383,6 +383,16 @@ describe("an account that trades a rule", () => {
           },
         },
       })
+      // One that bids first has as many, at the same price.
+      const bidsFirst: Rule = {
+        ...EVERY_TURN,
+        order: { kind: "take", maxSlippage: 0, bidFirst: 5 },
+      }
+      expect(trade(bidsFirst, [sixty()], poor)).toMatchObject({
+        trades: 0,
+        skipped: 13,
+        edge: trade(EVERY_TURN, [sixty()], poor).edge,
+      })
       // A rule that asks again at every look has one signal.
       expect(
         trade(BY_ODDS, [sixty({ result: "no" })], poor).edge?.reading

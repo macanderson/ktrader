@@ -348,6 +348,12 @@ export function bidOverTs(
     : attempt.ts + wait
 }
 
+/** Whether the bid that began the turn under way has bought something. */
+export const hasBidBought = (
+  { attempt }: Pick<RuleState, "attempt">,
+  { position }: Pick<MarketView, "position">
+): boolean => attempt?.from !== undefined && attempt.from !== position.qty
+
 /**
  * The bid that goes first, in place of `take`: as many contracts, at the best bid
  * for that side or one price step below its offer (`bidAt`), for as long as the rule

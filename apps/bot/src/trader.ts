@@ -210,6 +210,7 @@ import {
   NEW_RULE_STATE,
   TURN_MS,
   bidOverTs,
+  hasBidBought,
   sinceTurn,
   stepRule,
   withoutFuture,
@@ -283,7 +284,9 @@ import {
   noteRounding,
   noteUnbought,
   settleEdge,
+  unnoteUnbought,
 } from "./edge"
+import type { UnboughtSignal } from "./edge"
 import { hoursOf, lookAtHour, lyingOnHour, ordersOnHour } from "./ladder-hour"
 import type { MarketLook } from "./ladder-hour"
 import {
@@ -698,6 +701,22 @@ const turnOf = (
   now: number
 ): number | null =>
   every === undefined ? null : now - sinceTurn(every * 1_000, closeTs, now)
+
+/** What names a signal in the measure of the edge: its turn, or its side for a rule that does not buy in turns. */
+function signalName(
+  { mode }: Pick<TradedRun, "mode">,
+  { id: leg, rule }: TradedLeg,
+  spec: MarketSpec,
+  side: Side,
+  now: number
+): Pick<UnboughtSignal, "key" | "id"> {
+  const id = `${turnOf(rule, spec, now) ?? side}`
+  return {
+    key: tallyKey(mode, rule, leg ?? undefined),
+    // Two strategies can come to the same market in the same turn.
+    id: leg === null ? id : `${leg} ${id}`,
+  }
+}
 
 /** An order as the exchange knows it, without what only the ledger knows. */
 const plain = (order: Order & { mayHaveClosed?: number }): Order => {
@@ -3303,32 +3322,28 @@ export class Trader {
    * A signal whose order did not leave for want of money counts in the measure of
    * the edge all the same: as one contract at the price the rule saw, held to the
    * result. A strategy that cannot trade would otherwise never show that its edge
-   * is back. Once a turn, or once a side for a rule that does not buy in turns.
+   * is back. Not where the turn's bid has bought: its order is in the measure.
    */
   private countUnbought(
     look: Look,
     view: MarketView,
     side: Side,
-    { id: leg, rule }: TradedLeg
+    leg: TradedLeg
   ): void {
     const { draft, now } = look
     const { run } = draft
     if (!run) return
+    const { rule } = leg
+    const { spec } = view
+    const state = draft.rules[ruleKey(leg.id, marketKey(rule, spec))]
+    if (state !== undefined && hasBidBought(state, view)) return
     const contract = unboughtContract(rule, side, view)
     if (contract === null) return
-    const { ticker, closeTs } = view.spec
-    const { every } = rule
-    const id =
-      every === undefined
-        ? side
-        : `${now - sinceTurn(every * 1_000, closeTs, now)}`
-    draft.edge = noteUnbought(draft.edge, ticker, {
-      key: tallyKey(run.mode, rule, leg ?? undefined),
-      // Two strategies can come to the same market in the same turn.
-      id: leg === null ? id : `${leg} ${id}`,
-      inTurns: every !== undefined,
+    draft.edge = noteUnbought(draft.edge, spec.ticker, {
+      ...signalName(run, leg, spec, side, now),
+      inTurns: rule.every !== undefined,
       side,
-      closeTs,
+      closeTs: spec.closeTs,
       ...contract,
     })
   }
@@ -3758,6 +3773,15 @@ export class Trader {
             this.tries.set(request.clientId, { memory, before, turn })
           this.signal(look, view, request, leg.id)
           this.count(look, window, leg.id, "ordered")
+          // The bid of the turn was refused, and a look later there is money for the turn after all.
+          if (turn !== null) {
+            const side = request.book === "bid" ? "yes" : "no"
+            draft.edge = unnoteUnbought(
+              draft.edge,
+              ticker,
+              signalName(run, leg, spec, side, now)
+            )
+          }
           // A rule without turns looks all the time, so only its looks that buy are measured.
           if (told === null)
             draft.speed = countSpeed(draft.speed, now, latenessOf(view))
