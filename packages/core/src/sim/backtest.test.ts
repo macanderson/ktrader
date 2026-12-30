@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { DEFAULT_ACCOUNT } from "../account"
 import type {
   BacktestStats,
   BacktestTrade,
@@ -28,20 +29,21 @@ import type { Row } from "./testing"
 const DAY = 86_400_000
 const NEVER = Number.MAX_SAFE_INTEGER
 
-const test = (
+const inputOf = (
   rule: Rule,
   markets: readonly MarketBars[],
   changes: Partial<BacktestInput> = {}
-) =>
-  runBacktest({
-    rule,
-    markets,
-    reaction: BOT_REACTION,
-    dataset: { id: "test", version: "1", lockedFrom: NEVER },
-    locked: false,
-    tried: 1,
-    ...changes,
-  })
+): BacktestInput => ({
+  rule,
+  markets,
+  reaction: BOT_REACTION,
+  dataset: { id: "test", version: "1", lockedFrom: NEVER },
+  locked: false,
+  tried: 1,
+  ...changes,
+})
+const test = (...asked: Parameters<typeof inputOf>) =>
+  runBacktest(inputOf(...asked))
 
 /** One market a day in which YES costs 50¢ after the first bar. Every third one loses. */
 const daily = Array.from({ length: 60 }, (_, day) =>
@@ -600,6 +602,76 @@ describe("a rule that goes by both odds combined", () => {
   })
 })
 
+describe("a rule that goes by the numbers of each night", () => {
+  const edge = { kind: "edge", minEdge: 1, odds: "blended" } as const
+  const fixed = ruleWith({ entry: edge })
+  const nightly = ruleWith({ entry: { ...edge, numbers: "nightly" } })
+  /**
+   * Four windows a day in which up costs 50¢. It wins seven times out of ten. The
+   * odds of the nights say so, and the usual ones say the opposite.
+   */
+  const markets = (() => {
+    const random = createRandom(8)
+    const odds = (value: number) => new Uint16Array(15).fill(value)
+    return Array.from({ length: 40 * 4 }, (_, i) =>
+      barsFrom(
+        Array.from({ length: 15 }, () => [48, 50] as const),
+        {
+          ticker: `TEST-${i}`,
+          openTs: OPEN - (OPEN % DAY) + (i * DAY) / 4,
+          odds: odds(3_000),
+          nightly: {
+            odds: odds(7_000),
+            expectedMove: 0.002,
+            lastWindowSd: 0.5,
+          },
+          result: random.uniform() < 0.7 ? "yes" : "no",
+        }
+      )
+    )
+  })()
+  /** The same markets when the odds of the nights are all there is. */
+  const onlyNightly = markets.map(
+    ({ nightly: known, ...bars }): MarketBars => ({ ...bars, ...known })
+  )
+
+  it("makes what its twin makes where these are the only odds", () => {
+    const run = (rule: Rule, on: readonly MarketBars[]) => {
+      const { rule: _, ...result } = test(rule, on, {
+        account: DEFAULT_ACCOUNT,
+      })
+      return result
+    }
+    const found = run(nightly, markets)
+    expect(found).toEqual(run(fixed, onlyNightly))
+    // Two weeks of odds that were right have to come first.
+    expect(found.all.trades).toBe(markets.length - 56)
+    expect(found.trades.every(({ side }) => side === "yes")).toBe(true)
+  })
+
+  it("changes nothing for a rule that does not ask", () => {
+    const bare = markets.map(({ nightly: _, ...bars }): MarketBars => bars)
+    expect(test(fixed, markets)).toEqual(test(fixed, bare))
+    expect(replayRun(inputOf(fixed, markets)).markets).toEqual(markets)
+  })
+
+  it("is not tested on odds from other numbers", () => {
+    const bare = markets.map(({ nightly: _, ...bars }): MarketBars => bars)
+    expect(backtestProblem(nightly, bare)).toMatch(/ktrader's own odds/)
+    expect(backtestProblem(fixed, bare)).toBeNull()
+    expect(backtestProblem(nightly, markets)).toBeNull()
+    // Where only the usual odds are known, the rule buys nothing.
+    const [from, to] = [80, 100]
+    const holed = markets.map((one, i) =>
+      i >= from && i < to ? (bare[i] ?? one) : one
+    )
+    const { trades } = replayRun(inputOf(nightly, holed))
+    expect(trades).toHaveLength(markets.length - 56 - (to - from))
+    const unknown = holed.slice(from, to).map(({ ticker }) => ticker)
+    expect(trades.filter(({ ticker }) => unknown.includes(ticker))).toEqual([])
+  })
+})
+
 describe("the strategies that buy in turns", () => {
   const inTurns = STRATEGY_VERSIONS.filter(({ rule }) => rule.every)
   const named = (name: string): Rule => {
@@ -607,16 +679,18 @@ describe("the strategies that buy in turns", () => {
     if (!version) throw new Error(`No version is called ${name}.`)
     return version.rule
   }
-  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so. */
+  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so, whatever numbers they come from. */
   const markets = (() => {
     const random = createRandom(6)
+    const odds = new Uint16Array(15).fill(9_500)
     return Array.from({ length: 40 * 4 }, (_, i) =>
       barsFrom(
         Array.from({ length: 15 }, () => [79, 80] as const),
         {
           ticker: `TEST-${i}`,
           openTs: OPEN - (OPEN % DAY) + (i * DAY) / 4,
-          odds: new Uint16Array(15).fill(9_500),
+          odds,
+          nightly: { odds, expectedMove: null, lastWindowSd: null },
           result: random.uniform() < 0.95 ? "yes" : "no",
         }
       )

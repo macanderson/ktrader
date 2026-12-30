@@ -1,6 +1,8 @@
 /** What each of several rules would have done in one finished window, or in one hour of price levels. */
 import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
+import { marketsWith, numbersOf } from "../pricing/nightly"
+import type { Numbers } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, type Rule } from "../rule"
 import { replayMarket } from "../sim/replay"
@@ -28,8 +30,8 @@ export interface PastWindow {
 export function playWindow(
   bars: MarketBars,
   rules: readonly NamedRule[],
-  /** How far our own odds were trusted on that day. */
-  trust: Trust
+  /** How far our own odds were trusted on that day, by the numbers behind them. */
+  trustIn: (numbers: Numbers) => Trust
 ): PastWindow {
   const { kind, openTs, closeTs, expectedMove } = bars
   return {
@@ -39,17 +41,21 @@ export function playWindow(
     trades: new Map(
       rules
         .filter(({ rule }) => rule.market === kind)
-        .map(({ id, rule }) => [
-          id,
-          replayMarket(bars, {
-            rule,
-            delayMs: BOT_REACTION.delayMs,
-            fees: STANDARD_FEES,
-            bands: kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
-            trust,
-            isQuiet: () => false,
-          }).trades,
-        ])
+        .map(({ id, rule }) => {
+          const numbers = numbersOf(rule)
+          const trades = marketsWith(numbers, [bars]).flatMap(
+            (market) =>
+              replayMarket(market, {
+                rule,
+                delayMs: BOT_REACTION.delayMs,
+                fees: STANDARD_FEES,
+                bands: kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
+                trust: trustIn(numbers),
+                isQuiet: () => false,
+              }).trades
+          )
+          return [id, trades]
+        })
     ),
   }
 }
@@ -62,9 +68,11 @@ export function playWindow(
 export function playEvent(
   markets: readonly MarketBars[],
   rules: readonly NamedRule[],
-  trust: Trust
+  trustIn: (numbers: Numbers) => Trust
 ): PastWindow | null {
-  const [first, ...others] = markets.map((one) => playWindow(one, rules, trust))
+  const [first, ...others] = markets.map((one) =>
+    playWindow(one, rules, trustIn)
+  )
   if (!first) return null
   const trades = new Map<string, readonly BacktestTrade[]>(first.trades)
   for (const other of others)

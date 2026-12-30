@@ -4,6 +4,7 @@ import type { Intent, Lookback, MarketView } from "../engine"
 import type { Order, Position } from "../orders"
 import { applyFill, flatPosition } from "../risk/account"
 import type { Rule } from "../rule"
+import { parseRule } from "../rules/schema"
 import { createRandom } from "../testing/random"
 import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
 import type { RuleState } from "./rule-engine"
@@ -955,6 +956,26 @@ describe("buying in turns", () => {
     const when = did.flatMap((one, after) => (one.length > 0 ? [after] : []))
     expect(when).toEqual(Array.from({ length: 13 }, (_, n) => n * 60))
     expect(state).toMatchObject({ entries: 13, sent: 13, trade: null })
+  })
+
+  it("buys 120 times in an hour with a turn every 30 seconds, when its owner wants that", () => {
+    const often = (maxEntries: number): Rule =>
+      ruleWith({
+        market: "above",
+        every: 30,
+        maxEntries,
+        filters: { secondsLeft: { min: 0, max: 3_600 } },
+      })
+    const spec = market({ kind: "above", closeTs: OPEN + 3_600_000 })
+    // At every turn, from the open to half a minute before the close.
+    const looks = Array.from({ length: 120 }, (_, turn): Look => ({
+      after: turn * 30 - (START - OPEN) / 1_000,
+      spec,
+    }))
+    const bought = (most: number) => play(often(most), looks).did.flat().length
+    expect(parseRule(often(120)).ok).toBe(true)
+    expect(bought(120)).toBe(120)
+    expect(bought(100)).toBe(100)
   })
 
   it("leaves out the turns within the pause after the last order", () => {

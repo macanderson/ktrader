@@ -12,7 +12,11 @@ import {
   knowsShares,
   ruleChecksum,
 } from "@ktrader/core"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  bestFor,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { engineNeeded } from "@ktrader/core/strategy/version"
 import { type DocumentStore, memoryStore } from "@ktrader/db"
 import {
@@ -278,3 +282,27 @@ describe.each(["paper", "real"] as const)(
     })
   }
 )
+
+describe("our best setup beside a paper bot of 29 December 2026", () => {
+  it("offers a strategy that this bot can trade, and starts it over in commands that it reads", async () => {
+    const { tools, commands } = await beside("paper")
+    const answer = await readBot(tools)
+    const best = answer.ok ? bestFor(answer.value.status) : null
+    if (best === null) throw new Error("There is nothing to offer.")
+    expect(
+      await sendCommand(tools, {
+        kind: "start_over",
+        strategy: `version:${best.version.id}`,
+      })
+    ).toMatchObject({ ok: true })
+    const after = await commands()
+    expect(isReadByOlderBot(after)).toBe(true)
+    expect(after).toMatchObject({
+      enabled: true,
+      armedUntil: null,
+      mode: "paper",
+      plan: { rule: best.version.rule },
+      money: { bankroll: 100_000_000, openedTs: tools.now() },
+    })
+  })
+})

@@ -32,6 +32,7 @@ import { ownerFetch } from "@/lib/owner/leave"
 
 import { TrustChecks } from "./checks"
 import { Controls } from "./controls"
+import { EdgePanel } from "./edge"
 import { LockedWeeks } from "./locked-weeks"
 
 /** What the page says when there is nothing to run a test on. */
@@ -192,10 +193,13 @@ export function Bench({
       }
       checks={
         outcome && (
-          <TrustChecks
-            checks={outcome.checks}
-            verdict={outcome.result.verdict}
-          />
+          <>
+            <TrustChecks
+              checks={outcome.checks}
+              verdict={outcome.result.verdict}
+            />
+            <EdgePanel checks={outcome.checks} />
+          </>
         )
       }
       controls={

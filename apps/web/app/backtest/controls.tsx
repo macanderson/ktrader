@@ -11,7 +11,12 @@ import {
   ProgressLabel,
   ProgressValue,
 } from "@ktrader/ui/components/progress"
-import { NumberField, SelectField, TextField } from "@ktrader/ui/kit/field"
+import {
+  NumberField,
+  SelectField,
+  SwitchField,
+  TextField,
+} from "@ktrader/ui/kit/field"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { delay } from "@ktrader/ui/lib/format"
 import {
@@ -44,14 +49,23 @@ import type {
 } from "@/lib/backtest/store"
 import { noteWords } from "@/lib/backtest/store"
 
-import { SIZING_FIELDS, SIZING_KINDS } from "@/app/bot/money"
+import {
+  HALF_LIFE_FIELD,
+  PRIOR_ORDERS_FIELD,
+  SIZING_FIELDS,
+  SIZING_KINDS,
+} from "@/app/bot/money"
 
 import { RuleForm } from "./rule-form"
 
 const counted = (count: number, one: string, many: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
 
-/** What the account starts with, how a trade is sized, and the largest order. The words for the sizes are the bot's own. */
+/**
+ * What the account starts with, how a trade is sized, the largest order, and whether
+ * the stakes follow the measured edge. The names of the sizes and of the measured
+ * edge are the bot's own.
+ */
 function MoneyFields({
   account,
   onChange,
@@ -98,11 +112,39 @@ function MoneyFields({
       <NumberField
         label="Largest order"
         unit="contracts"
-        hint="About what the best price offers. Empty for no limit."
+        hint="The most that one order buys. Empty for no limit."
         value={account.mostContracts}
         error={problems?.mostContracts}
         onChange={(mostContracts) => onChange({ ...account, mostContracts })}
       />
+      {/* Only a size by the edge follows the measured edge. The other sizes are the ones that were typed. */}
+      {sizing === "kelly" && (
+        <SwitchField
+          label="Let the stake follow the measured edge"
+          hint="As the bot does. The test holds what its own trades made so far against what the rule expected of them, and multiplies each stake by the share that arrived, from 0% to 100%."
+          checked={account.follows}
+          onChange={(follows) => onChange({ ...account, follows })}
+          className="@2xl/settings:col-span-2"
+        />
+      )}
+      {sizing === "kelly" && account.follows && (
+        <>
+          <NumberField
+            label={PRIOR_ORDERS_FIELD.label}
+            hint={PRIOR_ORDERS_FIELD.hint}
+            value={account.priorOrders}
+            error={problems?.priorOrders}
+            onChange={(priorOrders) => onChange({ ...account, priorOrders })}
+          />
+          <NumberField
+            label={HALF_LIFE_FIELD.label}
+            hint={HALF_LIFE_FIELD.hint}
+            value={account.halfLifeDays}
+            error={problems?.halfLifeDays}
+            onChange={(halfLifeDays) => onChange({ ...account, halfLifeDays })}
+          />
+        </>
+      )}
     </>
   )
 }

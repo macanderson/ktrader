@@ -18,6 +18,7 @@ import { learnFrom, trustOn } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
 import type { FeeSchedule, PriceBand } from "../market"
 import type { CalendarEvent } from "../news"
+import { marketsWith, numbersOf } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
 import type { Reaction, Rule } from "../rule"
 import { parseRule } from "../rules/schema"
@@ -124,7 +125,7 @@ interface Replayed extends BacktestRun {
 
 function replayAll(input: BacktestInput): Replayed {
   const { rule, reaction, dataset, locked, tried, account } = input
-  const known = input.markets.filter(({ kind }) => kind === rule.market)
+  const known = marketsFor(rule, input.markets)
   const markets = known.filter(
     ({ closeTs }) => closeTs > dataset.lockedFrom === locked
   )
@@ -283,6 +284,16 @@ function oddsUsed({ entry, size }: Rule): "model" | "blended" | null {
   return size.kind === "kelly" ? "blended" : null
 }
 
+/** The markets that a rule trades, with the odds from the numbers that it asks for. */
+export const marketsFor = (
+  rule: Rule,
+  markets: readonly MarketBars[]
+): MarketBars[] =>
+  marketsWith(
+    numbersOf(rule),
+    markets.filter(({ kind }) => kind === rule.market)
+  )
+
 /**
  * Why a rule cannot be tested on these markets, in words for its owner. Null when
  * it can. A rule that acts between two bars would get an answer that means nothing.
@@ -296,7 +307,7 @@ export function backtestProblem(
   const parsed = parseRule(rule)
   if (!parsed.ok)
     return parsed.problems[0]?.message ?? "This is not a valid rule."
-  const markets = all.filter(({ kind }) => kind === rule.market)
+  const markets = marketsFor(rule, all)
   if (markets.length === 0) return "There is no data for this kind of market."
   if (oddsUsed(rule) !== null && !markets.some(hasOwnOdds))
     return "This rule needs ktrader's own odds, and this data comes without them."

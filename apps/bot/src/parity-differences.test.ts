@@ -71,7 +71,7 @@ it(
 )
 
 it(
-  "lets Kelly stakes follow the edge that its own trades brought in, which a backtest does not know",
+  "lets Kelly stakes follow the edge that its own trades brought in, where the backtest is told not to",
   async () => {
     const { backtest, bot } = await runBoth(
       quarterDay,

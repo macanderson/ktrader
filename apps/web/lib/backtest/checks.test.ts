@@ -61,7 +61,7 @@ const checksWith = (changes: Partial<Checks> = {}): Checks => ({
     holds: "yes",
   },
   window: 30,
-  edge: [],
+  edge: { points: [], now: null, best: null },
   fading: {
     answer: "holding",
     recent: stats({ net: 1_000, days: 28 }),

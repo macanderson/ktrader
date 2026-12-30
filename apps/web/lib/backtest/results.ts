@@ -11,11 +11,14 @@ import type {
   BacktestVerdict,
   Rule,
 } from "@ktrader/core"
+import { sharePercent } from "@ktrader/core/edge-track"
+import { contractsText } from "@ktrader/core/orders"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { CatalogVersion } from "@ktrader/core/strategy/catalog"
 import { findStrategy, versionOf } from "@ktrader/core/strategy/catalog"
 import type { TriesBar } from "@ktrader/core/tries"
+import { qtyFromContracts } from "@ktrader/core/units"
 import type { Micros } from "@ktrader/core/units"
 import {
   betweenDollars,
@@ -29,6 +32,10 @@ import type { SavedRuleView } from "./api"
 
 const counted = (count: number, one: string, many: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+/** "1 contract", "2,000 contracts", "0.50 contracts". */
+const contracts = (count: number): string =>
+  `${contractsText(qtyFromContracts(count))} ${count === 1 ? "contract" : "contracts"}`
 
 export interface StrategyName {
   /** "Learned odds, version 2", or the name of the owner's own rule. */
@@ -113,36 +120,115 @@ export function rangeWords(
 }
 
 /**
- * How the trades of the account differ from what the rule asked for or from what
- * the exchange would have filled: trades that were cut, trades larger than the
- * best price usually offers, and trades that were left out.
+ * How the orders of the account differ from what the rule asked for or from what
+ * the exchange would have filled, a sentence for each kind: cut, made smaller,
+ * larger than the best price usually offers, left out, and too late. All of them
+ * count orders. A rule that buys in turns has several to a trade, so none of them is
+ * a part of `trades`. A count that a result from before does not have is not mentioned.
  */
 export function limitsWords({
-  capped,
-  beyondOffer = 0,
-  skipped,
   trades,
-  settings,
+  orders,
+  capped,
+  trimmed = 0,
+  skipped,
+  unstaked = 0,
+  beyondOffer = 0,
+  missed = 0,
+  settings: { mostContracts, usualOffer, money },
 }: AccountResult): string[] {
-  const { mostContracts, usualOffer } = settings
-  return [
-    ...(capped > 0 && mostContracts !== null
-      ? [
-          `${capped.toLocaleString("en-US")} of ${counted(trades, "trade", "trades")} ${capped === 1 ? "was" : "were"} cut to ${counted(mostContracts, "contract", "contracts")}, the largest order in the settings.`,
-        ]
-      : []),
-    // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
-    ...(beyondOffer > 0 && typeof usualOffer === "number"
-      ? [
-          `${beyondOffer.toLocaleString("en-US")} of ${counted(trades, "trade", "trades")} (${partOf(beyondOffer, trades)}) ${beyondOffer === 1 ? "was" : "were"} larger than the ${counted(usualOffer, "contract", "contracts")} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`,
-        ]
-      : []),
-    ...(skipped > 0
-      ? [
-          `${counted(skipped, "trade was", "trades were")} left out, because the account did not have the money for a hundredth of a contract.`,
-        ]
-      : []),
-  ]
+  const were = (count: number): string => (count === 1 ? "was" : "were")
+  /** "312 of 900 orders". Without the whole for a result from before it was counted. */
+  const some = (count: number): string => {
+    if (orders === undefined) return counted(count, "order", "orders")
+    // Beside this the page says how many trades there were, and nowhere how many orders.
+    const within =
+      orders > trades ? ` in ${counted(trades, "trade", "trades")}` : ""
+    return `${count.toLocaleString("en-US")} of ${counted(orders, "order", "orders")}${within}`
+  }
+  const leftOut = (count: number, why: string): string =>
+    `${counted(count, "order", "orders")} ${were(count)} left out, because ${why}.`
+  const words: string[] = []
+  if (capped > 0 && mostContracts !== null)
+    words.push(
+      `${some(capped)} ${were(capped)} cut to ${contracts(mostContracts)}, the largest order in the settings.`
+    )
+  if (trimmed > 0)
+    words.push(
+      `${some(trimmed)} ${were(trimmed)} made smaller, because the account did not have the money for all of the stake.`
+    )
+  // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
+  if (beyondOffer > 0 && typeof usualOffer === "number") {
+    const share =
+      orders === undefined ? "" : ` (${partOf(beyondOffer, orders)})`
+    words.push(
+      `${some(beyondOffer)}${share} ${were(beyondOffer)} larger than the ${contracts(usualOffer)} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`
+    )
+  }
+  if (skipped > 0)
+    words.push(
+      leftOut(
+        skipped,
+        money.minTrade > 0
+          ? `what was left of ${skipped === 1 ? "it" : "them"} was less than the smallest trade in the settings`
+          : "the account did not have the money for a hundredth of a contract"
+      )
+    )
+  if (unstaked > 0)
+    words.push(
+      leftOut(
+        unstaked,
+        money.sizing.kind === "kelly"
+          ? "the odds did not beat the price with its fee, and then a size by the edge is nothing"
+          : "the money in each trade does not pay for a hundredth of a contract"
+      )
+    )
+  if (missed > 0)
+    words.push(
+      `${counted(missed, "order", "orders")} bought nothing, because the price had gone past ${missed === 1 ? "its" : "their"} limit by the time ${missed === 1 ? "it" : "they"} arrived.`
+    )
+  return words
+}
+
+/** How the stakes followed the measured edge. Null where they did not, and in a result from before they could. */
+export function edgeWords({
+  edge,
+  trades,
+}: Pick<AccountResult, "edge" | "trades">): string | null {
+  if (!edge || trades === 0) return null
+  const { lowest, reading } = edge
+  const followed = "Stakes followed the measured edge, as the bot's do"
+  if (lowest >= 1)
+    return `${followed}. The trades brought in enough of it for the full stake each time.`
+  const least =
+    lowest > 0
+      ? `The smallest was ${sharePercent(lowest)} of the full stake`
+      : "At the lowest point a signal bought only a hundredth of a contract"
+  const last =
+    reading.share >= 1
+      ? "stakes were full again"
+      : reading.share > 0
+        ? `they were at ${sharePercent(reading.share)} of the full stake`
+        : "that was still so"
+  return `${followed}. ${least}, and at the end of the test ${last}.`
+}
+
+/** What became of the bids of a rule that bids before it buys. Null for a rule that sent none. */
+export function bidsWords({
+  rule: { order },
+  bids,
+}: Pick<BacktestResult, "rule" | "bids">): string | null {
+  if (!bids || bids.sent === 0) return null
+  const { sent, filled, unseen } = bids
+  const seconds = order.kind === "take" ? (order.bidFirst ?? 0) : 0
+  const waits = `Each turn first waits at the best bid for ${counted(seconds, "second", "seconds")}, and then buys the rest at once.`
+  if (unseen === sent)
+    return `${waits} The prices in this data are too far apart to show whether such a bid filled, so the test counts every one as not filled. What a filled bid saves is not in this result.`
+  const some =
+    unseen > 0
+      ? ` For ${unseen.toLocaleString("en-US")} more this data cannot say, and they count as not filled.`
+      : ""
+  return `${waits} ${filled.toLocaleString("en-US")} of ${counted(sent, "bid", "bids")} filled.${some}`
 }
 
 /** The size of a trade within a sentence: "half of the Kelly stake". */
@@ -157,7 +243,7 @@ export function sizingWords({ money: { sizing } }: AccountSettings): string {
     case "dollars":
       return plainDollars(sizing.dollars)
     case "contracts":
-      return counted(sizing.contracts, "contract", "contracts")
+      return contracts(sizing.contracts)
   }
 }
 

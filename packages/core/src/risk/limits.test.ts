@@ -145,8 +145,8 @@ describe("a no for want of money", () => {
     ).toBe(false)
     expect(forMoney({ qty: 0 })).toBe(false)
     expect(forMoney({}, { limits: null })).toBe(false)
-    // Fees that the worst case does not know are no matter of money either.
-    const spec = market({ fees: { kind: "quadratic", multiplier: 2 } })
+    // A fee that nobody knows is no matter of money either.
+    const spec = market({ fees: { kind: "flat", multiplier: 1 } })
     expect(forMoney({}, { spec })).toBe(false)
   })
 })
@@ -743,11 +743,53 @@ describe("each limit", () => {
     expect(holding(2_500_000 + 527_499)).toMatch(/does not cover/)
   })
 
-  it("does not trade on fees it does not know", () => {
-    const flat = market({ fees: { kind: "flat", multiplier: 1 } })
-    const double = market({ fees: { kind: "quadratic", multiplier: 2 } })
-    for (const spec of [flat, double])
-      expect(reasonFor({}, { spec })).toMatch(/fees .* not known/)
+  it("does not trade where the fee is a sum that it does not know", () => {
+    const spec = market({ fees: { kind: "flat", multiplier: 1 } })
+    expect(reasonFor({}, { spec })).toMatch(/fees .* not known/)
+  })
+
+  // One contract at 50¢: the price, the fee, which is usually 1.75¢, and a cent for rounding.
+  describe.each([
+    ["no fee", 0, 510_000],
+    ["the usual fee", 1, 527_500],
+    ["one and a half times the usual fee", 1.5, 536_250],
+    ["twice the usual fee", 2, 545_000],
+    ["ten times the usual fee", 10, 685_000],
+  ])("on a market with %s", (_name, multiplier, needed) => {
+    const spec = market({ fees: { kind: "quadratic", multiplier } })
+
+    it("needs the cash for that fee, and no more", () => {
+      const at = (cash: number): string | null =>
+        reasonFor({}, { spec, account: openAccount(cash) })
+      expect(at(needed)).toBeNull()
+      expect(at(needed - 1)).toMatch(/does not cover/)
+    })
+
+    it("holds a loss limit against that fee", () => {
+      const at = (maxMarketLoss: number): string | null =>
+        reasonFor({}, { spec, limits: limits({ maxMarketLoss }) })
+      expect(at(needed)).toBeNull()
+      expect(at(needed - 1)).toMatch(/loss on this market/)
+    })
+  })
+
+  it("counts the orders on other markets at what those charge", () => {
+    const orders = [orderWith({ clientId: "other", ticker: "TEST-2" })]
+    const at = (
+      cash: number,
+      more: Pick<OrderContext, "feesOf"> = {}
+    ): string | null =>
+      reasonFor({}, { orders, account: openAccount(cash), ...more })
+    const double = {
+      feesOf: () => ({ kind: "quadratic", multiplier: 2 }) as const,
+    }
+    // Two orders for one contract at 50¢. This one needs 52.75¢, the other 54.5¢ at twice the fee.
+    expect(at(527_500 + 545_000, double)).toBeNull()
+    expect(at(527_500 + 545_000 - 1, double)).toMatch(/does not cover/)
+    // Where nobody knows the other market, it counts with the usual fee.
+    expect(at(2 * 527_500, { feesOf: () => undefined })).toBeNull()
+    expect(at(2 * 527_500)).toBeNull()
+    expect(at(2 * 527_500 - 1)).toMatch(/does not cover/)
   })
 })
 
@@ -963,6 +1005,17 @@ describe("a limit that the owner has not set", () => {
     expect(
       reasonFor(large, { account, limits: { ...NONE, maxOrderContracts: 10 } })
     ).toBe("The order is for 11 contracts. The limit is 10.")
+  })
+
+  it("lets an order of exactly the most contracts through, when that is a part of one", () => {
+    // As floats, 0.29 x 100 and 1.13 x 100 are a hair less than 29 and 113.
+    const limited = (qty: number, maxOrderContracts: number) =>
+      reasonFor({ qty }, { limits: { ...NONE, maxOrderContracts } })
+    expect(limited(29, 0.29)).toBeNull()
+    expect(limited(113, 1.13)).toBeNull()
+    expect(limited(30, 0.29)).toBe(
+      "The order is for 0.30 contracts. The limit is 0.29."
+    )
   })
 
   it("is named with the size of the order, with a comma for thousands and decimals only when it is not whole", () => {

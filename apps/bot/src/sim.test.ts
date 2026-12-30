@@ -30,6 +30,7 @@
  */
 import type {
   BotControl,
+  FeeSchedule,
   Fill,
   LiveEvent,
   MarketSpec,
@@ -45,6 +46,7 @@ import {
   openAccount,
   openPositions,
   pnlOnDay,
+  STANDARD_FEES,
   totalPnl,
   totalRisk,
 } from "@ktrader/core/risk/account"
@@ -160,6 +162,9 @@ const lossOf = (account: Account, stop: LossStop, now: number): number =>
     : stop === "total_loss"
       ? -totalPnl(account)
       : -pnlOnDay(account, now)
+
+/** Every market of these days charges the usual fee. */
+const feesOf = (): FeeSchedule => STANDARD_FEES
 
 /** A loss may stand at its limit for this long before the run ends: the lease of a dead process, and a few tries to read and to save. */
 const STOP_WITHIN_MS = 15_000
@@ -521,7 +526,7 @@ async function run(
     for (const { clientId } of able)
       must(known.has(clientId), `${clientId} can trade and is out of sight`)
 
-    const risk = totalRisk(openPositions(truth), able)
+    const risk = totalRisk(openPositions(truth), able, feesOf)
     must(risk <= limits.maxOpenLoss, "too much at risk")
     must(risk - totalPnl(truth) <= limits.maxTotalLoss, "the total loss")
     const today = Math.max(0, -pnlOnDay(truth, now))
@@ -529,7 +534,9 @@ async function run(
     for (const position of Object.values(truth.positions)) {
       const here = able.filter(({ ticker }) => ticker === position.ticker)
       const worst =
-        marketRisk(position, here) + position.fees - position.realized
+        marketRisk(position, here, STANDARD_FEES) +
+        position.fees -
+        position.realized
       must(worst <= limits.maxMarketLoss, "too much at risk on one market")
     }
     for (const { qty, reduceOnly } of able)
@@ -540,7 +547,8 @@ async function run(
     // The best point depends on the order in which trades are booked, so this one goes by the bot's own books.
     const account = inStore.state?.account
     if (!account) return
-    const fall = totalRisk(openPositions(account), mine) + drawdown(account)
+    const fall =
+      totalRisk(openPositions(account), mine, feesOf) + drawdown(account)
     must(
       fall <= limits.maxDrawdown,
       `the fall from the best point: ${fall} of ${limits.maxDrawdown}`

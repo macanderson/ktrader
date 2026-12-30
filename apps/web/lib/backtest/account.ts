@@ -1,12 +1,23 @@
 /**
  * The money of a run as it is typed on the Backtest page: what the account starts
- * with, how a trade is sized and the largest order. The ways to size a trade and
- * their names are the bot's own, so a test and the bot mean the same.
+ * with, how a trade is sized, whether the stakes follow the measured edge, and the
+ * largest order. The ways to size a trade, the measured edge, and their names are
+ * the bot's own, so a test and the bot mean the same.
  */
 import type { AccountSettings } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
+import { edgeFollowing, followsEdge } from "@ktrader/core/money"
 import type { MoneySizing } from "@ktrader/core/money"
-import { DOLLAR } from "@ktrader/core/units"
+import { contractsText } from "@ktrader/core/orders"
+import {
+  DOLLAR,
+  MOST_CASH,
+  MOST_QTY,
+  qtyFromContracts,
+  qtyToContracts,
+} from "@ktrader/core/units"
+import { dollars } from "@ktrader/ui/lib/format"
 
 export type SizingKind = MoneySizing["kind"]
 
@@ -17,11 +28,18 @@ export interface AccountDraft {
   sizing: SizingKind
   /** What was typed for each way to size, so that a look at another one loses nothing. */
   amounts: Record<SizingKind, number | null>
-  /** In contracts. Null for no bound. */
+  /** In contracts, to the hundredth. Null for no bound. */
   mostContracts: number | null
+  /**
+   * Whether a stake by the edge follows the edge that the trades of the run brought
+   * in, and the two numbers of that. No other size follows it, so there they wait.
+   */
+  follows: boolean
+  priorOrders: number | null
+  halfLifeDays: number | null
 }
 
-const MOST_DOLLARS = 1_000_000_000
+const A_CENT = DOLLAR / 100
 
 /** What the fields say when another way to size is picked for the first time. */
 const FIRST_AMOUNTS: Record<SizingKind, number> = {
@@ -59,22 +77,22 @@ function sizingOf(kind: SizingKind, amount: number): MoneySizing {
 }
 
 /** Dollars as typed, as whole cents of an account. */
-const inCents = (dollars: number): number =>
-  Math.round(dollars * 100) * (DOLLAR / 100)
+const inCents = (typed: number): number => Math.round(typed * 100) * A_CENT
 
 /** These settings as the form shows them. */
 export const accountDraft = ({
   start,
-  money: { sizing },
+  money,
   mostContracts,
 }: AccountSettings): AccountDraft => ({
   start: start / DOLLAR,
-  sizing: sizing.kind,
-  amounts: { ...FIRST_AMOUNTS, [sizing.kind]: amountOf(sizing) },
+  sizing: money.sizing.kind,
+  amounts: { ...FIRST_AMOUNTS, [money.sizing.kind]: amountOf(money.sizing) },
   mostContracts,
+  ...edgeFollowing(money),
 })
 
-/** What the form opens with: a hundred dollars and half of the Kelly stake. */
+/** What the form opens with: a hundred dollars, and half of the Kelly stake that follows the measured edge. */
 export const FIRST_ACCOUNT: AccountDraft = accountDraft(DEFAULT_ACCOUNT)
 
 const NO_NUMBER = "Enter a number."
@@ -82,15 +100,27 @@ const NO_NUMBER = "Enter a number."
 function dollarsProblem(amount: number | null): string | null {
   if (amount === null) return NO_NUMBER
   if (inCents(amount) <= 0) return "Enter at least $0.01."
-  return amount > MOST_DOLLARS ? "Enter at most $1,000,000,000." : null
+  return inCents(amount) > MOST_CASH
+    ? `Enter at most ${dollars(MOST_CASH)}.`
+    : null
 }
 
-function contractsProblem(amount: number | null): string | null {
-  if (amount === null) return NO_NUMBER
-  return Number.isSafeInteger(amount) && amount >= 1
-    ? null
-    : "Enter a whole number, 1 or more."
+/** The largest order, to the hundredth of a contract. Empty is an answer here: no bound. */
+function largestProblem(contracts: number | null): string | null {
+  if (contracts === null) return null
+  const qty = qtyFromContracts(contracts)
+  if (!(qty >= 1)) return `Enter at least ${contractsText(1)}.`
+  return qty > MOST_QTY ? `Enter at most ${contractsText(MOST_QTY)}.` : null
 }
+
+const countProblem =
+  (least: 0 | 1) =>
+  (amount: number | null): string | null => {
+    if (amount === null) return NO_NUMBER
+    return Number.isSafeInteger(amount) && amount >= least
+      ? null
+      : `Enter a whole number, ${least} or more.`
+  }
 
 /** A share of the Kelly stake: any share above nothing. More than 100% bets more than the whole stake. */
 function kellyProblem(amount: number | null): string | null {
@@ -113,13 +143,16 @@ const AMOUNT_PROBLEMS: Record<
   kelly: kellyProblem,
   percent: shareProblem,
   dollars: dollarsProblem,
-  contracts: contractsProblem,
+  // Whole ones: every bot reads this number with `isCount` (packages/db/src/check.ts).
+  contracts: countProblem(1),
 }
 
 export interface AccountProblems {
   start: string | null
   amount: string | null
   mostContracts: string | null
+  priorOrders: string | null
+  halfLifeDays: string | null
 }
 
 export type CheckedAccount =
@@ -132,14 +165,19 @@ export function checkAccount({
   sizing,
   amounts,
   mostContracts,
+  follows,
+  priorOrders,
+  halfLifeDays,
 }: AccountDraft): CheckedAccount {
   const amount = amounts[sizing]
+  /** Whether anything goes by the two numbers of the measured edge. */
+  const isFollowing = sizing === "kelly" && follows
   const problems: AccountProblems = {
     start: dollarsProblem(start),
     amount: AMOUNT_PROBLEMS[sizing](amount),
-    // Empty is an answer here: no bound.
-    mostContracts:
-      mostContracts === null ? null : contractsProblem(mostContracts),
+    mostContracts: largestProblem(mostContracts),
+    priorOrders: isFollowing ? countProblem(0)(priorOrders) : null,
+    halfLifeDays: isFollowing ? countProblem(1)(halfLifeDays) : null,
   }
   if (
     start === null ||
@@ -151,10 +189,35 @@ export function checkAccount({
     ok: true,
     account: {
       start: inCents(start),
-      money: { ...DEFAULT_ACCOUNT.money, sizing: sizingOf(sizing, amount) },
-      mostContracts,
+      money: {
+        ...DEFAULT_ACCOUNT.money,
+        sizing: sizingOf(sizing, amount),
+        edge: {
+          follows,
+          priorOrders: priorOrders ?? DEFAULT_EDGE.priorOrders,
+          halfLifeDays: halfLifeDays ?? DEFAULT_EDGE.halfLifeDays,
+        },
+      },
+      mostContracts:
+        mostContracts === null
+          ? null
+          : qtyToContracts(qtyFromContracts(mostContracts)),
     },
   }
+}
+
+/** Whether the stakes of both follow the measured edge alike. Where neither follows it, its numbers play no part. */
+function sameFollowing(
+  a: AccountSettings["money"],
+  b: AccountSettings["money"]
+): boolean {
+  if (followsEdge(a) !== followsEdge(b)) return false
+  const [one, other] = [edgeFollowing(a), edgeFollowing(b)]
+  return (
+    !followsEdge(a) ||
+    (one.priorOrders === other.priorOrders &&
+      one.halfLifeDays === other.halfLifeDays)
+  )
 }
 
 /** Whether a rule would make the same money with both. */
@@ -164,4 +227,5 @@ export const sameAccount = (a: AccountSettings, b: AccountSettings): boolean =>
   a.money.minTrade === b.money.minTrade &&
   a.money.maxTrade === b.money.maxTrade &&
   a.money.sizing.kind === b.money.sizing.kind &&
-  amountOf(a.money.sizing) === amountOf(b.money.sizing)
+  amountOf(a.money.sizing) === amountOf(b.money.sizing) &&
+  sameFollowing(a.money, b.money)

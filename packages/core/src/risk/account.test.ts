@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { cashChange, tradeFee } from "../fees"
+import { cashChange, feePerContract, tradeFee } from "../fees"
+import type { FeeSchedule } from "../market"
 import type { BookSide, Fill, Position } from "../orders"
 import { OPEN } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import type { Micros } from "../units"
 import {
   applyFill,
   drawdown,
@@ -16,21 +18,29 @@ import {
   pnlOnDay,
   recordFill,
   recordResult,
+  roundingIn,
   settlePosition,
   STANDARD_FEES,
   totalPnl,
   totalRisk,
 } from "./account"
-import type { Account } from "./account"
+import type { Account, FeesOf, RiskOrder } from "./account"
 
 let lastId = 0
+
+/** So many times the usual fee. */
+const times = (multiplier: number): FeeSchedule => ({
+  kind: "quadratic",
+  multiplier,
+})
 
 /** A trade that happened at once, with the fee Kalshi takes for it. */
 function trade(
   book: BookSide,
   cents: number,
   contracts: number,
-  changes: Partial<Fill> = {}
+  changes: Partial<Fill> = {},
+  fees = STANDARD_FEES
 ): Fill {
   const price = Math.round(cents * 100)
   const qty = Math.round(contracts * CONTRACT)
@@ -43,7 +53,7 @@ function trade(
     price,
     qty,
     maker: false,
-    fee: feeOnFill(book, price, qty, STANDARD_FEES, "taker"),
+    fee: feeOnFill(book, price, qty, fees, "taker"),
     ts: OPEN,
     ...changes,
   }
@@ -636,6 +646,73 @@ describe("the best point", () => {
   })
 })
 
+describe("what rounding takes from a fill", () => {
+  const taken = (fill: Fill, fees = STANDARD_FEES): number =>
+    roundingIn(fill, fees)
+
+  it("is what the balance loses on top of the fee", () => {
+    // A hundredth of a contract at 99 cents costs 9,900 millionths of a dollar and a fee of 6.93. The balance loses 10,000.
+    expect(taken(trade("bid", 99, 0.01))).toBeCloseTo(100 - 6.93, 6)
+    // Ten contracts at 45 cents cost $4.50 and a fee of $0.17325. The balance loses $4.6733.
+    expect(taken(trade("bid", 45, 10))).toBeCloseTo(50, 6)
+    // A waiting order pays no fee here. A hundredth at 45.5 cents costs 4,550 and the balance loses 4,600.
+    const waited = { maker: true, fee: 50 }
+    expect(taken(trade("bid", 45.5, 0.01, waited))).toBeCloseTo(50, 6)
+  })
+
+  it("is below zero for a fill with which Kalshi gives earlier rounding back", () => {
+    const back = trade("bid", 99, 0.01, { fee: 0 })
+    expect(taken(back)).toBeCloseTo(-6.93, 6)
+  })
+
+  it("is never more than a hundredth of a cent, so a fee that nobody told us about counts as a fee", () => {
+    // Kalshi took twice the usual fee for ten contracts at 50 cents, or none at all.
+    expect(taken(trade("bid", 50, 10, { fee: 350_000 }))).toBe(101)
+    expect(taken(trade("bid", 50, 10, { fee: 0 }))).toBe(-101)
+    expect(taken(trade("bid", 50, 10, { fee: 350_000 }), times(2))).toBeCloseTo(
+      0,
+      6
+    )
+  })
+
+  it("leaves the fee as it was before rounding, for every price and size", () => {
+    const random = createRandom(11)
+    for (let round = 0; round < 500; round++) {
+      const pick = (limit: number): number =>
+        1 + Math.floor(random.uniform() * limit)
+      const fees = times(pick(4) / 2)
+      const one = trade(
+        pick(2) === 1 ? "bid" : "ask",
+        pick(999) / 10,
+        pick(3_000) / CONTRACT,
+        {},
+        fees
+      )
+      const rounded = taken(one, fees)
+      expect(rounded).toBeGreaterThanOrEqual(-1e-6)
+      expect(rounded).toBeLessThan(101)
+      expect(one.fee - rounded).toBeCloseTo(
+        feePerContract(one.price, fees, "taker") * one.qty,
+        6
+      )
+    }
+  })
+})
+
+/** What one market can lose at the usual fees, unless a test is about others. */
+const riskOf = (
+  position: Pick<Position, "qty" | "cost">,
+  orders: readonly Omit<RiskOrder, "ticker">[],
+  fees = STANDARD_FEES
+): Micros => marketRisk(position, orders, fees)
+
+/** The same for everything that is open. */
+const riskOfAll = (
+  positions: readonly Position[],
+  orders: readonly RiskOrder[],
+  feesOf: FeesOf = () => STANDARD_FEES
+): Micros => totalRisk(positions, orders, feesOf)
+
 describe("what can still be lost", () => {
   const order = (book: BookSide, cents: number, contracts: number) => ({
     ticker: "TEST-1",
@@ -648,9 +725,33 @@ describe("what can still be lost", () => {
 
   it("is the price and the fee of an order, with a cent for rounding", () => {
     // $4.50 + $0.17325 + $0.01
-    expect(marketRisk(flat, [order("bid", 45, 10)])).toBe(4_683_250)
+    expect(riskOf(flat, [order("bid", 45, 10)])).toBe(4_683_250)
     // Selling YES at 60¢ risks 40¢.
-    expect(marketRisk(flat, [order("ask", 60, 10)])).toBe(4_178_000)
+    expect(riskOf(flat, [order("ask", 60, 10)])).toBe(4_178_000)
+  })
+
+  it("counts the fee that the market itself charges", () => {
+    const bid = [order("bid", 45, 10)]
+    // $4.50, a cent for rounding, and the fee, which is usually $0.17325.
+    expect(riskOf(flat, bid, times(0))).toBe(4_510_000)
+    expect(riskOf(flat, bid, times(1))).toBe(4_510_000 + 173_250)
+    expect(riskOf(flat, bid, times(1.5))).toBe(4_510_000 + 259_875)
+    expect(riskOf(flat, bid, times(2))).toBe(4_510_000 + 346_500)
+  })
+
+  it("counts every market at its own fee, and one that nobody knows at the usual one", () => {
+    const on = (ticker: string) => ({ ...order("bid", 45, 10), ticker })
+    const charged: Record<string, FeeSchedule> = {
+      "TEST-1": times(2),
+      "TEST-2": times(0),
+    }
+    expect(
+      riskOfAll(
+        [],
+        [on("TEST-1"), on("TEST-2"), on("TEST-3")],
+        (ticker) => charged[ticker]
+      )
+    ).toBe(3 * 4_510_000 + 346_500 + 0 + 173_250)
   })
 
   it("keeps a hundredth of a cent for rounding to each hundredth of a contract, and a cent at most", () => {
@@ -659,35 +760,36 @@ describe("what can still be lost", () => {
       qty: hundredths,
     })
     // One hundredth: 0.45 cents, a fee of 0.0174, and 0.01 for the one fill that it can have.
-    expect(marketRisk(flat, [part(1)])).toBe(4_500 + 174 + 100)
+    expect(riskOf(flat, [part(1)])).toBe(4_500 + 174 + 100)
     // 0.16 contracts: 7.2 cents, a fee of 0.2772, and 0.16 for sixteen fills.
-    expect(marketRisk(flat, [part(16)])).toBe(72_000 + 2_772 + 1_600)
+    expect(riskOf(flat, [part(16)])).toBe(72_000 + 2_772 + 1_600)
     // From one contract on it is the cent.
-    expect(marketRisk(flat, [part(100)])).toBe(450_000 + 17_325 + 10_000)
-    expect(marketRisk(flat, [part(250)])).toBe(1_125_000 + 43_313 + 10_000)
+    expect(riskOf(flat, [part(100)])).toBe(450_000 + 17_325 + 10_000)
+    expect(riskOf(flat, [part(250)])).toBe(1_125_000 + 43_313 + 10_000)
   })
 
   it("covers an order that is filled in as many pieces as there can be, each rounded against the account", () => {
-    for (const cents of [1, 37, 50, 72, 99])
-      for (const qty of [1, 2, 16, 99, 100]) {
-        const price = cents * 100
-        const fee = tradeFee(price, 1, STANDARD_FEES, "taker")
-        const paid = -qty * cashChange(price, 1, fee, -1)
-        const counted = marketRisk(flat, [{ ...order("bid", cents, 1), qty }])
-        expect(counted).toBeGreaterThanOrEqual(paid)
-      }
+    for (const fees of [0, 1, 1.5, 3].map(times))
+      for (const cents of [1, 37, 50, 72, 99])
+        for (const qty of [1, 2, 16, 99, 100]) {
+          const price = cents * 100
+          const fee = tradeFee(price, 1, fees, "taker")
+          const paid = -qty * cashChange(price, 1, fee, -1)
+          const bid = { ...order("bid", cents, 1), qty }
+          expect(riskOf(flat, [bid], fees)).toBeGreaterThanOrEqual(paid)
+        }
   })
 
   it("counts only one of two orders on opposite sides, because only one can lose", () => {
     const orders = [order("bid", 45, 10), order("ask", 55, 10)]
-    expect(marketRisk(flat, orders)).toBe(4_683_250)
+    expect(riskOf(flat, orders)).toBe(4_683_250)
   })
 
   it("counts only what is left of an order", () => {
     const half = { ...order("bid", 45, 20), filledQty: 1_000 }
-    expect(marketRisk(flat, [half])).toBe(4_683_250)
+    expect(riskOf(flat, [half])).toBe(4_683_250)
     const filled = { ...order("bid", 45, 10), filledQty: 1_000 }
-    expect(marketRisk(flat, [filled])).toBe(0)
+    expect(riskOf(flat, [filled])).toBe(0)
   })
 
   it("counts orders that only close for no more than they can close", () => {
@@ -697,21 +799,21 @@ describe("what can still be lost", () => {
       ...order(book, cents, 10),
       reduceOnly: true,
     })
-    expect(marketRisk(held, [])).toBe(4_500_000)
-    expect(marketRisk(held, [close("ask", 40)])).toBe(4_500_000)
+    expect(riskOf(held, [])).toBe(4_500_000)
+    expect(riskOf(held, [close("ask", 40)])).toBe(4_500_000)
     // Two of them cannot sell twenty, because the exchange caps them at the position.
     const twice = [close("ask", 40), close("ask", 30)]
-    expect(marketRisk(held, twice)).toBe(4_500_000)
+    expect(riskOf(held, twice)).toBe(4_500_000)
     // Two plain offers can. Ten are sold at 30¢ for a loss of $1.50, and ten more
     // at 40¢ that nobody holds. Those can lose 60¢ each. Fees come on top.
     const plain = twice.map((one) => ({ ...one, reduceOnly: false }))
-    expect(marketRisk(held, plain)).toBeGreaterThan(7_500_000)
+    expect(riskOf(held, plain)).toBeGreaterThan(7_500_000)
     // With nothing to close they do nothing.
-    expect(marketRisk(flat, twice)).toBe(0)
-    expect(marketRisk(held, [close("bid", 40)])).toBe(4_500_000)
+    expect(riskOf(flat, twice)).toBe(0)
+    expect(riskOf(held, [close("bid", 40)])).toBe(4_500_000)
     // Next to a plain offer the one that only closes can still sell first. Then the plain one opens a bet.
-    expect(marketRisk(held, [close("ask", 30), order("ask", 40, 10)])).toBe(
-      marketRisk(held, [order("ask", 30, 10), order("ask", 40, 10)])
+    expect(riskOf(held, [close("ask", 30), order("ask", 40, 10)])).toBe(
+      riskOf(held, [order("ask", 30, 10), order("ask", 40, 10)])
     )
   })
 
@@ -721,7 +823,7 @@ describe("what can still be lost", () => {
     const offer = order("ask", 55, 5)
     const bid = order("bid", 50, 5)
     const risk = (offerOn: string, bidOn: string): number =>
-      totalRisk(
+      riskOfAll(
         [yes, no],
         [
           { ...offer, ticker: offerOn },
@@ -744,8 +846,8 @@ describe("what can still be lost", () => {
     const pair = [trade("bid", 45, 10), trade("ask", 55, 10)]
     const sure = pair.reduce(applyFill, flat)
     const other = applyFill(flatPosition("TEST-2"), trade("bid", 10, 10))
-    expect(totalRisk([sure, other], [])).toBe(1_000_000)
-    expect(totalRisk([other], [order("bid", 45, 10)])).toBe(
+    expect(riskOfAll([sure, other], [])).toBe(1_000_000)
+    expect(riskOfAll([other], [order("bid", 45, 10)])).toBe(
       1_000_000 + 4_683_250
     )
   })
@@ -755,17 +857,17 @@ describe("what can still be lost", () => {
     const bid = order("bid", 22, 2)
     const stop = { ...order("ask", 16, 2), reduceOnly: true }
     // The worst is still that the two are bought and end worthless.
-    expect(marketRisk(flat, [bid, stop])).toBe(marketRisk(flat, [bid]))
-    expect(marketRisk(flat, [bid])).toBeLessThan(500_000)
+    expect(riskOf(flat, [bid, stop])).toBe(riskOf(flat, [bid]))
+    expect(riskOf(flat, [bid])).toBeLessThan(500_000)
     // Sold short, the same two contracts could lose 84¢ each.
     const short = { ...stop, reduceOnly: false }
-    expect(marketRisk(flat, [bid, short])).toBeGreaterThan(1_680_000)
+    expect(riskOf(flat, [bid, short])).toBeGreaterThan(1_680_000)
     // Bought at 90¢ and sold again at 16¢ is a loss of 74¢ each when YES wins, but not more than the 90¢ when NO does.
     const dear = order("bid", 90, 2)
-    expect(marketRisk(flat, [dear, stop])).toBe(marketRisk(flat, [dear]))
+    expect(riskOf(flat, [dear, stop])).toBe(riskOf(flat, [dear]))
     // The other way round: sold at 16¢ and bought back at 90¢ loses no more than the short sale alone.
     const cover = { ...order("bid", 90, 2), reduceOnly: true }
-    expect(marketRisk(flat, [short, cover])).toBe(marketRisk(flat, [short]))
+    expect(riskOf(flat, [short, cover])).toBe(riskOf(flat, [short]))
   })
 
   it("lets orders that only close clear the way for each other", () => {
@@ -788,7 +890,7 @@ describe("what can still be lost", () => {
       trade("bid", 62, 2),
     ].reduce((sum, { fee }) => sum + fee, 0)
     expect(worst + fees).toBe(4_498_500)
-    const risk = marketRisk(held, orders)
+    const risk = riskOf(held, orders)
     expect(risk).toBeGreaterThanOrEqual(worst + fees)
     expect(risk).toBeLessThan(worst + fees + 500_000)
   })
@@ -799,22 +901,20 @@ describe("what can still be lost", () => {
     const short = applyFill(flat, trade("ask", 52, 0.5))
     const cover = { ...order("bid", 59, 5), reduceOnly: true }
     // As the books stand it can buy half a contract and end the position.
-    expect(marketRisk(short, [cover])).toBeLessThan(400_000)
+    expect(riskOf(short, [cover])).toBeLessThan(400_000)
     // If it traded first, it bought all five, and the other four and a half are held now.
     const before = { ...cover, mayHaveClosed: 450 }
-    expect(marketRisk(short, [before])).toBe(
-      marketRisk(short, [{ ...cover, reduceOnly: false }])
+    expect(riskOf(short, [before])).toBe(
+      riskOf(short, [{ ...cover, reduceOnly: false }])
     )
-    expect(marketRisk(short, [before])).toBeGreaterThan(2_700_000)
+    expect(riskOf(short, [before])).toBeGreaterThan(2_700_000)
     // Two of them share what there was to close.
-    expect(marketRisk(short, [before, { ...cover, mayHaveClosed: 100 }])).toBe(
-      marketRisk(short, [before])
+    expect(riskOf(short, [before, { ...cover, mayHaveClosed: 100 }])).toBe(
+      riskOf(short, [before])
     )
     // It means nothing for an order that can open a position anyway.
     const plain = { ...order("bid", 59, 5), mayHaveClosed: 450 }
-    expect(marketRisk(short, [plain])).toBe(
-      marketRisk(short, [order("bid", 59, 5)])
-    )
+    expect(riskOf(short, [plain])).toBe(riskOf(short, [order("bid", 59, 5)]))
   })
 
   it("is never less than the worst that can happen with orders that only close, and hardly more", () => {
@@ -876,10 +976,10 @@ describe("what can still be lost", () => {
             worst = Math.max(worst, before - after.realized + after.fees)
           }
         }
-      const risk = marketRisk(position, orders)
+      const risk = riskOf(position, orders)
       const plain = orders.map((one) => ({ ...one, reduceOnly: false }))
       expect(risk).toBeGreaterThanOrEqual(worst)
-      expect(risk).toBeLessThanOrEqual(marketRisk(position, plain))
+      expect(risk).toBeLessThanOrEqual(riskOf(position, plain))
       // What it counts on top are fees that may not be paid, and some cents of rounding for each order.
       const fees = orders.reduce(
         (sum, { price, qty }) =>
@@ -888,7 +988,7 @@ describe("what can still be lost", () => {
         0
       )
       if (risk - worst <= fees) close++
-      if (risk < marketRisk(position, plain)) capped++
+      if (risk < riskOf(position, plain)) capped++
       const closing = orders.filter(({ reduceOnly }) => reduceOnly)
       if (
         closing.some(({ book }) =>
@@ -904,36 +1004,54 @@ describe("what can still be lost", () => {
     expect(paired).toBeGreaterThan(RUNS / 6)
   })
 
-  it("is never less than the worst that can happen, and hardly more", () => {
-    const random = createRandom(3)
-    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
-    for (let run = 0; run < 2_000; run++) {
-      const position =
-        pick(3) === 0
-          ? flat
-          : applyFill(
-              flat,
-              trade(pick(2) === 0 ? "bid" : "ask", 1 + pick(99), 1 + pick(20))
+  it.each([
+    ["the usual fee", 1],
+    ["no fee", 0],
+    ["one and a half times the usual fee", 1.5],
+    ["twice the usual fee", 2],
+  ])(
+    "is never less than the worst that can happen, and hardly more, with %s",
+    (_name, multiplier) => {
+      const fees = times(multiplier)
+      const random = createRandom(3)
+      const pick = (limit: number): number =>
+        Math.floor(random.uniform() * limit)
+      for (let run = 0; run < 2_000; run++) {
+        const position =
+          pick(3) === 0
+            ? flat
+            : applyFill(
+                flat,
+                trade(
+                  pick(2) === 0 ? "bid" : "ask",
+                  1 + pick(99),
+                  1 + pick(20),
+                  {},
+                  fees
+                )
+              )
+        const orders = Array.from({ length: pick(4) }, () =>
+          order(pick(2) === 0 ? "bid" : "ask", 1 + pick(99), 1 + pick(20))
+        )
+        const before = position.realized - position.fees
+        let worst = 0
+        // Every combination of orders that fill or not, with both results.
+        for (let which = 0; which < 2 ** orders.length; which++) {
+          const filled = orders
+            .filter((_, i) => (which >> i) % 2 === 1)
+            .map(({ book, price, qty }) =>
+              trade(book, price / 100, qty / 100, {}, fees)
             )
-      const orders = Array.from({ length: pick(4) }, () =>
-        order(pick(2) === 0 ? "bid" : "ask", 1 + pick(99), 1 + pick(20))
-      )
-      const before = position.realized - position.fees
-      let worst = 0
-      // Every combination of orders that fill or not, with both results.
-      for (let which = 0; which < 2 ** orders.length; which++) {
-        const filled = orders
-          .filter((_, i) => (which >> i) % 2 === 1)
-          .map(({ book, price, qty }) => trade(book, price / 100, qty / 100))
-          .reduce(applyFill, position)
-        for (const result of ["yes", "no"] as const) {
-          const after = settlePosition(filled, result)
-          worst = Math.max(worst, before - after.realized + after.fees)
+            .reduce(applyFill, position)
+          for (const result of ["yes", "no"] as const) {
+            const after = settlePosition(filled, result)
+            worst = Math.max(worst, before - after.realized + after.fees)
+          }
         }
+        const risk = riskOf(position, orders, fees)
+        expect(risk).toBeGreaterThanOrEqual(worst)
+        expect(risk - worst).toBeLessThanOrEqual(10_000 * orders.length)
       }
-      const risk = marketRisk(position, orders)
-      expect(risk).toBeGreaterThanOrEqual(worst)
-      expect(risk - worst).toBeLessThanOrEqual(10_000 * orders.length)
     }
-  })
+  )
 })

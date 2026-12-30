@@ -9,7 +9,8 @@
  * everything the run bought there. When the market has its result, what the run
  * made there is known, and the two go into the tally of the run's strategy. A sale
  * before the close is no order that opens: what it brought is part of what the run
- * made.
+ * made. What rounding took from the fills is not: the account pays it, but it says
+ * nothing about the edge.
  *
  * A market is measured whole or not at all. Where the rule had no odds for one of
  * the run's buys, or the run had bought there before anything was noted, nobody
@@ -23,6 +24,8 @@
 import type {
   EdgeTally,
   Ending,
+  FeeSchedule,
+  Fill,
   Micros,
   Position,
   Qty,
@@ -30,7 +33,7 @@ import type {
   UnboughtContract,
 } from "@ktrader/core"
 import { addTrade, CONTRACT, NO_TALLY, unboughtMade } from "@ktrader/core"
-import { settlePosition } from "@ktrader/core/risk/account"
+import { roundingIn, settlePosition } from "@ktrader/core/risk/account"
 
 /** What one run has bought on one market so far. */
 export interface OpenEdge {
@@ -39,8 +42,10 @@ export interface OpenEdge {
   /** The orders that bought, each named once. */
   ids: string[]
   qty: Qty
-  /** What the rule expected of all of it. */
-  expected: Micros
+  /** What the rule expected of all of it, in micro-dollars. */
+  expected: number
+  /** What rounding took from the run's fills there, buys and sales, in micro-dollars: `roundingIn`. */
+  rounding: number
   /** True when the run also bought there without a known edge. Then the market is not measured. */
   mixed: boolean
 }
@@ -114,6 +119,7 @@ export function noteBought(
     ids: [],
     qty: 0,
     expected: 0,
+    rounding: 0,
     // What the run bought there before anything was noted cannot be told apart from this at the result.
     mixed: tradedBefore,
   }
@@ -124,11 +130,49 @@ export function noteBought(
           ...from,
           ids: from.ids.includes(clientId) ? from.ids : [...from.ids, clientId],
           qty: from.qty + qty,
-          expected: from.expected + Math.round((noted.edge * qty) / CONTRACT),
+          expected: from.expected + (noted.edge * qty) / CONTRACT,
         }
   return {
     ...books,
     open: { ...books.open, [ticker]: { ...runs, [runId]: next } },
+  }
+}
+
+/** What each run holds on one market, or each strategy of a run that trades several: the fills of its own orders alone. */
+export type HeldByRun = Readonly<Record<string, Position>>
+
+/**
+ * Notes what rounding took from a fill, for every run that is measured on its market
+ * and whose contracts it changed: from the contracts and the part of the fee that the
+ * books gave to that run. So the sale of everything after a stop, which is one order
+ * for all strategies, counts to each of them.
+ *
+ * Call it after `noteBought`, which begins the measure of a run.
+ *
+ * @param before What each of them held before the fill.
+ * @param after The same after it, with the fee booked.
+ */
+export function noteRounding(
+  books: EdgeBooks,
+  { ticker, price, maker }: Pick<Fill, "ticker" | "price" | "maker">,
+  schedule: FeeSchedule,
+  before: HeldByRun,
+  after: HeldByRun
+): EdgeBooks {
+  const runs = books.open[ticker]
+  if (runs === undefined) return books
+  const noted = Object.entries(runs).map(([runId, one]): [string, OpenEdge] => {
+    const { [runId]: from } = before
+    const { [runId]: to } = after
+    if (to === undefined || to === from) return [runId, one]
+    const qty = Math.abs(to.qty - (from?.qty ?? 0))
+    const fee = to.fees - (from?.fees ?? 0)
+    const rounding = roundingIn({ price, maker, qty, fee }, schedule)
+    return [runId, { ...one, rounding: one.rounding + rounding }]
+  })
+  return {
+    ...books,
+    open: { ...books.open, [ticker]: Object.fromEntries(noted) },
   }
 }
 
@@ -184,7 +228,7 @@ export function settleEdge(
         orders: one.ids.length,
         qty: one.qty,
         expected: one.expected,
-        made: realized - fees,
+        made: realized - fees + one.rounding,
       },
       halfLifeDays
     )
@@ -286,6 +330,7 @@ const isOpen = (value: unknown): value is OpenEdge =>
   value.ids.every((id) => typeof id === "string") &&
   isNumber(value.qty) &&
   isNumber(value.expected) &&
+  isNumber(value.rounding) &&
   typeof value.mixed === "boolean"
 
 const isUnbought = (value: unknown): value is UnboughtSignal =>
@@ -311,6 +356,26 @@ const withTurns = (value: unknown): unknown =>
       }
     : value
 
+/**
+ * What a run bought, as it is read today. One from before rounding was told apart
+ * says nothing of it, so what rounding took from those fills counts as it did then.
+ */
+const withRounding = (value: unknown): unknown =>
+  isRecord(value) && value.rounding === undefined
+    ? { ...value, rounding: 0 }
+    : value
+
+const eachOf = (
+  value: unknown,
+  change: (one: unknown) => unknown
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(isRecord(value) ? value : {}).map(([name, one]) => [
+      name,
+      change(one),
+    ])
+  )
+
 const only = <T>(
   value: unknown,
   is: (one: unknown) => one is T
@@ -323,7 +388,9 @@ const only = <T>(
 
 /**
  * The edge books as they were saved, as far as they can be read. A bot from
- * before there were any saved none, and then the measuring starts now.
+ * before there were any saved none, and then the measuring starts now. The tallies
+ * of a bot from before rounding was told apart are read on as they are: what
+ * rounding took is in their sums, and it fades with the orders it was taken from.
  */
 export function edgeBooksOf(value: unknown): EdgeBooks {
   if (!isRecord(value)) return NO_EDGE
@@ -331,18 +398,16 @@ export function edgeBooksOf(value: unknown): EdgeBooks {
     isRecord(one) && Object.values(one).every(isOpen)
   const unbought = (one: unknown): one is UnboughtSignal[] =>
     Array.isArray(one) && one.every(isUnbought)
-  const signals = Object.fromEntries(
-    Object.entries(isRecord(value.signals) ? value.signals : {}).map(
-      ([ticker, saved]): [string, unknown] => [
-        ticker,
-        Array.isArray(saved) ? saved.map(withTurns) : saved,
-      ]
-    )
+  const open = eachOf(value.open, (saved) =>
+    isRecord(saved) ? eachOf(saved, withRounding) : saved
+  )
+  const signals = eachOf(value.signals, (saved) =>
+    Array.isArray(saved) ? saved.map(withTurns) : saved
   )
   return {
     tallies: only(value.tallies, isTally),
     orders: only(value.orders, isNoted),
-    open: only(value.open, runs),
+    open: only(open, runs),
     // A bot from before signals were counted saved none.
     signals: only(signals, unbought),
   }

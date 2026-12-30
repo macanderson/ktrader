@@ -39,7 +39,7 @@ import { entryCost, kellyShare } from "./rules/signal"
 import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
 import { ruleWith, viewWith } from "./sim/testing"
 import { newYorkDay } from "./time"
-import { CONTRACT, DOLLAR, opposite } from "./units"
+import { CONTRACT, DOLLAR, MOST_QTY, opposite } from "./units"
 
 const ALWAYS = ruleWith()
 const WORTH = 1_000 * DOLLAR
@@ -310,17 +310,17 @@ describe("what a new account starts with", () => {
         maxTotalLoss: null,
         maxDrawdown: null,
       })
-    // What is left is about prices and orders, not about money.
+  })
+
+  it("sends orders on paper as it does with real money, as many as the strategy asks for", () => {
     expect(PAPER_LIMITS).toMatchObject({
-      maxOrdersPerMinute: 60,
-      maxOpenOrders: 20,
+      maxOrdersPerMinute: null,
+      maxOpenOrders: null,
+      // What is left is about prices, not about money or orders.
       maxQuoteAgeMs: 5_000,
       minSecondsToClose: 5,
     })
-    expect(REAL_LIMITS).toMatchObject({
-      maxQuoteAgeMs: 5_000,
-      minSecondsToClose: 5,
-    })
+    expect(REAL_LIMITS).toEqual(PAPER_LIMITS)
   })
 })
 
@@ -630,6 +630,18 @@ describe("the size of a stake, without a rule and a market", () => {
   })
 })
 
+describe("the size of a very large stake", () => {
+  it("ends where the dollars that it pays out can no longer be counted", () => {
+    const stake = { each: 517_500, kelly: 0.17, held: null }
+    const of = (settings: Partial<BotMoney>) =>
+      stakeQty(money(settings), 100_000 * DOLLAR, stake)
+    const vast = { sizing: { kind: "kelly", fraction: 9e9 } } as const
+    expect(of(vast)).toBe(MOST_QTY)
+    // The owner's largest trade still counts: $1,000 at 51.75 cents.
+    expect(of({ ...vast, maxTrade: 1_000 * DOLLAR })).toBe(193_236)
+  })
+})
+
 describe("the example of the next trade", () => {
   const next = (
     settings: Partial<BotMoney>,
@@ -890,13 +902,20 @@ describe("a preset", () => {
 
   it("in sums leaves room in one order for its largest trade, however large the account", () => {
     const capped = { ...PAPER_LIMITS, maxOrderContracts: 10 }
-    // A quarter of a million dollars buys 2,500,000 contracts at ten cents.
+    // A quarter of a million dollars buys 250 million contracts at a tenth of a cent, the lowest price there is.
     const large = moneyPreset("bold", 1_000_000 * DOLLAR, capped, "sums")
     expect(large.money.maxTrade).toBe(250_000 * DOLLAR)
-    expect(large.limits.maxOrderContracts).toBe(2_500_000)
-    // A small account keeps the room it had.
-    const small = moneyPreset("bold", WORTH, capped, "sums")
-    expect(small.limits.maxOrderContracts).toBe(10_000)
+    expect(large.limits.maxOrderContracts).toBe(250_000_000)
+    // The 25 cents that a dollar puts into its largest trade buy 250.
+    const small = moneyPreset("bold", DOLLAR, capped, "sums")
+    expect(small.limits.maxOrderContracts).toBe(250)
+    // More room than that stays.
+    const wide = { ...PAPER_LIMITS, maxOrderContracts: 9_000 }
+    const same = moneyPreset("bold", DOLLAR, wide, "sums")
+    expect(same.limits.maxOrderContracts).toBe(9_000)
+    // It ends where the dollars that an order pays out can no longer be counted.
+    const last = moneyPreset("all_in", 100_000_000 * DOLLAR, capped, "sums")
+    expect(last.limits.maxOrderContracts).toBe(9_007_199_254)
     // No cap stays no cap.
     const open = moneyPreset("bold", WORTH, PAPER_LIMITS, "sums")
     expect(open.limits.maxOrderContracts).toBeNull()

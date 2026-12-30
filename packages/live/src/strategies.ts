@@ -6,10 +6,14 @@
  * All it knows follows from the past. If its document is lost or damaged, it reads
  * the last weeks again. A version that is new in the catalog gets those weeks too, and
  * the others keep what was counted before them.
+ *
+ * Versions whose rule goes by the nightly numbers have a document of their own, because
+ * the trust in those odds is another one. So neither side ever waits for the other.
  */
 import type { MarketBars, RuleMarket } from "@ktrader/core"
 import { newYorkDay } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
+import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
 import { type DayTally, joinDays, tallyDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
@@ -35,7 +39,7 @@ import {
 import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { type BarsLoader, goOnFrom, nextBars, type PastSeries } from "./bars"
-import { readTrust } from "./trust"
+import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
 export const CALCULATION = 1
@@ -99,27 +103,35 @@ const isSaved = shape<Saved>({
   ),
 })
 
-/** Where the results of one series are kept. */
+/** Where the results on one series are kept, for the versions whose rule goes by these numbers. */
 export const documentOf = (
   { userId }: Viewer,
-  series: PastSeries
-): JsonDocument<Saved> =>
-  jsonDocument(`strategies/${userId}/${series}.json`, (saved) =>
+  series: PastSeries,
+  numbers?: Numbers
+): JsonDocument<Saved> => {
+  const folder = `strategies/${userId}/${numbers === "nightly" ? "nightly/" : ""}`
+  return jsonDocument(`${folder}${series}.json`, (saved) =>
     isSaved(saved) && saved.calculation === CALCULATION ? saved : null
   )
+}
 
-/** What is known by now. Null when that is nothing. A version that is new in the catalog is not in it yet. */
+/**
+ * What is known by now about the versions whose rule goes by these numbers. Null when
+ * that is nothing. A version that is new in the catalog is not in it yet.
+ */
 export async function readStrategies(
   store: DocumentStore,
   viewer: Viewer,
-  series: PastSeries
+  series: PastSeries,
+  numbers?: Numbers
 ): Promise<StrategiesRecord | null> {
-  const { value } = await documentOf(viewer, series).load(store)
+  const { value } = await documentOf(viewer, series, numbers).load(store)
   return value && { through: value.through, versions: value.versions }
 }
 
 /**
- * Adds what has finished since the last time, a day of it at most. True while there is
+ * Adds what has finished since the last time, a day of it at most, for the versions of
+ * the catalog whose rule goes by these numbers. True while there is
  * more to do: call it again. Of two calls at once, one has worked in vain and leaves
  * the rest to the other.
  *
@@ -133,22 +145,30 @@ export async function advanceStrategies(
   load: BarsLoader,
   now: number,
   signal?: AbortSignal,
-  catalog: readonly FollowedVersion[] = STRATEGY_VERSIONS
+  catalog: readonly FollowedVersion[] = STRATEGY_VERSIONS,
+  numbers?: Numbers
 ): Promise<boolean> {
-  const followed = catalog.filter(({ rule }) =>
-    seriesOfMarket(rule.market).includes(series)
+  const followed = catalog.filter(
+    ({ rule }) =>
+      numbersOf(rule) === numbers &&
+      seriesOfMarket(rule.market).includes(series)
   )
   if (followed.length === 0) return false
-  const document = documentOf(viewer, series)
+  const document = documentOf(viewer, series, numbers)
   const [{ value, etag }, trust] = await Promise.all([
     document.load(store),
-    readTrust(store, series),
+    readTrust(store, series, numbers),
   ])
   if (!trust) return false
+  const begins = numbers === "nightly" ? firstTrusted(trust) : 0
+  if (begins === null) return false
   const known = new Map(value?.versions.map((one) => [one.hash, one]))
   const isComplete = followed.every(({ hash }) => known.has(hash))
   const reached = value && isComplete ? value.through : null
-  const through = await goOnFrom(load, series, reached, now, signal)
+  const through = Math.max(
+    begins,
+    await goOnFrom(load, series, reached, now, signal)
+  )
   const until = Math.min(now, trust.through)
   const next = await nextBars(load, series, through, until, signal)
   if (!next) return false
@@ -157,7 +177,9 @@ export async function advanceStrategies(
   const traded = new Map<string, DayTally[]>()
   for (const markets of byClose(next.bars)) {
     const openTs = markets[0]?.openTs ?? 0
-    const window = playEvent(markets, rules, trustOn(trust.nights, openTs))
+    const window = playEvent(markets, rules, () =>
+      trustOn(trust.nights, openTs)
+    )
     if (!window) continue
     for (const [hash, trades] of window.trades)
       if (trades.length > 0)
@@ -176,6 +198,14 @@ export async function advanceStrategies(
   )
   return saved !== null && next.isBehind
 }
+
+/**
+ * The midnight from which on the odds were trusted at all. The trust in the nightly odds
+ * is young, and a version that needs it bought nothing before: those weeks would count
+ * as quiet ones. Null while there is no such night.
+ */
+const firstTrusted = ({ nights }: TrustState): number | null =>
+  nights.find(({ trust }) => trust.some(({ share }) => share !== 0))?.ts ?? null
 
 function untilDay(
   { hash, from, days }: VersionRecord,

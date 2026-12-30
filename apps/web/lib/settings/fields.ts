@@ -145,11 +145,12 @@ const WORDS = {
 
 function amountProblem(field: Bounds, value: unknown): string | null {
   if (field.mayBeEmpty && value === 0) return null
-  if (typeof value !== "number" || !Number.isSafeInteger(value))
+  if (typeof value !== "number" || !Number.isInteger(value))
     return WORDS[field.type].empty
+  // First, because above the most a number may no longer be exact.
+  if (value > field.max) return `Enter at most ${withUnit(field, field.max)}.`
   if (value % HUNDREDTH[field.type] !== 0) return "Enter whole cents."
   if (value < field.min) return `Enter at least ${withUnit(field, field.min)}.`
-  if (value > field.max) return `Enter at most ${withUnit(field, field.max)}.`
   return null
 }
 

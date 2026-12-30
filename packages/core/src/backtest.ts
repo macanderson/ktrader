@@ -49,6 +49,17 @@ export interface MarketBars {
   expectedMove: number | null
   /** How far Bitcoin moved in the window before, in standard deviations. Null when unknown, and for the hourly markets. */
   lastWindowSd: number | null
+  /**
+   * Where the numbers behind `odds`, `expectedMove` and `lastWindowSd` come from, as
+   * `entry.numbers` of a rule says it. Left out, they are the coin's fixed ones.
+   */
+  numbers?: "nightly"
+  /**
+   * The same three from the numbers that are learned again each night, as each day's
+   * numbers gave them. Left out where no nights were at hand. Whoever tests a rule
+   * calls `marketsWith` (pricing/nightly.ts), which puts the right ones in place.
+   */
+  nightly?: Pick<MarketBars, "odds" | "expectedMove" | "lastWindowSd">
 }
 
 export interface DatasetInfo {

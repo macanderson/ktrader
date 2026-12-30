@@ -6,6 +6,9 @@
  * rule's odds, minus the price and the fee. When the market has its result, the
  * trade has made something: the result, or the sale, less what was paid and the
  * fees. A price that was worse than the one the rule decided on is in there too.
+ * What the exchange rounds off the balance is not: it is up to a hundredth of a cent
+ * for each fill, so a cent a contract for an order of a hundredth of a contract, and
+ * the edge of a contract does not depend on the size of its order.
  * The tally keeps both sums. The share of the expected edge that arrived is
  *
  *     (prior + made) / (prior + expected)
@@ -143,7 +146,7 @@ export interface EdgeTally {
   orders: number
   /** The edge the rule expected of them, a contract: micro-dollars, summed over the orders. */
   expected: number
-  /** What they made a contract after fees, summed the same way. */
+  /** What they made a contract after fees and before rounding, summed the same way. */
   made: number
   /** The same two for all contracts together, and the contracts: for the page, which says it in dollars. */
   expectedMoney: number
@@ -169,10 +172,10 @@ export interface SettledTrade {
   orders: number
   /** The contracts they bought. */
   qty: Qty
-  /** The edge the rule expected of all of them when it bought. */
-  expected: Micros
-  /** What the trade made after fees. */
-  made: Micros
+  /** The edge the rule expected of all of them when it bought, in micro-dollars. */
+  expected: number
+  /** What the trade made after fees and before rounding, in micro-dollars. */
+  made: number
 }
 
 /** The tally as it counts at `now`: everything in it weighs less by half for every half-life that has passed. */

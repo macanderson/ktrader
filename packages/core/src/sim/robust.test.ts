@@ -35,7 +35,7 @@ import {
   withWorseFills,
 } from "./robust"
 import type { Draws } from "./robust"
-import { summarize, tallyDays } from "./stats"
+import { summarize, summarizeDays, tallyDays } from "./stats"
 import { barsFrom, CLOSE, fairMarkets, OPEN, ruleWith } from "./testing"
 import type { Row } from "./testing"
 
@@ -811,33 +811,96 @@ describe("walkForward", () => {
 })
 
 describe("edgeOverTime", () => {
-  it("follows what a contract made over the last 30 days", () => {
+  /** The same profit on each day from `from` to just before `to`. */
+  const flat = (from: number, to: number, pnl: Micros) =>
+    Object.fromEntries(
+      Array.from({ length: to - from }, (_, i) => [from + i, pnl])
+    )
+
+  it("follows what a contract made over the 30 days up to each day", () => {
     const days = daysOn({
-      ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i, 100_000])),
-      ...Object.fromEntries(
-        Array.from({ length: 30 }, (_, i) => [30 + i, -100_000])
-      ),
+      ...flat(0, 30, 100_000),
+      ...flat(30, 60, -100_000),
     })
-    const edge = edgeOverTime(days)
-    expect(edge).toHaveLength(60)
-    expect(edge[0]).toMatchObject({ day: "2026-12-28", days: 1, trades: 1 })
-    expect(edge[29]).toMatchObject({ days: 30, net: 1_000, pnl: 3_000_000 })
+    const { points, now, best } = edgeOverTime(days)
+    expect(points).toHaveLength(31)
+    points.forEach((point, i) => {
+      const { net, margin, trades, pnl } = summarizeDays(days.slice(i, i + 30))
+      expect(point).toEqual({
+        ...{ day: days[i + 29]?.day, days: 30 },
+        ...{ net, margin, trades, pnl },
+      })
+    })
+    expect(points[0]).toMatchObject({ day: "2027-01-26", net: 1_000 })
     // Fifteen good days and fifteen bad ones.
-    expect(edge[44]).toMatchObject({ day: "2027-02-10", days: 30, net: 0 })
-    expect(edge[59]).toMatchObject({ days: 30, net: -1_000, margin: 0 })
-    // Halfway through, the days differ, and the margin says so.
-    expect(edge[44]?.margin).toBeGreaterThan(300)
+    expect(points[15]).toMatchObject({ day: "2027-02-10", net: 0 })
+    expect(points[30]).toMatchObject({
+      ...{ day: "2027-02-25", net: -1_000, margin: 0 },
+    })
+    expect(now).toBe(points[30])
+    expect(best).toBe(points[0])
   })
 
-  it("counts days of the calendar, not days with a trade", () => {
-    const edge = edgeOverTime(daysOn({ 0: 100_000, 10: 300_000, 45: -100_000 }))
-    expect(edge.map(({ days, net }) => [days, net])).toEqual([
-      [1, 1_000],
-      [2, 2_000],
-      [1, -1_000],
+  it("lets no lucky first days be the best it ever was", () => {
+    const days = daysOn({ 0: 9_000_000, ...flat(1, 60, 100_000) })
+    const { points, best } = edgeOverTime(days)
+    // The first day made 90 times as much. It counts as one day of the first 30.
+    expect(points[0]).toMatchObject({ day: "2027-01-26", days: 30 })
+    expect(best).toBe(points[0])
+    expect(best?.net).toBeCloseTo((90_000 + 29 * 1_000) / 30, 6)
+  })
+
+  it("has a point for a day without a trade, because an old day leaves its window", () => {
+    const { points } = edgeOverTime(
+      daysOn({ ...flat(0, 5, 100_000), ...flat(5, 7, 300_000), 9: 300_000 }),
+      7
+    )
+    expect(points.map(({ day, days, pnl }) => [day, days, pnl])).toEqual([
+      ["2027-01-03", 7, 1_100_000],
+      ["2027-01-04", 6, 1_000_000],
+      ["2027-01-05", 5, 900_000],
+      ["2027-01-06", 5, 1_100_000],
     ])
-    const week = edgeOverTime(daysOn({ 0: 100_000, 6: 300_000, 7: 500_000 }), 7)
-    expect(week.map(({ days }) => days)).toEqual([1, 2, 2])
+  })
+
+  it("has no point for a day with fewer than five days of trades behind it", () => {
+    const { points, now, best } = edgeOverTime(
+      daysOn({ ...flat(0, 7, 100_000), ...flat(20, 27, 100_000) }),
+      7
+    )
+    expect(points.map(({ day, days }) => [day, days])).toEqual([
+      ["2027-01-03", 7],
+      ["2027-01-04", 6],
+      ["2027-01-05", 5],
+      ["2027-01-21", 5],
+      ["2027-01-22", 6],
+      ["2027-01-23", 7],
+    ])
+    expect(now).toBe(points[5])
+    // All of them made the same. The newest says when it was last that good.
+    expect(best).toBe(points[5])
+    for (const few of [[], daysOn(flat(0, 4, 100_000))])
+      expect(edgeOverTime(few, 4)).toEqual({
+        points: [],
+        now: null,
+        best: null,
+      })
+  })
+
+  it("goes from the first to the last day of the data, not of the trades", () => {
+    const days = daysOn(flat(3, 10, 100_000))
+    const { points, now, best } = edgeOverTime(days, 7, {
+      from: "2026-12-28",
+      until: "2027-01-12",
+    })
+    // The window of 2 January holds four days with a trade, too few for a point.
+    expect(points.map(({ day }) => day)).toEqual([
+      ...["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07"],
+      "2027-01-08",
+    ])
+    // Nothing traded in the days before the end, so nothing says what a contract makes now.
+    expect(now).toBeNull()
+    expect(best).toBe(points.at(-1))
   })
 })
 
@@ -1364,10 +1427,48 @@ describe("withWorseFills", () => {
   })
 })
 
+describe("the checks of a rule that goes by the numbers of each night", () => {
+  const nightly = ruleWith({
+    entry: { kind: "edge", minEdge: 1, odds: "blended", numbers: "nightly" },
+  })
+  /** The odds that know something are those of the nights. The usual ones know nothing. */
+  const markets = informed.map((bars, i): MarketBars => ({
+    ...bars,
+    odds: bars.bid,
+    nightly: {
+      odds: bars.odds,
+      expectedMove: null,
+      lastWindowSd: (i % 5) - 2,
+    },
+  }))
+  const onlyNightly = markets.map(
+    ({ nightly: known, ...bars }): MarketBars => ({ ...bars, ...known })
+  )
+
+  it("answer what they answer for its twin where these are the only odds", () => {
+    const settings = { runs: 50 }
+    const found = runChecks(inputOf(nightly, markets), settings)
+    expect(found).toEqual(runChecks(inputOf(byBothOdds, onlyNightly), settings))
+    expect(found.real.trades).toBeGreaterThan(100)
+    expect(found.oldSignals?.[0]?.stats.trades).toBeGreaterThan(100)
+  })
+
+  it("give it signals of another day that know nothing of the market's own", () => {
+    const old = withOldSignals(markets, 1)
+    expect(old.some((bars) => bars.nightly !== undefined)).toBe(false)
+    // Whatever is handed in, the rule trades on the odds that it asks for.
+    expect(replayOn(inputOf(nightly, markets), markets)).toEqual(
+      everyTrade(inputOf(nightly, markets))
+    )
+  })
+})
+
 describe("runChecks", () => {
   const input = inputOf(byBothOdds, informed)
   const checks = runChecks(input, { seed: 1 })
   const trades = everyTrade(input)
+  /** In New York the first window opens on the evening of 27 December, and the last one closes on 15 February at 18:39. */
+  const data = { from: "2026-12-27", until: "2027-02-15" }
 
   it("starts from the run itself", () => {
     expect(checks.real).toEqual(runBacktest(input).all)
@@ -1437,11 +1538,17 @@ describe("runChecks", () => {
     ])
     expect(checks.months.holds).toBe("yes")
     expect(checks.window).toBe(30)
-    expect(checks.edge).toEqual(edgeOverTime(days))
-    expect(checks.edge).toHaveLength(checks.real.days)
-    // The last window closes on 15 February at 18:39 in New York.
-    expect(checks.fading).toEqual(fadingOf(days, 30, "2027-02-15"))
+    expect(checks.edge).toEqual(edgeOverTime(days, 30, data))
+    expect(checks.edge.points[0]?.day).toBe("2027-01-25")
+    expect(checks.fading).toEqual(fadingOf(days, 30, data.until))
     expect(checks.fading.answer).toBe("holding")
+  })
+
+  it("gives one number for the newest days, as the end of the edge and as the check", () => {
+    const { now, points } = checks.edge
+    const { net, margin, trades, days, pnl } = checks.fading.recent
+    expect(now).toEqual({ day: "2027-02-15", net, margin, trades, days, pnl })
+    expect(points.at(-1)).toBe(now)
   })
 
   it("follows the edge over the window it is given", () => {
@@ -1451,8 +1558,8 @@ describe("runChecks", () => {
     })
     const days = tallyDays(trades)
     expect(short.window).toBe(10)
-    expect(short.edge).toEqual(edgeOverTime(days, 10))
-    expect(short.fading).toEqual(fadingOf(days, 10, "2027-02-15"))
+    expect(short.edge).toEqual(edgeOverTime(days, 10, data))
+    expect(short.fading).toEqual(fadingOf(days, 10, data.until))
   })
 
   it("says what later and worse fills leave of it", () => {
