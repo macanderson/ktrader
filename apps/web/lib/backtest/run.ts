@@ -4,6 +4,7 @@
  * tries so far ask of the result. Every number is the engine's.
  */
 import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
+import { calendarOf } from "@ktrader/core/live/calendar"
 import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import { backtestProblem, runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
@@ -11,7 +12,6 @@ import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
 
 import type { DayView, RunTicket } from "./api"
-import { calendarOf } from "./calendar"
 import { postChecks } from "./checks-run"
 import type { FromWorker } from "./messages"
 import {

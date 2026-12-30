@@ -86,7 +86,7 @@ describe("playWindow", () => {
 
   it("has every rule trade on its own, and says so when one did not", () => {
     const rules = [
-      // Nobody recorded when news was due, so a rule that waits for it to pass trades all the time.
+      // Nobody says here when news was due, so a rule that waits for it to pass trades all the time.
       named("up", ruleWith({ filters: { skipNews: true } })),
       named("down", ruleWith({ entry: { kind: "always", side: "no" } })),
       named("cheap", ruleWith({ filters: { price: { min: 1, max: 20 } } })),
@@ -105,6 +105,21 @@ describe("playWindow", () => {
     expect(trades.get("up")).toMatchObject([{ pnl: (5_000 - 175) * 100 }])
     expect(trades.get("down")).toMatchObject([{ pnl: -(5_100 + 175) * 100 }])
     expect(trades.get("cheap")).toEqual([])
+  })
+
+  it("keeps a rule out while news was due, and only one that asks for it", () => {
+    const rules = [
+      named("careful", ruleWith({ filters: { skipNews: true } })),
+      named("bold", ruleWith()),
+    ]
+    const boughtBy = (isQuiet: (ts: number) => boolean) => {
+      const { trades } = playWindow(quiet(50), rules, noTrust, isQuiet)
+      return rules.map(({ id }) => trades.get(id)?.map(({ entryTs }) => entryTs))
+    }
+    const at = (minute: number): number =>
+      OPEN + minute * MINUTE + BOT_REACTION.delayMs
+    expect(boughtBy((ts) => ts < OPEN + 5 * MINUTE)).toEqual([[at(5)], [at(1)]])
+    expect(boughtBy(() => true)).toEqual([[], [at(1)]])
   })
 
   it("keeps rules for other contracts out of it, and pays what a contract can cost", () => {
@@ -182,6 +197,18 @@ describe("playEvent", () => {
     const [levels = []] = played.filter((_, i) => made[i]?.length === 1)
     for (const one of levels)
       expect(playWindow(one, rules, noTrust).trades.has("ladder")).toBe(false)
+    // While news is due, one that stays out of it buys no level of the hour.
+    const { filters } = LADDER_ABOVE_98
+    const careful = [
+      named("ladder", {
+        ...LADDER_ABOVE_98,
+        filters: { ...filters, skipNews: true },
+      }),
+    ]
+    const bought = (isQuiet: (ts: number) => boolean) =>
+      playEvent(levels, careful, noTrust, isQuiet)?.trades.get("ladder")
+    expect(bought(() => false)).toHaveLength(1)
+    expect(bought(() => true)).toEqual([])
     const unknown = levels.map(({ windowStrike: _, ...level }) => level)
     const blind = playEvent(unknown, rules, noTrust)
     expect(blind?.trades.get("ladder")).toEqual([])

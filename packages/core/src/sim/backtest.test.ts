@@ -7,7 +7,7 @@ import type {
   CalendarDay,
   MarketBars,
 } from "../backtest"
-import type { CalendarEvent } from "../news"
+import type { KnownEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
@@ -204,22 +204,21 @@ describe("runBacktest", () => {
     expect(often.verdict).toBe("could_be_luck")
   })
 
-  /** An event that keeps a rule out from `quietFrom` to `quietTo`. */
-  const eventAt = (quietFrom: number, quietTo: number): CalendarEvent => ({
+  /** An event that keeps a rule out from `quietFrom` to `quietTo`, and was known long before. */
+  const eventAt = (
+    quietFrom: number,
+    quietTo: number,
+    known: Partial<KnownEvent> = {}
+  ): KnownEvent => ({
     id: `test-${quietFrom}`,
-    ts: quietFrom + 60_000,
-    title: "A made-up number",
-    source: "Test",
-    url: null,
-    impact: 3,
-    topic: "inflation",
     quietFrom,
     quietTo,
-    exact: true,
+    knownFrom: quietFrom - 14 * DAY,
+    ...known,
   })
   /** One calendar day for each market, with nothing in it but what is given. */
   const calendarOf = (
-    events: Record<number, CalendarEvent[]> = {}
+    events: Record<number, KnownEvent[]> = {}
   ): CalendarDay[] =>
     daily.map(({ openTs, closeTs }, day) => ({
       from: openTs,
@@ -254,6 +253,25 @@ describe("runBacktest", () => {
     const [, second, third] = trades
     expect(second?.entryTs).toBeGreaterThanOrEqual(until)
     expect((third?.entryTs ?? 0) - OPEN - 2 * DAY).toBeLessThan(5 * 60_000)
+  })
+
+  it("goes by an event only while the calendar had it", () => {
+    /** When the rule bought in the fourth market. Its quiet time is that whole day. */
+    const boughtAt = (known: Partial<KnownEvent>): number | undefined => {
+      const open = OPEN + 3 * DAY
+      const calendar = calendarOf({ 3: [eventAt(open, open + DAY, known)] })
+      const { trades } = test(careful, daily, { calendar })
+      expect(trades.length).toBeGreaterThanOrEqual(59)
+      return trades.find(({ ticker }) => ticker === "TEST-3")?.entryTs
+    }
+    const bought = test(ruleWith(), daily).trades[3]?.entryTs ?? NaN
+    const looked = bought - BOT_REACTION.delayMs
+    expect(boughtAt({ knownFrom: looked })).toBeUndefined()
+    // One moment later is too late for this look: nobody knew of the event yet.
+    expect(boughtAt({ knownFrom: looked + 1 })).toBe(bought)
+    // An office took it back before that look, or right after it.
+    expect(boughtAt({ knownTo: looked })).toBe(bought)
+    expect(boughtAt({ knownTo: looked + 1 })).toBe(bought + 60_000)
   })
 
   it("says that it did not know the news, when a rule asks for it", () => {

@@ -8,6 +8,7 @@ import { BOT_REACTION, type Rule } from "../rule"
 import { isLadder } from "../rules/ladder"
 import { marketsFor } from "../sim/backtest"
 import { replayMarket } from "../sim/replay"
+import type { ReplaySettings } from "../sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 
 export interface NamedRule {
@@ -28,11 +29,17 @@ export interface PastWindow {
 /** How far our own odds were trusted on that day, by the numbers behind them. */
 type TrustIn = (numbers: Numbers) => Trust
 
+/** When news was due, for the rules that stay out of it. */
+type IsQuiet = ReplaySettings["isQuiet"]
+/** Where nobody wrote down when news was due, no rule stays out. */
+const NEVER_QUIET: IsQuiet = () => false
+
 /** What a rule does with the bot on the markets that it makes of these contracts. */
 const tradesOf = (
   rule: Rule,
   contracts: readonly MarketBars[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet: IsQuiet
 ): BacktestTrade[] =>
   marketsFor(rule, contracts).flatMap(
     (market) =>
@@ -42,7 +49,7 @@ const tradesOf = (
         fees: STANDARD_FEES,
         bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
         trust: trustIn(numbersOf(rule)),
-        isQuiet: () => false,
+        isQuiet,
       }).trades
   )
 
@@ -53,7 +60,8 @@ const tradesOf = (
 export function playWindow(
   bars: MarketBars,
   rules: readonly NamedRule[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet = NEVER_QUIET
 ): PastWindow {
   const { kind, openTs, closeTs, expectedMove } = bars
   return {
@@ -63,7 +71,7 @@ export function playWindow(
     trades: new Map(
       rules
         .filter(({ rule }) => rule.market === kind)
-        .map(({ id, rule }) => [id, tradesOf(rule, [bars], trustIn)])
+        .map(({ id, rule }) => [id, tradesOf(rule, [bars], trustIn, isQuiet)])
     ),
   }
 }
@@ -77,10 +85,11 @@ export function playWindow(
 export function playEvent(
   markets: readonly MarketBars[],
   rules: readonly NamedRule[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet = NEVER_QUIET
 ): PastWindow | null {
   const [first, ...others] = markets.map((one) =>
-    playWindow(one, rules, trustIn)
+    playWindow(one, rules, trustIn, isQuiet)
   )
   if (!first) return null
   const trades = new Map<string, readonly BacktestTrade[]>(first.trades)
@@ -88,6 +97,6 @@ export function playEvent(
     for (const [ruleId, made] of other.trades)
       trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
   for (const { id, rule } of rules)
-    if (isLadder(rule)) trades.set(id, tradesOf(rule, markets, trustIn))
+    if (isLadder(rule)) trades.set(id, tradesOf(rule, markets, trustIn, isQuiet))
   return { ...first, trades }
 }

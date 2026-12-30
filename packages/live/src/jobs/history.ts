@@ -10,6 +10,9 @@
  * one is due. The newest four weeks are locked: a rule may look at them once, after its
  * owner has committed to it.
  *
+ * With the day goes the scheduled news that touches it, as the bots' calendar had it
+ * (`calendar-log.ts`), unless nobody wrote that down for the whole day.
+ *
  * Two things a day can get later. They stand beside everything else in it.
  * - The odds of the nightly numbers, when its coin had no night for it yet
  *   (`nightly-days.ts`). The trust in them begins with these days.
@@ -45,6 +48,7 @@ import {
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
+import { eventsBetween, readCalendarLog } from "../calendar-log"
 import { readNightsState } from "../nights"
 import { beginNightlyTrust } from "../trust"
 import { KALSHI_LEASE, waitForLease } from "./lease"
@@ -363,6 +367,8 @@ export async function runHistory(
     const windowsFor = async ({ windows }: DatasetPlan) =>
       windows === undefined ? null : loadDataset(store, windows)
 
+    // Every day that this run can save was over long before it began, so the log has all of it.
+    const calendarLog = await readCalendarLog(store)
     let hasRead = false
     for (const plan of DATASETS) {
       while (!failed.has(plan.id) && isBehind(plan)) {
@@ -400,9 +406,10 @@ export async function runHistory(
             plan.id,
             await withStrikesOfDay(store, bars, windows, dayEnd)
           )
+          const events = eventsBetween(calendarLog, shard.from, shard.to)
           await publish(
             plan,
-            [...shards, { ...shard, missingEvents }],
+            [...shards, { ...shard, missingEvents, ...(events && { events }) }],
             emptyDays
           )
           did.markets += bars.length
