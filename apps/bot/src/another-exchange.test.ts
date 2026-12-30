@@ -224,7 +224,12 @@ describe("a bot whose next market is on another of Kalshi's exchanges", () => {
     const halts: ((why: string) => void)[] = []
     let isMoved = false
     store.compareAndSwap = (name, body, expected) => {
-      if (!isMoved && String(body).includes(`"shard":${NEW},"`)) {
+      const isBooks = name === "bot/owner/real/state.json"
+      if (
+        !isMoved &&
+        isBooks &&
+        (JSON.parse(String(body)) as { shard?: number }).shard === NEW
+      ) {
         isMoved = true
         halts[0]?.("The order group was tripped.")
       }
