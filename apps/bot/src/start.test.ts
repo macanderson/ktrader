@@ -22,6 +22,7 @@ import type { Env } from "./config"
 import { EXIT, findTradeKey, runBot } from "./start"
 import type { BotClients } from "./start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./testing/bench"
+import { leaveLearning } from "./testing/learning"
 
 const START = OPEN + 60_000
 const TICKER = "TEST-1"
@@ -287,6 +288,29 @@ describe("the start", () => {
     expect(bot.code).toBeNull()
     expect(bot.events()).toContain("inputs_failed")
     expect(bot.events()).toContain("lease_taken")
+  })
+
+  it("says when the learning of what it trades has stopped, and trades on", async () => {
+    const bot = await trading({})
+    await leaveLearning(bot.store, bot.now())
+    await bot.run(60_000)
+    const told = (): string[] =>
+      bot.lines.flatMap(({ message }) =>
+        message.startsWith("What the app has learned") ? [message] : []
+      )
+    const before = told().length
+    await leaveLearning(bot.store, bot.now() - 40 * 3_600_000)
+    await bot.run(60_000)
+    expect(told().slice(before)).toEqual([
+      expect.stringContaining("Nothing new was learned about KXBTC15M since"),
+    ])
+    expect(await readBotStatus(bot.store, OWNER)).toMatchObject({
+      state: "running",
+      problem: null,
+    })
+    await leaveLearning(bot.store, bot.now())
+    await bot.run(60_000)
+    expect(told().at(-1)).toBe("What the app has learned can be read again.")
   })
 
   it("says when this computer's clock is wrong", async () => {
