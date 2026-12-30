@@ -292,6 +292,8 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     null,
   ],
   settings_save: [{ bankrollDollars: 500 }, null],
+  // No provider has a key here.
+  agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
@@ -343,6 +345,7 @@ describe("every capability", () => {
       panes: [{ series: [{ data: "coin_price" }] }],
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
+    backtest_result: { run: "gone" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

@@ -19,7 +19,7 @@ import { memoryStore, readBotState, replaceBotState } from "@ktrader/db"
 import type { KalshiHosts } from "@ktrader/kalshi/hosts"
 import { orderReportFrom } from "@ktrader/kalshi/order-wire"
 import type { OrderReport } from "@ktrader/kalshi/order-wire"
-import { CRYPTO_SHARD, Portfolio } from "@ktrader/kalshi/portfolio"
+import { listsCompleteUntil, ordersEverywhere } from "@ktrader/kalshi/portfolio"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
@@ -60,15 +60,13 @@ export function kalshiBookkeeper(
     timeoutMs: 5_000,
     tries: 2,
   })
-  const portfolio = new Portfolio(rest, CRYPTO_SHARD, subaccount ?? 0)
   return {
     async orders(fromTs, untilTs) {
       // Read first: the list that comes after it is at least as new.
-      const asOf = await portfolio.asOf()
-      if (asOf < untilTs)
+      if ((await listsCompleteUntil(rest)) < untilTs)
         throw new Error("Kalshi's list of our orders is not complete yet.")
       // The bot may have gone to another exchange since the last copy of its books.
-      const rows = await portfolio.orders({ fromTs, everywhere: true })
+      const rows = await ordersEverywhere(rest, subaccount ?? 0, fromTs)
       return rows.map(orderReportFrom)
     },
     async market(ticker) {

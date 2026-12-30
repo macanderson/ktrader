@@ -23,6 +23,7 @@ import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
 import { missingSettings } from "../../lib/setup"
 
+import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
 import { plainMarkets } from "./bot-sets"
@@ -162,6 +163,7 @@ export const recordReaders: Pick<
   | "bot_history"
   | "bot_activity"
   | "settings_read"
+  | "agent_settings_read"
   | "system_health"
   | "kalshi_check"
   | "approvals_list"
@@ -395,15 +397,47 @@ export const recordReaders: Pick<
     })
   },
 
-  async system_health(_, { tools: { checks, env } }) {
-    const [jobs, recorder] = await Promise.all([
+  async agent_settings_read(_, { viewer, tools }) {
+    const { used, providers, claudes, isLive, lacks } = await showAgent({
+      ...tools,
+      viewer,
+    })
+    return yes({
+      used,
+      providers: Object.fromEntries(
+        Object.entries(providers).map(([id, { key, ...provider }]) => [
+          id,
+          { ...provider, key: key.state },
+        ])
+      ),
+      anthropicModels: claudes.map(({ id, name, efforts }) => ({
+        id,
+        name,
+        efforts,
+      })),
+      modelsAreFrom: isLive ? "Anthropic" : "ktrader's own short list",
+      lacks,
+    })
+  },
+
+  async system_health(_, { viewer, tools }) {
+    const { checks, env } = tools
+    const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
+      readAgent({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
-      agentLacks: missingForAgent(env),
+      agentLacks: [
+        ...missingForAgent(env),
+        ...(agent.providers[agent.used].key === null
+          ? [
+              "A key for its model. The owner enters it in the settings, under Agent.",
+            ]
+          : []),
+      ],
       switchedOff: missingSettings(env).map(({ title, variables }) => ({
         title,
         variables,

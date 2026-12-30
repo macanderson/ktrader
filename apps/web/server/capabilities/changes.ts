@@ -10,7 +10,9 @@ import { parseMarket } from "@ktrader/kalshi/tickers"
 import { dollars } from "@ktrader/ui/lib/format"
 import { saveOwnPrice } from "../../app/api/bot/service"
 import { saveAccount } from "../../app/api/settings/service"
+import { EFFORT_NAMES, PROVIDER_NAMES } from "../../lib/agent/provider"
 import { commit, readSetup } from "../../lib/backtest/server/service"
+import { agentWith, saveProvider } from "../agent/provider"
 import { reactionOf, ruleMeant, runHere } from "./backtests"
 import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
@@ -131,7 +133,8 @@ export const changes: Omit<Changes, "candidate_write"> = {
       )
       return answer.ok
         ? yes(
-            `The locked weeks were run. The result: ${JSON.stringify(answer.value)}`
+            // Also what stays of it in the log of changes, so a look that runs as a job leaves its id there.
+            `The look is used up, and backtest_result has the whole answer. How it stands now: ${JSON.stringify(answer.value)}`
           )
         : answer
     },
@@ -168,6 +171,28 @@ export const changes: Omit<Changes, "candidate_write"> = {
         }
       )
       return answer.ok ? yes("Changed your settings.") : answer
+    },
+  },
+
+  agent_settings_save: {
+    async prepare(input, { tools, viewer }) {
+      const asked = await agentWith(input, { ...tools, viewer })
+      if (!asked.ok) return asked
+      const { id, model, effort } = asked.value
+      return plan(
+        "Change which model answers for the agent, from the next message on.",
+        detail("Provider", PROVIDER_NAMES[id]),
+        detail("Model", model),
+        detail("Effort", effort === null ? "Not sent" : EFFORT_NAMES[effort])
+      )
+    },
+    async run(input, { tools, viewer }) {
+      const asked = await agentWith(input, { ...tools, viewer })
+      if (!asked.ok) return asked
+      const saved = await saveProvider({ ...tools, viewer }, asked.value)
+      return saved.ok
+        ? yes(`${asked.value.model} answers from the next message on.`)
+        : saved
     },
   },
 

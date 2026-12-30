@@ -18,6 +18,7 @@ const CHANGES = [
   "bot_run_delete",
   "own_price_save",
   "settings_save",
+  "agent_settings_save",
   "job_run",
   "rule_commit",
   "rule_delete",

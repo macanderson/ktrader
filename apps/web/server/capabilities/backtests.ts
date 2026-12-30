@@ -1,20 +1,49 @@
 /**
  * Backtests on the server. The Backtest page replays a rule in the browser, and the agent,
- * MCP and the CLI have no browser, so the same code runs here on the same days. The
- * service counts every run and keeps the locked days shut, whoever asks.
+ * MCP and the CLI have no browser, so the same code runs here on the same days and with the
+ * same inputs. `backtests-worker.test.ts` holds the two results together. The service counts
+ * every run and keeps the locked days shut, whoever asks.
+ *
+ * In this order: what a request means (the rule, the days, the money), a result in plain
+ * words (`plainResult`), a run from its start to its answer (`runHere`), the readers.
  */
-import type { InputOf } from "@ktrader/capabilities/registry"
-import type { AccountResult, AccountSettings, Rule } from "@ktrader/core"
+import {
+  DAYS_OF_A_BACKTEST,
+  type InputOf,
+} from "@ktrader/capabilities/registry"
+import type {
+  AccountResult,
+  AccountSettings,
+  Reaction,
+  Rule,
+} from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
+import { edgeFollowing } from "@ktrader/core/money"
 import type { MoneySizing } from "@ktrader/core/money"
 import type { Checks } from "@ktrader/core/sim/robust"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
-import { DOLLAR } from "@ktrader/core/units"
+import {
+  DOLLAR,
+  type Micros,
+  qtyFromContracts,
+  qtyToContracts,
+} from "@ktrader/core/units"
+import { isLocked } from "@ktrader/db"
 
-import { sizingSentence } from "../../app/bot/money"
+import {
+  boundsSentence,
+  followsSentence,
+  sizingSentence,
+} from "../../app/bot/money"
 import { ruleOf } from "../../app/strategies/names"
-import type { DatasetView, SavedRuleView } from "../../lib/backtest/api"
+import type {
+  DatasetView,
+  EndReport,
+  RunTicket,
+  SavedRuleView,
+} from "../../lib/backtest/api"
 import { checkLines, checksSummary } from "../../lib/backtest/checks"
+import { dayOf, dayStart, openDays, periodOf } from "../../lib/backtest/draft"
 import type { FromWorker } from "../../lib/backtest/messages"
 import { runTicket } from "../../lib/backtest/run"
 import {
@@ -23,12 +52,20 @@ import {
   readSetup,
   startRun,
 } from "../../lib/backtest/server/service"
+import { REACTIONS } from "../../lib/backtest/settings"
 import type { Answer } from "../http"
+import { logError } from "../log"
 
+import {
+  atWork,
+  plainTries,
+  readAnswer,
+  type RunAnswer,
+  saveAnswer,
+} from "./backtest-answers"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
-  inCents,
   inDollars,
   inPercent,
   plainMoney,
@@ -51,6 +88,7 @@ const plainDataset = (one: DatasetView) => ({
   runsThatCount: one.tries,
   isRecordDamaged: one.damaged,
   newestRuns: one.runs.slice(0, NEWEST_RUNS).map((run) => ({
+    run: run.id,
     time: at(run.ts),
     rule: plainRule(run.rule),
     isLockedLook: run.locked,
@@ -61,7 +99,8 @@ const plainDataset = (one: DatasetView) => ({
             ...plainStats(run.end.stats),
             account: run.end.account ? plainMoney(run.end.account) : null,
           }
-        : (run.end?.problem ?? "It did not report back."),
+        : (run.end?.problem ??
+          "It has not reported back. backtest_result says whether it is still at work, when it runs on the server."),
   })),
 })
 
@@ -92,42 +131,100 @@ export async function ruleMeant(
   })
 }
 
-type Reaction = { kind: "bot" | "hand"; delayMs: number }
+/** Without a time of its own, an order takes as long as on the Backtest page. */
 export const reactionOf = ({
   by,
   reactionSeconds,
-}: {
-  by: Reaction["kind"]
-  reactionSeconds: number
-}): Reaction => ({ kind: by, delayMs: Math.round(reactionSeconds * 1_000) })
+}: Pick<InputOf<"backtest_run">, "by" | "reactionSeconds">): Reaction =>
+  reactionSeconds === undefined
+    ? REACTIONS[by]
+    : { kind: by, delayMs: Math.round(reactionSeconds * 1_000) }
+
+/**
+ * The days that a request means, as the page asks for them. A locked day is refused here,
+ * before the run counts, and not left out without a word. What keeps it shut is the service.
+ */
+export function periodAsked(
+  {
+    firstDay,
+    lastDay,
+    lastDays,
+  }: Pick<InputOf<"backtest_run">, "firstDay" | "lastDay" | "lastDays">,
+  dataset: DatasetView
+): Answer<{ from: number; to: number }> {
+  if (firstDay !== undefined && lastDays !== undefined)
+    return no(400, "bad_days", "Give either firstDay or lastDays, not both.")
+  for (const day of [firstDay, lastDay])
+    if (day !== undefined && dayStart(day) === null)
+      return no(400, "bad_days", `There is no day ${day}.`)
+  const open = openDays(dataset)
+  const [oldest, newest] = [open[0]?.day, open.at(-1)?.day]
+  if (oldest === undefined || newest === undefined)
+    return no(409, "no_days", "This data has no open days yet.")
+  // A first day alone that lies after the open ones is asked for itself, so that it hears why it is shut.
+  const last =
+    lastDay ?? (firstDay !== undefined && firstDay > newest ? firstDay : newest)
+  const first =
+    firstDay ??
+    open
+      .filter(({ day }) => day <= last)
+      .slice(-(lastDays ?? DAYS_OF_A_BACKTEST))[0]?.day ??
+    last
+  const period = periodOf(dataset, first, last)
+  if (!period) return no(400, "bad_days", "The last day is before the first.")
+  const { from, to } = period
+  // By the lock itself, so a day that has no data yet is refused like the days beside it.
+  if (last > newest && isLocked(dataset.info, { to }))
+    return no(
+      403,
+      "locked",
+      `${dayOf(Math.max(from, dataset.info.lockedFrom))} is locked. The open days are ${oldest} to ${newest}. A rule reads the locked weeks once, with backtest_look.`
+    )
+  return yes({ from, to })
+}
 
 const CENT_OF_MONEY = DOLLAR / 100
+/** Dollars as whole cents of an account, as the page reads them. */
+const inWholeCents = (dollars: number): Micros =>
+  Math.round(dollars * 100) * CENT_OF_MONEY
 
 /** A way to size trades as the contract says it, in the units of the engine. */
 export const sizingOf = (sizing: MoneySizing): MoneySizing =>
   sizing.kind === "dollars"
     ? {
         kind: "dollars",
-        dollars: Math.round(sizing.dollars * 100) * CENT_OF_MONEY,
+        dollars: inWholeCents(sizing.dollars),
       }
     : sizing
 
-type MoneyAsked = Pick<InputOf<"backtest_run">, "account" | "checks">
-
-/** What was asked as the engine reads it. The other settings are the ones that the Backtest page opens with. */
+/** What was asked as the engine reads it. */
 export const accountOf = ({
   startDollars,
   sizing,
+  minTradeDollars,
+  maxTradeDollars,
   mostContracts,
-}: MoneyAsked["account"]): AccountSettings => ({
-  start: Math.round(startDollars * 100) * CENT_OF_MONEY,
-  money: { ...DEFAULT_ACCOUNT.money, sizing: sizingOf(sizing) },
-  mostContracts,
+  followsEdge,
+}: InputOf<"backtest_run">["account"]): AccountSettings => ({
+  start: inWholeCents(startDollars),
+  money: {
+    sizing: sizingOf(sizing),
+    minTrade: inWholeCents(minTradeDollars),
+    maxTrade: maxTradeDollars === null ? null : inWholeCents(maxTradeDollars),
+    edge: { ...edgeFollowing(DEFAULT_ACCOUNT.money), ...followsEdge },
+  },
+  mostContracts:
+    mostContracts === null
+      ? null
+      : qtyToContracts(qtyFromContracts(mostContracts)),
 })
 
 const plainAccount = (made: AccountResult) => ({
   ...plainMoney(runMoneyOf(made)),
   size: sizingSentence(made.settings.money.sizing),
+  bounds: boundsSentence(made.settings.money),
+  followsItsEdge: followsSentence(made.settings.money) || null,
+  smallestShareOfAStakePercent: inPercent(made.edge?.lowest ?? null),
   tradingDays: made.tradingDays,
   trades: made.trades,
   lowestDollars: inDollars(made.lowest),
@@ -153,67 +250,46 @@ const plainAccount = (made: AccountResult) => ({
   },
 })
 
-/** Starts a run, replays it here and reports how it ended. */
-export async function runHere(
-  request: Parameters<typeof startRun>[1],
-  { account, checks }: MoneyAsked,
-  { tools: { backtest } }: Context
-): Promise<Answer<object>> {
-  const started = await startRun(backtest, request)
-  if (!started.ok) return started
-  const ticket = started.value
-  const { run, dataset, days } = ticket
-  const ends: Extract<FromWorker, { type: "done" | "failed" }>[] = []
-  const checked: Checks[] = []
-  await runTicket(ticket, accountOf(account), {
-    checks,
-    async loadDay({ name }) {
-      const day = await readDay(backtest, dataset.id, name, run.id)
-      if (!day.ok) throw new Error(day.refusal.error)
-      return day.value.body
-    },
-    post(message) {
-      if (message.type === "done" || message.type === "failed")
-        ends.push(message)
-      if (message.type === "checks" && message.checks)
-        checked.push(message.checks)
-    },
-  })
-  const [end] = ends
-  if (end?.type !== "done") {
-    const problem = end?.problem ?? "The run ended without a result."
-    await finishRun(backtest, run.id, {
-      datasetId: dataset.id,
-      end: { kind: "problem", problem },
-    })
-    return no(422, "no_result", problem)
-  }
-  const { result, bar, noMoney, fewerDays = null } = end
-  const { account: made } = result
-  const lines = checked.flatMap((one) => checkLines(one, result.verdict))
-  // The result counts from here on, so it is written down before anybody sees it.
-  const saved = await finishRun(backtest, run.id, {
-    datasetId: dataset.id,
-    end: {
-      kind: "result",
-      stats: result.all,
-      verdict: result.verdict,
-      ...(made && {
-        account: runMoneyOf(made),
-      }),
-    },
-  })
-  return yes({
+type Done = Extract<FromWorker, { type: "done" }>
+
+/**
+ * What a run came to, for a program. It takes the messages of `runTicket` and nothing
+ * else, so the result of the browser's worker reads the same.
+ *
+ * @param checks Undefined when nobody asked for them, null when they could not be worked out.
+ */
+export function plainResult(
+  { run, dataset, days }: Pick<RunTicket, "run" | "dataset" | "days">,
+  {
+    result,
+    bar,
+    noMoney,
+    fewerDays,
+  }: Pick<Done, "result" | "bar" | "noMoney" | "fewerDays">,
+  checks: Checks | null | undefined
+) {
+  const { all, account: made, verdict } = result
+  /** A look at the locked weeks also reads the open days, and only learns from them. */
+  const tested = days.filter(({ locked }) => locked === run.locked)
+  const lines = checks ? checkLines(checks, verdict) : []
+  return {
+    state: "done",
+    run: run.id,
     dataset: dataset.title,
     rule: plainRule(run.rule),
-    days: days.length,
-    whyFewerDaysWereTested: fewerDays,
+    days: tested.length,
+    firstDay: tested[0]?.day ?? null,
+    lastDay: tested.at(-1)?.day ?? null,
+    daysWithoutData:
+      run.missing?.days
+        .filter(({ isEmpty }) => isEmpty)
+        .map(({ day }) => day) ?? null,
+    openDaysToLearnFrom: days.length - tested.length,
+    whyFewerDaysWereTested: fewerDays ?? null,
     isLockedLook: run.locked,
-    verdict: result.verdict,
-    runsSoFar: bar.tries,
-    neededCentsAboveZero: inCents(bar.margin),
-    isAboveThat: bar.clears,
-    all: plainStats(result.all),
+    verdict,
+    ...plainTries(all, bar, verdict),
+    all: plainStats(all),
     firstHalf: plainStats(result.firstHalf),
     secondHalf: plainStats(result.secondHalf),
     byMonth: result.byMonth.map(({ month, stats }) => ({
@@ -221,65 +297,205 @@ export async function runHere(
       ...plainStats(stats),
     })),
     account: made ? plainAccount(made) : (noMoney ?? null),
-    checks: checks
-      ? lines.length > 0
-        ? {
-            summary: checksSummary(lines),
-            answers: lines.map(({ name, answer, title, detail }) => ({
-              question: name,
-              answer,
-              title,
-              detail,
-            })),
-          }
-        : "The checks could not be worked out for this run."
-      : null,
+    checks:
+      checks === undefined
+        ? null
+        : lines.length > 0
+          ? {
+              summary: checksSummary(lines),
+              answers: lines.map(({ name, answer, title, detail }) => ({
+                question: name,
+                answer,
+                title,
+                detail,
+              })),
+            }
+          : "The checks could not be worked out for this run.",
     unfilledOrders: result.unfilled,
     ignoredInputs: result.ignored ?? [],
     eventsMissingFromTheData: run.missing?.events ?? null,
-    isSaved: saved.ok,
-  })
+  }
 }
 
-export const backtestReaders: Pick<Readers, "backtest_setup" | "backtest_run"> =
-  {
-    async backtest_setup(_, { tools }) {
-      const { missing, problems, datasets, rules } = await readSetup(
-        tools.backtest
-      )
-      return yes({
-        missing,
-        problems,
-        datasets: datasets.map(plainDataset),
-        savedRules: rules.map(plainSaved),
-      })
-    },
+type Asked = Pick<InputOf<"backtest_run">, "account" | "checks" | "asJob">
 
-    async backtest_run(input, context) {
-      const meant = await ruleMeant(input, context)
-      if (!meant.ok) return meant
-      const { datasets } = await readSetup(context.tools.backtest)
-      const dataset = datasets.find(({ info }) => info.id === input.dataset)
-      if (!dataset)
-        return no(
-          404,
-          "no_dataset",
-          "There is no data with this id. backtest_setup lists what there is."
-        )
-      const days = dataset.days
-        .filter(({ locked }) => !locked)
-        .slice(-input.lastDays)
-      return runHere(
-        {
-          datasetId: input.dataset,
-          locked: false,
-          rule: meant.value.rule,
-          reaction: reactionOf(input),
-          from: (days[0]?.to ?? 1) - 1,
-          to: days.at(-1)?.to ?? 1,
-        },
-        input,
-        context
-      )
-    },
+/**
+ * Replays a run that the service said yes to, and reports how it ended.
+ *
+ * @param keepUnchecked Gets the answer without the checks before those start.
+ */
+async function replay(
+  ticket: RunTicket,
+  { account, checks }: Asked,
+  { tools: { backtest } }: Context,
+  keepUnchecked: (answer: Answer<object>) => Promise<unknown>
+): Promise<Answer<object>> {
+  const { run, dataset } = ticket
+  /**
+   * Whether the record of runs has the end. The run counts without it, so whoever waits gets
+   * the answer either way, as on the page.
+   */
+  const report = async (end: EndReport): Promise<boolean> => {
+    try {
+      const saved = await finishRun(backtest, run.id, {
+        datasetId: dataset.id,
+        end,
+      })
+      return saved.ok
+    } catch (error) {
+      logError("saving how a backtest ended", error)
+      return false
+    }
   }
+  let problem = "The run ended without a result."
+  let checked: Checks | null | undefined = checks ? null : undefined
+  /** The answer with what is known of the checks. One entry once there is a result. */
+  const answers: ((known: Checks | null | undefined) => Answer<object>)[] = []
+  await runTicket(ticket, accountOf(account), {
+    checks,
+    async loadDay({ name }) {
+      const day = await readDay(backtest, dataset.id, name, run.id)
+      if (!day.ok) throw new Error(day.refusal.error)
+      return day.value.body
+    },
+    async post(message) {
+      if (message.type === "failed") problem = message.problem
+      if (message.type === "checks") checked = message.checks
+      if (message.type !== "done") return
+      const { all, verdict, account: made } = message.result
+      // The result counts from here on, so it is written down before anybody sees it. And before
+      // the checks: they take as long again or longer, and being cut off then must not lose it.
+      const isSaved = await report({
+        kind: "result",
+        stats: all,
+        verdict,
+        ...(made && { account: runMoneyOf(made) }),
+      })
+      const answerWith = (known: Checks | null | undefined) =>
+        yes({ ...plainResult(ticket, message, known), isSaved })
+      answers.push(answerWith)
+      if (checks) await keepUnchecked(answerWith(null))
+    },
+  })
+  const [answerWith] = answers
+  if (answerWith) return answerWith(checked)
+  await report({ kind: "problem", problem })
+  return no(422, "no_result", problem)
+}
+
+/**
+ * Starts a run and replays it here. As a job it answers at once and goes on in this
+ * function, up to the limit of the function. Either way `backtest_result` has the answer.
+ */
+export async function runHere(
+  request: Parameters<typeof startRun>[1],
+  asked: Asked,
+  context: Context
+): Promise<Answer<object>> {
+  const { viewer, tools } = context
+  const { store } = tools.backtest
+  const { minTradeDollars, maxTradeDollars } = asked.account
+  if (maxTradeDollars !== null && maxTradeDollars < minTradeDollars)
+    return no(
+      400,
+      "bad_sizes",
+      "The largest trade is below the smallest one. Raise the one or lower the other."
+    )
+  const started = await startRun(tools.backtest, request)
+  if (!started.ok) return started
+  const { run, dataset, tried } = started.value
+  const about = {
+    run: run.id,
+    datasetId: dataset.id,
+    tried,
+    startedTs: run.ts,
+    cutOffTs: tools.cutOffTs(),
+    isChecking: false,
+  }
+  /**
+   * Whether it could be kept. The run counts by now, and a look is used up, so it goes on
+   * when this fails.
+   */
+  const keep = async (
+    answer: Answer<object> | null,
+    now: Partial<Pick<RunAnswer, "cutOffTs" | "isChecking">> = {}
+  ): Promise<boolean> => {
+    try {
+      await saveAnswer(store, viewer, { ...about, ...now, answer })
+      return true
+    } catch (error) {
+      logError("keeping the answer of a backtest", error)
+      return false
+    }
+  }
+  const work = async (): Promise<Answer<object>> => {
+    let unchecked: Answer<object> | null = null
+    try {
+      const answer = await replay(started.value, asked, context, (one) => {
+        unchecked = one
+        return keep(one, { isChecking: true })
+      })
+      await keep(answer)
+      return answer
+    } catch (error) {
+      // Nobody works on it any more. `readAnswer` says what that means.
+      await keep(unchecked, { cutOffTs: tools.now() })
+      throw error
+    }
+  }
+  const isNoted = await keep(null)
+  // Nobody could ask for the result of a job that has no note, so it is waited for.
+  if (!asked.asJob || !isNoted) return work()
+  tools.waitUntil(
+    work().catch((error: unknown) => {
+      logError("running a backtest as a job", error)
+    })
+  )
+  return atWork(about)
+}
+
+export const backtestReaders: Pick<
+  Readers,
+  "backtest_setup" | "backtest_run" | "backtest_result"
+> = {
+  async backtest_setup(_, { tools }) {
+    const { missing, problems, datasets, rules } = await readSetup(
+      tools.backtest
+    )
+    return yes({
+      missing,
+      problems,
+      datasets: datasets.map(plainDataset),
+      savedRules: rules.map(plainSaved),
+    })
+  },
+
+  async backtest_run(input, context) {
+    const meant = await ruleMeant(input, context)
+    if (!meant.ok) return meant
+    const { datasets } = await readSetup(context.tools.backtest)
+    const dataset = datasets.find(({ info }) => info.id === input.dataset)
+    if (!dataset)
+      return no(
+        404,
+        "no_dataset",
+        "There is no data with this id. backtest_setup lists what there is."
+      )
+    const period = periodAsked(input, dataset)
+    if (!period.ok) return period
+    return runHere(
+      {
+        datasetId: input.dataset,
+        locked: false,
+        rule: meant.value.rule,
+        reaction: reactionOf(input),
+        ...period.value,
+      },
+      input,
+      context
+    )
+  },
+
+  backtest_result: ({ run }, { viewer, tools }) =>
+    readAnswer(tools.backtest.store, viewer, run, tools.now()),
+}

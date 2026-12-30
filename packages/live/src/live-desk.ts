@@ -199,7 +199,12 @@ export function createDesk(options: DeskOptions): Desk {
     const one: Following = {
       of,
       hub,
-      engine: createEngine({ ...shared, coin: of.coin.id, closes: [] }),
+      engine: createEngine({
+        ...shared,
+        coin: of.coin.id,
+        tradingHours: of.coin.tradingHours,
+        closes: [],
+      }),
       markets: [],
       tickers: new Set(),
       feeds: null,

@@ -71,8 +71,9 @@ export interface MarketSpec {
    */
   decimals?: number
   /**
-   * The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin. The
-   * price model has numbers of its own for every coin.
+   * The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin, or
+   * nobody knows it when the kind is "other". Read it with `coinOf`
+   * (pricing/volatility-coins.ts). The price model has numbers of its own for every coin.
    */
   coin?: string
   bands: PriceBand[]

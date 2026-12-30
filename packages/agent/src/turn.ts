@@ -1,12 +1,14 @@
 /**
  * One turn: a message of the owner, as many model answers and tool calls as it takes, and
- * the reply. Stella decides the order. This file answers what Stella asks for, picks the
- * model for each answer and counts the money.
+ * the reply. Stella decides the order. This file answers what Stella asks for, always with
+ * the one model that was chosen, and counts the money.
  */
-import { type Grade, type Offer, rank, tokensIn } from "./models"
-import { type AskModel, ModelError } from "./openrouter"
+import { setTimeout as sleep } from "node:timers/promises"
+
+import { type AskModel, type ModelAnswer, ModelError } from "./answer"
+import { hostOf, type Provider, providerName } from "./provider"
 import type { Stella } from "./stella"
-import type { CompletionRequest, CompletionResult, Message } from "./wire"
+import type { CompletionRequest, Message } from "./wire"
 
 export interface Tool {
   name: string
@@ -20,8 +22,6 @@ export interface ToolAnswer {
   ok: boolean
   /** For the model. */
   text: string
-  /** The input was wrong. After two of these a better model goes on. */
-  misused?: boolean
 }
 
 export type TurnEvent =
@@ -39,16 +39,17 @@ export interface TurnEnd {
   ok: boolean
   /** The last words of the model, or why there are none. */
   text: string
-  costUsd: number
-  /** Every model that answered, in order, once. */
+  /** Null when the provider does not say it and `claude.ts` has no price. */
+  costUsd: number | null
+  /** The model, once it has answered. */
   models: string[]
 }
 
 export interface TurnParts {
   stella: Stella
+  /** Asks the model of `provider`. Made anew for each turn. */
   ask: AskModel
-  offers: readonly Offer[]
-  grade: Grade
+  provider: Provider
   messages: Message[]
   tools: readonly Tool[]
   callTool: (
@@ -62,21 +63,25 @@ export interface TurnParts {
 }
 
 const MOST_STEPS = 24
-const MOST_OUTPUT = 6_000
-/** How many models are tried for one answer. */
-const MOST_TRIES = 4
+/** What a model writes in one answer. Thinking counts as well, so one that is told to think gets more. */
+const MOST_OUTPUT = { thinking: 16_000, plain: 6_000 }
+/** How often the model is asked for one answer. */
+const MOST_TRIES = 3
+/** A provider can ask to be left alone for longer than anybody waits for an answer. */
+const LONGEST_WAIT_MS = 20_000
 
 export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
-  const { stella, tools, messages, emit, limitUsd, callTool } = parts
+  const { stella, provider, tools, messages, emit, limitUsd, callTool } = parts
   // Ends whatever still runs for a turn that is over.
   const over = new AbortController()
   const signal = AbortSignal.any([parts.signal, over.signal])
-  const router = createRouter(parts, signal)
+  const model = createModel(parts, signal)
   const known = new Set(tools.map(({ name }) => name))
 
   const turn = await stella.start(
     {
-      provider_id: "openrouter",
+      // Stella learns by this name how its count of tokens differs from the provider's.
+      provider_id: hostOf(provider.endpoint),
       messages,
       tools: tools.map(({ name, description, input, readOnly }) => ({
         version: 1,
@@ -95,7 +100,10 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       // Longer than the slowest answer can take with every try.
       reverse_request_timeout_ms: 280_000,
       budget: { mode: "enforced", turn_limit_usd: limitUsd },
-      engine: { max_output_tokens: MOST_OUTPUT },
+      engine: {
+        max_output_tokens:
+          MOST_OUTPUT[provider.effort === null ? "plain" : "thinking"],
+      },
     },
     parts.signal
   )
@@ -115,7 +123,6 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
     input: unknown
   ): Promise<void> {
     if (!known.has(name)) {
-      router.disappointed()
       await stella.answerTool(turn, request, {
         error: { message: `There is no tool named ${name}.` },
       })
@@ -129,7 +136,6 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       name,
       state: answer.ok ? "done" : "failed",
     })
-    if (answer.misused) router.disappointed()
     await stella.answerTool(
       turn,
       request,
@@ -144,11 +150,13 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
     asked: CompletionRequest
   ): Promise<void> {
     try {
-      const result = await router.answer(asked)
-      await stella.answerModel(turn, request, { result })
+      const { costUsd, ...result } = await model.answer(asked)
+      await stella.answerModel(turn, request, {
+        result: { ...result, cost_usd: costUsd ?? 0 },
+      })
     } catch (error) {
       if (!(error instanceof ModelError)) throw error
-      router.problem = error
+      model.problem = error
       await stella.answerModel(turn, request, { problem: error.message })
     }
   }
@@ -156,8 +164,8 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
   const end = (ok: boolean, text: string): TurnEnd => ({
     ok,
     text,
-    costUsd: router.spent,
-    models: [...router.used],
+    costUsd: model.isPriced ? model.spent : null,
+    models: model.hasAnswered ? [provider.model] : [],
   })
   let isComplete = false
   try {
@@ -173,14 +181,14 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
           isComplete = true
           if (frame.outcome.status === "completed")
             return end(true, frame.outcome.text)
-          return end(false, whyNot(router, limitUsd))
+          return end(false, whyNot(model, provider, limitUsd))
         case "event":
         case "turn_held":
         case "turn_released":
         case "requery_request":
           break
       }
-    return end(false, whyNot(router, limitUsd))
+    return end(false, whyNot(model, provider, limitUsd))
   } catch (error) {
     throw broken[0] ?? error
   } finally {
@@ -190,80 +198,87 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
   }
 }
 
-interface Router {
-  answer(request: CompletionRequest): Promise<CompletionResult>
-  /** The model called a tool that is not there or used one wrongly. */
-  disappointed(): void
+interface Model {
+  answer(request: CompletionRequest): Promise<ModelAnswer>
   spent: number
-  used: Set<string>
+  /** False once an answer came without its cost. */
+  isPriced: boolean
+  hasAnswered: boolean
   problem: ModelError | null
 }
 
-function createRouter(
-  { ask, offers, emit, limitUsd, grade: first }: TurnParts,
+function createModel(
+  { ask, emit, limitUsd }: TurnParts,
   signal: AbortSignal
-): Router {
-  let grade = first
-  let mistakes = 0
-  let held: string | null = null
-  const out = new Set<string>()
-  const better = (): void => {
-    grade = Math.min(3, grade + 1) as Grade
-    // The one that failed was not good enough, whatever its grade says.
-    if (held) out.add(held)
-    held = null
-    mistakes = 0
+): Model {
+  const pay = (cost: number | null): void => {
+    if (cost === null) model.isPriced = false
+    else model.spent += cost
   }
-  const router: Router = {
+  const model: Model = {
     spent: 0,
-    used: new Set(),
+    isPriced: true,
+    hasAnswered: false,
     problem: null,
-    disappointed() {
-      if (++mistakes >= 2) better()
-    },
     async answer(request) {
-      const tokens = tokensIn(request)
-      let last: ModelError | null = null
-      for (let tries = 0; tries < MOST_TRIES; tries++) {
-        if (router.spent >= limitUsd)
-          throw new ModelError("The turn has spent its limit.", "key")
-        const model = rank(offers, { grade, tokens, held }).find(
-          ({ id }) => !out.has(id)
-        )?.id
-        if (!model) break
-        emit({ type: "answer", again: tries > 0 })
+      for (let tries = 1; ; tries++) {
+        if (model.spent >= limitUsd)
+          throw new ModelError("The turn has spent its limit.", "request")
+        emit({ type: "answer", again: tries > 1 })
         try {
-          const result = await ask(model, request, {
+          const answer = await ask(request, {
             text: (text) => emit({ type: "text", text }),
             signal,
           })
-          router.spent += result.cost_usd
-          router.used.add(model)
-          held = model
-          return result
+          pay(answer.costUsd)
+          model.hasAnswered = true
+          return answer
         } catch (error) {
           if (!(error instanceof ModelError)) throw error
-          router.spent += error.cost
-          last = error
-          if (error.kind === "key") throw error
-          if (error.kind === "unfit") {
-            held = model
-            better()
-          } else out.add(model)
+          pay(error.cost)
+          const { kind, waitMs } = error
+          if (kind === "key" || kind === "request" || tries === MOST_TRIES)
+            throw error
+          if (kind === "down")
+            await sleep(
+              Math.min(waitMs ?? 1_000 * 2 ** tries, LONGEST_WAIT_MS),
+              undefined,
+              { signal }
+            )
         }
       }
-      throw last ?? new ModelError("No model can take this request.")
     },
   }
-  return router
+  return model
 }
 
 /** Why a turn ended without a reply, for the owner. */
-function whyNot({ spent, problem }: Router, limitUsd: number): string {
+function whyNot(
+  { spent, problem }: Model,
+  provider: Provider,
+  limitUsd: number
+): string {
   if (spent >= limitUsd)
     return "This took more than one message may cost, so I stopped. Ask for less at once, or raise the limit."
-  if (problem?.kind === "key")
-    return "OpenRouter refused the key, or its credit is used up. Check the key and the credit at OpenRouter."
-  if (problem) return "No model could answer. Try again in a minute."
-  return "I did not get to an answer. Try a smaller question."
+  return problem
+    ? problemWords(problem, provider)
+    : "I did not get to an answer. Try a smaller question."
+}
+
+/** What is wrong with the provider, the key or the model, and what to do about it. */
+export function problemWords(
+  { kind, message }: ModelError,
+  provider: Provider
+): string {
+  const name = providerName(provider)
+  switch (kind) {
+    case "key":
+      return `${name} refused the key, or its credit is used up. Check both there, or save another key in the settings. ${message}`
+    case "request":
+      return `${name} did not take the request. ${message}`
+    case "down":
+      return `${name} did not answer. Try again in a minute. ${message}`
+    case "unfit":
+      return `The answer of the model could not be used. Try again, or choose another model. ${message}`
+  }
 }

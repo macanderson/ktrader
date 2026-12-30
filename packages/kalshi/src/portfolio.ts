@@ -33,8 +33,26 @@ import {
 } from "./wire"
 import type { Row } from "./wire"
 
-/** The exchange that lists Kalshi's crypto markets, for whoever has not seen one yet. Afterwards `MarketSpec.shard` of the market counts. */
+/**
+ * The exchange that lists Kalshi's crypto markets. Only for books that name none: they
+ * were kept before a bot could go to another one. Everything else goes by
+ * `MarketSpec.shard` of the market.
+ */
 export const CRYPTO_SHARD = 2
+
+/** Up to when Kalshi's lists of our orders and fills are complete, by Kalshi's own clock and in its own words approximately. */
+export const listsCompleteUntil = async (rest: KalshiRest): Promise<number> =>
+  readTime(await rest.read("/exchange/user_data_timestamp"), "as_of_time")
+
+/** Orders of a subaccount from `fromTs` on, on every exchange of Kalshi, for whoever does not know where an order went. The newest come first. */
+export const ordersEverywhere = (
+  rest: KalshiRest,
+  subaccount: number,
+  fromTs: number
+): Promise<Row[]> =>
+  rest.list("/portfolio/orders", "orders", {
+    query: { subaccount, limit: 1_000, min_ts: Math.floor(fromTs / 1_000) },
+  })
 
 export class Portfolio {
   /** Left out, Kalshi would mean exchange 0 when writing and all subaccounts when reading. */
@@ -80,26 +98,12 @@ export class Portfolio {
     })
   }
 
-  /**
-   * Orders from `fromTs` on, or those that wait in a book. The newest come first.
-   * With `everywhere` those on Kalshi's other exchanges too, for whoever does not
-   * know where an order went.
-   */
-  orders(filter: {
-    fromTs?: number
-    status?: "resting"
-    everywhere?: boolean
-  }): Promise<Row[]> {
-    const { fromTs, status, everywhere } = filter
+  /** Orders from `fromTs` on, or those that wait in a book. The newest come first. `ordersEverywhere` has those on the other exchanges too. */
+  orders(filter: { fromTs?: number; status?: "resting" }): Promise<Row[]> {
+    const { fromTs, status } = filter
     const min_ts = fromTs === undefined ? null : Math.floor(fromTs / 1_000)
-    const { subaccount } = this
     return this.rest.list("/portfolio/orders", "orders", {
-      query: {
-        ...(everywhere ? { subaccount } : this.place),
-        limit: 1_000,
-        min_ts,
-        status,
-      },
+      query: { ...this.place, limit: 1_000, min_ts, status },
     })
   }
 
@@ -175,12 +179,8 @@ export class Portfolio {
     return [...accounts.values()].sort((a, b) => a.subaccount - b.subaccount)
   }
 
-  /** Up to when the lists above are complete, by Kalshi's own clock and in its own words approximately. */
-  async asOf(): Promise<number> {
-    return readTime(
-      await this.rest.read("/exchange/user_data_timestamp"),
-      "as_of_time"
-    )
+  asOf(): Promise<number> {
+    return listsCompleteUntil(this.rest)
   }
 
   async groups(): Promise<OrderGroup[]> {

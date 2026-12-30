@@ -10,7 +10,9 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"io"
+	rand2 "math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +41,7 @@ func TestAskForWhatIsMissingOnly(t *testing.T) {
 	}
 	b.drop("C")
 	b.confirmed([]string{"A", "C"})
-	b.refused["B"] = struct{}{}
+	b.refuse("B")
 	if got := b.missing(9); len(got) != 0 {
 		t.Fatalf("asks for %v again", got)
 	}
@@ -49,6 +51,43 @@ func TestAskForWhatIsMissingOnly(t *testing.T) {
 	b.disconnected()
 	if got := len(b.missing(9)); got != 2 {
 		t.Fatalf("asks for %d after a reconnect, want both", got)
+	}
+}
+
+// A list that is kept must say the same as a walk over every market, whatever happens.
+func TestTheListOfMissingMarketsKeepsUpWithEveryChange(t *testing.T) {
+	b := newBooks()
+	random := rand2.New(rand2.NewPCG(1, 2))
+	for step := range 20_000 {
+		ticker := string(rune('A' + random.IntN(20)))
+		switch random.IntN(8) {
+		case 0, 1:
+			b.add(ticker)
+		case 2:
+			b.drop(ticker)
+		case 3, 4:
+			b.confirmed(b.missing(3))
+		case 5:
+			b.refuse(ticker)
+		case 6:
+			b.retry(ticker)
+		case 7:
+			if random.IntN(20) == 0 {
+				b.disconnected()
+			}
+		}
+		var walked []string
+		for ticker := range b.want {
+			if b.isMissing(ticker) {
+				walked = append(walked, ticker)
+			}
+		}
+		listed := b.missing(100)
+		slices.Sort(walked)
+		slices.Sort(listed)
+		if !slices.Equal(walked, listed) {
+			t.Fatalf("step %d: lists %v, but %v are missing", step, listed, walked)
+		}
 	}
 }
 

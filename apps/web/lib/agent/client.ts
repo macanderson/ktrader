@@ -2,8 +2,14 @@
 import { readEvents } from "@ktrader/agent/sse"
 
 import type { TurnAsked, TurnSent } from "./conversation"
+import type {
+  AgentSettingsAsked,
+  AgentSettingsShown,
+  TestShown,
+} from "./provider"
 
 const TURN = "/api/agent/turn"
+const SETTINGS = "/api/agent/settings"
 const UNREACHABLE =
   "ktrader's server did not answer. Check your connection and try again."
 
@@ -33,6 +39,26 @@ const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
   body: JSON.stringify(body),
   ...(signal && { signal }),
 })
+
+/** What an error says to the owner. One that is not from here is a fault of the page. */
+export const wordsOf = (error: unknown): string =>
+  error instanceof AgentProblem
+    ? error.message
+    : "Something went wrong on this page. Load it again."
+
+const answerOf = async <T>(answer: Promise<Response>): Promise<T> =>
+  (await (await answer).json()) as T
+
+export const readAgentSettings = (): Promise<AgentSettingsShown> =>
+  answerOf(ask(SETTINGS, { cache: "no-store" }))
+
+export const saveAgentSettings = (
+  asked: Extract<AgentSettingsAsked, { kind: "save" }>
+): Promise<AgentSettingsShown> => answerOf(ask(SETTINGS, post(asked)))
+
+/** Asks the saved model for one word, and says what came of it. */
+export const testAgentSettings = (): Promise<TestShown> =>
+  answerOf(ask(SETTINGS, post({ kind: "test" } satisfies AgentSettingsAsked)))
 
 /** Sends a message and hands on what comes back, as it comes. */
 export async function sendMessage(
