@@ -1,6 +1,6 @@
 /**
- * What the owner has to say yes to about a bot. The commands are those of the Bot page,
- * through the same service. `changes.ts` says how a change is made.
+ * The changes to a bot and its runs. The commands are those of the Bot page, through the
+ * same service. `changes.ts` says how a change is made.
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import { readingOf, send } from "./bot-command"
@@ -14,13 +14,15 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
+import { deletableRun, deleteRun } from "../../app/api/bot/service"
+import { dayAndTime } from "../../lib/records"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import {
   OLD_BOT,
   PAPER_RUN_LIMITS_FIXED,
   positionWords,
 } from "../../app/bot/words"
-import { type Changes, no } from "./handler"
+import { type Changes, no, yes } from "./handler"
 import {
   edgeWords,
   limitChanges,
@@ -188,5 +190,24 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
     },
     run: ({ side, clientId }, context) =>
       send(side, { kind: "clear", clientId }, context, "Gave up the order."),
+  },
+
+  bot_run_delete: {
+    async prepare({ runId }, { tools }) {
+      const found = await deletableRun(await tools.bot("paper"), runId)
+      if (!found.ok) return found
+      const { id, startedTs, endedTs, pnl } = found.value
+      return plan(
+        "Delete a whole run on paper, with its orders, trades and profit. It cannot be undone.",
+        detail("Run", id),
+        detail("Started", dayAndTime(startedTs)),
+        detail("Ended", endedTs === null ? "Cut off" : dayAndTime(endedTs)),
+        detail("Profit", dollars(pnl))
+      )
+    },
+    async run({ runId }, { tools }) {
+      const answer = await deleteRun(await tools.bot("paper"), { runId })
+      return answer.ok ? yes("Deleted the run.") : answer
+    },
   },
 }

@@ -1,9 +1,15 @@
 import type { Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
-import { memoryStore, readBotControl } from "@ktrader/db"
+import {
+  memoryStore,
+  readBotControl,
+  readOwnTrades,
+  writeBotStatus,
+} from "@ktrader/db"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { GET as readCards, POST as answerCard } from "../agent/approvals/route"
+import { botStatus } from "../../../server/testing/tools"
 import { POST as talk } from "../agent/turn/route"
 import { POST as mcp } from "../mcp/route"
 
@@ -144,16 +150,39 @@ it("speaks the Model Context Protocol", async () => {
   expect(quiet.status).toBe(202)
 })
 
-it("only writes a change down, by MCP as by HTTP", async () => {
+it("starts and stops a bot at once for the token, by MCP as by HTTP", async () => {
+  const real = { ...owner, side: "real" } as const
+  const now = Date.now()
+  const status = botStatus("live")
+  const shift = { ...status.shift, leaseUntil: now + 60_000 }
+  await writeBotStatus(store, real, { ...status, heartbeatTs: now, shift })
+  const isOn = async () => (await readBotControl(store, real)).control.enabled
+  const started = await rpc("tools/call", {
+    name: "bot_start",
+    arguments: START,
+  })
+  expect(JSON.stringify(started)).toContain("Started the bot with real money.")
+  expect(await isOn()).toBe(true)
+  const stopped = await use(post({ side: "real" }, BEARER), named("bot_stop"))
+  expect(await stopped.json()).toMatchObject({ kind: "done" })
+  expect(await isOn()).toBe(false)
+})
+
+it("only writes down a change to what was recorded, by MCP as by HTTP", async () => {
+  const note = {
+    ticker: "KXBTC15M-26DEC281430-30",
+    contract: "yes",
+    cents: 40,
+  }
   const asked = await rpc("tools/call", {
-    name: "settings_save",
-    arguments: { bankrollDollars: 100 },
+    name: "own_price_save",
+    arguments: note,
   })
   expect(JSON.stringify(asked)).toContain("waiting for the owner")
-  const http = await use(post({ side: "paper" }, BEARER), named("bot_stop"))
+  const http = await use(post(note, BEARER), named("own_price_save"))
   expect(await http.json()).toMatchObject({ kind: "asked" })
-  const { control } = await readBotControl(store, { ...owner, side: "real" })
-  expect(control.enabled).toBe(false)
+  const real = { ...owner, side: "real" } as const
+  expect(await readOwnTrades(store, real)).toEqual([])
   expect(await rpc("tools/call", { name: "approve" })).toMatchObject({
     result: { isError: true },
   })

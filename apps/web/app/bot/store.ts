@@ -44,6 +44,7 @@ export interface DeskApi {
   history(ask: HistoryAsk): Promise<Reply<BotHistory>>
   command(command: BotCommand): Promise<Reply<CommandAnswer>>
   ownPrice(price: OwnPrice): Promise<Reply<OwnTradeList>>
+  deleteRun(runId: string): Promise<Reply<{ runId: string }>>
 }
 
 export interface DeskState {
@@ -82,6 +83,8 @@ export interface Desk {
   watch(): void
   /** Writes down what the owner paid for one contract. */
   ownPrice(price: OwnPrice): Promise<Sent>
+  /** Deletes a whole run on paper, and reads the history again without it. */
+  deleteRun(runId: string): Promise<Sent>
   /** Reads the signal log again and proves its chain, from the newest checkpoint on or from the first line. */
   checkLog(from?: "checkpoint" | "start"): Promise<void>
   /** Lists the orders of another run. */
@@ -365,6 +368,29 @@ export function createDesk({
             ? "Your price is removed."
             : "Your price is saved.",
       }
+    },
+    async deleteRun(runId) {
+      const reply = await api.deleteRun(runId)
+      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      const shown = shownRun()
+      // It leaves the list at once, also when the history is being read just now.
+      const { history } = state
+      if (history?.record?.state === "ready")
+        set({
+          history: {
+            ...history,
+            record: {
+              ...history.record,
+              runs: history.record.runs.filter(({ id }) => id !== runId),
+            },
+          },
+        })
+      await readHistory({
+        check: false,
+        run: shown === runId ? null : shown,
+        before: null,
+      })
+      return { ok: true, text: "The run is deleted." }
     },
     async checkLog(from = "checkpoint") {
       if (state.busy.check) return

@@ -11,7 +11,7 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { approve, listCards } from "./approve"
+import { listCards } from "./approve"
 import { type Asker, invoke } from "./invoke"
 
 const PAPER = { ...OWNER, side: "paper" } as const
@@ -28,19 +28,18 @@ beforeEach(async () => {
   })
 })
 
-/** Asks, says yes and answers with what is stored then. */
+/** Makes a change and answers with its card and what is stored then. */
 async function set(name: string, input: object) {
   const answer = await invoke(name, { side: "paper", ...input }, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
-  if (answer.value.kind !== "asked") throw new Error("It was not asked for.")
-  const done = await approve(answer.value.approval.id, "button", asker)
-  expect(done).toMatchObject({ value: { state: "done" } })
+  const { approval: card } = answer.value
+  if (card?.state !== "done") throw new Error("It was not done.")
   const { control } = await readBotControl(tools.store, PAPER)
-  return { card: answer.value.approval, control }
+  return { card, control }
 }
 const refused = async (name: string, input: object): Promise<string> => {
   const answer = await invoke(name, { side: "paper", ...input }, asker)
-  return answer.ok ? "It was asked for." : answer.refusal.error
+  return answer.ok ? "It was done." : answer.refusal.error
 }
 
 it("lets a share of the account and a sum take each other's place", async () => {

@@ -90,6 +90,7 @@ export function Desk({
         onRun: (runId) => void desk.showRun(runId),
         onOlder: () => void desk.showOlder(),
         onOwnPrice: desk.ownPrice,
+        onDeleteRun: desk.deleteRun,
       }}
     />
   )

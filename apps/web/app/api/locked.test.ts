@@ -30,6 +30,7 @@ import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
 import { POST as postOwnPrice } from "./bot/own-trades/route"
+import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { GET as getHealth } from "./recorder/health/route"
@@ -100,6 +101,8 @@ const OWN_PRICE = {
   price: 5_400,
 }
 
+const RUN = { runId: "run-1" }
+
 /** Every address that serves the owner, asked the way its page asks it. */
 const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot", () => getBot()],
@@ -113,6 +116,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "POST /api/bot/own-trades",
     () => postOwnPrice(post("/api/bot/own-trades", OWN_PRICE, SAME_SITE)),
+  ],
+  [
+    "POST /api/bot/runs/delete",
+    () => postDeleteRun(post("/api/bot/runs/delete", RUN, SAME_SITE)),
   ],
   ["GET /api/backtest", () => getBacktest(get("/api/backtest"))],
   [

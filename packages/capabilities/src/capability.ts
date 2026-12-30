@@ -3,23 +3,32 @@
  * the MCP tool, the CLI command and the HTTP address all come from this and share
  * its name. What it does is bound to it in `apps/web/server/capabilities/handlers.ts`.
  */
-import type { CapabilityEffect } from "@ktrader/core/platform/capability"
+import {
+  type CapabilityEffect,
+  PERSON_ONLY,
+} from "@ktrader/core/platform/capability"
 import { z } from "zod"
 
 /** What an account has to include. The same names as `Access` in `apps/web/app/owner.ts`. */
 export type Needs =
   "live" | "journal" | "backtest" | "practice_bot" | "signed_in"
 
+/** The effects that change nothing that is already there. Every other one is a change. */
+const NO_CHANGE = ["ask", "read", "study"] as const
+export type Changing = Exclude<CapabilityEffect, (typeof NO_CHANGE)[number]>
+
+export const changes = (effect: CapabilityEffect): effect is Changing =>
+  !(NO_CHANGE as readonly CapabilityEffect[]).includes(effect)
+
 /**
- * The effects that answer at once. Every other one of `CapabilityEffect` changes
- * something, so nobody but the owner lets it happen, each time anew, in the web app.
- * Calling it only asks: see `approval.ts`. `registry.test.ts` holds the list.
+ * The changes that an agent can only ask for: permissions, money that leaves, and what was
+ * recorded. The owner answers each one in the web app: see `approval.ts`. An agent makes
+ * every other change itself, at once: starts and stops, strategies and settings.
  */
-const AT_ONCE = ["ask", "read", "study"] as const
-export type Asking = Exclude<CapabilityEffect, (typeof AT_ONCE)[number]>
+export type Asking = (typeof PERSON_ONLY)[number]
 
 export const asksFirst = (effect: CapabilityEffect): effect is Asking =>
-  !(AT_ONCE as readonly CapabilityEffect[]).includes(effect)
+  (PERSON_ONLY as readonly CapabilityEffect[]).includes(effect)
 
 /**
  * One capability with its input. `callProblem` in `@ktrader/core/platform/capability`

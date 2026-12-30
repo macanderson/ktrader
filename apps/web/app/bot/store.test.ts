@@ -159,11 +159,13 @@ function bench(initial = reading()) {
     history: (ask: HistoryAsk) => Reply<BotHistory>
     command: () => Reply<CommandAnswer>
     ownPrice: () => Reply<OwnTradeList>
+    deleteRun: (runId: string) => Reply<{ runId: string }>
   } = {
     reading: () => ({ ok: true, value: initial }),
     history: (ask) => ({ ok: true, value: history(ask) }),
     command: () => ({ ok: false, refusal: REFUSED }),
     ownPrice: () => ({ ok: false, refusal: REFUSED }),
+    deleteRun: () => ({ ok: false, refusal: REFUSED }),
   }
   const api: DeskApi = {
     reading() {
@@ -176,6 +178,7 @@ function bench(initial = reading()) {
     },
     command: () => Promise.resolve(answers.command()),
     ownPrice: () => Promise.resolve(answers.ownPrice()),
+    deleteRun: (runId) => Promise.resolve(answers.deleteRun(runId)),
   }
   const clock = { now: 5_000 }
   interface Timer {
@@ -740,6 +743,26 @@ describe("the page's side of the bot", () => {
       text: "Your price is saved.",
     })
     expect(desk.get().history?.own).toEqual(own)
+  })
+
+  it("reads the history again without a run that was deleted", async () => {
+    const { desk, asked, answers, settle } = bench()
+    desk.start()
+    await settle()
+    const before = asked.length
+    expect(await desk.deleteRun("run-1")).toEqual({
+      ok: false,
+      text: REFUSED.error,
+    })
+    expect(asked).toHaveLength(before)
+    answers.deleteRun = (runId) => ({ ok: true, value: { runId } })
+    expect(await desk.deleteRun("run-1")).toEqual({
+      ok: true,
+      text: "The run is deleted.",
+    })
+    expect(asked.slice(before)).toEqual([
+      { check: false, run: null, before: null },
+    ])
   })
 
   it("stops asking when the page is left", async () => {

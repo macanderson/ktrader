@@ -5,7 +5,7 @@
  *
  * It is strict on purpose. A message is a yes only when it starts with one and every other
  * word is polite, neutral or a word of the request itself. "Yes, but only 5 contracts",
- * "yes?" and "yes, start the paper bot" (to a request about real money) are not: they go to
+ * "yes?" and "yes, clear the paper order" (to a request about real money) are not: they go to
  * the model like any message, and the request keeps waiting.
  */
 import type { Approval } from "./approval"

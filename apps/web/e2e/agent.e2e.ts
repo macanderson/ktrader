@@ -84,6 +84,7 @@ const card = (): ApprovalCard => ({
   askedTs: Date.now(),
   endsTs: Date.now() + 10 * MINUTE,
   state: "waiting",
+  byAgent: false,
   outcome: null,
 })
 

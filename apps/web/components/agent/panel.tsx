@@ -185,8 +185,8 @@ function Conversation() {
       <SheetHeader className="border-b pr-24">
         <SheetTitle>Agent</SheetTitle>
         <SheetDescription>
-          It can look at everything. It changes something only after you
-          approve.
+          It can look at everything and run your bots. It asks you before it
+          changes what was recorded.
         </SheetDescription>
         {items > 0 && (
           <Button

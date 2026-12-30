@@ -396,8 +396,11 @@ describe("a database that is in use", () => {
     expect(await all()).toMatchObject(before)
     expect(await rules("not convalidated")).toEqual([])
 
+    // The triggers rest, because no part of a run can be taken out by itself.
+    await test.postgres.exec("set session_replication_role = replica")
     for (const table of [...TABLES].reverse())
       await test.postgres.exec(`delete from ktrader.${table}`)
+    await test.postgres.exec("set session_replication_role = origin")
     for (const table of TABLES) await put(table)
   })
 
@@ -471,11 +474,18 @@ describe("the tables", () => {
     // A foreign key refuses. Which of the two codes it is depends on the version of Postgres.
     const refused = /^23(001|503)$/
     expect(await code("delete from ktrader.users")).toMatch(refused)
-    for (const table of ["bot_orders", "bot_fills", "bot_equity"]) {
-      expect(await code("delete from ktrader.bot_runs")).toMatch(refused)
-      await test.postgres.exec(`delete from ktrader.${table}`)
+    // No part of a run goes by itself, and neither does the run.
+    const parts = ["bot_equity", "bot_fills", "bot_orders", "bot_runs"]
+    for (const table of parts)
+      expect(await code(`delete from ktrader.${table}`), table).toBe("23001")
+    // Only a delete of the whole run on paper, which is written down.
+    await test.postgres.exec(
+      `insert into ktrader.deleted_runs values ('a', 'owner', 'run', ${TS}, null, ${TS})`
+    )
+    for (const table of parts) {
+      const { rows } = await test.postgres.query(`select from ktrader.${table}`)
+      expect(rows, table).toEqual([])
     }
-    expect(await code("delete from ktrader.bot_runs")).toBe(null)
   })
 })
 

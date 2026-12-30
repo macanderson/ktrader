@@ -8,7 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
-import * as personal from "./personal"
+import { deletePaperRun, listDeletedRuns } from "./deleted-runs"
+import * as inPersonal from "./personal"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
@@ -23,6 +24,9 @@ import {
 } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
+/** Every function that reads or writes the rows of one person. */
+const personal = { ...inPersonal, deletePaperRun, listDeletedRuns }
+
 const first: Viewer = { userId: "first", role: "owner" }
 const second: Viewer = { userId: "second", role: "member" }
 const stranger: Viewer = { userId: "stranger", role: "member" }
@@ -36,12 +40,17 @@ beforeAll(async () => {
 })
 afterAll(() => test.close())
 // Everything personal hangs off its owner. What was traded has to go first, by hand.
+// The database refuses to take out a part of a run, so its triggers rest meanwhile.
 beforeEach(() =>
-  test.postgres.exec(
-    ["bot_equity", "bot_fills", "bot_orders", "bot_runs", "users"]
-      .map((table) => `delete from ktrader.${table};`)
-      .join("")
-  )
+  test.postgres.exec(`
+    set session_replication_role = replica;
+    delete from ktrader.bot_equity;
+    delete from ktrader.bot_fills;
+    delete from ktrader.bot_orders;
+    delete from ktrader.bot_runs;
+    delete from ktrader.deleted_runs;
+    set session_replication_role = origin;
+    delete from ktrader.users;`)
 )
 
 const alert = (id: string, ts: number, title: string): Alert => ({
@@ -80,6 +89,16 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       fills: [fill({ ticker: `person ${n}` })],
       equity: [{ ts: NOW, pnl: n }],
     }),
+  // The second time neither the run nor its delete does anything.
+  deletePaperRun: async (who, n) => {
+    await personal.saveBotHistory(db, who, {
+      run: run({ id: "deleted", startedTs: NOW + n }),
+      orders: [],
+      fills: [],
+      equity: [],
+    })
+    await personal.deletePaperRun(db, who, "deleted")
+  },
   saveAlerts: (who, n) =>
     personal.saveAlerts(db, who, [alert("alert", NOW, `person ${n}`)]),
   saveCredential: (who, n) =>
@@ -112,6 +131,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
+  listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
   listAlerts: (who) => personal.listAlerts(db, who),
   listCredentials: (who) => personal.listCredentials(db, who),
 }
@@ -141,7 +161,7 @@ describe("every function", () => {
     expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
       Object.keys(personal).sort()
     )
-    expect(personalTables).toHaveLength(9)
+    expect(personalTables).toHaveLength(10)
   })
 
   it.each([
@@ -419,7 +439,7 @@ describe("trials", () => {
 })
 
 describe("the bot's record", () => {
-  const save = (id: string, history: Partial<personal.BotHistory>) =>
+  const save = (id: string, history: Partial<inPersonal.BotHistory>) =>
     personal.saveBotHistory(db, first, { run: run({ id }), ...history })
 
   it("adds the fills of a market up and names its result once it is known", async () => {
@@ -588,7 +608,7 @@ describe("the bot's record", () => {
 })
 
 describe("the bot's history", () => {
-  const save = (history: Partial<personal.BotHistory>) =>
+  const save = (history: Partial<inPersonal.BotHistory>) =>
     personal.saveBotHistory(db, first, { run: run(), ...history })
   const orders = () => personal.listOrders(db, first, "run-1")
 
@@ -793,7 +813,7 @@ describe("alerts", () => {
 })
 
 describe("connected keys", () => {
-  const credential: personal.ApiCredential = {
+  const credential: inPersonal.ApiCredential = {
     vaultEntry: "env:TEST_KEY_ID",
     exchange: "kalshi",
     permission: "read",
