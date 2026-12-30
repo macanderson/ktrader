@@ -771,10 +771,10 @@ test.describe("Bot", () => {
       path: `${SCREENS}/${test.info().project.name}/bot-best-setup.png`,
       fullPage: true,
     })
-    await best
-      .getByRole("button", { name: "Start over with $100 on this strategy" })
-      .click()
-    // It runs from now on, so there is nothing left to offer.
+    const setups = best.getByRole("button", { name: "Start over with $100 on" })
+    await expect(setups).toHaveCount(3)
+    await best.getByRole("button", { name: "on Every coin we trust" }).click()
+    // It runs from now on, so the card makes room. The other setups stay under "Setup".
     await expect(best).toHaveCount(0)
     await expect(main).toContainText(
       "The new account opens within seconds, or once everything the old one holds has its result."
@@ -782,6 +782,19 @@ test.describe("Bot", () => {
     await expect(
       main.getByRole("button", { name: "Stop the bot" })
     ).toBeVisible()
+    await show(main, "History")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText(
+      "Start over with $100 on 5 strategies on Bitcoin, Ethereum, Solana, and XRP"
+    )
+    await show(main, "Setup")
+    await expect(best).toContainText("The bot is on with this.")
+    await expect(setups).toHaveCount(2)
+    await best
+      .getByRole("button", { name: "on Bitcoin favorites only" })
+      .click()
+    await expect(setups).toHaveCount(2)
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()

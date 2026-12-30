@@ -1221,7 +1221,11 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "assign":
         return `Assign ${named(refName(command.strategy))}`
       case "start_over":
-        return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${named(refName(command.strategy))}`
+        return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${
+          "legs" in command
+            ? sentName(command.legs)
+            : named(refName(command.strategy))
+        }`
       case "assign_set":
         return `Assign ${sentName(command.legs)}`
       case "stop":

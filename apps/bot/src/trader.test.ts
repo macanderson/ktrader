@@ -5,6 +5,7 @@ import {
   defaultPlan,
   DOLLAR,
   PAPER_LIMITS,
+  planFor,
   ruleChecksum,
   signalCosts,
 } from "@ktrader/core"
@@ -229,7 +230,7 @@ describe("the paper bot", () => {
       const other = ruleWith({ every: 60, maxEntries: 2 })
       const openedTs = desk.now
       // The one click on "Our best setup".
-      await startOver(desk.store, OWNER, openedTs, other)
+      await startOver(desk.store, OWNER, openedTs, planFor(other))
       await trade(desk, 10)
       expect(await desk.status()).toMatchObject({
         state: "starting",

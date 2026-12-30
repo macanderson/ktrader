@@ -20,7 +20,11 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  BEST_SETUPS,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
@@ -46,9 +50,11 @@ import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
 import type { BotCommand, BotReading } from "../../bot/api"
+import { setupWords } from "../../bot/best-setup"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { keptRef, type SetLeg } from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"
+import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
 import {
   checkWords,
@@ -170,6 +176,19 @@ const OVER = {
   kind: "start_over",
   strategy: "version:learned-odds@5",
 } as const satisfies BotCommand
+/** Two strategies side by side that every engine can trade. */
+const TWO: SetLeg[] = [
+  {
+    id: "btc",
+    strategy: "version:learned-odds@5",
+    markets: [{ series: "KXBTC15M", share: 1 }],
+  },
+  {
+    id: "eth",
+    strategy: "version:learned-odds@5",
+    markets: [{ series: "KXETH15M", share: 0.25 }],
+  },
+]
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
@@ -1305,6 +1324,46 @@ describe("a command", () => {
     ])
   })
 
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "starts over on %s with one command, in one new $100 account",
+    async (name, setup) => {
+      const tools = bench()
+      const newest = {
+        ...TODAY,
+        openEnds: true,
+        engine: ENGINE_VERSION,
+        sets: true,
+      }
+      await writeBotStatus(tools.store, owner, newest)
+      // What the card "Our best setup" sends for it.
+      const command = setupWords(
+        valueOf(await readBot(tools)),
+        NOW
+      )?.choices.find((choice) => choice.name === name)?.command
+      const plan = planOfSetup(setup, newest)?.plan
+      if (!command || !plan) throw new Error("The card does not offer it.")
+      const { reading, commands } = valueOf(await sendCommand(tools, command))
+      expect(reading.permission.ok).toBe(true)
+      expect(reading.control).toMatchObject({
+        enabled: true,
+        armedUntil: null,
+        mode: "paper",
+        plan,
+        limits: PAPER_LIMITS,
+        money: { ...DEFAULT_MONEY, bankroll: 100_000_000, openedTs: NOW },
+      })
+      // The list of commands keeps it and reads it again.
+      expect(commands).toMatchObject({
+        state: "ready",
+        entries: [{ command, outcome: { kind: "done" } }],
+      })
+      // It is on now, so there is nothing to start.
+      expect(
+        setupWords(reading, NOW)?.choices.find((choice) => choice.isOn)?.name
+      ).toBe(name)
+    }
+  )
+
   it("starts over with commands that were damaged, since it sets all of them", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
@@ -1333,6 +1392,42 @@ describe("a command", () => {
         { ...OVER, strategy: "version:gone@1" },
         "no_such_strategy",
         "not there any more",
+      ],
+      [
+        { ...TODAY, openEnds: true },
+        { kind: "start_over", legs: TWO },
+        "old_bot",
+        "trades one strategy on Bitcoin",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({
+            ...leg,
+            strategy: `version:${newer?.id}`,
+          })),
+        },
+        "old_bot",
+        "Update the bot first",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({ ...leg, strategy: "version:gone@1" })),
+        },
+        "no_such_strategy",
+        "not there any more",
+      ],
+      [
+        { ...TODAY, openEnds: true, sets: true },
+        {
+          kind: "start_over",
+          legs: TWO.map((leg) => ({ ...leg, id: "same" })),
+        },
+        "bad_plan",
+        'both named "same"',
       ],
     ]
     for (const [status, command, reason, error] of cases) {
@@ -1365,8 +1460,17 @@ describe("a command", () => {
       ok: false,
       status: 400,
     })
+    for (const wrong of [
+      { strategy: "mine" },
+      { legs: [{ id: "btc" }] },
+      { legs: "all" },
+      {},
+    ])
+      expect(
+        await sendCommand(bench(), { kind: "start_over", ...wrong })
+      ).toMatchObject({ ok: false, status: 400 })
     expect(
-      await sendCommand(bench(), { kind: "start_over", strategy: "mine" })
+      await sendCommand(bench(REAL), { kind: "start_over", legs: TWO })
     ).toMatchObject({ ok: false, status: 400 })
   })
 

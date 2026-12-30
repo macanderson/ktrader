@@ -36,7 +36,7 @@ export const shareWords = (share: number): string =>
   `${Number((share * 100).toFixed(1))}%`
 
 /** "Bitcoin, Ethereum, and Solana". */
-const listed = (names: readonly string[]): string =>
+export const listed = (names: readonly string[]): string =>
   names.length < 3
     ? names.join(" and ")
     : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`

@@ -377,8 +377,8 @@ export function versionOf(rule: Rule): CatalogVersion | null {
 }
 
 /**
- * What the Bot page offers a paper bot as "Our best setup": ids of versions, best
- * first, by what the tests made after fees. A better version goes to the front.
+ * What a bot gets that trades one strategy: ids of versions, best first, by what the
+ * tests made after fees. A better version goes to the front.
  */
 export const BEST_VERSIONS: readonly string[] = [
   "learned-odds@10",
@@ -403,6 +403,55 @@ export function bestFor(
   if (best === undefined || version === undefined) return null
   return { version, better: version === best ? null : best }
 }
+
+/** One strategy of a setup. */
+export interface SetupStrategy {
+  /** Ids of versions, best first. A bot gets the first one that its engine can trade (`bestFor`). */
+  versions: readonly string[]
+  /** The symbol of the coin whose 15-minute contracts it trades. The web app finds the series (`app/bot/setups.ts`). */
+  coin: string
+  /** Its share of the stake. 1 is all of it. */
+  share: number
+}
+
+/** Strategies that start together in one new paper account. */
+export interface StrategySetup {
+  name: string
+  /** What sets it apart, in plain words. */
+  note: string
+  strategies: readonly SetupStrategy[]
+}
+
+/**
+ * What the Bot page offers a paper bot as "Our best setup", our best first. One press
+ * opens a new account on any of them. To offer another one, add it here.
+ */
+export const BEST_SETUPS: readonly StrategySetup[] = [
+  {
+    name: "Every coin we trust",
+    note: "Five strategies in one account. Each stake follows what that strategy earns, so money moves to what works.",
+    strategies: [
+      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
+      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25 },
+      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25 },
+      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25 },
+    ],
+  },
+  {
+    name: "Bitcoin, both rules",
+    note: "Grows faster in our tests than the favorites alone, with bigger swings.",
+    strategies: [
+      { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
+    ],
+  },
+  {
+    name: "Bitcoin favorites only",
+    note: "One strategy with the whole stake.",
+    strategies: [{ versions: BEST_VERSIONS, coin: "BTC", share: 1 }],
+  },
+]
 
 /** Null for an id that is not in the list. */
 export const findStrategy = (id: string): CatalogStrategy | null =>

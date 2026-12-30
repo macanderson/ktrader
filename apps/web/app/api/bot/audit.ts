@@ -53,8 +53,11 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
     case "disarm":
       return true
     case "assign":
-    case "start_over":
       return isText(command.strategy)
+    case "start_over":
+      return command.legs === undefined
+        ? isText(command.strategy)
+        : isSetLegs(command.legs)
     case "assign_set":
       return isSetLegs(command.legs)
     case "stop":

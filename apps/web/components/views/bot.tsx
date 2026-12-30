@@ -210,7 +210,7 @@ export function BotView({
       <div className="grid gap-8">
         <Problems problems={problems} />
         <NewVersion {...told} />
-        <BestSetup {...told} />
+        <BestSetup {...told} place="top" />
         <Status {...told} />
         <Segmented
           label="Show"
@@ -247,6 +247,7 @@ export function BotView({
         {tab === "setup" && (
           <div className="grid gap-10">
             {reading.side === "paper" && <PaperRun reading={reading} />}
+            <BestSetup {...told} place="setup" />
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">

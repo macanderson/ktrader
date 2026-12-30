@@ -91,11 +91,13 @@ export type BotCommand =
    */
   | { kind: "assign"; strategy: string }
   /**
-   * Starts the paper bot over on one strategy, all as one change: a new paper account
-   * with the money and the limits of a first start, the strategy on duty, and the bot on
-   * until it is stopped. `strategy` names it as in `assign`. Not for real money.
+   * Starts the paper bot over, all as one change: a new paper account with the money and
+   * the limits of a first start, one strategy or several on duty in it, and the bot on
+   * until it is stopped. `strategy` names one as in `assign`, `legs` several as in
+   * `assign_set`. Not for real money.
    */
   | { kind: "start_over"; strategy: string }
+  | { kind: "start_over"; legs: SetLeg[] }
   /**
    * Puts several strategies on duty, side by side. Each names its rule the way `assign`
    * does, or as a rule that the bot's plan holds already (`plan-set.ts`), and trades the

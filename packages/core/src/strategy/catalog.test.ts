@@ -15,6 +15,7 @@ import { IDEAS } from "../rules/ideas"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
 import {
+  BEST_SETUPS,
   BEST_VERSIONS,
   bestFor,
   bodyHash,
@@ -388,7 +389,37 @@ describe("the version of a rule", () => {
   })
 })
 
-describe("the best setup", () => {
+describe("the setups of a new paper account", () => {
+  it("name versions of the catalog, and each strategy of a setup trades on its own", () => {
+    const names = BEST_SETUPS.map(({ name }) => name)
+    expect(new Set(names).size).toBe(names.length)
+    for (const { name, note, strategies } of BEST_SETUPS) {
+      expect(note, name).toMatch(/\.$/)
+      expect(strategies.length, name).toBeGreaterThan(0)
+      for (const { versions, share } of strategies) {
+        expect(versions.length, name).toBeGreaterThan(0)
+        for (const id of versions) expect(findVersion(id)?.id).toBe(id)
+        expect(share, name).toBeGreaterThan(0)
+      }
+      // The same rule twice on one coin would be one strategy with a larger share.
+      const each = strategies.map(
+        ({ versions, coin }) => `${versions[0]} ${coin}`
+      )
+      expect(new Set(each).size, name).toBe(each.length)
+    }
+  })
+
+  it("have one for every bot, also for one of the first engine", () => {
+    for (const status of [null, {}, { engine: 1 }, { engine: ENGINE_VERSION }])
+      expect(
+        BEST_SETUPS.some(({ strategies }) =>
+          strategies.every(({ versions }) => bestFor(status, versions) !== null)
+        )
+      ).toBe(true)
+  })
+})
+
+describe("the best version", () => {
   it("names versions of the catalog, each once", () => {
     expect(BEST_VERSIONS.length).toBeGreaterThan(0)
     expect(new Set(BEST_VERSIONS).size).toBe(BEST_VERSIONS.length)

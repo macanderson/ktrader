@@ -26,6 +26,8 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import {
   type BotControl,
+  type BotPlan,
+  type BotStatusDetails,
   knowsMoney,
   knowsShares,
   knowsOpenEnds,
@@ -104,7 +106,13 @@ import type {
 import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem, needsShares } from "../../bot/money"
-import { isSetLegs, legsFor, onlyLegs, planOfLegs } from "../../bot/plan-set"
+import {
+  isSetLegs,
+  legsFor,
+  onlyLegs,
+  planOfLegs,
+  type SetLeg,
+} from "../../bot/plan-set"
 import { OLD_FOR_SETS } from "../../bot/plan-words"
 import {
   choosesSale,
@@ -602,9 +610,11 @@ function parseCommand(
         : BAD_REQUEST
     }
     case "start_over": {
-      const { strategy } = sent
+      const { strategy, legs } = sent
       // With real money there is no account to open: it is the one at Kalshi.
-      return side === "paper" && isStrategyRef(strategy)
+      if (side !== "paper") return BAD_REQUEST
+      if (isSetLegs(legs)) return { kind: "start_over", legs: onlyLegs(legs) }
+      return isStrategyRef(strategy)
         ? { kind: "start_over", strategy }
         : BAD_REQUEST
     }
@@ -720,6 +730,13 @@ function mustKnowRules(
   }
 }
 
+/** The same for all rules of a plan. An older bot also takes commands with several strategies for damaged ones, and stops. */
+function mustKnowPlan(status: BotStatusDetails | null, plan: BotPlan): void {
+  mustKnowRules(status, rulesOf(plan))
+  if (plan.kind === "set" && !knowsSets(status))
+    throw new Refused("old_bot", OLD_FOR_SETS)
+}
+
 /** The rule that a command names. */
 async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
   const rule = await ruleOf(strategy, tools)
@@ -729,6 +746,25 @@ async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
       "This strategy is not there any more. Load the page again and choose another one."
     )
   return rule
+}
+
+/** The plan of the strategies that a command names. A rule that the bot's plan `held` holds is looked up there, and every other one by its name. */
+async function planNamed(
+  sent: readonly SetLeg[],
+  held: BotPlan | null,
+  tools: BotTools
+): Promise<BotPlan> {
+  const legs = await legsFor(sent, held, (strategy) =>
+    isStrategyRef(strategy) ? ruleOf(strategy, tools) : Promise.resolve(null)
+  )
+  if (legs === null)
+    throw new Refused(
+      "no_such_strategy",
+      "One of these strategies is not there any more. Load the page again and choose another one."
+    )
+  const problem = setProblem(legs)
+  if (problem !== null) throw new Refused("bad_plan", problem)
+  return planOfLegs(legs)
 }
 
 /** A paper account trades paper money. A bot that is set to another place stays there. */
@@ -854,44 +890,30 @@ async function carryOut(
       break
     }
     case "start_over": {
-      const rule = await ruleNamed(command.strategy, tools)
-      const problem = planProblem(planFor(rule))
+      const control = await controlNow(store, viewer)
+      const plan =
+        "legs" in command
+          ? await planNamed(command.legs, control.plan, tools)
+          : planFor(await ruleNamed(command.strategy, tools))
+      const problem = planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
-      mustBeOnPaper(await controlNow(store, viewer), "A new paper account")
+      mustBeOnPaper(control, "A new paper account")
       const status = await readBotStatus(store, viewer)
       // The change holds money settings, limits that are off, and a permission without an end.
       if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
       if (!knowsOpenEnds(status))
         throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
-      mustKnowRules(status, [rule])
-      await startOver(store, viewer, now, rule)
+      mustKnowPlan(status, plan)
+      await startOver(store, viewer, now, plan)
       break
     }
     case "assign_set": {
-      // A rule that the plan holds is looked up there, and every other one by its name.
       const { plan: held } = await controlNow(store, viewer)
-      const legs = await legsFor(command.legs, held, (strategy) =>
-        isStrategyRef(strategy)
-          ? ruleOf(strategy, tools)
-          : Promise.resolve(null)
-      )
-      if (legs === null)
-        throw new Refused(
-          "no_such_strategy",
-          "One of these strategies is not there any more. Load the page again and choose another one."
-        )
-      const problem = setProblem(legs)
-      if (problem !== null) throw new Refused("bad_plan", problem)
-      const plan = planOfLegs(legs)
-      const status = await readBotStatus(store, viewer)
-      mustKnowRules(status, rulesOf(plan))
-      if (plan.kind === "rule") {
-        await assignRule(store, viewer, now, plan.rule)
-        break
-      }
-      // An older bot takes commands with several strategies for damaged ones, and stops.
-      if (!knowsSets(status)) throw new Refused("old_bot", OLD_FOR_SETS)
-      await assignSet(store, viewer, now, plan.legs)
+      const plan = await planNamed(command.legs, held, tools)
+      mustKnowPlan(await readBotStatus(store, viewer), plan)
+      await (plan.kind === "rule"
+        ? assignRule(store, viewer, now, plan.rule)
+        : assignSet(store, viewer, now, plan.legs))
       break
     }
     case "clear": {
