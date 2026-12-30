@@ -24,6 +24,8 @@ export const DOLLAR: Micros = 1_000_000
 export const MOST_DOLLARS = Math.floor(Number.MAX_SAFE_INTEGER / DOLLAR)
 /** The most contracts whose payout, a dollar each, can still be counted to the millionth. */
 export const MOST_QTY: Qty = Math.floor(Number.MAX_SAFE_INTEGER / PRICE_ONE)
+/** The largest sum in whole cents that can still be counted to the millionth: $9,007,199,254.74. */
+export const MOST_CASH: Micros = MOST_QTY * PRICE_ONE
 
 export const priceFromCents = (cents: number): Price => Math.round(cents * CENT)
 export const priceToCents = (price: Price): number => price / CENT
