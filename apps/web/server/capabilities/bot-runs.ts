@@ -288,10 +288,10 @@ export const botRuns: Pick<
         )
       )
     },
-    run: ({ side, strategy }, context) =>
+    run: ({ side, strategy, onPlan }, context) =>
       send(
         side,
-        { kind: "assign", strategy },
+        { kind: "assign", strategy, ...(onPlan !== undefined && { onPlan }) },
         context,
         `Assigned the strategy to ${BOT[side]}.`
       ),
@@ -320,7 +320,7 @@ export const botRuns: Pick<
         detail("What it does", planEditLines(read.value).join(" "))
       )
     },
-    async run({ side, strategies }, context) {
+    async run({ side, strategies, onPlan }, context) {
       const read = await readingOf(side, context)
       if (!read.ok) return read
       const { control, status } = read.value
@@ -333,7 +333,11 @@ export const botRuns: Pick<
       return made.ok
         ? send(
             side,
-            { kind: "assign_set", legs: made.value.legs },
+            {
+              kind: "assign_set",
+              legs: made.value.legs,
+              ...(onPlan !== undefined && { onPlan }),
+            },
             context,
             `Assigned the strategies to ${BOT[side]}.`
           )

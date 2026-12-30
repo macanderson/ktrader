@@ -22,6 +22,12 @@ fi
 # the keys beside it would end up in the state. A name that is missing is no error to AWS.
 TF_VAR_alarm_topic=$(aws ssm get-parameters --output text \
   --names /ktrader/recorder/ALARM_TOPIC /ktrader/bot/ALARM_TOPIC --query "Parameters[0].Value || ''")
+# A stack from before that parameter has the topic all the same. Do not make the parameter by
+# hand: the bot's script reads it as well, and the stack could not create its own later.
+if [[ -z $TF_VAR_alarm_topic ]]; then
+  TF_VAR_alarm_topic=$(aws sns list-topics --output text \
+    --query "Topics[?contains(TopicArn, ':ktrader-recorder-Alarms-')].TopicArn | [0] || ''")
+fi
 export TF_VAR_alarm_topic
 if [[ -z $TF_VAR_alarm_topic ]]; then
   echo "Nobody will hear of a recorder that stops: the bot's stack has no address for alarms." \

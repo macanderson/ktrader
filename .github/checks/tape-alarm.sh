@@ -9,7 +9,9 @@ trap 'kill "$server"; rm -rf "$folder"' EXIT
 PATH=$folder:$PATH
 export CALLS=$folder/calls TAPE_NODE=a AWS_REGION=us-east-2 TOPIC=arn:aws:sns:us-east-2:123456789012:alarms
 
-# TOPIC is what Parameter Store holds: an address, nothing, or "refused".
+# TOPIC is what Parameter Store holds: an address, nothing, or "refused". STACK_TOPIC is the
+# same for the list of topics, where the topic of an older stack is found.
+export STACK_TOPIC=
 cat >"$folder/aws" <<'X'
 #!/bin/bash
 echo "aws $*" >>"$CALLS"
@@ -18,6 +20,10 @@ case "$1 $2" in
   "ssm get-parameters")
     [[ $TOPIC != refused ]] || exit 254
     echo "$TOPIC"
+    ;;
+  "sns list-topics")
+    [[ $STACK_TOPIC != refused ]] || exit 254
+    echo "$STACK_TOPIC"
     ;;
 esac
 X
@@ -71,8 +77,10 @@ planned() { # What terraform is started with, and what the owner reads.
 }
 
 [[ $(planned) == "terraform plan for [$TOPIC]" ]] || { echo "The alarm does not get the address."; exit 1; }
+[[ $(TOPIC='' STACK_TOPIC=arn:older planned) == "terraform plan for [arn:older]" ]] || { echo "The topic of a stack without the parameter is not found."; exit 1; }
 [[ $(TOPIC='' planned) == "terraform plan for []" ]] || { echo "Without an address the machines still have to be planned."; exit 1; }
 grep -q "Nobody will hear" "$folder/said" || { echo "Nobody is told that there is no alarm."; exit 1; }
 # An empty address would take the alarms away, so a refusal must not look like one.
 [[ -z $(TOPIC=refused planned) ]] || { echo "Went on without knowing whether there is an address."; exit 1; }
+[[ -z $(TOPIC='' STACK_TOPIC=refused planned) ]] || { echo "Went on without knowing whether an older stack has a topic."; exit 1; }
 echo "A recorder that stops is heard of."
