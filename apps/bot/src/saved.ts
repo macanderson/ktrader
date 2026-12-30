@@ -11,6 +11,7 @@ import type {
   LimitChange,
   Micros,
   Order,
+  Qty,
   RiskLimits,
 } from "@ktrader/core"
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
@@ -100,6 +101,13 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   paperRecord: PaperRecord | null
   /** What each run has traded on the markets that have no result yet. */
   shares: Shares
+  /**
+   * By market: what a person holds there by hand, so the account's position less
+   * what the shares add up to. Below zero for the other side. With it the shares
+   * still fit the account after a restart. Without it they would be thrown away,
+   * and the bot would take a person's contracts for its own and sell them.
+   */
+  byHand: Readonly<Record<string, Qty>>
   /** The same for each strategy of a run that trades several: `legs.ts`. */
   parts: Parts
   /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
@@ -127,6 +135,7 @@ type Unread = Record<
   | "paperOpenedTs"
   | "paperRecord"
   | "shares"
+  | "byHand"
   | "parts"
   | "signalOf"
   | "groups"
@@ -178,12 +187,25 @@ const isPosition = (value: unknown): boolean =>
   )
 
 /**
- * The shares as they were saved, as far as they fit the account. An older bot
- * does not keep them, and one that ran in between leaves them behind. What is held
- * on a market without a fitting share counts to the last run, as it did then.
+ * The shares as they were saved, and what a person holds by hand, as far as the
+ * two together fit the account. An older bot does not keep them, and one that ran
+ * in between leaves them behind. What is held on a market where they do not fit
+ * counts to the last run, as it did then.
  */
-function sharesOf({ account, markets, run }: BotSaved, value: unknown): Shares {
+function sharesOf(
+  { account, markets, run }: BotSaved,
+  { shares: value, byHand: noted }: Pick<Partial<Unread>, "shares" | "byHand">
+): Pick<Books, "shares" | "byHand"> {
   const saved = isRecord(value) ? (value as Shares) : {}
+  const theirs = Object.fromEntries(
+    Object.entries(isRecord(noted) ? noted : {}).filter(
+      (one): one is [string, number] =>
+        Number.isSafeInteger(one[1]) &&
+        one[1] !== 0 &&
+        !account.results[one[0]] &&
+        markets[one[0]] !== undefined
+    )
+  )
   const heldOn = (ticker: string): number => account.positions[ticker]?.qty ?? 0
   const fitting = Object.entries(saved).filter(
     ([ticker, runs]) =>
@@ -192,14 +214,21 @@ function sharesOf({ account, markets, run }: BotSaved, value: unknown): Shares {
       (heldOn(ticker) !== 0 || markets[ticker] !== undefined) &&
       isRecord(runs) &&
       Object.values(runs).every(isPosition) &&
-      Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) ===
+      Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) +
+        (theirs[ticker] ?? 0) ===
         heldOn(ticker)
   )
   const shares = Object.fromEntries(fitting)
+  const byHand = Object.fromEntries(
+    Object.entries(theirs).filter(
+      ([ticker, qty]) => shares[ticker] !== undefined || qty === heldOn(ticker)
+    )
+  )
   if (run)
     for (const position of openPositions(account))
-      shares[position.ticker] ??= { [run.id]: position }
-  return shares
+      if (byHand[position.ticker] === undefined)
+        shares[position.ticker] ??= { [run.id]: position }
+  return { shares, byHand }
 }
 
 /** The signal lines of the orders. An older bot knows only those that it still follows. */
@@ -276,7 +305,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
-  const shares = sharesOf(saved, more.shares)
+  const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
       ...saved,
@@ -291,6 +320,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
       paperRecord: isPaperRecord(more.paperRecord) ? more.paperRecord : null,
       shares,
+      byHand,
       parts: partsOf(shares, more.parts),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),

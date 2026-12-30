@@ -126,6 +126,49 @@ describe("the saved state", () => {
     })
   })
 
+  it("keeps what a person holds by hand apart, as long as the note fits the account", () => {
+    const held = (ticker: string, qty: number): Position => ({
+      ticker,
+      qty,
+      cost: Math.abs(qty) * 5_000,
+      realized: 0,
+      fees: 0,
+    })
+    const document = old([])
+    const tickers = ["BESIDE", "ALONE", "SOLD", "OLD", "BROKEN"]
+    const saved = {
+      ...document,
+      markets: Object.fromEntries(
+        tickers.map((ticker) => [ticker, market({ ticker })])
+      ),
+      account: {
+        ...document.account,
+        positions: {
+          BESIDE: held("BESIDE", 150),
+          ALONE: held("ALONE", 70),
+          SOLD: held("SOLD", 0),
+          OLD: held("OLD", 300),
+          BROKEN: held("BROKEN", 40),
+        },
+      },
+      shares: {
+        BESIDE: { rabcx: held("BESIDE", 100) },
+        SOLD: { rabcx: held("SOLD", 100) },
+        // An older bot traded on and left this and its note behind.
+        OLD: { rabcx: held("OLD", 100) },
+      },
+      byHand: { BESIDE: 50, ALONE: 70, SOLD: -100, OLD: 20, BROKEN: "40" },
+    }
+    const { shares, byHand } = booksOf(saved).books
+    expect(shares).toEqual({
+      BESIDE: saved.shares.BESIDE,
+      SOLD: saved.shares.SOLD,
+      OLD: { rabcx: held("OLD", 300) },
+      BROKEN: { rabcx: held("BROKEN", 40) },
+    })
+    expect(byHand).toEqual({ BESIDE: 50, ALONE: 70, SOLD: -100 })
+  })
+
   it("reads back what it wrote, and leaves out what makes no sense", () => {
     const { books } = booksOf(old([order("rabcx-TEST-1-1")]))
     const full = {
