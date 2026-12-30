@@ -18,24 +18,27 @@ import type { BotSide, BotStatus } from "@ktrader/core"
 import { isBotSilent } from "@ktrader/core/bot"
 import {
   booksAgreement,
-  BOOKS_CENT,
   compareAccount,
   compareResults,
   endedDays,
+  isCashOff,
 } from "@ktrader/core/records/books-check"
 import type {
+  BooksCheck,
   BooksDay,
+  CashCheck,
   DayRange,
   OrderBooks,
   PublishedResult,
 } from "@ktrader/core/records/books-check"
-import type { BooksCheck, BotOwner, CashCheck, Db, Viewer } from "@ktrader/db"
-import { notedPayouts, readBooksCheck, readBotStatus } from "@ktrader/db"
+import type { BotOwner, Db, Viewer } from "@ktrader/db"
+import { notedPayouts, readBotStatus } from "@ktrader/db"
 import { readBotState } from "@ktrader/db/bot-state"
 import {
   listBookedMarkets,
   listBookedOrders,
   listRunStarts,
+  readBooksCheck,
   saveBooksCheck,
 } from "@ktrader/db/books-check"
 import { isOrderOf } from "@ktrader/db/deleted-runs"
@@ -353,9 +356,6 @@ const shardOf = (saved: object | null): number =>
   saved && "shard" in saved && typeof saved.shard === "number"
     ? saved.shard
     : CRYPTO_SHARD
-
-const isCashOff = ({ booked, kalshi }: CashCheck): boolean =>
-  Math.abs(booked - kalshi) >= BOOKS_CENT
 
 async function comparePaper(
   { store, clock, viewer, rest, signal }: BooksRequest,

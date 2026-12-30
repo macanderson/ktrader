@@ -26,6 +26,8 @@ import {
   SIGNAL_GENESIS,
   signalCosts,
 } from "@ktrader/core"
+import { booksAgreement } from "@ktrader/core/records/books-check"
+import type { BooksDay } from "@ktrader/core/records/books-check"
 import {
   orderStats,
   tradeOf,
@@ -225,6 +227,29 @@ const SAMPLE_EDGE: EdgeStatus = {
 const OWN: OwnTrade[] = [
   { ticker: TICKER, side: "yes", price: 5600, ts: BOUGHT + 20 * SECOND },
 ]
+
+/** Two finished days. On the older one Kalshi settled a market the other way. */
+const BOOK_DAYS: BooksDay[] = [
+  {
+    ...{ day: "2026-12-27", comparedTs: SAMPLE_NOW - 11 * 3_600_000 },
+    ...{ orders: 0, markets: 12, waiting: 0, totals: null },
+    ...{ differences: [], more: 0 },
+  },
+  {
+    ...{ day: "2026-12-26", comparedTs: SAMPLE_NOW - 35 * 3_600_000 },
+    ...{ orders: 0, markets: 9, waiting: 1, totals: null, more: 0 },
+    differences: [
+      {
+        ...{ kind: "result", ticker: TICKER, orderId: null },
+        ...{ booked: 10_000, kalshi: 0 },
+      },
+    ],
+  },
+]
+const BOOKS: BotHistory["books"] = {
+  ...{ state: "ready", days: BOOK_DAYS, cash: null, problem: null },
+  agreement: booksAgreement(BOOK_DAYS),
+}
 
 const RUNNING_LINES: SignalLine[] = [
   {
@@ -582,6 +607,7 @@ function botSample({
     },
     commands: { state: "ready", entries: COMMANDS },
     own: { state: "ready", trades: own },
+    books: BOOKS,
   }
   return (
     <>

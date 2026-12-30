@@ -146,6 +146,7 @@ const history = (
   record: null,
   commands: { state: "ready", entries: [] },
   own: { state: "ready", trades: [] },
+  books: null,
 })
 
 const REFUSED: Refusal = { reason: "unreachable", error: "No answer just now." }

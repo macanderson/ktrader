@@ -9,7 +9,15 @@ import {
   readHistory,
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
+import type { BooksReading } from "../../app/bot/api"
+import {
+  agreementWords,
+  amountWords,
+  cashWords,
+  KIND_WORDS,
+} from "../../app/bot/books-words"
 import { readSetupTests } from "../../app/bot/setup-tests"
+import type { BotSide } from "../../app/bot/side"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
@@ -104,6 +112,31 @@ const plainStrategy = (row: StrategyRow) => ({
     account: row.backtested.account && plainMoney(row.backtested.account),
     ...plainStats(row.backtested.stats),
   },
+})
+
+const plainBooks = (
+  books: Extract<BooksReading, { state: "ready" }>,
+  side: BotSide
+) => ({
+  summary: agreementWords(books.agreement, side) ?? "No day was compared yet.",
+  agreesThrough: books.agreement?.through ?? null,
+  comparedThrough: books.agreement?.comparedThrough ?? null,
+  daysThatDiffer: books.agreement?.except ?? [],
+  lastCompared: at(books.days[0]?.comparedTs),
+  problem: books.problem,
+  cash: books.cash && cashWords(books.cash),
+  differences: books.days
+    .flatMap(({ day, differences }) =>
+      differences.map(({ kind, ticker, orderId, booked, kalshi }) => ({
+        day,
+        market: ticker,
+        order: orderId,
+        what: KIND_WORDS[kind],
+        ktrader: amountWords(kind, booked),
+        kalshi: amountWords(kind, kalshi),
+      }))
+    )
+    .slice(0, MOST_LINES),
 })
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
@@ -252,6 +285,7 @@ export const recordReaders: Pick<
       record,
       commands,
       own,
+      books,
       check: proof,
     } = answer.value
     return yes({
@@ -295,6 +329,8 @@ export const recordReaders: Pick<
               })),
             }
           : record,
+      checkedAgainstKalshi:
+        books?.state === "ready" ? plainBooks(books, side) : books,
       signals:
         log.state === "ready"
           ? log.entries.slice(0, MOST_LINES).map((entry) => ({

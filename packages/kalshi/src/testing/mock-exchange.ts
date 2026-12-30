@@ -653,9 +653,7 @@ export class MockExchange {
         const rows = floor.settlements
           .filter(
             ({ ts, subaccount }) =>
-              ts >= from &&
-              ts <= to &&
-              (named === null || subaccount === named)
+              ts >= from && ts <= to && (named === null || subaccount === named)
           )
           .reverse()
           .map(settlementRow)

@@ -1,8 +1,12 @@
 import type { BotStatus, Fill, MarketSpec, Order } from "@ktrader/core"
 import { CONTRACT, DOLLAR, endingOf } from "@ktrader/core"
-import type { BooksDifference } from "@ktrader/core/records/books-check"
-import type { BooksCheck, Db, DocumentStore, Viewer } from "@ktrader/db"
-import { readBooksCheck, saveBotHistory } from "@ktrader/db"
+import type {
+  BooksCheck,
+  BooksDifference,
+} from "@ktrader/core/records/books-check"
+import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import { saveBotHistory } from "@ktrader/db"
+import { readBooksCheck } from "@ktrader/db/books-check"
 import { writeBotStatus } from "@ktrader/db/bot"
 import { ensureSchema } from "@ktrader/db/client"
 import { outcomes } from "@ktrader/db/schema"

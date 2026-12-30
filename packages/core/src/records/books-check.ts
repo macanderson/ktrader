@@ -113,6 +113,25 @@ export interface BooksDay {
 
 export const MOST_DIFFERENCES = 50
 
+/** The cash at one moment, by the bot and by Kalshi. */
+export interface CashCheck {
+  ts: number
+  booked: Micros
+  kalshi: Micros
+}
+
+export const isCashOff = ({ booked, kalshi }: CashCheck): boolean =>
+  Math.abs(booked - kalshi) >= BOOKS_CENT
+
+/** Everything that the check found so far, for one bot. */
+export interface BooksCheck {
+  days: BooksDay[]
+  /** Null while it was not compared, and on paper. */
+  cash: CashCheck | null
+  /** Why the last try could not compare anything, in plain words. */
+  problem: string | null
+}
+
 /** A day of New York, with its first moment and the first moment of the next one. */
 export interface DayRange {
   day: string
@@ -289,7 +308,9 @@ export function compareAccount(
     ] as const)
       if (
         isOff(totals.booked[of], totals.kalshi[of]) &&
-        !differences.some((one) => one.kind === kind || one.kind === "contracts")
+        !differences.some(
+          (one) => one.kind === kind || one.kind === "contracts"
+        )
       )
         differences.push({
           kind,

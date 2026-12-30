@@ -5,11 +5,13 @@
  * bot reads it.
  */
 import { endingAt } from "@ktrader/core"
-import type { Micros, Price, RunMode } from "@ktrader/core"
+import type { Price, RunMode } from "@ktrader/core"
 import type {
+  BooksCheck,
   BooksDay,
   BooksDifference,
   BooksTotals,
+  CashCheck,
   MarketBooks,
   OrderBooks,
 } from "@ktrader/core/records/books-check"
@@ -127,22 +129,6 @@ export async function listBookedMarkets(
 
 /* What the check found */
 
-/** The cash at one moment, by the bot and by Kalshi. */
-export interface CashCheck {
-  ts: number
-  booked: Micros
-  kalshi: Micros
-}
-
-export interface BooksCheck {
-  /** Oldest first. */
-  days: BooksDay[]
-  /** Null while it was not compared, and on paper. */
-  cash: CashCheck | null
-  /** Why the last try could not compare anything, in plain words. */
-  problem: string | null
-}
-
 /** Days that the document keeps: more than a year. */
 const MOST_DAYS = 400
 
@@ -195,7 +181,7 @@ const documentOf = (owner: BotOwner): JsonDocument<BooksCheck> =>
     isCheck(saved) ? saved : null
   )
 
-/** Null before the first check, and when the document is damaged: the next run makes it again. */
+/** The oldest day first. Null before the first check, and when the document is damaged: the next run makes it again. */
 export const readBooksCheck = async (
   store: DocumentStore,
   owner: BotOwner

@@ -544,10 +544,13 @@ export function Runs({
 export function BotRecord({
   record,
   own,
+  agrees = null,
   failed,
 }: {
   /** Null until it has been read. */
   record: TradeRecord | null
+  /** Up to which day Kalshi agrees with these books. Null while nothing was compared. */
+  agrees?: string | null
   /** What the owner paid when they bought by hand. Null until it has been read. */
   own: OwnTradeList | null
   /** Why it could not be read. */
@@ -592,6 +595,8 @@ export function BotRecord({
               The bot saves its trades about every 15 minutes, so the newest
               ones can be missing.
               {ready.isCut && " Only the newest 5,000 trades are counted."}
+              {/* Kalshi's demo exchange is not checked. */}
+              {agrees !== null && ready.mode !== "demo" && ` ${agrees}`}
             </p>
           </div>
         )

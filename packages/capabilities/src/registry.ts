@@ -482,7 +482,7 @@ export const CAPABILITIES = {
   bot_history: capability({
     title: "Read a bot's trades",
     description:
-      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted.",
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, the prices the owner noted, and up to which day Kalshi agrees with these books.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
