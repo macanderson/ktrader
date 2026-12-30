@@ -119,6 +119,11 @@ describe("the versions of a strategy", () => {
     expect(asks(take)).toBe(1)
     expect(asks({ ...take, upTo: "edge" })).toBe(2)
     expect(asks({ ...take, bidFirst: 5 })).toBe(3)
+    // One that this engine cannot trade says so, and `dueUpgrade` leaves it out.
+    const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const entry = { ...edge, numbers: "nightly" } as const
+    const nightly = toBody(ruleWith({ entry }), "btc-15m")
+    expect(firstVersion("late", nightly).minEngineVersion).toBe(4)
   })
 
   it("count up, and the next one is a draft again", () => {
