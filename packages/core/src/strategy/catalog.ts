@@ -93,6 +93,25 @@ const upToEdge = (rule: Rule): Rule => ({
   order: { kind: "take", maxSlippage: 0, upTo: "edge" },
 })
 
+/**
+ * The same rule with an order that may pay up to 10¢ more than the price it saw.
+ * It pays what is offered, so it only pays more when the price has moved on the way.
+ */
+const upToTenCents = (rule: Rule): Rule => ({
+  ...rule,
+  order: { kind: "take", maxSlippage: 10 },
+})
+
+/**
+ * The same rule with a bid that goes first: the order waits at the best bid for
+ * 5 seconds, and what it has not bought by then is bought at once, for up to 10¢
+ * more than the price it saw when it decided.
+ */
+const bidFirst = (rule: Rule): Rule => ({
+  ...rule,
+  order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+})
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -123,23 +142,48 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       },
       {
         name: "Every minute, up to the edge",
-        note: "Every minute, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee. Not tested yet.",
+        note: "Every minute, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee.",
         rule: upToEdge(EVERY_MINUTE),
       },
       {
         name: "Favorites, up to the edge",
-        note: "The side that costs 70¢ or more, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee. Not tested yet.",
+        note: "The side that costs 70¢ or more, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee.",
         rule: upToEdge(FAVORITES),
       },
       {
         name: "Edges above 2¢, up to the edge",
-        note: "Every minute, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying. Not tested yet.",
+        note: "Every minute, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying.",
         rule: upToEdge(withEdge(EVERY_MINUTE, 2)),
       },
       {
         name: "Favorites with edges above 2¢, up to the edge",
-        note: "The side that costs 70¢ or more, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying. Not tested yet.",
+        note: "The side that costs 70¢ or more, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying.",
         rule: upToEdge(withEdge(FAVORITES, 2)),
+      },
+      {
+        name: "Favorites, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more. The order may pay up to 10¢ more than the price it saw, so it still fills when the price has moved on the way. It pays what is offered.",
+        rule: upToTenCents(FAVORITES),
+      },
+      {
+        name: "Favorites, bid first",
+        note: "The side that costs 70¢ or more. The order waits at the best bid for 5 seconds first, without a fee. What is left is then bought at once, for up to 10¢ more than the price it saw.",
+        rule: bidFirst(FAVORITES),
+      },
+      {
+        name: "Favorites with edges above 0.5¢",
+        note: "Every minute, the side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. A lower bar than 1¢, so it buys more often.",
+        rule: withEdge(FAVORITES, 0.5),
+      },
+      {
+        name: "Favorites with edges above 0.5¢, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. The order may pay up to 10¢ more than the price it saw, and it pays what is offered.",
+        rule: upToTenCents(withEdge(FAVORITES, 0.5)),
+      },
+      {
+        name: "Favorites with edges above 0.5¢, bid first",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first. What is left is then bought for up to 10¢ more than the price it saw.",
+        rule: bidFirst(withEdge(FAVORITES, 0.5)),
       },
     ]
   ),

@@ -14,16 +14,20 @@ import { contentHash } from "./canonical"
  * something that an older engine would leave out.
  *
  * 2: an order that buys at once can pay up to the edge (`order.upTo`).
+ * 3: an order can wait at the best bid first (`order.bidFirst`).
  */
-export const ENGINE_VERSION = 2
+export const ENGINE_VERSION = 3
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
  * refuses a rule with a field it does not know, and would trade a body as if the
  * field were not there. So ask this before a bot gets a rule or a body.
  */
-export const engineNeeded = ({ order }: Pick<Rule, "order">): number =>
-  order.kind === "take" && order.upTo !== undefined ? 2 : 1
+export function engineNeeded({ order }: Pick<Rule, "order">): number {
+  if (order.kind !== "take") return 1
+  if (order.bidFirst !== undefined) return 3
+  return order.upTo === undefined ? 1 : 2
+}
 
 export interface StrategyVersion {
   /** Names this version everywhere: on bots, orders, fills and results. */

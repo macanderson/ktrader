@@ -83,13 +83,25 @@ export function entryPrice(
   side: Side,
   view: MarketView
 ): Price | null {
-  const offer = bestOffer(side, view)
-  if (order.kind === "take") return offer
+  return order.kind === "take"
+    ? bestOffer(side, view)
+    : waitingPrice(side, view, order.offset)
+}
+
+/**
+ * A price for an order of `side` that waits: `offset` cents better than the best
+ * bid, and at least one step below the cheapest offer, so that it waits instead
+ * of trading. Null when nobody bids for that side.
+ */
+export function waitingPrice(
+  side: Side,
+  view: MarketView,
+  offset = 0
+): Price | null {
   const bid = bestBid(side, view)
   if (bid === null) return null
-  // At least one step below the cheapest offer, so that it waits instead of trading.
-  const highest = (offer ?? PRICE_ONE) - 1
-  const wanted = bid + priceFromCents(order.offset)
+  const highest = (bestOffer(side, view) ?? PRICE_ONE) - 1
+  const wanted = bid + priceFromCents(offset)
   return onGrid(side, Math.min(wanted, highest), "down", view)
 }
 

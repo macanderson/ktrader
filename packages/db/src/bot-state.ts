@@ -187,6 +187,8 @@ const isRuleState = shape<RuleState>({
       side: oneOf({ yes: true, no: true, both: true }),
       ts: isMoment,
       index: orNull(isNumber),
+      // Only a turn that bids first has one, and states of an older version have none.
+      goal: orMissing(isInteger),
     })
   ),
   trade: orNull(

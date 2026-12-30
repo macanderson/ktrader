@@ -25,6 +25,7 @@ import {
   entrySignal,
   entrySize,
   riseInBps,
+  waitingPrice,
 } from "../rules/signal"
 import type { EntrySizer } from "../rules/signal"
 import { bestBid, onGrid, onYesScale, otherSide } from "../rules/side"
@@ -53,6 +54,12 @@ interface Attempt {
   readonly ts: number
   /** Bitcoin at that moment. */
   readonly index: number | null
+  /**
+   * Only for a turn that bids first: how many contracts the market holds once the
+   * turn has bought all it wants, YES counted up and NO down. What the bid left
+   * open is the way from what is held to here.
+   */
+  readonly goal?: Qty
 }
 
 /** Reasons to get out at any price. The profit target is not one: it insists on its price. */
@@ -91,6 +98,8 @@ const SELL_AGAIN_MS = 1_000
 const CANCEL_AGAIN_MS = 2_000
 /** How late a rule that buys in turns may still take its turn. The study it follows looks at the turn itself. */
 export const TURN_MS = 5_000
+/** An order of a turn has to be over before the next turn is decided, so none goes out later than this long before it. */
+const LAST_ORDER_MS = TAKE_LIFE_MS + 2_000
 /** How far below the best bid a sale may go when the rule has to get out. */
 const EXIT_SLIPPAGE = 5 * CENT
 
@@ -103,6 +112,11 @@ const ENTRY_WORDS: Record<Entry["kind"], string> = {
   big_orders: "Big orders bought one side.",
   always: "The rule always wants this side.",
 }
+
+/** Added to the reason of the two orders of a turn that bids first. */
+const BID_FIRST_WORDS = "It waits at the best bid first."
+const AFTER_BID_WORDS = "This is what the bid did not buy."
+const BID_OVER_WORDS = "The wait at the bid is over."
 
 const LEAVE_WORDS: Record<LeaveReason, string> = {
   stop: "The stop is reached.",
@@ -256,12 +270,28 @@ export type Turn =
  * Judges the turn at `turn` by what the market shows now. `stepRule` buys by this
  * answer, and the bot's live log tells it, so the log cannot say anything else than
  * what was decided.
+ *
+ * For a rule that bids first the order is the bid. What follows it is decided
+ * when the bid is over.
  */
 export function judgeTurn(
   rule: Rule,
   view: MarketView,
   turn: number,
   sizeOf: EntrySizer = entrySize
+): Turn {
+  const judged = takeNow(rule, view, turn, sizeOf)
+  if (judged.request === null) return judged
+  const bid = bidInstead(rule, judged.side, judged.request, view)
+  return bid === null ? judged : { ...judged, request: bid }
+}
+
+/** The same judgement for an order that buys at once, whether the rule bids first or not. */
+function takeNow(
+  rule: Rule,
+  view: MarketView,
+  turn: number,
+  sizeOf: EntrySizer
 ): Turn {
   const keptOut = whyKeptOut(rule.filters, view, turn)
   if (keptOut !== null) return { side: null, request: null, why: keptOut }
@@ -277,6 +307,34 @@ export function judgeTurn(
     price >= priceFromCents(min) &&
     price <= priceFromCents(max)
   return { side, request: null, why: isPriceRight ? "size" : "price" }
+}
+
+/**
+ * The bid that goes first, in place of `take`: as many contracts, at the best bid
+ * for that side, for as long as the rule waits there. Null for a rule that does
+ * not bid first, and when nobody bids for that side: then it buys at once.
+ */
+function bidInstead(
+  { order }: Rule,
+  side: Side,
+  take: NewOrder,
+  view: MarketView
+): NewOrder | null {
+  if (order.kind !== "take" || order.bidFirst === undefined) return null
+  const { ts, spec } = view
+  const price = waitingPrice(side, view)
+  // Rounded up, so that the exchange keeps it for all of its time. The rule pulls it then.
+  const expiresTs = wholeSecond(
+    Math.min(ts + order.bidFirst * 1_000 + 999, spec.closeTs)
+  )
+  if (price === null || expiresTs <= ts) return null
+  return {
+    ...take,
+    price: onYesScale(side, price),
+    postOnly: true,
+    expiresTs,
+    reason: `${take.reason} ${BID_FIRST_WORDS}`,
+  }
 }
 
 /**
@@ -297,6 +355,8 @@ function takeTurn(
   const step: RuleStep = { state, intents: [] }
   if (spec.status !== "open" || ts >= spec.closeTs) return step
   if (orders.some(({ status }) => status !== "resting")) return step
+  if (state.attempt !== null)
+    return afterBid(rule, everyMs, step, state.attempt, view, sizeOf)
   if (orders.length > 0)
     return orders.reduce(
       (soFar, order) => cancel(soFar, order, ts, "It did not trade at once."),
@@ -312,7 +372,7 @@ function takeTurn(
   const turn = ts - late
   const decided = { ...state, pausedUntil: turn + everyMs }
   const pass: RuleStep = { state: decided, intents: [] }
-  const { request } = judgeTurn(rule, view, turn, sizeOf)
+  const { side, request } = judgeTurn(rule, view, turn, sizeOf)
   if (request === null) return pass
   const bought: RuleState = {
     ...decided,
@@ -320,7 +380,56 @@ function takeTurn(
     // Counted from the turn, so that a look that came late does not cost the next one.
     pausedUntil: turn + turnPause(everyMs / 1_000, rule.cooldown) * 1_000,
   }
-  return place({ state: bought, intents: [] }, request)
+  if (!request.postOnly) return place({ state: bought, intents: [] }, request)
+  // The bid goes first. What it leaves open is bought once it is over.
+  const wanted = side === "yes" ? request.qty : -request.qty
+  const goal = view.position.qty + wanted
+  const attempt: Attempt = { side, ts, index: view.past.index(0), goal }
+  return place({ state: { ...bought, attempt }, intents: [] }, request)
+}
+
+/**
+ * The rest of a turn that bid first. The bid waits for its time. Once it is over,
+ * what it did not buy is bought at once, the way the rule does that, if the rule
+ * still wants that side at this moment. The turn was counted when the bid went out.
+ */
+function afterBid(
+  rule: Rule,
+  everyMs: number,
+  step: RuleStep,
+  attempt: Attempt,
+  view: MarketView,
+  sizeOf: EntrySizer
+): RuleStep {
+  const { entry, order } = rule
+  const { spec, ts, orders, position, bid, ask } = view
+  if (orders.length > 0) {
+    const wait = order.kind === "take" ? (order.bidFirst ?? 0) : 0
+    const isInTime = ts - attempt.ts < wait * 1_000
+    if (isInTime && orders.every(({ postOnly }) => postOnly)) return step
+    return orders.reduce(
+      (soFar, one) => cancel(soFar, one, ts, BID_OVER_WORDS),
+      step
+    )
+  }
+  const done: RuleStep = { ...step, state: { ...step.state, attempt: null } }
+  const { side, goal } = attempt
+  if (side === "both" || goal === undefined) return done
+  // The bid is over, so everything it bought is part of what is held.
+  const left = side === "yes" ? goal - position.qty : position.qty - goal
+  const turn = attempt.ts - sinceTurn(everyMs, spec.closeTs, attempt.ts)
+  if (!(left > 0) || ts > turn + everyMs - LAST_ORDER_MS) return done
+  if (bid === null && ask === null) return step
+  if (entry.kind === "edge" && view[entry.odds] === null) return step
+  const now = takeNow(rule, view, turn, sizeOf)
+  if (now.side !== side || now.request === null) return done
+  const { request } = now
+  return place(done, {
+    ...request,
+    // No more than the rule would buy at this price.
+    qty: Math.min(left, request.qty),
+    reason: `${request.reason} ${AFTER_BID_WORDS}`,
+  })
 }
 
 function entryOrder(
