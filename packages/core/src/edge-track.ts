@@ -25,7 +25,13 @@
  *
  * The sums are measures, not money on the books, so they are not whole numbers.
  */
-import { CONTRACT } from "./units"
+import type { MarketView } from "./engine"
+import type { Side } from "./market"
+import type { RunMode } from "./orders"
+import type { Rule } from "./rule"
+import { edgeAt, entryPrice } from "./rules/signal"
+import { tradeHash } from "./rules/trade-hash"
+import { CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Qty } from "./units"
 
 const DAY_MS = 24 * 3_600_000
@@ -50,6 +56,33 @@ export const DEFAULT_EDGE: EdgeFollowing = {
   follows: true,
   priorOrders: 1_000,
   halfLifeDays: 30,
+}
+
+/**
+ * The name of the tally that a rule's trades count in. Rules that trade alike share
+ * it, and so do rules that differ in the size written in them: the measure is for
+ * each contract, so other stakes do not start it over. Paper and real money are
+ * measured apart, because their fills are not the same.
+ */
+export const tallyKey = (mode: RunMode, rule: Rule): string =>
+  `${mode}:${tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } })}`
+
+/**
+ * The edge the rule expects of one contract that it buys on `side` right now: what
+ * the contract is worth by the odds the rule goes by, minus the price it would pay
+ * and the fee. It is the edge that the Kelly stake is worked out from. Null when
+ * the rule has no odds or no price for it.
+ */
+export function expectedEdge(
+  rule: Rule,
+  side: Side,
+  view: MarketView
+): Micros | null {
+  const { entry } = rule
+  const price = entryPrice(rule, side, view)
+  const which = entry.kind === "edge" ? entry.odds : "blended"
+  const edge = edgeAt(rule, side, price, view, which)
+  return edge === null ? null : Math.round(edge * (DOLLAR / PRICE_ONE))
 }
 
 export interface EdgeTally {

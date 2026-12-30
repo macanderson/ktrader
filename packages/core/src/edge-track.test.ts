@@ -5,12 +5,19 @@ import {
   DEFAULT_EDGE,
   edgeSentence,
   type EdgeTally,
+  expectedEdge,
   fadeTally,
   NO_TALLY,
   readEdge,
   type SettledTrade,
+  tallyKey,
 } from "./edge-track"
-import { CENT, CONTRACT } from "./units"
+import { kellyShare } from "./rules/signal"
+import { ruleWith, viewWith } from "./sim/testing"
+import { CONTRACT, DOLLAR } from "./units"
+
+/** One cent, in micro-dollars. */
+const CENT = DOLLAR / 100
 
 const DAY = 24 * 3_600_000
 const T0 = Date.UTC(2027, 0, 1)
@@ -48,6 +55,56 @@ const tallyOf = (wins: number, losses: number, ts = T0): EdgeTally => {
 
 const shareOf = (tally: EdgeTally, now = T0, settings = DEFAULT_EDGE): number =>
   readEdge(tally, now, settings).share
+
+describe("the edge a rule expects of a contract", () => {
+  const view = viewWith({ blended: 0.6, model: 0.7 })
+
+  it("is what the contract is worth by the rule's odds, minus the price and the fee", () => {
+    // YES is offered at 50 cents and its fee is 1.75: 60 - 51.75 = 8.25 cents.
+    expect(expectedEdge(ruleWith(), "yes", view)).toBe(82_500)
+    // NO is offered at 52 cents, the other side of the bid of 48, and is worth 40: 40 - 52 - 1.7472.
+    expect(expectedEdge(ruleWith(), "no", view)).toBe(-137_472)
+  })
+
+  it("goes by the odds that the rule's stake goes by", () => {
+    const byModel = ruleWith({
+      entry: { kind: "edge", odds: "model", minEdge: 3 },
+    })
+    // 70 - 51.75 cents.
+    expect(expectedEdge(byModel, "yes", view)).toBe(182_500)
+    // The Kelly share is this edge over what can be won: 18.25 / 48.25.
+    expect(kellyShare(byModel, "yes", 5_000, view)).toBeCloseTo(
+      182_500 / (DOLLAR - 517_500),
+      12
+    )
+  })
+
+  it("is not known without odds or without a price", () => {
+    expect(expectedEdge(ruleWith(), "yes", viewWith())).toBeNull()
+    expect(expectedEdge(ruleWith(), "yes", { ...view, ask: null })).toBeNull()
+  })
+})
+
+describe("the tally that a rule's trades count in", () => {
+  const rule = ruleWith()
+
+  it("stays the same when only the size in the rule changes", () => {
+    const larger = ruleWith({ size: { kind: "dollars", dollars: 500 } })
+    expect(tallyKey("paper", larger)).toBe(tallyKey("paper", rule))
+  })
+
+  it("is another one for a rule that trades differently", () => {
+    const pickier = ruleWith({
+      entry: { kind: "edge", odds: "blended", minEdge: 9 },
+    })
+    expect(tallyKey("paper", pickier)).not.toBe(tallyKey("paper", rule))
+  })
+
+  it("keeps paper and real money apart", () => {
+    expect(tallyKey("live", rule)).not.toBe(tallyKey("paper", rule))
+    expect(tallyKey("live", rule).startsWith("live:")).toBe(true)
+  })
+})
 
 describe("the share of the expected edge that arrived", () => {
   it("is all of it before the first trade has settled", () => {

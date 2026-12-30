@@ -47,6 +47,8 @@ import type {
   BotSide,
   BotSwitches,
   BotTurn,
+  EdgeFollowing,
+  EdgeStatus,
   Fill,
   LiveEvent,
   MarketSpec,
@@ -66,20 +68,30 @@ import type {
 } from "@ktrader/core"
 import {
   accountValue,
+  accountWorth,
   confirmedTs,
   asksNewAccount,
   canonicalJson,
   checksumLike,
   CONTRACT,
   DAY_PAUSE,
+  DEFAULT_EDGE,
   DOLLAR,
+  edgeFollowing,
+  edgeSentence,
+  expectedEdge,
+  followsEdge,
   isOlder,
+  limitsInForce,
   moneyOf,
   moneySizer,
   permission,
   planProblem,
   QUOTE_AFTER_MS,
+  readEdge,
   stakeOf,
+  tallyKey,
+  tradeBounds,
   withTurn,
 } from "@ktrader/core"
 import {
@@ -183,6 +195,7 @@ import {
   withCash,
 } from "./books"
 import type { RunGain } from "./books"
+import { forgetEdge, noteBought, noteOpening, settleEdge } from "./edge"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
@@ -445,6 +458,13 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
 
 const dollarWords = (micros: Micros): string =>
   `$${(micros / DOLLAR).toFixed(2)}`
+
+/** The owner's limits and shares of the account, as one text. The sums that the shares stand for are not in it: they move with the account. */
+const limitSettings = (control: BotControl): string =>
+  canonicalJson({
+    limits: control.limits,
+    shares: moneyOf(control)?.shares ?? null,
+  })
 
 /** A reason without its amounts and ages, so that the same one is known again. */
 const withoutNumbers = (reason: string): string =>
@@ -1328,8 +1348,16 @@ export class Trader {
     if (runId === null) this.credit(look, before, [])
     else {
       const result = before.results[ticker]
+      const hadTraded = draft.shares[ticker]?.[runId] !== undefined
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
       draft.shares = shares
+      // A fill after the result is not measured: the market has been counted.
+      if (result === undefined)
+        draft.edge = noteBought(
+          draft.edge,
+          { ticker, runId, clientId, qty: fill.qty },
+          hadTraded
+        )
       this.credit(look, before, [gain])
     }
     draft.ledger = noteFill(draft.ledger, fill)
@@ -1642,6 +1670,14 @@ export class Trader {
       const before = draft.account
       draft.account = recordResult(before, ticker, result, ts)
       this.bookedAt = now
+      draft.edge = settleEdge(
+        draft.edge,
+        ticker,
+        draft.shares[ticker] ?? {},
+        result,
+        now,
+        this.following.halfLifeDays
+      )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       draft.shares = shares
       this.credit(look, before, gains)
@@ -1667,25 +1703,41 @@ export class Trader {
 
   /* The run */
 
-  /** Writes a change of limits down, in the signal log and with the run. The first look that goes by the new ones does it. */
+  /**
+   * Writes a change of limits down, in the signal log and with the run. The first
+   * look that goes by the new ones does it. A change is one that the owner made. A
+   * share of the account that stands for another sum because the account moved is
+   * none, and what is written down is the sum that each share stands for right now.
+   */
   private noteLimits(look: Look, run: TradedRun): void {
     const { draft, now, limits } = look
     const { limitChanges = [] } = run
     const known = limitChanges.at(-1)?.limits ?? run.limits
-    if (known && canonicalJson(known) === canonicalJson(limits)) return
+    const settings = limitSettings(this.control)
+    // A run of an older bot noted the sums alone. There were no shares then, so the sums say whether the owner changed something.
+    const noted =
+      run.limitsKey ?? (known && canonicalJson({ limits: known, shares: null }))
+    if (noted === settings) return
     // A run of an older bot did not note what it started with, so nobody can say that this is a change.
     if (!known) {
-      draft.run = { ...run, limits }
+      draft.run = { ...run, limits, limitsKey: settings }
       return
     }
     draft.run = {
       ...run,
+      limitsKey: settings,
       limitChanges: [...limitChanges, { ts: now, limits }],
     }
     this.line(look, { kind: "limits", ts: now, runId: run.id, limits })
   }
 
   private decide(look: Look): void {
+    // From here on the limits are the ones in force: a share of the account is the sum that it stands for after this look's news.
+    look.limits = limitsInForce(
+      this.control.limits,
+      moneyOf(this.control),
+      accountWorth(look.draft.account, look.now)
+    )
     const { draft, now, limits } = look
     const { switches } = this.options
     const { control } = this
@@ -1832,6 +1884,7 @@ export class Trader {
       carried: goesOn ? totalPnl(account) : pnlOnDay(account, now),
       ...(goesOn && { elsewhere: { pnl: 0, fees: account.fees } }),
       limits,
+      limitsKey: limitSettings(this.control),
       behaviour,
     }
     draft.run = run
@@ -2005,6 +2058,8 @@ export class Trader {
     draft.markets = {}
     draft.shares = {}
     draft.signalOf = {}
+    // The tallies stay: they are about the strategy, not about the account.
+    draft.edge = { ...draft.edge, orders: {}, open: {} }
     draft.signals = { ...draft.signals, refused: {} }
     look.after.push(() => {
       this.dropVenue(now, null)
@@ -2045,6 +2100,42 @@ export class Trader {
     }
   }
 
+  /** How the owner has the stakes follow the measured edge. Where the size in the rule counts, the measure is kept the way a new account keeps it. */
+  private get following(): EdgeFollowing {
+    const money = moneyOf(this.control)
+    return money === null ? DEFAULT_EDGE : edgeFollowing(money)
+  }
+
+  /**
+   * What the settled trades of one strategy say right now. Read at the full hour,
+   * so that the stakes and the status go by the same number and the status is not
+   * written again for every second that an old trade fades.
+   */
+  private edgeOf(
+    { edge }: Books,
+    tally: string,
+    now: number
+  ): ReturnType<typeof readEdge> {
+    return readEdge(edge.tallies[tally], now - (now % HOUR_MS), this.following)
+  }
+
+  /** The same for the status, of the strategy on duty or else the one that is assigned. Null while there is neither. */
+  private edgeStatus(books: Books, now: number): EdgeStatus | null {
+    const { run } = books
+    const { plan, mode } = this.control
+    const tally =
+      run?.endedTs === null
+        ? tallyKey(run.mode, run.rule)
+        : plan?.kind === "rule"
+          ? tallyKey(mode, plan.rule)
+          : null
+    if (tally === null) return null
+    const money = moneyOf(this.control)
+    const follows = money !== null && followsEdge(money)
+    const reading = this.edgeOf(books, tally, now)
+    return { ...reading, follows, sentence: edgeSentence(reading, follows) }
+  }
+
   private viewOf({ draft, now }: Look, spec: MarketSpec): MarketView | null {
     const seen = this.options.engine.view(spec.ticker, now)
     if (!seen) return null
@@ -2061,6 +2152,8 @@ export class Trader {
     const { run } = draft
     if (!run) return
     const money = moneyOf(this.control)
+    const tally = tallyKey(run.mode, run.rule)
+    const edgeShare = this.edgeOf(draft, tally, now).share
     for (const spec of this.specs.values()) {
       if (spec.kind !== run.rule.market || spec.status !== "open") continue
       if (now >= spec.closeTs) continue
@@ -2077,7 +2170,8 @@ export class Trader {
           ? undefined
           : moneySizer(
               money,
-              accountValue(draft.account.cash, openPositions(draft.account))
+              accountValue(draft.account.cash, openPositions(draft.account)),
+              edgeShare
             )
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&
@@ -2176,6 +2270,13 @@ export class Trader {
         if (!request.reduceOnly) {
           this.signal(look, view, request)
           this.count(look, spec, "ordered")
+          // What the rule expects of this order, so that its result can be held against it.
+          draft.edge = noteOpening(
+            draft.edge,
+            request.clientId,
+            tally,
+            expectedEdge(run.rule, request.book === "bid" ? "yes" : "no", view)
+          )
         }
         const order = ledger[request.clientId]?.order
         if (order) this.remember(look, order)
@@ -2214,8 +2315,13 @@ export class Trader {
     look: Look,
     view: MarketView,
     command: NewOrder,
-    { minTrade }: BotMoney
+    money: BotMoney
   ): NewOrder | null {
+    const { account } = look.draft
+    const { minTrade } = tradeBounds(
+      money,
+      accountValue(account.cash, openPositions(account))
+    )
     const { spec, quoteAgeMs } = view
     const { request } = command
     const fitted = fitOrder(request, this.contextOf(look, spec, quoteAgeMs))
@@ -2769,6 +2875,21 @@ export class Trader {
     draft.signalOf = Object.fromEntries(
       Object.entries(draft.signalOf).filter(([id]) => draft.ledger[id])
     )
+    // A market that goes without a result is one where every run got out before the close. What a run made there is known all the same, so the side does not matter.
+    for (const ticker of gone)
+      draft.edge = settleEdge(
+        draft.edge,
+        ticker,
+        draft.shares[ticker] ?? {},
+        "yes",
+        now,
+        this.following.halfLifeDays
+      )
+    draft.edge = forgetEdge(
+      draft.edge,
+      new Set(Object.keys(draft.ledger)),
+      new Set(Object.keys(without(draft.markets, gone)))
+    )
     draft.shares = without(draft.shares, gone)
     draft.fills = without(draft.fills, gone)
     draft.rules = without(draft.rules, gone)
@@ -3019,7 +3140,14 @@ export class Trader {
       stopReason: isActive ? null : (run?.stopReason ?? null),
       note: this.noteOf(saved, state, now),
       openEnds: true,
-      limits: this.control.limits,
+      shares: true,
+      limits: limitsInForce(
+        this.control.limits,
+        moneyOf(this.control),
+        accountWorth(account, now)
+      ),
+      worth: accountValue(account.cash, openPositions(account)),
+      edge: this.edgeStatus(saved, now),
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders),
       pnlToday: pnlOnDay(account, now),
