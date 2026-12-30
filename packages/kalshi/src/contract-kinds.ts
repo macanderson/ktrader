@@ -50,12 +50,8 @@ const kindOf = ({ kind, minutes }: KalshiSeries): Named => ({
 
 const CLASS_OF = new Map<ClassId, Named>(CLASSES.map((one) => [one.id, one]))
 
-/** A coin has no class of its own in the list: it is what makes it a coin. */
 const ASSET_OF = new Map<string, Pick<SeriesFacts, "class" | "asset">>(
-  [
-    ...COINS.map(({ id, name }) => ({ id, name, class: "crypto" as const })),
-    ...ASSETS,
-  ].map(({ id, name, class: of }) => [
+  [...COINS, ...ASSETS].map(({ id, name, class: of }) => [
     id,
     { asset: { id, name }, class: CLASS_OF.get(of) ?? UNKNOWN },
   ])

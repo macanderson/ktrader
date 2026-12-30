@@ -8,14 +8,16 @@
  * - **What the pages and the agent call a contract, and group it by**, for every
  *   row of `KALSHI_SERIES` (`contract-kinds.ts`). A new kind of contract is one row.
  *   Its asset is a coin of `COINS`, or one row of `ASSETS`.
- * - **What is heard, kept, learned from and may be traded**, for the rows that
- *   are up-or-down contracts of a coin of `COINS`, and for them alone
- *   (`UPDOWN_SERIES` in `coins.ts`). A coin has an official index, and all of
- *   that needs one. A series of any other asset is named here and no more:
- *   nothing reads its prices, and no bot trades it.
+ * - **What is heard, kept, learned from and may be traded**, with its live prices
+ *   and trading hours, for the rows that are up-or-down contracts of a coin of
+ *   `COINS`, and for them alone (`UPDOWN_SERIES` in `coins.ts`). And only when the
+ *   settling price of that coin is one that code here reads (`isFollowed` in
+ *   `coins.ts`). Any other series is named here and no more: its contracts get no
+ *   odds and no order, and nothing takes them for a coin's.
  *
- * So another coin is its row in `COINS` and the row of its series. A series of
- * another length, such as five minutes, is one more row of `KALSHI_SERIES`.
+ * So another underlying to follow is its row in `COINS`, instead of one in
+ * `ASSETS`, and the row of its series. A series of another length, such as five
+ * minutes, is one more row of `KALSHI_SERIES`.
  *
  * Every fact is Kalshi's own and was read there: a series and its title from
  * `GET /series/<ticker>`, the id of an index from the documentation of the
@@ -26,6 +28,7 @@
  * A row here says nothing about what a rule earns on a series. What a rule made
  * in its tests is on the pages that show results.
  */
+import type { TradingHours } from "@ktrader/core/trading-hours"
 
 /** The classes of what a contract is about, in the order of the pages. */
 export const CLASSES = [
@@ -37,7 +40,7 @@ export const CLASSES = [
 ] as const
 export type ClassId = (typeof CLASSES)[number]["id"]
 
-/** Something with a price that is no coin. */
+/** Something with a price that has no row in `COINS`, because nothing here reads that price. */
 export interface Asset {
   /** A short name of its own, also different from every `Coin.id`: "EURUSD". It stands in addresses. */
   id: string
@@ -46,36 +49,55 @@ export interface Asset {
   class: ClassId
 }
 
+/**
+ * One underlying. All of them are coins today, and stored markets call its id
+ * `coin`, so the name stays: a currency or a stock index with a row is a `Coin` too.
+ */
 export interface Coin {
-  /** The symbol as Kalshi writes it in a series: "ETH". */
+  /** A short name of its own. For a coin, the symbol as Kalshi writes it in a series: "ETH". */
   id: string
   /** What a person reads: "Ethereum". */
   name: string
-  /** The id of its official index on Kalshi's `cfbenchmarks_value` channel. */
-  index: string
-  /** How many decimals one reading of that index has. */
-  indexDecimals: number
+  /** The class of what it is: a stock index with a row here is no crypto. */
+  class: ClassId
+  /** What its price counts. A currency, a metal and oil are in dollars like a coin. */
+  unit: "dollars" | "points" | "percent"
   /**
-   * How many decimals of a dollar Kalshi rounds the average of 60 readings to
-   * before it becomes a strike or a result. More than a reading has for a coin
-   * that costs little: there a whole cent is more than a usual move.
+   * How many decimals of the unit Kalshi rounds the settling price to before it
+   * becomes a strike or a result. More than a reading has for a coin that costs
+   * little: there a whole cent is more than a usual move.
    */
   decimals: number
+  /**
+   * Who makes the price that settles its contracts. "cfbenchmarks" is Kalshi's
+   * `cfbenchmarks_value` channel, and the only one that is read here so far.
+   */
+  source: string
+  /** The id of that price at its source. */
+  index: string
+  /** How many decimals one reading of it has. */
+  indexDecimals: number
+  /** What settles a contract: the average of the 60 readings before its close, or the one reading at it. The odds know the average only. */
+  settlesOn: "average" | "reading"
+  /** When the price is made. Contracts close, and time counts for the forecast, in these hours alone. */
+  tradingHours: TradingHours
   /**
    * The series whose events draw the index, which is where the index of the past
    * comes from. An hourly series draws three hours on each event, a series of
    * shorter contracts one hour. Hourly is the cheaper one to read.
    */
   chart: string
+  /** What the exchanges call it in its pair with the dollar: "ETH". Null: they do not trade it, so nothing stands in for the index. */
+  pair: string | null
   /**
-   * The exchanges whose price of the coin in dollars stands in while the index
-   * is missing: "kraken", "bitstamp". Left out: both, which list every coin here.
+   * The exchanges whose price of that pair stands in while the index is
+   * missing: "kraken", "bitstamp". Left out: both, which list every coin here.
    */
   exchanges?: readonly string[]
   /**
-   * True when that stand-in was checked against what the coin's contracts
-   * settled on. Only then may it be traded on. Left out: not checked, so the
-   * coin is traded on the official index alone.
+   * True when that stand-in was checked against what the contracts settled on.
+   * Only then may it be traded on. Left out: not checked, so the official index
+   * alone is.
    */
   estimateChecked?: boolean
 }
@@ -114,78 +136,132 @@ export const COINS: readonly Coin[] = [
   {
     id: "BTC",
     name: "Bitcoin",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 2,
+    source: "cfbenchmarks",
     index: "BRTI",
     indexDecimals: 2,
-    decimals: 2,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXBTCD",
+    pair: "BTC",
     // On 91 settlements: see `index-estimate.ts` in the feeds package.
     estimateChecked: true,
   },
   {
     id: "ETH",
     name: "Ethereum",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 2,
+    source: "cfbenchmarks",
     index: "ETHUSD_RTI",
     indexDecimals: 2,
-    decimals: 2,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXETHD",
+    pair: "ETH",
   },
   {
     id: "SOL",
     name: "Solana",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
     index: "SOLUSD_RTI",
     indexDecimals: 2,
-    decimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXSOLD",
+    pair: "SOL",
   },
   {
     id: "XRP",
     name: "XRP",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
     index: "XRPUSD_RTI",
     indexDecimals: 5,
-    decimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXXRPD",
+    pair: "XRP",
   },
   {
     id: "DOGE",
     name: "Dogecoin",
-    index: "DOGEUSD_RTI",
-    indexDecimals: 6,
+    class: "crypto",
+    unit: "dollars",
     // Kalshi cuts the strike's number to six decimals: `specFrom` takes the full one.
     decimals: 7,
+    source: "cfbenchmarks",
+    index: "DOGEUSD_RTI",
+    indexDecimals: 6,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXDOGED",
+    pair: "DOGE",
   },
   {
     id: "HYPE",
     name: "Hyperliquid",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
     index: "HYPEUSD_RTI",
     indexDecimals: 4,
-    decimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXHYPED",
+    pair: "HYPE",
   },
   {
     id: "BNB",
     name: "BNB",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 2,
+    source: "cfbenchmarks",
     index: "BNBUSD_RTI",
     indexDecimals: 3,
-    decimals: 2,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXBNBD",
+    pair: "BNB",
   },
   // Kalshi lists no hourly contracts of Zcash or NEAR. Their own 15-minute events draw the index.
   {
     id: "ZEC",
     name: "Zcash",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
     index: "ZECUSD_RTI",
     indexDecimals: 4,
-    decimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXZEC15M",
+    pair: "ZEC",
   },
   {
     id: "NEAR",
     name: "NEAR",
+    class: "crypto",
+    unit: "dollars",
+    decimals: 4,
+    source: "cfbenchmarks",
     index: "NEARUSD_RTI",
     indexDecimals: 4,
-    decimals: 4,
+    settlesOn: "average",
+    tradingHours: "always",
     chart: "KXNEAR15M",
+    pair: "NEAR",
   },
 ]
 

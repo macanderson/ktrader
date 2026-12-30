@@ -14,7 +14,7 @@ import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
 import { defaultPlan } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
-import { legsOf } from "@ktrader/core/plan-legs"
+import { EVERY_SERIES, legsOf } from "@ktrader/core/plan-legs"
 import {
   type Decision,
   decisionsOf,
@@ -40,7 +40,9 @@ import {
   isHourly,
   nextEvents,
   parseMarket,
+  pauseOf,
 } from "@ktrader/kalshi/tickers"
+import type { Pause } from "@ktrader/kalshi/tickers"
 
 import { kindOf, tradeWords } from "../../lib/records"
 
@@ -130,8 +132,10 @@ export interface LiveView {
   calls: Decision[]
   /** Whether this browser reads prices of this contract by itself. */
   readsPrices: boolean
-  /** Null during Kalshi's weekly maintenance. */
+  /** Null while no contract trades: `pause` says why. */
   window: LiveWindow | null
+  /** Null while a contract trades, and for a series that nobody here knows. */
+  pause: Pause | null
   /** What its sides are called by: `callWord`. */
   kind: MarketKind
   /** The contract that the call, the numbers and the link are about. Of an hour it is the strike that the bot bought, or else the one that it looked at last. Null before its first look there. */
@@ -261,9 +265,14 @@ export const livePartsOf = ({
       }))
   )
 
-/** The 15-minute contracts that the tab shows for a part. A rule for the hourly ladders is shown beside Bitcoin's. */
-const upDownFor = ({ series }: LivePart): UpDownSeries =>
-  upDownOf(series) ?? BITCOIN_15M
+/**
+ * The 15-minute contracts that the tab shows for a part. A rule for the hourly ladders is
+ * shown beside Bitcoin's, and so is one for every series. Null for a series that has no
+ * row: the bot trades nothing there.
+ */
+const upDownFor = ({ series }: LivePart): UpDownSeries | null =>
+  upDownOf(series) ??
+  (series === EVERY_SERIES || isHourly(series) ? BITCOIN_15M : null)
 
 /** What a part trades now. A ladder rule waits for the last quarter of the hour, so that is its window from the start of the hour on. */
 function windowOf(part: LivePart, now: number): LiveWindow | null {
@@ -274,7 +283,8 @@ function windowOf(part: LivePart, now: number): LiveWindow | null {
       ? null
       : { market: hour.eventTicker, ...tradingWindow(rule, hour) }
   }
-  const contract = currentWindow(now, upDownFor(part))
+  const of = upDownFor(part)
+  const contract = of && currentWindow(now, of)
   return (
     contract && {
       market: contract.ticker,
@@ -352,6 +362,7 @@ export function liveView({
   const { status } = reading
   const { rule, leg } = part
   const window = windowOf(part, now)
+  const of = upDownFor(part)
   // Practice prices, and those of the contract before, belong to another ticker.
   const here = window && current?.spec.ticker === window.market ? current : null
   const live = window && heard?.ticker === window.market ? heard : null
@@ -392,8 +403,9 @@ export function liveView({
     calls: parts
       .flatMap((one) => one.bought ?? [])
       .sort((a, b) => b.turn - a.turn),
-    readsPrices: !isLadder(rule) && upDownFor(part) === BITCOIN_15M,
+    readsPrices: !isLadder(rule) && of === BITCOIN_15M,
     window,
+    pause: window || !of ? null : pauseOf(now, of),
     kind: isLadder(rule) ? "above" : "updown",
     contract: isLadder(rule)
       ? (bought?.ticker ?? told?.ticker ?? null)

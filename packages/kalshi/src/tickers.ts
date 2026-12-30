@@ -17,6 +17,7 @@
  * confirm a predicted ticker with the API before relying on it.
  */
 import { fromNewYork, newYork } from "@ktrader/core"
+import { nextTradingTs, tradesThrough } from "@ktrader/core/trading-hours"
 
 import { BITCOIN_15M, UPDOWN_SERIES, upDownOf } from "./coins"
 import type { UpDownSeries } from "./coins"
@@ -189,15 +190,22 @@ export interface Window {
   closeTs: number
 }
 
-/** Kalshi's weekly maintenance: on Thursdays nothing closes after 3:00 and up to 5:00 AM. */
-function windowListed(closeTs: number): boolean {
-  const { weekday, hour, minute } = newYork(closeTs)
-  const clock = hour * 60 + minute
-  return weekday !== 4 || clock <= 3 * 60 || clock > 5 * 60
-}
-
 /** How long one contract of an up-or-down series trades, in ms. */
 export const windowMs = ({ minutes }: UpDownSeries): number => minutes * MINUTE
+
+/** Kalshi's weekly maintenance: on Thursdays nothing closes after 3:00 and up to 5:00 AM. */
+function inMaintenance(closeTs: number): boolean {
+  const { weekday, hour, minute } = newYork(closeTs)
+  const clock = hour * 60 + minute
+  return weekday === 4 && clock > 3 * 60 && clock <= 5 * 60
+}
+
+/** Whether the price behind a series is made all the way through the window that closes then. Of a coin it always is. */
+export const priceIsMade = (closeTs: number, of: UpDownSeries): boolean =>
+  tradesThrough(of.coin.tradingHours, closeTs - windowMs(of), closeTs)
+
+const windowListed = (closeTs: number, of: UpDownSeries): boolean =>
+  !inMaintenance(closeTs) && priceIsMade(closeTs, of)
 
 const windowClosing = (closeTs: number, of: UpDownSeries): Window => ({
   ticker: formatMarket({
@@ -216,15 +224,15 @@ const closeAfter = (ts: number, of: UpDownSeries): number =>
 
 /**
  * The up-or-down contract trading at this moment. Null during the weekly
- * maintenance. Bitcoin's 15-minute one unless another series is named: every
- * series keeps the same hours.
+ * maintenance, which every series shares, and while the price behind the series is
+ * not made: `pauseOf` says which. Bitcoin's 15-minute one unless another is named.
  */
 export function currentWindow(
   now: number,
   of: UpDownSeries = BITCOIN_15M
 ): Window | null {
   const closeTs = closeAfter(now, of)
-  return windowListed(closeTs) ? windowClosing(closeTs, of) : null
+  return windowListed(closeTs, of) ? windowClosing(closeTs, of) : null
 }
 
 /** The next up-or-down contract to open after this moment. */
@@ -232,9 +240,33 @@ export function nextWindow(
   now: number,
   of: UpDownSeries = BITCOIN_15M
 ): Window {
-  let closeTs = closeAfter(now, of) + windowMs(of)
-  while (!windowListed(closeTs)) closeTs += windowMs(of)
+  const step = windowMs(of)
+  let closeTs = closeAfter(now, of) + step
+  while (!windowListed(closeTs, of)) {
+    // Over a closed weekend in one step: this is asked every second.
+    const opens = nextTradingTs(of.coin.tradingHours, closeTs) ?? closeTs
+    closeTs = Math.ceil(opens / step) * step + step
+  }
   return windowClosing(closeTs, of)
+}
+
+/** Why no contract of a series trades, and when the next one opens. */
+export interface Pause {
+  /** `closed`: the price behind it is not made in this night, weekend or holiday. */
+  why: "maintenance" | "closed"
+  until: number
+}
+
+/** Null while a contract of the series trades. */
+export function pauseOf(
+  now: number,
+  of: UpDownSeries = BITCOIN_15M
+): Pause | null {
+  if (currentWindow(now, of)) return null
+  return {
+    why: priceIsMade(closeAfter(now, of), of) ? "maintenance" : "closed",
+    until: nextWindow(now, of).openTs,
+  }
 }
 
 /**
@@ -254,7 +286,7 @@ export function windowsAround(
     closeTs - windowMs(of) - lead <= now;
     closeTs += windowMs(of)
   )
-    if (windowListed(closeTs)) windows.push(windowClosing(closeTs, of))
+    if (windowListed(closeTs, of)) windows.push(windowClosing(closeTs, of))
   return windows
 }
 
@@ -269,7 +301,7 @@ export interface HourlyEvent {
   spacing: number
 }
 
-/** The hourly events skip four closes around the weekly maintenance: Thursday 2, 3, 4 and 5 AM. */
+/** The hourly events skip four closes around the weekly maintenance: Thursday 2, 3, 4 and 5 AM. They are Bitcoin's alone, so nothing else ever closes. */
 function hourListed(closeTs: number): boolean {
   const { weekday, hour } = newYork(closeTs)
   return weekday !== 4 || hour < 2 || hour > 5

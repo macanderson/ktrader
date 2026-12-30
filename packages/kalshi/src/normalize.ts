@@ -80,7 +80,11 @@ export function eventFeesFrom(event: Row): FeeSchedule | null {
     : feesFrom(kind, readNumber(event, "fee_multiplier_override"))
 }
 
-/** What the contracts of a series are. Up or down for every coin and every length of window. */
+/**
+ * What the contracts of a series are. Up or down for every coin and every length of window.
+ * A series that is not here is of the kind "other": nobody here knows which price decides
+ * it, and `coinOf` in core says so.
+ */
 const KINDS: Record<string, MarketKind> = {
   ...Object.fromEntries(
     UPDOWN_SERIES.map(({ series }): [string, MarketKind] => [series, "updown"])
@@ -144,7 +148,7 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     settledAt: Number.isFinite(settledAt) ? settledAt : null,
     // Left out for a result in whole cents, which is what a market without it means.
     ...(decimals !== CENTS && { decimals }),
-    // Left out for Bitcoin, which is what a market without it means.
+    // Left out for Bitcoin, which is what a market without it means, unless its kind is "other".
     ...(coin && coin !== BITCOIN && { coin: coin.id }),
   }
 }

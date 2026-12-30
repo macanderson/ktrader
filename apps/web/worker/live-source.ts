@@ -121,7 +121,7 @@ export function createLiveSource(
       stream.open()
       exchanges ??= watchExchanges({
         onQuote: (quote) => estimator.addQuote(quote),
-        exchanges: exchangesFor(coin.id, coin.exchanges),
+        exchanges: exchangesFor(coin.pair, coin.exchanges),
         WebSocket,
       })
       // Whatever was loaded before the break is old by now.
