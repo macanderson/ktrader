@@ -154,24 +154,56 @@ describe("runScoreStrategies", () => {
     expect(line.account?.kScores?.basis?.looks).toBe(120)
   })
 
-  it("goes by the last measurement when the bot's log cannot be read, and says so", async () => {
-    const store = blobLike()
-    await publish(store, BTC, named(usual(45)))
+  describe("after a measurement", () => {
     const owner = { ...OWNER, side: "paper" } as const
-    await writeLooks(store, owner, "run-1", 120, 200)
-    await run(store)
-    await publish(store, BTC, named(usual(46)))
-    const report = await run(store, {
-      clock: clockAt(NOW + DAY),
-      openDb: () => Promise.reject(new Error("The database is asleep.")),
+    /** Measured once on 45 days. Then the data has a day more, so there is a test to make. */
+    const measured = async (): Promise<DocumentStore> => {
+      const store = blobLike()
+      await publish(store, BTC, named(usual(45)))
+      await writeLooks(store, owner, "run-1", 120, 200)
+      await run(store)
+      await publish(store, BTC, named(usual(46)))
+      return store
+    }
+    const nextNight = clockAt(NOW + DAY)
+
+    it("goes by that one when the bot's log cannot be read, and says so", async () => {
+      const store = await measured()
+      const report = await run(
+        {
+          ...store,
+          read: (name) =>
+            name.includes("/signals/")
+              ? Promise.reject(new Error("The log is gone."))
+              : store.read(name),
+        },
+        { clock: nextNight }
+      )
+      expect(report.did).toMatchObject({
+        tested: { "btc-15m": 1 },
+        problem: "What order books offer: The log is gone.",
+      })
+      const line = (await linesOf(store))[ALWAYS.hash]
+      if (!line || "problem" in line) throw new Error("It was not tested.")
+      expect(line.account?.kScores?.basis?.looks).toBe(120)
     })
-    expect(report.did).toMatchObject({
-      tested: { "btc-15m": 1 },
-      problem: "What order books offer: The database is asleep.",
+
+    it("tests nothing while nobody can say which runs were deleted, and leaves it to the next run", async () => {
+      const store = await measured()
+      const before = await linesOf(store)
+      const report = await run(store, {
+        clock: nextNight,
+        openDb: () => Promise.reject(new Error("The database is asleep.")),
+      })
+      expect(report.did).toEqual({
+        state: "behind",
+        tested: {},
+        problem: "The database is asleep.",
+      })
+      expect(await linesOf(store)).toEqual(before)
+      const again = await run(store, { clock: clockAt(NOW + DAY + MINUTE) })
+      expect(again.did.tested).toEqual({ "btc-15m": 1 })
     })
-    const line = (await linesOf(store))[ALWAYS.hash]
-    if (!line || "problem" in line) throw new Error("It was not tested.")
-    expect(line.account?.kScores?.basis?.looks).toBe(120)
   })
 
   it("tests again when the dataset has a new day, and not before", async () => {

@@ -196,7 +196,8 @@ export async function runScoreStrategies(
       startedTs
     ).catch((error: unknown) => {
       failed.set("What order books offer", sentenceOf(error))
-      return readOffers(store, viewer)
+      // This throws too when nobody can say which runs were deleted. Then the tests wait for the next run.
+      return readOffers(store, viewer, request.openDb)
     })
     const money: AccountSettings = { ...DEFAULT_ACCOUNT, offers }
     for (const { plan, manifest, wanted, due } of work) {

@@ -508,7 +508,13 @@ export async function startRun(
       to: info.to,
     },
     days: load,
-    offers: await readOffers(store, viewer),
+    offers: await readOffers(store, viewer, tools.database).catch(
+      (error: unknown) => {
+        // Nobody can say which runs of the bot were deleted, so none of their looks count. The result says so.
+        logError("reading what order books offered", error)
+        return {}
+      }
+    ),
   })
 }
 
