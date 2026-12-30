@@ -20,6 +20,7 @@ import {
   pathOf,
   PATHS,
   rangeOf,
+  scaleFor,
   sizeAt,
 } from "./account"
 import type { DayOutcome, Scaling, Sized } from "./account"
@@ -1155,6 +1156,81 @@ describe("an order in an account of another size", () => {
   })
 })
 
+describe("the account in which an order gets a contract", () => {
+  /** The sizer wanted 10.4 contracts. The cash paid for 193.7, and an order stops at 2,000. */
+  const free: Scaling = {
+    raw: 10.4 * CONTRACT,
+    least: 0,
+    most: Infinity,
+    cap: 2_000 * CONTRACT,
+    cash: 193.7 * CONTRACT,
+  }
+
+  it("is the smallest one in which the sizer asks for the contract", () => {
+    // The first contract of 10.4 comes in an account 1/10.4 as large, and the tenth in one 10/10.4 as large.
+    expect(scaleFor(free, 1)).toBeCloseTo(1 / 10.4, 8)
+    expect(scaleFor(free, 10)).toBeCloseTo(10 / 10.4, 8)
+    expect(scaleFor(free, 11)).toBeCloseTo(11 / 10.4, 8)
+    expect(sizeAt(free, 1 / 10.4)).toBe(CONTRACT)
+    expect(sizeAt(free, 0.999 / 10.4)).toBe(0)
+  })
+
+  it("waits for the cash where the cash is what holds the order back", () => {
+    // The sizer wanted 250 and the cash paid for 193.7: the cash pays for the 100th in an account 100/193.7 as large.
+    const short = { ...free, raw: 250 * CONTRACT }
+    expect(scaleFor(short, 100)).toBeCloseTo(100 / 193.7, 8)
+    expect(scaleFor(short, 193)).toBeLessThan(1)
+    expect(scaleFor(short, 194)).toBeGreaterThan(1)
+  })
+
+  it("is never for a contract beyond the largest order or the largest trade", () => {
+    expect(scaleFor(free, 2_000)).toBeCloseTo(2_000 / 10.4, 6)
+    expect(scaleFor(free, 2_001)).toBe(Infinity)
+    const bound = { ...free, most: 500 * CONTRACT }
+    expect(scaleFor(bound, 500)).toBeCloseTo(500 / 10.4, 6)
+    expect(scaleFor(bound, 501)).toBe(Infinity)
+  })
+
+  it("is any account that pays for the contract while the least that the sizer buys covers it", () => {
+    // The sizer wanted 3 contracts, and the smallest trade made 20 of them.
+    const least = { ...free, raw: 3 * CONTRACT, least: 20 * CONTRACT }
+    expect(scaleFor(least, 1)).toBeCloseTo(1 / 193.7, 8)
+    expect(scaleFor(least, 20)).toBeCloseTo(20 / 193.7, 8)
+    // The 21st has to be asked for: 3 contracts make 21 in an account seven times as large.
+    expect(scaleFor(least, 21)).toBeCloseTo(7, 8)
+    // A size that is fixed never grows beyond itself.
+    const fixed = { ...free, raw: 0, least: 10 * CONTRACT }
+    expect(scaleFor(fixed, 10)).toBeCloseTo(10 / 193.7, 8)
+    expect(scaleFor(fixed, 11)).toBe(Infinity)
+  })
+
+  it("says the same as the size of the order in every account", () => {
+    const random = createRandom(11)
+    for (let round = 0; round < 2_000; round++) {
+      // Orders of every kind: with and without a least, a largest trade, a largest order, and short of cash or not.
+      const scaling: Scaling = {
+        raw: random.uniform() < 0.2 ? 0 : random.uniform() * 40 * CONTRACT,
+        least:
+          random.uniform() < 0.5
+            ? Math.floor(random.uniform() * 4) * CONTRACT
+            : 0,
+        most:
+          random.uniform() < 0.3 ? random.uniform() * 60 * CONTRACT : Infinity,
+        cap:
+          random.uniform() < 0.3
+            ? Math.ceil(random.uniform() * 50) * CONTRACT
+            : Infinity,
+        cash: random.uniform() * 80 * CONTRACT,
+      }
+      const scale = 10 ** (random.uniform() * 4 - 2)
+      const has = sizeAt(scaling, scale) / CONTRACT
+      // It has this many in this account, so the account is large enough for the last of them and too small for the next.
+      if (has > 0) expect(scaleFor(scaling, has)).toBeLessThanOrEqual(scale)
+      expect(scaleFor(scaling, has + 1)).toBeGreaterThan(scale)
+    }
+  })
+})
+
 describe("a day in an account of another size", () => {
   /** A hundred contracts for 50 dollars. The cash paid for 193, and an order stops at 2,000. */
   const hundred: Sized = {
@@ -1212,7 +1288,7 @@ describe("a day in an account of another size", () => {
     expect(dollars(first, 0.000_001)).toBe(0.000_001)
   })
 
-  it("lies on the line between two sizes that were worked out, never more than a contract off", () => {
+  it("counts every contract of a day that buys few of them", () => {
     const [first] = three()
     // Each contract made 10 cents. Twice the account buys 200 of them, 1.37 times buys 137, half of it 50.
     for (const [worth, made] of [
@@ -1220,10 +1296,69 @@ describe("a day in an account of another size", () => {
       [137, 13.7],
       [50, 5],
       [3, 0.3],
-    ] as const) {
-      const off = dollars(first, worth) - worth - made
-      expect(Math.abs(off)).toBeLessThan(0.1)
+      // 1.99 dollars want 1.99 contracts and buy one. 99 cents buy none.
+      [1.99, 0.1],
+      [0.99, 0],
+    ] as const)
+      expect(dollars(first, worth) - worth).toBeCloseTo(made, 9)
+  })
+
+  it("does not trade a part of a contract", () => {
+    // One contract that made 10 cents: the sizer wanted half of one and bought the one it buys at least.
+    // The cash paid for two and a half.
+    const one: Sized = {
+      stake: 517_500,
+      scaling: {
+        raw: 0.5 * CONTRACT,
+        least: CONTRACT,
+        most: Infinity,
+        cap: Infinity,
+        cash: 2.5 * CONTRACT,
+      },
     }
+    const book = dayBook(1)
+    book.add(0, DOLLAR / 10, [one])
+    const [day] = book.outcomes(100 * DOLLAR)
+    // Four tenths of the cash pay for one contract. A little less pays for none, and no part of the 10 cents comes.
+    expect(dollars(day, 39.9)).toBe(39.9)
+    expect(dollars(day, 30)).toBe(30)
+    expect(dollars(day, 40.1)).toBeCloseTo(40.2, 9)
+    expect(dollars(day, 57)).toBeCloseTo(57.1, 9)
+    // It stays one contract until the sizer wants two: in an account four times as large.
+    expect(dollars(day, 399)).toBeCloseTo(399.1, 9)
+    expect(dollars(day, 401)).toBeCloseTo(401.2, 9)
+  })
+
+  it("reads a day that buys more than a thousand contracts from the sizes worked out, at most a contract off", () => {
+    // Two thousand contracts that made 10 cents each. The cash paid for three thousand.
+    const large: Sized = {
+      stake: 1_000 * DOLLAR,
+      scaling: {
+        raw: 2_000 * CONTRACT,
+        least: 0,
+        most: Infinity,
+        cap: Infinity,
+        cash: 3_000 * CONTRACT,
+      },
+    }
+    const book = dayBook(1)
+    book.add(0, 200 * DOLLAR, [large])
+    const [day] = book.outcomes(10_000 * DOLLAR)
+    expect(dollars(day, 10_000)).toBeCloseTo(10_200, 9)
+    // 1.37 times the account buys 2,740 contracts, 0.61 times buys 1,220, and 7.3 times buys 14,600.
+    for (const [times, contracts] of [
+      [1.37, 2_740],
+      [0.61, 1_220],
+      [7.3, 14_600],
+      [1.001, 2_002],
+    ] as const) {
+      const made = dollars(day, 10_000 * times) - 10_000 * times
+      expect(Math.abs(made - contracts / 10)).toBeLessThanOrEqual(0.1)
+    }
+    // Below a thousand contracts the day is counted again: 0.25 times the account buys 500 of them.
+    expect(dollars(day, 2_500) - 2_500).toBeCloseTo(50, 9)
+    expect(dollars(day, 2_504) - 2_504).toBeCloseTo(50, 9)
+    expect(dollars(day, 2_505) - 2_505).toBeCloseTo(50.1, 9)
   })
 
   it("makes no more than the largest order does, however large the account", () => {
@@ -1519,6 +1654,46 @@ describe("drawing the days again", () => {
       // Any order of these days needs about three of them to reach the largest trade.
       expect(low).toBeGreaterThan(end - 3 * 38 * WIN)
     })
+  })
+
+  it("leaves an account where it is once it cannot pay for one contract", () => {
+    // 60¢ and a percent of them a trade: every trade is the one contract that the sizer buys at least.
+    // Two days in three win 48.25¢, and the third loses 51.75¢.
+    const lost = (day: number): boolean => day % 3 === 2
+    const days = Array.from({ length: 40 }, (_, day) =>
+      calm({
+        ticker: `TEST-${day}`,
+        openTs: OPEN + day * DAY,
+        result: lost(day) ? "no" : "yes",
+      })
+    )
+    const account = money({ kind: "percent", percent: 1 }, { start: 600_000 })
+    const result = trade(BUY, days, account, { seed: 7 })
+    expect(result).toMatchObject({
+      end: 600_000 + 27 * WIN + 13 * LOSS,
+      trades: 40,
+      skipped: 0,
+    })
+    // The same draws, played by the rule itself: a day trades one contract while the account pays for it.
+    const random = createRandom(7)
+    const ends = Array.from({ length: PATHS }, () => {
+      let worth = 600_000
+      for (const day of drawDays(40, random))
+        if (worth >= -LOSS) worth += lost(day) ? LOSS : WIN
+      return worth
+    }).sort((a, b) => a - b)
+    // The 100th, the 1,000th, and the 1,900th of the 2,000 ends.
+    expect(result.range).toEqual({
+      paths: PATHS,
+      low: ends[99],
+      middle: ends[999],
+      high: ends[1_899],
+      profitable: ends.filter((end) => end > 600_000).length / PATHS,
+    })
+    // A path whose first day loses holds 8.25¢ from then on. A third of the paths begin that way.
+    expect(result.range?.low).toBe(600_000 + LOSS)
+    expect(result.range?.profitable).toBeLessThan(0.7)
+    expect(result.range?.profitable).toBeGreaterThan(0.6)
   })
 
   it("is left out while fewer than twenty days traded", () => {

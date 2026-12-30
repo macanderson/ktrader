@@ -78,6 +78,11 @@ const FINE = 1_024
 const VAST = 2 ** 40
 /** A size this close below a whole contract is that contract: the sizer counts the same way. */
 const NEARLY = 1e-9
+/**
+ * A day that buys fewer contracts than this in an account is counted there contract
+ * by contract. A day that buys more is read from the sizes worked out ahead of time.
+ */
+const COUNTED = 1_024
 
 type Hooks = Required<Pick<ReplaySettings, "sizeOf" | "fit">>
 
@@ -721,6 +726,21 @@ export function sizeAt(
   return Math.floor(size / CONTRACT + NEARLY) * CONTRACT
 }
 
+/**
+ * The smallest account, as a multiple of the one that was, in which the order has
+ * this many whole contracts. Infinity when it never has that many. It says the same
+ * as `sizeAt`, asked the other way round.
+ */
+export function scaleFor(
+  { raw, least, most, cap, cash }: Scaling,
+  contracts: number
+): number {
+  const size = (contracts - NEARLY) * CONTRACT
+  if (size > cap || size > most) return Infinity
+  // The cash has to pay for it, and the sizer has to ask for it.
+  return Math.max(size / cash, least >= size ? 0 : size / raw)
+}
+
 /** One order that opened a position: what it cost with its fee, and how its size grows with the account. */
 export interface Sized {
   stake: Micros
@@ -730,16 +750,32 @@ export interface Sized {
 /** What a day makes of an account: what it is worth at the end of the day, given what it is worth at the start. */
 export type DayOutcome = (worth: number) => number
 
+/** What the book keeps of one day with a trade. */
+interface Day {
+  /** Its profit in an account of each of the sizes in `SCALES`. */
+  profits: Float64Array
+  /** The contracts it buys in each of them. */
+  bought: Float64Array
+  /** Its orders that have a size: what each made for one contract, and how its size grows. */
+  orders: [made: number, scaling: Scaling][]
+}
+
 /**
  * Keeps what every market made, under the day it began on, so that the day can be
  * played again in an account of another size.
  *
  * A market's profit is shared among the orders that opened its positions, by what
  * they cost. In another account each order has the size that the same settings
- * give it there, and it makes that much more or less. The whole day is taken as
- * that many times larger or smaller, from its first trade to its last. Its profit
- * is worked out for a row of sizes of account, and for a size in between it lies
- * on the straight line between its two neighbours.
+ * give it there, in whole contracts, and it makes that much more or less. The
+ * whole day is taken as that many times larger or smaller, from its first trade
+ * to its last.
+ *
+ * Where the day buys fewer than `COUNTED` contracts, every one of them is counted:
+ * an account that cannot pay for a contract does not trade, and one that can pay
+ * for one buys all of it. Where the day buys more, its profit is read from a row of
+ * account sizes that were worked out ahead of time, on the straight line between
+ * the two nearest. That is at most one contract for each order off, a little more
+ * right where an order reaches a bound.
  */
 export function dayBook(days: number): {
   /** A market that began on `day` and made `profit` in all, with the orders that opened its positions. */
@@ -747,51 +783,97 @@ export function dayBook(days: number): {
   /** One outcome for each day, for an account that started the run with `start`. */
   outcomes: (start: Micros) => DayOutcome[]
 } {
-  /** For each day with a trade: its profit in an account of each of the sizes in `SCALES`. */
-  const profits: (Float64Array | undefined)[] = Array.from({ length: days })
+  const book: (Day | undefined)[] = Array.from({ length: days })
   return {
     add(day, profit, orders) {
       const staked = orders.reduce((sum, { stake }) => sum + stake, 0)
       if (!(staked > 0) || profit === 0) return
-      const table = (profits[day] ??= new Float64Array(SCALES.length))
+      const one = (book[day] ??= {
+        profits: new Float64Array(SCALES.length),
+        bought: new Float64Array(SCALES.length),
+        orders: [],
+      })
+      const { profits, bought } = one
       for (const { stake, scaling } of orders) {
+        const share = (profit * stake) / staked
         const was = sizeAt(scaling, 1)
-        // What the order made for each contract of its size, or all of it when it had no size.
-        const each = was > 0 ? (profit * stake) / staked / was : 0
-        const whole = was > 0 ? 0 : (profit * stake) / staked
-        for (let i = 0; i < table.length; i++)
-          table[i] =
-            (table[i] ?? 0) + whole + each * sizeAt(scaling, SCALES[i] ?? 1)
+        if (was === 0) {
+          // It had no size that the account explains: it makes the same in every account.
+          for (let i = 0; i < profits.length; i++)
+            profits[i] = (profits[i] ?? 0) + share
+          continue
+        }
+        const each = share / was
+        one.orders.push([each * CONTRACT, scaling])
+        for (let i = 0; i < profits.length; i++) {
+          const size = sizeAt(scaling, SCALES[i] ?? 1)
+          profits[i] = (profits[i] ?? 0) + each * size
+          bought[i] = (bought[i] ?? 0) + size
+        }
       }
     },
     outcomes(start) {
       let worth = start
-      return profits.map((table): DayOutcome => {
-        if (!table) return (now) => now
+      return book.map((day): DayOutcome => {
+        if (!day) return (now) => now
         // What the account was worth when this day began, by the days before it.
         const was = worth
-        worth += table[SAME] ?? 0
+        worth += day.profits[SAME] ?? 0
+        const made = profitIn(day)
         return (now) =>
-          now > 0 && was > 0
-            ? Math.max(0, now + profitAt(table, now / was))
-            : now
+          now > 0 && was > 0 ? Math.max(0, now + made(now / was)) : now
       })
     },
   }
 }
 
-/** A day's profit in an account `scale` times as large as it was, on a straight line between the two nearest sizes that were worked out. */
-function profitAt(table: Float64Array, scale: number): number {
-  const last = table.length - 1
-  const at = (Math.log10(scale) + SCALE_POWERS) * SCALE_STEPS
-  // Smaller than the smallest: whatever an account that small still trades shrinks with it.
-  if (!(at > 0)) return ((table[0] ?? 0) * scale) / (SCALES[0] ?? 1)
-  // Larger than the largest: every order has long reached its bound.
-  if (at >= last) return table[last] ?? 0
-  const i = Math.floor(at)
-  const [low, high] = [SCALES[i] ?? 1, SCALES[i + 1] ?? 1]
-  const [a, b] = [table[i] ?? 0, table[i + 1] ?? 0]
-  return a + ((b - a) * (scale - low)) / (high - low)
+/** What a day makes in an account `scale` times as large as it was. */
+function profitIn({ profits, bought, orders }: Day): (scale: number) => number {
+  const last = profits.length - 1
+  const [smallest, least] = [SCALES[0] ?? 1, profits[0] ?? 0]
+  // From this size of account on the day buys so much that one contract hardly counts.
+  const large = bought.findIndex((qty) => qty >= COUNTED * CONTRACT)
+  const limit = SCALES[large < 0 ? last : large] ?? 1
+  // Below it: the account in which each contract of the day is first bought, and what the contract makes.
+  const steps: [scale: number, made: number][] = []
+  for (const [made, scaling] of orders) {
+    const held = sizeAt(scaling, smallest) / CONTRACT
+    for (let contracts = held + 1; ; contracts++) {
+      const scale = scaleFor(scaling, contracts)
+      if (!(scale < limit)) break
+      steps.push([scale, made])
+    }
+  }
+  steps.sort((a, b) => a[0] - b[0])
+  const from = Float64Array.from(steps, ([scale]) => scale)
+  /** What the day has made once the account is large enough for this step. */
+  const sums = new Float64Array(steps.length)
+  let sum = least
+  steps.forEach(([, made], i) => {
+    sum += made
+    sums[i] = sum
+  })
+  return (scale) => {
+    // Smaller than the smallest: whatever an account that small still trades shrinks with it.
+    if (!(scale >= smallest)) return (least * scale) / smallest
+    if (scale < limit) {
+      // How many of the steps this account has reached.
+      let [low, high] = [0, from.length]
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        if ((from[middle] ?? Infinity) <= scale) low = middle + 1
+        else high = middle
+      }
+      return low > 0 ? (sums[low - 1] ?? least) : least
+    }
+    const at = (Math.log10(scale) + SCALE_POWERS) * SCALE_STEPS
+    // Larger than the largest: every order has long reached its bound.
+    if (at >= last) return profits[last] ?? 0
+    const i = Math.max(0, Math.floor(at))
+    const [a, b] = [profits[i] ?? 0, profits[i + 1] ?? 0]
+    const [below, above] = [SCALES[i] ?? 1, SCALES[i + 1] ?? 1]
+    return a + ((b - a) * (scale - below)) / (above - below)
+  }
 }
 
 /**
