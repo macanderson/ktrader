@@ -174,8 +174,8 @@ export const newOrder = (
 })
 
 /** An order on its way that will trade at once, for the price of the moment `pricedAt`. */
-export interface Arriving {
-  order: Order
+export interface Arriving<Sent = Order> {
+  order: Sent
   at: number
   pricedAt: number
   /** Whether the price it saw is taken as gone before it arrives: see `ReplaySettings.gone`. */
@@ -186,13 +186,13 @@ export interface Arriving {
 const LEAST_DELAY_MS = 1_000
 
 /** @param leaves Whether the order works against what is held. */
-export const sendOff = (
+export const sendOff = <Sent extends Pick<Order, "book" | "price" | "createdTs">>(
   bars: MarketBars,
-  order: Order,
+  order: Sent,
   gone: ReplaySettings["gone"],
   { ts, bar }: Readonly<Now>,
   leaves: boolean
-): Arriving => ({
+): Arriving<Sent> => ({
   order,
   at: order.createdTs,
   pricedAt: Math.max(order.createdTs, ts + LEAST_DELAY_MS),
@@ -211,7 +211,11 @@ export const sendOff = (
  */
 export function priceMet(
   bars: MarketBars,
-  { order: { book, price: limit }, pricedAt, isGone }: Arriving,
+  {
+    order: { book, price: limit },
+    pricedAt,
+    isGone,
+  }: Arriving<Pick<Order, "book" | "price">>,
   bands: readonly PriceBand[],
   { bar }: Readonly<Now>,
   nextEnd: number
@@ -223,6 +227,30 @@ export function priceMet(
   const found = nearest(shown, book, bands) ?? shown
   const isPast = book === "bid" ? found > limit : found < limit
   return isPast ? null : found
+}
+
+/**
+ * What an order would trade for that went out now, and when it would get there. Null when it
+ * would be too late. A replay says so of an order that the money behind it did not let go.
+ *
+ * @param leaves Whether the order works against what is held.
+ */
+export function wouldMeet(
+  bars: MarketBars,
+  { book, price }: Pick<OrderRequest, "book" | "price">,
+  { delayMs, gone, bands }: Pick<ReplaySettings, "delayMs" | "gone" | "bands">,
+  now: Readonly<Now>,
+  leaves: boolean
+): { ts: number; price: Price | null } | null {
+  const { openTs, closeTs, stepMs } = bars
+  const ts = now.ts + delayMs
+  if (ts >= closeTs) return null
+  /** The last bar that is finished by then. */
+  const bar = Math.max(now.bar, Math.floor((ts - openTs) / stepMs) - 1)
+  const order = { book, price, createdTs: ts }
+  const arriving = sendOff(bars, order, gone, now, leaves)
+  const nextEnd = Math.min(closeTs, openTs + (bar + 2) * stepMs)
+  return { ts, price: priceMet(bars, arriving, bands, { ts, bar }, nextEnd) }
 }
 
 /** The closest price the market takes. Halfway between two it is the worse one. */

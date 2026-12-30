@@ -38,6 +38,7 @@ import type { MarketView } from "./engine"
 import { paidFor } from "./market"
 import type { Ending, Side } from "./market"
 import type { RunMode } from "./orders"
+import { holdsToResult } from "./rule"
 import type { Rule } from "./rule"
 import { edgeAt, entryCost, entryPrice } from "./rules/signal"
 import { tradeHash } from "./rules/trade-hash"
@@ -124,17 +125,10 @@ export function unboughtContract(
   side: Side,
   view: MarketView
 ): UnboughtContract | null {
-  const { order, exit } = rule
-  if (order.kind !== "take") return null
-  const holds =
-    exit.target === null &&
-    exit.stop === null &&
-    exit.after === null &&
-    exit.beforeClose === null &&
-    !exit.onReversal
+  if (rule.order.kind !== "take" || !holdsToResult(rule)) return null
   const price = entryPrice(rule, side, view)
   const expected = expectedEdge(rule, side, view)
-  if (!holds || price === null || expected === null) return null
+  if (price === null || expected === null) return null
   const cost = Math.round(entryCost(rule, price, view) * (DOLLAR / PRICE_ONE))
   return { expected, cost }
 }

@@ -19,7 +19,7 @@ import type { BacktestTrade } from "../backtest"
 import { createRandom } from "../math/random"
 import type { Micros } from "../units"
 import { drawDays, PATHS } from "./account"
-import type { DayOutcome, Edge } from "./account"
+import type { DayOutcome, Edge } from "./day-book"
 import { summarize } from "./stats"
 
 export const KSCORE_DAYS = 90
