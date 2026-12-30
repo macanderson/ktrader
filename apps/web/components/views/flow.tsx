@@ -32,15 +32,15 @@ import { HistoryIcon, WavesIcon } from "lucide-react"
 import * as React from "react"
 
 import type { FlowHistoryData, FlowHistoryReading } from "@/app/flow/history"
-import { sealedWords } from "@/app/flow/sealed-words"
 import { type Column, DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { emptyOrdersNotice, flowNotice } from "@/lib/flow-notice"
-import { useDesk, useLiveState, useOrders } from "@/lib/live"
+import { useDesk, useLiveState, useOrders, useProblem } from "@/lib/live"
 import { type FlowWindow, flowWindow } from "@/lib/live/parts"
+import { offTitle } from "@/lib/live/problem-words"
 import { tickerName } from "@/lib/records"
 
 /**
@@ -157,22 +157,23 @@ export function FlowView({
 const LIVE_LIST = "min-w-0 xl:col-start-2 xl:row-span-2 xl:row-start-1"
 
 /** The page's own words while nothing can arrive: they say what the page is for. */
-const NOT_CONNECTED = {
-  title: "Live prices are not connected",
-  description:
-    "Big orders against small ones: who buys YES, who buys NO, and how much money is behind each side.",
-}
+const PURPOSE =
+  "Big orders against small ones: who buys YES, who buys NO, and how much money is behind each side."
 
 /** In place of the window while the desk has none. Only this asks the clock whether one should be open. */
 function NoWindow({ isConnected }: { isConnected: boolean }) {
   const now = useClock()
+  const problem = useProblem()
   const notice = isConnected
     ? flowNotice(null, {
         isConnected,
         isWindowOpen: now !== null && currentWindow(now) !== null,
       })
     : null
-  const { title, description } = notice ?? NOT_CONNECTED
+  const { title, description } = notice ?? {
+    title: offTitle(problem),
+    description: PURPOSE,
+  }
   return (
     <EmptyState
       size="page"
@@ -335,8 +336,7 @@ export function FlowHistoryView({ reading }: { reading: FlowHistoryReading }) {
       </Panel>
     )
   const { history } = reading
-  const { from, totals, days, whales, sealed } = history
-  const isEmpty = totals.length === 0 && whales.length === 0
+  const { from, totals, days, whales } = history
   return (
     <>
       <Panel
@@ -349,19 +349,12 @@ export function FlowHistoryView({ reading }: { reading: FlowHistoryReading }) {
           <EmptyState
             icon={<HistoryIcon />}
             title="No finished markets to show"
-            description={
-              sealed
-                ? `${sealedWords(sealed)} Nothing else has finished since ${dayOfYear(from)}.`
-                : "ktrader writes down what each order size did when a market finishes. It shows here within a quarter of an hour."
-            }
+            description="ktrader writes down what each order size did when a market finishes. It shows here within a quarter of an hour."
           />
         )}
       </Panel>
       {days.length > 0 && <Days days={days} />}
       {whales.length > 0 && <PastOrders orders={whales} />}
-      {sealed && !isEmpty && (
-        <p className="text-ui text-muted-foreground">{sealedWords(sealed)}</p>
-      )}
     </>
   )
 }

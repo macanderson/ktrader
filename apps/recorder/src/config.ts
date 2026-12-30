@@ -189,7 +189,7 @@ export function readConfig(env: Env): Config {
   const families = names("RECORDER_FAMILIES", FAMILIES)
   if (families.length === 0)
     problems.push(
-      "RECORDER_FAMILIES is empty. Leave it out to record the six families of the brief."
+      "RECORDER_FAMILIES is empty. Leave it out to record the usual families."
     )
   const config = {
     dataDir,

@@ -32,6 +32,8 @@ import { readLearning } from "@ktrader/live/trust"
 import { learnedNews, seriesLearned } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
+import { reasonOf } from "../../src/log"
+
 /**
  * @typedef {import("@ktrader/db").DocumentStore} DocumentStore
  * @typedef {import("@ktrader/core/bot").BotSide} BotSide
@@ -181,10 +183,6 @@ async function run([command]) {
     process.stderr.write(`No messages this time: ${reasonOf(error)}\n`)
   }
 }
-
-/** @param {unknown} error */
-const reasonOf = (error) =>
-  error instanceof Error ? error.message : String(error)
 
 if (process.argv[1] === import.meta.filename)
   await run(process.argv.slice(2)).catch((error) => {

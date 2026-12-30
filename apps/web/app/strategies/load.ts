@@ -302,6 +302,7 @@ const inOrder = (series: readonly string[]): string[] => {
 function assignedHash(reading: BotReading | null): string | null {
   if (
     reading === null ||
+    reading.lost?.includes("plan") ||
     reading.controlProblem === "damaged" ||
     reading.controlProblem === "unreachable"
   )

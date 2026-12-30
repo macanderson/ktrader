@@ -1,3 +1,5 @@
+import { createBudget } from "@ktrader/kalshi/budget"
+import type { BudgetOptions } from "@ktrader/kalshi/budget"
 import { describe, expect, it } from "vitest"
 
 import { parseKey } from "../../open-hub"
@@ -56,8 +58,43 @@ describe("what a recorder job never says", () => {
   })
 })
 
+/** What Kalshi takes from one address at once, and what it gives back a second. */
+const KALSHI = { capacity: 600, perSecond: 200 }
+
 describe("the pace of the shifts' list reads", () => {
-  it("lets a shift start at once and refills before the next one starts", () => {
+  it("never asks more than Kalshi allows, also when every job starts with a full allowance", async () => {
+    let ts = 0
+    const sent: { ts: number; cost: number }[] = []
+    const spend = async (pace: BudgetOptions, cost: number) => {
+      // Each has a clock that only moves when it waits, so all of them start at 0.
+      let mine = 0
+      const budget = createBudget({
+        ...pace,
+        now: () => mine,
+        sleep: (ms) => {
+          mine += ms
+          return Promise.resolve()
+        },
+      })
+      for (let i = 0; i < 24; i++) {
+        await budget.take(cost)
+        sent.push({ ts: mine, cost })
+      }
+    }
+    await spend(BULK_PACE, 50)
+    await spend(QUICK_PACE, 100)
+    await spend(SHIFT_PACE, 100)
+
+    let left = KALSHI.capacity
+    for (const request of sent.sort((a, b) => a.ts - b.ts)) {
+      const earned = ((request.ts - ts) / 1_000) * KALSHI.perSecond
+      left = Math.min(KALSHI.capacity, left + earned) - request.cost
+      ts = request.ts
+      expect(left, `at ${ts} ms`).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it("lets a shift start soon and refills before the next one starts", () => {
     // Six families, read twice, at 100 tokens a list.
     expect(SHIFT_PACE.capacity).toBe(6 * 2 * 100)
     expect(SHIFT_PACE.capacity / SHIFT_PACE.perSecond).toBeLessThan(5 * 60)

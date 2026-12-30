@@ -9,6 +9,7 @@
 import type {
   BotState,
   OrderStatus,
+  OwnChoice,
   RunMode,
   SignalCost,
   SignalEntry,
@@ -307,15 +308,54 @@ export function priceWords(
     : `${from}: newest ${ago(Math.max(0, Math.min(now, heartbeatTs) - lastTs))}${now - heartbeatTs > MINUTE ? " when the bot was last heard" : ""}`
 }
 
+const CHOICE_WORDS: Record<OwnChoice, string> = {
+  plan: "strategy",
+  money: "trade size",
+  limits: "limits",
+}
+
+/** Why the bot does not start after its commands were damaged: what is lost, and how the owner brings it back. */
+export function lostWords(
+  lost: readonly OwnChoice[],
+  damage = "The bot's commands in file storage were damaged."
+): string {
+  const names = lost.map((choice) => `the ${CHOICE_WORDS[choice]}`)
+  const list = [names.slice(0, -1).join(", "), names.at(-1)]
+    .filter(Boolean)
+    .join(" and ")
+  const isOne = lost.length === 1 && lost[0] !== "limits"
+  const todo = [
+    lost.includes("plan") ? "assign a strategy on the Strategies page" : null,
+    lost.some((choice) => choice !== "plan")
+      ? "save the trading settings again"
+      : null,
+  ]
+    .filter((step) => step !== null)
+    .join(" and ")
+  return `${damage} ${capital(list)} that you chose ${isOne ? "is" : "are"} lost. ${capital(todo)}. Then start the bot.`
+}
+
+const capital = (words: string): string =>
+  words.charAt(0).toUpperCase() + words.slice(1)
+
 /** What could not be read of the bot's two documents, and what that means. */
 export function readingProblems({
   controlProblem,
+  lost = [],
   statusUnreachable,
-}: Pick<BotReading, "controlProblem" | "statusUnreachable">): string[] {
+}: Pick<
+  BotReading,
+  "controlProblem" | "lost" | "statusUnreachable"
+>): string[] {
   const problems: string[] = []
-  if (controlProblem === "damaged")
+  if (lost.length > 0)
     problems.push(
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Start the bot to write them anew."
+      controlProblem === "damaged"
+        ? lostWords(
+            lost,
+            "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing."
+          )
+        : lostWords(lost)
     )
   if (controlProblem === "unreachable" || statusUnreachable)
     problems.push(
@@ -476,17 +516,19 @@ export const startStrategyName = ({
 
 /**
  * The one line that says what the bot is doing: what it trades, with whose money and
- * until when. Or what a start would do. Null while its commands cannot be read.
+ * until when. Or what a start would do. Null while its commands cannot be read, or
+ * miss something that the owner chose.
  */
 export function runningWords(
   reading: Pick<
     BotReading,
-    "control" | "controlProblem" | "permission" | "status"
+    "control" | "controlProblem" | "lost" | "permission" | "status"
   >,
   now: number
 ): string | null {
-  const { control, controlProblem, permission, status } = reading
+  const { control, controlProblem, lost = [], permission, status } = reading
   if (controlProblem !== null && controlProblem !== "missing") return null
+  if (lost.length > 0) return null
   const money = MODE_MONEY[control.mode]
   const run = paperRunOf(reading, now)
   const isPaused = status?.state === "halted" && status.problem === DAY_PAUSE
@@ -626,11 +668,13 @@ export function actionWords(
   reading: BotReading,
   now: number
 ): string[] {
-  const { control } = reading
+  const { control, lost = [] } = reading
   const nobody = nobodyThere(reading, now)
   const lines: (string | null)[] = (() => {
     switch (action) {
       case "arm":
+        if (lost.length > 0)
+          return [lostWords(lost), noBotForReal(reading, now)]
         return [
           control.mode === "live"
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}, and you can lose what it pays.`
@@ -690,6 +734,9 @@ export function actionWords(
             : null,
           knowsOpenEnds(reading.status)
             ? "Leave a limit empty for no limit."
+            : null,
+          lost.includes("money")
+            ? "What you saved before is lost, so the fields start from the standard settings."
             : null,
           nobody,
         ]

@@ -255,9 +255,36 @@ function hourFindings(
   return findings
 }
 
+interface Span {
+  start: number
+  end: number
+}
+
+/** What is left of a span outside the others. */
+const outside = (span: Span, others: readonly Span[]): Span[] =>
+  others.reduce<Span[]>(
+    (left, other) =>
+      left.flatMap((piece) => {
+        if (other.end <= piece.start || other.start >= piece.end)
+          // A moment without length is inside when the other span holds it.
+          return piece.start === piece.end &&
+            other.start <= piece.start &&
+            other.end >= piece.end
+            ? []
+            : [piece]
+        return [
+          { start: piece.start, end: other.start },
+          { start: other.end, end: piece.end },
+        ].filter(({ start, end }) => end > start)
+      }),
+    [span]
+  )
+
 /**
  * The time a stream was not whole, cut to the day. A gap that several files
- * repeat counts once, and gaps that overlap count as one stretch.
+ * repeat counts once, and gaps that overlap count as one stretch. What was lost
+ * during Kalshi's weekly maintenance is expected, whatever else went wrong then:
+ * a gap with another cause counts only for the time outside it.
  */
 function gapFindings(
   stream: string,
@@ -267,6 +294,8 @@ function gapFindings(
 ): { finding: Finding | null; note: string | null } {
   interface Stretch {
     cause: GapCause
+    /** Undefined when the gap covers the whole stream. */
+    scope: string | undefined
     fromTs: number
     toTs: number | null
     lastHourEnd: number
@@ -278,35 +307,46 @@ function gapFindings(
       const known = gaps.get(gap.id)
       gaps.set(gap.id, {
         cause: gap.cause,
+        scope: gap.scope,
         fromTs: known?.fromTs ?? gap.fromTs ?? gap.seenTs,
         toTs: gap.toTs ?? known?.toTs ?? null,
         lastHourEnd: Math.max(hourEnd, known?.lastHourEnd ?? 0),
       })
     }
   }
-  const sum = (wanted: (cause: GapCause) => boolean) => {
-    const spans = [...gaps.values()]
-      .filter(({ cause }) => wanted(cause))
-      // A gap that was still open when its last file ended lasted at least until then.
-      .map(({ fromTs, toTs, lastHourEnd }) => ({
-        start: Math.max(from, fromTs),
-        end: Math.min(to, toTs ?? lastHourEnd),
-      }))
-      .filter(({ start, end }) => end > start || (start >= from && start < to))
-      .sort((a, b) => a.start - b.start)
+  const stretches = [...gaps.values()]
+    // A gap that was still open when its last file ended lasted at least until then.
+    .map(({ cause, scope, fromTs, toTs, lastHourEnd }) => ({
+      cause,
+      scope,
+      start: Math.max(from, fromTs),
+      end: Math.min(to, toTs ?? lastHourEnd),
+    }))
+    .filter(({ start, end }) => end > start || (start >= from && start < to))
+  const maintenance = stretches.filter(({ cause }) => cause === "maintenance")
+  const sum = (parts: readonly (Span & { cause: GapCause })[]) => {
     let [count, ms, reach] = [0, 0, -Infinity]
-    for (const { start, end } of spans) {
+    for (const { start, end } of parts.toSorted((a, b) => a.start - b.start)) {
       if (start > reach) count += 1
       ms += Math.max(0, end - Math.max(start, reach))
       reach = Math.max(reach, end)
     }
-    const causes = new Set(
-      [...gaps.values()].map(({ cause }) => cause).filter(wanted)
-    )
-    return { count, ms, causes: [...causes] }
+    return { count, ms, causes: [...new Set(parts.map(({ cause }) => cause))] }
   }
-  const lost = sum((cause) => cause !== "maintenance")
-  const planned = sum((cause) => cause === "maintenance")
+  const lost = sum(
+    stretches
+      .filter(({ cause }) => cause !== "maintenance")
+      .flatMap(({ cause, scope, ...span }) =>
+        outside(
+          span,
+          // Maintenance of one part of the stream excuses nothing in the others.
+          maintenance.filter(
+            (one) => one.scope === undefined || one.scope === scope
+          )
+        ).map((piece) => ({ ...piece, cause }))
+      )
+  )
+  const planned = sum(maintenance)
   return {
     finding:
       lost.count === 0

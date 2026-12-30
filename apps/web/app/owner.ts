@@ -57,6 +57,10 @@ export async function viewerWith(feature: Access): Promise<Viewer | null> {
   return feature === "signed_in" || can(viewer, feature) ? viewer : null
 }
 
+/** The name of the account that is asking. For the log only: it says nothing about what they may do. */
+export const askingAccount = async (): Promise<string> =>
+  (await getViewer()).userId
+
 const refuse = (refusal: OwnerRefusal): Response =>
   Response.json(refusal, { status: 401, headers: HEADERS })
 

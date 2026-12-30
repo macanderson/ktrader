@@ -33,6 +33,8 @@ import { useClock, useLive } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PriceChart } from "@/components/price-chart"
 import { flowNotice } from "@/lib/flow-notice"
+import { useProblem } from "@/lib/live"
+import { offTitle } from "@/lib/live/problem-words"
 
 const LATEST_ALERTS = 8
 
@@ -323,11 +325,12 @@ function NoWindow({
   connected: boolean
   now: number | null
 }) {
+  const problem = useProblem()
   const open = now === null ? null : currentWindow(now)
   const window = open ?? (now === null ? null : nextWindow(now))
   const [title, detail] = !connected
     ? [
-        "Live prices are not connected",
+        offTitle(problem),
         "ktrader shows no odds and makes no call until real prices arrive.",
       ]
     : open

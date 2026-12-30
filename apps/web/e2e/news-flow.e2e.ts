@@ -157,7 +157,9 @@ test.describe("Flow with no database", () => {
       Reflect.deleteProperty(window, "Worker")
     })
     await page.goto("/flow")
-    await expect(main(page)).toContainText("Live prices are not connected")
+    await expect(main(page)).toContainText(
+      "Live prices cannot run in this browser"
+    )
     await expect(main(page)).not.toContainText("No trades yet")
     await expect(panel(page, "By order size")).toContainText(
       "History is switched off"
@@ -194,9 +196,8 @@ test.describe("Flow with a history", () => {
     for (const made of await sizes.locator("tbody td:last-child").all())
       await expect(made).toHaveText(/^[+−-]\$|^\$0/)
 
-    await expect(main(page)).toContainText(
-      "Left out until Dec 27, 2026, 7:00 PM ET: 15-minute windows that closed after Dec 5, 7:00 PM. They"
-    )
+    // Nothing is held back any more, so no page may say so.
+    await expect(main(page)).not.toContainText("Left out until")
 
     const liveBox = await boxOf(live)
     const sizesBox = await boxOf(sizes)
