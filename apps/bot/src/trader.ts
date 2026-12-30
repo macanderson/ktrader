@@ -1549,7 +1549,7 @@ export class Trader {
           const { positions, askedAt } = news
           if (this.venueState === "ready")
             look.list = { positions, since: askedAt, from: news }
-          this.takeCash(look, news.cash, news.askedAt, news.positions)
+          const { bookedAt } = this
           const tickers = this.comparable(look, news.positions, news.askedAt)
           const problem = positionMismatch(
             draft.account,
@@ -1581,6 +1581,8 @@ export class Trader {
             const { positionsMs, recheckMs } = this.timing
             this.asked.set("positions", now - positionsMs + recheckMs)
           }
+          // After a trade by hand that this answer showed: its cash has paid for that trade already.
+          this.takeCash(look, news.cash, askedAt, positions, bookedAt)
           break
         }
         case "saved history": {
@@ -1653,12 +1655,15 @@ export class Trader {
    * order that waits in the book is no reason to wait: it moves no cash before it
    * trades. And the first balance after a refusal for lack of money always counts:
    * the exchange has said that the books' number is wrong.
+   *
+   * @param bookedAt When something was last booked that this answer did not show itself.
    */
   private takeCash(
     look: Look,
     cash: Micros | null,
     askedAt: number,
-    theirs: readonly Position[]
+    theirs: readonly Position[],
+    bookedAt = this.bookedAt
   ): void {
     const { draft, held, now } = look
     if (draft.mode === "paper") return
@@ -1667,7 +1672,7 @@ export class Trader {
       return
     }
     const wasShort = this.cash.hear(cash, askedAt, now)
-    if (this.bookedAt > askedAt) return
+    if (bookedAt > askedAt) return
     const isApart = this.holdsApart(look, theirs)
     // The exchange tells its cash to a hundredth of a cent, and the books count finer. Books that say the same are left alone.
     const { cash: mine } = draft.account
