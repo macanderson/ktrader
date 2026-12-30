@@ -3,7 +3,7 @@
  * much and within which limits is not here: the owner sets that on the Bot page.
  */
 import type { BotSwitches, Micros } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core"
+import { DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 
 export type Env = Readonly<Record<string, string | undefined>>
 
@@ -56,7 +56,10 @@ export function readConfig(env: Env): Config {
   }
 
   const switches = { allowDemo: isOn("BOT_ALLOW_DEMO") }
-  const paperCash = whole("BOT_PAPER_CASH", 1_000, 1, 1_000_000) * DOLLAR
+  // The same sum that a new paper account gets with its first money settings.
+  const paperCash =
+    whole("BOT_PAPER_CASH", DEFAULT_MONEY.bankroll / DOLLAR, 1, 1_000_000) *
+    DOLLAR
   const shiftMinutes = whole("BOT_SHIFT_MINUTES", 0, 1, 24 * 60)
 
   if (problems.length > 0) throw new ConfigError(problems.join("\n"))

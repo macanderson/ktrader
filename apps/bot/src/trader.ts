@@ -2171,7 +2171,7 @@ export class Trader {
           : moneySizer(
               money,
               accountValue(draft.account.cash, openPositions(draft.account)),
-              edgeShare
+              { edge: edgeShare }
             )
       const isOld =
         look.limits.maxQuoteAgeMs !== null &&

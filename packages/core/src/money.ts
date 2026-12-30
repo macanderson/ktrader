@@ -92,13 +92,13 @@ export function stakeOf(
 }
 
 /**
- * What a new paper account starts out with: half of the Kelly stake on what the
- * account is worth at that moment, on the thousand dollars that the paper account
- * has always started with. No smallest trade above one contract and no largest
- * trade, so the stakes grow with the account for as long as it grows.
+ * What a new paper account starts out with: a hundred dollars, the sum the owner
+ * starts with, and half of the Kelly stake on what the account is worth at each
+ * moment. No smallest trade above one contract and no largest trade, so the
+ * stakes grow with the account for as long as it grows.
  */
 export const DEFAULT_MONEY: BotMoney = {
-  bankroll: 1_000 * DOLLAR,
+  bankroll: 100 * DOLLAR,
   openedTs: 0,
   sizing: { kind: "kelly", fraction: 0.5 },
   minTrade: 0,
@@ -111,7 +111,7 @@ export const DEFAULT_MONEY: BotMoney = {
  * how old a price may be, how close to the close the bot still buys, and how
  * many orders it sends.
  */
-export const PAPER_LIMITS = {
+export const PAPER_LIMITS: RiskLimits = {
   maxOrderContracts: null,
   maxMarketLoss: null,
   maxOpenLoss: null,
@@ -122,7 +122,7 @@ export const PAPER_LIMITS = {
   maxOpenOrders: 20,
   maxQuoteAgeMs: 5_000,
   minSecondsToClose: 5,
-} satisfies RiskLimits
+}
 
 /** What the real-money bot starts out with: the same as on paper, on the money that is at Kalshi. */
 export const REAL_MONEY: BotMoney = {
@@ -368,6 +368,28 @@ export function limitsInForce(
   }
 }
 
+/** What a stake is multiplied by before it becomes an order. */
+export interface StakeShares {
+  /**
+   * The share of the expected edge that the strategy's own orders brought in, 0 to
+   * 1: `readEdge` in `edge-track.ts`. Only a Kelly stake is multiplied by it, and
+   * only while the owner has the stakes follow the edge. At 0 the bot still buys
+   * one contract on a signal, so it keeps measuring.
+   */
+  edge?: number
+  /**
+   * The part of the stake that this strategy and market get, 0 to 1, where one bot
+   * trades several at once. The owner's smallest and largest trade are for one
+   * order, so they are not multiplied. A market that is to get nothing is left
+   * out: a part of 0 still buys one contract.
+   */
+  share?: number
+}
+
+/** A share as a number from 0 to 1. One that is no number counts as the whole. */
+const partOf = (share: number): number =>
+  Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 1
+
 /**
  * Sizes every entry by the owner's settings instead of the size in the rule.
  * The strategy has already decided to buy, so a stake below the owner's smallest
@@ -381,10 +403,14 @@ export function limitsInForce(
  * it. Without that, a rule that buys every minute would bet it many times over.
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
- * @param edgeShare The share of the expected edge that the bot's own trades brought in, 0 to 1: `readEdge` in `edge-track.ts`. The Kelly stake is multiplied by it. At 0 the bot still buys one contract on a signal, so it keeps measuring.
+ * @param shares What the stake is multiplied by. Left out, it is the whole stake.
  */
 export const moneySizer =
-  (money: BotMoney, worth: Micros, edgeShare = 1): EntrySizer =>
+  (
+    money: BotMoney,
+    worth: Micros,
+    { edge = 1, share = 1 }: StakeShares = {}
+  ): EntrySizer =>
   (rule, side, price, view) => {
     const { sizing } = money
     const { minTrade, maxTrade } = tradeBounds(money, worth)
@@ -393,25 +419,25 @@ export const moneySizer =
     const buys = (stake: Micros): number => Math.floor(stake / each + 1e-9)
     const { qty, cost: paid } = view.position
     const held = side === "yes" ? qty > 0 : qty < 0
+    const part = partOf(share)
     let wanted: number
     /** Whether the settings ask for a trade at all. */
     let asks = true
     switch (sizing.kind) {
       case "contracts":
-        wanted = sizing.contracts
+        wanted = Math.floor(sizing.contracts * part + 1e-9)
         break
       case "dollars":
-        wanted = buys(sizing.dollars)
+        wanted = buys(sizing.dollars * part)
         break
       case "percent":
-        wanted = buys((worth * sizing.percent) / 100)
+        wanted = buys(((worth * sizing.percent) / 100) * part)
         break
       case "kelly": {
-        const follows = followsEdge(money) && Number.isFinite(edgeShare)
-        const share = follows ? Math.min(1, Math.max(0, edgeShare)) : 1
+        const arrived = followsEdge(money) ? partOf(edge) : 1
         const kelly = kellyShare(rule, side, price, view)
         asks = kelly > 0
-        const stake = kelly * sizing.fraction * worth * share
+        const stake = kelly * sizing.fraction * worth * arrived * part
         wanted = buys(stake - (held ? paid : 0))
         break
       }

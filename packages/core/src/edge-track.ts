@@ -59,13 +59,19 @@ export const DEFAULT_EDGE: EdgeFollowing = {
 }
 
 /**
- * The name of the tally that a rule's trades count in. Rules that trade alike share
- * it, and so do rules that differ in the size written in them: the measure is for
- * each contract, so other stakes do not start it over. Paper and real money are
- * measured apart, because their fills are not the same.
+ * The name of the tally that a strategy's trades count in. Rules that trade alike
+ * share it, and so do rules that differ in the size written in them: the measure
+ * is for each contract, so other stakes do not start it over. Paper and real money
+ * are measured apart, because their fills are not the same.
+ *
+ * @param leg Where one bot trades several strategies at once: the id of this one. Then every strategy has a tally of its own, so one that loses its edge lowers its own stakes and no others.
  */
-export const tallyKey = (mode: RunMode, rule: Rule): string =>
-  `${mode}:${tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } })}`
+export const tallyKey = (mode: RunMode, rule: Rule, leg?: string): string =>
+  [
+    mode,
+    ...(leg === undefined ? [] : [leg]),
+    tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } }),
+  ].join(":")
 
 /**
  * The edge the rule expects of one contract that it buys on `side` right now: what

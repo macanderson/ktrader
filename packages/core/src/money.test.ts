@@ -43,10 +43,15 @@ const buys = (
     rule = ALWAYS,
     view = viewWith(),
     edgeShare = undefined as number | undefined,
+    share = undefined as number | undefined,
   } = {}
 ): number =>
-  moneySizer(money(settings), worth, edgeShare)(rule, "yes", PRICE, view) /
-  CONTRACT
+  moneySizer(money(settings), worth, { edge: edgeShare, share })(
+    rule,
+    "yes",
+    PRICE,
+    view
+  ) / CONTRACT
 
 /** The rule puts YES at 60%, so the edge on a contract at 50 cents is 8.25 cents. */
 const EDGE = viewWith({ blended: 0.6, model: 0.6 })
@@ -163,6 +168,11 @@ describe("the size of a trade", () => {
 })
 
 describe("what a new account starts with", () => {
+  it("is a hundred dollars on paper, and whatever is at Kalshi with real money", () => {
+    expect(DEFAULT_MONEY.bankroll).toBe(100 * DOLLAR)
+    expect(REAL_MONEY.bankroll).toBe(0)
+  })
+
   it("is half of the Kelly stake, with no bound on a trade and no limit that is an amount of money", () => {
     for (const settings of [DEFAULT_MONEY, REAL_MONEY]) {
       expect(settings).toMatchObject({
@@ -326,6 +336,51 @@ describe("a stake that follows the measured edge", () => {
     expect(buys(fixed, { view: EDGE, edgeShare: 0.5 })).toBe(7)
     const percent = { sizing: { kind: "percent", percent: 10 } } as const
     expect(buys(percent, { view: EDGE, edgeShare: 0.5 })).toBe(193)
+  })
+})
+
+describe("the part of the stake that one strategy and market get", () => {
+  it("multiplies the stake of every kind of size", () => {
+    // The whole Kelly stake of $85.49 buys 165. A quarter of it, $21.37, buys 41.
+    expect(buys(HALF, { view: EDGE, share: 0.25 })).toBe(41)
+    // $100 buys 193, and $25 buys 48.
+    const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
+    expect(buys(dollars as Partial<BotMoney>, { share: 0.25 })).toBe(48)
+    // 10% of $1,000 is $100 again.
+    const percent = { sizing: { kind: "percent", percent: 10 } }
+    expect(buys(percent as Partial<BotMoney>, { share: 0.25 })).toBe(48)
+    const fixed = { sizing: { kind: "contracts", contracts: 10 } }
+    expect(buys(fixed as Partial<BotMoney>, { share: 0.25 })).toBe(2)
+  })
+
+  it("comes on top of the share of the edge that arrived", () => {
+    // $85.49 times 0.5 times 0.5 is $21.37.
+    expect(buys(HALF, { view: EDGE, edgeShare: 0.5, share: 0.5 })).toBe(41)
+  })
+
+  it("still buys one contract when its part of the stake is smaller than one", () => {
+    // A hundredth of $8.55 is 9 cents, on an account of $100.
+    expect(buys(HALF, { view: EDGE, worth: 100 * DOLLAR, share: 0.01 })).toBe(1)
+    expect(buys(HALF, { view: EDGE, share: 0 })).toBe(1)
+    // And not one more while that one is held.
+    expect(buys(HALF, { view: holding(1), share: 0.0001 })).toBe(0)
+  })
+
+  it("leaves the owner's smallest and largest trade as they are, for one order", () => {
+    // The smallest trade of $10 buys 20, whatever the part.
+    expect(
+      buys({ ...HALF, minTrade: 10 * DOLLAR }, { view: EDGE, share: 0.01 })
+    ).toBe(20)
+    // The largest trade of $20 buys 38, and half of the stake would buy 82.
+    expect(
+      buys({ ...HALF, maxTrade: 20 * DOLLAR }, { view: EDGE, share: 0.5 })
+    ).toBe(38)
+  })
+
+  it("is the whole stake when it is left out, above one, or no number", () => {
+    expect(buys(HALF, { view: EDGE })).toBe(165)
+    expect(buys(HALF, { view: EDGE, share: 3 })).toBe(165)
+    expect(buys(HALF, { view: EDGE, share: Number.NaN })).toBe(165)
   })
 })
 

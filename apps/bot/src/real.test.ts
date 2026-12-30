@@ -26,7 +26,7 @@ import { venueOpener } from "./venues"
 
 afterEach(stopAll)
 
-/** What the bench has on offer. The ten contracts of the first settings for real money do not all fit. */
+/** What the bench has on offer. The ten contracts that the desk trades real money with do not all fit. */
 const OFFERED = 5 * CONTRACT
 
 const NO_LIMITS = {

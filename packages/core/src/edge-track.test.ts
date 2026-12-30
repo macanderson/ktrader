@@ -104,6 +104,14 @@ describe("the tally that a rule's trades count in", () => {
     expect(tallyKey("live", rule)).not.toBe(tallyKey("paper", rule))
     expect(tallyKey("live", rule).startsWith("live:")).toBe(true)
   })
+
+  it("is one for each strategy where a bot trades several at once", () => {
+    const first = tallyKey("paper", rule, "leg-a")
+    expect(first).not.toBe(tallyKey("paper", rule, "leg-b"))
+    expect(first).not.toBe(tallyKey("paper", rule))
+    // The same strategy keeps its tally from one look to the next.
+    expect(tallyKey("paper", ruleWith(), "leg-a")).toBe(first)
+  })
 })
 
 describe("the share of the expected edge that arrived", () => {
