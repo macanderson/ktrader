@@ -26,6 +26,10 @@ patient-favorite@1 on btc-hourly: 36 days, 5928 trades, 34.91 made, account 100.
 long-shot@1 on btc-hourly: 36 days, 5119 trades, -1985.62 made, account 100.00 to 96.72, K 1/17, 50a542c848fd
 hourly-learned-odds@1 on btc-hourly: 36 days, 1716 trades, 52.56 made, account 100.00 to 6681.26, K 100/88, c550fc09e9f0
 ladder-above-98@1 on btc-hourly: 36 days, 201 trades, 0.87 made, account 100.00 to 119.55, K 11/67, d3e8b9b61439
+Four coins, seven strategies: 36 days, account 100.00 to 23787745.87, K 100/64, 2edfb874c7f3
+Four coins, five strategies: 36 days, account 100.00 to 14462835.77, K 100/59, 9fd0fe0ed85f
+Bitcoin, both rules: 36 days, account 100.00 to 396.13, K 74/54, 2a319413bdb6
+Bitcoin favorites only: 36 days, account 100.00 to 197.63, K 37/41, 945e30717e44
 Four coins, five strategies: 36 days, account 100.00 to 14462835.77, K 100/59, f324a3b00424
 Bitcoin, both rules: 36 days, account 100.00 to 396.13, K 74/54, ec7c1c6f78d7
 Bitcoin favorites only: 36 days, account 100.00 to 197.63, K 37/41, ebe761d49db3
