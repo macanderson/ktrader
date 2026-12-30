@@ -61,8 +61,12 @@ export const specOf = (
   fees: STANDARD_FEES,
   shard: 0,
   status,
-  result: status === "settled" ? market.result : null,
+  result: null,
   settledAt: null,
+  ...(status === "settled" &&
+    (typeof market.result === "number"
+      ? { payout: market.result }
+      : { result: market.result })),
 })
 
 export const seriesOf = ({ ticker }: Pick<MarketBars, "ticker">): string =>

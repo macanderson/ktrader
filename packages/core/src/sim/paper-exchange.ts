@@ -15,7 +15,7 @@
 import type { BotEvent } from "../bot"
 import type { Liquidity } from "../fees"
 import { endingOf } from "../market"
-import type { BookLevel, Ending, MarketSpec, Print, Side } from "../market"
+import type { BookLevel, Ending, MarketSpec, Print } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
