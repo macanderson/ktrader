@@ -252,15 +252,6 @@ result. When that report gets lost, the run counts, and the page says so. A look
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
 
-**Scheduled news.** A rule with `skipNews` stays out in a test when the bot did. The news job
-writes down since when the bots' calendar had each event (`packages/live/src/calendar-log.ts`),
-the history job copies the events of a day to that day (`events` in the manifest), and
-`wasQuiet` in `packages/core/src/live/calendar.ts` counts an event only from the moment on at
-which it was known. The Backtest page, the scores job, the robustness checks and the record of
-the strategies all go by it. A day from before this was written down has no `events`. That
-means that nobody knows, not that nothing was due: the rule trades all day, and the result
-names the filter in `ignored`.
-
 **How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
 by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
 once meets the last price that the bars show by the moment it is priced, and that is at least
@@ -272,6 +263,15 @@ like a losing one. So on bars of a minute an order meets the price that the rule
 the bot or by hand. On bars of a second it meets the price of the bar that has ended by then,
 and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
 is a setting of the replay, and the checks below run it.
+
+**Scheduled news.** A rule with `skipNews` stays out in a test when the bot did. The news job
+writes down since when the bots' calendar had each event (`packages/live/src/calendar-log.ts`),
+the history job copies the events of a day to that day (`events` in the manifest), and
+`wasQuiet` in `packages/core/src/live/calendar.ts` counts an event only from the moment on at
+which it was known. The Backtest page and its checks, `backtest_run`, the scores job and the
+record of the strategies go by it. A day from before this was written down has no `events`.
+That means that nobody knows, not that nothing was due: the rule trades all day, and the
+result names the filter in `ignored`.
 
 **A turn that bids first.** Its bid waits for a few seconds, at the best bid or one price step
 below the offer (`order.bidAt`), and what the bid did not buy is bought at once. The replay
