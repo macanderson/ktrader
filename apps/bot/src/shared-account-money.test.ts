@@ -287,39 +287,36 @@ describe("loss limits beside money that moves", () => {
     })
   })
 
-  it.fails(
-    "keeps trading after a loss of 10% and a withdrawal of most of the account, with a limit of 20%",
-    async () => {
-      // $100, a loss of about $10, then $60 are taken out. The loss is still a tenth of what the money was.
-      const { desk, trader } = await started(dollars(100), {
-        money: { ...SHARES, sizing: { kind: "contracts", contracts: 11 } },
-      })
-      const { floor } = desk.exchange
-      const runId = trader.state?.run?.id
-      await turn(desk, 13, 86, 88)
-      await desk.until(() => {
-        expect(positionOf(trader, A)).toBe(11 * CONTRACT)
-      })
-      desk.settle(A, "no")
-      await desk.until(async () => {
-        expect((await desk.status())?.pnlTotal).toBeLessThan(-dollars(9.6))
-      })
-      floor.deposit(-dollars(60))
-      await settled(desk, trader)
-      await desk.pass(600)
-      expect(trader.state?.run?.id).toBe(runId)
-      expect(await desk.status()).toMatchObject({
-        state: "running",
-        stopReason: null,
-      })
-      // The limit is still a fifth: a loss of the same share again ends the run.
-      const status = await desk.status()
-      expect(status?.limits.maxTotalLoss).toBeGreaterThan(
-        -(status?.pnlTotal ?? 0)
-      )
-      expect(status?.limits.maxTotalLoss).toBeLessThan(dollars(20))
-    }
-  )
+  it("keeps trading after a loss of 10% and a withdrawal of most of the account, with a limit of 20%", async () => {
+    // $100, a loss of about $10, then $60 are taken out. The loss is still a tenth of what the money was.
+    const { desk, trader } = await started(dollars(100), {
+      money: { ...SHARES, sizing: { kind: "contracts", contracts: 11 } },
+    })
+    const { floor } = desk.exchange
+    const runId = trader.state?.run?.id
+    await turn(desk, 13, 86, 88)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(11 * CONTRACT)
+    })
+    desk.settle(A, "no")
+    await desk.until(async () => {
+      expect((await desk.status())?.pnlTotal).toBeLessThan(-dollars(9.6))
+    })
+    floor.deposit(-dollars(60))
+    await settled(desk, trader)
+    await desk.pass(600)
+    expect(trader.state?.run?.id).toBe(runId)
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      stopReason: null,
+    })
+    // The limit is still a fifth: a loss of the same share again ends the run.
+    const status = await desk.status()
+    expect(status?.limits.maxTotalLoss).toBeGreaterThan(
+      -(status?.pnlTotal ?? 0)
+    )
+    expect(status?.limits.maxTotalLoss).toBeLessThan(dollars(20))
+  })
 
   it("does not hide a loss behind money that was paid in", async () => {
     const { desk, trader } = await started(dollars(20), {

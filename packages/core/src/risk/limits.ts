@@ -28,7 +28,6 @@ import { isValidPrice } from "../ticks"
 import { DOLLAR, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import {
-  drawdown,
   flatPosition,
   marketRisk,
   openPositions,
@@ -43,6 +42,8 @@ import type {
   OpenOrder,
   SettledMarket,
 } from "./account"
+import { bookedLosses } from "./loss-base"
+import type { LostSoFar } from "./loss-base"
 
 /** A waiting order expires this soon unless it is renewed, so it does not outlive the bot for long. */
 export const MAX_ORDER_LIFE_MS = 10_000
@@ -83,6 +84,8 @@ export interface OrderContext {
   sentTimes: readonly number[]
   /** Null when no limits could be read. */
   limits: RiskLimits | null
+  /** What was lost so far, the way each loss limit counts it (`lossesCounted`). Left out: every cent as it was booked. */
+  lost?: LostSoFar
 }
 
 const LIMIT_NAMES: Record<keyof RiskLimits, string> = {
@@ -159,14 +162,19 @@ function limitProblem(
     : null
 }
 
-/** Why the run has to end, going by the losses booked so far. Null while it may go on. */
+/**
+ * Why the run has to end, going by the losses booked so far. Null while it may go on.
+ *
+ * @param lost As in `OrderContext`.
+ */
 export function lossStop(
   account: Account,
   limits: RiskLimits,
-  now: number
+  now: number,
+  lost?: LostSoFar
 ): Extract<StopReason, "daily_loss" | "total_loss" | "drawdown"> | null {
   try {
-    return reasonToStop(account, limits, now)
+    return reasonToStop(account, limits, now, lost)
   } catch {
     // Books that cannot be read cannot show that a limit still holds.
     return "total_loss"
@@ -176,7 +184,8 @@ export function lossStop(
 function reasonToStop(
   account: Account,
   limits: RiskLimits,
-  now: number
+  now: number,
+  lost: LostSoFar | undefined
 ): ReturnType<typeof lossStop> {
   // Asked this way round, a number that is missing or broken ends the run as well.
   const isBelow = (loss: number, limit: number | null): boolean =>
@@ -184,14 +193,16 @@ function reasonToStop(
   const total = Object.values(account.days).every(isWhole)
     ? totalPnl(account)
     : NaN
-  if (!isBelow(-total, limits.maxTotalLoss)) return "total_loss"
+  if (!isWhole(total) || !isBelow(lost?.total ?? -total, limits.maxTotalLoss))
+    return "total_loss"
   const { peak } = account
   // The best point is never below the start, and the books are never above it.
   const isBest = isWhole(peak) && peak >= Math.max(0, total)
-  if (!isBest || !isBelow(peak - total, limits.maxDrawdown)) return "drawdown"
+  if (!isBest || !isBelow(lost?.best ?? peak - total, limits.maxDrawdown))
+    return "drawdown"
   // Without a clock nobody can say which day it is.
   if (!Number.isFinite(now)) return "daily_loss"
-  return isBelow(-pnlOnDay(account, now), limits.maxDailyLoss)
+  return isBelow(lost?.day ?? -pnlOnDay(account, now), limits.maxDailyLoss)
     ? null
     : "daily_loss"
 }
@@ -523,7 +534,14 @@ const feesProblem = ({ spec }: OrderContext): string | null =>
 /** What could be lost if this order and everything else went wrong. */
 function lossProblem(
   request: OrderRequest,
-  { now, spec, account, orders, feesOf }: OrderContext,
+  {
+    now,
+    spec,
+    account,
+    orders,
+    feesOf,
+    lost = bookedLosses(account, now),
+  }: OrderContext,
   limits: RiskLimits
 ): string | null {
   const { ticker, fees } = spec
@@ -541,7 +559,7 @@ function lossProblem(
   const charged: FeesOf = (one) => (one === ticker ? fees : feesOf?.(one))
   const everything = totalRisk(open, orders, charged) - before + after
   // Profit made earlier today does not count: this may settle after midnight, when that profit belongs to yesterday.
-  const today = everything + Math.max(0, -pnlOnDay(account, now))
+  const today = everything + Math.max(0, lost.day)
   const worst: [loss: Micros, limit: Micros | null, where: string][] = [
     [
       after + position.fees - position.realized,
@@ -550,12 +568,8 @@ function lossProblem(
     ],
     [everything, limits.maxOpenLoss, "across everything open"],
     [today, limits.maxDailyLoss, "today"],
-    [everything - totalPnl(account), limits.maxTotalLoss, "in total"],
-    [
-      everything + drawdown(account),
-      limits.maxDrawdown,
-      "since the best point",
-    ],
+    [everything + lost.total, limits.maxTotalLoss, "in total"],
+    [everything + lost.best, limits.maxDrawdown, "since the best point"],
   ]
   for (const [loss, limit, where] of worst)
     if (limit !== null && !(loss <= limit))

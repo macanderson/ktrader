@@ -91,7 +91,9 @@ import {
   followsEdge,
   isOlder,
   isShortOfCash,
+  limitsBeside,
   limitsInForce,
+  lossesCounted,
   hasOldSizes,
   moneyOf,
   moneySizer,
@@ -155,6 +157,12 @@ import {
 import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
 import { checkOrder, lossStop } from "@ktrader/core/risk/limits"
+import {
+  bookedLosses,
+  followMoney,
+  newRunBase,
+} from "@ktrader/core/risk/loss-base"
+import type { LostSoFar } from "@ktrader/core/risk/loss-base"
 import {
   canSettle,
   commandsOf,
@@ -502,6 +510,8 @@ interface Look {
   taken: number
   held: { order: Order; since: number }[]
   limits: RiskLimits
+  /** What was lost so far, as each of these limits counts it. */
+  lost: LostSoFar
   sends: OrderRequest[]
   cancels: Order[]
   renews: { order: Order; expiresTs: number }[]
@@ -1060,6 +1070,7 @@ export class Trader {
       taken: this.inbox.length,
       held: [...this.held],
       limits: this.control.limits,
+      lost: bookedLosses(this.saved.account, now),
       sends: [],
       cancels: [],
       renews: [],
@@ -1662,8 +1673,15 @@ export class Trader {
       held.length > 0 ||
       openOrders(draft.ledger).some(({ status }) => status !== "resting")
     if (!wasShort && (isBusy || isApart)) return
-    draft.account = withCash(draft.account, cash)
+    this.moveCash(look, cash)
     look.hasNews = true
+  }
+
+  /** Books that the account holds this much cash now. A loss that was booked before keeps its share of the money. */
+  private moveCash({ draft, now }: Look, cash: Micros): void {
+    const before = draft.account
+    draft.account = withCash(before, cash)
+    draft.lossBase = followMoney(draft.lossBase, before, draft.account, now)
   }
 
   /** Whether the books and the exchange hold something else on a market that the bot follows, and have not done so for long. */
@@ -1878,6 +1896,7 @@ export class Trader {
         )
     }
     const { run, account } = draft
+    draft.lossBase = followMoney(draft.lossBase, before, account, now)
     if (run && !isPast(draft, run)) {
       const own = gains.find(({ runId }) => runId === run.id)
       const pnl = totalPnl(account) - totalPnl(before) - (own?.pnl ?? 0)
@@ -2211,7 +2230,7 @@ export class Trader {
     )
       this.takeCash(look, shown.cash, now, shown.positions)
     else if (shown.cash !== null && isClean(draft, look.held))
-      draft.account = withCash(draft.account, shown.cash)
+      this.moveCash(look, shown.cash)
     // At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
     if (shown.positions !== null && draft.mode === "paper")
       look.mismatch ??= positionMismatch(
@@ -2357,14 +2376,23 @@ export class Trader {
     this.line(look, { kind: "limits", ts: now, runId: run.id, limits })
   }
 
+  /** The limits in force at that moment, and what was lost so far as each of them counts it. */
+  private limitsOf(
+    { account, lossBase }: Books,
+    now: number
+  ): Pick<Look, "limits" | "lost"> {
+    const money = moneyOf(this.control)
+    const worth = accountWorth(account, now, lossBase)
+    return {
+      limits: limitsInForce(this.control.limits, money, worth),
+      lost: lossesCounted(account, money, worth, now),
+    }
+  }
+
   private decide(look: Look): void {
     // From here on the limits are the ones in force: a share of the account is the sum that it stands for after this look's news.
-    look.limits = limitsInForce(
-      this.control.limits,
-      moneyOf(this.control),
-      accountWorth(look.draft.account, look.now)
-    )
-    const { draft, now, limits } = look
+    Object.assign(look, this.limitsOf(look.draft, look.now))
+    const { draft, now, limits, lost } = look
     const { switches } = this.options
     const { control } = this
     const { run } = draft
@@ -2379,7 +2407,7 @@ export class Trader {
       const doubt = openOrders(draft.ledger).find((order) =>
         isHopeless(order, now, this.timing)
       )
-      const loss = lossStop(draft.account, limits, now)
+      const loss = lossStop(draft.account, limits, now, lost)
       if (!allowed.ok)
         return this.endRun(
           look,
@@ -2534,7 +2562,10 @@ export class Trader {
     }
     draft.run = run
     draft.counts = countRun(draft.counts ?? noCounts(now), run.id)
-    if (!goesOn) draft.account = newRunAccount(account, now)
+    if (!goesOn) {
+      draft.account = newRunAccount(account, now)
+      draft.lossBase = newRunBase(draft.lossBase, draft.account, now)
+    }
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
     draft.signals = { ...draft.signals, refused: {} }
@@ -2918,6 +2949,7 @@ export class Trader {
   private takeBooks(look: Look, account: Account): void {
     const { draft, now } = look
     draft.account = account
+    draft.lossBase = null
     draft.ledger = {}
     draft.booked = {}
     draft.fills = {}
@@ -2959,7 +2991,7 @@ export class Trader {
     spec: MarketSpec,
     quoteAgeMs: number
   ): OrderContext {
-    const { draft, now, limits } = look
+    const { draft, now, limits, lost } = look
     const sentTimes = Object.values(draft.ledger)
       .map(({ order }) => order.createdTs)
       .filter((ts) => ts > now - 60_000)
@@ -2975,6 +3007,7 @@ export class Trader {
       feesOf: this.feesOf(draft),
       sentTimes,
       limits,
+      lost,
     }
   }
 
@@ -4459,6 +4492,7 @@ export class Trader {
     const orders = openOrders(ledger)
     const [first] = signals.outbox
     const isActive = run?.endedTs === null
+    const { limits, lost } = this.limitsOf(saved, now)
     const commands =
       this.reading?.problem === "unreachable"
         ? "The commands cannot be read right now."
@@ -4487,11 +4521,8 @@ export class Trader {
       shares: true,
       sets: true,
       engine: ENGINE_VERSION,
-      limits: limitsInForce(
-        this.control.limits,
-        moneyOf(this.control),
-        accountWorth(account, now)
-      ),
+      // The page puts them beside the profit as it was booked.
+      limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
