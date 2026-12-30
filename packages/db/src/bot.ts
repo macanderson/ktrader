@@ -895,6 +895,12 @@ const isTurn = shape<BotTurn>({
   minuteAgeMs: orMissing(isInteger),
 })
 
+const isCapital = shape<NonNullable<BotStatusDetails["capital"]>>({
+  all: isInteger,
+  of: isInteger,
+  whole: isInteger,
+})
+
 /**
  * The page draws the turns and their counts as they are, so ones that it cannot read are left out.
  * That is no reason to do without the rest of the status.
@@ -907,6 +913,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     speed,
     clockGapMs,
     worth,
+    capital,
+    listed,
     edge,
     sets,
     grows,
@@ -927,6 +935,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(measured && { speed: measured }),
     ...(isInteger(clockGapMs) && { clockGapMs }),
     ...(isInteger(worth) && { worth }),
+    ...(isCapital(capital) && { capital }),
+    ...(listed === true && { listed }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
     ...(grows === true && { grows }),

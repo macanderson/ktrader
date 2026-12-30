@@ -55,6 +55,9 @@ export function partInForce(
   return whole === 0 ? { of: 0, whole: 1 } : { of: own.share, whole }
 }
 
+/** The exchange tells its cash in steps of a hundredth of a cent. Finer than that, the books would never agree with it. */
+const CASH_STEP: Micros = 100
+
 /** That part of an amount, rounded down. In two steps, so that no number gets too large to be exact. */
 const partOf = (amount: Micros, { of, whole }: CapitalPart): Micros =>
   Math.floor(amount / whole) * of +
@@ -93,7 +96,8 @@ export function allotted(
   // All of the capital is all of the cash, whatever others hold.
   if (part.of === part.whole) return { cash: account.cash, capital, part }
   const due = partOf(capital, part) - own
-  return { cash: Math.max(0, Math.min(account.cash, due)), capital, part }
+  const cash = Math.max(0, Math.min(account.cash, due))
+  return { cash: cash - (cash % CASH_STEP), capital, part }
 }
 
 /**
