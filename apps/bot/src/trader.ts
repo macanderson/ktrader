@@ -252,7 +252,7 @@ import {
   unowned,
   withGain,
 } from "./legs"
-import type { LegGains, LegRun } from "./legs"
+import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
@@ -1608,7 +1608,7 @@ export class Trader {
       if (set !== null) {
         const booked = partFill(draft.parts, set, fill, result)
         draft.parts = booked.parts
-        this.creditLegs(look, runId, booked.gains)
+        this.creditLegs(look, booked.gains)
       }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
@@ -1708,13 +1708,13 @@ export class Trader {
     return isSetPlan(plan) ? { id: runId, legs: plan.legs } : null
   }
 
-  /** Adds to what each strategy of a run has made. A run whose row is put aside keeps it with the row. */
-  private creditLegs(
-    { draft }: Look,
-    runId: string,
-    gains: readonly { leg: string; pnl: Micros; fees: Micros }[]
-  ): void {
-    for (const { leg, ...gain } of gains) {
+  /**
+   * Adds to what each strategy has made, in the run whose orders bought what the
+   * gain is of: a sale after a stop also sells what the runs before bought. A run
+   * whose row is put aside keeps it with the row.
+   */
+  private creditLegs({ draft }: Look, gains: readonly LegGain[]): void {
+    for (const { leg, runId, ...gain } of gains) {
       if (gain.pnl === 0 && gain.fees === 0) continue
       const { run } = draft
       if (run?.id === runId && !isPast(draft, run))
@@ -2027,8 +2027,7 @@ export class Trader {
       draft.shares = shares
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
-      for (const { runId, ...gain } of parts.gains)
-        this.creditLegs(look, runId, [gain])
+      this.creditLegs(look, parts.gains)
       this.credit(look, before, gains)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
