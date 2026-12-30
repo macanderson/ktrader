@@ -34,6 +34,11 @@ const QUIET_LOOK_MS = 5 * SECOND
 const BUSY_BEFORE = 1.5 * SECOND
 const BUSY_AFTER = 4.5 * SECOND
 
+/** One line of what the bot said, and when. */
+type TraceLine = Parameters<NonNullable<TraderOptions["trace"]>>[0] & {
+  ts: number
+}
+
 /** One buy of the bot, with what became of it. */
 export interface BotOrder extends SentOrder {
   clientId: string
@@ -86,6 +91,8 @@ export interface BotResult {
   end: number
   /** The bot's own count of the run. */
   counts: Tally
+  /** What the bot said it did, and why. */
+  trace: TraceLine[]
   trader: Trader
 }
 
@@ -124,6 +131,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   const clockAt = (ts: number): number => ts + clockAheadMs
 
   const orders = new Map<string, BotOrder>()
+  const trace: TraceLine[] = []
   let clock = first.at
   let processes = 0
   let heard = 0
@@ -187,6 +195,9 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       shiftEndsTs: null,
       engine,
       open: open(holder),
+      trace: (line) => {
+        trace.push({ ...line, ts: clock })
+      },
     })
     const hear = (event: LiveEvent): void => {
       engine.push(event)
@@ -303,6 +314,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       state.account.cash
     ),
     counts: trader.status?.counts?.run ?? {},
+    trace,
     trader,
   }
 }
