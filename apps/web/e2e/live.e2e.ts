@@ -33,7 +33,7 @@ const CONTENT = {
  * News is left out: a new call changes the card, and the page announces it. A
  * list under the heading `comesAndGoes` is news from top to bottom. A new line on
  * top of the list under `newestFirst` moves the older ones down. That is news too,
- * as long as nothing outside the list moves with them.
+ * but what moves outside that list at the same moment counts.
  */
 function stability({
   comesAndGoes,
@@ -62,7 +62,7 @@ function stability({
       (section) => section.querySelector("h2")?.textContent === heading
     )
   const lists = under(comesAndGoes)
-  const feeds = under(newestFirst)
+  const news = [...lists, ...under(newestFirst)]
   const announced: number[] = []
   const announcements = new MutationObserver(() => {
     announced.push(performance.now())
@@ -106,8 +106,7 @@ function stability({
         sources,
         startTime,
       } of list.getEntries() as Shift[]) {
-        // What moved the most is what the number is about.
-        const [most] = sources.toSorted(
+        const largestFirst = sources.toSorted(
           (a, b) =>
             size(b.previousRect) +
             size(b.currentRect) -
@@ -115,24 +114,23 @@ function stability({
             size(a.currentRect)
         )
         const isNews =
-          lists.some((section) => section.contains(most?.node ?? null)) ||
-          feeds.some(
-            (section) =>
-              sources.length > 0 &&
-              sources.every(({ node }) => section.contains(node))
-          ) ||
-          announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
+          lists.some((section) =>
+            section.contains(largestFirst[0]?.node ?? null)
+          ) || announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
         if (isNews) continue
-        // One number stands for everything that moved in a frame. What came and went in
-        // its own list is no jump, also when something else moved at the same moment.
-        const others = sources.filter(
-          ({ node }) => !lists.some((section) => section.contains(node))
+        // One number stands for everything that moved in a frame, as if all of it had gone as
+        // far as what went furthest. A row that makes room for the price then counts with the
+        // way of the signals that came with it. So the rest counts by its own way.
+        const others = largestFirst.filter(
+          ({ node }) => !news.some((section) => section.contains(node))
         )
         const value =
           others.length < sources.length
             ? Math.min(whole, valueOf(others))
             : whole
         total += value
+        // What moved the most is what the number is about.
+        const [most] = others
         if (most && value > 0.001)
           moved.push(
             `${value.toFixed(3)} "${most.node?.textContent?.slice(0, 80) ?? ""}" from ${place(most.previousRect)} to ${place(most.currentRect)}`
@@ -175,6 +173,14 @@ function placesBelowCall(time: number): Promise<string[]> {
   })
 }
 
+/**
+ * The made-up market follows from the time, and so does what moves. A test that measures it opens
+ * the pages at a moment of its own, so that it ends the same at any time of day. In the eight
+ * seconds from this one the price passes a level four times, once in the frame that brings five
+ * signals, and a call starts and ends.
+ */
+const BUSY = Date.UTC(2026, 11, 30, 11, 19, 50)
+
 for (const { name, path, loading } of PAGES) {
   test.describe(name, () => {
     test("arrives with its layout in place, then shows live numbers that change", async ({
@@ -212,7 +218,7 @@ for (const { name, path, loading } of PAGES) {
       })
 
     test("does not jump while the numbers change", async ({ page }) => {
-      await openPractice(page, path)
+      await openPracticeAt(page, path, BUSY)
       const { total, moved } = await page.evaluate(stability, {
         // Sets of contradicting prices come and go by the second.
         comesAndGoes: "Contradicting prices",
@@ -258,6 +264,67 @@ test("the pick table has room for the longest text of each column", async ({
     )
   )
   expect(tooNarrow).toEqual([])
+})
+
+/** A list with one signal, what stands below it, and a row beside it with a gap above. */
+const SIGNALS_AND_A_ROW = `
+  <meta name="viewport" content="width=device-width" />
+  <style>
+    main { display: grid; grid-template-columns: 180px 180px; align-items: start }
+    h2, ul, p { margin: 0; padding: 0; font: 16px/20px sans-serif }
+    li { height: 50px }
+  </style>
+  <main>
+    <div>
+      <section><h2>Signals</h2><ul><li>Older signal</li></ul></section>
+      <p style="height: 300px">Below the list</p>
+    </div>
+    <div><div id="gap"></div><p style="height: 37px">A row</p></div>
+  </main>`
+
+test("a new signal is no jump, but what it moves or what moves beside it is", async ({
+  page,
+}) => {
+  const jumpOf = async (change: {
+    /** How high the list is before a signal comes. It holds six. */
+    room: number
+    signals: number
+    gap: number
+  }): Promise<number> => {
+    await page.setContent(SIGNALS_AND_A_ROW)
+    await page.locator("ul").evaluate((list, { room }) => {
+      list.style.minHeight = `${room}px`
+      // The browser measures from one drawn frame to the next.
+      return new Promise((drawn) =>
+        requestAnimationFrame(() => requestAnimationFrame(drawn))
+      )
+    }, change)
+    const [{ total }] = await Promise.all([
+      page.evaluate(stability, {
+        comesAndGoes: "Contradicting prices",
+        newestFirst: "Signals",
+        time: 500,
+      }),
+      page.evaluate(({ signals, gap }) => {
+        const list = document.querySelector("ul")
+        for (let i = 0; i < signals; i++) {
+          const line = document.createElement("li")
+          line.textContent = "New signal"
+          list?.prepend(line)
+        }
+        const above = document.getElementById("gap")
+        if (above) above.style.height = `${gap}px`
+      }, change),
+    ])
+    return total
+  }
+
+  expect(await jumpOf({ room: 300, signals: 5, gap: 0 })).toBe(0)
+  const row = await jumpOf({ room: 300, signals: 0, gap: 32 })
+  expect(row).toBeGreaterThan(0)
+  expect(await jumpOf({ room: 300, signals: 5, gap: 32 })).toBeCloseTo(row, 5)
+  // Without room for it, a signal moves what stands below the list.
+  expect(await jumpOf({ room: 50, signals: 5, gap: 0 })).toBeGreaterThan(0.01)
 })
 
 /** Seconds later the made-up price passes a level while a set of contradicting prices arrives. */
