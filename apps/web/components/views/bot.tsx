@@ -84,12 +84,14 @@ import {
   commandWords,
   eachWords,
   edgeWords,
+  elsewhereWords,
   headline,
   limitChangeWords,
   limitLine,
   logWords,
   MODE_WORDS,
   momentWords,
+  MOVE_CASH_URL,
   OLD_BOT,
   ORDER_WORDS,
   paperRunWords,
@@ -383,6 +385,7 @@ function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
+  const elsewhere = elsewhereWords(status)
   const run = paperRunOf(reading)
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
@@ -466,6 +469,20 @@ function Status({
           note={`${reading.side === "real" ? "Cash at Kalshi" : "Cash"} ${dollars(status.cash)}`}
         />
       </StatRow>
+      {elsewhere !== null && (
+        <p className="border-t pt-5 text-soft">
+          {elsewhere}{" "}
+          <a
+            href={MOVE_CASH_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium underline underline-offset-4 hover:text-foreground"
+          >
+            Move it on Kalshi
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </p>
+      )}
     </section>
   )
 }

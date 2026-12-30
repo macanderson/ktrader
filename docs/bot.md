@@ -423,6 +423,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
 | `worth`                                                           | What the account is worth: its cash, and what is open at what it cost. Stakes and shares count from it |
+| `cashElsewhere`                                                   | Cash on Kalshi's other exchanges. The bot cannot use it. Left out while there is none, and on paper    |
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
 | `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
@@ -1075,7 +1076,9 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   bought it.
 
 Kalshi keeps the cash of an account apart for each of its exchanges, and an order can use only
-what is on the exchange of its market. The bot counts the cash on that one. A bid that waits in
+what is on the exchange of its market. The bot counts the cash on that one. Once a minute it asks
+for the cash on the others, and the Bot page says how much that is and where a person moves it.
+The bot moves no money. Kalshi does not document on which exchange a deposit lands. A bid that waits in
 the book can hold cash back that the balance still shows. Kalshi does not document at which price.
 
 To keep the bot's money and trades apart from everything else, give it a subaccount.

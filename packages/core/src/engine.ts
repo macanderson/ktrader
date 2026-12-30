@@ -96,6 +96,8 @@ export interface OrderGateway {
   openOrders(): Promise<Order[]>
   positions(): Promise<Position[]>
   balance(): Promise<Micros>
+  /** Cash of the same account that `balance` leaves out, because the exchange keeps it where orders here cannot use it. A gateway without such a place, as on paper, leaves this out. */
+  cashElsewhere?(): Promise<Micros>
   /** Calls back for every fill exactly once, and before the order that contains it. Returns the unsubscribe function. */
   onFill(listener: (fill: Fill) => void): () => void
   /** Calls back for every change of an order placed here, also after `place` has answered. */
