@@ -17,17 +17,15 @@ import { randomUUID } from "node:crypto"
 import {
   type ActivityLine,
   type BotStatus,
+  type BotMoney,
   type BotStatusDetails,
   DEFAULT_LIMITS,
-  DEFAULT_MONEY,
   defaultPlan,
   type EquityPoint,
   type Fill,
   type Order,
-  PAPER_LIMITS,
   planFor,
-  REAL_LIMITS,
-  REAL_MONEY,
+  type RiskLimits,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -47,6 +45,7 @@ import {
   activityOf,
   appendSignals,
   chainSignal,
+  changeBotControl,
   changeBotRelease,
   type Db,
   type DocumentStore,
@@ -54,6 +53,7 @@ import {
   getViewer,
   memoryStore,
   NO_SIGNALS,
+  readBotControl,
   recordTrial,
   saveBotHistory,
   saveRule,
@@ -123,6 +123,54 @@ const isScene = (name: string): name is BotScene =>
 const RUN_START = BOT_SAMPLE_NOW - 77 * MINUTE - 30 * SECOND
 export const SAMPLE_RUN = `r${RUN_START.toString(36)}`
 const CHECKSUM = ruleChecksum(defaultPlan().rule)
+
+/**
+ * What the owner of these scenes has set, on paper and with real money. It is
+ * written out here, because the settings of a new account may change at any
+ * time and these scenes are not about them.
+ */
+const PAPER_SETTINGS: { money: BotMoney; limits: RiskLimits } = {
+  money: {
+    bankroll: 1_000 * DOLLAR,
+    openedTs: 0,
+    sizing: { kind: "kelly", fraction: 0.5 },
+    minTrade: 10 * DOLLAR,
+    maxTrade: 250 * DOLLAR,
+  },
+  limits: {
+    maxOrderContracts: 10_000,
+    maxMarketLoss: 250 * DOLLAR,
+    maxOpenLoss: 500 * DOLLAR,
+    maxDailyLoss: 500 * DOLLAR,
+    maxTotalLoss: 1_000 * DOLLAR,
+    maxDrawdown: 1_000 * DOLLAR,
+    maxOrdersPerMinute: 60,
+    maxOpenOrders: 20,
+    maxQuoteAgeMs: 5_000,
+    minSecondsToClose: 5,
+  },
+}
+const REAL_SETTINGS: { money: BotMoney; limits: RiskLimits } = {
+  money: {
+    bankroll: 0,
+    openedTs: 0,
+    sizing: { kind: "contracts", contracts: 10 },
+    minTrade: 0,
+    maxTrade: null,
+  },
+  limits: {
+    maxOrderContracts: 10,
+    maxMarketLoss: null,
+    maxOpenLoss: null,
+    maxDailyLoss: 60 * DOLLAR,
+    maxTotalLoss: null,
+    maxDrawdown: null,
+    maxOrdersPerMinute: null,
+    maxOpenOrders: null,
+    maxQuoteAgeMs: 5_000,
+    minSecondsToClose: 5,
+  },
+}
 
 const windowClosing = (closeTs: number): string =>
   formatMarket({ series: "KXBTC15M", closeTs, strike: { kind: "updown" } })
@@ -474,7 +522,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
   state: "running",
   stopReason: null,
   note: `Trading the rule ${CHECKSUM} on paper money.`,
-  limits: PAPER_LIMITS,
+  limits: PAPER_SETTINGS.limits,
   cash: 992_050_000,
   atRisk: 3_870_000,
   pnlToday: -4_250_000,
@@ -501,7 +549,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
   },
   signals: NO_SIGNALS,
   problem: null,
-  money: DEFAULT_MONEY,
+  money: PAPER_SETTINGS.money,
   paperOpenedTs: 0,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
   strategy: bodyHash(defaultPlan().rule),
@@ -537,8 +585,7 @@ const OFF: BotStatus = {
 const REAL_OFF: BotStatus & BotStatusDetails = {
   ...OFF,
   mode: "live",
-  limits: REAL_LIMITS,
-  money: REAL_MONEY,
+  ...REAL_SETTINGS,
   strategy: null,
   openEnds: true,
   cash: 412_380_000,
@@ -660,12 +707,25 @@ async function writeScene(
     return writeBotStatus(store, viewer, OFF)
   }
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
-  if (scene === "ready") return writeBotStatus(store, viewer, REAL_OFF)
+  // The owner's settings are there from before. Writing them is not one of the commands on the page.
+  const settings =
+    sideOfScene(scene) === "real" ? REAL_SETTINGS : PAPER_SETTINGS
+  if (scene !== "proof")
+    await changeBotControl(
+      store,
+      viewer,
+      RUN_START - 30 * SECOND,
+      () => settings
+    )
+  const { revision } = (await readBotControl(store, viewer)).control
+  if (scene === "ready")
+    return writeBotStatus(store, viewer, { ...REAL_OFF, revision })
   if (scene === "nokey") {
     const problem =
       "The bot has no Kalshi key that may trade. Store one for the bot's server and restart it."
     return writeBotStatus(store, viewer, {
       ...REAL_OFF,
+      revision,
       cash: 0,
       note: problem,
       problem,
