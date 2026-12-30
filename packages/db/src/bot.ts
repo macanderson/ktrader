@@ -86,6 +86,7 @@ import {
   oneOf,
   orMissing,
   orNull,
+  recordOf,
   shape,
 } from "./check"
 import {
@@ -824,6 +825,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     edge,
     sets,
     legs,
+    nights,
     indexes,
     oldSizes,
     ...rest
@@ -839,6 +841,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
     ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
+    ...(recordOf(orNull(isMoment))(nights) && { nights }),
     ...(orNull(isText)(indexes) && { indexes }),
     ...(oldSizes === true && { oldSizes }),
   }

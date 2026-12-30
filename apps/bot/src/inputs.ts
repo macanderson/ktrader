@@ -1,4 +1,7 @@
 /** What is said about what the odds rest on besides the stream. */
+import type { TradedLeg } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import type { Learning } from "@ktrader/live/trust"
 
@@ -8,9 +11,20 @@ const HOUR_MS = 3_600_000
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
 export const LEARNING_OLD_MS = 36 * HOUR_MS
 
-/** Those of the series that something is learned about, each once. Nothing is about ranges. */
-export const seriesLearned = (series: readonly string[]): string[] =>
-  PAST_SERIES.filter((one) => series.includes(one))
+/**
+ * The series that these strategies trade by the same numbers behind their odds
+ * (`numbersOf`), as far as something is learned about them, each once. Nothing is about
+ * ranges.
+ */
+export function seriesLearned(
+  legs: readonly TradedLeg[],
+  numbers?: Numbers
+): string[] {
+  const traded = legs
+    .filter(({ rule }) => numbersOf(rule) === numbers)
+    .flatMap(({ markets }) => markets.map(({ series }) => series))
+  return PAST_SERIES.filter((one) => traded.includes(one))
+}
 
 const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`

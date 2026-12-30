@@ -13,7 +13,7 @@ import type { Engine } from "@ktrader/core/live/engine"
 import { marketsWith } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 
-import { MINUTE } from "./replay-markets"
+import { DAY, MINUTE } from "./replay-markets"
 
 /** A little more than the day of minutes that the engine needs before it has odds at all. */
 const MINUTES_BEFORE = 1_500
@@ -79,6 +79,8 @@ export function engineWithOdds(
       const implied = impliedOdds(seen)
       return {
         ...seen,
+        // The day of this moment has its night: without one a strategy that asks for it gets no odds.
+        nightTs: numbers === "nightly" ? Math.floor(at / DAY) * DAY : null,
         lastWindowSd: market.lastWindowSd,
         model,
         blended:

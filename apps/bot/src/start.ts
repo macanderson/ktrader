@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
 import type {
   BotHistory,
@@ -32,6 +33,7 @@ import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
 import { createDesk } from "@ktrader/live/live-desk"
+import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { hubBudget, parseKey } from "@ktrader/live/open-hub"
 import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
 import { readLearning } from "@ktrader/live/trust"
@@ -39,10 +41,11 @@ import { readLearning } from "@ktrader/live/trust"
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
-import { seriesFollower, seriesNeeded, seriesTraded } from "./follow"
+import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
 import { inputNews, learnedNews, seriesLearned } from "./inputs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
+import { nightNews } from "./nights"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
 import { Trader } from "./trader"
@@ -224,15 +227,18 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       },
     })
     const learnedProblem = learnedNews()
+    const readNightly = createNightlyReader(store)
     const tellOfInputs = {
       learned: inputNews(log, "What the app has learned"),
+      nightly: inputNews(log, "The nightly numbers"),
       news: inputNews(log, "The news calendar"),
     }
     /** The books of both bots, as far as they have been read. */
     const books = (): Books[] =>
       bots.flatMap(({ trader }) => trader.state ?? [])
-    /** The series that a run is on for right now. */
-    const traded = (): string[] => seriesLearned(books().flatMap(seriesTraded))
+    /** The series that a run is on for right now, by odds that rest on these numbers. */
+    const traded = (numbers?: Numbers): string[] =>
+      seriesLearned(books().flatMap(legsTraded), numbers)
     /** One for each thing that a coin's odds need, so that each says once when it fails and when it is back. */
     const coinNews = new Map<string, ReturnType<typeof inputNews>>()
     const tellOf = (name: string): ReturnType<typeof inputNews> => {
@@ -268,6 +274,21 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
             desk.update({ learned: learning.learned })
             return learnedProblem(learning, traded(), now)
           })
+        ),
+        // Read for every bot, so that a strategy which goes by them has them at its first look.
+        read(
+          tellOfInputs.nightly,
+          readNightly().then(
+            (reading) => {
+              desk.update({ nightly: reading.numbers })
+              return nightNews(reading, traded("nightly"), now)
+            },
+            (error: unknown) => {
+              // Nobody misses them while no strategy goes by them.
+              if (traded("nightly").length === 0) return null
+              throw error
+            }
+          )
         ),
         read(
           tellOfInputs.news,

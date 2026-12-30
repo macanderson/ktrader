@@ -18,6 +18,7 @@ import { upDownOf } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
+import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
 
 import type { Env } from "./config"
@@ -123,7 +124,17 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
       const one = hubFor(series)
       const markets: LiveEvent = {
         type: "markets",
-        markets: [market({ ticker: tickerOf(series), seriesTicker: series })],
+        markets: [
+          market({
+            ticker: tickerOf(series),
+            seriesTicker: series,
+            // As it stands it is one of Bitcoin's, and another coin's engine has no odds for that. This one asks for a rise of one percent.
+            ...(series !== BITCOIN && {
+              coin: upDownOf(series)!.coin.id,
+              floorStrike: 3_030,
+            }),
+          }),
+        ],
       }
       return {
         start() {
@@ -455,6 +466,63 @@ describe("the start", () => {
     await leaveLearning(bot.store, bot.now())
     await bot.run(60_000)
     expect(told().at(-1)).toBe("What the app has learned can be read again.")
+  })
+
+  it("hands over the nightly numbers as soon as there are any, and until then buys nothing by them", async () => {
+    // The engine needs a day of minutes before it has odds at all.
+    const closes = Array.from({ length: 1_500 }, (_, i) => ({
+      ts: START - (1_500 - i) * 60_000,
+      close: i % 2 === 0 ? 3_000 : 3_001.5,
+    }))
+    const bot = processWith(
+      {},
+      { readMinutes: () => Promise.resolve({ closes }) }
+    )
+    const rule = ruleWith({
+      entry: {
+        kind: "edge",
+        minEdge: 5,
+        odds: "blended",
+        numbers: "nightly",
+      },
+    })
+    const told = (): string[] =>
+      bot.lines.flatMap(({ message }) =>
+        message.startsWith("The nightly numbers") ? [message] : []
+      )
+    const seen = async () => ({
+      held: openPositions((await bot.state())!.account),
+      status: await readBotStatus(bot.store, OWNER),
+    })
+    await bot.arm({ plan: onEther(rule) })
+    await bot.run(60_000)
+    const before = await seen()
+    expect(before.held).toEqual([])
+    expect(before.status).toMatchObject({
+      state: "running",
+      nights: { [ETHER]: null },
+      problem: expect.stringContaining(
+        "There are no nightly numbers for Ethereum yet"
+      ) as string,
+    })
+    expect(told()).toEqual([
+      expect.stringContaining("There are no nightly numbers for Ethereum yet"),
+    ])
+
+    const midnight = Date.UTC(2026, 11, 28)
+    await leaveNights(bot.store, "ETH", [midnight])
+    await leaveNightlyTrust(bot.store, ETHER, bot.now())
+    await bot.run(70_000)
+    // The coin would have to rise by a percent, and our odds say that it hardly does.
+    const after = await seen()
+    expect(after.held).toMatchObject([
+      { ticker: tickerOf(ETHER), qty: -CONTRACT },
+    ])
+    expect(after.status).toMatchObject({
+      nights: { [ETHER]: midnight },
+      problem: null,
+    })
+    expect(told().slice(1)).toEqual(["The nightly numbers can be read again."])
   })
 
   it("says when this computer's clock is wrong", async () => {
