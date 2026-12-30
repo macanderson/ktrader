@@ -10,6 +10,7 @@ import {
   CENT,
   CONTRACT,
   DOLLAR,
+  PRICE_ONE,
   type Micros,
   type Price,
   type Qty,
@@ -93,6 +94,72 @@ export const dollars = (amount: Micros, decimals = 2): string =>
   plain(amount, money(digits(amount / DOLLAR, decimals)))
 export const signedDollars = (amount: Micros, decimals = 2): string =>
   signed(amount, money(digits(amount / DOLLAR, decimals)))
+
+/**
+ * An amount in the middle of a sentence: cents below a thousand dollars, unless
+ * there are none, and whole dollars above. "$100", "$93.42", "$1,240".
+ */
+export const plainDollars = (amount: Micros): string =>
+  plain(amount, money(plainDigits(amount)))
+export const signedPlainDollars = (amount: Micros): string =>
+  signed(amount, money(plainDigits(amount)))
+function plainDigits(amount: Micros): string {
+  const inCents = Math.round(Math.abs(amount) / (DOLLAR / 100))
+  const isWhole = inCents % 100 === 0 || inCents >= 100_000
+  return digits(inCents / 100, isWhole ? 0 : 2)
+}
+
+/** What a sum turned into: "$100 became $1,240". Cents show when the two would read the same without them. */
+export function became(start: Micros, end: Micros): string {
+  const [from, to] = [plainDollars(start), plainDollars(end)]
+  return from === to && dollars(start) !== dollars(end)
+    ? `${dollars(start)} became ${dollars(end)}`
+    : `${from} became ${to}`
+}
+
+/** Two sums as a range: "between $812.50 and $3,400". A minus sign marks a loss. */
+export const betweenDollars = (low: Micros, high: Micros): string =>
+  `between ${plainDollars(low)} and ${plainDollars(high)}`
+
+/** Below ten cents a tenth of a cent matters, so it shows. */
+const eachDecimals = (amount: number): number =>
+  Math.round(Math.abs(amount) / (CENT / 10)) < 100 ? 3 : 2
+const eachMoney = (amount: number, decimals: number): string =>
+  money(digits(amount / PRICE_ONE, decimals))
+
+/**
+ * What one contract made on average, in dollars. The input is in price units,
+ * as in `BacktestStats.net`: 230 is "$0.023", 1240 is "$0.12".
+ */
+export const eachDollars = (
+  amount: number,
+  decimals = eachDecimals(amount)
+): string => plain(amount, eachMoney(amount, decimals))
+export const signedEachDollars = (
+  amount: number,
+  decimals = eachDecimals(amount)
+): string => signed(amount, eachMoney(amount, decimals))
+/** "$0.023 a contract", or "−$0.056 a contract" for a loss. */
+export const perContract = (amount: number): string =>
+  `${eachDollars(amount)} a contract`
+
+/**
+ * Where an average per contract can lie, going by its margin: "between $0.012
+ * and $0.034". When one end is a loss, both ends say what they are: "between a
+ * loss of $0.009 and a profit of $0.034".
+ */
+export function betweenEach(average: number, margin: number): string {
+  const low = average - margin
+  const high = average + margin
+  const decimals = Math.max(eachDecimals(low), eachDecimals(high))
+  const body = (amount: number) => eachMoney(amount, decimals)
+  const isLoss = (amount: number) =>
+    amount < 0 && sign(amount, body(amount), false) !== ""
+  if (!isLoss(low)) return `between ${body(low)} and ${body(high)}`
+  const named = (amount: number) =>
+    `a ${isLoss(amount) ? "loss" : "profit"} of ${body(amount)}`
+  return `between ${named(low)} and ${named(high)}`
+}
 
 /** Three significant digits: "980", "6.42K", "53.3K", "1.25M". */
 export function compact(value: number): string {
