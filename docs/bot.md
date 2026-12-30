@@ -301,7 +301,8 @@ limits and the same check of the cash as a real order, and it names the limit th
   (`docs/strategies.md`, "Hourly levels above 98¢"). A stake by the edge then counts what
   is held and on order on any level of the hour, YES and NO each for itself (`lyingOnHour`
   in `apps/bot/src/ladder-hour.ts`). The 15-minute window that closes with the hour is
-  another market with a stake of its own.
+  another market with a stake of its own. The limit for the loss on one market counts each
+  level by itself, whatever rule bought it.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.
