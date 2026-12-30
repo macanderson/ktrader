@@ -5,6 +5,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "bundle": "node deploy/bundle.mjs",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "lint": "eslint",
@@ -22,6 +23,7 @@
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/sdk-node": "catalog:",
     "@valkey/valkey-glide": "catalog:",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.16"
   },
   "devDependencies": {

@@ -976,6 +976,10 @@ export interface BotStatusDetails {
   shares?: boolean
   /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
   worth?: Micros
+  /** For real money: all of the capital that the bots with real money share, and the part `of / whole` of it that this one uses right now (`bots/capital.ts`). Left out before the first look at the account. */
+  capital?: { all: Micros; of: number; whole: number }
+  /** True for a bot whose process reads the list of bots (`bots/list.ts`). An older one runs the two old bots only, whatever is on the list. */
+  listed?: boolean
   /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it. Left out while there is none or nobody could ask. */
   cashElsewhere?: Micros
   /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Without a run it is about the strategy that is assigned. Null when there is none, and for several strategies at once: each has its own in `legs`. */

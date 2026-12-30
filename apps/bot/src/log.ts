@@ -68,6 +68,7 @@ export type LogEvent =
   | "journal_disk_failed"
   | "journal_disk_back"
   | "place_failed"
+  | "thread_ended"
   | "unhandled"
   | "crashed"
 
