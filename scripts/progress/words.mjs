@@ -79,7 +79,10 @@ export class Transcript {
     const when = String(entry.timestamp ?? "").slice(0, 16)
     if (entry.type === "assistant") {
       if (entry.isApiErrorMessage) {
-        this.state = LIMIT.test(text) ? "limit" : "error"
+        this.state =
+          /^(?:rate_limit|billing_error)$/.test(entry.error) || LIMIT.test(text)
+            ? "limit"
+            : "error"
         return
       }
       this.state =

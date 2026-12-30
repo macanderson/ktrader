@@ -213,9 +213,8 @@ ${status.problems.map((problem) => `- NOT SAVED: ${problem}\n`).join("")}
 ${text}
 `
 
-/** Saves one session. Writes how it went to its file, which `check` and the hook read. */
-async function saveOne(store, path, words, now) {
-  const entry = readJson(path)
+/** Saves one session, and returns how it went for its file, which `check` and the hook read. */
+async function saveOne(store, entry, words, now) {
   try {
     const record = await recordOf(entry, words, now)
     // Idle: nothing new to save, so what GitHub has is all there is.
@@ -231,24 +230,19 @@ async function saveOne(store, path, words, now) {
         `${record.status.state}: ${record.status.title}`
       )
     }
-    const problem = record.status.problems.join(" ") || null
-    const { mark, status } = record
-    const kept = status.folders.map(({ path, leftOut, bundle }) => ({
-      path,
-      leftOut,
-      bundle,
-    }))
-    writeJson(path, {
-      ...entry,
-      mark,
+    const { folders, problems } = record.status
+    return {
+      mark: record.mark,
       savedAt: now,
-      triedAt: now,
-      problem,
-      kept,
-    })
+      problem: problems.join(" ") || null,
+      kept: folders.map(({ path, leftOut, bundle }) => ({
+        path,
+        leftOut,
+        bundle,
+      })),
+    }
   } catch (error) {
-    writeJson(path, { ...entry, triedAt: now, problem: error.message })
-    throw error
+    return { problem: error.message }
   }
 }
 
@@ -262,7 +256,12 @@ const registered = () =>
 /** The saver. Ends when another one has taken over, or when no session did anything for long. */
 async function loop() {
   const mine = () => readJson(SAVER)?.pid === process.pid
-  while (!mine()) await sleep(100) // `startSaver` writes it right after the start
+  // `startSaver` writes the file right after the start. When it names another process by
+  // then, that one is the saver.
+  for (let n = 0; !mine(); n++) {
+    if (n > 50) return
+    await sleep(100)
+  }
   const store = await new Store(HOME, "saves.git").open({ fresh: true })
   const words = new Map()
   let next = 0
@@ -282,15 +281,17 @@ async function loop() {
       )
       if (live.length === 0) return
       for (const path of live) {
-        const { transcript, name } = readJson(path)
-        if (words.get(path)?.main.path !== transcript)
-          words.set(path, new Session(transcript))
-        try {
-          await saveOne(store, path, words.get(path), now)
-        } catch (error) {
-          next = now + AGAIN
-          console.log(`${new Date().toISOString()} ${name}: ${error.message}`)
-        }
+        const entry = readJson(path)
+        if (words.get(path)?.main.path !== entry.transcript)
+          words.set(path, new Session(entry.transcript))
+        const result = await saveOne(store, entry, words.get(path), now)
+        if (!mine()) return // the new saver has emptied the store in the meantime
+        writeJson(path, { ...entry, ...result, triedAt: now })
+        if (!result.problem) continue
+        next = now + AGAIN
+        console.log(
+          `${new Date().toISOString()} ${entry.name}: ${result.problem}`
+        )
       }
     }
     await sleep(STEP)
