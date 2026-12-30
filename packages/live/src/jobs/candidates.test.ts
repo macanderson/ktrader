@@ -15,15 +15,21 @@
  */
 import type { MarketBars, Rule } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { contentHash } from "@ktrader/core/strategy/canonical"
 import { candidateBar } from "@ktrader/core/watch/candidate"
 import type { SeriesDay } from "@ktrader/core/watch/candidate-day"
 import {
   JUDGE_FORM,
   startJudgedCandidate,
 } from "@ktrader/core/watch/candidate-judge"
-import { loadDataset } from "@ktrader/db"
+import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
+import { rehashed } from "@ktrader/core/watch/testing"
+import type { DocumentStore } from "@ktrader/db"
+import { loadDataset, memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
+import type { BarsLoader } from "../bars"
+import { readCandidateList } from "../candidate-store"
 import { CANDIDATES_ACCEPTED, readCandidateTests } from "../candidate-tests"
 import type { CandidateGapReason } from "../candidate-tests"
 import { rememberNights } from "../nights"
@@ -42,6 +48,9 @@ import {
 } from "../testing/candidate-days"
 import { windowAt } from "../testing/fake-past"
 import { placeAt, saveDays } from "../testing/gap-days"
+import { CANDIDATES_LEASE } from "./candidates"
+import { readHistoryState, runHistory } from "./history"
+import { takeLease } from "./lease"
 import {
   ALWAYS,
   ALWAYS_NO,
@@ -51,9 +60,11 @@ import {
   HOUR,
   judge,
   judgedByHand,
+  LEASE_DOCUMENT,
   LIST_DOCUMENT,
   listening,
   MINUTE,
+  SECOND,
   seriesDay,
   shardsAmong,
   stored,
@@ -63,6 +74,7 @@ import {
   writeDown,
 } from "./testing/candidates"
 import { blobLike } from "./testing/market"
+import { clockAt } from "./testing/scores"
 
 const SERIES = ONE.series
 
@@ -929,5 +941,528 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
         last: placeAt(0),
       },
     ])
+  })
+})
+
+const BEHIND = "There are finished days left to judge. The next run carries on."
+
+describe("runCandidates: something lost or broken", () => {
+  const NOT_WRITTEN_OVER =
+    "Nothing is judged until that is put right, and the document is not written over. Whoever removes it has every candidate judged again from its entry, on the saved days."
+  const NOW = momentOf(2, 5 * MINUTE)
+
+  /** Two saved days and one candidate, judged through the first of the days. */
+  async function underWay() {
+    const store = blobLike()
+    await saveDays(store, ONE.id, [windowsOf(0), windowsOf(1)])
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    expect((await judge(store, momentOf(1, 5 * MINUTE))).did).toEqual(
+      tookDays(1)
+    )
+    return store
+  }
+
+  /** What a run answers that may judge nothing. It has read no saved day, and left every document as it was. */
+  async function refused(plain: DocumentStore) {
+    const before = await stored(plain, TESTS_DOCUMENT)
+    const { store, asked, changed } = listening(plain)
+    const report = await judge(store, NOW)
+    expect(report.did).toEqual({
+      ...tookDays(0),
+      state: "behind",
+      problem: report.did.problem,
+    })
+    expect(report.did.problem).not.toBeNull()
+    expect(report.failed).toBe(report.did.problem)
+    expect(report.left).toBe(BEHIND)
+    expect(shardsAmong(asked)).toEqual([])
+    expect(changed).toEqual([])
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(before)
+    return report.did.problem
+  }
+
+  it("judges nothing of a list that cannot be read", async () => {
+    const store = await underWay()
+    await store.write(LIST_DOCUMENT, "{")
+
+    const problem = await refused(store)
+
+    expect(problem).toBe((await readCandidateList(store)).problem)
+    expect(problem).toMatch(/^The stored list of candidates cannot be read\./)
+  })
+
+  it("judges nothing of a list that was changed by hand", async () => {
+    const store = await underWay()
+    const list = JSON.parse((await stored(store, LIST_DOCUMENT)) ?? "") as {
+      entries: CandidateEntry[]
+    }
+    const [first] = list.entries
+    await store.write(
+      LIST_DOCUMENT,
+      JSON.stringify({ entries: [{ ...first, line: 300 }] })
+    )
+
+    expect(await refused(store)).toMatch(
+      /^The entry at place 1 of the list of candidates does not have the hash/
+    )
+  })
+
+  it("judges nothing when the stored tests are those of another list", async () => {
+    const store = await underWay()
+    // The list was taken away, and another one begun.
+    await store.remove([LIST_DOCUMENT])
+
+    expect(await refused(store)).toBe(
+      `The list of candidates ends before place 1, and a test was kept for that place. ${NOT_WRITTEN_OVER}`
+    )
+
+    await writeDown(store, momentOf(0), wish(ALWAYS_NO))
+
+    expect(await refused(store)).toBe(
+      `The entry at place 1 is not the one that its test was kept for. ${NOT_WRITTEN_OVER}`
+    )
+  })
+
+  it("never writes over stored tests that it cannot use", async () => {
+    const store = await underWay()
+    const sound = JSON.parse((await stored(store, TESTS_DOCUMENT)) ?? "") as {
+      form: string
+    }
+
+    await store.write(TESTS_DOCUMENT, "{")
+    expect(await refused(store)).toBe(
+      `The stored tests of the candidates cannot be read. ${NOT_WRITTEN_OVER}`
+    )
+
+    await store.write(TESTS_DOCUMENT, JSON.stringify({ ...sound, form: "j0" }))
+    expect(await refused(store)).toBe(
+      `The stored tests of the candidates were counted in the form j0, and this version counts in the form ${JUDGE_FORM}. ${NOT_WRITTEN_OVER}`
+    )
+
+    await store.write(
+      TESTS_DOCUMENT,
+      JSON.stringify({ ...sound, accepted: 0.2 })
+    )
+    expect(await refused(store)).toBe(
+      `The stored tests of the candidates were kept for an accepted share of 0.2, and it is ${CANDIDATES_ACCEPTED.toString()} now. Tests of two shares cannot be mixed. ${NOT_WRITTEN_OVER}`
+    )
+  })
+
+  it("judges every candidate again from its entry when the stored tests were removed", async () => {
+    const store = await underWay()
+    expect((await judge(store, NOW)).did).toEqual(tookDays(1))
+    const before = await stored(store, TESTS_DOCUMENT)
+    await store.remove([TESTS_DOCUMENT])
+
+    const report = await judge(store, NOW)
+
+    expect(report.did).toEqual(tookDays(2))
+    expect(await stored(store, TESTS_DOCUMENT)).toBe(before)
+  })
+
+  it("judges nobody while the list holds a rule that this version cannot read", async () => {
+    const store = await underWay()
+    const list = JSON.parse((await stored(store, LIST_DOCUMENT)) ?? "") as {
+      entries: CandidateEntry[]
+    }
+    const [first] = list.entries
+    if (!first) throw new Error("The list is empty.")
+    // A kind of entry that a later version knows. Its name and every hash are sound.
+    const body = { ...first.body, entry: { kind: "of_a_later_version" } }
+    const later = {
+      ...first,
+      place: 2,
+      ts: momentOf(1, HOUR),
+      body,
+      bodyHash: contentHash(body),
+    } as unknown as CandidateEntry
+    await store.write(
+      LIST_DOCUMENT,
+      JSON.stringify({ entries: rehashed([first, later]) })
+    )
+    expect((await readCandidateList(store)).problem).toBeNull()
+
+    expect(await refused(store)).toBe(
+      "The rule at place 2 of the list of candidates cannot be read by this version of ktrader. No candidate is judged until a version runs that reads it."
+    )
+  })
+
+  it("answers with what went wrong when the file storage does not answer", async () => {
+    const plain = await underWay()
+    const silent: DocumentStore = {
+      ...plain,
+      read: (name) =>
+        name === LIST_DOCUMENT
+          ? Promise.reject(new Error("The file storage did not answer."))
+          : plain.read(name),
+    }
+
+    const report = await judge(silent, NOW)
+
+    expect(report.did).toEqual({
+      ...tookDays(0),
+      state: "behind",
+      problem: "The file storage did not answer.",
+    })
+    expect(report.failed).toBe("The file storage did not answer.")
+    expect((await judge(plain, NOW)).did).toEqual(tookDays(1))
+  })
+
+  it("gives the lease back when a saved day cannot be read on the way", async () => {
+    const plain = blobLike()
+    await saveDays(plain, ONE.id, [windowsOf(0), windowsOf(1), windowsOf(2)])
+    await writeDown(plain, momentOf(0), wish(ALWAYS))
+    let reads = 0
+    // The first day is read to see that there is one, and once more to take it. The read after that fails.
+    const failing: DocumentStore = {
+      ...plain,
+      read: (name) =>
+        name.startsWith("datasets/shards/") && ++reads === 3
+          ? Promise.reject(new Error("The file storage did not answer."))
+          : plain.read(name),
+    }
+    const now = momentOf(3, 5 * MINUTE)
+
+    const report = await judge(failing, now)
+
+    // The day that was written down before stays written down.
+    expect(report.did).toEqual({
+      ...tookDays(1),
+      state: "behind",
+      problem: "The file storage did not answer.",
+    })
+    expect(report.failed).toBe("The file storage did not answer.")
+    expect(report.left).toBe(BEHIND)
+    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(1))
+    // At the same moment: nothing holds the next run up.
+    expect((await judge(plain, now)).did).toEqual(tookDays(2))
+  })
+
+  it("says so when its tests cannot be written, and counts no day", async () => {
+    const plain = blobLike()
+    await saveDays(plain, ONE.id, [windowsOf(0), windowsOf(1)])
+    await writeDown(plain, momentOf(0), wish(ALWAYS))
+    const full: DocumentStore = {
+      ...plain,
+      compareAndSwap: (name, body, expected) =>
+        name === TESTS_DOCUMENT
+          ? Promise.reject(new Error("The file storage is full."))
+          : plain.compareAndSwap(name, body, expected),
+    }
+
+    const report = await judge(full, NOW)
+
+    expect(report.did).toEqual({
+      ...tookDays(0),
+      state: "behind",
+      problem: "The file storage is full.",
+    })
+    expect(report.failed).toBe("The file storage is full.")
+    expect(await stored(plain, TESTS_DOCUMENT)).toBeNull()
+    expect((await judge(plain, NOW)).did).toEqual(tookDays(2))
+  })
+
+  it("reads nothing without file storage, and says what is missing", async () => {
+    const memory = memoryStore()
+    const { store, asked, changed } = listening(memory)
+
+    const report = await judge(store, NOW)
+
+    expect(report.did).toEqual({ ...tookDays(0), state: "no_file_storage" })
+    expect(report.missing).toEqual(["file_storage"])
+    expect(report.left).toBe(
+      "The judge of the candidates needs file storage. Nothing was read."
+    )
+    expect(report).not.toHaveProperty("failed")
+    expect([asked, changed]).toEqual([[], []])
+  })
+})
+
+describe("runCandidates: its time, and other runs", () => {
+  const BUSY = "Another run is judging the candidates right now."
+  const FIVE = [0, 1, 2, 3, 4].map((day) => windowsOf(day))
+  const NOW = momentOf(5, 5 * MINUTE)
+
+  /** Five saved days and one candidate that takes all of them. */
+  async function fiveDays(): Promise<DocumentStore> {
+    const store = blobLike()
+    await saveDays(store, ONE.id, FIVE)
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    return store
+  }
+
+  /** The tests as a run without anything in its way leaves them after all five days. */
+  async function wholeTests(): Promise<string | null> {
+    const store = await fiveDays()
+    expect((await judge(store, NOW)).did).toEqual(tookDays(5))
+    return stored(store, TESTS_DOCUMENT)
+  }
+
+  it("stops before its time is over, and the next run carries on", async () => {
+    const plain = await fiveDays()
+    const clock = clockAt(NOW)
+    // Every saved day takes a hundred seconds to read.
+    const slow: DocumentStore = {
+      ...plain,
+      async read(name) {
+        if (name.startsWith("datasets/shards/")) clock.pass(100 * SECOND)
+        return plain.read(name)
+      },
+    }
+
+    const report = await judge(slow, clock)
+
+    // One read to see that there is a day, and one for each of the two days it took:
+    // 300 of its 300 seconds, and it stops 15 seconds before the end.
+    expect(report.did).toEqual({ ...tookDays(2), state: "behind" })
+    expect(report.left).toBe(BEHIND)
+    expect(report).not.toHaveProperty("failed")
+    expect(report.tookMs).toBe(300 * SECOND)
+    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(2))
+
+    expect((await judge(plain, clock)).did).toEqual(tookDays(3))
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(await wholeTests())
+  })
+
+  it("stops when its caller does, after the day that it had begun", async () => {
+    const plain = await fiveDays()
+    const caller = new AbortController()
+    // The caller gives up while the first day is written down.
+    const stopping: DocumentStore = {
+      ...plain,
+      compareAndSwap(name, body, expected) {
+        if (name === TESTS_DOCUMENT) caller.abort()
+        return plain.compareAndSwap(name, body, expected)
+      },
+    }
+
+    const report = await judge(stopping, NOW, caller.signal)
+
+    expect(report.did).toEqual({ ...tookDays(1), state: "behind" })
+    expect(report).not.toHaveProperty("failed")
+    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(1))
+  })
+
+  it("does not call it a failure when a read breaks off because its caller stopped", async () => {
+    const plain = await fiveDays()
+    const caller = new AbortController()
+    let reads = 0
+    const broken: DocumentStore = {
+      ...plain,
+      read(name) {
+        if (!name.startsWith("datasets/shards/") || ++reads < 3)
+          return plain.read(name)
+        caller.abort()
+        return Promise.reject(new Error("The request was stopped."))
+      },
+    }
+
+    const report = await judge(broken, NOW, caller.signal)
+
+    expect(report.did).toEqual({ ...tookDays(1), state: "behind" })
+    expect(report).not.toHaveProperty("failed")
+  })
+
+  it("leaves the work to a run that is under way", async () => {
+    const store = await fiveDays()
+    const other = await takeLease(
+      store,
+      CANDIDATES_LEASE,
+      NOW,
+      NOW + 300 * SECOND
+    )
+    expect(other).not.toBeNull()
+
+    const report = await judge(store, NOW)
+
+    expect(report.did).toEqual({ ...tookDays(0), state: "busy" })
+    expect(report.left).toBe(BUSY)
+    expect(report).not.toHaveProperty("failed")
+    expect(await stored(store, TESTS_DOCUMENT)).toBeNull()
+
+    await other?.release()
+    expect((await judge(store, NOW)).did).toEqual(tookDays(5))
+  })
+
+  it("gives the lease back, so the next run can start at once", async () => {
+    const store = blobLike()
+    await saveDays(store, ONE.id, FIVE, { through: 2 })
+    await writeDown(store, momentOf(0), wish(ALWAYS))
+    // The history job is two days in: the third is waited for, and the lease given back.
+    expect((await judge(store, NOW)).did.days).toBe(2)
+    await saveDays(store, ONE.id, FIVE)
+
+    expect((await judge(store, NOW)).did).toEqual(tookDays(3))
+  })
+
+  it("takes no lease when it has no day to take", async () => {
+    const plain = await fiveDays()
+    await judge(plain, NOW)
+    const { store, asked } = listening(plain)
+
+    await judge(store, NOW)
+
+    expect(asked.filter((name) => name.startsWith("jobs/leases/"))).toEqual([])
+  })
+
+  it("counts no day that another run wrote down first", async () => {
+    const plain = await fiveDays()
+    const whole = await wholeTests()
+    let isWritten = false
+    // Another run writes all five days down just before this one writes its first.
+    const raced: DocumentStore = {
+      ...plain,
+      async compareAndSwap(name, body, expected) {
+        if (name === TESTS_DOCUMENT && !isWritten) {
+          isWritten = true
+          await plain.write(TESTS_DOCUMENT, whole ?? "")
+        }
+        return plain.compareAndSwap(name, body, expected)
+      },
+    }
+
+    const report = await judge(raced, NOW)
+
+    expect(report.did).toEqual({ ...tookDays(0), state: "busy" })
+    expect(report.left).toBe(BUSY)
+    expect(report).not.toHaveProperty("failed")
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(whole)
+  })
+
+  it("counts its day once when the answer to its write was lost", async () => {
+    const plain = await fiveDays()
+    let lost = 0
+    // The store takes the write of the second day, and the answer never arrives.
+    const deaf: DocumentStore = {
+      ...plain,
+      async compareAndSwap(name, body, expected) {
+        const answer = await plain.compareAndSwap(name, body, expected)
+        if (name !== TESTS_DOCUMENT || ++lost !== 2) return answer
+        return null
+      },
+    }
+
+    const report = await judge(deaf, NOW)
+
+    expect(lost).toBe(5)
+    expect(report.did).toEqual(tookDays(5))
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(await wholeTests())
+  })
+
+  it("writes its tests down after each day, so a run that dies loses one day at most", async () => {
+    const plain = await fiveDays()
+    let reads = 0
+    let reached = (): void => undefined
+    const isGone = new Promise<void>((resolve) => (reached = resolve))
+    // The machine is gone while it reads the third day: after the read that looks
+    // whether there is a day, and the reads of the two days that it took.
+    const dying: DocumentStore = {
+      ...plain,
+      read(name) {
+        if (name.startsWith("datasets/shards/") && ++reads > 3) {
+          reached()
+          return new Promise(() => undefined)
+        }
+        return plain.read(name)
+      },
+    }
+    // The run never ends, so its clock starts no timer that would outlive the test.
+    const clock = { ...clockAt(NOW), after: () => () => undefined }
+
+    void judge(dying, clock)
+    await isGone
+
+    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(2))
+    // The dead run holds the others up until its time is over, and no longer.
+    expect((await judge(plain, NOW)).did).toEqual({
+      ...tookDays(0),
+      state: "busy",
+    })
+    expect((await judge(plain, NOW + 331 * SECOND)).did).toEqual(tookDays(3))
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(await wholeTests())
+  })
+
+  it("writes nothing but its own document and its lease", async () => {
+    const inner = await fiveDays()
+    const own = [LEASE_DOCUMENT, TESTS_DOCUMENT].sort()
+    /** Every document with its version, so that one that was written again would show. */
+    const everything = async () => {
+      const found: { name: string; etag: string }[] = []
+      let next: string | null = null
+      do {
+        const page = await inner.list("", next)
+        found.push(...page.documents)
+        next = page.next
+      } while (next !== null)
+      return found
+    }
+    const before = await everything()
+    const { store, changed } = listening(inner)
+
+    expect((await judge(store, NOW)).did).toEqual(tookDays(5))
+
+    expect([...new Set(changed)].sort()).toEqual(own)
+    const after = await everything()
+    expect(after.filter(({ name }) => !own.includes(name))).toEqual(before)
+    expect(after.map(({ name }) => name)).toEqual(expect.arrayContaining(own))
+  })
+})
+
+describe("runCandidates after runHistory", () => {
+  it("takes the days as the history job saves them: each market on the UTC day it opened", async () => {
+    const DAY = 24 * HOUR
+    const NOON = Date.UTC(2026, 10, 20, 12)
+    const load: BarsLoader = ({ from, to }) => {
+      const bars: MarketBars[] = []
+      const first = Math.ceil(from / WINDOW) * WINDOW
+      for (let closeTs = first; closeTs <= to; closeTs += WINDOW)
+        bars.push(windowAt(closeTs))
+      return Promise.resolve(bars)
+    }
+    const store = blobLike()
+    const clock = clockAt(NOON)
+    const history = await runHistory({
+      store,
+      load,
+      clock,
+      deadline: clock.now() + 800 * SECOND,
+    })
+    expect(history.did.state).toBe("up_to_date")
+    const { through } = await readHistoryState(store)
+    const manifest = await loadDataset(store, ONE.id)
+    const [firstDay, lastDay] = [
+      (manifest?.info.from ?? NaN) / DAY,
+      (through[ONE.id] ?? NaN) / DAY - 1,
+    ]
+    expect(lastDay - firstDay).toBeGreaterThan(30)
+    // Written down at noon of a day that the history job has saved.
+    const entryDay = firstDay + 5
+    const entry = await writeDown(
+      store,
+      entryDay * DAY + 12 * HOUR,
+      wish(ALWAYS)
+    )
+
+    const report = await judge(store, clock)
+
+    const days = lastDay - entryDay + 1
+    expect(report.did).toMatchObject({ state: "up_to_date", days, leftOut: 0 })
+    expect(report).not.toHaveProperty("failed")
+    // The same markets, put together without the store: the 96 windows that open on a day.
+    const byPlace = Array.from({ length: days }, (_, at) => [
+      seriesDay(
+        SERIES,
+        Array.from({ length: 96 }, (_unused, window) =>
+          windowAt((entryDay + at) * DAY + (window + 1) * WINDOW)
+        )
+      ),
+    ])
+    const { record } = await readCandidateTests(store)
+    expect(record?.through).toBe((lastDay + 1) * DAY)
+    expect(record?.judged).toEqual(judgedByHand([entry], byPlace))
+    // Half of the day of the entry, and every window of the days after it: also the
+    // one that closes at the midnight which ends a day.
+    expect(record?.judged[0]?.test.seen).toBe(48 + (days - 1) * 96)
+    expect(record?.judged[0]?.last).toBe((lastDay + 1) * DAY)
   })
 })

@@ -4,8 +4,8 @@
  * 1. `addCandidate`: what gets a place, what an entry holds, and each refusal with its
  *    sentence
  * 2. `candidateListProblem`: each way in which a stored list can be wrong. A changed
- *    field is tried with every hash worked out anew (`rehashed`), so only the check of
- *    that field can find it
+ *    field is tried with every hash worked out anew (`rehashed` in ./testing.ts), so
+ *    only the check of that field can find it
  * 3. a damaged list: it takes no new candidate
  * 4. `candidateAs` and `countsForCandidate`
  */
@@ -17,7 +17,6 @@ import { LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule } from "../rules/schema"
 import { parseBody } from "../strategy/body"
 import { bodyHash } from "../strategy/catalog"
-import { sha256 } from "../strategy/sha256"
 import { PRICE_ONE } from "../units"
 import {
   addCandidate,
@@ -28,6 +27,7 @@ import {
   MOST_CLAIM_LENGTH,
 } from "./candidate-list"
 import type { CandidateEntry, CandidateWish } from "./candidate-list"
+import { rehashed } from "./testing"
 
 const NOW = Date.UTC(2027, 0, 5, 12)
 const MINUTE = 60_000
@@ -64,39 +64,6 @@ function refusal(
   const added = addCandidate(entries, one, ts)
   if (added.ok) throw new Error("It was written down.")
   return added
-}
-
-/**
- * The hash of an entry, worked out here a second time in the form "c1". With it a test
- * changes a field and keeps every hash sound, as somebody would who changes the list
- * with care: then only the check of that field can find the change.
- */
-const hashAgain = (
-  before: string,
-  { place, ts, bodyHash: name, series, line, claim, by }: CandidateEntry
-): string =>
-  sha256(
-    JSON.stringify([
-      "c1",
-      before,
-      place,
-      ts,
-      name,
-      series,
-      line,
-      claim,
-      by.kind,
-      by.id,
-    ])
-  )
-
-/** The list with every hash worked out anew. */
-function rehashed(entries: readonly CandidateEntry[]): CandidateEntry[] {
-  let before = ""
-  return entries.map((entry) => {
-    before = hashAgain(before, entry)
-    return { ...entry, hash: before }
-  })
 }
 
 const THREE = (): CandidateEntry[] =>
