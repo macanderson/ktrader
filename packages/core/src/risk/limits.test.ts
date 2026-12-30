@@ -1007,6 +1007,17 @@ describe("a limit that the owner has not set", () => {
     ).toBe("The order is for 11 contracts. The limit is 10.")
   })
 
+  it("lets an order of exactly the most contracts through, when that is a part of one", () => {
+    // As floats, 0.29 x 100 and 1.13 x 100 are a hair less than 29 and 113.
+    const limited = (qty: number, maxOrderContracts: number) =>
+      reasonFor({ qty }, { limits: { ...NONE, maxOrderContracts } })
+    expect(limited(29, 0.29)).toBeNull()
+    expect(limited(113, 1.13)).toBeNull()
+    expect(limited(30, 0.29)).toBe(
+      "The order is for 0.30 contracts. The limit is 0.29."
+    )
+  })
+
   it("is named with the size of the order, with a comma for thousands and decimals only when it is not whole", () => {
     const sized = (qty: number, maxOrderContracts: number) =>
       reasonFor(

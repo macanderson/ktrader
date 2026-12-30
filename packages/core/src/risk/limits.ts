@@ -25,7 +25,7 @@ import type {
 } from "../orders"
 import { contractsText } from "../orders"
 import { isValidPrice } from "../ticks"
-import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import { DOLLAR, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import {
   drawdown,
@@ -476,9 +476,10 @@ function sizeProblem(
   request: OrderRequest,
   { maxOrderContracts }: RiskLimits
 ): string | null {
-  return maxOrderContracts !== null &&
-    request.qty > maxOrderContracts * CONTRACT
-    ? `The order is for ${contractsText(request.qty)} contracts. The limit is ${contractsText(maxOrderContracts * CONTRACT)}.`
+  if (maxOrderContracts === null) return null
+  const most = qtyFromContracts(maxOrderContracts)
+  return request.qty > most
+    ? `The order is for ${contractsText(request.qty)} contracts. The limit is ${contractsText(most)}.`
     : null
 }
 
