@@ -38,7 +38,7 @@ import {
   PRICE_ONE,
   priceFromCents,
 } from "./units"
-import type { Micros, Price } from "./units"
+import type { Micros, Price, Qty } from "./units"
 
 export type MoneySizing =
   /** By the edge: a share of the Kelly stake, which grows with how far the odds beat the price. 1 is all of it. */
@@ -80,7 +80,7 @@ export interface BotMoney {
   /** When the owner last asked for a new account. 0 keeps the account there is. */
   openedTs: number
   sizing: MoneySizing
-  /** A smaller stake is raised to this. 0 for none: then a trade is one contract at least. */
+  /** A smaller stake is raised to this. 0 for none: then a trade is a hundredth of a contract at least. */
   minTrade: Micros
   /** A larger stake is cut to this. Null for no such cap. */
   maxTrade: Micros | null
@@ -112,8 +112,8 @@ export function stakeOf(
 /**
  * What a new paper account starts out with: a hundred dollars, the sum the owner
  * starts with, and half of the Kelly stake on what the account is worth at each
- * moment. No smallest trade above one contract and no largest trade, so the
- * stakes grow with the account for as long as it grows.
+ * moment. No smallest trade above a hundredth of a contract and no largest trade,
+ * so the stakes grow with the account for as long as it grows.
  */
 export const DEFAULT_MONEY: BotMoney = {
   bankroll: 100 * DOLLAR,
@@ -399,14 +399,15 @@ export interface StakeShares {
    * The share of the expected edge that the strategy's own orders brought in, 0 to
    * 1: `readEdge` in `edge-track.ts`. Only a Kelly stake is multiplied by it, and
    * only while the owner has the stakes follow the edge. At 0 the bot still buys
-   * one contract on a signal, so it keeps measuring.
+   * a hundredth of a contract on a signal, so it keeps measuring.
    */
   edge?: number
   /**
    * The part of the stake that this strategy and market get, where one bot trades
    * several at once. 1 is all of it, and more than 1 is allowed. The owner's
    * smallest and largest trade are for one order, so they are not multiplied. A
-   * market that is to get nothing is left out: a part of 0 still buys one contract.
+   * market that is to get nothing is left out: a part of 0 still buys a hundredth
+   * of a contract.
    */
   share?: number
 }
@@ -428,15 +429,20 @@ export interface StakeCase {
 }
 
 /**
- * The whole contracts that the owner's settings buy of one trade.
+ * What the owner's settings buy of one trade, to the hundredth of a contract.
+ *
+ * Kalshi sells hundredths of a contract. So the stake is divided by what one of
+ * them costs with its fee, and rounded down. An account of a dollar then stakes
+ * the same part of itself as one of a million, and one loss does not end it.
  *
  * The strategy has already decided to buy, so a stake below the owner's smallest
- * trade is raised to it. A stake that is too small for one contract buys one, when
- * nothing is held on that side yet: an account is never too small to trade, and
- * neither is one strategy's part of it. Two stakes can be nothing at all: one by
- * the edge when the odds do not beat the price, and a sum of money that the owner
- * set and that does not pay for one contract. That sum is the owner's number.
- * When the two bounds leave no whole number of contracts, the upper one holds.
+ * trade is raised to it. A stake that is too small for a hundredth buys one, when
+ * nothing is held on that side yet: so the account trades for as long as its cash
+ * pays for a hundredth, and so does one strategy's part of it. Two stakes can be
+ * nothing at all: one by the edge when the odds do not beat the price, and a sum
+ * of money that the owner set and that does not pay for a hundredth. That sum is
+ * the owner's number. When the two bounds leave nothing between them, the upper
+ * one holds.
  *
  * The largest trade is the most that a trade may cost. An order may pay more than
  * the price the rule saw, so the largest trade is counted at the most the order
@@ -449,24 +455,24 @@ export interface StakeCase {
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
  */
-export function stakeContracts(
+export function stakeQty(
   money: BotMoney,
   worth: Micros,
   { each, eachAtMost = each, kelly, held }: StakeCase,
   { edge = 1, share = 1 }: StakeShares = {}
-): number {
+): Qty {
   const { sizing } = money
   const { minTrade, maxTrade } = tradeBounds(money, worth)
   // A hair above, so that a stake that buys exactly ten does not buy nine.
-  const buys = (stake: Micros, one = each): number =>
-    Math.floor(stake / one + 1e-9)
+  const buys = (stake: Micros, one = each): Qty =>
+    Math.floor((stake * CONTRACT) / one + 1e-9)
   const part = partOf(share)
-  let wanted: number
+  let wanted: Qty
   /** Whether the settings ask for a trade at all. */
   let asks = true
   switch (sizing.kind) {
     case "contracts":
-      wanted = Math.floor(sizing.contracts * part + 1e-9)
+      wanted = Math.floor(sizing.contracts * CONTRACT * part + 1e-9)
       break
     case "dollars":
       wanted = buys(sizing.dollars * part)
@@ -485,11 +491,11 @@ export function stakeContracts(
   }
   const least = Math.max(
     asks && held === null ? 1 : 0,
-    Math.ceil(minTrade / each - 1e-9)
+    Math.ceil((minTrade * CONTRACT) / each - 1e-9)
   )
   const most = maxTrade === null ? Infinity : buys(maxTrade, eachAtMost)
-  const contracts = Math.min(Math.max(wanted, least), most)
-  return contracts >= 1 ? contracts : 0
+  const qty = Math.min(Math.max(wanted, least), most)
+  return qty >= 1 ? qty : 0
 }
 
 /**
@@ -518,7 +524,7 @@ export function mostPaid(
 
 /**
  * Sizes every entry by the owner's settings instead of the size in the rule:
- * `stakeContracts` says how.
+ * `stakeQty` says how.
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
  * @param shares What the stake is multiplied by. Left out, it is the whole stake.
@@ -529,7 +535,7 @@ export const moneySizer =
     const { qty, cost: paid } = view.position
     const isHeld = side === "yes" ? qty > 0 : qty < 0
     const most = mostPaid(rule, side, price, view)
-    const contracts = stakeContracts(
+    return stakeQty(
       money,
       worth,
       {
@@ -540,7 +546,6 @@ export const moneySizer =
       },
       shares
     )
-    return contracts * CONTRACT
   }
 
 /** A trade to show sizes with: YES on offer at a price, and the odds that the strategy gives it. */
@@ -561,11 +566,11 @@ export const SAMPLE_TRADE: TradeExample = { price: 8_000, odds: 0.85 }
 
 /** What the settings make of an example. */
 export interface ExampleTrade {
-  /** Whole contracts. 0 when no order would leave. */
+  /** Contracts, to the hundredth. 0 when no order would leave. */
   contracts: number
   /** What they cost at the price on offer, with the fee. */
   cost: Micros
-  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of the order check. Null when the size is the one asked for. */
+  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of the order check. Null when no limit did: the size is the one asked for, but for a cent or two that are kept for rounding. */
   cut: string | null
 }
 
@@ -645,7 +650,7 @@ export function exampleTrade(
   const withFee = (at: Price): number => at + feePerContract(at, fees, "taker")
   const paid = withFee(price)
   const most = Math.max(price, atMost)
-  const asked = stakeContracts(
+  const asked = stakeQty(
     money,
     worth,
     {
@@ -663,7 +668,7 @@ export function exampleTrade(
     book: "bid",
     // The order's limit. The cash and every limit are counted there, as for a real order.
     price: most,
-    qty: asked * CONTRACT,
+    qty: asked,
     // The way a rule's order to buy at once is sent: it may wait a few seconds, and then it expires.
     tif: "gtc",
     postOnly: false,

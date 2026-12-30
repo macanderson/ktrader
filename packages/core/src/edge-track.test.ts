@@ -362,7 +362,7 @@ describe("the sentence about it", () => {
       "Trades brought in all of the edge the rule expected, so stakes are at 100%."
     )
     expect(edgeSentence(read(570, 430), true)).toBe(
-      "Trades brought in none of the edge the rule expected, so the bot buys one contract on a signal until they do."
+      "Trades brought in none of the edge the rule expected, so the bot buys a hundredth of a contract on a signal until they do."
     )
   })
 

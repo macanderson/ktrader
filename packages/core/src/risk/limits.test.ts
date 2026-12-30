@@ -732,8 +732,9 @@ describe("each limit", () => {
     const at = (cash: number): string | null =>
       reasonFor({}, { account: openAccount(cash) })
     expect(at(527_500)).toBeNull()
+    // 52.7499 cents. Rounded up they would read as money that pays for the order, which needs 52.75.
     expect(at(527_499)).toBe(
-      "$0.53 in cash does not cover this order and the others that are open."
+      "$0.52 in cash does not cover this order and the others that are open."
     )
     // What is held was paid for already.
     const holding = (cash: number): string | null =>
@@ -962,6 +963,23 @@ describe("a limit that the owner has not set", () => {
     expect(
       reasonFor(large, { account, limits: { ...NONE, maxOrderContracts: 10 } })
     ).toBe("The order is for 11 contracts. The limit is 10.")
+  })
+
+  it("is named with the size of the order, with a comma for thousands and decimals only when it is not whole", () => {
+    const sized = (qty: number, maxOrderContracts: number) =>
+      reasonFor(
+        { qty },
+        {
+          account: openAccount(100_000 * DOLLAR),
+          limits: { ...NONE, maxOrderContracts },
+        }
+      )
+    expect(sized(11_144 * CONTRACT, 5_000)).toBe(
+      "The order is for 11,144 contracts. The limit is 5,000."
+    )
+    expect(sized(1_050, 10)).toBe(
+      "The order is for 10.50 contracts. The limit is 10."
+    )
   })
 
   it("never lets an order cost more than there is", () => {

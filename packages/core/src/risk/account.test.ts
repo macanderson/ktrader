@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { cashChange, tradeFee } from "../fees"
 import type { BookSide, Fill, Position } from "../orders"
 import { OPEN } from "../sim/testing"
 import { createRandom } from "../testing/random"
@@ -650,6 +651,31 @@ describe("what can still be lost", () => {
     expect(marketRisk(flat, [order("bid", 45, 10)])).toBe(4_683_250)
     // Selling YES at 60¢ risks 40¢.
     expect(marketRisk(flat, [order("ask", 60, 10)])).toBe(4_178_000)
+  })
+
+  it("keeps a hundredth of a cent for rounding to each hundredth of a contract, and a cent at most", () => {
+    const part = (hundredths: number) => ({
+      ...order("bid", 45, 1),
+      qty: hundredths,
+    })
+    // One hundredth: 0.45 cents, a fee of 0.0174, and 0.01 for the one fill that it can have.
+    expect(marketRisk(flat, [part(1)])).toBe(4_500 + 174 + 100)
+    // 0.16 contracts: 7.2 cents, a fee of 0.2772, and 0.16 for sixteen fills.
+    expect(marketRisk(flat, [part(16)])).toBe(72_000 + 2_772 + 1_600)
+    // From one contract on it is the cent.
+    expect(marketRisk(flat, [part(100)])).toBe(450_000 + 17_325 + 10_000)
+    expect(marketRisk(flat, [part(250)])).toBe(1_125_000 + 43_313 + 10_000)
+  })
+
+  it("covers an order that is filled in as many pieces as there can be, each rounded against the account", () => {
+    for (const cents of [1, 37, 50, 72, 99])
+      for (const qty of [1, 2, 16, 99, 100]) {
+        const price = cents * 100
+        const fee = tradeFee(price, 1, STANDARD_FEES, "taker")
+        const paid = -qty * cashChange(price, 1, fee, -1)
+        const counted = marketRisk(flat, [{ ...order("bid", cents, 1), qty }])
+        expect(counted).toBeGreaterThanOrEqual(paid)
+      }
   })
 
   it("counts only one of two orders on opposite sides, because only one can lose", () => {

@@ -25,7 +25,18 @@ export const STANDARD_FEES: FeeSchedule = { kind: "quadratic", multiplier: 1 }
  * Room for rounding. Every fill can cost up to a hundredth of a cent more than
  * its fee, so one cent covers an order that is filled in a hundred pieces.
  */
-const ROUNDING: Micros = 10_000
+export const ROUNDING: Micros = 10_000
+
+/** The same for one fill. */
+const ROUNDING_OF_A_FILL: Micros = 100
+
+/**
+ * The room that an order of `open` needs. A fill is a hundredth of a contract at
+ * least, so an order for less than one contract has fewer than a hundred of them.
+ * A whole cent for it would keep an account of a cent from trading at all.
+ */
+const roomFor = (open: Qty): Micros =>
+  Math.min(ROUNDING, open * ROUNDING_OF_A_FILL)
 
 export const flatPosition = (ticker: string): Position => ({
   ticker,
@@ -381,7 +392,7 @@ function worstCase(
   for (const part of parts) {
     const { book, price, open, after } = part
     const fee = (at: Price): Micros =>
-      tradeFee(at, open, STANDARD_FEES, "taker") + ROUNDING
+      tradeFee(at, open, STANDARD_FEES, "taker") + roomFor(open)
     const sign = book === "bid" ? 1 : -1
     if (after === null) {
       // A bid loses its price when NO wins and gains the rest when YES does. An offer is the mirror image.

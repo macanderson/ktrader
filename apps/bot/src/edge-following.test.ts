@@ -56,12 +56,12 @@ const armed = async (settings: BotMoney, limits = PAPER_LIMITS) => {
     desk,
     trader,
     /** Shows YES at 48 to 50 cents on one market, with plenty on offer, and lets the bot look. */
-    async show(ticker: string): Promise<void> {
+    show: async (ticker: string): Promise<void> => {
       desk.quote(ticker, 48, 50, 50_000)
       await desk.run(3_000)
     },
     /** The market gets its result, and the bot hears of it. */
-    async settle(ticker: string, result: "yes" | "no"): Promise<void> {
+    settle: async (ticker: string, result: "yes" | "no"): Promise<void> => {
       results.set(ticker, result)
       desk.list(...listed())
       await desk.run(3_000)
@@ -84,12 +84,12 @@ describe("the settings a new account starts with", () => {
     const { desk, show } = await armed(DEFAULT_MONEY)
     await show(A)
     // 8.549% of $1,000 is $85.49, and a contract costs 51.75 cents.
-    expect(await held(desk, A)).toBe(165)
+    expect(await held(desk, A)).toBe(165.2)
     expect(await desk.status()).toMatchObject({
       state: "running",
       shares: true,
-      // $82.50 for the contracts are still in the account. The fee of $2.8875 is gone.
-      worth: CASH - 2_887_500,
+      // $82.60 for the contracts are still in the account. The fee of $2.891 is gone.
+      worth: CASH - 2_891_000,
       limits: PAPER_LIMITS,
       edge: {
         share: 1,
@@ -108,24 +108,24 @@ describe("stakes that follow the measured edge", () => {
       money({ edge: OWN_TRADES })
     )
     await show(A)
-    expect(await held(desk, A)).toBe(165)
+    expect(await held(desk, A)).toBe(165.2)
     await settle(A, "no")
     const lost = {
       share: 0,
       orders: 1,
-      contracts: 165,
-      // 165 contracts at 8.25 cents.
-      expected: 13_612_500,
-      // They cost $82.50 and $2.8875 of fees, and paid nothing.
-      made: -85_387_500,
+      contracts: 165.2,
+      // 165.2 contracts at 8.25 cents.
+      expected: 13_629_000,
+      // They cost $82.60 and $2.891 of fees, and paid nothing.
+      made: -85_491_000,
       follows: true,
       sentence:
-        "Trades brought in none of the edge the rule expected, so the bot buys one contract on a signal until they do.",
+        "Trades brought in none of the edge the rule expected, so the bot buys a hundredth of a contract on a signal until they do.",
     }
     expect((await desk.status())?.edge).toMatchObject(lost)
-    // The bot does not stop. It buys one contract on the next signal.
+    // The bot does not stop. It buys a hundredth of a contract on the next signal.
     await show(B)
-    expect(await held(desk, B)).toBe(1)
+    expect(await held(desk, B)).toBe(0.01)
     expect((await desk.status())?.state).toBe("running")
     // The next process knows what the last one measured.
     desk.kill(trader)
@@ -137,23 +137,24 @@ describe("stakes that follow the measured edge", () => {
     })
   })
 
-  it("come back once single contracts bring the edge in again", async () => {
+  it("come back once hundredths of a contract bring the edge in again", async () => {
     const { desk, show, settle } = await armed(money({ edge: OWN_TRADES }))
     await show(A)
     await settle(A, "no")
-    // Each order counts once, whatever its size: 8.25 cents expected, 51.75 lost.
+    // Each order counts once, whatever its size, in cents a contract: 8.25 expected, 51.75 lost.
     await show(B)
-    expect(await held(desk, B)).toBe(1)
+    expect(await held(desk, B)).toBe(0.01)
     await settle(B, "yes")
-    // Two orders: 16.5 cents expected, and 48.25 - 51.75 = -3.5 made. Still nothing arrived.
+    // The hundredth cost 0.5175 cents, and the exchange rounds the account down to 0.52. So it made 48 cents a contract.
+    // Two orders: 16.5 cents expected, and 48 - 51.75 = -3.75 made. Still nothing arrived.
     const two = (await desk.status())!.edge!
     expect(two.share).toBe(0)
     // The first order has faded for six seconds of its thirty days.
     expect(two.orders).toBeCloseTo(2, 4)
     await show(C)
-    expect(await held(desk, C)).toBe(1)
+    expect(await held(desk, C)).toBe(0.01)
     await settle(C, "yes")
-    // Three orders: 24.75 cents expected and 44.75 made. All of the edge arrived.
+    // Three orders: 24.75 cents expected and 44.25 made. All of the edge arrived.
     const three = (await desk.status())!.edge!
     expect(three.orders).toBeCloseTo(3, 4)
     expect(three).toMatchObject({
@@ -161,9 +162,9 @@ describe("stakes that follow the measured edge", () => {
       sentence:
         "Trades brought in all of the edge the rule expected, so stakes are at 100%.",
     })
-    // The account is worth $1,000 - $85.3875 + two times 48.25 cents = $915.5775, and 8.549% of it buys 151.
+    // The account is worth $1,000 - $85.491 + two times 0.48 cents = $914.5186, and 8.549% of it buys 151.08.
     await show(D)
-    expect(await held(desk, D)).toBe(151)
+    expect(await held(desk, D)).toBe(151.08)
   })
 
   it("come back without money, by the signals that a limit kept from leaving", async () => {
@@ -172,8 +173,8 @@ describe("stakes that follow the measured edge", () => {
     await show(A)
     await settle(A, "no")
     expect((await desk.status())?.edge).toMatchObject({ share: 0, orders: 1 })
-    // The owner lets a market lose 40 cents at most. One contract can lose 51.75, so no order leaves.
-    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    // The owner lets a market lose half a cent at most. A hundredth of a contract can lose 0.5175, so no order leaves.
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
     await desk.control({ limits: tight })
     await desk.run(READS_SETTINGS_MS)
     await show(B)
@@ -190,16 +191,16 @@ describe("stakes that follow the measured edge", () => {
     const three = (await desk.status())!.edge!
     expect(three.share).toBe(1)
     expect(three.orders).toBeCloseTo(3, 4)
-    // The limit goes, and the stake is whole again: 8.549% of the $914.6125 in the account buy 151.
+    // The limit goes, and the stake is whole again: 8.549% of the $914.509 in the account buy 151.07.
     await desk.control({ limits: PAPER_LIMITS })
     await desk.run(READS_SETTINGS_MS)
     await show(D)
-    expect(await held(desk, D)).toBe(151)
+    expect(await held(desk, D)).toBe(151.07)
   })
 
   it("keep a signal that waits for its result when the bot's program starts again", async () => {
-    // The owner lets a market lose 40 cents at most, so no order leaves and the signal counts as one contract.
-    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    // The owner lets a market lose half a cent at most, so no order leaves and the signal counts as one contract.
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
     const { desk, trader, show, settle } = await armed(
       money({ edge: OWN_TRADES }),
       tight
@@ -222,7 +223,7 @@ describe("stakes that follow the measured edge", () => {
   })
 
   it("forget a signal whose market is long over and never got a result", async () => {
-    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
     const { desk, show, settle } = await armed(
       money({ edge: OWN_TRADES }),
       tight
@@ -259,9 +260,9 @@ describe("stakes that follow the measured edge", () => {
       sentence:
         "Trades brought in none of the edge the rule expected. Stakes do not follow it.",
     })
-    // 8.549% of the $914.6125 that are left buy 151.
+    // 8.549% of the $914.509 that are left buy 151.07.
     await show(B)
-    expect(await held(desk, B)).toBe(151)
+    expect(await held(desk, B)).toBe(151.07)
   })
 
   it("leave a stake that is no Kelly stake as it is", async () => {
@@ -272,15 +273,15 @@ describe("stakes that follow the measured edge", () => {
       })
     )
     await show(A)
-    // $20 buy 38 contracts.
-    expect(await held(desk, A)).toBe(38)
+    // $20 buy 38.64 contracts.
+    expect(await held(desk, A)).toBe(38.64)
     await settle(A, "no")
     expect((await desk.status())?.edge).toMatchObject({
       share: 0,
       follows: false,
     })
     await show(B)
-    expect(await held(desk, B)).toBe(38)
+    expect(await held(desk, B)).toBe(38.64)
   })
 
   it("measure a run that counts with the size in its rule, and say that its stakes do not follow", async () => {
@@ -314,8 +315,8 @@ describe("an amount that is a share of the account", () => {
       money({ sizing: HUNDRED, shares: { maxTrade: 0.05 } })
     )
     await show(A)
-    // 5% of $1,000 is $50, which buys 96. The owner's $100 would buy 193.
-    expect(await held(desk, A)).toBe(96)
+    // 5% of $1,000 is $50, which buys 96.61. The owner's $100 would buy 193.23.
+    expect(await held(desk, A)).toBe(96.61)
   })
 
   it("limits a loss by what the account is worth, and the status says the sum it stands for", async () => {
@@ -323,13 +324,13 @@ describe("an amount that is a share of the account", () => {
       money({ sizing: HUNDRED, shares: { maxMarketLoss: 0.03 } })
     )
     await show(A)
-    // 3% of $1,000 is $30. The order is made smaller to fit: 57 contracts cost $29.50 with their fee.
-    expect(await held(desk, A)).toBe(57)
+    // 3% of $1,000 is $30. The order is made smaller to fit: 57.95 contracts cost $29.9892 with their fee.
+    expect(await held(desk, A)).toBe(57.95)
     const status = (await desk.status())!
-    // The fee of 57 contracts is 99.75 cents, so the account is worth $999.0025 now.
-    expect(status.worth).toBe(CASH - 997_500)
+    // The fee of 57.95 contracts is $1.0142, so the account is worth $998.9858 now.
+    expect(status.worth).toBe(CASH - 1_014_200)
     expect(status.limits.maxMarketLoss).toBe(
-      Math.round((CASH - 997_500) * 0.03)
+      Math.round((CASH - 1_014_200) * 0.03)
     )
     // The owner's own sums are as they were.
     expect(
@@ -347,14 +348,14 @@ describe("an amount that is a share of the account", () => {
     const { desk, show, settle } = await armed(settings)
     await show(A)
     await settle(A, "no")
-    // The account lost $29.4975, so the share stands for less. Nobody changed a limit.
+    // The account lost $29.9892, so the share stands for less. Nobody changed a limit.
     expect(await limitLines(desk)).toEqual([])
     await desk.control({
       money: { ...settings, shares: { maxMarketLoss: 0.05 } },
     })
     await desk.run(READS_SETTINGS_MS)
     const worth = (await desk.status())!.worth!
-    expect(worth).toBe(CASH - 29_497_500)
+    expect(worth).toBe(CASH - 29_989_200)
     expect(await limitLines(desk)).toMatchObject([
       { limits: { maxMarketLoss: Math.round(worth * 0.05) } },
     ])
@@ -368,16 +369,20 @@ describe("an amount that is a share of the account", () => {
       money({ sizing: HUNDRED, shares: { maxDailyLoss: 0.05 } })
     )
     await show(A)
-    // 5% of $1,000 is $50. The order is made smaller to fit: 96 contracts cost $49.68 with their fee.
-    expect(await held(desk, A)).toBe(96)
+    // 5% of $1,000 is $50. The order is made smaller to fit: 96.59 contracts cost $49.9854 with their fee.
+    expect(await held(desk, A)).toBe(96.59)
     await settle(A, "no")
     const status = (await desk.status())!
-    expect(status.pnlToday).toBe(-49_680_000)
-    // Still 5% of the $1,000 that the day began with, and not of the $950.32 that are left.
+    expect(status.pnlToday).toBe(-49_985_400)
+    // Still 5% of the $1,000 that the day began with, and not of the $950.0146 that are left.
     expect(status.limits.maxDailyLoss).toBe(50 * DOLLAR)
-    // 32 cents are left of the day, and they buy no contract.
+    // 1.46 cents are left of the day, and they buy two hundredths of a contract for 1.04.
     await show(B)
-    expect(await held(desk, B)).toBe(0)
+    expect(await held(desk, B)).toBe(0.02)
+    await settle(B, "no")
+    // The 0.42 cents that are left then buy none.
+    await show(C)
+    expect(await held(desk, C)).toBe(0)
     expect((await desk.status())?.state).toBe("running")
   })
 
@@ -385,16 +390,16 @@ describe("an amount that is a share of the account", () => {
     const settings = money({ sizing: HUNDRED })
     const { desk, show, settle } = await armed(settings)
     await show(A)
-    expect(await held(desk, A)).toBe(193)
+    expect(await held(desk, A)).toBe(193.23)
     await settle(A, "no")
-    // 193 contracts and their fee: $99.8775 are lost. A tenth of the $1,000 the day began with is $100.
+    // 193.23 contracts and their fee: $99.9966 are lost. A tenth of the $1,000 the day began with is $100.
     await desk.control({
       money: { ...settings, shares: { maxDailyLoss: 0.1 } },
     })
     await desk.run(READS_SETTINGS_MS)
     expect(await desk.status()).toMatchObject({
       state: "running",
-      pnlToday: -99_877_500,
+      pnlToday: -99_996_600,
       problem: null,
       limits: { maxDailyLoss: 100 * DOLLAR },
     })

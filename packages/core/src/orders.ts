@@ -8,12 +8,19 @@
  * number: above zero holds YES, below zero holds NO.
  */
 import type { Side } from "./market"
+import { CONTRACT } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 export type BookSide = "bid" | "ask"
 
 /** Where orders go. `live` spends real money. */
 export type RunMode = "paper" | "demo" | "live"
+
+/** A number of contracts for people, with decimals only when it is not whole: "16", "0.16", "16.50", and "11,144". */
+export const contractsText = (qty: Qty): string =>
+  (qty / CONTRACT)
+    .toFixed(qty % CONTRACT === 0 ? 0 : 2)
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ",")
 
 export interface OrderRequest {
   /** Our own id, for finding the order again. It does not prevent a double order: every order is sent once. */

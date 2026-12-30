@@ -28,8 +28,8 @@ const MONEY: BotMoney = {
   edge: { follows: true, priorOrders: 0, halfLifeDays: 30 },
 }
 
-/** The owner lets a market lose 40 cents at most. One contract can lose 51.75, so no order leaves. */
-const TIGHT = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+/** The owner lets a market lose half a cent at most. A hundredth of a contract can lose 0.5175, so no order leaves. */
+const TIGHT = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
 
 const on = (series: string): PlanLeg["markets"] => [{ series, share: 1 }]
 
