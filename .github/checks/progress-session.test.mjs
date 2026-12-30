@@ -9,6 +9,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
@@ -19,7 +20,7 @@ import * as world from "./progress-world.mjs"
 
 const { KEY, SESSION, ask, clone, commit, git, home, program } = world
 const { queued, say, settings, top, use, write } = world
-const { list, open } = await import("../../scripts/progress/lanes.mjs")
+const { list, open } = await import("../../scripts/progress/list.mjs")
 const { giveBack, take } = await import("../../scripts/progress/take.mjs")
 const { withoutKeys } = await import("../../scripts/progress/keys.mjs")
 const { Store } = await import("../../scripts/progress/store.mjs")
@@ -84,16 +85,61 @@ describe("the words of a session", () => {
     writeFileSync(
       path,
       ask("Go", { cwd: "/w" }) +
-        bash("cd /one && ls; git -C ../two status") +
-        bash('W="/three/x"; cd "$W"; cat /only/read.txt') +
-        use("Edit", { file_path: "/four/a.ts" }, { cwd: "/w" }) +
+        bash("cd /one && cd deeper && ls; git -C /two status") +
+        bash('W="/three/x"; cd "$W"; cat /named/read.txt') +
+        bash('cd "$HOME/four" && git commit -m x') +
+        bash("T=~/five; cd ${T}/x; sed -i s/a/b/ /named/a.txt") +
+        bash("pnpm --dir /named/b test > /named/c.log") +
+        use("Edit", { file_path: "/six/a.ts" }, { cwd: "/w" }) +
         use("Read", { file_path: "/only/read.ts" }, { cwd: "/w" })
     )
-    const { folders, startedAt } = new Session(path).read(Date.now())
-    assert.deepEqual(folders.sort(), [
-      ...["/four/a.ts", "/one", "/three/x", "/two", "/w"],
+    const said = new Session(path).read(Date.now())
+    const { HOME } = process.env
+    for (const folder of [
+      ...["/w", "/one", "/one/deeper", "/two", "/three/x", "/six/a.ts"],
+      ...[`${HOME}/four`, `${HOME}/five/x`],
     ])
-    assert.equal(startedAt, Date.parse("2026-12-30T06:00:00Z"))
+      assert.ok(said.folders.includes(folder), folder)
+    // It may only have read these. They count when something changed there.
+    for (const name of ["read.txt", "a.txt", "b", "c.log"]) {
+      assert.ok(said.mentioned.includes(`/named/${name}`), name)
+      assert.ok(!said.folders.includes(`/named/${name}`), name)
+    }
+    assert.ok(!JSON.stringify(said).includes("/only/read.ts"))
+    assert.equal(said.startedAt, Date.parse("2026-12-30T06:00:00Z"))
+  })
+
+  it("have the folders of a subagent for as long as the session lives, its words for a day", () => {
+    const path = join(top, "agents.jsonl")
+    writeFileSync(path, ask("Go", { cwd: "/w" }))
+    const agents = join(top, "agents", "subagents")
+    mkdirSync(agents, { recursive: true })
+    const agent = join(agents, "agent-1.jsonl")
+    writeFileSync(agent, ask("Look at it", { cwd: "/of/the/agent" }))
+    const now = Date.now()
+    const read = () => new Session(path).read(now)
+    assert.match(read().text, /Look at it/)
+    const before = new Date(now - 25 * 3600_000)
+    utimesSync(agent, before, before)
+    assert.ok(read().folders.includes("/of/the/agent"))
+    assert.doesNotMatch(read().text, /Look at it/)
+  })
+
+  it("have what the owner gives a command, and no new turn for one that ends the session", () => {
+    const path = join(top, "commands.jsonl")
+    const command = (name, words) =>
+      ask(
+        `<command-name>/${name}</command-name>\n<command-args>${words}</command-args>`
+      )
+    writeFileSync(
+      path,
+      command("write", "the text of the page") +
+        say("Here") +
+        command("exit", "")
+    )
+    const { title, state } = new Session(path).read(Date.now())
+    assert.equal(title, "/write the text of the page")
+    assert.equal(state, "waiting")
   })
 
   it("say that the account has no usage left", () => {
@@ -130,7 +176,7 @@ describe("the program", () => {
       .filter((name) => /^ktrader-\d/.test(name))
       .sort()
       .map((name) => join(lane, name))
-  afterEach(world.endSaver)
+  afterEach(() => world.endSaver())
 
   it("saves a session, and one other session gets all of it back", async () => {
     const folder = clone()
@@ -206,26 +252,33 @@ describe("the program", () => {
     assert.ok(existsSync(join(place, "since.txt")))
     assert.ok(existsSync(join(`${lane}-2`, "BRIEF.md")))
     // And only that one can give it back.
-    const end = later + 2 * LATER
+    const end = { now: later + 2 * LATER, from: nothing }
     await assert.rejects(
       giveBack(store, SESSION, winner, "done", "", end),
       /s4 took it/
     )
     await assert.rejects(giveBack(store, "no-lane", "s4", "done", "", end))
     // The session itself hears of it, once.
-    assert.equal(program(["save"]).status, 0)
+    assert.match(
+      program(["save"]).stdout,
+      /s4 took over the work of this session/
+    )
     const prompt = JSON.stringify({
       ...{ session_id: SESSION, transcript_path: transcript },
       hook_event_name: "PostToolUse",
     })
-    assert.match(
-      program(["hook"], { input: prompt }).stdout,
-      /s4 took over the work of this session/
-    )
     assert.equal(program(["hook"], { input: prompt }).stdout, "")
 
-    await giveBack(store, SESSION, "s4", "done", "built", end)
-    const left = (await open(store, end, nothing)).lanes
+    // What is only in its folders would be out of sight.
+    await assert.rejects(
+      giveBack(store, SESSION, "s4", "done", "built", end),
+      /1 commits and 2 files[\s\S]*claude\/side[\s\S]*stash[\s\S]*--drop/
+    )
+    await giveBack(store, SESSION, "s4", "done", "built", {
+      ...end,
+      drop: true,
+    })
+    const left = (await open(store, end.now, nothing)).lanes
     assert.ok(!left.some((l) => l.kind === "session"))
   })
 
@@ -245,8 +298,19 @@ describe("the program", () => {
     git(secret, "switch", "-q", "-c", "claude/secret")
     write(secret, { "c.txt": `${world.OTHER_KEY}\n`, "d.txt": "work\n" })
     commit(secret, "with a key")
+    // git has no place for the branches "fix" and "fix/more" in one clone.
+    const names = ["claude/fix", "claude/fix/more"].map((name) => {
+      const place = clone()
+      git(place, "switch", "-q", "-c", name)
+      mkdirSync(join(place, "ignored"))
+      write(place, { "ignored/forced.txt": "forced\n" })
+      git(place, "add", "-f", "ignored/forced.txt")
+      return place
+    })
     session(
-      [folder, empty, secret].map((cwd) => ask("Merge it", { cwd })).join(""),
+      [folder, empty, secret, ...names]
+        .map((cwd) => ask("Merge it", { cwd }))
+        .join(""),
       "merge"
     )
     const env = { CLAUDE_CODE_SESSION_ID: "merge" }
@@ -272,6 +336,12 @@ describe("the program", () => {
       git(on("claude/secret"), "status", "--porcelain"),
       "?? c.txt\n?? d.txt"
     )
+    const forced = places.filter((p) =>
+      existsSync(join(p, "ignored", "forced.txt"))
+    )
+    assert.equal(forced.length, 2)
+    for (const place of forced)
+      assert.equal(git(place, "status", "--porcelain"), "A ignored/forced.txt")
   })
 
   it("puts back all that it can when one part fails, and says which one is missing", async () => {
@@ -359,6 +429,189 @@ describe("the program", () => {
     )
   })
 
+  it("keeps the last good copy of a folder that git cannot read any more", async () => {
+    const folder = clone()
+    write(folder, { "a.txt": "work\n" })
+    session(ask("Work", { cwd: folder }), "breaks")
+    const env = { CLAUDE_CODE_SESSION_ID: "breaks" }
+    assert.equal(program(["start"], { env }).stderr, "")
+    const store = await reader("reader-6")
+    const row = async () => {
+      await store.fetch()
+      const { commit: saved } = (await store.names("saves")).find(
+        ({ name }) => name === "breaks"
+      )
+      const { folders } = await store.json(saved, "status.json")
+      const [first] = folders.filter(({ path }) => path === folder)
+      return { ...first, bytes: await store.file(saved, first.bundle) }
+    }
+    const good = await row()
+    assert.equal(good.old, undefined)
+    const index = join(folder, ".git", "index")
+    const before = readFileSync(index)
+    writeFileSync(index, "broken")
+    for (let n = 0; n < 2; n++) {
+      const save = program(["save"], { env })
+      assert.equal(save.status, 1)
+      assert.match(save.stderr, /NOT safe.*index/)
+      const kept = await row()
+      assert.ok(kept.old)
+      assert.ok(kept.bytes.equals(good.bytes))
+      // Also when the saver starts again and has to read the last save from GitHub.
+      await world.endSaver()
+    }
+    writeFileSync(index, before)
+    write(folder, { "a.txt": "more work\n" })
+    assert.equal(program(["save"], { env }).stderr, "")
+    assert.equal((await row()).old, undefined)
+  })
+
+  it("keeps what a cloud session had on a machine that is gone, and gives it back to it", async () => {
+    const root = join(home, "machine")
+    mkdirSync(root, { recursive: true })
+    const folder = join(root, "ktrader")
+    const fresh = () =>
+      git(root, "clone", "-q", `file://${world.hub}/ktrader.git`, folder)
+    fresh()
+    write(folder, { "lost.txt": "only here\n" })
+    session(ask("Work", { cwd: folder }), "moved")
+    const env = {
+      ...{ CLAUDE_CODE_REMOTE: "true", CLAUDE_CODE_SESSION_ID: "moved" },
+      CLAUDE_CODE_REMOTE_SESSION_ID: "cse_moved",
+    }
+    assert.equal(program(["start"], { env }).stderr, "")
+    await world.endSaver()
+    rmSync(folder, { recursive: true })
+    fresh()
+
+    const state = join(home, "state-2")
+    const there = { env: { ...env, KTRADER_PROGRESS_HOME: state } }
+    const started = program(["start"], there)
+    assert.equal(started.stderr, "")
+    const lane = /take (session_moved\.\w+)`/.exec(started.stdout)[1]
+    assert.doesNotMatch(program(["save"], there).stdout, /another machine/)
+    const store = await reader("reader-7")
+    const now = Date.now()
+    await assert.rejects(
+      take(store, lane, "s9", now, nothing),
+      /session_moved is at work/
+    )
+    await take(store, lane, "session_moved", now, nothing)
+    // The home of the tests has folders of other tests too.
+    const place = placesOf(join(settings.KTRADER_WORK, lane)).find((one) =>
+      existsSync(join(one, "lost.txt"))
+    )
+    assert.equal(readFileSync(join(place, "lost.txt"), "utf8"), "only here\n")
+    await world.endSaver(state)
+  })
+
+  it("does not lose what happens to a lane between take and done, nor open it again after", async () => {
+    const folder = clone()
+    git(folder, "switch", "-q", "-c", "claude/shared")
+    write(folder, { "one.txt": "one\n" })
+    session(ask("Build it", { cwd: folder }) + say("Half", null), "first")
+    const first = { env: { CLAUDE_CODE_SESSION_ID: "first" } }
+    assert.equal(program(["start"], first).stderr, "")
+    const store = await reader("reader-8")
+    let now = Date.now() + LATER
+    const at = () => ({ now, from: nothing })
+    await take(store, "first", "second", now, nothing)
+    const lane = join(settings.KTRADER_WORK, "first")
+    const [place] = placesOf(lane)
+    commit(place, "one")
+    git(place, "push", "-q", "origin", "claude/shared")
+
+    // The first session goes on all the same.
+    write(folder, { "after-take.txt": "new\n" })
+    assert.equal(program(["save"], first).stderr, "")
+    now += 60_000
+    await assert.rejects(
+      giveBack(store, "first", "second", "done", "built", at()),
+      /session:first changed after you took the lane/
+    )
+    assert.match(
+      await take(store, "first", "second", now, nothing),
+      /yours already[\s\S]*Somebody saved more of it since/
+    )
+    const [more] = placesOf(`${lane}-2`)
+    assert.ok(existsSync(join(more, "after-take.txt")))
+    rmSync(join(more, "after-take.txt"))
+    rmSync(join(more, "one.txt"))
+    git(more, "switch", "-q", "--detach", "origin/main")
+    await giveBack(store, "first", "second", "done", "built", at())
+    // Without the lanes of other tests.
+    const ids = async (time) =>
+      (await open(store, time, nothing)).lanes
+        .map((l) => l.id)
+        .filter((id) => /^(?:first|second)$/.test(id))
+    assert.deepEqual(await ids(now), [])
+
+    // The branch is merged and gone. The folders of the second session hold nothing new.
+    git(place, "push", "-q", "origin", "--delete", "claude/shared")
+    git(place, "fetch", "-q", "--prune")
+    session(ask("Resume") + say("Done"), "second")
+    const second = { env: { CLAUDE_CODE_SESSION_ID: "second" } }
+    assert.equal(program(["start"], second).stderr, "")
+    assert.deepEqual(await ids(Date.now() + LATER), [])
+    // A file that nobody needs stays out of the saves once it was dropped.
+    write(place, { "junk.txt": "junk\n" })
+    assert.equal(program(["save"], second).stderr, "")
+    assert.deepEqual(await ids(Date.now() + LATER), ["first"])
+    await take(store, "first", "second", Date.now() + LATER, nothing)
+    const end = { now: Date.now() + LATER, from: nothing }
+    await assert.rejects(giveBack(store, "first", "second", "done", "", end))
+    await giveBack(store, "first", "second", "done", "", { ...end, drop: true })
+    write(place, { "more.txt": "more\n" })
+    assert.equal(program(["save"], second).stderr, "")
+    assert.deepEqual(await ids(Date.now() + LATER), ["first"])
+    rmSync(join(place, "more.txt"))
+    assert.equal(program(["save"], second).stderr, "")
+    assert.deepEqual(await ids(Date.now() + LATER), [])
+  })
+
+  it("checks out the branch of a pull request that somebody takes", async () => {
+    const folder = clone()
+    git(folder, "switch", "-q", "-c", "claude/pull")
+    write(folder, { "p.txt": "p\n" })
+    const head = commit(folder, "p")
+    git(folder, "push", "-q", "origin", "claude/pull")
+    const from = async (repo) => ({
+      ...(await nothing(repo)),
+      pulls:
+        repo === "ktrader"
+          ? [
+              {
+                number: 7,
+                title: "p",
+                branch: "claude/pull",
+                head,
+                changedAt: 1,
+              },
+            ]
+          : [],
+    })
+    const store = await reader("reader-9")
+    const text = await take(store, "pull-ktrader-7", "s7", Date.now(), from)
+    assert.match(text, /branch claude\/pull, as GitHub has it/)
+    const lane = join(settings.KTRADER_WORK, "pull-ktrader-7")
+    const [place] = placesOf(lane)
+    assert.equal(git(place, "rev-parse", "HEAD"), head)
+    // Its own commit is no surprise to it, and one of somebody else is.
+    write(place, { "q.txt": "q\n" })
+    const mine = commit(place, "q")
+    git(place, "push", "-q", "origin", "claude/pull")
+    const pulls = (sha) => ({
+      from: async (repo) => {
+        const all = await from(repo)
+        return { ...all, pulls: all.pulls.map((p) => ({ ...p, head: sha })) }
+      },
+    })
+    const done = (sha) =>
+      giveBack(store, "pull-ktrader-7", "s7", "done", "", pulls(sha))
+    await assert.rejects(done("1".repeat(40)), /pull:ktrader:7 changed/)
+    await done(mine)
+  })
+
   it("sends a bundle that did not change only once", async () => {
     const store = await reader("one-session.git")
     const bundle = randomBytes(3_000_000)
@@ -392,6 +645,44 @@ describe("the program", () => {
     assert.match(hook.stdout, /saved every 150 seconds to progress\/11111111/)
     assert.ok(existsSync(saver))
     assert.equal(program(["hook"], { input: "not json" }).status, 0)
+  })
+
+  it("saves a new session that has no transcript yet", async () => {
+    const input = JSON.stringify({
+      ...{ session_id: "new", hook_event_name: "SessionStart" },
+      transcript_path: join(projects, "new.jsonl"),
+    })
+    program(["hook"], { input })
+    const entry = join(settings.KTRADER_PROGRESS_HOME, "sessions", "new.json")
+    for (let n = 0; !readFileSync(entry, "utf8").includes("savedAt"); n++) {
+      assert.ok(n < 300, readFileSync(entry, "utf8"))
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    assert.ok(existsSync(saver))
+  })
+
+  it("speaks also when it cannot write down that it spoke", async () => {
+    session(ask("Work"), "full")
+    const sessions = join(settings.KTRADER_PROGRESS_HOME, "sessions")
+    const entry = join(sessions, "full.json")
+    const env = { KTRADER_PROGRESS_REMOTE: join(top, "none.git") }
+    const hook = (kind) =>
+      program(["hook"], {
+        env,
+        input: JSON.stringify({
+          ...{ session_id: "full", hook_event_name: kind },
+          transcript_path: join(projects, "full.jsonl"),
+        }),
+      })
+    hook("SessionStart")
+    for (let n = 0; !readFileSync(entry, "utf8").includes("problem"); n++) {
+      assert.ok(n < 300)
+      await new Promise((done) => setTimeout(done, 100))
+    }
+    const now = JSON.parse(readFileSync(entry, "utf8"))
+    writeFileSync(entry, JSON.stringify({ ...now, since: 0 }))
+    mkdirSync(join(sessions, "full.told"))
+    assert.match(hook("PostToolUse").stdout, /Your work is NOT safe/)
   })
 
   it("tells the agent when its work is not safe, and what to do", () => {

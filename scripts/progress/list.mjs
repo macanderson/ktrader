@@ -13,13 +13,14 @@ const ago = (time, now) => {
   return `${Math.round(minutes / 1440)} days ago`
 }
 
-/** Every claim: [{ lane, commit, session, state, at, title, text, keys, partOf }]. */
+/** Every claim: [{ lane, commit, session, state, at, title, text, keys, settled, partOf }]. */
 export const claimsIn = async (store) =>
   (
     await Promise.all(
       (await store.names("claims")).map(async ({ name, commit }) => {
         const claim = await store.json(commit, "claim.json")
-        return claim && { ...claim, keys: claim.keys ?? {}, lane: name, commit }
+        const none = { keys: {}, settled: {} }
+        return claim && { ...none, ...claim, lane: name, commit }
       })
     )
   ).filter(Boolean)

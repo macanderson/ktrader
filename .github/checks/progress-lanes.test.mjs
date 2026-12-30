@@ -160,7 +160,7 @@ describe("the lanes", () => {
               session: "s2",
               state: "done",
               at: minutes(60),
-              keys: { "pull:ktrader:1": "seen" },
+              settled: { "pull:ktrader:1": "seen" },
               text: "waits for the owner",
             },
           ],
@@ -182,7 +182,7 @@ describe("the lanes", () => {
           claims: claimed && [
             {
               ...{ lane: "s1", session: "s2", state: "done" },
-              ...{ at: minutes(90), text: "", keys: claimed },
+              ...{ at: minutes(90), text: "", settled: claimed },
             },
           ],
         }),
@@ -341,7 +341,9 @@ describe("the lanes", () => {
             {
               ...{ lane: "leftovers", session: "s2", state: "done" },
               ...{ at: minutes(60), text: "" },
-              keys: Object.fromEntries(names.map((name) => [name, seen[name]])),
+              settled: Object.fromEntries(
+                names.map((name) => [name, seen[name]])
+              ),
             },
           ],
         }),
@@ -356,8 +358,8 @@ describe("the lanes", () => {
       ...{ number, title: `issue ${number}`, url: "u", changedAt: NOW - 1e7 },
       labels: ["status: ready"],
     })
-    const claim = (lane, state, keys) => ({
-      ...{ lane, session: "s2", state, keys },
+    const claim = (lane, state, settled) => ({
+      ...{ lane, session: "s2", state, settled },
       ...{ at: minutes(60), text: "the owner decides" },
     })
     const state = all(
@@ -443,7 +445,7 @@ describe("the lanes", () => {
     })
     const old = save("s1", { folders: [folder("main")] })
     const at = (claims) => lanesOf(facts({ saves: [worker, old], claims }), NOW)
-    // It gave the lane back an hour ago, and still works on something else.
+    // It gave the lane back a minute ago, and still works on something else.
     const free = at([claim("free", 1)])
     assert.deepEqual(short(free), [
       ["s2", true],
@@ -489,7 +491,7 @@ describe("the lanes", () => {
             {
               ...{ lane: "copy-main-checkout", session: "s2", state: "done" },
               ...{ at: minutes(60), text: "" },
-              keys: { "copy:refs/wip/main-checkout": "one" },
+              settled: { "copy:refs/wip/main-checkout": "one" },
             },
           ],
         }),

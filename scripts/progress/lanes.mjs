@@ -15,8 +15,8 @@
  *
  * Everything in a lane has a key and a version, which changes when there is new work in it:
  * "session:<part>", "pull:<repo>:<number>", "note:<name>", "branch:<repo>:<name>",
- * "copy:<ref>", "issue:<repo>:<number>". A claim holds those that its session has seen, as
- * { key: version }, and `done` settles exactly these.
+ * "copy:<ref>", "issue:<repo>:<number>". A claim holds { key: version } twice: in `keys` what
+ * its session has seen, and in `settled` what is done for good. `done` settles what was seen.
  */
 import { NO_WORK } from "./facts.mjs"
 import { hash } from "./machine.mjs"
@@ -192,8 +192,7 @@ export function lanesOf(facts, now) {
   const claimOf = (id) => claims.find((claim) => claim.lane === id)
   const settledBy = (key, version) =>
     claims.find(
-      ({ state, keys }) =>
-        state === "done" && version !== undefined && keys[key] === version
+      ({ settled }) => version !== undefined && settled?.[key] === version
     )
   const works = (session) => {
     const save = facts.saves.find((one) => one.session === session)

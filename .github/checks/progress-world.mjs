@@ -147,22 +147,23 @@ before(() => {
     git(first, "push", "-q", "origin", "main", "main:handoff")
   }
 })
+/** Whether a process runs. One that ended, and that nobody asked for its result, does not. */
+export const lives = (pid) =>
+  /^[^Z\s]/.test(
+    spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).stdout.trim()
+  )
 /**
  * Ends the saver, which goes when its file is gone, and waits for that. It must not outlive a
  * test, because it writes into folders that the test deletes.
  */
-export async function endSaver() {
-  const file = join(settings.KTRADER_PROGRESS_HOME, "saver.json")
+export async function endSaver(state = settings.KTRADER_PROGRESS_HOME) {
+  const file = join(state, "saver.json")
   if (!existsSync(file)) return
   const { pid } = JSON.parse(readFileSync(file, "utf8"))
   rmSync(file)
-  const lives = () =>
-    /^[^Z\s]/.test(
-      spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-        encoding: "utf8",
-      }).stdout.trim()
-    )
-  for (let n = 0; lives(); n++) {
+  for (let n = 0; lives(pid); n++) {
     if (n > 300) throw new Error(`The saver ${pid} of a test does not end`)
     await new Promise((done) => setTimeout(done, 100))
   }

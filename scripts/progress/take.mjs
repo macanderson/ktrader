@@ -116,20 +116,22 @@ export async function take(store, id, session, now = Date.now(), from) {
     ...(issue ? { [issue.key]: issue.version } : {}),
   }
   const title = l?.title ?? issue?.title ?? old.title
-  const claim = { session, state: "taken", at: new Date(now).toISOString() }
-  Object.assign(claim, { title, text: title, keys: { ...seen, ...keys } })
+  const claim = {
+    ...{ session, state: "taken", at: new Date(now).toISOString() },
+    ...{ title, text: title, keys: { ...seen, ...keys } },
+    settled: old?.settled ?? {},
+  }
   if (!(await store.claim(id, claim, old?.commit ?? "")))
     throw new Problem(
       `Another session took ${id} a moment ago. Take another lane.`
     )
   // The other sessions of the lane too: each asks for the claim of its own name.
   for (const { id: other, lane } of l?.saves ?? [])
-    if (!lane && other !== id && other !== session)
-      await store.claim(
-        other,
-        { ...claim, keys: {}, partOf: id },
-        state.claims.find((one) => one.lane === other)?.commit ?? ""
-      )
+    if (!lane && other !== id && other !== session) {
+      const its = state.claims.find((one) => one.lane === other)
+      const part = { keys: {}, settled: its?.settled ?? {}, partOf: id }
+      await store.claim(other, { ...claim, ...part }, its?.commit ?? "")
+    }
 
   const saves = l ? notInside(l, mine && !own ? null : old) : []
   if (mine && own) {
@@ -228,7 +230,7 @@ export async function giveBack(
         ? `${id} is not yours: ${claim.session} took it at ${claim.at}. Leave it alone.`
         : `${id} is not yours: you did not take it, or you gave it back already.`
     )
-  let { keys } = claim
+  let { settled } = claim
   if (state === "done") {
     const { places, rows } = await leftIn(id, session)
     const changed = await changedIn(
@@ -251,7 +253,7 @@ export async function giveBack(
         ].join("\n")
       )
     if (drop) settle(rows)
-    keys = { ...keys, ...changed.keys }
+    settled = { ...settled, ...claim.keys, ...changed.keys }
   }
   const parts = claims.filter(
     (one) =>
@@ -259,13 +261,15 @@ export async function giveBack(
       (one.partOf === id && one.state === "taken" && one.session === session)
   )
   const at = new Date(now).toISOString()
-  for (const { lane, commit, ...part } of parts)
+  for (const { lane, commit, ...part } of parts) {
+    const { partOf } = part
     if (
       !(await store.claim(
         lane,
-        { ...part, state, at, text, keys: part === claim ? keys : part.keys },
+        { ...part, state, at, text, settled: partOf ? part.settled : settled },
         commit
       ))
     )
       throw new Problem(`Someone else changed the claim of ${lane}. Run list.`)
+  }
 }
