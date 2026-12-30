@@ -74,12 +74,35 @@ function stability({
       subtree: true,
     })
 
+  /** What these alone add, the way the browser counts it: the room they took and take, times how far they went. */
+  const valueOf = (sources: Shift["sources"]): number => {
+    const [width, height] = [window.innerWidth, window.innerHeight]
+    let room = 0
+    let furthest = 0
+    for (const { previousRect: from, currentRect: to } of sources) {
+      const across =
+        Math.min(from.right, to.right) - Math.max(from.left, to.left)
+      const down = Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top)
+      const both = Math.max(0, across) * Math.max(0, down)
+      room += size(from) + size(to) - both
+      furthest = Math.max(
+        furthest,
+        Math.abs(to.x - from.x),
+        Math.abs(to.y - from.y)
+      )
+    }
+    return (
+      (Math.min(1, room / (width * height)) * furthest) /
+      Math.max(width, height)
+    )
+  }
+
   return new Promise((resolve) => {
     let total = 0
     const moved: string[] = []
     new PerformanceObserver((list) => {
       for (const {
-        value,
+        value: whole,
         sources,
         startTime,
       } of list.getEntries() as Shift[]) {
@@ -100,6 +123,15 @@ function stability({
           ) ||
           announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
         if (isNews) continue
+        // One number stands for everything that moved in a frame. What came and went in
+        // its own list is no jump, also when something else moved at the same moment.
+        const others = sources.filter(
+          ({ node }) => !lists.some((section) => section.contains(node))
+        )
+        const value =
+          others.length < sources.length
+            ? Math.min(whole, valueOf(others))
+            : whole
         total += value
         if (most && value > 0.001)
           moved.push(
@@ -192,6 +224,21 @@ for (const { name, path, loading } of PAGES) {
     })
   })
 }
+
+/** Seconds later the made-up price passes a level while a set of contradicting prices arrives. */
+const PASSES_A_LEVEL = Date.UTC(2026, 11, 30, 3, 59, 20)
+
+test("nothing jumps when Bitcoin passes a level while contradicting prices come", async ({
+  page,
+}) => {
+  await openPracticeAt(page, "/levels", PASSES_A_LEVEL)
+  const { total, moved } = await page.evaluate(stability, {
+    comesAndGoes: "Contradicting prices",
+    newestFirst: "Signals",
+    time: 12_000,
+  })
+  expect(total, moved.join("\n")).toBeLessThan(0.01)
+})
 
 /** The last minute of the window from 10:00 to 10:15 in New York, on a Monday. */
 const LAST_MINUTE = Date.UTC(2026, 11, 28, 15, 14)
