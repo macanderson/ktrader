@@ -53,8 +53,15 @@ export type OrderStyle =
    * filter and is never below the best price on offer. The order fills at what is
    * offered up to there, so it only pays more when the price has moved on the way.
    * Only an entry of the kind `edge` can have it, and `maxSlippage` is 0 then.
+   *
+   * With `bidFirst` an order waits at the best bid for that side first, for that
+   * many seconds. There it costs less, and on the Bitcoin series it pays no fee.
+   * What it has not bought by then is bought at once, the way this order does it,
+   * if the rule still wants that side at that moment. The signal and the filters
+   * are judged at the price on offer, so the bid can be a step below the lowest
+   * price of the filter. Only a rule that buys in turns can have it.
    */
-  | { kind: "take"; maxSlippage: number; upTo?: "edge" }
+  | { kind: "take"; maxSlippage: number; upTo?: "edge"; bidFirst?: number }
   /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
   | {
       kind: "wait"
@@ -119,6 +126,13 @@ export interface Rule {
  */
 export const turnPause = (every: number, cooldown: number): number =>
   Math.max(1, Math.ceil(cooldown / every)) * every
+
+/**
+ * How many seconds before the next turn the wait at the bid has to end. A turn
+ * may start 5 seconds late, the bid needs a moment to go, and the order for what
+ * it left has to be over before the next turn is decided.
+ */
+export const BID_FIRST_LEAD = 15
 
 /** How quickly orders reach the exchange. Every result states the reaction time it assumed. */
 export interface Reaction {

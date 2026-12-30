@@ -3,6 +3,7 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
+import { BID_FIRST_LEAD } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { hashOf } from "./hash"
 
@@ -96,6 +97,7 @@ const fields = z.strictObject({
       kind: z.literal("take"),
       maxSlippage: between(0, 20),
       upTo: z.literal("edge", 'Has to be "edge", or left out.').optional(),
+      bidFirst: whole(1, 600).optional(),
     }),
     z.strictObject({
       kind: z.literal("wait"),
@@ -218,6 +220,20 @@ function* contradictions({
     ]
   if (exit.onReversal && NEVER_TURNS.has(entry.kind))
     yield ["exit.onReversal", "This signal never turns around."]
+
+  if (order.kind === "take" && order.bidFirst !== undefined) {
+    const longest = (every ?? 0) - BID_FIRST_LEAD
+    if (every === undefined)
+      yield [
+        "order.bidFirst",
+        "Bidding first only works for a rule that buys in turns. Say how often it buys, or leave this out.",
+      ]
+    else if (order.bidFirst > longest)
+      yield [
+        "order.bidFirst",
+        `The wait at the bid has to end ${BID_FIRST_LEAD} seconds before the next turn, so that what is left can still be bought. Here that is ${longest} seconds at most.`,
+      ]
+  }
 
   if (every === undefined) return
   const { target, stop, after, beforeClose, onReversal } = exit

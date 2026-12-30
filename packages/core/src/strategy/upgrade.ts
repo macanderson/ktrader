@@ -203,6 +203,7 @@ const shape = z.looseObject({
       kind: z.literal("take"),
       maxSlippage: number,
       upTo: z.literal("edge").optional(),
+      bidFirst: number.optional(),
     }),
     z.looseObject({
       kind: z.literal("wait"),

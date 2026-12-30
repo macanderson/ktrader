@@ -19,13 +19,17 @@ import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
 import type { Shares } from "./books"
+import { edgeBooksOf } from "./edge"
+import type { EdgeBooks } from "./edge"
 
 export type RunRow = BotHistory["run"]
 
 /** A run as this bot starts it. */
 export interface TradedRun extends SavedRun {
-  /** The limits it started with. Changes that the owner makes later do not change them. */
+  /** The limits it started with: a share of the account as the sum that it stood for then. Changes that the owner makes later do not change them. */
   limits?: RiskLimits
+  /** The owner's limits and shares as they were last written down. A change of them is a change of limits. A share that stands for another sum because the account moved is none. */
+  limitsKey?: string
   /** Those changes, oldest first. */
   limitChanges?: LimitChange[]
   /** What is in the account and is not this run's: what it has booked since the run started for orders of other runs, profit after fees, and fees. The fees of earlier runs too, when the run went on with their books. */
@@ -69,6 +73,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   signalOf: Record<string, number>
   /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
   groups: string[]
+  /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
+  edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
   counts: TurnCounts | null
 }
@@ -90,6 +96,7 @@ type Unread = Record<
   | "shares"
   | "signalOf"
   | "groups"
+  | "edge"
   | "counts",
   unknown
 >
@@ -211,6 +218,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       shares: sharesOf(saved, more.shares),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),
+      edge: edgeBooksOf(more.edge),
       counts: readCounts(more.counts),
     },
     lost:

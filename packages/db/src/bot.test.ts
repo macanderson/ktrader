@@ -422,6 +422,39 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps what the account is worth and the reading of the edge, and does without one that is damaged", async () => {
+    const edge = {
+      share: 0.82,
+      measured: 0.82,
+      orders: 410.5,
+      contracts: 2_600.25,
+      expected: 12_400_000,
+      made: 9_100_000,
+      follows: true,
+      sentence:
+        "Trades brought in 82% of the edge the rule expected, so stakes are at 82%.",
+    }
+    const details = { shares: true, worth: 105_600_000, edge }
+    await writeBotStatus(store, owner, { ...status, ...details })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, ...details })
+    // Null says that the size in the rule counts.
+    await writeBotStatus(store, owner, { ...status, edge: null })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, edge: null })
+    const FILE = "bot/owner/status.json"
+    for (const broken of [
+      { ...edge, share: 1.2 },
+      { ...edge, sentence: 7 },
+      { ...edge, made: 0.5 },
+      "82%",
+    ]) {
+      await store.write(
+        FILE,
+        JSON.stringify({ ...status, worth: "a lot", edge: broken })
+      )
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("is not saved when it holds a number that is none", async () => {
     await expect(
       writeBotStatus(store, owner, { ...status, cash: NaN })
@@ -747,6 +780,56 @@ describe("the commands", () => {
     }
   })
 
+  it("read amounts that are shares of the account and the edge setting, and refuse broken ones", async () => {
+    const FILE = "bot/owner/control.json"
+    await armBot(store, owner, NOW, 3_600_000)
+    const { money, ...rest } = await read()
+    const follows = {
+      ...money,
+      shares: { minTrade: 0.01, maxTrade: 0.25, maxDailyLoss: 0.5 },
+      edge: { follows: false, priorOrders: 2_000, halfLifeDays: 60 },
+    }
+    await store.write(FILE, JSON.stringify({ ...rest, money: follows }))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: { ...rest, money: follows },
+      problem: null,
+    })
+    for (const broken of [
+      { ...money, shares: { minTrade: 0 } },
+      { ...money, shares: { maxTrade: 1.5 } },
+      { ...money, shares: { maxDailyLoss: "half" } },
+      { ...money, shares: { maxOrderContracts: 0.5 } },
+      { ...money, shares: [] },
+      { ...money, edge: { follows: true } },
+      { ...money, edge: { follows: true, priorOrders: -1, halfLifeDays: 30 } },
+      {
+        ...money,
+        edge: { follows: true, priorOrders: 1_000, halfLifeDays: 0 },
+      },
+      { ...money, edge: { follows: 1, priorOrders: 1_000, halfLifeDays: 30 } },
+    ]) {
+      await store.write(FILE, JSON.stringify({ ...rest, money: broken }))
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+    }
+  })
+
+  it("set shares and the edge setting with the money, and keep them", async () => {
+    await armBot(store, owner, NOW, null)
+    const settings = {
+      bankroll: DEFAULT_MONEY.bankroll,
+      sizing: { kind: "kelly", fraction: 0.25 },
+      minTrade: 0,
+      maxTrade: null,
+      shares: { maxTrade: 0.1, maxDrawdown: 0.3 },
+      edge: { follows: true, priorOrders: 500, halfLifeDays: 15 },
+    } as const
+    await setBotMoney(store, owner, NOW + 1, settings, PAPER_LIMITS, false)
+    expect((await read()).money).toEqual({
+      ...settings,
+      openedTs: DEFAULT_MONEY.openedTs,
+    })
+  })
+
   it("clear an order once, and change nothing else", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     const before = await read()
@@ -799,7 +882,12 @@ describe("the bot for real money", () => {
   const read = async (one: BotOwner): Promise<BotControl> =>
     (await readBotControl(store, one)).control
 
-  it("starts out off, with real money, its own limits and ten contracts a trade", async () => {
+  it("starts out off, with real money, half of the Kelly stake and no limit that is an amount of money", async () => {
+    expect(REAL_MONEY.sizing).toEqual({ kind: "kelly", fraction: 0.5 })
+    expect(REAL_LIMITS).toMatchObject({
+      maxOrderContracts: null,
+      maxDailyLoss: null,
+    })
     expect(await readBotControl(store, real)).toMatchObject({
       control: {
         enabled: false,

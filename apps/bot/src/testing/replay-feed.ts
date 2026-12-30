@@ -80,7 +80,8 @@ export function priceAt(
   const bar = Math.floor((ts - openTs) / stepMs) - 1
   if (bar < 0) return null
   const from = column[bar] ?? 0
-  const passed = (ts - openTs) / stepMs - 1 - bar
+  // From the end of the bar, as the backtest counts it, so that both round a half the same way.
+  const passed = (ts - openTs - (bar + 1) * stepMs) / stepMs
   if (between === "hold" || passed === 0 || bar + 1 >= column.length)
     return from === 0 ? null : from
   const worst = side === "bid" ? 0 : PRICE_ONE

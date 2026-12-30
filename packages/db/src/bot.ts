@@ -25,8 +25,11 @@ import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
+  type EdgeFollowing,
+  type EdgeStatus,
   type Fill,
   hasDefaultLimits,
+  type MoneyShares,
   type MoneySizing,
   type Order,
   type OrderStatus,
@@ -69,6 +72,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "./check"
@@ -195,12 +199,36 @@ const isContracts = exactly<Extract<MoneySizing, { kind: "contracts" }>>({
 const isSizing: Check<MoneySizing> = (value): value is MoneySizing =>
   isKelly(value) || isPercent(value) || isDollars(value) || isContracts(value)
 
+/** A share of the account: more than nothing, and all of it at most. */
+const isShare: Check<number> = (value): value is number =>
+  isNumber(value) && value > 0 && value <= 1
+
+const isShares = exactly<MoneyShares>({
+  minTrade: orMissing(isShare),
+  maxTrade: orMissing(isShare),
+  maxMarketLoss: orMissing(isShare),
+  maxOpenLoss: orMissing(isShare),
+  maxDailyLoss: orMissing(isShare),
+  maxTotalLoss: orMissing(isShare),
+  maxDrawdown: orMissing(isShare),
+})
+
+const isEdgeFollowing = exactly<EdgeFollowing>({
+  follows: isBoolean,
+  priorOrders: (value): value is number => isAmount(value) && value <= 1e9,
+  halfLifeDays: (value): value is number =>
+    isNumber(value) && value > 0 && value <= 36_500,
+})
+
+/** Settings from before there were shares and the edge following have neither, and still load. */
 export const isMoney = exactly<BotMoney>({
   bankroll: isCash,
   openedTs: isMoment,
   sizing: isSizing,
   minTrade: isCash,
   maxTrade: orNull(isCash),
+  shares: orMissing(isShares),
+  edge: orMissing(isEdgeFollowing),
 })
 
 const isControl = exactly<BotControl>({
@@ -556,6 +584,18 @@ const isStatus = shape<BotStatus>({
   problem: orNull(isText),
 })
 
+/** The page says these numbers as they are, so an edge reading that it cannot read is left out. */
+const isEdgeStatus = shape<EdgeStatus>({
+  share: isOdds,
+  measured: isNumber,
+  orders: isAmount,
+  contracts: isAmount,
+  expected: isInteger,
+  made: isInteger,
+  follows: isBoolean,
+  sentence: isText,
+})
+
 /** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
@@ -607,12 +647,14 @@ const isTurn = shape<BotTurn>({
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, counts, ...rest } = saved
+  const { turns, counts, worth, edge, ...rest } = saved
   const report = readTurnReport(counts)
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
     ...(report && { counts: report }),
+    ...(isInteger(worth) && { worth }),
+    ...(orNull(isEdgeStatus)(edge) && { edge }),
   }
 }
 

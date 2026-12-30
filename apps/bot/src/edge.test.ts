@@ -1,0 +1,212 @@
+import type { Position } from "@ktrader/core"
+import { CONTRACT, DEFAULT_EDGE, DOLLAR, readEdge } from "@ktrader/core"
+import { describe, expect, it } from "vitest"
+
+import {
+  edgeBooksOf,
+  forgetEdge,
+  NO_EDGE,
+  noteBought,
+  noteOpening,
+  settleEdge,
+} from "./edge"
+
+/** One cent, in micro-dollars. */
+const CENT = DOLLAR / 100
+const NOW = Date.UTC(2027, 0, 1)
+const KEY = "paper:rule-a"
+const fill = (clientId: string, contracts: number, runId = "r1") => ({
+  ticker: "TEST-1",
+  runId,
+  clientId,
+  qty: contracts * CONTRACT,
+})
+/** Bought YES for `cost` cents with `fees` cents of fees. */
+const yes = (contracts: number, cost: number, fees: number): Position => ({
+  ticker: "TEST-1",
+  qty: contracts * CONTRACT,
+  cost: cost * CENT,
+  realized: 0,
+  fees: fees * CENT,
+})
+const settle = (
+  books = NO_EDGE,
+  positions: Record<string, Position>,
+  result: "yes" | "no" = "yes"
+) =>
+  settleEdge(books, "TEST-1", positions, result, NOW, DEFAULT_EDGE.halfLifeDays)
+
+describe("the edge that a rule expected of an order", () => {
+  it("adds up with its fills, and goes into the tally with the result", () => {
+    // The rule expected 3 cents of a contract. Ten contracts filled in two trades.
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 4), false)
+    books = noteBought(books, fill("r1-a", 6), true)
+    expect(books.open["TEST-1"]).toEqual({
+      r1: {
+        key: KEY,
+        ids: ["r1-a"],
+        qty: 10 * CONTRACT,
+        expected: 30 * CENT,
+        mixed: false,
+      },
+    })
+    // They cost $5.10 with 20 cents of fees, and YES pays $10: $4.70.
+    books = settle(books, { r1: yes(10, 510, 20) })
+    expect(books.open).toEqual({})
+    expect(readEdge(books.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      contracts: 10,
+      expected: 30 * CENT,
+      made: 470 * CENT,
+    })
+    // A loss is what it cost and the fees: -$5.30.
+    const lost = settle(
+      noteBought(
+        noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT),
+        fill("r1-a", 10),
+        false
+      ),
+      { r1: yes(10, 510, 20) },
+      "no"
+    )
+    expect(readEdge(lost.tallies[KEY], NOW, DEFAULT_EDGE).made).toBe(
+      -530 * CENT
+    )
+  })
+
+  it("counts every order that bought into a market, each at its own edge", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteOpening(books, "r1-b", KEY, 5 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = noteBought(books, fill("r1-b", 20), true)
+    books = settle(books, { r1: yes(30, 1_500, 60) })
+    expect(readEdge(books.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 2,
+      contracts: 30,
+      // 10 x 3 and 20 x 5 cents.
+      expected: 130 * CENT,
+      made: (3_000 - 1_500 - 60) * CENT,
+    })
+  })
+
+  it("keeps the runs of one market apart, each with its own strategy", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteOpening(books, "r2-a", "paper:rule-b", 4 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = noteBought(books, fill("r2-a", 10, "r2"), false)
+    books = settle(books, { r1: yes(10, 500, 20), r2: yes(10, 600, 20) })
+    expect(readEdge(books.tallies[KEY], NOW, DEFAULT_EDGE).made).toBe(
+      480 * CENT
+    )
+    expect(
+      readEdge(books.tallies["paper:rule-b"], NOW, DEFAULT_EDGE).made
+    ).toBe(380 * CENT)
+  })
+
+  it("leaves a market out when the rule had no odds for one of the run's buys there", () => {
+    // Nothing says what the rule expected of the second order.
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteOpening(books, "r1-b", KEY, null)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = noteBought(books, fill("r1-b", 10), true)
+    expect(books.open["TEST-1"]?.r1?.mixed).toBe(true)
+    // A later order that is noted does not make it whole again.
+    books = noteOpening(books, "r1-c", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-c", 10), true)
+    books = settle(books, { r1: yes(30, 1_500, 60) })
+    expect(books.tallies).toEqual({})
+    expect(books.open).toEqual({})
+  })
+
+  it("leaves a market out when the run had traded it before anything was noted", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), true)
+    books = settle(books, { r1: yes(20, 1_000, 40) })
+    expect(books.tallies).toEqual({})
+  })
+
+  it("takes a sale before the close as part of what the run made", () => {
+    // Ten contracts bought for $5.00 with 20 cents of fees. Four were sold again for $2.40 with 8 cents of fees.
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    // The sale is no order that opens, so its fill changes nothing here.
+    expect(noteBought(books, fill("r1x-b", 4), true)).toBe(books)
+    // What is left: six contracts that cost $3.00. The sale made $2.40 - $2.00 = 40 cents, and the fees are 28 cents.
+    const left: Position = {
+      ticker: "TEST-1",
+      qty: 6 * CONTRACT,
+      cost: 300 * CENT,
+      realized: 40 * CENT,
+      fees: 28 * CENT,
+    }
+    books = settle(books, { r1: left })
+    expect(readEdge(books.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      contracts: 10,
+      expected: 30 * CENT,
+      // Six contracts pay $6.00: 6.00 - 3.00 + 0.40 - 0.28.
+      made: 312 * CENT,
+    })
+  })
+
+  it("adds nothing for a market that it knows nothing about", () => {
+    expect(settle(NO_EDGE, { r1: yes(10, 500, 20) })).toBe(NO_EDGE)
+  })
+})
+
+describe("what is no longer needed", () => {
+  it("goes: the orders that are over and the markets that nobody waits for", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteOpening(books, "r1-b", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    const kept = forgetEdge(books, new Set(["r1-b"]), new Set(["TEST-1"]))
+    expect(Object.keys(kept.orders)).toEqual(["r1-b"])
+    expect(Object.keys(kept.open)).toEqual(["TEST-1"])
+    expect(
+      forgetEdge(books, new Set(["r1-a", "r1-b"]), new Set())
+    ).toMatchObject({ open: {} })
+    // Nothing to forget leaves the books as they are.
+    const all = new Set(["r1-a", "r1-b"])
+    expect(forgetEdge(books, all, new Set(["TEST-1"]))).toBe(books)
+  })
+})
+
+describe("the saved edge books", () => {
+  it("are read back as they were saved", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = settle(books, { r1: yes(10, 500, 20) })
+    books = noteOpening(books, "r1-b", KEY, 2 * CENT)
+    books = noteBought(books, { ...fill("r1-b", 5), ticker: "TEST-2" }, false)
+    expect(edgeBooksOf(JSON.parse(JSON.stringify(books)))).toEqual(books)
+  })
+
+  it("start empty for a bot that saved none, and drop what cannot be read", () => {
+    expect(edgeBooksOf(undefined)).toEqual(NO_EDGE)
+    expect(edgeBooksOf("edge")).toEqual(NO_EDGE)
+    const tally = settle(
+      noteBought(
+        noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT),
+        fill("r1-a", 10),
+        false
+      ),
+      { r1: yes(10, 500, 20) }
+    ).tallies[KEY]
+    expect(
+      edgeBooksOf({
+        tallies: { [KEY]: tally, broken: { ...tally, made: "much" } },
+        orders: {
+          a: { key: KEY, edge: 1 },
+          b: { key: KEY },
+          c: { key: KEY, edge: null },
+        },
+        open: { "TEST-1": { r1: { key: KEY } }, "TEST-2": "open" },
+      })
+    ).toEqual({
+      tallies: { [KEY]: tally },
+      orders: { a: { key: KEY, edge: 1 }, c: { key: KEY, edge: null } },
+      open: {},
+    })
+  })
+})

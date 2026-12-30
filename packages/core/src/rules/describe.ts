@@ -40,7 +40,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}.${limitWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}.${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -127,10 +127,15 @@ function entryPart(entry: Entry): string {
 }
 
 function orderPart(order: OrderStyle): string {
-  if (order.kind === "take")
-    return order.upTo === "edge"
-      ? "At once, up to the highest price that still leaves the edge it needs after the fee"
-      : `At once, up to ${order.maxSlippage}¢ above the best offer`
+  if (order.kind === "take") {
+    const limit =
+      order.upTo === "edge"
+        ? "up to the highest price that still leaves the edge it needs after the fee"
+        : `up to ${order.maxSlippage}¢ above the best offer`
+    return order.bidFirst === undefined
+      ? `At once, ${limit}`
+      : `Waits at the best bid for ${span(order.bidFirst)} first, then buys the rest at once, ${limit}`
+  }
   const pulled =
     order.cancelOnMove === null
       ? ""
@@ -210,13 +215,22 @@ function entryWords(entry: Entry, market: RuleMarket): string {
 }
 
 /**
- * How far an order goes when the price has moved on the way, as a sentence of its
- * own. Nothing for an order that keeps to the price it was sent at.
+ * What sets an order apart from one that buys at once at the price it saw, as
+ * sentences of their own: whether a bid goes first, and how far the order goes
+ * when the price has moved on the way. Nothing for the plain order.
  */
-const limitWords = (order: OrderStyle): string =>
-  order.kind === "take" && order.upTo === "edge"
-    ? " Pays more when the price has moved, as long as that edge is left."
-    : ""
+function orderWords(order: OrderStyle): string {
+  if (order.kind !== "take") return ""
+  const first =
+    order.bidFirst === undefined
+      ? ""
+      : ` Waits at the best bid for ${time(order.bidFirst)} first, then buys what is left at once.`
+  const further =
+    order.upTo === "edge"
+      ? " Pays more when the price has moved, as long as that edge is left."
+      : ""
+  return first + further
+}
 
 function exitWords(exit: ExitPlan): string {
   const { target, stop, after, beforeClose, onReversal } = exit

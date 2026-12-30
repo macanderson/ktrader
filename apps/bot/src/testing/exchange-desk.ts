@@ -3,7 +3,13 @@
  * gateway. Nothing here reaches Kalshi: the gateway refuses every address that is
  * neither Kalshi's nor this computer's, and it always gets this computer's.
  */
-import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import type {
+  BotControl,
+  BotMoney,
+  LiveEvent,
+  MarketSpec,
+  Rule,
+} from "@ktrader/core"
 import { CONTRACT, DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
@@ -62,6 +68,19 @@ export const LIMITS = {
   ...DEFAULT_LIMITS,
   maxQuoteAgeMs: 60_000,
   minSecondsToClose: 5,
+}
+
+/**
+ * The size that a test of real money trades with, unless it sets its own: ten
+ * contracts an order. The first settings of a new account size by the edge, and
+ * the stand-in engine has no odds until a test sets them.
+ */
+export const TEN_CONTRACTS: BotMoney = {
+  bankroll: 0,
+  openedTs: 0,
+  sizing: { kind: "contracts", contracts: 10 },
+  minTrade: 0,
+  maxTrade: null,
 }
 
 /** Buys two YES contracts at the price on offer. */
@@ -196,6 +215,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
         armedTs: clock.now(),
         armedUntil: clock.now() + 3_600_000,
         flattenOnStop: false,
+        ...(isReal && { money: TEN_CONTRACTS }),
         ...changes,
       })),
     control: (change: Partial<BotControl>) =>

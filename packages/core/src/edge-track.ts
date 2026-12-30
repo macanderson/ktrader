@@ -1,0 +1,250 @@
+/**
+ * How much of the edge that a rule expects really arrives, measured on the bot's
+ * own settled trades, and what that does to the stakes.
+ *
+ * When the bot buys, the rule expects an edge: what the contract is worth by the
+ * rule's odds, minus the price and the fee. When the market has its result, the
+ * trade has made something: the result, or the sale, less what was paid and the
+ * fees. A price that was worse than the one the rule decided on is in there too.
+ * The tally keeps both sums. The share of the expected edge that arrived is
+ *
+ *     (prior + made) / (prior + expected)
+ *
+ * and the Kelly stake is multiplied by it, held between 0 and 1. The prior stands
+ * for the tests: so many orders that brought in all of the edge the rule expects.
+ * Without it a handful of trades would decide, and one result swings by about 50
+ * cents a contract while the edge is about 3.
+ *
+ * Both sums are kept per order and per contract: every settled order adds its
+ * expected cents a contract and its made cents a contract, whatever its size. In
+ * plain dollars last week's orders would outweigh everything before them as soon
+ * as the account has grown, and the prior with them.
+ *
+ * Older orders fade: after one half-life an order counts half. So a share that
+ * fell comes back by itself, with new trades or with time.
+ *
+ * The sums are measures, not money on the books, so they are not whole numbers.
+ */
+import type { MarketView } from "./engine"
+import type { Side } from "./market"
+import type { RunMode } from "./orders"
+import type { Rule } from "./rule"
+import { edgeAt, entryPrice } from "./rules/signal"
+import { tradeHash } from "./rules/trade-hash"
+import { CONTRACT, DOLLAR, PRICE_ONE } from "./units"
+import type { Micros, Qty } from "./units"
+
+const DAY_MS = 24 * 3_600_000
+
+/** How the stakes follow the measured edge. The owner's setting. */
+export interface EdgeFollowing {
+  /** False leaves every stake as the rule asks for it. The tally is kept all the same. */
+  follows: boolean
+  /** The tests count as this many settled orders that brought in all of the edge the rule expects. More makes the share slower and steadier. */
+  priorOrders: number
+  /** After this many days a settled order counts half. */
+  halfLifeDays: number
+}
+
+/**
+ * What an account starts with. A thousand orders and thirty days are what the
+ * simulations on the tested trades found best: a smaller prior or a shorter
+ * half-life follows luck and costs growth while the edge is fine, larger ones
+ * react later when it goes.
+ */
+export const DEFAULT_EDGE: EdgeFollowing = {
+  follows: true,
+  priorOrders: 1_000,
+  halfLifeDays: 30,
+}
+
+/**
+ * The name of the tally that a strategy's trades count in. Rules that trade alike
+ * share it, and so do rules that differ in the size written in them: the measure
+ * is for each contract, so other stakes do not start it over. Paper and real money
+ * are measured apart, because their fills are not the same.
+ *
+ * @param leg Where one bot trades several strategies at once: the id of this one. Then every strategy has a tally of its own, so one that loses its edge lowers its own stakes and no others.
+ */
+export const tallyKey = (mode: RunMode, rule: Rule, leg?: string): string =>
+  [
+    mode,
+    ...(leg === undefined ? [] : [leg]),
+    tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } }),
+  ].join(":")
+
+/**
+ * The edge the rule expects of one contract that it buys on `side` right now: what
+ * the contract is worth by the odds the rule goes by, minus the price it would pay
+ * and the fee. It is the edge that the Kelly stake is worked out from. Null when
+ * the rule has no odds or no price for it.
+ */
+export function expectedEdge(
+  rule: Rule,
+  side: Side,
+  view: MarketView
+): Micros | null {
+  const { entry } = rule
+  const price = entryPrice(rule, side, view)
+  const which = entry.kind === "edge" ? entry.odds : "blended"
+  const edge = edgeAt(rule, side, price, view, which)
+  return edge === null ? null : Math.round(edge * (DOLLAR / PRICE_ONE))
+}
+
+export interface EdgeTally {
+  /** When the sums were last faded. 0 before the first trade. */
+  ts: number
+  /** Settled orders, each counted once however large it was. */
+  orders: number
+  /** The edge the rule expected of them, a contract: micro-dollars, summed over the orders. */
+  expected: number
+  /** What they made a contract after fees, summed the same way. */
+  made: number
+  /** The same two for all contracts together, and the contracts: for the page, which says it in dollars. */
+  expectedMoney: number
+  madeMoney: number
+  contracts: number
+}
+
+export const NO_TALLY: EdgeTally = {
+  ts: 0,
+  orders: 0,
+  expected: 0,
+  made: 0,
+  expectedMoney: 0,
+  madeMoney: 0,
+  contracts: 0,
+}
+
+/** One market that has its result, as far as one run traded it. */
+export interface SettledTrade {
+  /** When the result was booked. */
+  ts: number
+  /** How many orders bought into it. */
+  orders: number
+  /** The contracts they bought. */
+  qty: Qty
+  /** The edge the rule expected of all of them when it bought. */
+  expected: Micros
+  /** What the trade made after fees. */
+  made: Micros
+}
+
+/** The tally as it counts at `now`: everything in it weighs less by half for every half-life that has passed. */
+export function fadeTally(
+  tally: EdgeTally,
+  now: number,
+  halfLifeDays: number
+): EdgeTally {
+  const passed = now - tally.ts
+  // A clock that went back, or no half-life at all, fades nothing.
+  if (!(passed > 0) || !(halfLifeDays > 0)) return tally
+  const keep = 0.5 ** (passed / (halfLifeDays * DAY_MS))
+  return {
+    ts: now,
+    orders: tally.orders * keep,
+    expected: tally.expected * keep,
+    made: tally.made * keep,
+    expectedMoney: tally.expectedMoney * keep,
+    madeMoney: tally.madeMoney * keep,
+    contracts: tally.contracts * keep,
+  }
+}
+
+/** The tally with one more settled trade in it. A trade without an order or without a contract adds nothing. */
+export function addTrade(
+  tally: EdgeTally,
+  trade: SettledTrade,
+  halfLifeDays: number
+): EdgeTally {
+  const faded = fadeTally(tally, trade.ts, halfLifeDays)
+  const contracts = trade.qty / CONTRACT
+  const sound =
+    trade.orders > 0 &&
+    contracts > 0 &&
+    Number.isFinite(trade.expected) &&
+    Number.isFinite(trade.made)
+  if (!sound) return faded
+  return {
+    ts: Math.max(faded.ts, trade.ts),
+    orders: faded.orders + trade.orders,
+    expected: faded.expected + (trade.orders * trade.expected) / contracts,
+    made: faded.made + (trade.orders * trade.made) / contracts,
+    expectedMoney: faded.expectedMoney + trade.expected,
+    madeMoney: faded.madeMoney + trade.made,
+    contracts: faded.contracts + contracts,
+  }
+}
+
+/** What the tally says right now. */
+export interface EdgeReading {
+  /** What the Kelly stake is multiplied by: the measured share, held between 0 and 1. */
+  share: number
+  /** The share of the expected edge that arrived, with the prior counted in. It can be above 1 and below 0. */
+  measured: number
+  /** Settled orders in the tally, with older ones counting less. */
+  orders: number
+  /** The contracts of those orders. */
+  contracts: number
+  /** What the rule expected of them, in micro-dollars. */
+  expected: Micros
+  /** What they made. */
+  made: Micros
+}
+
+/**
+ * Reads the tally at `now`. Before the first settled trade, and for a rule that
+ * expects no edge of its trades, there is nothing to measure against: the share
+ * is 1 and the stakes are the rule's.
+ */
+export function readEdge(
+  tally: EdgeTally | undefined,
+  now: number,
+  {
+    priorOrders,
+    halfLifeDays,
+  }: Pick<EdgeFollowing, "priorOrders" | "halfLifeDays">
+): EdgeReading {
+  const { orders, expected, made, expectedMoney, madeMoney, contracts } =
+    fadeTally(tally ?? NO_TALLY, now, halfLifeDays)
+  const counts = {
+    orders,
+    contracts,
+    expected: Math.round(expectedMoney),
+    made: Math.round(madeMoney),
+  }
+  if (!(orders > 0) || !(expected > 0))
+    return { share: 1, measured: 1, ...counts }
+  // So many orders at the edge that the rule expects of an order on average.
+  const prior = Math.max(0, priorOrders) * (expected / orders)
+  const measured = (prior + made) / (prior + expected)
+  return { share: Math.min(1, Math.max(0, measured)), measured, ...counts }
+}
+
+/** A share as a person reads it: "82%". Nothing that is there is called 0%, and nothing that is short of all of it 100%. */
+const percent = (share: number): string => {
+  const whole = Math.round(share * 100)
+  if (whole <= 0) return "less than 1%"
+  if (whole >= 100) return "more than 99%"
+  return `${whole}%`
+}
+
+/**
+ * What the edge following does right now, in one sentence.
+ *
+ * @param follows Whether the stakes follow the share: the owner's setting, and only for a stake by the edge.
+ */
+export function edgeSentence(reading: EdgeReading, follows: boolean): string {
+  const { share, measured, orders } = reading
+  if (!(orders > 0))
+    return follows
+      ? "No trade of this strategy has settled yet, so stakes are at 100%."
+      : "No trade of this strategy has settled yet."
+  const arrived = measured >= 1 ? "all" : share <= 0 ? "none" : percent(share)
+  const found = `Trades brought in ${arrived} of the edge the rule expected`
+  if (!follows) return `${found}. Stakes do not follow it.`
+  if (measured >= 1) return `${found}, so stakes are at 100%.`
+  if (share <= 0)
+    return `${found}, so the bot buys one contract on a signal until they do.`
+  return `${found}, so stakes are at ${percent(share)}.`
+}
