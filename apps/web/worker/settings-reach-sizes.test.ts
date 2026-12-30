@@ -4,7 +4,7 @@ import { market, OPEN } from "@ktrader/core/flow/testing"
 import { score } from "@ktrader/core/decide"
 import { sizesOf } from "@ktrader/core/live/risk-profile"
 import { learnedWith } from "@ktrader/core/learning/testing"
-import { DOLLAR } from "@ktrader/core/units"
+import { CONTRACT, DOLLAR, qtyFromContracts } from "@ktrader/core/units"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createSettingsStore } from "../lib/live/settings"
 import { createAccountSettings } from "../lib/settings/account"
@@ -118,22 +118,23 @@ it("a changed bankroll changes the suggested number of contracts at once", () =>
   settings.subscribe(() =>
     session.receive({ type: "settings", settings: settings.get() })
   )
-  const contracts = () => {
+  /** In hundredths of a contract. */
+  const size = () => {
     const verdict = desk?.current?.score.verdict
-    return verdict?.kind === "trade" ? verdict.contracts : null
+    return verdict?.kind === "trade" ? qtyFromContracts(verdict.contracts) : 0
   }
 
   change({ bankroll: 1_000 * DOLLAR, risk: 1_000 })
-  const tenth = contracts() ?? 0
-  expect(tenth).toBeGreaterThan(50)
+  const tenth = size()
+  expect(tenth).toBeGreaterThan(50 * CONTRACT)
   change({ bankroll: 2_000 * DOLLAR })
-  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
+  expect(Math.floor(size() / 2)).toBe(tenth)
   change({ bankroll: 1_000 * DOLLAR, risk: 2_000 })
-  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
-  // $20 at 61¢ and a fee of 1.67¢: $20 / $0.6267 = 31 contracts.
+  expect(Math.floor(size() / 2)).toBe(tenth)
+  // $20 at 61¢ and a fee of 1.6653¢: $20 / $0.626653 = 31.91 contracts.
   change({ maxTrade: 20 * DOLLAR })
-  expect(contracts()).toBe(31)
+  expect(size()).toBe(3_191)
   change({ maxTrade: 0 })
-  expect(Math.floor((contracts() ?? 0) / 2)).toBe(tenth)
+  expect(Math.floor(size() / 2)).toBe(tenth)
   session.stop()
 })
