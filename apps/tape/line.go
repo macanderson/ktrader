@@ -24,12 +24,17 @@ const (
 	silence = 25 * time.Second
 	// Frames that wait for the disk. When it is full reading stops, and Kalshi hangs up after 15 s.
 	queueLength = 1 << 16
+	// Kalshi's error codes that ask for the same command again.
+	tookTooLong = 18
 	tooFast     = 27
 )
 
 type line struct {
 	name  string
 	creds credentials
+	url   string
+	// The wait between two order book commands.
+	spacing time.Duration
 	// Subscribed as they are, once per connection. Without one this line carries order books.
 	channels []map[string]any
 	// Called with every message of a market's life. May be nil.
@@ -38,21 +43,27 @@ type line struct {
 	frames chan frame
 	stats  lineStats
 
+	// The id of the command that waits for its answer. 0 when none does.
+	awaiting atomic.Int64
+
 	mu    sync.Mutex
 	books *books
 	// Books to ask for in full again.
 	stale []string
+	// Requests for full books that Kalshi has not answered, by command id.
+	asked map[int64][]string
 }
 
 type lineStats struct {
 	connected                             atomic.Bool
-	want, have, refused                   atomic.Int64
+	want, have, refused, channelsRefused  atomic.Int64
 	frames, bytes, missed, breaks, lagSum atomic.Int64
 	lagMax, lagCount, heard, full         atomic.Int64
 }
 
 func newLine(name string, creds credentials) *line {
-	return &line{name: name, creds: creds, frames: make(chan frame, queueLength), books: newBooks()}
+	return &line{name: name, creds: creds, url: socketURL, spacing: commandSpacing,
+		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64][]string{}}
 }
 
 func (l *line) follow(tickers ...string) {
@@ -61,6 +72,15 @@ func (l *line) follow(tickers ...string) {
 	for _, ticker := range tickers {
 		l.books.add(ticker)
 	}
+}
+
+// revive follows a market that the news says is new or trades again. Kalshi may have
+// turned it down before it opened, so it is asked for once more.
+func (l *line) revive(ticker string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.books.retry(ticker)
+	l.books.add(ticker)
 }
 
 func (l *line) forget(ticker string) {
@@ -113,7 +133,7 @@ func (l *line) connect(parent context.Context) error {
 	heard.Store(time.Now().UnixNano())
 	dialCtx, dialed := context.WithTimeout(ctx, 15*time.Second)
 	defer dialed()
-	conn, _, err := websocket.Dial(dialCtx, socketURL, &websocket.DialOptions{
+	conn, _, err := websocket.Dial(dialCtx, l.url, &websocket.DialOptions{
 		HTTPHeader:      headers,
 		CompressionMode: websocket.CompressionDisabled,
 		HTTPClient:      &http.Client{},
@@ -125,20 +145,31 @@ func (l *line) connect(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	// The goroutines of this connection end before the next one starts, and before the
+	// frames are closed: they write notes and change the set of books.
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		conn.CloseNow()
+		workers.Wait()
+	}()
 	conn.SetReadLimit(256 << 20)
 
 	l.mu.Lock()
 	l.books.disconnected()
 	l.stale = nil
+	clear(l.asked)
 	l.mu.Unlock()
+	l.awaiting.Store(0)
+	l.stats.channelsRefused.Store(0)
 	l.note("connected", nil)
 	l.stats.connected.Store(true)
 
-	answers := make(chan envelope, 64)
+	// One command waits at a time, so one place is enough and reading never stops here.
+	answers := make(chan envelope, 1)
 	failed := make(chan error, 2)
-	go func() { failed <- l.command(ctx, conn, answers) }()
-	go func() {
+	workers.Go(func() { failed <- l.command(ctx, conn, answers) })
+	workers.Go(func() {
 		for sleep(ctx, time.Second) {
 			if time.Since(time.Unix(0, heard.Load())) > silence {
 				failed <- fmt.Errorf("silent for %s", silence)
@@ -146,7 +177,7 @@ func (l *line) connect(parent context.Context) error {
 				return
 			}
 		}
-	}()
+	})
 
 	seen := sequences{}
 	for {
@@ -180,19 +211,35 @@ func (l *line) connect(parent context.Context) error {
 			if e.Type == "error" && e.ID == 0 {
 				return fmt.Errorf("kalshi ended a subscription: %d %s", e.Msg.Code, e.Msg.Text)
 			}
-			select {
-			case answers <- e:
-			case <-ctx.Done():
-				return ctx.Err()
+			if e.ID != 0 && l.awaiting.CompareAndSwap(e.ID, 0) {
+				answers <- e
+			} else if e.Type == "error" {
+				l.askAgain(e.ID, e.Msg.Code)
+			}
+		case "orderbook_snapshot":
+			if e.ID != 0 {
+				l.mu.Lock()
+				delete(l.asked, e.ID)
+				l.mu.Unlock()
 			}
 		case "unsubscribed":
 			return fmt.Errorf("kalshi unsubscribed %d", e.SID)
-		case "market_lifecycle_v2", "multivariate_market_lifecycle":
+		case "market_lifecycle_v2", "multivariate_market_lifecycle", "cover_market_lifecycle":
 			if l.onLife != nil {
 				l.onLife(e)
 			}
 		}
 	}
+}
+
+// askAgain puts back the books of a request that Kalshi could not take yet.
+func (l *line) askAgain(id int64, code int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if code == tooFast || code == tookTooLong {
+		l.stale = append(l.stale, l.asked[id]...)
+	}
+	delete(l.asked, id)
 }
 
 func (l *line) keep(f frame) {
@@ -220,7 +267,174 @@ func (l *line) measure(at int64, size int, sent int64) {
 	}
 }
 
-// command sends one command at a time and waits for its answer. It returns only when the
+// commander sends the commands of one connection, one at a time.
+type commander struct {
+	l       *line
+	ctx     context.Context
+	conn    *websocket.Conn
+	answers <-chan envelope
+	id, sid int64
+	// Halves of a batch that Kalshi turned down, to find the market that spoils it.
+	suspects [][]string
+}
+
+func (c *commander) send(cmd string, params map[string]any) error {
+	text, err := json.Marshal(map[string]any{"id": c.id, "cmd": cmd, "params": params})
+	if err != nil {
+		return err
+	}
+	return c.conn.Write(c.ctx, websocket.MessageText, text)
+}
+
+// ask sends a command and waits for its answer.
+func (c *commander) ask(cmd string, params map[string]any) (envelope, error) {
+	c.id++
+	c.l.awaiting.Store(c.id)
+	if err := c.send(cmd, params); err != nil {
+		return envelope{}, err
+	}
+	late := time.NewTimer(answerWithin)
+	defer late.Stop()
+	select {
+	case <-c.ctx.Done():
+		return envelope{}, c.ctx.Err()
+	case <-late.C:
+		return envelope{}, fmt.Errorf("no answer to %s in %s", cmd, answerWithin)
+	case e := <-c.answers:
+		return e, nil
+	}
+}
+
+func (c *commander) subscribeChannel(params map[string]any) error {
+	for {
+		e, err := c.ask("subscribe", params)
+		if err != nil || e.Type != "error" {
+			return err
+		}
+		if e.Msg.Code != tooFast {
+			// One channel that this key may not read must not cost the others.
+			c.l.stats.channelsRefused.Add(1)
+			c.l.note("refused", map[string]any{"channels": params["channels"], "code": e.Msg.Code, "why": e.Msg.Text})
+			return nil
+		}
+		if !sleep(c.ctx, time.Second) {
+			return c.ctx.Err()
+		}
+	}
+}
+
+// add asks for the books of one batch of markets. false: there was nothing to ask for.
+func (c *commander) add() (bool, error) {
+	l := c.l
+	var batch []string
+	l.mu.Lock()
+	for len(batch) == 0 && len(c.suspects) > 0 {
+		last := len(c.suspects) - 1
+		batch, c.suspects = l.books.stillMissing(c.suspects[last]), c.suspects[:last]
+	}
+	if len(batch) == 0 {
+		batch = l.books.missing(batchSize)
+	}
+	l.mu.Unlock()
+	if len(batch) == 0 {
+		return false, nil
+	}
+	var e envelope
+	var err error
+	if c.sid == 0 {
+		e, err = c.ask("subscribe", map[string]any{"channels": []string{"orderbook_delta"},
+			"market_tickers": batch, "use_yes_price": true, "skip_ticker_ack": true})
+	} else {
+		e, err = c.ask("update_subscription", map[string]any{"sids": []int64{c.sid},
+			"action": "add_markets", "market_tickers": batch})
+	}
+	switch {
+	case err != nil:
+		return true, err
+	case e.Type != "error":
+		if c.sid == 0 {
+			// "subscribed" names it in the message, "ok" beside it.
+			c.sid = max(e.Msg.SID, e.SID)
+		}
+		l.mu.Lock()
+		l.books.confirmed(batch)
+		l.mu.Unlock()
+	case e.Msg.Code == tooFast || e.Msg.Code == tookTooLong:
+		c.suspects = append(c.suspects, batch)
+		sleep(c.ctx, time.Second)
+	case len(batch) > 1:
+		// One bad market spoils its batch: halve until it stands alone.
+		half := len(batch) / 2
+		c.suspects = append(c.suspects, batch[half:], batch[:half])
+	default:
+		l.note("refused", map[string]any{"market": batch[0], "code": e.Msg.Code, "why": e.Msg.Text})
+		l.mu.Lock()
+		l.books.refuse(batch[0])
+		l.mu.Unlock()
+	}
+	return true, nil
+}
+
+// remove takes ended markets out of the subscription, which holds at most 500,000.
+func (c *commander) remove() (bool, error) {
+	l := c.l
+	if c.sid == 0 {
+		return false, nil
+	}
+	l.mu.Lock()
+	// Kalshi may end a subscription that is left without a market.
+	var batch []string
+	if len(l.books.have) > 0 {
+		batch = l.books.takeEnded(batchSize)
+	}
+	l.mu.Unlock()
+	if len(batch) == 0 {
+		return false, nil
+	}
+	e, err := c.ask("update_subscription", map[string]any{"sids": []int64{c.sid},
+		"action": "delete_markets", "market_tickers": batch})
+	if err != nil {
+		return true, err
+	}
+	if e.Type == "error" {
+		if e.Msg.Code == tooFast || e.Msg.Code == tookTooLong {
+			l.mu.Lock()
+			l.books.putBackEnded(batch)
+			l.mu.Unlock()
+		} else {
+			l.note("refused", map[string]any{"action": "delete_markets", "code": e.Msg.Code, "why": e.Msg.Text})
+		}
+	}
+	return true, nil
+}
+
+// snapshot asks for one batch of books in full. Kalshi answers with the books themselves,
+// so there is nothing to wait for.
+func (c *commander) snapshot() (bool, error) {
+	l := c.l
+	if c.sid == 0 {
+		return false, nil
+	}
+	var batch []string
+	l.mu.Lock()
+	for len(batch) == 0 && len(l.stale) > 0 {
+		n := min(batchSize, len(l.stale))
+		batch = l.books.subscribed(l.stale[:n])
+		l.stale = l.stale[n:]
+	}
+	if len(batch) > 0 {
+		c.id++
+		l.asked[c.id] = batch
+	}
+	l.mu.Unlock()
+	if len(batch) == 0 {
+		return false, nil
+	}
+	return true, c.send("update_subscription", map[string]any{
+		"sids": []int64{c.sid}, "action": "get_snapshot", "market_tickers": batch})
+}
+
+// command subscribes and then keeps the books up to date. It returns only when the
 // connection has to be made anew.
 func (l *line) command(ctx context.Context, conn *websocket.Conn, answers <-chan envelope) (err error) {
 	defer func() {
@@ -228,108 +442,32 @@ func (l *line) command(ctx context.Context, conn *websocket.Conn, answers <-chan
 			conn.CloseNow()
 		}
 	}()
-	var id int64
-	ask := func(cmd string, params map[string]any) (envelope, error) {
-		id++
-		text, err := json.Marshal(map[string]any{"id": id, "cmd": cmd, "params": params})
-		if err != nil {
-			return envelope{}, err
-		}
-		if err := conn.Write(ctx, websocket.MessageText, text); err != nil {
-			return envelope{}, err
-		}
-		late := time.NewTimer(answerWithin)
-		defer late.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return envelope{}, ctx.Err()
-			case <-late.C:
-				return envelope{}, fmt.Errorf("no answer to %s in %s", cmd, answerWithin)
-			case e := <-answers:
-				if e.ID == id {
-					return e, nil
-				}
-			}
-		}
-	}
-
+	c := &commander{l: l, ctx: ctx, conn: conn, answers: answers}
 	for _, params := range l.channels {
-		e, err := ask("subscribe", params)
-		if err != nil {
+		if err := c.subscribeChannel(params); err != nil {
 			return err
 		}
-		if e.Type == "error" {
-			// One channel that this key may not read must not cost the others.
-			l.note("refused", map[string]any{"channels": params["channels"], "code": e.Msg.Code, "why": e.Msg.Text})
-		}
 	}
-
-	var sid int64
-	size := batchSize
-	for sleep(ctx, commandSpacing) {
+	// The jobs take turns, so that a stream of new markets cannot hold back the others.
+	jobs := []func() (bool, error){c.add, c.remove, c.snapshot}
+	turn := 0
+	for sleep(ctx, l.spacing) {
 		l.mu.Lock()
-		batch := l.books.missing(size)
-		var stale []string
-		if len(batch) == 0 {
-			n := min(batchSize, len(l.stale))
-			stale, l.stale = l.stale[:n], l.stale[n:]
-		}
 		l.stats.want.Store(int64(len(l.books.want)))
 		l.stats.have.Store(int64(len(l.books.have)))
 		l.stats.refused.Store(int64(len(l.books.refused)))
 		l.mu.Unlock()
-
-		if len(stale) > 0 {
-			// Answered with the books themselves, which carry no id. Nothing to wait for.
-			id++
-			text, err := json.Marshal(map[string]any{"id": id, "cmd": "update_subscription", "params": map[string]any{
-				"sids": []int64{sid}, "action": "get_snapshot", "market_tickers": stale}})
+		for i := range jobs {
+			job := (turn + i) % len(jobs)
+			did, err := jobs[job]()
 			if err != nil {
 				return err
 			}
-			if err := conn.Write(ctx, websocket.MessageText, text); err != nil {
-				return err
+			if did {
+				turn = job + 1
+				break
 			}
-			continue
 		}
-		if len(batch) == 0 {
-			continue
-		}
-		var e envelope
-		if sid == 0 {
-			e, err = ask("subscribe", map[string]any{"channels": []string{"orderbook_delta"},
-				"market_tickers": batch, "use_yes_price": true, "skip_ticker_ack": true})
-		} else {
-			e, err = ask("update_subscription", map[string]any{"sids": []int64{sid},
-				"action": "add_markets", "market_tickers": batch})
-		}
-		if err != nil {
-			return err
-		}
-		if e.Type != "error" {
-			if e.Msg.SID != 0 {
-				sid = e.Msg.SID
-			}
-			l.mu.Lock()
-			l.books.confirmed(batch)
-			l.mu.Unlock()
-			size = min(size*2, batchSize)
-			continue
-		}
-		if e.Msg.Code == tooFast {
-			sleep(ctx, time.Second)
-			continue
-		}
-		// One bad market spoils its batch: halve until it stands alone.
-		if len(batch) > 1 {
-			size = max(1, len(batch)/2)
-			continue
-		}
-		l.note("refused", map[string]any{"market": batch[0], "code": e.Msg.Code, "why": e.Msg.Text})
-		l.mu.Lock()
-		l.books.refused[batch[0]] = struct{}{}
-		l.mu.Unlock()
 	}
 	return ctx.Err()
 }

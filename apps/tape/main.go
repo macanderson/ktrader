@@ -31,7 +31,7 @@ type settings struct {
 	creds                     credentials
 	bucket, region, node, dir string
 	books                     int
-	combos                    bool
+	combos, pyth              bool
 	indexes                   []string
 	port                      int
 }
@@ -59,7 +59,7 @@ func readSettings(env func(string) string) (settings, error) {
 	s := settings{
 		bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), node: need("TAPE_NODE"), dir: need("TAPE_DIR"),
 		books: number("TAPE_BOOK_CONNECTIONS", 16, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
-		combos: env("TAPE_COMBOS") != "false",
+		combos: env("TAPE_COMBOS") != "false", pyth: env("TAPE_PYTH") != "false",
 	}
 	for _, id := range strings.Split(env("TAPE_INDEX_IDS"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -113,39 +113,8 @@ func record(set settings) error {
 		bucket.add(path)
 	}
 
-	books := make([]*line, set.books)
-	for i := range books {
-		books[i] = newLine(fmt.Sprintf("books-%02d", i), set.creds)
-	}
+	lines, books := plan(set)
 	of := func(ticker string) *line { return books[shardOf(ticker, len(books))] }
-	life := func(e envelope) {
-		switch e.Msg.Event {
-		case "created", "activated":
-			of(e.Msg.Ticker).follow(e.Msg.Ticker)
-		case "determined", "settled":
-			of(e.Msg.Ticker).forget(e.Msg.Ticker)
-		}
-	}
-	// A line for each busy channel, so that a burst in one delays no other.
-	single := func(name string, channels ...map[string]any) *line {
-		l := newLine(name, set.creds)
-		l.channels = channels
-		return l
-	}
-	on := func(channel string) map[string]any { return map[string]any{"channels": []string{channel}} }
-	news := single("life", on("market_lifecycle_v2"))
-	news.onLife = life
-	lines := append([]*line{news, single("trades", on("trade")), single("ticker", on("ticker"))}, books...)
-	if set.combos {
-		combos := single("life-combos", on("multivariate_market_lifecycle"))
-		combos.onLife = life
-		lines = append(lines, combos)
-	}
-	if len(set.indexes) > 0 {
-		index := on("cfbenchmarks_value_5hz")
-		index["index_ids"] = set.indexes
-		lines = append(lines, single("index", index))
-	}
 
 	var running sync.WaitGroup
 	broken := make(chan error, len(lines))
@@ -165,13 +134,13 @@ func record(set settings) error {
 			}
 		})
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	kalshi := rest{client: &http.Client{Timeout: 30 * time.Second}, url: restURL, pace: &pacer{every: listSpacing}}
 	lists := map[string]time.Duration{"exclude": 10 * time.Minute}
 	if set.combos {
 		lists["only"] = time.Hour
 	}
 	for mve, every := range lists {
-		go keepListing(ctx, client, mve, every, of)
+		go keepListing(ctx, kalshi, mve, every, of)
 	}
 	go everyHour(ctx, func() {
 		for _, l := range books {
@@ -192,6 +161,49 @@ func record(set settings) error {
 	default:
 		return nil
 	}
+}
+
+// plan makes the connections: one for each busy channel, so that a burst in one delays no
+// other, and `set.books` that share the order books.
+func plan(set settings) (lines, books []*line) {
+	books = make([]*line, set.books)
+	for i := range books {
+		books[i] = newLine(fmt.Sprintf("books-%02d", i), set.creds)
+	}
+	life := func(e envelope) {
+		of := books[shardOf(e.Msg.Ticker, len(books))]
+		switch e.Msg.Event {
+		case "created", "activated":
+			of.revive(e.Msg.Ticker)
+		case "determined", "settled":
+			of.forget(e.Msg.Ticker)
+		}
+	}
+	single := func(name, channel string, params map[string]any) *line {
+		l := newLine(name, set.creds)
+		if params == nil {
+			params = map[string]any{}
+		}
+		params["channels"] = []string{channel}
+		l.channels = []map[string]any{params}
+		lines = append(lines, l)
+		return l
+	}
+	single("life", "market_lifecycle_v2", nil).onLife = life
+	single("life-cover", "cover_market_lifecycle", nil).onLife = life
+	if set.combos {
+		single("life-combos", "multivariate_market_lifecycle", nil).onLife = life
+	}
+	single("trades", "trade", nil)
+	single("ticker", "ticker", nil)
+	if len(set.indexes) > 0 {
+		single("index", "cfbenchmarks_value", map[string]any{"index_ids": set.indexes})
+		single("index-5hz", "cfbenchmarks_value_5hz", map[string]any{"index_ids": set.indexes})
+	}
+	if set.pyth {
+		single("pyth", "pyth_value", map[string]any{"underlying_tickers": []string{"all"}})
+	}
+	return append(lines, books...), books
 }
 
 // drain writes frames until the channel is closed, and syncs while it is quiet.
@@ -223,11 +235,11 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 
 // keepListing finds what the news did not say. Markets that ended leave by their news only:
 // a list that is cut short must not stop a recording.
-func keepListing(ctx context.Context, client *http.Client, mve string, every time.Duration, of func(string) *line) {
+func keepListing(ctx context.Context, kalshi rest, mve string, every time.Duration, of func(string) *line) {
 	for {
 		count := 0
 		began := time.Now()
-		err := listMarkets(ctx, client, mve, 300*time.Millisecond, func(page []market) {
+		err := kalshi.listMarkets(ctx, mve, func(page []market) {
 			count += len(page)
 			for _, m := range page {
 				of(m.Ticker).follow(m.Ticker)

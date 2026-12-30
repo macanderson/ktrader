@@ -64,6 +64,9 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		if !r.Connected {
 			h.Problems = append(h.Problems, l.name+" is not connected")
 		}
+		if s.channelsRefused.Load() > 0 {
+			h.Problems = append(h.Problems, l.name+" was refused by Kalshi")
+		}
 		h.Markets += r.Have
 		h.Wanted += r.Want
 		h.Frames += r.Frames

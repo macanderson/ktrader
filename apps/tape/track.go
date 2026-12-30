@@ -54,25 +54,51 @@ func (s sequences) see(sid, seq int64) int64 {
 type books struct {
 	want map[string]struct{}
 	have map[string]struct{}
-	// Markets that Kalshi turned down on their own. Tried again after a reconnect.
+	// Markets that Kalshi turned down on their own. Tried again after a reconnect, and
+	// when the news says that they opened.
 	refused map[string]struct{}
+	// Markets that ended and are still part of the subscription.
+	ended map[string]struct{}
 }
 
 func newBooks() *books {
-	return &books{want: map[string]struct{}{}, have: map[string]struct{}{}, refused: map[string]struct{}{}}
+	return &books{want: map[string]struct{}{}, have: map[string]struct{}{},
+		refused: map[string]struct{}{}, ended: map[string]struct{}{}}
 }
 
-func (b *books) add(ticker string) { b.want[ticker] = struct{}{} }
+func (b *books) add(ticker string) {
+	b.want[ticker] = struct{}{}
+	delete(b.ended, ticker)
+}
 
 func (b *books) drop(ticker string) {
+	if _, have := b.have[ticker]; have {
+		b.ended[ticker] = struct{}{}
+	}
 	delete(b.want, ticker)
 	delete(b.have, ticker)
 	delete(b.refused, ticker)
 }
 
+func (b *books) refuse(ticker string) {
+	if _, want := b.want[ticker]; want {
+		b.refused[ticker] = struct{}{}
+	}
+}
+
+func (b *books) retry(ticker string) { delete(b.refused, ticker) }
+
 func (b *books) disconnected() {
-	b.have = map[string]struct{}{}
-	b.refused = map[string]struct{}{}
+	clear(b.have)
+	clear(b.refused)
+	clear(b.ended)
+}
+
+func (b *books) isMissing(ticker string) bool {
+	_, want := b.want[ticker]
+	_, have := b.have[ticker]
+	_, refused := b.refused[ticker]
+	return want && !have && !refused
 }
 
 // missing is the next batch to ask for, at most `limit`.
@@ -82,13 +108,34 @@ func (b *books) missing(limit int) []string {
 		if len(batch) == limit {
 			break
 		}
-		_, have := b.have[ticker]
-		_, refused := b.refused[ticker]
-		if !have && !refused {
+		if b.isMissing(ticker) {
 			batch = append(batch, ticker)
 		}
 	}
 	return batch
+}
+
+// stillMissing keeps the tickers of an earlier batch that are still to be asked for.
+func (b *books) stillMissing(tickers []string) []string {
+	return keepIf(tickers, b.isMissing)
+}
+
+// subscribed keeps the tickers that are part of the subscription.
+func (b *books) subscribed(tickers []string) []string {
+	return keepIf(tickers, func(ticker string) bool {
+		_, have := b.have[ticker]
+		return have
+	})
+}
+
+func keepIf(tickers []string, keep func(string) bool) []string {
+	kept := make([]string, 0, len(tickers))
+	for _, ticker := range tickers {
+		if keep(ticker) {
+			kept = append(kept, ticker)
+		}
+	}
+	return kept
 }
 
 func (b *books) confirmed(batch []string) {
@@ -96,6 +143,29 @@ func (b *books) confirmed(batch []string) {
 		// It can have ended while the command was on its way.
 		if _, want := b.want[ticker]; want {
 			b.have[ticker] = struct{}{}
+		} else {
+			b.ended[ticker] = struct{}{}
+		}
+	}
+}
+
+// takeEnded hands over at most `limit` ended markets, to be unsubscribed.
+func (b *books) takeEnded(limit int) []string {
+	batch := make([]string, 0, min(limit, len(b.ended)))
+	for ticker := range b.ended {
+		if len(batch) == limit {
+			break
+		}
+		batch = append(batch, ticker)
+		delete(b.ended, ticker)
+	}
+	return batch
+}
+
+func (b *books) putBackEnded(batch []string) {
+	for _, ticker := range batch {
+		if _, want := b.want[ticker]; !want {
+			b.ended[ticker] = struct{}{}
 		}
 	}
 }

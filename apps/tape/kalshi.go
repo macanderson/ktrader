@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -89,10 +90,40 @@ type market struct {
 	Ticker string `json:"ticker"`
 }
 
+// The wait between two requests of this process, whatever list they are for. A page costs
+// 10 of Kalshi's 200 tokens a second, which the bot needs too: at this pace two recorders
+// take under 30.
+const listSpacing = 700 * time.Millisecond
+
+// pacer gives out turns, `every` apart.
+type pacer struct {
+	every time.Duration
+
+	mu   sync.Mutex
+	next time.Time
+}
+
+// wait is false when ctx ended first.
+func (p *pacer) wait(ctx context.Context) bool {
+	p.mu.Lock()
+	turn := time.Now()
+	if p.next.After(turn) {
+		turn = p.next
+	}
+	p.next = turn.Add(p.every)
+	p.mu.Unlock()
+	return sleep(ctx, time.Until(turn))
+}
+
+type rest struct {
+	client *http.Client
+	url    string
+	pace   *pacer
+}
+
 // listMarkets hands every open market to `each`, a page at a time. `mve` is Kalshi's
-// `mve_filter`: "exclude" for regular markets, "only" for combos. `pace` is the wait
-// between pages: the budget of 200 tokens a second (10 a page) is shared with the bot.
-func listMarkets(ctx context.Context, client *http.Client, mve string, pace time.Duration, each func([]market)) error {
+// `mve_filter`: "exclude" for regular markets, "only" for combos.
+func (r rest) listMarkets(ctx context.Context, mve string, each func([]market)) error {
 	cursor := ""
 	for {
 		q := url.Values{"status": {"open"}, "limit": {"1000"}, "mve_filter": {mve}}
@@ -103,7 +134,7 @@ func listMarkets(ctx context.Context, client *http.Client, mve string, pace time
 			Markets []market `json:"markets"`
 			Cursor  string   `json:"cursor"`
 		}
-		if err := getJSON(ctx, client, restURL+"/markets?"+q.Encode(), &page); err != nil {
+		if err := r.getJSON(ctx, r.url+"/markets?"+q.Encode(), &page); err != nil {
 			return err
 		}
 		each(page.Markets)
@@ -111,23 +142,23 @@ func listMarkets(ctx context.Context, client *http.Client, mve string, pace time
 			return nil
 		}
 		cursor = page.Cursor
-		if !sleep(ctx, pace) {
-			return ctx.Err()
-		}
 	}
 }
 
-func getJSON(ctx context.Context, client *http.Client, address string, into any) error {
+func (r rest) getJSON(ctx context.Context, address string, into any) error {
 	var last error
 	for try := range 8 {
 		if try > 0 && !sleep(ctx, time.Duration(1<<min(try, 5))*time.Second) {
+			return ctx.Err()
+		}
+		if !r.pace.wait(ctx) {
 			return ctx.Err()
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
 			return err
 		}
-		res, err := client.Do(req)
+		res, err := r.client.Do(req)
 		if err != nil {
 			last = err
 			continue
