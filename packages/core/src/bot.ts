@@ -27,6 +27,8 @@ import type {
   RunMode,
   StopReason,
 } from "./orders"
+import { rulesOf, setProblem } from "./plan-legs"
+import type { SetPlan } from "./plan-legs"
 import type { Rule } from "./rule"
 import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
@@ -46,8 +48,8 @@ import type { Micros, Price, Qty } from "./units"
  */
 export type BotSide = "paper" | "real"
 
-/** The rule that a bot trades. `versionOf` in `strategy/catalog` finds the strategy version it belongs to. */
-export interface BotPlan {
+/** One rule. `versionOf` in `strategy/catalog` finds the strategy version it belongs to. */
+export interface RulePlan {
   kind: "rule"
   rule: Rule
   /**
@@ -60,8 +62,14 @@ export interface BotPlan {
   checksum: string | null
 }
 
+/**
+ * What a bot trades: one rule, or several side by side (`plan.ts`). Read it with
+ * `legsOf`, which gives the same answer for both.
+ */
+export type BotPlan = RulePlan | SetPlan
+
 /** A plan that trades this rule, in a run that does not count as proof. */
-export const planFor = (rule: Rule): BotPlan => ({
+export const planFor = (rule: Rule): RulePlan => ({
   kind: "rule",
   rule,
   counted: false,
@@ -69,11 +77,17 @@ export const planFor = (rule: Rule): BotPlan => ({
 })
 
 /** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
-export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE)
+export const defaultPlan = (): RulePlan => planFor(EVERY_MINUTE)
 
-/** The rule that a bot with these commands trades. */
-export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule =>
-  (plan ?? defaultPlan()).rule
+/** The rule that a bot with these commands trades. Of a set it is the first one, for whoever can show one rule only. */
+export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule => {
+  const [first] = rulesOf(plan ?? defaultPlan())
+  return first ?? EVERY_MINUTE
+}
+
+/** Whether the results of this plan are meant to count as proof. A set never does. */
+export const isCounted = (plan: BotPlan | null): boolean =>
+  plan?.kind === "rule" && plan.counted
 
 /**
  * Whether the owner's money settings size the trades of this control document.
@@ -84,7 +98,7 @@ export const usesMoney = ({
   mode,
   plan,
 }: Pick<BotControl, "mode" | "plan">): boolean =>
-  mode !== "demo" && !(plan ?? defaultPlan()).counted
+  mode !== "demo" && !isCounted(plan)
 
 /** The settings that size the trades. Null when the size in the rule does. */
 export const moneyOf = (
@@ -248,6 +262,7 @@ export function probeAnswers(rule: Rule): unknown[][] {
 /** Why a plan cannot be traded as it is. Null when it can. */
 export function planProblem(plan: BotPlan | null): string | null {
   if (plan === null) return "No strategy is chosen."
+  if (plan.kind === "set") return setProblem(plan.legs)
   if (!plan.counted) return null
   const checksum = checksumLike(plan.checksum ?? "", plan.rule)
   return plan.checksum === checksum

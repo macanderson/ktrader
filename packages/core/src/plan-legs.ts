@@ -1,0 +1,209 @@
+/**
+ * What a bot trades: one rule, or a set of rules side by side.
+ *
+ * A set has one leg for each strategy. A leg names its rule and the series of
+ * contracts that the rule trades, each with a share of the stake. All legs trade
+ * one account, so what one of them makes is there for the others at once.
+ *
+ * `legsOf` is the only way to read what a plan trades. A plan with one rule is
+ * one leg without a name on the series for whoever names none, with the whole
+ * stake: it trades exactly as it did before there were sets.
+ *
+ * A leg keeps its own memory, its own orders and its own position on a market.
+ * Its name is part of the id of every order it sends, so an order tells by itself
+ * which strategy made it.
+ */
+import type { BotPlan } from "./bot"
+import type { MarketSpec } from "./market"
+import type { Rule, RuleMarket } from "./rule"
+import { hashOf } from "./rules/hash"
+import { parseRule } from "./rules/schema"
+import { entrySize } from "./rules/signal"
+import type { EntrySizer } from "./rules/signal"
+import { CONTRACT } from "./units"
+
+/** One series of contracts that a leg trades. */
+export interface PlanMarket {
+  /** The exchange's ticker of the series. */
+  series: string
+  /** The share of the stake that the money settings give one trade. 1 is all of it, and more than 1 is allowed. */
+  share: number
+}
+
+/** One strategy of a set. */
+export interface PlanLeg {
+  /** Its name in the ids of its orders: 1 to 8 lower-case letters and digits, and no two legs of a set share one. */
+  id: string
+  rule: Rule
+  markets: PlanMarket[]
+}
+
+/** Several rules side by side. Its results never count as proof: a run that counts trades one frozen rule. */
+export interface SetPlan {
+  kind: "set"
+  legs: PlanLeg[]
+}
+
+/** The series that a rule trades when its plan names none, for each kind of market. */
+export type DefaultSeries = Readonly<Partial<Record<RuleMarket, string>>>
+
+/** A leg as the bot trades it. */
+export interface TradedLeg {
+  /** Null for the one rule of a plan without legs. Its orders name no leg. */
+  id: string | null
+  rule: Rule
+  markets: readonly PlanMarket[]
+}
+
+/** In place of a series: every series that the bot is shown. Only the leg of a single rule can have it. */
+export const EVERY_SERIES = "*"
+
+/**
+ * What a plan trades. A single rule trades the series that `defaults` names for
+ * its kind of market. Where they name none it trades every market of that kind
+ * that the bot is shown, as it did before plans named series.
+ */
+export function legsOf(plan: BotPlan, defaults: DefaultSeries): TradedLeg[] {
+  if (plan.kind === "set") return plan.legs
+  const series = defaults[plan.rule.market] ?? EVERY_SERIES
+  return [{ id: null, rule: plan.rule, markets: [{ series, share: 1 }] }]
+}
+
+/** Every rule of a plan, the first leg's first. */
+export const rulesOf = (plan: BotPlan): Rule[] =>
+  plan.kind === "set" ? plan.legs.map(({ rule }) => rule) : [plan.rule]
+
+/** Every series that a plan names, each once, in the order of the plan. Whoever shows the bot its markets has to follow these. */
+export const seriesOfPlan = (
+  plan: BotPlan,
+  defaults: DefaultSeries
+): string[] => [
+  ...new Set(
+    legsOf(plan, defaults).flatMap(({ markets }) =>
+      markets.flatMap(({ series }) => (series === EVERY_SERIES ? [] : [series]))
+    )
+  ),
+]
+
+/** The leg's entry for this market. Null when the leg does not trade it: another series, or another kind of market than its rule is for. */
+export const marketOf = (
+  { rule, markets }: Pick<TradedLeg, "rule" | "markets">,
+  { seriesTicker, kind }: Pick<MarketSpec, "seriesTicker" | "kind">
+): PlanMarket | null =>
+  kind === rule.market
+    ? (markets.find(
+        ({ series }) => series === EVERY_SERIES || series === seriesTicker
+      ) ?? null)
+    : null
+
+const LEG_ID = /^[a-z0-9]{1,8}$/
+
+/** Whether this can name a leg. It becomes part of an order id, which is short and takes few signs. */
+export const isLegId = (id: unknown): id is string =>
+  typeof id === "string" && LEG_ID.test(id)
+
+/** The first name of the form "s1", "s2" and so on that no leg has yet. */
+export function freeLegId(legs: readonly Pick<PlanLeg, "id">[]): string {
+  const taken = new Set(legs.map(({ id }) => id))
+  let n = 1
+  while (taken.has(`s${n}`)) n++
+  return `s${n}`
+}
+
+/** A ticker of a series as an exchange writes one: letters, digits and a few signs, without a blank. */
+const isSeries = (series: unknown): series is string =>
+  typeof series === "string" && /^[\w.:-]{1,64}$/.test(series)
+
+/** Why a set cannot be traded as it is, in one sentence. Null when it can. */
+export function setProblem(legs: readonly PlanLeg[]): string | null {
+  if (legs.length === 0) return "The set has no strategy. Add one."
+  const seen = new Set<string>()
+  for (const [index, { id, rule, markets }] of legs.entries()) {
+    const name = `Strategy ${index + 1}`
+    if (!isLegId(id))
+      return `${name} has a name that does not fit into an order. Use 1 to 8 lower-case letters and digits.`
+    if (seen.has(id))
+      return `Two strategies of the set are both named "${id}". Give each its own name.`
+    seen.add(id)
+    const parsed = parseRule(rule)
+    if (!parsed.ok) {
+      const [first] = parsed.problems
+      return `The rule of ${name.toLowerCase()} is not valid${first ? `: ${first.message}` : "."}`
+    }
+    if (markets.length === 0)
+      return `${name} names no series to trade. Add one.`
+    const series = new Set<string>()
+    for (const market of markets) {
+      if (!isSeries(market.series))
+        return `${name} names a series without a ticker. Choose the series it trades.`
+      if (series.has(market.series))
+        return `${name} names the series ${market.series} twice. Keep one of the two.`
+      series.add(market.series)
+      if (!Number.isFinite(market.share) || market.share <= 0)
+        return `${name} has no share above zero for ${market.series}. Set one: 1 is the whole stake.`
+    }
+  }
+  return null
+}
+
+/** A name for a set as it is: the same legs, rules, series and shares give the same name. */
+export const legsKey = (
+  legs: readonly Pick<PlanLeg, "id" | "rule" | "markets">[]
+): string =>
+  hashOf({
+    legs: legs.map(({ id, rule, markets }) => ({
+      id,
+      rule,
+      markets: markets.map(({ series, share }) => ({ series, share })),
+    })),
+  })
+
+/**
+ * The sizer of one leg on one market: what `sizeOf` gives, times the share, in
+ * whole contracts. Less than one contract buys nothing. With a share of 1 it is
+ * `sizeOf` itself, so a plan with one rule sizes as before.
+ *
+ * @param sizeOf Left out, the size that is written in the rule.
+ */
+export function shareSizer(
+  sizeOf: EntrySizer | undefined,
+  share: number
+): EntrySizer | undefined {
+  if (share === 1) return sizeOf
+  const whole = sizeOf ?? entrySize
+  return (rule, side, price, view) =>
+    // A hair above, so that a share that gives exactly three contracts does not give two.
+    Math.floor((whole(rule, side, price, view) * share) / CONTRACT + 1e-9) *
+    CONTRACT
+}
+
+/** Where the memory of a leg's rule on one market is kept. Without a leg it is the ticker, as it always was. */
+export const ruleKey = (legId: string | null, ticker: string): string =>
+  legId === null ? ticker : `${legId}|${ticker}`
+
+/** The market that a key of `ruleKey` is about. */
+export const tickerOfRuleKey = (key: string): string =>
+  key.slice(key.indexOf("|") + 1)
+
+/** What stands before the market in the ids of a leg's orders: the run, and the leg when it has a name. */
+export const orderPrefix = (runId: string, legId: string | null): string =>
+  legId === null ? runId : `${runId}-${legId}`
+
+/**
+ * The leg that sent an order, read off the order's own id. Null for an order of a
+ * plan with one rule, and for one that this run did not send.
+ */
+export function legIdOf(
+  clientId: string,
+  runId: string,
+  ticker: string
+): string | null {
+  if (!clientId.startsWith(`${runId}-`)) return null
+  const rest = clientId.slice(runId.length + 1)
+  // The same way an order id writes a ticker.
+  const market = ticker.replaceAll(".", "_")
+  if (rest.startsWith(`${market}-`)) return null
+  const at = rest.indexOf(`-${market}-`)
+  const id = at < 0 ? null : rest.slice(0, at)
+  return isLegId(id) ? id : null
+}
