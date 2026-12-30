@@ -90,6 +90,16 @@ export const ask = (text, more = {}) =>
     message: { content: text },
     ...more,
   })
+/** What somebody sent while a turn was running. */
+export const queued = (text, kind) =>
+  line({
+    type: "attachment",
+    attachment: {
+      type: "queued_command",
+      prompt: [{ type: "text", text }],
+      origin: { kind },
+    },
+  })
 export const say = (text, stop = "end_turn", more = {}) =>
   line({
     type: "assistant",

@@ -4,25 +4,33 @@ Any session can end at any second, because its account has no usage left, its ma
 gone or its context is full. Another account then goes on. The owner says one sentence,
 "Resume delivering Ktrader autonomously", in any session with a ktrader repository.
 
-`node scripts/progress.mjs` without a command lists the commands.
+`node scripts/progress.mjs` without a command lists the commands. The top of
+`scripts/progress.mjs` says which file does what.
 
 ## Save
 
-- One background process per machine, the saver, saves every session of that machine every
-  150 seconds. A push may take 90 seconds, so two saves are never 4 minutes apart.
+- One background process per machine, the saver, saves each session of that machine every
+  150 seconds, up to four at the same time. What GitHub has is less than 4 minutes old as
+  long as a save takes less than 90 seconds. When it is older, `check` and the hooks say so.
 - A save is one commit on the branch `progress/<session>` of the private
-  macanderson/ktrader-data. It replaces the one before.
+  macanderson/ktrader-data. It replaces the one before. A bundle that did not change is
+  not sent again.
 
-| File          | What it holds                                                                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `status.json` | State, time, and each folder with its branch, last commit and files. `state` is `working`, `waiting` (its turn is over), `limit` or `error`     |
-| `progress.md` | What the owner asked, the last words of the session and of its subagents, and its own summary from before the last compaction                   |
-| `<n>.bundle`  | Per folder, everything GitHub lacks: unpushed commits, and on top one commit with all changed and new files. `git fetch <file> refs/heads/save` |
+| File          | What it holds                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status.json` | State, time, and each folder with its branch, last commit and files. `state` is `working`, `waiting` (its turn is over), `limit` or `error`               |
+| `progress.md` | What the owner asked, the last words of the session and of its subagents, and its own summary from before the last compaction                             |
+| `<n>.bundle`  | What GitHub lacks of one folder: unpushed commits, and on top one commit with all changed and new files. Or one branch that no folder shows, or one stash |
 
+- In the cloud, a save holds every ktrader clone and worktree of the machine. On a computer
+  it holds those that the session worked in, going by its commands and edits, and the
+  branches and stashes of these clones that changed since the session began.
 - A save never goes to macanderson/ktrader, because that is public. Not in it: ignored
-  files, `.env` files, files with a key in them, files above 10 MB. The save names those of
-  the last two kinds. A file is not lost only because it is left out: push its branch.
+  files, files that hold secrets by their name, files above 10 MB, and more than 30 MB of one
+  folder. A key is cut out of a file. A commit with a secret stays behind, and its files go
+  without it. The save names what it left out. `scripts/progress/keys.mjs` has the rules.
 - Nothing in a folder changes when it is saved.
+- A clone of a clone on the same machine is not seen: clone from GitHub, or use a worktree.
 - The owner's computer has a second job of its own that copies every ktrader folder there:
   `HOW.md` on the branch `handoff` of ktrader-data.
 
@@ -32,23 +40,26 @@ gone or its context is full. Another account then goes on. The owner says one se
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | On a computer, or in the cloud with one repository | `.claude/settings.json`: hooks at the start, at each prompt and after each tool. They start it again too |
 | In the cloud with several repositories             | The agent, with `node scripts/progress.mjs start`. Claude Code reads no hooks of a repository there      |
-| The same, after its machine was paused             | The next commit: `start` writes a `post-commit` hook into the clones of that machine                     |
+| The same, after its machine was paused             | The next commit: `start` and `take` write a `post-commit` hook into the clones of that machine           |
 
-A cloud session needs write access to macanderson/ktrader-data. Without it `start` fails and
-says so, and the hooks repeat it every 4 minutes.
+The same hooks tell the agent when its saves fail, every 4 minutes, and once when another
+session took over its work. A cloud session needs write access to macanderson/ktrader-data.
+Without it `start` fails and says so.
 
 ## Resume
 
 - `list` reads the saves, the open pull requests with their checks, the branches without
   one, the notes on `handoff`, the copies from the owner's computer and the issues. It joins
-  what belongs together into lanes, so that two sessions never share a branch.
-- A lane is busy for 20 minutes after its last change. It is free at once when the account
-  that worked on it has no usage left.
+  what belongs together into lanes, so that two sessions never share a branch: all sessions
+  that have the same branch are one lane, and so are a session and the one that took it over.
+- A lane is busy for 20 minutes after its last change, and for as long as the session that
+  took it works. It is free at once when the account that worked on it has no usage left.
 - `take` claims it on the branch `claims/<lane>` with a push that GitHub refuses when
-  somebody else claimed it since. Then it puts each saved folder back into a folder of its
-  own below `~/ktrader-work`, with the unsaved files unsaved again, and writes `BRIEF.md`.
-- `done` and `free` give it back. A lane that is done shows up again only when something in
-  it changes.
+  somebody else claimed it since. Then it puts each saved part back below `~/ktrader-work`:
+  a folder with its unsaved files unsaved again, a merge as a merge, a branch as a branch, a
+  stash as a stash. `BRIEF.md` there says where all of it is, and what could not be put back.
+- `done` and `free` give it back. Only the session that has a lane can do that. `done`
+  settles what was in the lane when it was taken. Each part shows up again when it changes.
 - `.claude/skills/resume-ktrader` is what the sentence starts.
   `.claude/workflows/deliver-ktrader.js` finishes lanes: one agent works, another one
   reviews, a third fixes and merges.

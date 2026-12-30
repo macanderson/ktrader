@@ -98,6 +98,12 @@ export class Transcript {
     } catch {
       return
     }
+    // What the owner writes while a turn runs is not a line of its own kind.
+    if (entry?.attachment?.type === "queued_command") {
+      const { prompt, origin, isMeta } = entry.attachment
+      entry = { ...entry, type: "user", message: { content: prompt } }
+      Object.assign(entry, { origin, isMeta })
+    }
     if (entry?.type !== "user" && entry?.type !== "assistant") return
     if (entry.cwd) this.folders.add(entry.cwd)
     this.startedAt = Math.min(

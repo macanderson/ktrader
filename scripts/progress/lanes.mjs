@@ -217,7 +217,9 @@ export function lanesOf(facts, now) {
   for (const note of notes) {
     if (ENDED.test(note.status) || now - note.changedAt > 14 * DAY) continue
     if (settledBy(`note:${note.name}`, note.changedAt)) continue
-    const top = note.where || note.text.slice(0, 2000)
+    // Its head says whose it is. Below that a note names other sessions too.
+    const [head] = note.text.split("\n## ")
+    const top = note.where || head.slice(0, 2000)
     const key = [...byBranch.keys()].find((branch) =>
       top.includes(branch.slice(branch.indexOf(":") + 1))
     )
@@ -233,7 +235,7 @@ export function lanesOf(facts, now) {
         })
       )
     const made =
-      lanes.find((l) => l.saves.some((s) => note.text.includes(s.session))) ??
+      lanes.find((l) => l.saves.some((s) => head.includes(s.session))) ??
       byBranch.get(key || `${after?.repo}:${after?.branch}`) ??
       lane(`note-${safe(note.name)}`, {
         kind: "note",

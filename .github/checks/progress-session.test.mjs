@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url"
 import * as world from "./progress-world.mjs"
 
 const { KEY, SESSION, ask, clone, commit, git, home, program } = world
-const { say, settings, top, use, write } = world
+const { queued, say, settings, top, use, write } = world
 const { list, open } = await import("../../scripts/progress/lanes.mjs")
 const { giveBack, take } = await import("../../scripts/progress/take.mjs")
 const { withoutKeys } = await import("../../scripts/progress/keys.mjs")
@@ -34,6 +34,8 @@ describe("the words of a session", () => {
       ask("Build it") +
         ask("harness text", { isMeta: true }) +
         ask("<task-notification>done</task-notification>") +
+        queued("Merge it too", "human") +
+        queued("a report of a subagent", "peer") +
         ask([{ type: "tool_result", content: "SECRET RESULT" }]) +
         ask("a summary", { isCompactSummary: true }) +
         say("I build it", "tool_use") +
@@ -41,12 +43,13 @@ describe("the words of a session", () => {
     )
     const session = new Session(path)
     const first = session.read(Date.now())
-    assert.equal(first.title, "Build it")
+    assert.equal(first.title, "Merge it too")
+    assert.match(first.text, /Build it[\s\S]*Merge it too/)
     assert.equal(first.state, "working")
     assert.match(first.text, /I build it[\s\S]*a summary/)
     assert.doesNotMatch(
       first.text,
-      /SECRET RESULT|harness text|task-notification/
+      /SECRET RESULT|harness text|task-notification|report of a subagent/
     )
 
     // A line that is half written is read when the rest is there.

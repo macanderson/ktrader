@@ -138,7 +138,7 @@ export async function readNotes(store) {
       return {
         name: file.slice("notes/".length, -".md".length),
         status: field("Status"),
-        where: field("Branch"),
+        where: field("Branch(?:es)?"),
         text,
         changedAt: changed.get(file) ?? 0,
       }

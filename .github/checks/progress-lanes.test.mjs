@@ -347,6 +347,30 @@ describe("the lanes", () => {
     assert.match(list({ ...more, ...state }), /#1\]\(u\): the owner decides/)
   })
 
+  it("have the notes that name their session at the top, not those that mention it below", () => {
+    const note = (name, text) => ({
+      ...{ name, status: "working", where: "", text },
+      changedAt: NOW - 3600_000,
+    })
+    const lanes = lanesOf(
+      facts({
+        saves: [save("session_1", { folders: [folder("claude/a")] })],
+        notes: [
+          note("mine", "# mine\nWorktree: session_1\n\n## Done\n"),
+          note("other", "# other\nStatus: working\n\n## Next\nAsk session_1\n"),
+        ],
+      }),
+      NOW
+    )
+    assert.deepEqual(
+      lanes.map((l) => [l.id, l.notes.map((n) => n.name)]),
+      [
+        ["session_1", ["mine"]],
+        ["note-other", ["other"]],
+      ]
+    )
+  })
+
   it("have a name of their own for each branch", () => {
     const branch = (name) => ({ name, title: name, ahead: 1, changedAt: NOW })
     const lanes = lanesOf(
