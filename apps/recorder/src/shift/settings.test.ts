@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { COINS, FAMILIES, INDEX_IDS } from "../families"
+import { COINS, FIRST_FAMILIES, INDEX_IDS } from "../families"
 import { readShiftSettings } from "./settings"
 
 describe("what a shift records", () => {
   it("is what the recorder on a server records, when nothing is set", () => {
     const settings = readShiftSettings({})
     expect(settings).toEqual({
-      families: [...FAMILIES],
+      families: [...FIRST_FAMILIES],
       extraFamilies: [],
       coins: COINS,
       indexIds: INDEX_IDS,
@@ -59,7 +59,7 @@ describe("what a shift records", () => {
       RECORDER_NOTIFY_URL: "ftp://hooks.example",
     })
     expect(settings).toMatchObject({
-      families: [...FAMILIES],
+      families: [...FIRST_FAMILIES],
       indexIds: INDEX_IDS,
       verifyMs: 300_000,
       notifyUrl: null,

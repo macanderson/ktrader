@@ -24,7 +24,7 @@ import {
 import type { Frame } from "@ktrader/kalshi/wire"
 
 import { familyOf } from "./families"
-import { SECOND, tickerOf } from "./format"
+import { HOUR, SECOND, tickerOf } from "./format"
 import type { GapCause, Line, Raw } from "./format"
 import { Gaps, WHOLE } from "./gaps"
 import { restartGapId } from "./journal"
@@ -92,6 +92,11 @@ const ASK_EVERY = 5 * SECOND
 /** Books that stay missing this long mean the connection is of no use. */
 const GIVE_UP = 30 * SECOND
 const RESTART_AT_MOST_EVERY = 60 * SECOND
+/**
+ * A family whose books stay missing while others arrive gets a new connection
+ * this often at most. Each one costs every other family a gap.
+ */
+const RESTART_FOR_ONE_EVERY = HOUR
 /** After a book that differs, changes are counted this long. */
 const COUNT_AFTER = SECOND
 
@@ -110,6 +115,8 @@ export class ContractRecorder {
   private askedTs = -Infinity
   private missingSince: number | null = null
   private restartedTs = -Infinity
+  /** When a new connection was last made because of a family's missing books. */
+  private readonly restartedFor = new Map<string, number>()
   private verifiedTs: number
 
   constructor(private readonly options: ContractOptions) {
@@ -425,9 +432,11 @@ export class ContractRecorder {
     this.missingSince ??= now
     if (
       now - this.missingSince >= GIVE_UP &&
-      now - this.restartedTs >= RESTART_AT_MOST_EVERY
+      now - this.restartedTs >= RESTART_AT_MOST_EVERY &&
+      this.mayRestartFor(missing, now)
     ) {
       this.restartedTs = now
+      for (const ticker of missing) this.restartedFor.set(familyOf(ticker), now)
       this.missingSince = null
       log(
         "warn",
@@ -498,6 +507,21 @@ export class ContractRecorder {
           link.hasBook(market.ticker)
       )
       .map(({ ticker }) => ticker)
+  }
+
+  /** Whether a new connection may bring these books. No when it just failed to, while other books arrive. */
+  private mayRestartFor(missing: readonly string[], now: number): boolean {
+    const othersArrive = [...this.markets.values()].some(
+      (market) => market.book && this.matters(market, now)
+    )
+    return (
+      !othersArrive ||
+      missing.some(
+        (ticker) =>
+          now - (this.restartedFor.get(familyOf(ticker)) ?? -Infinity) >=
+          RESTART_FOR_ONE_EVERY
+      )
+    )
   }
 
   private askAgain(now: number): void {
