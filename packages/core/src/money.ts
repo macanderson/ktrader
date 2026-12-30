@@ -420,7 +420,12 @@ export interface StakeShares {
  * A new way to size is a new field here. What a field means never changes.
  */
 export interface SizeChoices {
-  /** To the hundredth of a contract, and one hundredth at least, also where the size in the rule trades. Absent: whole contracts, and a stake below one contract buys nothing. */
+  /**
+   * To the hundredth of a contract, and one hundredth at least, also where the size in
+   * the rule trades. Cash that does not cover an order buys the part that it covers.
+   * Absent: whole contracts, a stake below one contract buys nothing, and the size in a
+   * rule is bought whole or not at all.
+   */
   hundredths?: true
   /** A Kelly stake follows the measured edge the way the money settings say. Absent: it never does. */
   followsEdge?: true

@@ -3263,8 +3263,9 @@ export class Trader {
         }
         const command = isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
+        // Before hundredths, an order that the cash did not cover was refused. A run from then goes on that way.
         const afforded =
-          !opensNothing && isAlone
+          !opensNothing && isAlone && sizes.hundredths
             ? this.afford(look, view, command)
             : { command, short: null }
         const { request } = afforded.command
@@ -4480,9 +4481,9 @@ export class Trader {
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
       strategy: run ? bodyHash(run.rule) : null,
       ...(run?.legs && { legs: this.legsStatus(saved, run, now) }),
-      // The size in the rule trades in a run that counts, and that one never changed.
+      // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
-        !run.counted &&
+        !(run.counted && run.rule.size.kind === "contracts") &&
         hasOldSizes(sizesOf(run)) && { oldSizes: true }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
