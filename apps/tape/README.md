@@ -56,7 +56,7 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
 | `TAPE_BUCKET`, `AWS_REGION`               | required | Where files go                                                                                 |
 | `TAPE_NODE`                               | required | Name of this machine in the path                                                               |
 | `TAPE_DIR`                                | required | Folder for files until the bucket has them                                                     |
-| `TAPE_BOOK_CONNECTIONS`                   | 16       | Connections that share the books. A change moves markets between them                          |
+| `TAPE_BOOK_CONNECTIONS`                   | 32       | Connections that share the books. A change moves markets between them                          |
 | `TAPE_COMBOS`                             | on       | `false` leaves combos out                                                                      |
 | `TAPE_INDEX_IDS`                          | none     | Index names, separated by commas, or `all`                                                     |
 | `TAPE_PYTH`                               | off      | `true` records the `pyth` stream. Kalshi sells that feed: $1,000 a month after seven free days |
@@ -75,6 +75,10 @@ five of ten minutes (`terraform/README.md`).
   through one gate, 200 ms apart, also when a cut has ended all of them at once.
 - A market leaves only when the news says `determined` or `settled`, never because a list
   lacks it. It is then taken out of the subscription, which holds at most 500,000.
+- Kalshi had 6.8 million open markets on 30 December 2026, nearly all of them combos. 32
+  connections have room for 16 million, and `/health/complete` answers 503 when one is 90%
+  full. Kalshi allows 200 connections for all machines of the account together. A start needs
+  about 85 minutes to list every combo, and 4 minutes for all other markets.
 - A market that ended while the news connection was down stays wanted until a restart.
 - Recordings are Kalshi's data. They never go into this repository or to a customer.
 - They hold Bitcoin's markets of the weeks that are held back for the sealed-weeks test, the

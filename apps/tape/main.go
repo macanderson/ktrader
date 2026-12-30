@@ -58,7 +58,7 @@ func readSettings(env func(string) string) (settings, error) {
 	}
 	s := settings{
 		bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), node: need("TAPE_NODE"), dir: need("TAPE_DIR"),
-		books: number("TAPE_BOOK_CONNECTIONS", 16, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
+		books: number("TAPE_BOOK_CONNECTIONS", 32, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
 		// The Pyth feed costs money, so nobody gets it by leaving the setting out.
 		combos: env("TAPE_COMBOS") != "false", pyth: env("TAPE_PYTH") == "true",
 	}

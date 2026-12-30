@@ -15,6 +15,8 @@ const (
 	longestQuiet = 3 * time.Minute
 	// The share of the listed markets that must have a book, in percent.
 	leastBooks = 90
+	// Kalshi takes this many markets on one connection. It turns down every one after that.
+	mostBooks = 500_000
 )
 
 // stalls is what stops a recording although every line is connected. It passes by itself or
@@ -40,11 +42,16 @@ func stalls(now, started time.Time, h health) (problems []string) {
 }
 
 // refusals is what Kalshi does not give this key. Waiting does not help, so it has an alarm
-// of its own: it must not hide a later stop.
+// of its own: it must not hide a later stop. A connection that is nearly full comes before that.
 func refusals(h health) (missing []string) {
 	for _, l := range h.Lines {
 		if l.ChannelRefused {
 			missing = append(missing, l.Name+" was refused by Kalshi")
+		}
+	}
+	for _, l := range h.Lines {
+		if l.Want*10 > mostBooks*9 {
+			missing = append(missing, fmt.Sprintf("%s is nearly full with %d markets: raise TAPE_BOOK_CONNECTIONS", l.Name, l.Want))
 		}
 	}
 	// A market that just ended is refused now and then. Many at once are not that.
