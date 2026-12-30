@@ -112,3 +112,11 @@ export const SHORT_OF_CASH = "The cash does not pay for this order."
 /** Whether an order was refused because the cash did not pay for it. That says nothing about the order itself: with the cash that is there, it can go again. */
 export const isShortOfCash = (error: string | null): boolean =>
   error !== null && error.startsWith(SHORT_OF_CASH)
+
+/** How the error of an order begins that was refused because the market does not take its size. A gateway puts it in front of what the exchange said. */
+export const WRONG_SIZE =
+  "This market does not take an order of this size. Some markets trade whole contracts only."
+
+/** Whether an order was refused because of its size. One with a part of a contract can go again without that part. */
+export const isWrongSize = (error: string | null): boolean =>
+  error !== null && error.startsWith(WRONG_SIZE)

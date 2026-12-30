@@ -6,7 +6,13 @@
  * Kalshi runs several exchanges side by side. A market is on the one that its
  * `shard` names, and an order there spends the money that lies there.
  */
-import { isValidPrice, paidFor, PRICE_ONE, tradeFee } from "@ktrader/core"
+import {
+  CONTRACT,
+  isValidPrice,
+  paidFor,
+  PRICE_ONE,
+  tradeFee,
+} from "@ktrader/core"
 import type {
   BookSide,
   Ending,
@@ -158,6 +164,8 @@ type Levels = Map<Price, Qty>
 
 export class MemoryExchange {
   readonly markets = new Map<string, MarketSpec>()
+  /** The markets that take whole contracts only. Nothing in a market's answer names them: an order learns it from its refusal. */
+  readonly wholeOnly = new Set<string>()
   readonly prints: Print[] = []
   readonly groups = new Map<string, MockGroup>()
   /** `trading`: cancels still work. `exchange`: nothing does. */
@@ -337,7 +345,8 @@ export class MemoryExchange {
       throw new Refusal(400, "EXPIRED_TIMESTAMP")
     if (!isValidPrice(input.price, market.bands))
       throw new Refusal(400, "invalid_price")
-    if (!Number.isInteger(qty) || qty <= 0)
+    const step = this.wholeOnly.has(market.ticker) ? CONTRACT : 1
+    if (!Number.isInteger(qty / step) || qty <= 0)
       throw new Refusal(400, "invalid_order_size")
   }
 
