@@ -200,79 +200,124 @@ function newestLine({ fading, window }: Checks): CheckLine {
   }
 }
 
-/** A rule whose fills got harder: what it still makes, set against what it makes as it is. */
-function harderLine(
-  line: Pick<CheckLine, "id" | "name">,
-  /** "With every order a second later", to begin a sentence with. */
-  when: string,
-  how: string,
-  { net }: BacktestStats,
-  real: BacktestStats
-): CheckLine {
-  const asItIs = `As it is, it ${madeEach(real.net)}.`
-  if (net <= 0)
+/** "That leaves 83% of its profit." Rounded down, so that "less than half" never stands next to "50%". */
+const leftOf = (kept: number): string =>
+  kept >= 1
+    ? "That is no less than its profit as it is."
+    : `That leaves ${Math.floor(kept * 100 + 1e-9)}% of its profit.`
+
+function laterLine({ later, real }: Checks): CheckLine {
+  const wait = later.ms === 1_000 ? "a second" : delay(later.ms)
+  const line = { id: "later", name: `Orders ${wait} later` }
+  const when = `With every order ${wait} later`
+  const { stats, missed } = later
+  const arrived = `Every order reached the exchange ${wait} later than in the result.`
+  if (stats.trades === 0 && missed.orders === 0)
     return {
       ...line,
       answer: "fails",
-      title: `${when} the rule made no money`,
-      detail: `${how} ${asItIs}`,
+      title: `${when} the rule made no trade`,
+      detail: `${arrived.slice(0, -1)}, and none of them filled. What the rule makes depends on being that fast.`,
     }
+
+  // Bars have one price each, so they cannot show a price that is gone a second later.
+  const gone =
+    missed.orders === 0
+      ? []
+      : [
+          `An order to get in that allows no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more, and the rule looked again later. That happened to ${counted(missed.orders, "order", "orders")}. Bought at the price seen and held to the result, ${missed.orders === 1 ? "it" : "they"} would have ${madeEach(missed.paper / missed.qty)}.`,
+        ]
+  const then =
+    stats.trades === 0
+      ? "Then the rule made no trade."
+      : `Then the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`
+  const asItIs = `As it is, it ${madeEach(real.net)} in ${counted(real.trades, "trade", "trades")}.`
+  const detail = [arrived, ...gone, then, asItIs].join(" ")
+  const hardCase =
+    "This is the hard case. The data shows that a price moved, not when, and here every such move counts as one that came before the order. Live, part of these orders still fill. How many, this data cannot say."
+
   // A rule that loses as it is has nothing to keep.
-  if (real.net <= 0)
+  if (real.pnl <= 0)
+    return stats.pnl > 0
+      ? {
+          ...line,
+          answer: "holds",
+          title: `${when} the rule made money`,
+          detail,
+        }
+      : {
+          ...line,
+          answer: "fails",
+          title: `${when} the rule made no money`,
+          detail,
+        }
+  if (stats.pnl <= 0)
+    return missed.orders > 0
+      ? {
+          ...line,
+          answer: "open",
+          title: `All of the profit depends on orders whose price can be gone ${wait} later`,
+          detail: `${detail} ${hardCase}`,
+        }
+      : {
+          ...line,
+          answer: "fails",
+          title: `${when} the rule made no money`,
+          detail,
+        }
+  const kept = stats.pnl / real.pnl
+  const left = `${detail} ${leftOf(kept)}`
+  if (kept >= KEPT)
     return {
       ...line,
       answer: "holds",
-      title: `${when} the rule made money`,
-      detail: `${how} ${asItIs}`,
+      title: `${when} the rule still made money`,
+      detail: left,
     }
-  const kept = net / real.net
-  // Rounded down, so that "less than half" never stands next to "50%".
-  const share = Math.floor(kept * 100 + 1e-9)
-  const detail = `${how} ${asItIs} That leaves ${share}% of what a contract makes.`
-  return kept >= KEPT
+  return missed.orders > 0
     ? {
         ...line,
-        answer: "holds",
-        title: `${when} the rule still made money`,
-        detail,
+        answer: "open",
+        title: `More than half of the profit depends on orders whose price can be gone ${wait} later`,
+        detail: `${left} ${hardCase}`,
       }
     : {
         ...line,
         answer: "open",
         title: `${when} the rule made less than half of what it makes`,
-        detail,
+        detail: left,
       }
-}
-
-function laterLine({ later, real }: Checks): CheckLine {
-  const wait = later.ms === 1_000 ? "a second" : delay(later.ms)
-  const line = { id: "later", name: `Orders ${wait} later` }
-  const { stats } = later
-  if (stats.trades === 0)
-    return {
-      ...line,
-      answer: "fails",
-      title: `With every order ${wait} later the rule made no trade`,
-      detail: `Every order reached the exchange ${wait} later than in the result, and none of them filled. What the rule makes depends on being that fast.`,
-    }
-  return harderLine(
-    line,
-    `With every order ${wait} later`,
-    `Every order reached the exchange ${wait} later than in the result. Then the rule ${madeEach(stats.net)} in ${counted(stats.trades, "trade", "trades")}.`,
-    stats,
-    real
-  )
 }
 
 function worseLine({ worse, real }: Checks): CheckLine {
   const by = cents(worse.by)
-  return harderLine(
-    { id: "worse", name: `Fills ${by} worse` },
-    `With every fill ${by} worse`,
-    `The same trades, each bought for ${by} more and, where it got out before the result, sold for ${by} less. Then the rule ${madeEach(worse.stats.net)}.`,
-    worse.stats,
-    real
-  )
+  const line = { id: "worse", name: `Fills ${by} worse` }
+  const when = `With every fill ${by} worse`
+  const { stats } = worse
+  const detail = `The same trades, each bought for ${by} more and, where it got out before the result, sold for ${by} less. Then the rule ${madeEach(stats.net)}. As it is, it ${madeEach(real.net)}.`
+  if (stats.pnl <= 0)
+    return {
+      ...line,
+      answer: "fails",
+      title: `${when} the rule made no money`,
+      detail,
+    }
+  // The same trades for a cent more each: a rule that loses as it is loses more.
+  const kept = real.pnl > 0 ? stats.pnl / real.pnl : 1
+  const left = `${detail} ${leftOf(kept)}`
+  return kept >= KEPT
+    ? {
+        ...line,
+        answer: "holds",
+        title: `${when} the rule still made money`,
+        detail: left,
+      }
+    : {
+        ...line,
+        answer: "open",
+        title: `${when} the rule made less than half of what it makes`,
+        detail: left,
+      }
 }
 
 /** One line for each question. None for a rule that never traded: there is nothing to ask about. */

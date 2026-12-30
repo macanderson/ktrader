@@ -16,6 +16,7 @@ import {
   edgeOverTime,
   everyTrade,
   fadingOf,
+  laterFills,
   luckOf,
   readsSignals,
   replayOn,
@@ -30,6 +31,7 @@ import {
 import type { Draws } from "./robust"
 import { summarize, tallyDays } from "./stats"
 import { barsFrom, CLOSE, fairMarkets, OPEN, ruleWith } from "./testing"
+import type { Row } from "./testing"
 
 const DAY = 86_400_000
 const NEVER = Number.MAX_SAFE_INTEGER
@@ -878,6 +880,239 @@ describe("withLaterFills", () => {
   })
 })
 
+describe("laterFills", () => {
+  /** One market a day in which YES costs 48¢ to 50¢ for the first minute, and what is given after it. */
+  const moving = (then: Row, changes: Partial<MarketBars> = {}): MarketBars[] =>
+    Array.from({ length: 3 }, (_, day) =>
+      barsFrom([[48, 50], ...Array.from({ length: 14 }, () => then)], {
+        ticker: `TEST-${day}`,
+        openTs: OPEN + day * DAY,
+        ...changes,
+      })
+    )
+  const NOTHING_MISSED = { orders: 0, qty: 0, paper: 0 }
+  const paid = (trades: readonly BacktestTrade[]) =>
+    trades.map(({ entryPrice, pnl }) => [entryPrice, pnl])
+  /** The run a second later as the replay has it: every order fills. */
+  const plainly = (input: BacktestInput) => everyTrade(withLaterFills(input))
+
+  it("buys nothing with an order that allows no more than the price it saw, once that price is gone", () => {
+    // YES costs 50¢ when the rule decides and 55¢ a minute later.
+    const input = inputOf(ruleWith(), moving([53, 55]))
+    // On a line between the two prices a second is next to nothing: the replay fills at 50¢.
+    expect(paid(everyTrade(input))).toEqual([
+      [5_000, WIN],
+      [5_000, WIN],
+      [5_000, WIN],
+    ])
+    expect(paid(plainly(input))).toEqual(paid(everyTrade(input)))
+    // Here the three orders find nothing at 50¢. A minute later the rule sees
+    // that it holds nothing, and at its next look it pays the 55¢ that stay.
+    const { trades, missed } = laterFills(input)
+    expect(missed).toEqual({ orders: 3, qty: 3 * CONTRACT, paper: 3 * WIN })
+    expect(trades.map(({ entryPrice }) => entryPrice)).toEqual([
+      5_500, 5_500, 5_500,
+    ])
+    expect(trades.map(({ entryTs }) => entryTs - OPEN)).toEqual([
+      3 * 60_000 + 1_250,
+      DAY + 3 * 60_000 + 1_250,
+      2 * DAY + 3 * 60_000 + 1_250,
+    ])
+  })
+
+  it("never buys while the price keeps running away from it", () => {
+    // Five cents more every minute, from 50¢ up to 95¢. The rule pays 90¢ at most.
+    const running = Array.from({ length: 3 }, (_, day) =>
+      barsFrom(
+        Array.from({ length: 15 }, (_, bar) => {
+          const ask = Math.min(95, 50 + 5 * bar)
+          return [ask - 2, ask] as const
+        }),
+        { ticker: `TEST-${day}`, openTs: OPEN + day * DAY }
+      )
+    )
+    const input = inputOf(ruleWith(), running)
+    expect(plainly(input).map(({ entryPrice }) => entryPrice)).toEqual([
+      5_000, 5_000, 5_000,
+    ])
+    const { trades, missed } = laterFills(input)
+    expect(trades).toEqual([])
+    // An order every other minute, at 50¢, 60¢ and so on up to 90¢: five in each market.
+    expect(missed).toMatchObject({ orders: 15, qty: 15 * CONTRACT })
+    // Each of them would have won. At 50¢ that is 48.25¢ after the fee, at 90¢ still more than 9¢.
+    expect(missed.paper).toBeGreaterThan(15 * 90_000)
+    expect(missed.paper).toBeLessThan(15 * WIN)
+  })
+
+  it("says what the missed orders would have made, won or lost", () => {
+    const lost = inputOf(ruleWith(), moving([53, 55], { result: "no" }))
+    expect(laterFills(lost).missed).toEqual({
+      orders: 3,
+      qty: 3 * CONTRACT,
+      paper: 3 * LOSS,
+    })
+    const five = ruleWith({ size: { kind: "contracts", contracts: 5 } })
+    const larger = inputOf(five, moving([53, 55]))
+    const asItIs = everyTrade(larger)
+    expect(asItIs.map(({ qty }) => qty)).toEqual([500, 500, 500])
+    // Just what the same orders make in the run that fills them at the price they saw.
+    expect(laterFills(larger).missed).toEqual({
+      orders: 3,
+      qty: 1_500,
+      paper: asItIs.reduce((sum, { pnl }) => sum + pnl, 0),
+    })
+  })
+
+  it("fills the order when its price stayed or came back", () => {
+    for (const then of [
+      [48, 50],
+      [43, 45],
+    ] as const) {
+      const input = inputOf(ruleWith(), moving(then))
+      const { trades, missed } = laterFills(input)
+      expect(trades).toHaveLength(3)
+      expect(trades).toEqual(plainly(input))
+      expect(missed).toEqual(NOTHING_MISSED)
+    }
+  })
+
+  it("fills an order that has room for a step, wherever the price went", () => {
+    const withRoom = ruleWith({ order: { kind: "take", maxSlippage: 1 } })
+    const input = inputOf(withRoom, moving([73, 75]))
+    const { trades, missed } = laterFills(input)
+    expect(trades).toHaveLength(3)
+    expect(trades).toEqual(plainly(input))
+    expect(missed).toEqual(NOTHING_MISSED)
+  })
+
+  it("counts a price as gone when nobody is left to sell", () => {
+    const input = inputOf(ruleWith(), moving([98, 0]))
+    expect(laterFills(input)).toEqual({
+      trades: [],
+      missed: { orders: 3, qty: 3 * CONTRACT, paper: 3 * WIN },
+    })
+  })
+
+  it("has nothing to say about the last price of a market", () => {
+    // The rule may only buy in the last minute, and no bar comes after that one.
+    const lastMinute = ruleWith({
+      filters: { secondsLeft: { min: 0, max: 60 } },
+    })
+    const input = inputOf(lastMinute, moving([53, 55]))
+    const { trades, missed } = laterFills(input)
+    expect(trades).toEqual(plainly(input))
+    expect(missed).toEqual(NOTHING_MISSED)
+  })
+
+  it("does the same for the side that buys NO", () => {
+    const buysNo = ruleWith({ entry: { kind: "always", side: "no" } })
+    // NO costs 52¢ when the rule decides. The bid for YES falls, so NO costs 57¢ a minute later.
+    const dearer = inputOf(buysNo, moving([43, 45]))
+    const asItIs = everyTrade(dearer)
+    expect(asItIs.map(({ side, entryPrice }) => [side, entryPrice])).toEqual([
+      ["no", 5_200],
+      ["no", 5_200],
+      ["no", 5_200],
+    ])
+    const later = laterFills(dearer)
+    expect(later.missed).toEqual({
+      orders: 3,
+      qty: 3 * CONTRACT,
+      paper: asItIs.reduce((sum, { pnl }) => sum + pnl, 0),
+    })
+    // A minute later the rule pays the 57¢ that stay.
+    expect(
+      later.trades.map(({ side, entryPrice }) => [side, entryPrice])
+    ).toEqual([
+      ["no", 5_700],
+      ["no", 5_700],
+      ["no", 5_700],
+    ])
+    // And where NO got cheaper, the order fills.
+    const cheaper = inputOf(buysNo, moving([53, 55]))
+    expect(laterFills(cheaper).trades).toEqual(plainly(cheaper))
+    expect(laterFills(cheaper).missed).toEqual(NOTHING_MISSED)
+  })
+
+  it("leaves an order that gets out as the replay has it", () => {
+    // Bought at 50¢. Then the bid falls to 40¢ and on to 30¢: the stop sells into a falling price.
+    const falling = Array.from({ length: 3 }, (_, day) =>
+      barsFrom(
+        [
+          [48, 50],
+          [48, 50],
+          [40, 42],
+          ...Array.from({ length: 12 }, () => [30, 32] as const),
+        ],
+        { ticker: `TEST-${day}`, openTs: OPEN + day * DAY }
+      )
+    )
+    const input = inputOf(ruleWith({ exit: { stop: 5 } }), falling)
+    const { trades, missed } = laterFills(input)
+    expect(trades.map(({ exit }) => exit)).toEqual(["stop", "stop", "stop"])
+    expect(trades).toEqual(plainly(input))
+    expect(missed).toEqual(NOTHING_MISSED)
+  })
+
+  it("lets a rule that buys in turns buy at its next turn, at the price of that moment", () => {
+    const inTurns = ruleWith({ every: 60, maxEntries: 1 })
+    const input = inputOf(inTurns, moving([53, 55]))
+    expect(plainly(input).map(({ entryPrice }) => entryPrice)).toEqual([
+      5_000, 5_000, 5_000,
+    ])
+    const { trades, missed } = laterFills(input)
+    // The first order of each market found its price gone. The next one paid 55¢, which stayed.
+    expect(missed).toEqual({ orders: 3, qty: 3 * CONTRACT, paper: 3 * WIN })
+    expect(trades.map(({ entryPrice }) => entryPrice)).toEqual([
+      5_500, 5_500, 5_500,
+    ])
+    expect(trades.map(({ entryTs }) => entryTs - OPEN)).toEqual([
+      2 * 60_000 + 1_250,
+      DAY + 2 * 60_000 + 1_250,
+      2 * DAY + 2 * 60_000 + 1_250,
+    ])
+  })
+
+  it("is the run a second later where every order has room", () => {
+    const withRoom = ruleWith({ order: { kind: "take", maxSlippage: 5 } })
+    const markets = fairMarkets({
+      seed: 3,
+      count: 400,
+      bars: 15,
+      stepMs: 60_000,
+    })
+    const input = inputOf(withRoom, markets)
+    const { trades, missed } = laterFills(input)
+    expect(trades.length).toBeGreaterThan(300)
+    expect(trades).toEqual(plainly(input))
+    expect(missed).toEqual(NOTHING_MISSED)
+    // The same markets with no room: some orders find their price gone.
+    const none = laterFills(inputOf(ruleWith(), markets))
+    expect(none.missed.orders).toBeGreaterThan(50)
+    expect(none.trades.length).toBeLessThan(trades.length)
+  })
+
+  it("can be later by more than a second, and leaves the money of a run out", () => {
+    const input = inputOf(ruleWith(), moving([48, 50]))
+    expect(laterFills(input, 30_000).trades).toEqual(
+      everyTrade(withLaterFills(input, 30_000))
+    )
+    expect(laterFills({ ...input, account: DEFAULT_ACCOUNT })).toEqual(
+      laterFills(input)
+    )
+  })
+
+  it("refuses what the backtest refuses", () => {
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    const input = inputOf(needsOdds, daily)
+    expect(() => laterFills(input)).toThrow(
+      "This rule needs ktrader's own odds, and this data comes without them."
+    )
+  })
+})
+
 describe("withWorseFills", () => {
   it("makes a trade that was held to the result pay a cent more", () => {
     const held = trade()
@@ -997,9 +1232,11 @@ describe("runChecks", () => {
   })
 
   it("says what later and worse fills leave of it", () => {
+    // Every price of these markets stays where it is, so no order finds its price gone.
     expect(checks.later).toEqual({
       ms: 1_000,
       stats: runBacktest(withLaterFills(input)).all,
+      missed: { orders: 0, qty: 0, paper: 0 },
     })
     expect(checks.worse).toEqual({
       by: CENT,
@@ -1015,8 +1252,30 @@ describe("runChecks", () => {
     expect(harder.later).toEqual({
       ms: 30_000,
       stats: runBacktest(withLaterFills(input, 30_000)).all,
+      missed: { orders: 0, qty: 0, paper: 0 },
     })
     expect(harder.worse.stats.net).toBeCloseTo(checks.real.net - 5 * CENT, 6)
+  })
+
+  it("counts the orders that found their price gone, and what was made without them", () => {
+    const markets = fairMarkets({
+      seed: 3,
+      count: 400,
+      bars: 15,
+      stepMs: 60_000,
+    })
+    const moving = inputOf(ruleWith(), markets)
+    const { later, real } = runChecks(moving, { runs: 10 })
+    const run = laterFills(moving)
+    expect(later).toEqual({
+      ms: 1_000,
+      stats: summarize(run.trades),
+      missed: run.missed,
+    })
+    expect(later.missed.orders).toBeGreaterThan(50)
+    // A rule that found its price gone looks again, so it still trades most markets.
+    expect(later.stats.trades).toBeLessThanOrEqual(real.trades)
+    expect(later.stats.trades).toBeGreaterThan(real.trades / 2)
   })
 
   it("is the same whatever money the run has", () => {

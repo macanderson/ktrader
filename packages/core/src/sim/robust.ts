@@ -6,7 +6,8 @@
  * - Was it luck? The same trades are settled again as fair bets, many times over.
  * - Was it the signal? The rule runs again on signals that know nothing about the market.
  * - Did it last? Month by month, and the newest days against all the days before.
- * - Does it need fast and cheap fills? The same run a moment later, and a cent worse.
+ * - Does it need fast and cheap fills? The same run a moment later, where an order
+ *   with no room for a move misses, and the same trades a cent worse.
  *
  * `runChecks` asks all of them at once. Nothing here reads a clock or a random
  * source: whoever calls brings a seed, or the numbers to draw from.
@@ -23,10 +24,11 @@ import { learnFrom, trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
 import { isQuiet } from "../live/calendar"
 import { impliedOdds } from "../market"
+import type { FeeSchedule } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
-import { STANDARD_FEES } from "../risk/account"
+import { feeOnFill, STANDARD_FEES } from "../risk/account"
 import type { Rule } from "../rule"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
 import { newYorkDay } from "../time"
@@ -35,7 +37,7 @@ import type { Micros, Price, Qty } from "../units"
 import { backtestProblem, replayRun } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
 import { replayMarket } from "./replay"
-import type { ReplaySettings } from "./replay"
+import type { Fit, ReplaySettings } from "./replay"
 import { joinDays, summarize, summarizeDays, tallyDays } from "./stats"
 import type { DayTally } from "./stats"
 
@@ -95,11 +97,17 @@ function eventsAround(
 const compare = <T extends string | number>(a: T, b: T): number =>
   a < b ? -1 : a > b ? 1 : 0
 
-/** Trades other markets the way one run trades its own. */
-type Replay = (markets: readonly MarketBars[]) => BacktestTrade[]
+/**
+ * Trades other markets the way one run trades its own. `fitOf` can take orders
+ * away in each of them: see `goneFor`.
+ */
+type Replay = (
+  markets: readonly MarketBars[],
+  fitOf?: (market: MarketBars, fees: FeeSchedule) => Fit
+) => BacktestTrade[]
 
-/** Everything of a run that does not depend on which markets are traded. */
-function replayOf(input: BacktestInput): Replay {
+/** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
+function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
   const { rule, reaction, dataset, locked } = input
   const known = input.markets.filter(({ kind }) => kind === rule.market)
   const own = known.filter(
@@ -121,7 +129,7 @@ function replayOf(input: BacktestInput): Replay {
     null,
     usesBlendedOdds(rule) ? known : []
   ).nights
-  return (markets) => {
+  const on: Replay = (markets, fitOf) => {
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
@@ -132,6 +140,7 @@ function replayOf(input: BacktestInput): Replay {
           ...settings,
           trust: trustOn(nights, market.openTs),
           isQuiet: (ts) => isQuiet(events, ts),
+          ...(fitOf && { fit: fitOf(market, settings.fees) }),
         })
         return trades
       })
@@ -142,6 +151,7 @@ function replayOf(input: BacktestInput): Replay {
           compare(a.ticker, b.ticker)
       )
   }
+  return { own, on }
 }
 
 /**
@@ -158,7 +168,7 @@ function replayOf(input: BacktestInput): Replay {
 export const replayOn = (
   input: BacktestInput,
   markets: readonly MarketBars[]
-): BacktestTrade[] => replayOf(input)(markets)
+): BacktestTrade[] => replayOf(input).on(markets)
 
 // ---------------------------------------------------------------------------
 // Luck: the same trades with made-up results
@@ -646,6 +656,90 @@ export const withLaterFills = (
   },
 })
 
+/** Orders to get in that bought nothing, because the price they saw was gone. */
+export interface MissedOrders {
+  orders: number
+  qty: Qty
+  /** What they would have made at the price they saw, held to the result, after the fee. */
+  paper: Micros
+}
+
+/**
+ * What a late order to get in finds where bars cannot say. They have one price
+ * each, and a second is far less than a bar.
+ *
+ * The replay prices an order on a straight line between two bars, and inside a bar
+ * every order that trades at once fills. So a second later it pays nearly the price
+ * it saw. On the order book a price that is on its way has often moved a step by
+ * then. An order with room for that step still fills, and a cent more on every fill
+ * is asked elsewhere. An order that allows no more than the price it saw does not
+ * fill, and what it would have bought can be the best of a rule's trades.
+ *
+ * So here such an order buys nothing when the next price of the bars is beyond its
+ * limit, or when nobody is left on that side. That is the hard case. The bars show
+ * that a price moved, not when, and this counts every such move as one that came
+ * before the order: live, part of these orders still fill. The rule looks again
+ * later and may buy at the price of that moment. The order does not count as one of
+ * the orders that a rule that buys in turns may send: the replay treats it as never
+ * sent. Orders that wait, orders with room and orders that get out of a trade are
+ * left as the replay has them.
+ */
+function goneFor(
+  { openTs, stepMs, bid, ask, result }: MarketBars,
+  fees: FeeSchedule,
+  missed: MissedOrders
+): Fit {
+  return (
+    { book, price: limit, qty, postOnly },
+    ts,
+    held,
+    ...[, hasArrived]
+  ) => {
+    const buysYes = book === "bid"
+    const getsOut = buysYes ? held.qty < 0 : held.qty > 0
+    if (hasArrived || postOnly || getsOut) return qty
+    // The last bar that had ended when the rule decided, and the one after it.
+    const bar = Math.floor((ts - openTs) / stepMs) - 1
+    const offered = buysYes ? ask : bid
+    const [seen, next] = [offered[bar], offered[bar + 1]]
+    if (!seen || next === undefined) return qty
+    const hasRoom = buysYes ? limit > seen : limit < seen
+    const isGone = next === 0 || (buysYes ? next > limit : next < limit)
+    if (hasRoom || !isGone) return qty
+
+    const paid = buysYes ? seen : PRICE_ONE - seen
+    const won = result === (buysYes ? "yes" : "no")
+    missed.orders += 1
+    missed.qty += qty
+    missed.paper +=
+      (won ? PRICE_ONE - paid : -paid) * qty -
+      feeOnFill(book, seen, qty, fees, "taker")
+    return 0
+  }
+}
+
+/** A run in which every order is on its way for longer, and what it missed. */
+export interface LaterFills {
+  /** Every trade, in the order they ended. */
+  trades: BacktestTrade[]
+  missed: MissedOrders
+}
+
+/**
+ * The same run with every order reaching the exchange later, a second if not said
+ * otherwise. An order to get in that allows no more than the price it saw buys
+ * nothing where that price was gone by the next bar: see `goneFor`. The money of a
+ * run is left out, as in every check.
+ */
+export function laterFills(input: BacktestInput, laterMs = 1_000): LaterFills {
+  const { own, on } = replayOf(
+    withLaterFills({ ...input, account: undefined }, laterMs)
+  )
+  const missed: MissedOrders = { orders: 0, qty: 0, paper: 0 }
+  const trades = on(own, (market, fees) => goneFor(market, fees, missed))
+  return { trades, missed }
+}
+
 /**
  * The same trades with every fill a cent worse, or by what is given: more paid to
  * get in, and less got for getting out before the result. The rule decided on the
@@ -711,8 +805,12 @@ export interface Checks {
   window: number
   edge: EdgePoint[]
   fading: Fading
-  /** The same rule with every fill later, and the same trades with every fill worse. */
-  later: { ms: number; stats: BacktestStats }
+  /**
+   * The same rule with every order later: what it made then, and the orders with no
+   * room for a move that found their price gone and bought nothing.
+   */
+  later: { ms: number; stats: BacktestStats; missed: MissedOrders }
+  /** The same trades with every fill worse. */
   worse: { by: Price; stats: BacktestStats }
 }
 
@@ -737,7 +835,8 @@ export function runChecks(
   const known = input.markets.filter(({ kind }) => kind === input.rule.market)
   const days = tallyDays(trades)
   const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
-  const onOthers = readsSignals(input.rule) ? replayOf(input) : null
+  const onOthers = readsSignals(input.rule) ? replayOf(input).on : null
+  const later = laterFills(input, laterMs)
   return {
     real: summarize(trades),
     luck: luckOf(trades, createRandom(seed), runs),
@@ -754,7 +853,8 @@ export function runChecks(
     fading: fadingOf(days, window, newYorkDay(end - 1)),
     later: {
       ms: laterMs,
-      stats: summarize(ownRun(withLaterFills(input, laterMs)).trades),
+      stats: summarize(later.trades),
+      missed: later.missed,
     },
     worse: { by: worseBy, stats: summarize(withWorseFills(trades, worseBy)) },
   }

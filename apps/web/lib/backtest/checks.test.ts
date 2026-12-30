@@ -67,8 +67,12 @@ const checksWith = (changes: Partial<Checks> = {}): Checks => ({
     drop: 150,
     margin: 700,
   },
-  later: { ms: 1_000, stats: stats({ net: 900, trades: 950 }) },
-  worse: { by: 100, stats: stats({ net: 990 }) },
+  later: {
+    ms: 1_000,
+    stats: stats({ net: 900, trades: 950, pnl: 85 * DOLLAR }),
+    missed: { orders: 0, qty: 0, paper: 0 },
+  },
+  worse: { by: 100, stats: stats({ net: 990, pnl: 89 * DOLLAR }) },
   ...changes,
 })
 
@@ -344,97 +348,219 @@ describe("the newest days", () => {
 })
 
 describe("orders a second later", () => {
-  const later = (changes: Partial<BacktestStats>, ms = 1_000) => ({
-    later: { ms, stats: stats({ trades: 950, ...changes }) },
+  const NONE = { orders: 0, qty: 0, paper: 0 }
+  /** 210 orders of one contract that would have made 9.9¢ each. */
+  const GONE = { orders: 210, qty: 210 * CONTRACT, paper: 20.79 * DOLLAR }
+  const later = (
+    changes: Partial<BacktestStats>,
+    missed = NONE,
+    ms = 1_000
+  ) => ({
+    later: { ms, stats: stats({ trades: 950, ...changes }), missed },
   })
+  const arrived =
+    "Every order reached the exchange a second later than in the result."
+  const asItIs = "As it is, it made $0.11 a contract in 900 trades."
   const how = (made: string) =>
-    `Every order reached the exchange a second later than in the result. Then the rule ${made} a contract in 950 trades. As it is, it made $0.11 a contract.`
+    `${arrived} Then the rule ${made} a contract in 950 trades. ${asItIs}`
+  const gone =
+    "An order to get in that allows no more than the price it saw bought nothing where the next price in the data was higher or nobody sold any more, and the rule looked again later. That happened to 210 orders. Bought at the price seen and held to the result, they would have made $0.099 a contract."
+  const hardCase =
+    "This is the hard case. The data shows that a price moved, not when, and here every such move counts as one that came before the order. Live, part of these orders still fill. How many, this data cannot say."
 
-  it("holds when the rule keeps half or more of what it makes", () => {
-    expect(lineOf("later")).toMatchObject({
+  it("holds when the rule keeps half or more of its profit", () => {
+    expect(lineOf("later")).toEqual({
+      id: "later",
+      name: "Orders a second later",
       answer: "holds",
       title: "With every order a second later the rule still made money",
-      detail: `${how("made $0.090")} That leaves 82% of what a contract makes.`,
+      detail: `${how("made $0.090")} That leaves 86% of its profit.`,
     })
     // Exactly half is still half.
-    expect(lineOf("later", later({ net: 545 }))).toMatchObject({
+    expect(
+      lineOf("later", later({ net: 545, pnl: 49 * DOLLAR }))
+    ).toMatchObject({
       answer: "holds",
-      detail: `${how("made $0.055")} That leaves 50% of what a contract makes.`,
+      detail: `${how("made $0.055")} That leaves 50% of its profit.`,
+    })
+  })
+
+  it("goes by the whole profit, not by what a contract makes", () => {
+    // Fewer trades that each make as much as before: half the trades, half the profit.
+    const fewer = later({ net: 1_090, trades: 400, pnl: 43.6 * DOLLAR })
+    expect(lineOf("later", fewer)).toMatchObject({
+      answer: "open",
+      detail: `${arrived} Then the rule made $0.11 a contract in 400 trades. ${asItIs} That leaves 44% of its profit.`,
     })
   })
 
   it("stays open when less than half is left", () => {
-    expect(lineOf("later", later({ net: 544 }))).toMatchObject({
+    expect(
+      lineOf("later", later({ net: 544, pnl: 48.9 * DOLLAR }))
+    ).toMatchObject({
       answer: "open",
       title:
         "With every order a second later the rule made less than half of what it makes",
-      detail: `${how("made $0.054")} That leaves 49% of what a contract makes.`,
+      detail: `${how("made $0.054")} That leaves 49% of its profit.`,
     })
   })
 
-  it("fails when nothing is left", () => {
-    expect(lineOf("later", later({ net: -40 }))).toMatchObject({
+  it("fails when nothing is left and no order found its price gone", () => {
+    expect(
+      lineOf("later", later({ net: -40, pnl: -4 * DOLLAR }))
+    ).toMatchObject({
       answer: "fails",
       title: "With every order a second later the rule made no money",
       detail: how("lost $0.004"),
     })
-    expect(lineOf("later", later({ net: 0 })).answer).toBe("fails")
+    expect(lineOf("later", later({ net: 0, pnl: 0 })).answer).toBe("fails")
   })
 
   it("fails when no order filled any more", () => {
-    expect(lineOf("later", later({ trades: 0, net: 0 }))).toMatchObject({
-      answer: "fails",
-      title: "With every order a second later the rule made no trade",
-      detail:
-        "Every order reached the exchange a second later than in the result, and none of them filled. What the rule makes depends on being that fast.",
+    expect(lineOf("later", later({ trades: 0, net: 0, pnl: 0 }))).toMatchObject(
+      {
+        answer: "fails",
+        title: "With every order a second later the rule made no trade",
+        detail:
+          "Every order reached the exchange a second later than in the result, and none of them filled. What the rule makes depends on being that fast.",
+      }
+    )
+  })
+
+  it("says how many orders found their price gone, and what they would have made", () => {
+    const some = later({ net: 800, trades: 760, pnl: 61 * DOLLAR }, GONE)
+    expect(lineOf("later", some)).toEqual({
+      id: "later",
+      name: "Orders a second later",
+      answer: "holds",
+      title: "With every order a second later the rule still made money",
+      detail: `${arrived} ${gone} Then the rule made $0.080 a contract in 760 trades. ${asItIs} That leaves 62% of its profit.`,
+    })
+    const one = later(
+      { net: 800, trades: 899, pnl: 97 * DOLLAR },
+      { orders: 1, qty: 3 * CONTRACT, paper: -1.56 * DOLLAR }
+    )
+    expect(lineOf("later", one).detail).toContain(
+      "That happened to 1 order. Bought at the price seen and held to the result, it would have lost $0.52 a contract."
+    )
+  })
+
+  it("stays open when most of the profit depends on such orders", () => {
+    const most = later({ net: 300, trades: 700, pnl: 21 * DOLLAR }, GONE)
+    expect(lineOf("later", most)).toMatchObject({
+      answer: "open",
+      title:
+        "More than half of the profit depends on orders whose price can be gone a second later",
+      detail: `${arrived} ${gone} Then the rule made $0.030 a contract in 700 trades. ${asItIs} That leaves 21% of its profit. ${hardCase}`,
+    })
+  })
+
+  it("stays open when all of the profit depends on such orders", () => {
+    const all = later({ net: -40, trades: 700, pnl: -2.8 * DOLLAR }, GONE)
+    expect(lineOf("later", all)).toMatchObject({
+      answer: "open",
+      title:
+        "All of the profit depends on orders whose price can be gone a second later",
+      detail: `${arrived} ${gone} Then the rule lost $0.004 a contract in 700 trades. ${asItIs} ${hardCase}`,
+    })
+    // Also when the rule never got in again.
+    const never = later({ net: 0, trades: 0, pnl: 0 }, GONE)
+    expect(lineOf("later", never)).toMatchObject({
+      answer: "open",
+      title:
+        "All of the profit depends on orders whose price can be gone a second later",
+      detail: `${arrived} ${gone} Then the rule made no trade. ${asItIs} ${hardCase}`,
+    })
+  })
+
+  it("says when the rule made no less than it makes as it is", () => {
+    const more = later({ net: 1_150, trades: 880, pnl: 101 * DOLLAR }, GONE)
+    expect(lineOf("later", more)).toMatchObject({
+      answer: "holds",
+      detail: `${arrived} ${gone} Then the rule made $0.12 a contract in 880 trades. ${asItIs} That is no less than its profit as it is.`,
     })
   })
 
   it("holds for a rule that loses as it is and makes money later", () => {
-    const losing = { ...later({ net: 30 }), real: stats({ net: -50 }) }
+    const losing = {
+      ...later({ net: 30, pnl: 2.8 * DOLLAR }),
+      real: stats({ net: -50, pnl: -4.5 * DOLLAR }),
+    }
+    const lostAsItIs = "As it is, it lost $0.005 a contract in 900 trades."
     expect(lineOf("later", losing)).toMatchObject({
       answer: "holds",
       title: "With every order a second later the rule made money",
-      detail:
-        "Every order reached the exchange a second later than in the result. Then the rule made $0.003 a contract in 950 trades. As it is, it lost $0.005 a contract.",
+      detail: `${arrived} Then the rule made $0.003 a contract in 950 trades. ${lostAsItIs}`,
+    })
+    // And it fails when it loses then too, whatever its orders found.
+    const both = {
+      ...later({ net: -80, pnl: -7.6 * DOLLAR }, GONE),
+      real: stats({ net: -50, pnl: -4.5 * DOLLAR }),
+    }
+    expect(lineOf("later", both)).toMatchObject({
+      answer: "fails",
+      title: "With every order a second later the rule made no money",
+      detail: `${arrived} ${gone} Then the rule lost $0.008 a contract in 950 trades. ${lostAsItIs}`,
     })
   })
 
   it("names the time it was given", () => {
-    expect(lineOf("later", later({ net: 900 }, 2_500))).toMatchObject({
+    expect(
+      lineOf("later", later({ net: 900, pnl: 85 * DOLLAR }, NONE, 2_500))
+    ).toMatchObject({
       name: "Orders 2.5 s later",
       title: "With every order 2.5 s later the rule still made money",
     })
+    const most = later({ net: 300, trades: 700, pnl: 21 * DOLLAR }, GONE, 2_500)
+    expect(lineOf("later", most).title).toBe(
+      "More than half of the profit depends on orders whose price can be gone 2.5 s later"
+    )
   })
 })
 
 describe("fills a cent worse", () => {
-  it("holds when the rule keeps half or more of what it makes", () => {
+  const how = (then: string, asItIs = "made $0.11") =>
+    `The same trades, each bought for 1¢ more and, where it got out before the result, sold for 1¢ less. Then the rule ${then} a contract. As it is, it ${asItIs} a contract.`
+
+  it("holds when the rule keeps half or more of its profit", () => {
     expect(lineOf("worse")).toEqual({
       id: "worse",
       name: "Fills 1¢ worse",
       answer: "holds",
       title: "With every fill 1¢ worse the rule still made money",
-      detail:
-        "The same trades, each bought for 1¢ more and, where it got out before the result, sold for 1¢ less. Then the rule made $0.099 a contract. As it is, it made $0.11 a contract. That leaves 90% of what a contract makes.",
+      detail: `${how("made $0.099")} That leaves 90% of its profit.`,
+    })
+  })
+
+  it("stays open when less than half is left", () => {
+    const thin = {
+      real: stats({ net: 180, pnl: 16.2 * DOLLAR }),
+      worse: { by: 100, stats: stats({ net: 80, pnl: 7.2 * DOLLAR }) },
+    }
+    expect(lineOf("worse", thin)).toMatchObject({
+      answer: "open",
+      title:
+        "With every fill 1¢ worse the rule made less than half of what it makes",
+      detail: `${how("made $0.008", "made $0.018")} That leaves 44% of its profit.`,
     })
   })
 
   it("fails when the cent takes all of it", () => {
     const thin = {
-      real: stats({ net: 60 }),
-      worse: { by: 100, stats: stats({ net: -40 }) },
+      real: stats({ net: 60, pnl: 5.4 * DOLLAR }),
+      worse: { by: 100, stats: stats({ net: -40, pnl: -3.6 * DOLLAR }) },
     }
     expect(lineOf("worse", thin)).toMatchObject({
       answer: "fails",
       title: "With every fill 1¢ worse the rule made no money",
-      detail:
-        "The same trades, each bought for 1¢ more and, where it got out before the result, sold for 1¢ less. Then the rule lost $0.004 a contract. As it is, it made $0.006 a contract.",
+      detail: how("lost $0.004", "made $0.006"),
     })
   })
 
   it("names what it was given", () => {
-    const harder = { worse: { by: 250, stats: stats({ net: 840 }) } }
+    const harder = {
+      worse: { by: 250, stats: stats({ net: 840, pnl: 75.6 * DOLLAR }) },
+    }
     expect(lineOf("worse", harder)).toMatchObject({
       name: "Fills 2.5¢ worse",
       title: "With every fill 2.5¢ worse the rule still made money",
