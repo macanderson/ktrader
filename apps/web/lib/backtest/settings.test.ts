@@ -1,5 +1,6 @@
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
@@ -80,7 +81,11 @@ const saved = (
 describe("the rules to start from", () => {
   it("are the owner's own, then ktrader's strategies, for this kind of market only", () => {
     const forHours = STRATEGY_VERSIONS.filter(
-      ({ rule }) => rule.market === "above"
+      ({ rule }) => contractKind(rule.market) === "above"
+    )
+    // One that takes each level by itself, and one that takes an hour as a whole.
+    expect(new Set(forHours.map(({ rule }) => rule.market))).toEqual(
+      new Set(["above", "ladder"])
     )
     const [hourly] = forHours
     if (!hourly) throw new Error("no hourly strategy")
@@ -158,6 +163,10 @@ describe("the form", () => {
     expect(settingsWith(`version:${hourly.id}`, both, [])).toMatchObject({
       datasetId: "btc-hourly",
       draft: hourly.rule,
+    })
+    expect(settingsWith("version:ladder-above-98@1", both, [])).toMatchObject({
+      datasetId: "btc-hourly",
+      draft: { market: "ladder" },
     })
     expect(settingsWith("saved:a", both, [saved("a")])?.source).toBe("saved:a")
     expect(settingsWith("saved:gone", both, [])).toBeNull()

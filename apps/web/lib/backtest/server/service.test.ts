@@ -1,8 +1,10 @@
 import type { BacktestStats, Rule } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { summarize } from "@ktrader/core/sim/stats"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   commitRule,
@@ -11,6 +13,7 @@ import {
   publishDataset,
   recordTrial,
   saveRule,
+  saveShard,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
@@ -393,6 +396,46 @@ describe("an open run", () => {
     expect(await readRecord(tools.store, owner, SAMPLE_DATASET)).toEqual({
       runs: [],
     })
+  })
+
+  it("of a rule on whole hours gets the data with the hourly levels, and no other", async () => {
+    const tools = await desk()
+    const hourly = bitcoinDays({ seed: 3, days: 2, firstDay: FIRST_DAY })
+    const shards = []
+    for (const day of hourly)
+      shards.push({
+        ...(await saveShard(tools.store, "sample-hourly", day.hourly)),
+        missingEvents: 0,
+      })
+    await publishDataset(
+      tools.store,
+      {
+        id: "sample-hourly",
+        title: "Sample levels",
+        kind: "above",
+        stepMs: MINUTE,
+        lockedFrom: LOCKED_FROM,
+        source: "Made up for a test.",
+      },
+      shards
+    )
+    const rule = LADDER_ABOVE_98
+    const asked = openStart({ datasetId: "sample-hourly", rule })
+    const { run, days } = ticketOf(await startRun(tools, asked))
+    expect(run.rule).toEqual(rule)
+    expect(days).toHaveLength(2)
+    // The other way round, each names the data to pick.
+    const refused = await startRun(tools, openStart({ rule }))
+    expect(refused).toMatchObject({
+      status: 409,
+      refusal: {
+        reason: "wrong_market",
+        error:
+          "This rule is for the hourly levels, and this data holds other contracts. Pick the data that goes with the rule.",
+      },
+    })
+    const quarter = openStart({ datasetId: "sample-hourly" })
+    expect(reasonOf(await startRun(tools, quarter))).toBe("wrong_market")
   })
 
   it("is not for somebody who may not backtest, and not without file storage", async () => {

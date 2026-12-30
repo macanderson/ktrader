@@ -225,7 +225,10 @@ export function RuleForm({
             "bp",
             "In hundredths of a percent. Empty to leave the order."
           )}
-        {number("maxEntries", "Times per contract")}
+        {number(
+          "maxEntries",
+          draft.market === "ladder" ? "Times per hour" : "Times per contract"
+        )}
         {number("cooldown", "Pause in between", "s")}
       </Group>
 

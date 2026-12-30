@@ -93,9 +93,12 @@ describe("a backtest of a ladder rule", () => {
     const problem = (all: readonly TestMarket[]): string | null =>
       backtestProblem(LADDER_ABOVE_98, all)
     expect(problem(LEVELS)).toBeNull()
-    expect(problem(LEVELS.map(({ windowStrike: _, ...one }) => one))).toBe(
+    const without = LEVELS.map(({ windowStrike: _, ...one }) => one)
+    const why =
       "This data does not say yet which levels of an hour this rule looks at. The data job adds that by itself."
-    )
+    expect(problem(without)).toBe(why)
+    // A run says the same, although no market of the rule is left in it.
+    expect(() => runBacktest(inputOf({}, without))).toThrow(why)
     expect(problem(WINDOWS)).toBe("There is no data for this kind of market.")
     expect(problem(LEVELS.map(({ nightly: _, ...one }) => one))).toBe(
       "This rule needs ktrader's own odds, and this data comes without them."
