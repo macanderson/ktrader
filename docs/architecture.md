@@ -209,8 +209,20 @@ result. When that report gets lost, the run counts, and the page says so. A look
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
 
+**How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
+by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
+once meets the last price that the bars show by the moment it is priced, and that is at least
+a second after the decision. It fills there if the price is within its limit. Otherwise it
+trades nothing, and the rule hears of that at its next look. Nothing that comes after that
+moment plays a part. If a fill went by where the bar ends, an order would buy in the bars that
+end lower and miss the ones that end higher, and a market where every price is fair would look
+like a losing one. So on bars of a minute an order meets the price that the rule saw, sent by
+the bot or by hand. On bars of a second it meets the price of the bar that has ended by then,
+and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
+is a setting of the replay, and the checks below run it.
+
 **In dollars.** The page asks for a sum to start with, the size of a trade and the largest
-order in contracts. The defaults are $100, half of the Kelly stake and 2,000 contracts.
+order in contracts. The defaults are $100, half of the Kelly stake and no largest order.
 They go to the engine as `account` (`packages/core/src/account.ts`), and the result leads
 with what the sum became: the profit, an average month, the deepest fall, each month, and
 where the end can lie when the same days come in another order. What one contract made
@@ -266,7 +278,7 @@ it is no new try.
   decides which order trades. Such an order goes out and misses, as the bot's order does,
   and the rule looks again later. The checks keep books of these orders by their names and
   say what they would have made at the price they saw. The truth lies between the result
-  as it is and this run. An order with room for the move fills at the price that is there.
+  as it is and this run. An order with room for the move fills at the price the bars show.
   What is left is measured by the whole profit, because fewer orders fill. A cent worse is
   worked out on the trades, because the rule decided on the price it saw.
 

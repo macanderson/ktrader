@@ -732,7 +732,7 @@ interface AtPriceSeen {
  * every order to get in at the price it saw as it goes out, and adds the ones that
  * the replay never let trade to `missed`, with what they would have made at that
  * price. Orders that wait, orders with room and orders that get out of a trade are
- * not counted: with room an order pays the price that is there.
+ * not counted: with room an order pays the price that the bars show.
  */
 function hardReplay(
   market: MarketBars,
@@ -781,7 +781,7 @@ export interface LaterFills {
  * otherwise, in the hard case of the replay: an order to get in that allows no more
  * than the price it saw buys nothing where that price was gone by the next bar
  * (`hardReplay`). The run as it is stands at the other end, because bars show that
- * a price moved and not when. An order with room fills at the price that is there.
+ * a price moved and not when. An order with room fills at the price that the bars show.
  * The money of a run is left out, as in every check.
  */
 export function laterFills(input: BacktestInput, laterMs = 1_000): LaterFills {
