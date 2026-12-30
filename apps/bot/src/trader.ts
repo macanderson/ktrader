@@ -587,7 +587,8 @@ export class Trader {
   private readonly idle = new Map<string, number>()
   /** Orders that were given up before they left. */
   private readonly neverSent = new Set<string>()
-  private hadMismatch = false
+  /** When the exchange was asked for the list that differed first. Null while the books and its lists agree. */
+  private differedAt: number | null = null
   /** Counts the questions for the positions. A question that has no answer when the next one is due was missed. */
   private positionAsk = 0
   private isAskingPositions = false
@@ -1193,8 +1194,11 @@ export class Trader {
             tickers
           )
           // Once can be a list that trails. Twice in a row, some seconds apart, is a difference.
-          if (problem !== null && this.hadMismatch) look.mismatch ??= problem
-          this.hadMismatch = problem !== null
+          // A look whose save failed is done again with the same news, so the second list has to be another one.
+          const { differedAt } = this
+          if (problem === null) this.differedAt = null
+          else if (differedAt === null) this.differedAt = news.askedAt
+          else if (differedAt !== news.askedAt) look.mismatch ??= problem
           if (problem === null) this.unmatched = null
           if (problem !== null) {
             const { positionsMs, recheckMs } = this.timing
@@ -1829,7 +1833,7 @@ export class Trader {
     this.unsold.clear()
     this.alarm = null
     this.unmatched = null
-    this.hadMismatch = false
+    this.differedAt = null
     look.started = true
     look.hasNews = true
     const named = { checksum: run.checksum, counted, behaviour }
