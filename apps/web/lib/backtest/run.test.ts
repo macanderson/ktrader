@@ -479,6 +479,20 @@ describe("the checks of a run", () => {
     expect(resultOf(posted.slice(0, -1)).all).toEqual(expected.real)
   })
 
+  it("wait until whoever gets the result has written it down", async () => {
+    const order: string[] = []
+    await runTicket(ticketFor(OPEN), DEFAULT_ACCOUNT, {
+      loadDay: (day) => loader().loadDay(day),
+      async post({ type }) {
+        if (type === "done")
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        if (type === "done" || type === "checks") order.push(type)
+      },
+      checks: true,
+    })
+    expect(order).toEqual(["done", "checks"])
+  })
+
   it("are left out unless they are asked for", async () => {
     const { posted } = await run(ticketFor(OPEN))
     expect(posted.at(-1)?.type).toBe("done")

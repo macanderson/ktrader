@@ -3,8 +3,8 @@ import { programsOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
 import { route } from "../../../server/http"
 
-/** A backtest over many days takes the longest. */
-export const maxDuration = 300
+/** A backtest over many days takes the longest, also as a job: that goes on in the function that answered. */
+export const maxDuration = 800
 
 /** The capabilities for other agents, by the Model Context Protocol. */
 export const POST = route(

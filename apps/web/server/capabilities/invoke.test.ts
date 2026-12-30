@@ -342,6 +342,7 @@ describe("every capability", () => {
       panes: [{ series: [{ data: "coin_price" }] }],
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
+    backtest_result: { run: "gone" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
