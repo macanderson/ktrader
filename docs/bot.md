@@ -653,6 +653,12 @@ order are counted. A strategy of several is counted for itself. The counts are p
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
 
+An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
+each of `status.turns` the age of the price, how far the index was behind it, and their sum,
+the age of the index. `bot_history` has the same beside each signal, with the price it saw
+(`apps/web/server/capabilities/timings.ts`). `older` leads to older orders of
+the run and `olderLine` to older lines of the log, until both are null.
+
 **Prices of another contract are never mixed in.** Practice prices carry another
 ticker, so on `?practice` the Live tab says that it has no live prices.
 
