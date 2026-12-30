@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
 import type {
   BotHistory,
@@ -42,7 +43,6 @@ import { inputNews, learnedNews, seriesLearned } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import { isOrderOf, legsOfRun } from "./legs"
-import type { TradedLeg } from "./legs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { FollowedMarkets, lookLoop } from "./look-loop"
