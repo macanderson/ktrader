@@ -2102,7 +2102,9 @@ describe("a subaccount of its own", () => {
       expect(order).toMatchObject({ status: "filled", filledQty: 500 })
       clock.jump(100)
       expect(await gateway.positions()).toMatchObject([{ ticker: A, qty: 500 }])
-      expect(await gateway.balance()).toBe(exchange.floor.account(0, 3).cash)
+      // Kalshi says it in hundredths of a cent.
+      const { cash } = exchange.floor.account(0, 3)
+      expect(await gateway.balance()).toBe(Math.floor(cash / 100) * 100)
       // The main account has nothing of it.
       expect(exchange.floor.account(0)).toMatchObject({
         positions: [],
