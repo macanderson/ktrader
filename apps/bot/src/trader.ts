@@ -77,7 +77,6 @@ import {
   asksNewAccount,
   canonicalJson,
   checksumLike,
-  CENT,
   COMES_BACK,
   CONTRACT,
   contractsText,
@@ -520,8 +519,6 @@ const HOUR_MS = 3_600_000
 const PAYOUT_MS = 5 * 60_000
 /** The exchange tells its cash to a hundredth of a cent. */
 const CASH_STEP: Micros = 100
-/** What the order check keeps free beside an order's price and fee, for a fee that is rounded up. */
-const CASH_ROOM: Micros = 10_000
 const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
@@ -1676,7 +1673,7 @@ export class Trader {
     this.bookedAt = now
     this.cash.want(now)
     look.hasNews = true
-    const words = `On ${ticker} the account holds ${theirs.qty / CONTRACT} contracts and the bot's books held ${mine / CONTRACT}: someone traded there by hand. The books now hold what the account holds, and the bot goes on.`
+    const words = `On ${ticker} the account holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}: someone traded there by hand. The books now hold what the account holds, and the bot goes on.`
     this.trace(look, "order", ticker, words)
     look.after.push(() => {
       this.say("info", "hand_trade", words)
@@ -2010,7 +2007,7 @@ export class Trader {
   private ranShort(look: Look, order: Order): void {
     const { draft, now } = look
     const fees = draft.markets[order.ticker]?.fees ?? STANDARD_FEES
-    this.cash.refuse(now, stakeOf(order, fees) + CASH_ROOM)
+    this.cash.refuse(now, stakeOf(order, fees))
     const tried = this.tries.get(order.clientId)
     const state = tried === undefined ? undefined : draft.rules[tried.memory]
     if (tried !== undefined && state !== undefined) {
@@ -2794,7 +2791,7 @@ export class Trader {
     this.lastFillAt.set(ticker, now)
     this.bookedAt = now
     look.hasNews = true
-    const words = `On ${ticker} the exchange holds ${theirs.qty / CONTRACT} contracts and the bot's books held ${mine / CONTRACT}. The books now hold what the exchange holds, at the cost the exchange names.`
+    const words = `On ${ticker} the exchange holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}. The books now hold what the exchange holds, at the cost the exchange names.`
     this.trace(look, "order", ticker, words, "warn", run.id)
     look.after.push(() => {
       this.shownApart.delete(ticker)
@@ -3202,7 +3199,7 @@ export class Trader {
           leg.id !== null && isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
         const afforded =
-          isEntry && isAlone
+          !opensNothing && isAlone
             ? this.afford(look, view, command)
             : { command, short: null }
         const { request } = afforded.command
@@ -3377,69 +3374,46 @@ export class Trader {
   }
 
   /**
-   * An order that opens, made to fit the cash that is there. `fit` has made it
-   * as small as the limits ask. When not even that goes for money, one contract
-   * is tried, and the most that it may pay comes down, cent by cent, to what the
-   * cash covers: never below the price that is offered right now, because below
-   * that nothing can be bought. Kalshi's documents do not say which price it
+   * An order that opens, made to fit the cash that is there: fewer contracts, to
+   * the hundredth, at the same limit. Kalshi's documents do not say which price it
    * holds back for an order, so the bot counts the order's own limit and the fee
    * at that price.
    *
    * `short` says in dollars and cents why nothing can be bought, when the cash
-   * does not pay for one contract at the price on offer.
+   * does not pay for a hundredth of a contract.
    */
   private afford(
     look: Look,
-    view: MarketView,
+    { spec, quoteAgeMs }: MarketView,
     command: NewOrder
   ): { command: NewOrder; short: string | null } {
     const { request } = command
-    const { spec, quoteAgeMs } = view
     const context = this.contextOf(look, spec, quoteAgeMs)
-    const fits = (one: OrderRequest): boolean => checkOrder(one, context).ok
-    if (fits(request)) return { command, short: null }
+    if (checkOrder(request, context).ok) return { command, short: null }
     // Only the cash is this step's business. What a limit of the owner's refuses stays refused.
     const { account } = context
     const rich = withCash(account, account.cash + request.qty * PRICE_ONE)
     if (!checkOrder(request, { ...context, account: rich }).ok)
       return { command, short: null }
-    // First fewer contracts at the same price, as many as the cash covers.
-    const fewer = fitOrder(request, context)
-    if (fewer.ok && fewer.qty >= CONTRACT)
+    const fitted = fitOrder(request, context)
+    if (fitted.ok)
       return {
-        command: { ...command, request: { ...request, qty: fewer.qty } },
+        command: { ...command, request: { ...request, qty: fitted.qty } },
         short: null,
       }
-    // A bid buys YES and pays more as its price goes up. An offer buys NO and pays more as its price goes down.
-    const up = request.book === "bid" ? 1 : -1
-    const offered = request.book === "bid" ? view.ask : view.bid
-    const one = { ...request, qty: Math.min(request.qty, CONTRACT) }
-    if (offered === null || (request.price - offered) * up < 0)
-      return { command, short: null }
-    for (
-      let price = request.price;
-      (price - offered) * up >= 0;
-      price -= up * CENT
-    ) {
-      const cheaper = { ...one, price }
-      if (!fits(cheaper)) continue
-      if (price !== request.price)
-        this.trace(
-          look,
-          "order",
-          spec.ticker,
-          `The most that the order may pay came down to what the cash covers: ${dollarWords(look.draft.account.cash)} is there.`
-        )
-      return { command: { ...command, request: cheaper }, short: null }
-    }
     const { cash } = look.draft.account
-    const cost = stakeOf({ ...one, price: offered }, spec.fees)
+    if (account.cash < cash)
+      return {
+        command,
+        short: `Kalshi refuses the order for lack of money, and the account shows ${dollarWords(cash)}. An order that someone has waiting holds money back.`,
+      }
+    // Rounded so that the text never shows enough money for the order.
+    const cent = DOLLAR / 100
+    const there = Math.floor(cash / cent) * cent
+    const least = stakeOf({ ...request, qty: 1 }, spec.fees)
     return {
       command,
-      short:
-        cash < cost + CASH_ROOM
-          ? `${dollarWords(cash)} is there. One contract costs ${dollarWords(cost)} with its fee, and the bot keeps one cent of room for rounding.`
-          : null,
+      short: `${dollarWords(there)} is there. The smallest order, a hundredth of a contract, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
     }
   }
 

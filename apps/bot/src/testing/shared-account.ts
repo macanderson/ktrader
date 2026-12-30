@@ -102,14 +102,14 @@ export async function toTurn(desk: Desk, minutesLeft: number): Promise<void> {
 }
 
 /** Moves the clock ahead, and waits until the gateway has read the exchange's records again. */
-async function jump({ clock, exchange, until }: Desk, ms: number) {
+async function jump(desk: Desk, ms: number): Promise<void> {
   const readings = () =>
-    exchange.requests.filter(
+    desk.exchange.requests.filter(
       ({ call }) => call === "GET /exchange/user_data_timestamp"
     ).length
-  clock.jump(ms)
+  desk.clock.jump(ms)
   const before = readings()
-  await until(() => {
+  await desk.until(() => {
     expect(readings()).toBeGreaterThanOrEqual(before + 2)
   })
 }

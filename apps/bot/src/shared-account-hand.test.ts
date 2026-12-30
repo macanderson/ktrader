@@ -101,19 +101,21 @@ describe.each([
         expect(sent(desk)).toHaveLength(1)
       })
       await settled(desk, trader)
-      // $10 may be at risk on this market, and the person's five contracts are part of it.
-      expect(sent(desk)).toEqual([{ contracts: 5, cents: 98 }])
-      expect(positionOf(trader, A)).toBe(10 * CONTRACT)
-      expect(ownContracts(trader, A)).toBe(5)
-      // The measure of the edge has the bot's own five contracts, and nothing of the person's.
+      // $10 may be at risk on this market, and the $4.40 of the person's five contracts are part of it. The rest pays for 5.69 at 98 cents with the fee and a cent of room.
+      expect(sent(desk)).toEqual([{ contracts: 5.69, cents: 98 }])
+      expect(positionOf(trader, A)).toBe(5 * CONTRACT + 569)
+      expect(ownContracts(trader, A)).toBe(5.69)
+      // The measure of the edge has the bot's own contracts, and nothing of the person's.
       expect(trader.state?.edge.open[A]?.[runId ?? ""]).toMatchObject({
-        qty: 5 * CONTRACT,
+        qty: 569,
         mixed: false,
       })
 
       desk.settle(A, "yes")
       await desk.until(() => {
-        expect(ownProfit(trader)).toBe(5 * dollars(0.12) - fee(88, 5))
+        expect(ownProfit(trader)).toBe(
+          569 * 1_200 - tradeFee(8_800, 569, first.fees, "taker")
+        )
       })
       await settled(desk, trader)
       expect(turnedDown(desk)).toEqual([])

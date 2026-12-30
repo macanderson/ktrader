@@ -14,7 +14,6 @@ import { A, B, first, positionOf, stopAll } from "./testing/exchange-desk"
 import {
   contracts,
   dollars,
-  FAVORITE,
   HALF,
   NO_LIMITS,
   PLENTY,
@@ -29,6 +28,10 @@ import type { Desk } from "./testing/shared-account"
 
 afterEach(stopAll)
 
+/** What the exchange charges for so many hundredths of a contract at a price in cents. */
+const fee = (cents: number, qty: number): number =>
+  tradeFee(cents * 100, qty, first.fees, "taker")
+
 /** The newest turn on the first market, as the status tells it. */
 const lastTurn = async (desk: Desk) =>
   (await desk.status())?.turns?.filter(({ ticker }) => ticker === A).at(-1)
@@ -42,8 +45,8 @@ describe("money that is taken out and paid in while the bot trades", () => {
       expect(positionOf(trader, A)).toBeGreaterThan(0)
     })
     await settled(desk, trader)
-    // Half of $100 at 88 cents and its fee.
-    expect(sent(desk)).toEqual([{ contracts: 56, cents: 98 }])
+    // Half of $100 at 88 cents and its fee, $0.887392 for each contract.
+    expect(sent(desk)).toEqual([{ contracts: 56.34, cents: 98 }])
 
     // All but $5 leaves while the position is open.
     floor.deposit(dollars(5) - floor.cash)
@@ -52,8 +55,8 @@ describe("money that is taken out and paid in while the bot trades", () => {
       expect(sent(desk)).toHaveLength(2)
     })
     await settled(desk, trader)
-    // $5 pays for five contracts at the order's worst price of 98 cents with the fee.
-    expect(sent(desk)[1]).toEqual({ contracts: 5, cents: 98 })
+    // What $5 pays for at the order's worst price of 98 cents with the fee, and a cent of room.
+    expect(sent(desk)[1]).toEqual({ contracts: 5.08, cents: 98 })
     expect(turnedDown(desk)).toEqual([])
     expect(await desk.status()).toMatchObject({
       state: "running",
@@ -78,12 +81,12 @@ describe("money that is taken out and paid in while the bot trades", () => {
       expect(positionOf(trader, A)).toBeGreaterThan(0)
     })
     await settled(desk, trader)
-    // The order that Kalshi refused never reached the floor. The next one of the same turn is what $5 pays for.
+    // The order that Kalshi refused never reached the floor. The next one of the same turn is for half of the $5.
     const refused = Object.values(trader.state?.ledger ?? {}).filter(
       ({ order }) => order.status === "rejected"
     )
     expect(refused).toHaveLength(1)
-    expect(sent(desk)).toEqual([{ contracts: 2, cents: 98 }])
+    expect(sent(desk)).toEqual([{ contracts: 2.81, cents: 98 }])
     expect(await lastTurn(desk)).toMatchObject({ why: null, refused: null })
     // No pause: the next turn buys again, in the same run.
     await turn(desk, 12, 86, 88)
@@ -104,7 +107,7 @@ describe("money that is taken out and paid in while the bot trades", () => {
     const { desk, trader } = await started(dollars(20))
     await turn(desk, 13, 86, 88)
     await desk.until(() => {
-      expect(sent(desk)).toEqual([{ contracts: 11, cents: 98 }])
+      expect(sent(desk)).toEqual([{ contracts: 11.26, cents: 98 }])
     })
     await settled(desk, trader)
     desk.exchange.floor.deposit(dollars(80))
@@ -113,155 +116,143 @@ describe("money that is taken out and paid in while the bot trades", () => {
       expect(sent(desk)).toHaveLength(2)
     })
     await settled(desk, trader)
-    // Half of the $99.91 that the account is worth now.
-    expect(sent(desk)[1]).toEqual({ contracts: 56, cents: 98 })
+    // Half of the $99.916766 that the account is worth now: the $100 without the fee of the first trade.
+    expect(sent(desk)[1]).toEqual({ contracts: 56.29, cents: 98 })
     expect(turnedDown(desk)).toEqual([])
   })
 })
 
 describe("a small account", () => {
-  it("starts with exactly $1 and buys one contract of a favourite at 86 cents with the order that pays up to 10 cents more", async () => {
-    const { desk, trader } = await started(dollars(1))
-    await turn(desk, 13, 84, 86)
-    await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(CONTRACT)
-    })
-    await settled(desk, trader)
-    expect(sent(desk)).toEqual([{ contracts: 1, cents: 96 }])
-    expect(turnedDown(desk)).toEqual([])
-    expect(await lastTurn(desk)).toMatchObject({ why: null, refused: null })
-  })
-
-  const buysOne = async ({ ask, worst }: { ask: number; worst: number }) => {
-    const { desk, trader } = await started(dollars(1))
-    await turn(desk, 13, ask - 2, ask)
-    await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(CONTRACT)
-    })
-    await settled(desk, trader)
-    expect(sent(desk)).toEqual([{ contracts: 1, cents: worst }])
-    expect(turnedDown(desk)).toEqual([])
-  }
-
-  it.each([{ ask: 70, worst: 80 }])(
-    "buys one contract with exactly one dollar when it is offered at $ask cents",
-    buysOne
-  )
-
-  // The order may pay 99 cents, and one dollar does not cover that with its fee. It covers 98.
+  // Half of the dollar, divided by the price with its fee, to the hundredth. The order may pay 10 cents more than the price, and never more than 99.
   it.each([
-    { ask: 89, worst: 98 },
-    { ask: 97, worst: 98 },
+    { ask: 70, hundredths: 69, worst: 80 },
+    { ask: 86, hundredths: 57, worst: 96 },
+    { ask: 89, hundredths: 55, worst: 99 },
+    { ask: 97, hundredths: 51, worst: 99 },
+    { ask: 99, hundredths: 50, worst: 99 },
   ])(
-    "buys one contract with exactly one dollar when it is offered at $ask cents, at a worst price that the dollar covers",
-    buysOne
+    "starts with exactly one dollar and buys $hundredths hundredths of a contract at $ask cents",
+    async ({ ask, hundredths, worst }) => {
+      const { desk, trader } = await started(dollars(1))
+      await turn(desk, 13, ask - 2, ask)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(hundredths)
+      })
+      await settled(desk, trader)
+      expect(sent(desk)).toEqual([
+        { contracts: hundredths / CONTRACT, cents: worst },
+      ])
+      expect(turnedDown(desk)).toEqual([])
+      expect(await lastTurn(desk)).toMatchObject({ why: null, refused: null })
+    }
   )
 
-  it("sends no order with exactly $1 for a contract at 99 cents, and says in dollars and cents why", async () => {
-    const { desk } = await started(dollars(1), {
-      plan: {
-        kind: "rule",
-        rule: {
-          ...FAVORITE,
-          filters: { ...FAVORITE.filters, maxSpread: 20 },
-        },
-        counted: false,
-        checksum: null,
-      },
-    })
-    await turn(desk, 13, 97, 99)
-    await desk.until(async () => {
-      expect((await lastTurn(desk))?.refused).toMatch(
-        /\$1\.00 is there\. One contract costs \$0\.99 with its fee, and the bot keeps one cent of room/
-      )
-    })
-    expect(sent(desk)).toEqual([])
-    expect(await desk.status()).toMatchObject({
-      state: "running",
-      stopReason: null,
-    })
-  })
-
-  it("brings the order's worst price down to what the cash covers when the price on offer is covered", async () => {
-    const { desk, trader } = await started(dollars(0.9))
-    await turn(desk, 13, 84, 86)
-    await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(CONTRACT)
-    })
-    await settled(desk, trader)
-    const [order] = sent(desk)
-    expect(sent(desk)).toHaveLength(1)
-    expect(order?.contracts).toBe(1)
-    // Below the 96 cents that the order may pay, and no less than the price on offer.
-    expect(order?.cents).toBeGreaterThanOrEqual(86)
-    expect(order?.cents).toBeLessThan(96)
-    expect(turnedDown(desk)).toEqual([])
-  })
-
-  it("sends no order with $0.50, says what is missing, and buys at the next signal after $1 was paid in", async () => {
-    const { desk, trader } = await started(dollars(0.5))
+  it("loses its trade, falls to three cents, and trades on in the same run each time", async () => {
+    const { desk, trader } = await started(dollars(1))
+    const { floor } = desk.exchange
     const runId = trader.state?.run?.id
     await turn(desk, 13, 84, 86)
-    await desk.until(async () => {
-      expect((await lastTurn(desk))?.refused).toMatch(
-        /\$0\.50 is there\. One contract costs \$0\.87 with its fee/
-      )
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(57)
     })
-    expect(sent(desk)).toEqual([])
+    await settled(desk, trader)
+    desk.settle(A, "no")
+    const left = dollars(1 - 0.57 * 0.86) - fee(86, 57)
+    await desk.until(() => {
+      expect(trader.state?.account.results[A]).toBeDefined()
+      expect(Math.abs(floor.cash - left)).toBeLessThan(100)
+    })
+    // The next market: half of the $0.505 that is left.
+    await toTurn(desk, 12)
+    desk.show(B, 84, 86, PLENTY)
+    await desk.until(() => {
+      expect(positionOf(trader, B)).toBe(29)
+    })
+    await settled(desk, trader)
+    // All but three cents is taken out. They still pay for something.
+    floor.deposit(dollars(0.03) - floor.cash)
+    await toTurn(desk, 11)
+    desk.show(B, 84, 86, PLENTY)
+    await desk.until(() => {
+      expect(sent(desk)).toHaveLength(3)
+    })
+    await settled(desk, trader)
+    // The $0.2494 in the contracts and the three cents are what the account is worth. Three cents cover three hundredths at 96 cents.
+    expect(sent(desk)[2]).toEqual({ contracts: 0.03, cents: 96 })
+    expect(turnedDown(desk)).toEqual([])
+    expect(trader.state?.run?.id).toBe(runId)
     expect(await desk.status()).toMatchObject({
       state: "running",
       stopReason: null,
     })
-
-    desk.exchange.floor.deposit(dollars(1))
-    await turn(desk, 12, 84, 86)
-    await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(CONTRACT)
-    })
-    await settled(desk, trader)
-    expect(sent(desk)).toHaveLength(1)
-    expect(turnedDown(desk)).toEqual([])
-    expect(trader.state?.run?.id).toBe(runId)
   })
 
-  it("keeps running with nothing in the account, and trades once money has come", async () => {
-    const { desk, trader } = await started(0)
-    const runId = trader.state?.run?.id
+  it("asks for no more than the cash covers at the order's worst price when the whole account is staked", async () => {
+    const { desk, trader } = await started(dollars(0.9), {
+      money: { ...HALF, sizing: { kind: "percent", percent: 100 } },
+    })
     await turn(desk, 13, 84, 86)
-    await desk.until(async () => {
-      expect((await lastTurn(desk))?.refused).toMatch(
-        /\$0\.00 is there\. One contract costs \$0\.87 with its fee/
-      )
-    })
-    await desk.pass(400)
-    expect(sent(desk)).toEqual([])
-    expect(await desk.status()).toMatchObject({
-      state: "running",
-      stopReason: null,
-    })
-
-    desk.exchange.floor.deposit(dollars(5))
-    await turn(desk, 12, 84, 86)
     await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(2 * CONTRACT)
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
     })
     await settled(desk, trader)
+    // 1.03 contracts at 86 cents, and 0.92 at the 96 cents that the order may pay.
+    expect(sent(desk)).toEqual([{ contracts: 0.92, cents: 96 }])
     expect(turnedDown(desk)).toEqual([])
-    expect(trader.state?.run?.id).toBe(runId)
   })
+
+  it.each([
+    { cash: 0.005, name: "half a cent" },
+    { cash: 0, name: "nothing" },
+  ])(
+    "keeps running with $name in the account, says what is missing, and trades by itself once money has come",
+    async ({ cash }) => {
+      const { desk, trader } = await started(dollars(cash))
+      const runId = trader.state?.run?.id
+      await turn(desk, 13, 84, 86)
+      await desk.until(async () => {
+        expect((await lastTurn(desk))?.refused).toBe(
+          "$0.00 is there. The smallest order, a hundredth of a contract, costs $0.01 with its fee."
+        )
+      })
+      await desk.pass(400)
+      expect(sent(desk)).toEqual([])
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        stopReason: null,
+      })
+
+      desk.exchange.floor.deposit(dollars(5))
+      await turn(desk, 12, 84, 86)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBeGreaterThan(0)
+      })
+      await settled(desk, trader)
+      expect(sent(desk)).toEqual([
+        { contracts: cash === 0 ? 2.87 : 2.88, cents: 96 },
+      ])
+      expect(turnedDown(desk)).toEqual([])
+      expect(trader.state?.run?.id).toBe(runId)
+    }
+  )
 
   it("never asks for more than is there with the orders of one look", async () => {
-    // Two markets signal at the same moment, and the cash pays for one order at its worst price.
+    // Two markets signal at the same moment, and the cash does not pay for both stakes at their worst price.
     const { desk, trader } = await started(dollars(1.5))
     await toTurn(desk, 13)
     desk.show(A, 84, 86, PLENTY)
     desk.show(B, 84, 86, PLENTY)
     await desk.until(() => {
-      expect(positionOf(trader, A) + positionOf(trader, B)).toBe(CONTRACT)
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+      expect(positionOf(trader, B)).toBeGreaterThan(0)
     })
     await settled(desk, trader)
     await desk.pass(400)
-    expect(sent(desk)).toHaveLength(1)
+    // Half of $1.50 on the first one, and on the second one what is left beside the first at 96 cents.
+    expect(sent(desk)).toEqual([
+      { contracts: 0.86, cents: 96 },
+      { contracts: 0.68, cents: 96 },
+    ])
     expect(turnedDown(desk)).toEqual([])
   })
 })

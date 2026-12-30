@@ -224,8 +224,12 @@ describe("the trader on the demo exchange", () => {
 
   it("keeps a part fill and lets the rest go", async () => {
     const desk = await setUp()
-    // Only half a contract is on offer at the price.
-    desk.show(A, 45, 47, 0.5)
+    // The bot sees two contracts on offer, and only half of one is left when its order arrives.
+    desk.show(A, 45, 47, 2)
+    desk.exchange.floor.setBook(A, {
+      bid: [[4_500, 2 * CONTRACT]],
+      ask: [[4_700, CONTRACT / 2]],
+    })
     const trader = desk.trader("a")
     await desk.arm(TAKE)
     await desk.until(() => {

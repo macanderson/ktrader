@@ -5,7 +5,6 @@
  * Real-money mode against the stand-in exchange on this computer. No order of
  * these tests leaves it.
  */
-import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { afterEach, describe, expect, it } from "vitest"
@@ -66,9 +65,9 @@ describe("an order that the exchange refuses for lack of money", () => {
     })
     await settled(desk, trader)
     expect(tried(trader)).toEqual([
-      { contracts: 56, status: "rejected" },
-      { contracts: 27, status: "rejected" },
-      { contracts: 13, status: "filled" },
+      { contracts: 56.34, status: "rejected" },
+      { contracts: 28.15, status: "rejected" },
+      { contracts: 14.06, status: "filled" },
     ])
     // The next turn begins with the whole sum: the other order may be gone by then.
     await turn(desk, 12, 86, 88)
@@ -76,7 +75,7 @@ describe("an order that the exchange refuses for lack of money", () => {
       expect(tried(trader)).toHaveLength(4)
     })
     await settled(desk, trader)
-    expect(tried(trader).at(-1)).toEqual({ contracts: 56, status: "filled" })
+    expect(tried(trader).at(-1)).toEqual({ contracts: 56.28, status: "filled" })
     await isRunning(desk)
   })
 
@@ -138,7 +137,7 @@ describe("an order that the exchange refuses for lack of money", () => {
     desk.show(A, 86, 88, PLENTY)
     await desk.until(() => {
       expect(failures).toBe(3)
-      expect(positionOf(trader, A)).toBe(2 * CONTRACT)
+      expect(positionOf(trader, A)).toBe(281)
     })
     await settled(desk, trader)
     expect(tried(trader).map(({ status }) => status)).toEqual([
@@ -163,7 +162,7 @@ describe("a balance that the exchange does not tell", () => {
     )
     desk.show(A, 86, 88, PLENTY)
     await desk.until(() => {
-      expect(positionOf(trader, A)).toBe(2 * CONTRACT)
+      expect(positionOf(trader, A)).toBe(281)
     })
     await settled(desk, trader)
     expect(tried(trader).map(({ status }) => status)).toEqual([
