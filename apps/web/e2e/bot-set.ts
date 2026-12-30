@@ -4,7 +4,12 @@
  * are made up, and the sentences about them are worked out by the bot's own
  * arithmetic, so that a test can say what the page must read.
  */
-import { type BotTurn, defaultPlan } from "@ktrader/core"
+import {
+  type BotTurn,
+  defaultPlan,
+  type MarketSpec,
+  type Rule,
+} from "@ktrader/core"
 import {
   addTrade,
   DEFAULT_EDGE,
@@ -14,14 +19,14 @@ import {
   type SettledTrade,
 } from "@ktrader/core/edge-track"
 import { market } from "@ktrader/core/flow/testing"
-import type { LegStatus } from "@ktrader/core/plan-legs"
+import { growsFrom, type LegStatus } from "@ktrader/core/plan-legs"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { CONTRACT } from "@ktrader/core/units"
 import { upDownOf } from "@ktrader/kalshi/coins"
 import { currentWindow } from "@ktrader/kalshi/tickers"
 
-import { type SetLeg, strategyOf } from "../app/bot/plan-set"
+import { ruleNamed, type SetLeg, strategyOf } from "../app/bot/plan-set"
 import { BOT_SAMPLE_NOW } from "./bot-desk-folder"
 
 const MINUTE = 60_000
@@ -44,8 +49,8 @@ export const SET_SENT: SetLeg[] = [
 ]
 
 /** What one strategy's settled trades say of its edge, as the bot would write it into its status. */
-function legOf(
-  { id, markets }: SetLeg,
+export function legOf(
+  { id, strategy, markets }: SetLeg,
   fees: number,
   trades: readonly SettledTrade[]
 ): LegStatus {
@@ -53,10 +58,12 @@ function legOf(
     (sum, trade) => addTrade(sum, trade, DEFAULT_EDGE.halfLifeDays),
     NO_TALLY
   )
-  const reading = readEdge(tally, BOT_SAMPLE_NOW, DEFAULT_EDGE)
+  // The bot reads the edge of a part that grows from the share it began with.
+  const from = markets.map(growsFrom).find((share) => share < 1)
+  const reading = readEdge(tally, BOT_SAMPLE_NOW, DEFAULT_EDGE, from)
   return {
     id,
-    strategy: bodyHash(RULE),
+    strategy: bodyHash(ruleNamed(strategy, null) ?? RULE),
     markets,
     pnl: trades.reduce((sum, { made }) => sum + made, 0),
     fees,
@@ -98,21 +105,16 @@ export const SET_LEGS: LegStatus[] = [
   ]),
 ]
 
-/** What a strategy saw `minutes` after the contract opened: UP for `ask`, at these odds. */
-function turnOf(
-  { id, markets: [first] }: SetLeg,
-  minutes: number,
-  ask: number,
-  odds: number
+/** What a strategy decided on this contract at this moment: YES cost `ask`, and we gave it these odds. */
+export function turnOn(
+  leg: string,
+  rule: Rule,
+  spec: MarketSpec,
+  { turn, ask, odds }: { turn: number; ask: number; odds: number }
 ): BotTurn {
-  const series = first && upDownOf(first.series)
-  const window = series && currentWindow(BOT_SAMPLE_NOW, series)
-  if (!window) throw new Error("A contract of each coin trades at this time.")
-  const { ticker, openTs, closeTs } = window
-  const turn = openTs + minutes * MINUTE
-  const reading = readingNow(RULE, {
+  const reading = readingNow(rule, {
     ts: turn + 1_000,
-    spec: market({ ticker, openTs, closeTs }),
+    spec,
     bid: ask - 100,
     ask,
     bidQty: 500 * CONTRACT,
@@ -124,7 +126,23 @@ function turnOf(
     newsWindow: false,
     past: { mid: () => null, index: () => null, bigNet: () => null },
   })
-  return { ...reading, turn, qty: 4 * CONTRACT, leg: id, refused: null }
+  return { ...reading, turn, qty: 4 * CONTRACT, leg, refused: null }
+}
+
+/** What a strategy saw `minutes` after the contract opened: UP for `ask`, at these odds. */
+function turnOf(
+  { id, markets: [first] }: SetLeg,
+  minutes: number,
+  ask: number,
+  odds: number
+): BotTurn {
+  const series = first && upDownOf(first.series)
+  const window = series && currentWindow(BOT_SAMPLE_NOW, series)
+  if (!window) throw new Error("A contract of each coin trades at this time.")
+  const { ticker, openTs, closeTs } = window
+  return turnOn(id, RULE, market({ ticker, openTs, closeTs }), {
+    ...{ turn: openTs + minutes * MINUTE, ask, odds },
+  })
 }
 
 /** The bot's newest decisions: Bitcoin is too dear for its odds, and Ethereum was bought a minute ago. */

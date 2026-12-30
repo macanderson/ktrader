@@ -26,6 +26,7 @@ import {
 } from "@ktrader/core/sim/backtest"
 import { contractsOf } from "@ktrader/core/sim/ladder-hour"
 import { startMarket } from "@ktrader/core/sim/replay"
+import type { ReplaySettings } from "@ktrader/core/sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
 
 import type { Days } from "./replay-markets"
@@ -92,7 +93,7 @@ const writtenDown =
     rule: Rule,
     nights: readonly Night[],
     orders: BuyOrder[],
-    leg?: string
+    { leg, gone }: { leg?: string; gone?: ReplaySettings["gone"] } = {}
   ): AccountPart["start"] =>
   (market, { sizeOf, fit }) => {
     const sent = new Map<string, BuyOrder>()
@@ -104,7 +105,7 @@ const writtenDown =
       bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
       trust: trustOn(nights, market.openTs),
       isQuiet: () => false,
-      sizeOf,
+      ...{ sizeOf, gone },
       fit(order, ts, held, entries, hasArrived) {
         const qty = fit(order, ts, held, entries, hasArrived)
         if (qty === 0) return qty
@@ -148,10 +149,12 @@ const writtenDown =
     }
   }
 
+/** @param gone Whether orders miss a price that the next bar no longer shows. For `orders` and `account` only: `result` never takes that case. */
 export function ordersOfBacktest(
   days: Days,
   rule: Rule,
-  settings: AccountSettings
+  settings: AccountSettings,
+  gone?: ReplaySettings["gone"]
 ): BacktestOrders {
   const { all, traded } = days
   const result = runBacktest({
@@ -172,7 +175,7 @@ export function ordersOfBacktest(
     settings,
     fees: STANDARD_FEES,
     seed: 1,
-    start: writtenDown(rule, nights, orders),
+    start: writtenDown(rule, nights, orders, { gone }),
   })
   return { orders, nights, result, account }
 }
@@ -199,7 +202,7 @@ export function ordersOfSetBacktest(
       ...(grows && { grows }),
       markets: marketsFor(rule, days.traded),
       fees: STANDARD_FEES,
-      start: writtenDown(rule, nights[i] ?? [], orders, id),
+      start: writtenDown(rule, nights[i] ?? [], orders, { leg: id }),
     })),
     from: result.from,
     to: result.to,

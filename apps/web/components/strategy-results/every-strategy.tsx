@@ -126,7 +126,7 @@ function Line({
       >
         {name}
       </th>
-      <td className="min-w-36 pl-4">
+      <td className="min-w-26 pl-4">
         {coin}
         {isBacktest && (
           <span className="block text-muted-foreground">your backtest</span>

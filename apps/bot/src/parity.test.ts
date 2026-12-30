@@ -32,6 +32,7 @@ const EVERY_MINUTE = versionOf("learned-odds@2").rule
  * others: those that may buy at any moment, and those that wait at the bid first.
  */
 // `above-98.test.ts` holds the one that buys above 98¢: on these days nothing costs that much.
+// `parity-ladder.test.ts` holds the one that trades whole hours.
 const inTurns = STRATEGY_VERSIONS.filter(
   ({ rule: { every, order, filters } }) =>
     every !== undefined &&

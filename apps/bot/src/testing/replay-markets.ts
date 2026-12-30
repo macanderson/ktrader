@@ -7,7 +7,9 @@
 import type { MarketBars } from "@ktrader/core"
 import { createRandom } from "@ktrader/core/math/random"
 import type { Random } from "@ktrader/core/math/random"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { fairMarkets, OPEN } from "@ktrader/core/sim/testing"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 
 export const SECOND = 1_000
 export const MINUTE = 60 * SECOND
@@ -84,4 +86,40 @@ export function madeUpDays({
     }
   })
   return { all, traded: all.slice(before) }
+}
+
+export interface Hours {
+  windows: Days
+  /** Eight levels for each hour, each with the strike of the window that closes with it. */
+  levels: Days
+}
+
+/**
+ * Days for a ladder rule: the windows and the levels of the hours on one path of the price.
+ * The first `hours` hours of the last day are traded, and the days before it only teach.
+ */
+export function madeUpHours({
+  seed,
+  hours = 24,
+}: {
+  seed: number
+  hours?: number
+}): Hours {
+  const days = bitcoinDays({
+    seed,
+    days: DAYS_BEFORE + 1,
+    firstDay: TRADED_DAY - DAYS_BEFORE * DAY,
+    levels: 8,
+  })
+  const windows = days.flatMap((day) => day.windows)
+  const levels = withWindowStrikes(
+    days.flatMap((day) => day.hourly),
+    windows
+  )
+  const end = TRADED_DAY + (hours / 24) * DAY
+  const daysOf = (markets: readonly MarketBars[]): Days => {
+    const all = markets.filter(({ closeTs }) => closeTs <= end)
+    return { all, traded: all.filter(({ openTs }) => openTs >= TRADED_DAY) }
+  }
+  return { windows: daysOf(windows), levels: daysOf(levels) }
 }

@@ -10,8 +10,10 @@ import { combine, trustOn } from "@ktrader/core/learning/trust"
 import type { Night } from "@ktrader/core/learning/trust"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine } from "@ktrader/core/live/engine"
+import type { Tails } from "@ktrader/core/pricing/fair-value"
 import { marketsWith } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { withWindowTails } from "@ktrader/core/sim/ladder-hour"
 
 import { DAY, MINUTE } from "./replay-markets"
 
@@ -47,9 +49,25 @@ export function engineWithOdds(
   now: number,
   between: "hold" | "line" = "hold"
 ): Pick<Engine, "push" | "view"> {
-  const byTicker = (numbers: Numbers) =>
-    new Map(marketsWith(numbers, markets).map((one) => [one.ticker, one]))
-  const [fixed, nightly] = [byTicker(undefined), byTicker("nightly")]
+  /** Odds are saved with the tails of their own kind of contract. Whoever asks for those of the window gets them, and nobody else. */
+  const withTails = (market: MarketBars, tails?: Tails): MarketBars =>
+    tails === "window" && market.kind === "above"
+      ? { ...market, odds: withWindowTails(market.odds) }
+      : market
+  const byTicker = (numbers: Numbers, tails?: Tails) =>
+    new Map(
+      marketsWith(numbers, markets).map((one) => [
+        one.ticker,
+        withTails(one, tails),
+      ])
+    )
+  const saved = {
+    ...{ fixed: byTicker(undefined), nightly: byTicker("nightly") },
+    windowTails: {
+      fixed: byTicker(undefined, "window"),
+      nightly: byTicker("nightly", "window"),
+    },
+  }
   const minute = Math.floor(now / MINUTE) * MINUTE
   const price = markets[0]?.floorStrike ?? 50_000
   // One replay is about one coin. An engine of another coin has no odds for these markets.
@@ -68,9 +86,11 @@ export function engineWithOdds(
     push: (event) => {
       engine.push(event)
     },
-    view(ticker, at, numbers) {
-      const seen = engine.view(ticker, at, numbers)
-      const market = (numbers === "nightly" ? nightly : fixed).get(ticker)
+    view(ticker, at, numbers, tails) {
+      const seen = engine.view(ticker, at, numbers, tails)
+      const odds = tails === "window" ? saved.windowTails : saved
+      const market =
+        odds[numbers === "nightly" ? "nightly" : "fixed"].get(ticker)
       if (!seen || !market) return seen
       const price = oddsAt(market, at, between)
       // Where the real engine has no odds, because the index is silent for example, there are none here either.
