@@ -1,6 +1,7 @@
 import { daySignRunLength } from "@ktrader/core/watch/day-sign"
 import { gapSignRuleProblem } from "@ktrader/core/watch/gap-sign"
 import { memoryStore } from "@ktrader/db"
+import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -12,6 +13,7 @@ import {
   readGapSigns,
   startSavedGapSign,
   takeGapDay,
+  watchWaitsUntil,
 } from "./gap-signs"
 import { dayOfMarkets } from "./jobs/testing/scores"
 import * as scores from "./jobs/testing/scores"
@@ -65,6 +67,27 @@ describe("GAP_SIGNS", () => {
       Date.UTC(2026, 11, 30),
       Date.UTC(2026, 11, 30),
     ])
+  })
+
+  it("waits with Bitcoin's 15-minute series, with no day for the end yet, and with no other series", () => {
+    expect(
+      watchWaitsUntil(BITCOIN_15M.series),
+      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring this test and the tests of the candidates' door in candidate-store.test.ts up to it."
+    ).toBeNull()
+    for (const { series } of UPDOWN_SERIES)
+      if (series !== BITCOIN_15M.series)
+        expect(watchWaitsUntil(series), series).toBe(0)
+    // A series that nobody keeps, and a name that every object has.
+    for (const series of ["no-such-series", "constructor", "__proto__"])
+      expect(watchWaitsUntil(series), series).toBe(0)
+  })
+
+  it("begins Bitcoin's sign on the day on which the watch stops waiting with its series", () => {
+    const until = watchWaitsUntil(BITCOIN_15M.series)
+    expect(GAP_SIGNS[0]?.coin).toBe(BITCOIN_15M.coin.id)
+    expect(GAP_SIGNS[0]?.rule.firstPlace).toBe(
+      until === null ? null : until / DAY
+    )
   })
 })
 

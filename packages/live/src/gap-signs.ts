@@ -52,7 +52,7 @@ import {
   recordOf,
   shape,
 } from "@ktrader/db/check"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 /**
  * Each sign may ring by mistake once in so many years, on average or rarer
@@ -77,18 +77,37 @@ const NUMBERS: Numbers = undefined
 const FIRST_DAY = Date.UTC(2026, 11, 30)
 
 /**
+ * By series: the series that the watch waits with, each with the UTC day on which the
+ * wait ends. Null while that day is not known: the watch then reads no market of the
+ * series, however late it is.
+ *
+ * Bitcoin's 15-minute weeks from 6 December 2026 were set aside for one test of the
+ * strategy (`jobs/seal.ts`), and nothing that the watch shows is to move a rule before
+ * that test has run. The wait ends on the day after the test. Write that day here only
+ * when the test has run: this one line begins Bitcoin's gap sign (`BEGINS`) and opens
+ * the series for candidate rules (`candidateSeriesOf` in candidate-store.ts).
+ */
+const WATCH_WAITS: Readonly<Record<string, number | null>> = {
+  [BITCOIN_15M.series]: null,
+}
+
+/**
+ * Until when the watch waits with a series: null while the end of the wait is not
+ * known, and 0 for a series that it never waited with.
+ */
+export const watchWaitsUntil = (series: string): number | null =>
+  Object.hasOwn(WATCH_WAITS, series) ? (WATCH_WAITS[series] ?? null) : 0
+
+/**
  * By `Coin.id`, for the coin's series of 15-minute contracts: the number that stands
  * for the series (`DaySignRule.seed`), and the first UTC day that its sign scores.
- * Null: the sign has not begun, and the job reads no day of the series.
- *
- * Bitcoin's has not begun. Its weeks from 6 December 2026 were set aside for one test
- * of the strategy (`jobs/seal.ts`), and the sign reads no day of the series before
- * that test has run. Its first day is then the day after the test.
+ * Null: the sign has not begun, and the job reads no day of the series. Bitcoin's
+ * begins on the day on which the watch stops waiting with its series (`WATCH_WAITS`).
  */
 const BEGINS: Readonly<
   Record<string, { seed: number; firstDay: number | null }>
 > = {
-  BTC: { seed: 1, firstDay: null },
+  BTC: { seed: 1, firstDay: watchWaitsUntil(BITCOIN_15M.series) },
   ETH: { seed: 2, firstDay: FIRST_DAY },
   SOL: { seed: 3, firstDay: FIRST_DAY },
   XRP: { seed: 4, firstDay: FIRST_DAY },

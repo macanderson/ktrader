@@ -6,6 +6,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, writeBotStatus } from "@ktrader/db"
+import { candidateSeriesOf } from "@ktrader/live/candidate-store"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -183,7 +184,8 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   candidate_write: [
     {
       rule: defaultPlan().rule,
-      series: ["KXBTC15M"],
+      // A series that a candidate can name. Not every kept one is: `CandidateSeries`.
+      series: candidateSeriesOf("updown", NOW).open.slice(0, 1),
       claim: "It earns more than it pays.",
     },
     null,

@@ -198,7 +198,8 @@ Rules that every use of the watch keeps:
   when a saved day has waited four days for its sign (`docs/jobs.md`). Bitcoin's sign has no first day yet, so
   no day of its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is due
   on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
-  before it. The sign's first day is the day after that test has run: one line at `BEGINS` in `gap-signs.ts`.
+  before it. The sign's first day is the day after that test has run: one line at `WATCH_WAITS` in `gap-signs.ts`,
+  which also opens the series for candidate rules (section 3).
 - **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
   `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
   own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
@@ -259,7 +260,10 @@ How a new rule earns its place:
    left as it is. A candidate is a rule for up-or-down contracts, on series that are kept
    (`candidateSeriesOf`). The test has to know before a round opens how many orders the round can hold, because
    that says how far it can fall. For the price levels of an hour that depends on how many levels Kalshi lists,
-   and nothing reads that number yet, so such a rule is refused. The capability
+   and nothing reads that number yet, so such a rule is refused. A candidate is judged on every one of its
+   series from its entry on. So it cannot name a series that the watch waits with (`WATCH_WAITS` in
+   `gap-signs.ts`: Bitcoin's 15-minute series, until its test has run): it would hold an early place, with the
+   low bar of that place, and stand there without a round. The capability
    `candidates_list` reads it. `candidate_write` writes an entry down, and it asks the owner each time like
    every capability that reaches something saved: an entry is never taken back, and every later candidate has
    to show more because of it.

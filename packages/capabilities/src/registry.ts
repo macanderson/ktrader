@@ -411,7 +411,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      "Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written down, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place has to show more before the rule is proposed. Also names the series that a rule of each kind can be replayed on, and says so when the stored list cannot be trusted.",
+      "Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written down, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place has to show more before the rule is proposed. Also names the series that a candidate of each kind can name, those that wait for a test and cannot be named yet, and says so when the stored list cannot be trusted.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({

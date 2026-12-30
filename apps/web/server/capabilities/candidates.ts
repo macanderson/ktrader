@@ -83,6 +83,8 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     // By where an entry stands and not by the place it holds: a list that was changed
     // by hand is shown with its problem, and its pages still come to an end.
     const from = Math.max(0, upTo - most)
+    const now = tools.now()
+    const upOrDown = candidateSeriesOf("updown", now)
     return yes({
       listed: entries.length,
       candidates: entries.slice(from, upTo).reverse().map(told),
@@ -90,10 +92,12 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
       problem,
       // Empty for a kind of market on which no candidate is judged yet.
       replayedOn: {
-        updown: candidateSeriesOf("updown"),
-        above: candidateSeriesOf("above"),
-        range: candidateSeriesOf("range"),
+        updown: upOrDown.open,
+        above: candidateSeriesOf("above", now).open,
+        range: candidateSeriesOf("range", now).open,
       },
+      // No candidate can name these yet: `CandidateSeries.waiting`.
+      waitingForATest: upOrDown.waiting,
       // Until candidates are replayed: `advanceStrategies` follows only the catalog.
       rounds:
         "No candidate has rounds yet. Its markets are counted from its entry on, once ktrader replays candidates.",

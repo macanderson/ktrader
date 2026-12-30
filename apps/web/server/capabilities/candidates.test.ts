@@ -36,7 +36,12 @@ import { plainRule } from "./plain"
 import { readApprovals } from "./store"
 
 const MINUTE = 60_000
-const [ONE, OTHER] = seriesOfMarket("updown") as [string, string]
+/** Bitcoin's 15-minute series, the first of all: set aside for a test, so no candidate can name it yet. */
+const [BITCOIN, ONE, OTHER] = seriesOfMarket("updown") as [
+  string,
+  string,
+  string,
+]
 /** A rule of the catalog for the price levels of an hour. */
 const LEVELS = STRATEGY_VERSIONS.find(({ rule }) => rule.market === "above")
   ?.rule as Rule
@@ -71,6 +76,7 @@ interface Listed {
   older: number | null
   problem: string | null
   replayedOn: Record<string, string[]>
+  waitingForATest: string[]
   rounds: string
 }
 
@@ -111,7 +117,12 @@ it("lists nothing before the first candidate, and names where a rule can be repl
     older: null,
     problem: null,
     // Only up-or-down contracts have a judge.
-    replayedOn: { updown: seriesOfMarket("updown"), above: [], range: [] },
+    replayedOn: {
+      updown: seriesOfMarket("updown").slice(1),
+      above: [],
+      range: [],
+    },
+    waitingForATest: [BITCOIN],
     rounds: expect.stringMatching(/No candidate has rounds yet/) as string,
   })
 })
@@ -387,6 +398,15 @@ it("refuses before the owner is asked what could not be written down", async () 
       400,
       "bad_series",
       /Only a rule for up-or-down contracts/,
+    ],
+    // Its markets are set aside for a test that has not run.
+    [
+      wish(LEARNED_ODDS, { series: [ONE, BITCOIN] }),
+      400,
+      "bad_series",
+      new RegExp(
+        `^${BITCOIN} cannot be named yet: its markets are set aside for a test`
+      ),
     ],
   ]
   for (const [input, status, reason, words] of cases) {

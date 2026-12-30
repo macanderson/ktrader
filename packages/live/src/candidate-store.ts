@@ -11,8 +11,8 @@
  *  - A document that cannot be read is left as it is. Writing a new list over it would
  *    give the places 1, 2, 3 a second time, and the bar of every candidate with them.
  *  - A store that forgets at the next start gives no place at all.
- *  - A candidate names only series on which it can be judged (`candidateSeriesOf`).
- *    On any other it would hold its place and never see a round.
+ *  - A candidate names only series on which it can be judged from its entry on
+ *    (`candidateSeriesOf`). On any other it would hold its place without a round.
  *
  * The whole list lies in one document, read and written whole. That suits a list of a
  * few thousand candidates. A longer one is cut into chapters: an entry's hash holds the
@@ -30,6 +30,7 @@
  * Nothing here can assign a rule, start a bot or change what one trades.
  */
 import type { RuleMarket } from "@ktrader/core"
+import { isMoment } from "@ktrader/core/go-live/values"
 import { parseRule } from "@ktrader/core/rules/schema"
 import {
   addCandidate,
@@ -52,6 +53,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 
+import { watchWaitsUntil } from "./gap-signs"
 import { seriesOfMarket } from "./strategies"
 
 export interface CandidateListRecord {
@@ -121,63 +123,104 @@ export async function readCandidateList(
 export type CandidateWritten =
   CandidateAdded | { ok: false; error: "no_storage"; problem: string }
 
-type FollowedOn = (market: RuleMarket) => readonly string[]
-
-/**
- * The series on which a candidate for one kind of market can be judged: those of the
- * up-or-down contracts. Before a round opens, the test has to know how many orders the
- * round can hold, because that says how far it can fall. For up-or-down contracts the
- * rule and its series say it. For the price levels of an hour it depends on how many
- * levels Kalshi lists, and nothing reads that number yet.
- */
-export const candidateSeriesOf: FollowedOn = (market) =>
-  market === "updown" ? seriesOfMarket("updown") : []
-
-/** What is refused before the list is read. Null when nothing is. */
-function refusedAtOnce(
-  store: DocumentStore,
-  wish: CandidateWish,
-  followedOn: FollowedOn
-): CandidateWritten | null {
-  if (store.kind === "memory")
-    return {
-      ok: false,
-      error: "no_storage",
-      problem:
-        "Candidates need file storage. Without it a place would be forgotten at the next start and given a second time.",
-    }
-  // What is no rule is refused by `addCandidate`, in its own words.
-  const parsed = parseRule(wish.rule)
-  if (!parsed.ok) return null
-  const followed = followedOn(parsed.rule.market)
-  // Whatever series it names, and also when it names none.
-  if (followed.length === 0)
-    return {
-      ok: false,
-      error: "bad_series",
-      problem:
-        "Only a rule for up-or-down contracts can be written down as a candidate. A rule for another kind of market is not judged yet. Test it on past markets on the Backtest page.",
-    }
-  const others = wish.series.filter((one) => !followed.includes(one))
-  return others.length === 0
-    ? null
-    : {
-        ok: false,
-        error: "bad_series",
-        problem: `A rule of this kind is replayed on ${followed.join(", ")}. ${others.join(", ")} ${others.length === 1 ? "is" : "are"} not among them. Name only series from that list.`,
-      }
+/** On which series a candidate for one kind of market can be judged. */
+export interface CandidateSeries {
+  /** The series that a candidate can name at this moment. */
+  open: readonly string[]
+  /**
+   * Series that no candidate can name yet: the watch waits with them, because their
+   * markets were set aside for a test that has not run (`watchWaitsUntil`).
+   */
+  waiting: readonly string[]
 }
 
-/** What the list as it stands answers to a wish. */
+type FollowedOn = (market: RuleMarket, ts: number) => CandidateSeries
+
+/**
+ * The series on which a candidate for one kind of market can be judged at `ts`.
+ *
+ * Only up-or-down contracts have a judge. Before a round opens, the test has to know
+ * how many orders the round can hold, because that says how far it can fall. For
+ * up-or-down contracts the rule and its series say it. For the price levels of an hour
+ * it depends on how many levels Kalshi lists, and nothing reads that number yet.
+ *
+ * A candidate is judged on every one of its series from its entry on. So it cannot name
+ * a series that the watch waits with: it would hold an early place, with the low bar of
+ * that place, and stand there without a round.
+ *
+ * @param waitsUntil Until when the watch waits with a series: `watchWaitsUntil`.
+ */
+export const candidateSeriesOf = (
+  market: RuleMarket,
+  ts: number,
+  waitsUntil: (series: string) => number | null = watchWaitsUntil
+): CandidateSeries => {
+  const open: string[] = []
+  const waiting: string[] = []
+  if (market !== "updown") return { open, waiting }
+  for (const series of seriesOfMarket(market)) {
+    const until = waitsUntil(series)
+    if (until !== null && ts >= until) open.push(series)
+    else waiting.push(series)
+  }
+  return { open, waiting }
+}
+
+const NO_STORAGE: CandidateWritten = {
+  ok: false,
+  error: "no_storage",
+  problem:
+    "Candidates need file storage. Without it a place would be forgotten at the next start and given a second time.",
+}
+
+/** What is wrong with the series that a wish names, at the moment of its entry. Null when nothing is. */
+function seriesProblem(
+  wish: CandidateWish,
+  ts: number,
+  followedOn: FollowedOn
+): CandidateAdded | null {
+  // What is no rule, and a time that is none, are refused by `addCandidate`, in its
+  // own words: no series is open at a time that is none.
+  const parsed = parseRule(wish.rule)
+  if (!parsed.ok || !isMoment(ts)) return null
+  const { open, waiting } = followedOn(parsed.rule.market, ts)
+  const no = (problem: string): CandidateAdded => ({
+    ok: false,
+    error: "bad_series",
+    problem,
+  })
+  // Whatever series it names, and also when it names none.
+  if (open.length === 0 && waiting.length === 0)
+    return no(
+      "Only a rule for up-or-down contracts can be written down as a candidate. A rule for another kind of market is not judged yet. Test it on past markets on the Backtest page."
+    )
+  const others = wish.series.filter((one) => !open.includes(one))
+  if (others.length === 0) return null
+  const held = others.filter((one) => waiting.includes(one))
+  const unknown = others.filter((one) => !waiting.includes(one))
+  const notYet =
+    held.length === 0
+      ? ""
+      : `${held.join(", ")} cannot be named yet: ${held.length === 1 ? "its" : "their"} markets are set aside for a test of the strategy, and no candidate is judged on them before that test has run. Name other series, or write this candidate down after the test.`
+  return no(
+    unknown.length === 0
+      ? notYet
+      : `A rule of this kind can be judged on ${open.join(", ") || "no series at the moment"}. ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not among them. Name only series from that list.${notYet && ` ${notYet}`}`
+  )
+}
+
+/** What the list as it stands answers to a wish at `ts`, the time that its entry would get. */
 const answerOf = (
   saved: CandidateListRecord | null,
   isDamaged: boolean,
   wish: CandidateWish,
-  ts: number
+  ts: number,
+  followedOn: FollowedOn
 ): CandidateAdded =>
-  isDamaged
+  seriesProblem(wish, ts, followedOn) ??
+  (isDamaged
     ? { ok: false, error: "damaged_list", problem: UNREADABLE }
-    : addCandidate(saved?.entries ?? [], wish, ts)
+    : addCandidate(saved?.entries ?? [], wish, ts))
 
 /**
  * What `writeCandidateDown` would answer at this moment, with nothing written: the
@@ -189,11 +232,10 @@ export async function wouldWriteCandidateDown(
   ts: number,
   followedOn: FollowedOn = candidateSeriesOf
 ): Promise<CandidateWritten> {
-  const refused = refusedAtOnce(store, wish, followedOn)
-  if (refused) return refused
+  if (store.kind === "memory") return NO_STORAGE
   const { value, etag } = await candidateListDocument.load(store)
   // A document that is there and cannot be read: `Loaded` in `@ktrader/db`.
-  return answerOf(value, value === null && etag !== null, wish, ts)
+  return answerOf(value, value === null && etag !== null, wish, ts, followedOn)
 }
 
 /**
@@ -206,7 +248,8 @@ export async function wouldWriteCandidateDown(
  * @param now The clock, in epoch milliseconds. It is read each time the list is read:
  *   when another writer came first, this entry is written after that one, and its time
  *   says so.
- * @param followedOn The series on which a rule for one kind of market can be judged.
+ * @param followedOn The series on which a rule for one kind of market can be judged at
+ *   the time of its entry.
  */
 export async function writeCandidateDown(
   store: DocumentStore,
@@ -214,8 +257,7 @@ export async function writeCandidateDown(
   now: () => number,
   followedOn: FollowedOn = candidateSeriesOf
 ): Promise<CandidateWritten> {
-  const refused = refusedAtOnce(store, wish, followedOn)
-  if (refused) return refused
+  if (store.kind === "memory") return NO_STORAGE
   let written: CandidateWritten | null = null
   // The entry that an earlier turn of the callback below sent to the store.
   let sent: CandidateEntry | null = null
@@ -231,7 +273,7 @@ export async function writeCandidateDown(
         return null
       }
     }
-    const answer = answerOf(saved, isDamaged, wish, now())
+    const answer = answerOf(saved, isDamaged, wish, now(), followedOn)
     written = answer
     if (!answer.ok) return null
     sent = answer.entry
