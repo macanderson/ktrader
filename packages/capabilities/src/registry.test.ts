@@ -17,7 +17,7 @@ it("asks the owner for every change", () => {
   ).toEqual(WITHOUT_ASKING)
   // A name that sounds like a change has to be one that asks.
   const CHANGES =
-    /^(start|stop|set|save|assign|clear|move|commit|delete|run|look)$/
+    /^(start|stop|set|save|assign|clear|move|commit|delete|run|look|write)$/
   for (const name of NAMES)
     if (name.split("_").some((word) => CHANGES.test(word)))
       expect(isChange(name), name).toBe(!WITHOUT_ASKING.includes(name))
