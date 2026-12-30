@@ -39,7 +39,7 @@ func TestAFileLeavesTheDiskOnlyWhenTheBucketHasIt(t *testing.T) {
 		Credentials: aws.AnonymousCredentials{}, RetryMaxAttempts: 1})
 	bucket := &store{client: client, bucket: "b", prefix: "tape/v1/node=a/", dir: dir, queue: make(chan string, 1)}
 
-	if err := bucket.send(context.Background(), path); err == nil {
+	if err := bucket.send(context.Background(), path); err == nil || bucket.took.Load() != 0 {
 		t.Fatal("a refusal is no error")
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -54,5 +54,8 @@ func TestAFileLeavesTheDiskOnlyWhenTheBucketHasIt(t *testing.T) {
 	}
 	if !slices.Equal(keys, []string{"/b/tape/v1/node=a/date=x/file.tsv.zst"}) || !strings.Contains(bodies[0], "recorded") {
 		t.Fatalf("sent %v %q", keys, bodies)
+	}
+	if bucket.took.Load() == 0 {
+		t.Fatal("health does not learn that the bucket took a file")
 	}
 }
