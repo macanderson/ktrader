@@ -425,6 +425,8 @@ type News =
       answers: Order[]
       positions: Position[] | null
       cash: Micros | null
+      /** Why it started stopped: the exchange still shows a stop that nobody has lifted. Null when it trades. */
+      stopped: string | null
     }
   | { kind: "start failed"; why: string }
   | {
@@ -665,6 +667,8 @@ export class Trader {
   private fresh: FreshRead | null = null
   /** True while the tries after such an end decide when the place to trade is opened again. Every look that gets as far as these tries says so. */
   private isComingBack = false
+  /** How many stops of a place to trade are still under way. */
+  private stopping = 0
   /** While the bot puts its books right: what the exchange showed on a market where the books say something else, and the list that showed it. Two lists that say the same count. */
   private readonly shownApart = new Map<
     string,
@@ -1166,11 +1170,13 @@ export class Trader {
     gateway
       .start(unsettled)
       .then(async (answers) => {
+        // Right after its start a gateway refuses orders only for a stop that the exchange still shows. Paper has no exchange that could show one.
+        const stopped = isPaper ? null : gateway.problem
         // On paper the gateway's books are these books. Elsewhere the exchange has its own.
         const [positions, cash] = isPaper
           ? [null, null]
           : await Promise.all([gateway.positions(), gateway.balance()])
-        tell({ kind: "started", venue, answers, positions, cash })
+        tell({ kind: "started", venue, answers, positions, cash, stopped })
       })
       .catch((error: unknown) => {
         tell({ kind: "start failed", why: whyNotStarted(error) })
@@ -1326,6 +1332,9 @@ export class Trader {
           if (news.venue !== this.venue) break
           this.venueState = "ready"
           this.fresh = { venue: news.venue }
+          // A stop at the exchange that the books know nothing of, as after a process that ended right when its run began. The run ends over it like over any stop by the gateway, and the next run lifts it.
+          if (news.stopped !== null && draft.run?.endedTs === null)
+            look.halt ??= news.stopped
           for (const answer of news.answers) this.adopt(look, answer)
           look.shown = { positions: news.positions, cash: news.cash }
           if (news.positions !== null) {
@@ -2099,10 +2108,15 @@ export class Trader {
     const { plan } = control
     if (!plan || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
-    if (control.mode !== draft.mode) return this.changeMode(look)
+    if (control.mode !== draft.mode) {
+      this.changeMode(look)
+      return this.settleFirst(look, run)
+    }
     const money = accountAsked(control)
-    if (money !== null && asksNewAccount(money, draft.paperOpenedTs))
-      return this.openPaper(look, money)
+    if (money !== null && asksNewAccount(money, draft.paperOpenedTs)) {
+      this.openPaper(look, money)
+      return this.settleFirst(look, run)
+    }
     // The last run ended over something the bot could not know. First the books and the exchange have to agree.
     if (run?.comeback) {
       this.isComingBack = true
@@ -2284,13 +2298,21 @@ export class Trader {
     const { store, viewer } = this.options
     const { armedTs } = this.control
     look.after.push(() => {
-      gateway?.halt().catch((error: unknown) => {
-        this.say(
-          "warn",
-          "stop_unconfirmed",
-          `The stop is not confirmed. ${reasonOf(error)}`
-        )
-      })
+      if (gateway) {
+        this.stopping += 1
+        gateway
+          .halt()
+          .catch((error: unknown) => {
+            this.say(
+              "warn",
+              "stop_unconfirmed",
+              `The stop is not confirmed. ${reasonOf(error)}`
+            )
+          })
+          .finally(() => {
+            this.stopping -= 1
+          })
+      }
       if (OWNER_STOPS.includes(reason)) return
       if (comesBack) {
         // Nothing here is about money or the owner's word, so the bot stays switched on. What this place to trade knows is what went wrong: the next one reads everything again.
@@ -2325,6 +2347,19 @@ export class Trader {
   private comebackWait(tries: number): number {
     const { comebackMs, comebackMaxMs } = this.timing
     return Math.min(comebackMaxMs, comebackMs * 2 ** Math.min(tries, 30))
+  }
+
+  /**
+   * The owner asked for other books, and what the old ones still hold stands in the
+   * way. After a run that ended over something the bot could not know, that can be
+   * just what it does not know: an order without an answer, or contracts that the
+   * exchange no longer shows. So the exchange is read again as on the way back, and
+   * the books take its word. No run starts here: the other books come first.
+   */
+  private settleFirst(look: Look, run: TradedRun | null): void {
+    if (this.blocked === null || !run?.comeback) return
+    this.isComingBack = true
+    this.comeBack(look, run, run.comeback)
   }
 
   /** A run that the bot started by itself and that ends the same way soon after goes on counting, so that the waits keep growing while the fault lasts. */
@@ -2367,7 +2402,11 @@ export class Trader {
     const isEarly =
       now < comeback.nextTs &&
       comeback.nextTs - now <= this.comebackWait(comeback.tries)
-    if (isEarly || isStarting) return false
+    // The stop of the old place to trade would stop the next one too while it is under way. It is waited for, but not for longer than the longest wait: a stop that never answers must not hold the bot.
+    const sinceEnd = now - (run.endedTs ?? now)
+    const isStopping =
+      this.stopping > 0 && sinceEnd >= 0 && sinceEnd < this.timing.comebackMaxMs
+    if (isEarly || isStarting || isStopping) return false
     const tries = comeback.tries + 1
     const nextTs = now + this.comebackWait(tries)
     draft.run = { ...run, comeback: { tries, nextTs } }

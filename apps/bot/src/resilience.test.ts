@@ -1,6 +1,6 @@
 /** What the bot does when something goes wrong for a moment: it must not end its run over it, and it must come back by itself. */
 import type { OrderRequest, Position } from "@ktrader/core"
-import { CONTRACT } from "@ktrader/core"
+import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 import {
   openAccount,
   openPositions,
@@ -335,6 +335,50 @@ describe("a run that ends over something the bot could not know", () => {
   })
 })
 
+describe("the stop of the place to trade that a run ended on", () => {
+  /** A bot whose run is about to end, and whose place to trade then stops as `halt` says. */
+  const withStop = async (halt: () => Promise<void>) => {
+    const made = await withWrongList()
+    const [gateway] = made.desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    gateway.halt = halt
+    await untilEnded(made.desk, made.trader)
+    return made
+  }
+
+  it("is waited for before the next place to trade is opened", async () => {
+    let confirm = (): void => undefined
+    const { desk, trader, first } = await withStop(
+      () =>
+        new Promise<void>((done) => {
+          confirm = done
+        })
+    )
+    // The first try is due 5 seconds after the end. A stop that is still under way would stop the next place to trade too.
+    await desk.run(60_000)
+    expect(desk.gateways).toHaveLength(1)
+    expect((await desk.status())?.state).toBe("starting")
+    confirm()
+    await desk.run(10_000)
+    expect(desk.gateways).toHaveLength(2)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+
+  it("does not hold the bot when it never answers", async () => {
+    const { desk, trader, first } = await withStop(
+      () => new Promise<void>(() => undefined)
+    )
+    await desk.run(240_000)
+    expect(desk.gateways).toHaveLength(1)
+    // Five minutes after the end, which is the longest wait between two tries, the bot goes on without the answer.
+    await desk.run(90_000)
+    expect(desk.gateways).toHaveLength(2)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+})
+
 describe("a bot on its way back", () => {
   it("goes on in the next process when this one ends", async () => {
     // The first process would wait a minute before it reads the exchange again. It ends before that.
@@ -527,6 +571,35 @@ describe("what the exchange holds", () => {
   })
 })
 
+describe("a stop at the exchange that the books know nothing of", () => {
+  it("ends the run that was under way, and the next run lifts it", async () => {
+    const desk = await setUp("real")
+    desk.show(A, 45, 47)
+    const old = desk.trader("a")
+    await desk.arm(WAIT)
+    await desk.until(() => {
+      expect(desk.exchange.floor.resting()).toHaveLength(1)
+    })
+    const first = old.state?.run?.id
+    // The process dies, and the exchange shows a stop. That is what is left when a process ends between the start of a run and the lifting of the stop before it.
+    desk.kill(old)
+    for (const { id } of desk.exchange.floor.groups.values())
+      desk.exchange.floor.trip(id)
+    expect(desk.exchange.floor.resting()).toEqual([])
+
+    const next = desk.trader("b")
+    await desk.until(() => {
+      expect(next.state?.run?.id).not.toBe(first)
+      expect(next.state?.run).toMatchObject({ endedTs: null })
+      expect(desk.exchange.floor.resting()).toHaveLength(1)
+    })
+    const stops = (await desk.signals()).filter(({ kind }) => kind === "stop")
+    expect(stops).toMatchObject([{ runId: first, reason: "too_many_errors" }])
+    const { control } = await readBotControl(desk.store, desk.owner)
+    expect(control.enabled).toBe(true)
+  })
+})
+
 describe("an order whose answer never came", () => {
   /** The fee of one contract at 50 cents. */
   const FEE = 17_500
@@ -670,6 +743,27 @@ describe("an order whose answer never came", () => {
     expect(await orderLines(desk)).toMatchObject([
       { clientId: asked[0]?.clientId, status: "canceled", filledQty: 0 },
     ])
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+
+  it("gets its answer from the exchange when the owner asks for a new paper account meanwhile", async () => {
+    // Every place to trade starts as it is: on paper a start says that the order ended with the place that had it.
+    const { desk, trader, asked, first } = await withLostOrder({})
+    const money = {
+      ...DEFAULT_MONEY,
+      bankroll: 5_000 * DOLLAR,
+      openedTs: desk.now,
+    }
+    await desk.control({ money })
+    await desk.run(30_000)
+    // Nobody cleared the order. The bot read the exchange again, and the new account opened after that.
+    const lost = (await orderLines(desk)).filter(
+      ({ clientId }) => clientId === asked[0]?.clientId
+    )
+    expect(lost).toMatchObject([{ status: "canceled", filledQty: 0 }])
+    expect(trader.state?.paperOpenedTs).toBe(money.openedTs)
+    expect(trader.state?.account.cash).toBe(5_000 * DOLLAR)
     expect(trader.state?.run?.id).not.toBe(first)
     expect(trader.state?.run).toMatchObject({ endedTs: null })
   })
