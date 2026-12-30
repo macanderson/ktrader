@@ -11,6 +11,7 @@ import {
 } from "../bot"
 import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
+import { ABOVE_98 } from "../rules/above-98"
 import { IDEAS } from "../rules/ideas"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
@@ -179,6 +180,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "r2-1b1122a6ee272e0ea16c441aa972",
     "f5bf2b3ff1443d81738552a0f16a6c36f68de76c444f04876687318e67cafaab",
   ],
+  [
+    "ladder-above-98@1",
+    "r1-1921933fa58b0713bcd3b31891ad",
+    "r2-0b80e548d2c7b612d98a7ef9cc45",
+    "e56fc484d9fedd370b8c4135e5adbe0d60de8d74ac8f8a6e31a12a2dd971ca3c",
+  ],
 ]
 
 /** The versions that ask for the numbers of each night, by the one that is the same in all else. */
@@ -188,7 +195,7 @@ const TWINS: Record<string, string> = {
 }
 const twins = Object.values(TWINS)
 /** Versions that were only ever tested on the numbers of each night. No version has their rule with the fixed ones. */
-const NIGHTLY_ONLY = ["above-98@1"]
+const NIGHTLY_ONLY = ["above-98@1", "ladder-above-98@1"]
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -221,7 +228,10 @@ describe("the list of strategies", () => {
       STRATEGY_VERSIONS.filter(({ rule }) => needsTenths(rule)).map(
         ({ id, rule }) => [id, tenthsChecksum(rule)]
       )
-    ).toEqual([["above-98@1", "r3-1151d1440f0e7e02256927775e6c"]])
+    ).toEqual([
+      ["above-98@1", "r3-1151d1440f0e7e02256927775e6c"],
+      ["ladder-above-98@1", "r3-1cdd1d5e83e19414e7b7bf26957c"],
+    ])
   })
 
   it.each(STRATEGY_VERSIONS)(
@@ -324,25 +334,37 @@ describe("the list of strategies", () => {
       ...Object.keys(IDEAS).filter((id) => id !== "hourly-learned-odds"),
       "hourly-learned-odds",
       "above-98",
+      "ladder-above-98",
     ])
     for (const [id, rule] of Object.entries(IDEAS))
       expect(findVersion(`${id}@1`)?.rule).toBe(rule)
   })
 
-  it("starts the favorites above 98¢ with half a stake in a set, and every other with a whole one", () => {
+  it("starts the favorites above 98¢ with half a stake in a set, the hourly levels with a quarter, and every other with a whole one", () => {
     expect(
       STRATEGIES.filter(({ startShare = 1 }) => startShare !== 1).map(
         ({ id, startShare }) => [id, startShare]
       )
-    ).toEqual([["above-98", 0.5]])
+    ).toEqual([
+      ["above-98", 0.5],
+      ["ladder-above-98", 0.25],
+    ])
   })
 
-  it("lets every strategy wait for the minute but the favorites above 98¢", () => {
+  it("lets every strategy wait for the minute but the two that buy above 98¢", () => {
     expect(
       STRATEGIES.filter((one) => one.waitsForMinute === false).map(
         ({ id }) => id
       )
-    ).toEqual(["above-98"])
+    ).toEqual(["above-98", "ladder-above-98"])
+  })
+
+  it("does on the ladder of an hour what the favorites above 98¢ do in a window, but for the last look", () => {
+    expect(findVersion("ladder-above-98@1")?.rule).toEqual({
+      ...ABOVE_98,
+      market: "ladder",
+      filters: { ...ABOVE_98.filters, secondsLeft: { min: 120, max: 840 } },
+    })
   })
 
   it("only pays 70¢ or more in the favorites version", () => {
@@ -366,7 +388,7 @@ describe("the list of strategies", () => {
     expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
   })
 
-  it("needs a newer engine only where a bid goes first or the numbers come from the night", () => {
+  it("needs a newer engine only where a bid goes first, the numbers come from the night, or an hour is one market", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
       ["learned-odds@6", 3],
@@ -374,6 +396,7 @@ describe("the list of strategies", () => {
       ["learned-odds@10", 5],
       ["learned-odds@11", 5],
       ["above-98@1", 5],
+      ["ladder-above-98@1", 6],
     ])
   })
 

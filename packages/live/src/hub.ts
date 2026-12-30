@@ -7,7 +7,7 @@
  * contracts, that coin's index. Bitcoin's 15-minute series comes with Bitcoin's
  * hourly ladders. For several series, see `live-desk.ts`.
  */
-import { confirmedTs, isOlder } from "@ktrader/core"
+import { confirmedTs, isMisdated, isOlder } from "@ktrader/core"
 import type {
   Book,
   CompleteFrom,
@@ -161,8 +161,15 @@ export function createHub(options: HubOptions): Hub {
     !(last && isLate(news, last)) &&
     news.ts < (listing.specs.get(news.ticker)?.closeTs ?? 0)
 
+  const hasWrongDate = (next: Quote): boolean => {
+    const last = quotes.get(next.ticker)
+    return last !== undefined && isMisdated(last, next)
+  }
+
   const sink: Sink = {
     quotes(some) {
+      // The date came from Kalshi's side, so the other prices and the books have it too.
+      if (some.some(hasWrongDate)) startOver()
       const news = some.filter((quote) =>
         isNews(quote, quotes.get(quote.ticker), isOlder)
       )
@@ -191,6 +198,11 @@ export function createHub(options: HubOptions): Hub {
       const isEstimate = tick.source === "estimate"
       const time = isEstimate ? confirmedTs : ({ ts }: IndexTick) => ts
       if (last && time(last) >= time(tick)) return
+      // They were put on Kalshi's clock while its messages had wrong dates.
+      if (isEstimate && last && isMisdated(last, tick)) {
+        dropEstimates()
+        takeBack(last)
+      }
       if (tick.source === "official") estimator.addOfficial(tick, clock.now())
       index.push(tick)
       while (index[0] && index[0].ts < tick.ts - INDEX_KEPT) index.shift()
@@ -385,20 +397,29 @@ export function createHub(options: HubOptions): Hub {
     ]
   }
 
-  /**
-   * The clock was set back, so the times on our prices say nothing about their age
-   * any more. Everyone starts over without them. What still stands comes again.
-   */
-  function clockSetBack(now: number): void {
+  /** The times on our prices are wrong, so everyone starts over without them. What still stands comes again. */
+  function startOver(): void {
     quotes.clear()
     books.clear()
+    snapshot().forEach(emit)
+  }
+
+  function dropEstimates(): void {
+    index = index.filter(({ source }) => source !== "estimate")
+  }
+
+  /** Listeners keep readings of their own, and this tells them to forget our estimates. */
+  const takeBack = (estimate: IndexTick): void =>
+    emit(indexEvent({ ...estimate, provenTs: 0 }))
+
+  /** The clock was set back, so the times on what we have say nothing about its age any more. */
+  function clockSetBack(now: number): void {
     feedTs = now
     estimator.clockSetBack()
     const estimate = index.findLast(({ source }) => source === "estimate")
-    index = index.filter(({ source }) => source !== "estimate")
-    snapshot().forEach(emit)
-    // Listeners keep readings of their own, and this tells them to forget the estimates.
-    if (estimate) emit(indexEvent({ ...estimate, provenTs: 0 }))
+    dropEstimates()
+    startOver()
+    if (estimate) takeBack(estimate)
   }
 
   function everySecond(): void {

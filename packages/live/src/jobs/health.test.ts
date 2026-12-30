@@ -1,3 +1,4 @@
+import type { MarketBars } from "@ktrader/core"
 import { prediction } from "@ktrader/core/records/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -7,8 +8,10 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
+import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { fakePast, windowAt } from "../testing/fake-past"
+import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
@@ -266,6 +269,119 @@ describe("jobsHealth", () => {
     expect(health.problems).toEqual([
       "The nightly tests of our setups are far behind.",
     ])
+  })
+
+  it("gives the watch three hours without a good run before it is late", async () => {
+    // Every job ended a good run a minute before this test's moment.
+    const ended = NOW - MINUTE
+    expect((await look(ended + 3 * HOUR)).jobs.watch).toMatchObject({
+      lateAfterMs: 3 * HOUR,
+      isLate: false,
+    })
+    const later = await look(ended + 3 * HOUR + 1)
+    expect(later.jobs.watch?.isLate).toBe(true)
+    expect(later.problems).toContain(
+      "The watch job is late. Its last good run ended at 2026-12-28 17:01 UTC."
+    )
+  })
+
+  it("names the series whose sign of the watch has not taken a saved day that ended more than four days ago", async () => {
+    const eth = GAP_SIGNS.find(({ dataset }) => dataset === "eth-15m")
+    if (!eth) throw new Error("Ether's series has no gap sign.")
+    // Six saved days of each series, 22 to 27 December. The last ended at this test's midnight.
+    const saved = steady(6, 2)
+    await saveDays(store, "btc-15m", saved, { from: 2 })
+    await saveDays(store, "eth-15m", saved, { from: 2 })
+    const taken = (days: number): Promise<void> =>
+      gapSignsDocument.save(store, {
+        signs: { "eth-15m": signAfter(eth, saved.slice(0, days), 2) },
+      })
+    const stale =
+      "The signs of the watch have not taken saved days of eth-15m that ended more than 4 days ago."
+    const well = { ok: true, late: [], problems: [] }
+
+    // The watch has read none of them. Bitcoin's sign has not begun, so nobody waits for it.
+    const unread = await look()
+    expect(unread.ok).toBe(false)
+    expect(unread.late).toEqual(["watch"])
+    expect(unread.problems).toEqual([stale])
+
+    await taken(6)
+    expect(await look()).toMatchObject(well)
+    // Time, and no count of days: four days are left, and the oldest ended 3 days and
+    // 17 hours ago. The history job saves several days at once when it catches up.
+    await taken(2)
+    expect(await look()).toMatchObject(well)
+    // The oldest day left ended 4 days and 17 hours ago.
+    await taken(1)
+    expect((await look()).problems).toEqual([stale])
+    // To the minute.
+    const oldestLeftEnded = TODAY - 4 * DAY
+    expect(await look(oldestLeftEnded + 4 * DAY)).toMatchObject(well)
+    expect((await look(oldestLeftEnded + 4 * DAY + 1)).late).toEqual(["watch"])
+
+    // A document that cannot be read is no sign at all.
+    await taken(6)
+    await store.write("watch/gap-signs.json", "{")
+    expect((await look()).problems).toEqual([stale])
+  })
+
+  it("leaves the watch alone when two days of a series arrive at once", async () => {
+    const eth = GAP_SIGNS.find(({ dataset }) => dataset === "eth-15m")
+    if (!eth) throw new Error("Ether's series has no gap sign.")
+    // 26 December had no market. The history job gave it up 27 hours after its end,
+    // and saved it and 27 December in the same run, three hours ago.
+    const saved = [...steady(4, 2), [], ...steady(1, 7)]
+    await saveDays(store, "eth-15m", saved, { from: 2 })
+    await gapSignsDocument.save(store, {
+      signs: { "eth-15m": signAfter(eth, saved.slice(0, 4), 2) },
+    })
+
+    expect(await look(TODAY + 3 * HOUR + 2 * MINUTE)).toMatchObject({
+      late: [],
+      problems: [],
+    })
+  })
+
+  it("names the history job alone while a sign waits for a dataset that is itself behind", async () => {
+    // Six saved days, and the history job has only come to the end of 24 December.
+    await saveDays(store, "eth-15m", steady(6, 2), { from: 2, through: 3 })
+
+    const { late, problems } = await look()
+
+    expect(late).toEqual(["history"])
+    expect(problems).toEqual(["The dataset eth-15m is missing finished days."])
+  })
+
+  it("names a sign of the watch that read nothing on its last three days", async () => {
+    const eth = GAP_SIGNS.find(({ dataset }) => dataset === "eth-15m")
+    if (!eth) throw new Error("Ether's series has no gap sign.")
+    const blind =
+      "The signs of the watch for eth-15m read nothing on their last 3 days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market."
+    const fed = async (
+      days: readonly (readonly MarketBars[])[]
+    ): Promise<void> => {
+      await saveDays(store, "eth-15m", days, { from: 2 })
+      await gapSignsDocument.save(store, {
+        signs: { "eth-15m": signAfter(eth, days, 2) },
+      })
+    }
+    // Markets without odds of ours give no gap, and so no reading.
+    const unread = (day: number): MarketBars[] =>
+      dayOf(day, 70, { odds: new Uint16Array(15) })
+
+    // Two days in a row can be an outage at Kalshi.
+    await fed([...steady(4, 2), unread(6), []])
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+
+    await fed([...steady(3, 2), unread(5), [], unread(7)])
+    const found = await look()
+    expect(found.late).toEqual(["watch"])
+    expect(found.problems).toEqual([blind])
+
+    // One day that the sign can use, and it sees again.
+    await fed([unread(2), unread(3), [], unread(5), unread(6), ...steady(1, 7)])
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {

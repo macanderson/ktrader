@@ -19,6 +19,7 @@ export const JOBS = [
   "record",
   "repair",
   "scores",
+  "watch",
 ] as const
 export type JobName = (typeof JOBS)[number]
 

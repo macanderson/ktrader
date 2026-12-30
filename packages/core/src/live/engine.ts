@@ -35,6 +35,7 @@ import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
 import { planOf } from "../plan"
 import { fairValue } from "../pricing/fair-value"
+import type { Tails } from "../pricing/fair-value"
 import { nightAt } from "../pricing/nightly"
 import type { ModelNight, NightlyNumbers } from "../pricing/nightly"
 import { forecastAverage, settling } from "../pricing/settlement"
@@ -116,8 +117,16 @@ export interface Engine {
    * @param numbers Where the numbers behind the odds come from (`numbersOf` a rule). With "nightly" the
    *   fixed ones stand in, with the trust that belongs to them, until there is a night for the coin and
    *   something was learned from the odds that it gives. `nightTs` says which ones it was.
+   * @param tails Whose tails the odds have (`tailsOf` a rule). Left out, those of the contract's own kind.
+   *   With them there are no blended odds, because nothing was learned from odds with other tails. So the
+   *   nights are asked for nothing but the odds, and they need nothing to be learned either.
    */
-  view(ticker: string, now: number, numbers?: "nightly"): LiveView | null
+  view(
+    ticker: string,
+    now: number,
+    numbers?: "nightly",
+    tails?: Tails
+  ): LiveView | null
   /** What the odds of one contract rest on, to save with a prediction. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
 }
@@ -191,16 +200,17 @@ export function createEngine(inputs: EngineInputs): Engine {
   /** Our own odds of one contract. The index of this engine's coin says nothing about a market on another one. */
   const fairOf = (
     spec: MarketSpec,
-    forecast: AverageForecast | null
+    forecast: AverageForecast | null,
+    tails?: Tails
   ): FairValue | null =>
-    forecast && coinOf(spec) === coin ? fairValue(spec, forecast) : null
+    forecast && coinOf(spec) === coin ? fairValue(spec, forecast, tails) : null
 
   function push(event: LiveEvent): void {
     switch (event.type) {
       case "hello":
         mode = event.mode
-        newestTs = Math.max(newestTs, event.now)
-        kalshiTs = Math.max(kalshiTs, event.now)
+        // Not the later of the two: a wrong date can be the reason for a new start.
+        newestTs = kalshiTs = event.now
         quotes.clear()
         books.clear()
         trades.interrupt(event.now)
@@ -346,17 +356,29 @@ export function createEngine(inputs: EngineInputs): Engine {
     }
   }
 
-  /** The coin's nights, once there is one for `now` and the odds that they give have been learned from. */
+  /**
+   * The coin's nights, once there is one for `now` and the odds that they give have been
+   * learned from. With `tails` nobody blends the odds, so nothing has to be learned.
+   */
   function nightsFor(
     { seriesTicker }: MarketSpec,
-    now: number
+    now: number,
+    tails?: Tails
   ): readonly ModelNight[] | undefined {
-    const nights = nightly?.learned[seriesTicker] && nightly.nights[coin]
+    const isReady = tails !== undefined || nightly?.learned[seriesTicker]
+    const nights = isReady ? nightly?.nights[coin] : undefined
     return nights && nightAt(nights, now + indexAheadMs) ? nights : undefined
   }
 
-  /** Scores contracts at one moment. With `nights` the odds rest on their numbers and on the trust that belongs to them. */
-  function assessor(now: number, nights?: readonly ModelNight[]) {
+  /**
+   * Scores contracts at one moment. With `nights` the odds rest on their numbers and on
+   * the trust that belongs to them. With `tails` there are only our own odds, with these tails.
+   */
+  function assessor(
+    now: number,
+    nights?: readonly ModelNight[],
+    tails?: Tails
+  ) {
     const indexNow = now + indexAheadMs
     const index = indexAt(indexNow)
     const newsWindow = isQuiet(events, now)
@@ -387,14 +409,14 @@ export function createEngine(inputs: EngineInputs): Engine {
       const last = quotes.get(ticker) ?? null
       const quote = last && quoteAge(last, now) <= QUOTE_MS ? last : null
       const market = quote && impliedOdds(quote)
-      const fair = fairOf(spec, forecast(closeTs))
+      const fair = fairOf(spec, forecast(closeTs), tails)
       const isSound =
         fair !== null &&
         isConfirmed &&
         now - confirmedTs(fair) <= THRESHOLDS.maxIndexAgeMs
       const trust = trusts.get(seriesTicker) ?? []
       const combined =
-        fair && market !== null
+        fair && market !== null && tails === undefined
           ? combine(trust, spec, now, fair.yes, market)
           : null
       const known: ScoreInputs = {
@@ -604,11 +626,11 @@ export function createEngine(inputs: EngineInputs): Engine {
       settings = change.settings ?? settings
     },
     read,
-    view(ticker, now, numbers) {
+    view(ticker, now, numbers, tails) {
       const spec = specs.get(ticker)
       if (!spec) return null
-      const nights = numbers && nightsFor(spec, now)
-      const { newsWindow, assess } = assessor(now, nights)
+      const nights = numbers && nightsFor(spec, now, tails)
+      const { newsWindow, assess } = assessor(now, nights, tails)
       const { view, lastWindowSd, isSound } = assess(spec)
       const { score } = view
       const quote = quotes.get(ticker)

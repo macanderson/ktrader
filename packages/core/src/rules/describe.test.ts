@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Entry, Filters, Rule } from "../rule"
 import { NO_EXIT, ruleWith } from "../sim/testing"
 import { describeRule, ruleInWords } from "./describe"
+import { LADDER_ABOVE_98 } from "./ladder-above-98"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 
 const FILTERS = {
@@ -135,6 +136,24 @@ describe("describeRule", () => {
       sentence({ kind: "take", maxSlippage: 0, upTo: "edge", bidFirst: 5 })
     ).toBe(
       `${start}${first} up to the highest price that had that edge at the start.${end}`
+    )
+  })
+
+  it("says of a rule for the ladder of an hour which levels it looks at, and counts by the hour", () => {
+    expect(describeRule(LADDER_ABOVE_98)).toBe(
+      "Every 60 seconds, once an hour at most, buys the side that ktrader's own odds put at least 0.25 cents above its price after the fee, worked out with the numbers that are learned again each night, when it costs 98.1 to 99.8 cents with 2 to 14 minutes left. Looks at four levels of the hour: the two below and the two above the price at which its last 15-minute window began. Buys the one with the most left after the fee. Pays more when the price has moved, as long as that edge is left. Holds to the result."
+    )
+    const { parts } = ruleInWords(LADDER_ABOVE_98)
+    const say = (label: string) =>
+      parts.find((part) => part.label === label)?.text
+    expect(say("How often")).toBe(
+      "Every 1 min while it holds, up to 1 order an hour"
+    )
+    expect(parts.map(({ text }) => text)).toContain(
+      "Hourly levels, all of one hour together"
+    )
+    expect(describeRule({ ...LADDER_ABOVE_98, maxEntries: 3 })).toMatch(
+      /^Every 60 seconds, up to 3 times an hour, buys /
     )
   })
 

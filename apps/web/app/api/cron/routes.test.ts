@@ -13,9 +13,12 @@ import type { JobReport } from "@ktrader/live/jobs/report"
 import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { WatchDid } from "@ktrader/live/jobs/watch"
+import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -46,6 +49,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
+  watch: () => import("./watch/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -257,6 +261,44 @@ describe("GET /api/cron/scores", () => {
   })
 })
 
+describe("GET /api/cron/watch", () => {
+  it("has nothing to read while no dataset has a day", async () => {
+    connect(blobLike())
+    const { status, report } = await call<WatchDid>("watch")
+    expect(status).toBe(200)
+    expect(report.did).toEqual({
+      state: "up_to_date",
+      days: {},
+      rang: [],
+      problem: null,
+    })
+    expect(report.left).toBeNull()
+    expect(offline).not.toHaveBeenCalled()
+  })
+
+  it("gives the signs the saved days of their series, and reads none of Bitcoin's", async () => {
+    const store = blobLike()
+    // Eight made-up days of each, the last of which ended before this test's moment.
+    await saveDays(store, "btc-15m", steady(8))
+    await saveDays(store, "eth-15m", steady(8))
+    connect(store)
+
+    const { status, report } = await call<WatchDid>("watch")
+
+    expect(status).toBe(200)
+    expect(report.did).toEqual({
+      state: "up_to_date",
+      days: { "eth-15m": 8 },
+      rang: [],
+      problem: null,
+    })
+    expect(Object.keys((await readGapSigns(store))?.signs ?? {})).toEqual([
+      "eth-15m",
+    ])
+    expect(offline).not.toHaveBeenCalled()
+  })
+})
+
 describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => {
   it("leave the work for the next run when Kalshi cannot be reached", async () => {
     const store = blobLike()
@@ -313,9 +355,9 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
 
   it("do nothing without file storage", async () => {
     connect(memoryStore())
-    for (const job of ["history", "archive", "nights", "scores"]) {
+    for (const job of ["history", "archive", "nights", "scores", "watch"]) {
       const { report } = await call<
-        HistoryDid | ArchiveDid | NightsDid | ScoreStrategiesDid
+        HistoryDid | ArchiveDid | NightsDid | ScoreStrategiesDid | WatchDid
       >(job)
       expect(report.did.state).toBe("no_file_storage")
     }

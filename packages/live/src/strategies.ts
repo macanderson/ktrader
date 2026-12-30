@@ -47,7 +47,7 @@ export const CALCULATION = 1
 /**
  * The series that a rule for this kind of market is followed on, each by itself:
  * a rule for up-or-down contracts on those of every coin, Bitcoin's first.
- * Nobody loads the past of ranges.
+ * Nobody loads the past of ranges, and no test takes the strikes of an hour as one market.
  */
 export const seriesOfMarket = (market: RuleMarket): readonly PastSeries[] =>
   market === "updown"

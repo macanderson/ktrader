@@ -36,8 +36,21 @@ export interface Distribution {
  * 8 is what the 15-minute study used. On the hourly strikes 4 and 5 did equally
  * well until the last 15 minutes, where 4 was slightly better. Both beat 8.
  */
-const WINDOW_TAILS = 8
+export const WINDOW_TAILS = 8
 export const HOURLY_TAILS = 5
+
+/**
+ * Tails other than those of the contract's own kind. `"window"`: those of a 15-minute
+ * contract, for an hourly one in the last quarter of its hour, when it asks the same
+ * as the 15-minute contract that closes with it.
+ *
+ * A ladder rule needs them (`tailsOf` in `rules/ladder.ts`): the two studies that it comes
+ * from (`s6_ladder98.py` and `ladder_long.py` in macanderson/ktrader-data) made the odds of
+ * a strike with the tails of the window. With `HOURLY_TAILS` a strike that is nearly sure
+ * looks less sure, so the rule would buy later and less often than it did there. A test of
+ * such a rule on the past needs them too.
+ */
+export type Tails = "window"
 
 /** Nothing changes any more beyond this many standard deviations, and infinity does not survive JSON. */
 const FARTHEST = 100
@@ -113,10 +126,13 @@ const isPlausible = (strike: number | null, price: number): boolean =>
  * ktrader's odds of YES. Null when the contract has no strike yet or one that
  * cannot be right, is of a kind this model does not cover, or closes at another
  * time than the forecast.
+ *
+ * @param like Left out, the tails are those of the contract's own kind.
  */
 export function fairValue(
   spec: Payoff,
-  forecast: AverageForecast
+  forecast: AverageForecast,
+  like?: Tails
 ): FairValue | null {
   const pays = payingRange(spec)
   if (!pays || spec.closeTs !== forecast.closeTs) return null
@@ -124,7 +140,8 @@ export function fairValue(
   if (!(forecast.mean > 0 && forecast.sd >= 0)) return null
   if (!isPlausible(spec.floorStrike, forecast.mean)) return null
   if (!isPlausible(spec.capStrike, forecast.mean)) return null
-  const tails = spec.kind === "updown" ? WINDOW_TAILS : HOURLY_TAILS
+  const tails =
+    spec.kind === "updown" || like === "window" ? WINDOW_TAILS : HOURLY_TAILS
   const perDollar = resultsPerDollar(spec)
   const yes =
     oddsFrom(pays.from, forecast, tails, perDollar) -

@@ -187,6 +187,26 @@ Rules that every use of the watch keeps:
   `addSignDay` in their order, and no day before them is ever fed. A day is taken once, so a job that runs
   twice, or a store that gains a market for an old day, changes nothing. A series without a first day takes
   no day at all. The state is plain data: a job stores it as it is, and the same days give it again.
+- **The gap signs that run are `GAP_SIGNS` in `packages/live/src/gap-signs.ts`, and `runWatch` in
+  `packages/live/src/jobs/watch.ts` feeds them.** Each sign stands there with every one of its numbers and
+  its first day, one sign for each series it reads, so a number is changed in one place and a test fails when
+  it is. The job gives a sign the days that are saved for backtests, each once and in order, and stores what
+  `addGapDay` returns. What is stored follows from the saved days, so a lost document is read again and comes
+  out the same. A sign scores once 56 days with a reading have filled its past, so where fewer are saved
+  before its first day, the days from it on go on filling. A sign that is not fed is silent, and silence is not
+  good news: a run that could not feed one has failed, and `/api/jobs/health` names the job when that lasts, or
+  when a saved day has waited four days for its sign (`docs/jobs.md`). Bitcoin's sign has no first day yet, so
+  no day of its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is due
+  on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
+  before it. The sign's first day is the day after that test has run: one line at `BEGINS` in `gap-signs.ts`.
+- **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
+  `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
+  own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
+- **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
+  setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
+  and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
+  `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
+  document of the watch goes into `WATCH` there.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
@@ -197,6 +217,9 @@ Rules that every use of the watch keeps:
   way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds for a
   rule that trades on learned ones, it rings on the distance between the two, whatever the edge.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
+  A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
+  reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
+  too few days of its kind does, because it joins the window.
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". What follows either one is a
 setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner

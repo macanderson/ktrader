@@ -695,6 +695,7 @@ export const CAPABILITIES = {
         "pack",
         "repair",
         "scores",
+        "watch",
       ]),
     }),
   }),

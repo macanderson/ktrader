@@ -8,7 +8,22 @@
  * Amounts in a rule are the units a person types: cents, dollars, seconds.
  */
 
-export type RuleMarket = "updown" | "above" | "range"
+import type { MarketKind } from "./market"
+
+/**
+ * What a rule trades.
+ *
+ * - `updown`, `above` and `range`: contracts of that `MarketKind`, each by itself.
+ * - `ladder`: the strikes of one hourly event together, in the last quarter of its
+ *   hour. The rule keeps one memory, makes one count of orders and has one stake for
+ *   the hour, and a look buys the best strike at most. `rules/ladder.ts` has the rest.
+ */
+export type RuleMarket = "updown" | "above" | "range" | "ladder"
+
+/** The kind of the contracts that the orders of a rule are for. */
+export const contractKind = (
+  market: RuleMarket
+): Exclude<MarketKind, "other"> => (market === "ladder" ? "above" : market)
 
 /** Follow a move, or bet that it snaps back. */
 export type Stance = "follow" | "fade"
@@ -118,7 +133,7 @@ export interface Rule {
   order: OrderStyle
   exit: ExitPlan
   size: Sizing
-  /** Most entries per contract, and the pause between them in seconds. */
+  /** Most entries per contract, for a ladder rule per hour, and the pause between them in seconds. */
   maxEntries: number
   cooldown: number
   /**
