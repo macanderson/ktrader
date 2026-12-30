@@ -22,6 +22,8 @@ type store struct {
 	queue          chan string
 	waiting        atomic.Int64
 	sent, bytes    atomic.Int64
+	// When the bucket last took a file, in ns since 1970. 0 before the first one.
+	took atomic.Int64
 }
 
 func (s *store) add(path string) {
@@ -72,5 +74,6 @@ func (s *store) send(ctx context.Context, path string) error {
 	}
 	s.sent.Add(1)
 	s.bytes.Add(info.Size())
+	s.took.Store(time.Now().UnixNano())
 	return os.Remove(path)
 }
