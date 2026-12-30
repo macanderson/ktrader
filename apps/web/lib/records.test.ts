@@ -9,6 +9,7 @@ import {
   levelOf,
   pickWords,
   predictedContract,
+  tickerMoment,
   tickerName,
   tradeWords,
   utcDate,
@@ -127,22 +128,37 @@ it("recognizes Kalshi's own line among those core reports", () => {
 
 describe("names of contracts", () => {
   it("reads them off a ticker", () => {
-    expect(tickerName("KXBTC15M-26DEC091500-00")).toBe("2:45 – 3:00 PM")
-    expect(tickerName("KXBTCD-26DEC0915-T50299.99")).toBe("3 PM above $50,300")
-    expect(tickerName("KXBTC-26DEC0915-B50150")).toBe("3 PM around $50,150")
-    expect(tickerName("KXBTC-26DEC0915-T49400")).toBe("3 PM below $49,400")
-    expect(tickerName("KXBTC-26DEC0915-T50799.99")).toBe("3 PM above $50,800")
+    expect(tickerName("KXBTC15M-26DEC091500-00")).toBe(
+      "Bitcoin, 2:45 – 3:00 PM"
+    )
+    expect(tickerName("KXBTCD-26DEC0915-T50299.99")).toBe(
+      "Bitcoin, 3 PM above $50,300"
+    )
+    expect(tickerName("KXBTC-26DEC0915-B50150")).toBe(
+      "Bitcoin, 3 PM around $50,150"
+    )
+    expect(tickerName("KXBTC-26DEC0915-T49400")).toBe(
+      "Bitcoin, 3 PM below $49,400"
+    )
+    expect(tickerName("KXBTC-26DEC0915-T50799.99")).toBe(
+      "Bitcoin, 3 PM above $50,800"
+    )
   })
 
-  it("names the coin of a contract that is not on Bitcoin, which every page would take it for", () => {
+  it("names what the contract is about first, whatever it is", () => {
     expect(tickerName("KXETH15M-26DEC091500-00")).toBe(
       "Ethereum, 2:45 – 3:00 PM"
     )
     expect(tickerName("KXXRP15M-26DEC091500-00")).toBe("XRP, 2:45 – 3:00 PM")
+    // A list of one type alone leaves that out.
+    expect(tickerMoment("KXETH15M-26DEC091500-00")).toBe("2:45 – 3:00 PM")
   })
 
-  it("leaves a ticker it does not know as it is", () => {
-    expect(tickerName("KXETHD-26DEC0915-T3000")).toBe("KXETHD-26DEC0915-T3000")
+  it("leaves a ticker it cannot read as it is, behind the name of what it is about", () => {
+    expect(tickerName("KXMADE-26DEC0915-T3000")).toBe("KXMADE-26DEC0915-T3000")
+    expect(tickerName("KXINXU-26DEC09H1500-T6900")).toBe(
+      "S&P 500, KXINXU-26DEC09H1500-T6900"
+    )
   })
 
   it("tells the price of an hourly level alone, and of nothing else", () => {

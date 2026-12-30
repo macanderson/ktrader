@@ -35,7 +35,7 @@ import {
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { useFresh } from "@/lib/fresh"
-import { tickerName } from "@/lib/records"
+import { tickerMoment } from "@/lib/records"
 
 /**
  * One contract type from every side: what both bots do there, what it does right now
@@ -266,7 +266,7 @@ function Trades({ trades }: { trades: readonly ContractTrade[] }) {
                   {SIDE_LABEL[side]} · {dayOfYear(ts)}, {timeOfDay(ts)}
                   {/* The time says which up-or-down contract it was, but not which level. */}
                   {upDownOfTicker(ticker) === null &&
-                    ` · ${tickerName(ticker)}`}
+                    ` · ${tickerMoment(ticker)}`}
                 </p>
               </div>
               <p

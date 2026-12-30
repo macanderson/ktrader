@@ -12,6 +12,7 @@ import {
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { SwitchField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { decimal, dollars, signedDollars } from "@ktrader/ui/lib/format"
@@ -40,12 +41,14 @@ import {
   momentWords,
   OLD_BOT,
   paperRunWords,
+  SIDE_WORDS,
   strategyNow,
   updateCommand,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { RuleSummary } from "@/components/views/backtest"
+import { useNotificationAccess, useSettings } from "@/lib/live"
 
 const STOP_NAMES: Record<StopDistance["stop"], string> = {
   daily_loss: "Loss in a day",
@@ -176,6 +179,25 @@ export function PaperRun({ reading }: { reading: BotReading }) {
   )
 }
 
+/** Set for this device, not for the bot. */
+export function BuyAlertSwitch() {
+  const [{ botAlerts }, change] = useSettings()
+  const access = useNotificationAccess()
+  return (
+    <SwitchField
+      label="Alert me when the bot buys"
+      hint={
+        access === "denied" || access === "unsupported"
+          ? "A sound on this device while this page is open. This browser shows no notifications from ktrader."
+          : "A sound on this device while this page is open, and a notification while you look elsewhere."
+      }
+      checked={botAlerts}
+      onChange={(isOn) => change({ botAlerts: isOn })}
+      className="rounded-xl border bg-card p-5"
+    />
+  )
+}
+
 /** How the bot sizes its trades and, on paper, its account. Nothing for a plan whose rule names the size itself. */
 export function Settings({
   reading,
@@ -227,6 +249,9 @@ export function Settings({
               note={most.note}
             />
           </StatRow>
+          <p className="max-w-[75ch] text-ui text-muted-foreground">
+            {SIDE_WORDS[reading.side]}
+          </p>
           {reading.control.money === null && (
             <p className="text-xs text-muted-foreground">
               These apply from the next start.

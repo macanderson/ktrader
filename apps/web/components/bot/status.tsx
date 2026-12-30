@@ -13,29 +13,27 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { BotActions, type SendCommand } from "@/app/bot/actions"
 import type { BotReading } from "@/app/bot/api"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
-import { nightFacts } from "@/app/bot/night-words"
-import { paperRunOf } from "@/app/bot/reading"
 import {
   elsewhereWords,
   headline,
   MODE_WORDS,
   MOVE_CASH_URL,
-  priceWords,
   type Reported,
   runFeesWords,
   updateCommand,
-  watchWords,
 } from "@/app/bot/words"
-import { ContractTiles } from "@/components/views/bot-live"
 
 export function Status({
   reading,
   now,
   onCommand,
+  edge,
 }: {
   reading: BotReading
   now: number
   onCommand: SendCommand
+  /** Whether its trades are better or worse than their tests, in a line. */
+  edge?: React.ReactNode
 }) {
   const { status, control } = reading
   if (!status)
@@ -80,66 +78,52 @@ export function Status({
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
   const elsewhere = elsewhereWords(status)
-  const run = paperRunOf(reading)
-  const facts = [
-    `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
-    priceWords(status, now),
-    ...watchWords(status, now),
-    ...nightFacts(status, now),
-    run === null ? null : "On the paper run",
-  ].filter((fact) => fact !== null)
   return (
     <section
       aria-label="Bot status"
       className={cn(
-        "relative isolate grid gap-6 overflow-hidden rounded-xl border bg-card p-5 md:p-6",
+        "grid gap-4 rounded-xl border bg-card p-4 md:p-6",
         trouble && "border-down-mark/50"
       )}
     >
-      <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
-      <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-        <div className="grid min-w-0 content-start gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="flex items-center gap-3 text-3xl headline leading-none">
-              <FeedDot state={dot} className="size-3.5 border-[3px]" />
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="grid min-w-0 gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <p className="flex items-center gap-2.5 text-2xl headline leading-none">
+              <FeedDot state={dot} className="size-3 border-[3px]" />
               {word}
             </p>
             <Badge
               variant="outline"
               className={cn(
-                "h-6 px-2.5",
                 status.mode === "live" && "border-warn bg-warn-wash text-warn"
               )}
             >
               {MODE_WORDS[status.mode]}
             </Badge>
           </div>
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-ui text-muted-foreground tabular-nums">
-            {facts.map((fact) => (
-              <li key={fact}>{fact}</li>
-            ))}
-          </ul>
-          <div className="grid max-w-[62ch] gap-2 text-soft">
-            {stop !== null && <ReasonText about="stop" reason={stop} />}
-            {lines.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </div>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            Last heard {ago(Math.max(0, now - status.heartbeatTs))}
+          </p>
         </div>
         <BotActions reading={reading} now={now} onCommand={onCommand} />
       </div>
-      <div className="border-t pt-5">
-        <ContractTiles now={now} />
-      </div>
-      <StatRow className="border-t pt-5">
+      {(stop !== null || lines.length > 0) && (
+        <div className="grid max-w-[75ch] gap-1.5 text-ui text-soft">
+          {stop !== null && <ReasonText about="stop" reason={stop} />}
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      )}
+      <StatRow className="grid-cols-2 gap-y-4 border-t pt-4 sm:grid-cols-4">
         <StatTile
           label="Today"
           value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
           note={
-            limits.maxDailyLoss === null
-              ? "No limit on a day's loss"
-              : `Stops for the day after losing ${dollars(limits.maxDailyLoss)}`
+            limits.maxDailyLoss !== null &&
+            `Stops at −${dollars(limits.maxDailyLoss)}`
           }
         />
         <StatTile
@@ -152,19 +136,19 @@ export function Status({
           label="At risk"
           value={paidDollars(status.atRisk)}
           note={
-            limits.maxOpenLoss === null
-              ? "No limit"
-              : `Of ${dollars(limits.maxOpenLoss)} allowed`
+            limits.maxOpenLoss !== null &&
+            `Of ${dollars(limits.maxOpenLoss)} allowed`
           }
         />
         <StatTile
-          label="Account value"
+          label="Account"
           value={dollars(accountValue(status.cash, status.positions))}
-          note={`${reading.side === "real" ? "Cash at Kalshi" : "Cash"} ${dollars(status.cash)}`}
+          note={`${dollars(status.cash)} in cash`}
         />
       </StatRow>
+      {edge && <div className="border-t pt-3.5">{edge}</div>}
       {elsewhere !== null && (
-        <p className="border-t pt-5 text-soft">
+        <p className="border-t pt-4 text-ui text-soft">
           {elsewhere}{" "}
           <a
             href={MOVE_CASH_URL}

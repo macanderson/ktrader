@@ -9,10 +9,10 @@ import { Suspense } from "react"
 import { readBot } from "@/app/api/bot/service"
 import { botTools } from "@/app/api/bot/tools"
 import { Desk } from "@/app/bot/desk"
-import { readSetupTests } from "@/app/bot/setup-tests"
 import { shownSide } from "@/app/bot/side"
 import { SideSwitch } from "@/app/bot/side-switch"
 import { SampleNote } from "@/app/journal/sample-note"
+import { readTrading } from "@/app/trading/load"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
 import { inRequest, requestIdOf } from "@/server/log"
@@ -47,12 +47,11 @@ async function WhichBot({ searchParams }: Asked) {
 async function Bot({ searchParams }: Asked) {
   await connection()
   const side = shownSide((await searchParams).side)
-  const tools = await botTools(side)
+  const [paper, real] = [await botTools("paper"), await botTools("real")]
+  const tools = side === "paper" ? paper : real
   const requestId = requestIdOf(await headers())
-  const [read, setupTests] = await inRequest(
-    { route: "/bot", method: "GET", requestId },
-    () => Promise.all([readBot(tools), readSetupTests(tools)])
-  )
+  const asked = { route: "/bot", method: "GET", requestId }
+  const read = await inRequest(asked, () => readBot(tools))
   if (!read.ok)
     return (
       <EmptyState
@@ -76,11 +75,13 @@ async function Bot({ searchParams }: Asked) {
         setup={<SetupStatus only={["storage"]} />}
       />
     )
+  // Not waited for: it reads the results of every strategy, and the bot's status comes first.
+  const trading = inRequest(asked, () => readTrading({ paper, real }))
   return (
     <>
       <SampleNote sample={reading.sample} />
       {/* Each bot has a desk of its own, so nothing of one is ever shown or sent for the other. */}
-      <Desk key={side} initial={reading} setupTests={setupTests} />
+      <Desk key={side} initial={reading} trading={trading} />
     </>
   )
 }

@@ -14,7 +14,8 @@ import { PARTS } from "@ktrader/core/learning/trust"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
-import { BITCOIN, coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import {
   dayOfYear,
@@ -103,24 +104,17 @@ export const predictedContract = (
     openTs: prediction.closeTs - QUARTER_HOUR,
   })
 
-/**
- * A contract's name when only its ticker is known, as in the bot's records. One on
- * Bitcoin does not say so: the pages were made for it, and most of what they list is on it.
- */
-export function tickerName(ticker: string): string {
+/** Which contract of its type a ticker is: "3:45 – 4:00 PM", "4 PM above $50,300". For a list of one type alone. */
+export function tickerMoment(ticker: string): string {
   const market = parseMarket(ticker)
   if (!market) return ticker
   const { closeTs, strike: named } = market
-  const coin = coinOfTicker(ticker)
   // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
-  const level = (value: number): string => strike(value, coin?.decimals)
+  const level = (value: number): string =>
+    strike(value, coinOfTicker(ticker)?.decimals)
   switch (named.kind) {
-    case "updown": {
-      const window = timeRange(closeTs - QUARTER_HOUR, closeTs)
-      return coin === null || coin === BITCOIN
-        ? window
-        : `${coin.name}, ${window}`
-    }
+    case "updown":
+      return timeRange(closeTs - QUARTER_HOUR, closeTs)
     case "above":
       return `${hourOfDay(closeTs)} above ${level(named.floor)}`
     case "range":
@@ -128,6 +122,16 @@ export function tickerName(ticker: string): string {
     case "tail":
       return `${hourOfDay(closeTs)} ${named.end === "lower" ? "below" : "above"} ${level(named.edge)}`
   }
+}
+
+/**
+ * A contract's name when only its ticker is known, as in the bot's records: "Bitcoin,
+ * 3:45 – 4:00 PM". What it is about comes first, because the bots trade many markets.
+ */
+export function tickerName(ticker: string): string {
+  const { asset, series } = factsOf(seriesOf(ticker))
+  // A series that is in no list has only its ticker for a name.
+  return asset.id === series ? ticker : `${asset.name}, ${tickerMoment(ticker)}`
 }
 
 /** The price that an hourly level asks about: "$50,300". Null for any other contract. */

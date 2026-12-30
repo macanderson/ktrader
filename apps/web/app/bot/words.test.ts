@@ -1091,7 +1091,7 @@ const SIGNAL: Extract<SignalLine, { kind: "signal" }> = {
 describe("a line of the signal log", () => {
   it("says what a signal bought, at the price of the side that was bought", () => {
     expect(logWords(entryOf(9, SIGNAL))).toEqual({
-      title: "Signal: buy NO of 2:15 – 2:30 PM",
+      title: "Signal: buy NO of Bitcoin, 2:15 – 2:30 PM",
       detail:
         "The combined odds beat the price by 2.2¢ after the fee. Order for 10 contracts at 37¢.",
     })
@@ -1126,7 +1126,7 @@ describe("a line of the signal log", () => {
         })
       )
     ).toEqual({
-      title: "Signal held back by a limit: buy YES of 2:15 – 2:30 PM",
+      title: "Signal held back by a limit: buy YES of Bitcoin, 2:15 – 2:30 PM",
       detail:
         "The combined odds beat the price by 2.2¢ after the fee. The price is 2.4 seconds old. The limit is 2 seconds.",
     })
@@ -1216,7 +1216,7 @@ describe("a line of the signal log", () => {
       )
     ).toEqual({
       title: "Price 3 minutes after the signal in line 9",
-      detail: "Bid 63¢, offer 65¢ for YES of 2:15 – 2:30 PM.",
+      detail: "Bid 63¢, offer 65¢ for YES of Bitcoin, 2:15 – 2:30 PM.",
     })
     expect(
       logWords(

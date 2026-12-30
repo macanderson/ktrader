@@ -204,7 +204,9 @@ describe("what the bots trade", () => {
         comparison: { kind: "too_few", side: "live" },
       },
     ])
-    expect(all.classes.find(({ side }) => side === "paper")?.promised).toBeGreaterThan(0)
+    expect(
+      all.classes.find(({ side }) => side === "paper")?.promised
+    ).toBeGreaterThan(0)
     // The parts of a bot make the whole.
     for (const side of ["paper", "real"] as const)
       expect(

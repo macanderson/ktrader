@@ -23,12 +23,14 @@ import {
 } from "lucide-react"
 import type {
   BotHistory,
+  BotReading,
   CommandList,
   LogCheck,
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
 import { paidDollars } from "@/app/bot/small-money"
+import { nightFacts } from "@/app/bot/night-words"
 import { EndedPaperRuns } from "@/app/bot/paper-runs"
 import {
   checkWords,
@@ -38,8 +40,12 @@ import {
   MODE_WORDS,
   momentWords,
   ORDER_WORDS,
+  priceWords,
+  watchWords,
 } from "@/app/bot/words"
 import { BotRecord, Runs } from "@/components/views/bot-record"
+import { SpeedPanel } from "@/components/views/bot-speed"
+import { TurnsPanel } from "@/components/views/bot-turns"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { sideOn, tickerName, tradeWords } from "@/lib/records"
 import type { BotBusy, BotData, BotHandlers } from "./data"
@@ -88,6 +94,7 @@ export function HistoryTab({
       />
       <EndedPaperRuns status={reading.status} />
       <Profit orders={orders} failed={failed} />
+      <Workings status={reading.status} now={now} />
       <div className={COLUMNS}>
         <div className="grid min-w-0 content-start gap-10">
           <Orders
@@ -113,6 +120,36 @@ export function HistoryTab({
         </div>
       </div>
     </div>
+  )
+}
+
+/** How the bot itself has been working: what it reads, what it let go and how fast it is. */
+function Workings({
+  status,
+  now,
+}: {
+  status: BotReading["status"]
+  now: number
+}) {
+  if (status === null) return null
+  const facts = [
+    priceWords(status, now),
+    ...watchWords(status, now),
+    ...nightFacts(status, now),
+  ].filter((fact) => fact !== null)
+  return (
+    <>
+      <ul
+        aria-label="What the bot reads"
+        className="flex flex-wrap gap-x-5 gap-y-1 rounded-xl border px-4 py-3 text-ui text-soft tabular-nums"
+      >
+        {facts.map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ul>
+      <TurnsPanel counts={status.counts} />
+      <SpeedPanel speed={status.speed} clockGapMs={status.clockGapMs} />
+    </>
   )
 }
 

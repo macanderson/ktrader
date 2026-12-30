@@ -1,13 +1,16 @@
 /** What the Bot page is given and what it can be asked to do. */
 import { type SendCommand } from "@/app/bot/actions"
-import type {
-  BotHistory,
-  BotReading,
-  LogCheck,
-  SetupTests,
-} from "@/app/bot/api"
-import { type SaveOwnPrice } from "@/components/views/bot-live"
+import type { BotHistory, BotReading, LogCheck } from "@/app/bot/api"
+import type { ClassEdge, TradedLine } from "@/app/trading/model"
 import type { DeleteRunHandler } from "@/components/views/delete-run"
+
+import type { SaveOwnPrice } from "./decisions"
+
+/** The part of `Trading` that the page is about. */
+export interface Traded {
+  contracts: readonly { lines: readonly TradedLine[] }[]
+  classes: readonly ClassEdge[]
+}
 
 export interface BotData {
   /** The bot's commands and its last status. */
@@ -18,8 +21,8 @@ export interface BotData {
   historyProblem: string | null
   /** The last chain check of the signal log. Null until one has been made. */
   check: LogCheck | null
-  /** What the nightly tests made of our setups. Null when they could not be read. */
-  setupTests: SetupTests | null
+  /** What both bots trade against their tests. Null until it has been read. */
+  trading: Traded | null
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */

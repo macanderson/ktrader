@@ -5,17 +5,18 @@ import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { BotIcon } from "lucide-react"
 import { ClearOrders } from "@/app/bot/actions"
-import { BestSetup } from "@/app/bot/best-setup"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { LiveTab, LiveViewProvider } from "@/components/views/bot-live"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import type { BotBusy, BotData, BotHandlers } from "@/components/bot/data"
 import { HistoryTab } from "@/components/bot/history"
+import { LiveViewProvider } from "@/components/bot/live-view"
+import { OpenTrades } from "@/components/bot/open-trades"
 import {
+  BuyAlertSwitch,
   Limits,
   MeasuredEdge,
   PaperRun,
@@ -24,6 +25,7 @@ import {
   Strategy,
 } from "@/components/bot/settings"
 import { Status } from "@/components/bot/status"
+import { ClassVerdicts, Traded } from "@/components/bot/traded"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
@@ -75,16 +77,20 @@ export function BotView({
         {setup}
       </div>
     )
-  const { reading, history } = data
+  const { reading, history, trading } = data
+  const { side } = reading
   const failed = history === null ? data.historyProblem : null
   const { onCommand } = handlers
   const told = { reading, now, onCommand }
   return (
     <LiveViewProvider reading={reading} history={history} now={now}>
-      <div className="grid gap-8">
+      <div className="grid gap-6">
         <Problems problems={problems} />
         <NewVersion {...told} />
-        <Status {...told} />
+        <Status
+          {...told}
+          edge={<ClassVerdicts side={side} trading={trading} />}
+        />
         <Segmented
           label="Show"
           segments={[...TABS]}
@@ -94,19 +100,22 @@ export function BotView({
         />
         {/* Only the open part is on the page, so nobody scrolls past the others. */}
         {tab === "live" && (
-          <LiveTab
-            now={now}
-            hasReport={reading.status !== null}
-            counts={reading.status?.counts}
-            speed={reading.status?.speed}
-            clockGapMs={reading.status?.clockGapMs}
-            commit={reading.commit}
-            record={history?.record ?? null}
-            failed={failed}
-            clearOrders={<ClearOrders {...told} />}
-            onOwnPrice={handlers.onOwnPrice}
-            onHistory={() => onTab("history")}
-          />
+          <div className="grid gap-9">
+            <OpenTrades
+              now={now}
+              record={history?.record ?? null}
+              failed={failed}
+              clearOrders={<ClearOrders {...told} />}
+              onHistory={() => onTab("history")}
+            />
+            <Traded
+              side={side}
+              trading={trading}
+              now={now}
+              commit={reading.commit}
+              onOwnPrice={handlers.onOwnPrice}
+            />
+          </div>
         )}
         {tab === "history" && (
           <HistoryTab
@@ -120,9 +129,9 @@ export function BotView({
         )}
         {tab === "setup" && (
           <div className="grid gap-10">
-            {reading.side === "paper" && <PaperRun reading={reading} />}
-            <BestSetup {...told} tests={data.setupTests} />
+            {side === "paper" && <PaperRun reading={reading} />}
             <Settings {...told} />
+            <BuyAlertSwitch />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
@@ -147,13 +156,7 @@ export function BotHeader({
   /** The switch between the two bots. */
   action?: React.ReactNode
 }) {
-  return (
-    <PageHeader
-      title="Bot"
-      description="Trades by itself, with the money and the limits you set."
-      action={action}
-    />
-  )
+  return <PageHeader title="Bot" action={action} />
 }
 
 export function BotSkeleton() {

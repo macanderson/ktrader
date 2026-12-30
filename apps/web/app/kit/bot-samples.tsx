@@ -49,6 +49,7 @@ import {
   windowQuote,
   windowSpec,
 } from "@/app/kit/samples"
+import { sampleTrading } from "@/app/kit/sample-trading"
 import type { BotData, BotHandlers } from "@/components/bot/data"
 import { BotHeader, BotView } from "@/components/views/bot"
 
@@ -598,7 +599,7 @@ function botSample({
             checkpoint: null,
             notes: [],
           },
-          setupTests: {},
+          trading: sampleTrading(reading),
         }}
       />
     </>

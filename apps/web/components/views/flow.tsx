@@ -41,7 +41,7 @@ import { emptyOrdersNotice, flowNotice } from "@/lib/flow-notice"
 import { useDesk, useLiveState, useOrders, useProblem } from "@/lib/live"
 import { type FlowWindow, flowWindow } from "@/lib/live/parts"
 import { offTitle } from "@/lib/live/problem-words"
-import { tickerName } from "@/lib/records"
+import { tickerMoment } from "@/lib/records"
 
 /**
  * Two columns on a wide screen: the window with the history under it, and the
@@ -513,7 +513,7 @@ function PastOrders({ orders }: { orders: readonly ParentOrder[] }) {
               {
                 head: "Contract",
                 wideOnly: true,
-                cell: ({ ticker }) => tickerName(ticker),
+                cell: ({ ticker }) => tickerMoment(ticker),
               },
               {
                 head: "Size",
