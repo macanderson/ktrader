@@ -403,17 +403,17 @@ export interface StakeShares {
    */
   edge?: number
   /**
-   * The part of the stake that this strategy and market get, 0 to 1, where one bot
-   * trades several at once. The owner's smallest and largest trade are for one
-   * order, so they are not multiplied. A market that is to get nothing is left
-   * out: a part of 0 still buys one contract.
+   * The part of the stake that this strategy and market get, where one bot trades
+   * several at once. 1 is all of it, and more than 1 is allowed. The owner's
+   * smallest and largest trade are for one order, so they are not multiplied. A
+   * market that is to get nothing is left out: a part of 0 still buys one contract.
    */
   share?: number
 }
 
-/** A share as a number from 0 to 1. One that is no number counts as the whole. */
+/** A share as a number from 0 up. One that is no number counts as the whole. */
 const partOf = (share: number): number =>
-  Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 1
+  Number.isFinite(share) ? Math.max(0, share) : 1
 
 /** One trade as the sizer sees it, without the rule and the market that it came from. */
 export interface StakeCase {
@@ -476,7 +476,7 @@ export function stakeContracts(
       wanted = buys(((worth * sizing.percent) / 100) * part)
       break
     case "kelly": {
-      const arrived = followsEdge(money) ? partOf(edge) : 1
+      const arrived = followsEdge(money) ? Math.min(1, partOf(edge)) : 1
       asks = kelly > 0
       const stake = kelly * sizing.fraction * worth * arrived * part
       wanted = buys(stake - (held ?? 0))

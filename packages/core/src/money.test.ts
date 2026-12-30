@@ -399,10 +399,27 @@ describe("the part of the stake that one strategy and market get", () => {
     ).toBe(38)
   })
 
-  it("is the whole stake when it is left out, above one, or no number", () => {
+  it("is the whole stake when it is left out or no number", () => {
     expect(buys(HALF, { view: EDGE })).toBe(165)
-    expect(buys(HALF, { view: EDGE, share: 3 })).toBe(165)
     expect(buys(HALF, { view: EDGE, share: Number.NaN })).toBe(165)
+  })
+
+  it("can be more than the whole stake, for every kind of size", () => {
+    // Three times $85.49 is $256.48, which buys 495.
+    expect(buys(HALF, { view: EDGE, share: 3 })).toBe(495)
+    // Twice $100 buys 386.
+    const dollars = { sizing: { kind: "dollars", dollars: 100 * DOLLAR } }
+    expect(buys(dollars as Partial<BotMoney>, { share: 2 })).toBe(386)
+    const percent = { sizing: { kind: "percent", percent: 10 } }
+    expect(buys(percent as Partial<BotMoney>, { share: 2 })).toBe(386)
+    const fixed = { sizing: { kind: "contracts", contracts: 10 } }
+    expect(buys(fixed as Partial<BotMoney>, { share: 2 })).toBe(20)
+    // Only the share is above one: the edge that arrived stays at 1 at most.
+    expect(buys(HALF, { view: EDGE, edgeShare: 1.7, share: 3 })).toBe(495)
+    // The owner's largest trade of $20 still holds, and buys 38.
+    expect(
+      buys({ ...HALF, maxTrade: 20 * DOLLAR }, { view: EDGE, share: 3 })
+    ).toBe(38)
   })
 })
 
