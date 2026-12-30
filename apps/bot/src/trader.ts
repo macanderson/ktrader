@@ -156,6 +156,7 @@ import type { Account, FeesOf } from "@ktrader/core/risk/account"
 import {
   drawdown,
   flatPosition,
+  freeCash,
   openAccount,
   openPositions,
   pnlOnDay,
@@ -3766,8 +3767,9 @@ export class Trader {
    * holds back for an order, so the bot counts the order's own limit and the fee
    * at that price.
    *
-   * `short` says in dollars and cents why nothing can be bought, when the cash
-   * does not pay for a hundredth of a contract.
+   * `short` says in dollars and cents why nothing can be bought, when the cash that
+   * is free does not pay for a hundredth of a contract. Orders that are open hold cash
+   * too, one of the same look as well.
    */
   private afford(
     look: Look,
@@ -3796,11 +3798,20 @@ export class Trader {
       }
     // Rounded so that the text never shows enough money for the order.
     const cent = DOLLAR / 100
-    const there = Math.floor(cash / cent) * cent
+    const down = (money: Micros): string =>
+      dollarWords(Math.max(0, Math.floor(money / cent)) * cent)
+    const free = freeCash(
+      account,
+      totalRisk(openPositions(account), context.orders, this.feesOf(look.draft))
+    )
+    const there =
+      free < cash
+        ? `${down(free)} of the ${down(cash)} in cash is free. Open orders hold the rest.`
+        : `${down(cash)} is there.`
     const least = stakeOf({ ...request, qty: 1 }, spec.fees)
     return {
       command,
-      short: `${dollarWords(there)} is there. The smallest order, a hundredth of a contract, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
+      short: `${there} The smallest order, a hundredth of a contract, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
     }
   }
 

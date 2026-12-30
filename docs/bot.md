@@ -1066,7 +1066,8 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   cash at once and buys what it covers, in the same turn.
 - **An account that cannot pay for a hundredth of a contract** ends nothing. The turn says in
   dollars and cents what is there and what the smallest order costs, and the bot buys again
-  by itself when money is there.
+  by itself when money is there. When open orders hold the cash, one of the same look as well,
+  it says how much of it is free (`freeCash` in `packages/core/src/risk/account.ts`).
 - **Money that moves is no profit and no loss.** A loss limit that is a sum counts every cent
   that the bot lost. One that is a share keeps the share: $100 lost $10 and $60 are taken out,
   so a tenth is lost, as before. A trade counts with the share that it had of the account when

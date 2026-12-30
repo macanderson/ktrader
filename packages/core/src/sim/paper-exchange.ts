@@ -21,6 +21,7 @@ import type { Book, BookLevel, Ending, MarketSpec, Print } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
+  freeCash,
   openPositions,
   recordFill,
   recordResult,
@@ -201,13 +202,12 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     )
       return "It would have traded at once."
 
-    const held = openPositions(account)
-    const paid = held.reduce((sum, { cost }) => sum + cost, 0)
     const orders = open
       .filter((one) => one.order.status === "resting")
       .map((one) => one.order)
     const feesOf: FeesOf = (ticker) => markets.get(ticker)?.spec.fees
-    return totalRisk(held, [...orders, order], feesOf) > account.cash + paid
+    const held = openPositions(account)
+    return freeCash(account, totalRisk(held, [...orders, order], feesOf)) < 0
       ? "There is not enough cash."
       : null
   }

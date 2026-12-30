@@ -36,9 +36,9 @@ const fee = (cents: number, qty: number): number =>
 /** Kalshi's list of what each subaccount has on each exchange. */
 const ELSEWHERE = "GET /portfolio/subaccounts/balances"
 
-/** The newest turn on the first market, as the status tells it. */
-const lastTurn = async (desk: Desk) =>
-  (await desk.status())?.turns?.filter(({ ticker }) => ticker === A).at(-1)
+/** The newest turn on a market, the first one unless another is named, as the status tells it. */
+const lastTurn = async (desk: Desk, market = A) =>
+  (await desk.status())?.turns?.filter(({ ticker }) => ticker === market).at(-1)
 
 describe("money that is taken out and paid in while the bot trades", () => {
   it("sizes the next trade from the cash that is left after most of it was taken out, and no order is refused", async () => {
@@ -297,6 +297,23 @@ describe("a small account", () => {
       expect(trader.state?.run?.id).toBe(runId)
     }
   )
+
+  it("says what is free, and what holds the rest, when an order of the same look takes all of the cash", async () => {
+    const { desk, trader } = await started(dollars(0.9), {
+      money: { ...HALF, sizing: { kind: "percent", percent: 100 } },
+    })
+    await toTurn(desk, 13)
+    desk.show(A, 84, 86, PLENTY)
+    desk.show(B, 84, 86, PLENTY)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBeGreaterThan(0)
+    })
+    // 92 hundredths at 96 cents with their fee and the cent of room leave half a cent.
+    expect(sent(desk)).toEqual([{ contracts: 0.92, cents: 96 }])
+    expect((await lastTurn(desk, B))?.refused).toBe(
+      "$0.00 of the $0.90 in cash is free. Open orders hold the rest. The smallest order, a hundredth of a contract, costs $0.01 with its fee."
+    )
+  })
 
   it("never asks for more than is there with the orders of one look", async () => {
     // Two markets signal at the same moment, and the cash does not pay for both stakes at their worst price.

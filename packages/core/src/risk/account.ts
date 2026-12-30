@@ -552,3 +552,13 @@ export function totalRisk(
     )
   )
 }
+
+/**
+ * The cash that a new order may still put at risk. Open orders hold the rest. What is
+ * held takes nothing from it: that was paid when it was bought. Below zero when the
+ * open orders can cost more than the cash that is there.
+ *
+ * @param atRisk The most that everything open can still lose: `totalRisk`.
+ */
+export const freeCash = (account: Account, atRisk: Micros): Micros =>
+  account.cash + sum(openPositions(account).map(({ cost }) => cost)) - atRisk
