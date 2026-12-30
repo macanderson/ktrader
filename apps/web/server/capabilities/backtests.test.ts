@@ -459,9 +459,9 @@ async function held() {
 
 /** Holds the checks of the next run back when they begin, for good unless `goOn` is called. */
 async function holdChecks() {
-  const { postChecks: check } = await vi.importActual<
-    typeof import("../../lib/backtest/checks-run")
-  >("../../lib/backtest/checks-run")
+  const { postChecks: check } = await vi.importActual<{
+    postChecks: typeof postChecks
+  }>("../../lib/backtest/checks-run")
   let goOn = (): void => undefined
   const gate = new Promise<void>((resolve) => (goOn = resolve))
   const begun = new Promise<void>((begin) => {
