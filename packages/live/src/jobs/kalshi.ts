@@ -16,6 +16,14 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 export const BULK_PACE = { capacity: 100, perSecond: 20 }
 
 /**
+ * How often bulk reading asks before it gives up. Kalshi gives an address 600 tokens and
+ * 200 more a second, and strangers behind the same one use them too. A list of markets
+ * wants 100 at once, so Kalshi can send it away several times in a row, and a day that is
+ * given up for that has to be read all over again.
+ */
+export const BULK_TRIES = 12
+
+/**
  * For the few things that cannot wait behind a day of charts: Bitcoin's last
  * hours, a result, a list of markets. The capacity is one start from nothing.
  */
@@ -23,7 +31,7 @@ export const QUICK_PACE = { capacity: 300, perSecond: 10 }
 
 /** Keep one for the process: everything it reads comes out of the same allowance. */
 export const bulkRest = (): KalshiRest =>
-  new KalshiRest({ budget: createBudget(BULK_PACE) })
+  new KalshiRest({ budget: createBudget(BULK_PACE), tries: BULK_TRIES })
 
 /** Keep one of these as well. */
 export const quickRest = (): KalshiRest =>

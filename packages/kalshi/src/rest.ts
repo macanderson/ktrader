@@ -112,6 +112,8 @@ const DEFAULT_COST = 10
 
 const MINUTE = 60_000
 const SERIES_MAX_AGE = 10 * MINUTE
+/** The most that is added to a wait before the next try, so that a reader with many tries still uses them. */
+const LONGEST_SPREAD_MS = 15_000
 
 export interface MarketRow {
   spec: MarketSpec
@@ -263,8 +265,9 @@ export class KalshiRest {
       const mayHelp = least <= MINUTE && (isOk(answer) || worthRetrying(answer))
       if (attempt >= tries || !mayHelp)
         throw new KalshiError(answer.message, status, answer.code)
-      const spread = (this.options.random ?? Math.random)()
-      await this.sleep(least + spread * 500 * 2 ** (attempt - 1), call.signal)
+      const spread = Math.min(LONGEST_SPREAD_MS, 500 * 2 ** (attempt - 1))
+      const part = (this.options.random ?? Math.random)()
+      await this.sleep(least + part * spread, call.signal)
     }
   }
 

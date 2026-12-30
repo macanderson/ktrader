@@ -343,6 +343,38 @@ describe("createBarsLoader", () => {
     const { rest } = kalshi({ missingCharts: true })
     await expect(createBarsLoader(rest)(lastWindow)).rejects.toThrow("index")
   })
+
+  it("wants nothing more of a day of which one part has failed", async () => {
+    const day = { series: "KXBTC15M", from: CLOSE - 24 * HOUR, to: CLOSE }
+    for (const missingCharts of [true, false]) {
+      const { rest } = kalshi({ missingCharts })
+      const waiting: (AbortSignal | undefined)[] = []
+      const load = createBarsLoader({
+        ...rest,
+        markets: ({ tickers = [] }, signal) => {
+          // The first part is refused, unless the index is what fails. The others stand in line.
+          if (!missingCharts && waiting.length === 0) {
+            waiting.push(signal)
+            return Promise.reject(new Error("Kalshi answered 429."))
+          }
+          expect(tickers.length).toBeGreaterThan(0)
+          waiting.push(signal)
+          return new Promise((_, reject) => {
+            signal?.addEventListener("abort", () => {
+              reject(signal.reason as Error)
+            })
+          })
+        },
+      })
+      const stop = new AbortController()
+      await expect(load(day, stop.signal)).rejects.toThrow(
+        missingCharts ? "index" : "429"
+      )
+      expect(waiting).toHaveLength(4)
+      expect(waiting.every((signal) => signal?.aborted)).toBe(true)
+      expect(stop.signal.aborted).toBe(false)
+    }
+  })
 })
 
 describe("the odds of the nightly numbers", () => {

@@ -345,6 +345,18 @@ describe("reading", () => {
     await expect(rest.read("/x")).rejects.toMatchObject({ status: 500 })
     expect(requests).toHaveLength(4)
   })
+
+  it("asks as often as a patient reader wants, and never waits much longer for that", async () => {
+    const { rest, requests, slept } = connect(
+      (_, nth) => (nth < 9 ? { status: 429 } : { body: { fine: true } }),
+      { tries: 9 }
+    )
+    await expect(rest.read("/x")).resolves.toEqual({ fine: true })
+    expect(requests).toHaveLength(9)
+    expect(slept).toEqual([
+      1_250, 1_500, 2_000, 3_000, 5_000, 8_500, 8_500, 8_500,
+    ])
+  })
 })
 
 describe("the token budget", () => {
