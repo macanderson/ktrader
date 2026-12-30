@@ -919,7 +919,7 @@ test.describe("Bot", () => {
     // Five contracts at 54 cents, with a fee of 9 cents.
     await expect(record).toContainText("+$2.21")
     await expect(record).toContainText(
-      "Markets with a result. 1 more waiting for one"
+      "Markets with a result. 1 more waits for a result"
     )
     await expect(record).toContainText("Orders sent5")
     await record.getByRole("button", { name: "Newest run" }).click()

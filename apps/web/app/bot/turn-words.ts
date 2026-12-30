@@ -76,3 +76,9 @@ export function lookWords({ looks, buys, off, reasons }: TallySums): string {
     ...idle,
   ].join(" ")
 }
+
+/** What the number of trades counts, and how many markets are left out because their result is not there yet. */
+export const resultWords = (waiting: number): string =>
+  waiting === 0
+    ? "Markets with a result"
+    : `Markets with a result. ${counted(waiting, "more waits", "more wait")} for a result`

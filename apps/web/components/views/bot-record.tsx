@@ -35,6 +35,7 @@ import * as React from "react"
 
 import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
 import { comparedWords } from "@/app/bot/live-words"
+import { resultWords } from "@/app/bot/turn-words"
 import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { sideOn, tickerName } from "@/lib/records"
@@ -295,7 +296,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           size="large"
           label="Trades"
           value={count(trades.settled)}
-          note={`Markets with a result. ${count(trades.waiting)} more waiting for one`}
+          note={resultWords(trades.waiting)}
         />
         <StatTile
           size="large"

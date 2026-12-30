@@ -1,7 +1,7 @@
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import { describe, expect, it } from "vitest"
 
-import { lookWords, orderWords, reasonTitle } from "./turn-words"
+import { lookWords, orderWords, reasonTitle, resultWords } from "./turn-words"
 
 const DAY = sumsOf({
   bought: 37,
@@ -42,5 +42,16 @@ describe("the words for the bot's looks", () => {
 
   it("starts a line of the table with a capital", () => {
     expect(reasonTitle("limit")).toBe("One of your limits stopped the order")
+  })
+})
+
+describe("the words for trades without a result", () => {
+  it.each([
+    [0, "Markets with a result"],
+    [1, "Markets with a result. 1 more waits for a result"],
+    [2, "Markets with a result. 2 more wait for a result"],
+    [1_200, "Markets with a result. 1,200 more wait for a result"],
+  ])("are right for %i", (waiting, words) => {
+    expect(resultWords(waiting)).toBe(words)
   })
 })
