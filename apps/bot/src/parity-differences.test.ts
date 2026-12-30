@@ -120,8 +120,8 @@ it(
 // to say what is left of the difference. What the bid leaves is bought with the order
 // that the turn decided at its start, so every turn buys here.
 it.each([
-  ["learned-odds@10", 28, 28],
-  ["learned-odds@13", 38, 38],
+  ["learned-odds@6", 28, 28],
+  ["learned-odds@9", 38, 38],
 ])(
   "buys with %s, which bids first, where a backtest on bars of a minute buys nothing",
   async (id, turns, buys) => {

@@ -8,6 +8,7 @@
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
+import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import {
   EVERY_MINUTE,
   LEARNED_ODDS,
@@ -69,37 +70,16 @@ const strategy = (
   })),
 })
 
-/** Every minute, but only the side that already costs 70¢ or more. */
-const FAVORITES: Rule = {
-  ...EVERY_MINUTE,
-  filters: {
-    ...EVERY_MINUTE.filters,
-    price: { ...EVERY_MINUTE.filters.price, min: 70 },
-  },
-}
-
 /** The same rule with another least edge, in cents. */
 const withEdge = (rule: Rule, minEdge: number): Rule => ({
   ...rule,
   entry: { kind: "edge", minEdge, odds: "blended" },
 })
 
-/**
- * The same rule with an order that pays up to the edge: when the price has moved
- * by the time the order arrives, it still fills, as long as the edge is left.
- */
-const upToEdge = (rule: Rule): Rule => ({
+/** The same rule with the order of `FAVORITES_PAY_MORE`: it may pay up to 10¢ more than the price it saw. */
+const payingMore = (rule: Rule): Rule => ({
   ...rule,
-  order: { kind: "take", maxSlippage: 0, upTo: "edge" },
-})
-
-/**
- * The same rule with an order that may pay up to 10¢ more than the price it saw.
- * It pays what is offered, so it only pays more when the price has moved on the way.
- */
-const upToTenCents = (rule: Rule): Rule => ({
-  ...rule,
-  order: { kind: "take", maxSlippage: 10 },
+  order: FAVORITES_PAY_MORE.order,
 })
 
 /**
@@ -141,33 +121,13 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         rule: FAVORITES,
       },
       {
-        name: "Every minute, up to the edge",
-        note: "Every minute, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee.",
-        rule: upToEdge(EVERY_MINUTE),
-      },
-      {
-        name: "Favorites, up to the edge",
-        note: "The side that costs 70¢ or more, and the order still fills when the price has moved on the way, as long as 1¢ is left after the fee.",
-        rule: upToEdge(FAVORITES),
-      },
-      {
-        name: "Edges above 2¢, up to the edge",
-        note: "Every minute, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying.",
-        rule: upToEdge(withEdge(EVERY_MINUTE, 2)),
-      },
-      {
-        name: "Favorites with edges above 2¢, up to the edge",
-        note: "The side that costs 70¢ or more, but only what looks at least 2¢ too cheap after the fee, also at the price that the order ends up paying.",
-        rule: upToEdge(withEdge(FAVORITES, 2)),
-      },
-      {
         name: "Favorites, pays up to 10¢ more",
         note: "The side that costs 70¢ or more. The order may pay up to 10¢ more than the price it saw, so it still fills when the price has moved on the way. It pays what is offered.",
-        rule: upToTenCents(FAVORITES),
+        rule: FAVORITES_PAY_MORE,
       },
       {
         name: "Favorites, bid first",
-        note: "The side that costs 70¢ or more. The order waits at the best bid for 5 seconds first, without a fee. What is left is then bought at once, for up to 10¢ more than the price it saw.",
+        note: "The side that costs 70¢ or more. The order waits at the best bid for 5 seconds first. What is left is then bought at once, for up to 10¢ more than the price it saw.",
         rule: bidFirst(FAVORITES),
       },
       {
@@ -178,7 +138,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       {
         name: "Favorites with edges above 0.5¢, pays up to 10¢ more",
         note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. The order may pay up to 10¢ more than the price it saw, and it pays what is offered.",
-        rule: upToTenCents(withEdge(FAVORITES, 0.5)),
+        rule: payingMore(withEdge(FAVORITES, 0.5)),
       },
       {
         name: "Favorites with edges above 0.5¢, bid first",
