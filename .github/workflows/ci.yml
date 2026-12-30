@@ -12,9 +12,7 @@ permissions:
 # gets its own run, so that each one is checked to the end.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  # Not for pull request 154: many agents push to its branch every few minutes, so no run ever came to its end.
-  # There the run that is going finishes, and the newest push waits for it. This goes back to "true" before 154 is merged.
-  cancel-in-progress: ${{ github.ref != 'refs/pull/154/merge' }}
+  cancel-in-progress: true
 
 jobs:
   check:
