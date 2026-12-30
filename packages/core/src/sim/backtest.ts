@@ -294,15 +294,25 @@ export interface SetBacktestResult {
   to: number
   /** How many days (UTC, as the data is saved) were tested. */
   days: number
+  /**
+   * In the order of the set: the first open of a strategy that joined on a later day than
+   * the first one of the test, because its data begins there. Null for the others.
+   */
+  joined: (number | null)[]
   account: SetAccountResult
 }
 
 /**
  * Tests several strategies in one account, as a bot trades them. The head of
- * `sim/account.ts` says what they share. Only days on which every one of them has a
- * market are traded: on another day the set would stand for a strategy that nobody
- * could test. What came before still teaches how far our own odds can be trusted, as in
- * `runBacktest`. Throws in plain words when the set cannot be tested on this data.
+ * `sim/account.ts` says what they share. What came before the first day still teaches how
+ * far our own odds can be trusted, as in `runBacktest`. Throws in plain words when the set
+ * cannot be tested on this data.
+ *
+ * The days are those of the first strategy. One whose data begins later joins on its first
+ * day (`joined`): so sets that begin with the same strategy are tested on the same days,
+ * and their scores can be compared, however short the data of a small part is. From the
+ * day that a strategy has joined, a day without data of it is left out: the set would
+ * stand there for a strategy that nobody could test.
  */
 export function runSetBacktest({
   parts,
@@ -315,24 +325,34 @@ export function runSetBacktest({
     run: replayAll({ ...rest, ...part, account, tried: 1 }),
   }))
   const dayOf = ({ closeTs }: TestMarket): number => Math.ceil(closeTs / DAY)
-  const [first = new Set<number>(), ...others] = runs.map(
-    ({ run }) => new Set(run.markets.map(dayOf))
-  )
+  const known = runs.map(({ run }) => {
+    const has = new Set(run.markets.map(dayOf))
+    return { has, begins: Math.min(...has) }
+  })
   const days = new Set(
-    [...first].filter((day) => others.every((known) => known.has(day)))
+    [...(known[0]?.has ?? [])].filter((day) =>
+      known.every(({ has, begins }) => day < begins || has.has(day))
+    )
   )
-  if (days.size === 0)
+  if (![...days].some((day) => known.every(({ has }) => has.has(day))))
     throw new Error(
       "There is no day for which every strategy of this set has data."
     )
   const isTested = (market: TestMarket): boolean => days.has(dayOf(market))
-  const tested = runs.flatMap(({ run }) => run.markets.filter(isTested))
-  const from = tested.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
+  const opened = (markets: readonly TestMarket[]): number =>
+    markets.reduce((ts, one) => Math.min(ts, one.openTs), Infinity)
+  const byPart = runs.map(({ run }) => run.markets.filter(isTested))
+  const tested = byPart.flat()
+  const from = opened(tested)
   const to = tested.reduce((ts, one) => Math.max(ts, one.closeTs), from)
+  const first = Math.min(...days)
   return {
     from,
     to,
     days: days.size,
+    joined: byPart.map((markets, at) =>
+      (known[at]?.begins ?? 0) > first ? opened(markets) : null
+    ),
     account: runSetAccount({
       parts: runs.map(({ part, run }) => ({
         rule: part.rule,

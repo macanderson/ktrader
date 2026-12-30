@@ -67,20 +67,24 @@ export function withWindowTails(odds: Uint16Array): Uint16Array {
 const quarterOf = ({ closeTs }: Pick<MarketBars, "closeTs">): number =>
   closeTs - QUARTER_MS
 
-/** A level from the last quarter of its hour on, as if it had opened then. */
-function lastQuarter(level: MarketBars): MarketBars {
+/**
+ * A level from the last quarter of its hour on, as if it had opened then, with the one set
+ * of odds that the rule asked for. All of its numbers are copies. A view would keep the
+ * whole saved day in memory, which has a hundred times as many (`unpackBars`).
+ */
+function lastQuarter({ nightly: _, ...level }: MarketBars): MarketBars {
   const openTs = quarterOf(level)
   const first = Math.round((openTs - level.openTs) / level.stepMs)
   return {
     ...level,
     openTs,
-    bid: level.bid.subarray(first),
-    ask: level.ask.subarray(first),
-    low: level.low.subarray(first),
-    high: level.high.subarray(first),
+    bid: level.bid.slice(first),
+    ask: level.ask.slice(first),
+    low: level.low.slice(first),
+    high: level.high.slice(first),
     odds: withWindowTails(level.odds.subarray(first)),
-    bigNet: level.bigNet.subarray(first),
-    index: level.index.subarray(first),
+    bigNet: level.bigNet.slice(first),
+    index: level.index.slice(first),
     history: Float64Array.of(
       ...level.history,
       ...level.index.subarray(0, first)

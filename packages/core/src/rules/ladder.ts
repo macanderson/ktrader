@@ -18,6 +18,8 @@ export const QUARTER_MS = 900_000
 
 /** How many strikes a ladder rule looks at on each side of the window's strike. */
 const EACH_SIDE = 2
+/** How many strikes of an hour that are at most. */
+export const LOOKED_AT_STRIKES = 2 * EACH_SIDE
 
 export const isLadder = ({ market }: Pick<Rule, "market">): boolean =>
   market === "ladder"

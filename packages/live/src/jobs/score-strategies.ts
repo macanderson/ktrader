@@ -179,7 +179,7 @@ export async function runScoreStrategies(
       }
       let markets: MarketBars[]
       try {
-        markets = await marketsOf(store, manifest, maxMarkets, signal)
+        markets = await marketsOf({ store, manifest, maxMarkets, signal })
       } catch (error) {
         if (signal.aborted) throw error
         failed.set(plan.id, sentenceOf(error))
