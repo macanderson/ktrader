@@ -203,12 +203,12 @@ describe("several strategies", () => {
       markets,
     }))
     for (const time of ["first", "again"]) {
-      const { said, yes } = await card("bot_assign_strategies", {
+      const { said, stored } = await card("bot_assign_strategies", {
         side: "paper",
         strategies,
       })
       expect(said[`Trades ${MOST_STRATEGIES}`], time).toContain("Ethereum")
-      const { plan } = await yes()
+      const { plan } = await stored()
       if (plan?.kind !== "set") throw new Error("No set was stored.")
       expect(plan.legs, time).toHaveLength(MOST_STRATEGIES)
     }
