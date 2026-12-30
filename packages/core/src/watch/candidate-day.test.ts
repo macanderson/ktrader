@@ -423,6 +423,39 @@ describe("one day of the judge", () => {
     expect(sharp?.last).toBe(closesAt(1))
   })
 
+  it("counts no market that opened before the round before it had closed, on one day as well", () => {
+    // Three markets of one series. The second opens five minutes into the first, so it
+    // was open while the first round was: its round is no bet of its own.
+    const overlapping = market(0, "yes", 50, {
+      ticker: "T-late",
+      openTs: opensAt(0) + 5 * MINUTE,
+      closeTs: closesAt(0) + 5 * MINUTE,
+    })
+    const [judged] = judgeDay(
+      [candidate(1)],
+      [plan(1)],
+      [day("ONE", [market(0, "yes"), overlapping, market(1, "yes")])],
+      ACCEPTED
+    )
+    const round = (window: number): CandidateRound => ({
+      place: 1,
+      line: 0,
+      mostOrders: 1,
+      trades: tradesOf(ALWAYS, [market(window, "yes")]),
+    })
+    expect(judged?.test.seen).toBe(2)
+    expect(judged?.last).toBe(closesAt(1))
+    expect(judged).toEqual(
+      byHand(
+        [candidate(1)],
+        [
+          [closesAt(0), [round(0)]],
+          [closesAt(1), [round(1)]],
+        ]
+      )[0]
+    )
+  })
+
   it("gives a candidate no round on a day on which one of its series is left out for its rule", () => {
     const odds = new Uint16Array(15).fill(70 * CENT)
     const nightly = { odds, expectedMove: null, lastWindowSd: null }
@@ -536,6 +569,24 @@ describe("one day of the judge", () => {
       [undefined, opensAt(0)],
       [undefined, opensAt(1)],
     ])
+  })
+
+  it("asks for the trust in the odds of the numbers that the rule goes by", () => {
+    const asked: Numbers[] = []
+    const trustIn: SeriesDay["trustIn"] = (numbers) => {
+      asked.push(numbers)
+      return FULL
+    }
+    const byNightly = ruleWith({
+      entry: { kind: "edge", minEdge: 5, odds: "blended", numbers: "nightly" },
+    })
+    judgeDay(
+      [candidate(1)],
+      [plan(1, { bodyHash: "nightly", rule: byNightly })],
+      [day("ONE", [market(0, "yes")], { trustIn })],
+      ACCEPTED
+    )
+    expect(asked).toEqual(["nightly"])
   })
 
   it("replays a body once in each market, for every candidate that has it", () => {

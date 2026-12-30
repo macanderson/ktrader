@@ -166,6 +166,14 @@ describe("what counts for a candidate", () => {
     expect(countsInRound(one, ENTRY)).toBe(false)
   })
 
+  it("is no market from before its entry, whatever its last round says", () => {
+    // The judge gives no round that closed before the entry. Stored tests can be
+    // changed by hand, and the entry still decides.
+    const one = candidate(1, { last: ENTRY - 30 * MINUTE })
+    expect(countsInRound(one, ENTRY - 15 * MINUTE)).toBe(false)
+    expect(countsInRound(one, ENTRY)).toBe(true)
+  })
+
   it("is nothing once its test has ended", () => {
     const one = candidate(1, { stopped: { ts: ENTRY, why: "below_least" } })
     expect(countsInRound(one, ENTRY + 15 * MINUTE)).toBe(false)

@@ -58,7 +58,7 @@ const sound = (
   judged: [{ ...judged(1), last: (PLACE + 1) * DAY }, judged(2)],
   gaps: [
     {
-      series: "KXSOL15M",
+      series: "ONE",
       who: "every",
       why: "no_days",
       first: PLACE,
@@ -142,7 +142,7 @@ describe("readCandidateTests", () => {
       "a reason that this version does not know",
       {
         ...sound(),
-        gaps: [{ ...part("KXSOL15M"), why: "other", first: 1, last: 2 }],
+        gaps: [{ ...part("ONE"), why: "other", first: 1, last: 2 }],
       },
       "cannot be read",
     ],
@@ -165,7 +165,7 @@ describe("readCandidateTests", () => {
     [
       "a gap that ends before it begins",
       sound({
-        gaps: [{ ...part("KXSOL15M"), first: PLACE, last: PLACE - 1 }],
+        gaps: [{ ...part("ONE"), first: PLACE, last: PLACE - 1 }],
       }),
       "ends before it begins",
     ],

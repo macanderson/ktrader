@@ -201,6 +201,33 @@ describe("runCandidates: which day it takes", () => {
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([24, 4])
   })
 
+  it("leaves a candidate out of the day that ends at the moment of its entry", async () => {
+    const plain = blobLike()
+    const days = [windowsOf(0), windowsOf(1), windowsOf(2)]
+    await saveDays(plain, ONE.id, days)
+    await saveDays(plain, OTHER.id, days)
+    await writeDown(plain, momentOf(0), wish(ALWAYS))
+    // Written down at the midnight that ends the second day: no market of that day opened at its entry or later.
+    await writeDown(
+      plain,
+      momentOf(2),
+      wish(ALWAYS, { series: [OTHER.series] })
+    )
+    const { store, asked } = listening(plain)
+
+    expect((await judge(store, momentOf(3, 5 * MINUTE))).did).toEqual(
+      tookDays(3)
+    )
+
+    // So nothing of its series is read for that day, and nothing of it could hold that day up.
+    const shards = (await loadDataset(plain, OTHER.id))?.shards ?? []
+    expect(
+      shardsAmong(asked).filter((name) => name.includes(`/${OTHER.id}/`))
+    ).toEqual([`datasets/shards/${OTHER.id}/${shards[2]?.name ?? ""}`])
+    const { record } = await readCandidateTests(plain)
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([24, 8])
+  })
+
   it("lets an entry that it meets later count from its entry on, and never from before where the judge stands", async () => {
     const store = blobLike()
     const days = [windowsOf(0), windowsOf(1), windowsOf(2)]
