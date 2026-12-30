@@ -157,6 +157,22 @@ describe("an order that does not go out", () => {
   })
 })
 
+it("counts an order that reaches the exchange after its time as too late", async () => {
+  const { desk, pass, run } = counted()
+  await desk.arm(TURNS)
+  await pass(20)
+  const swap = desk.store.compareAndSwap.bind(desk.store)
+  desk.store.compareAndSwap = async (name, body, expected) => {
+    const etag = await swap(name, body, expected)
+    // Writing the log takes longer than the order lives.
+    if (name.includes("/signals/")) desk.gateways[0]?.advance(desk.now + 6_000)
+    return etag
+  }
+  await pass(30)
+  expect(await run()).toMatchObject({ ordered: 1, too_late: 1 })
+  expect(await run()).not.toHaveProperty("filled")
+})
+
 describe("a slow store", () => {
   it("does not keep the bot from its turn while the commands are read", async () => {
     const { desk, pass, run } = counted()
