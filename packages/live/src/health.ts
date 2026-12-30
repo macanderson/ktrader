@@ -1,12 +1,13 @@
 /** How each source is doing, in words for the page. */
 import { newYork } from "@ktrader/core"
 import type { FeedHealth } from "@ktrader/core"
+import { nextTradingTs, tradingMs } from "@ktrader/core/trading-hours"
 import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
 import { BITCOIN, BITCOIN_15M, COINS } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
-import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
+import { pauseOf } from "@ktrader/kalshi/tickers"
 import { WireError } from "@ktrader/kalshi/wire"
 
 /** The sentence for a failed read. These two kinds of error are written for people, and neither ever holds a key. */
@@ -46,7 +47,7 @@ export function liveHealth(
     lastTs,
     delayMs,
     ...(clockGapMs !== null && { clockGapMs }),
-    note: maintenance(now, of) ?? (isLive ? null : problem),
+    note: pauseWords(now, of) ?? (isLive ? null : problem),
   }
 }
 
@@ -74,7 +75,7 @@ export function pollHealth(
     state,
     lastTs: okTs,
     delayMs: null,
-    note: maintenance(now, of) ?? (state === "down" ? problem : news),
+    note: pauseWords(now, of) ?? (state === "down" ? problem : news),
   }
 }
 
@@ -86,7 +87,9 @@ const listed = (names: readonly string[]): string =>
 
 /** What stands in for a coin's official index while it is away: the exchanges that the coin's row names. */
 function standIn(coin: Coin): string {
-  const names = exchangesFor(coin.id, coin.exchanges).map(({ label }) => label)
+  const names = exchangesFor(coin.pair, coin.exchanges).map(
+    ({ label }) => label
+  )
   return names.length === 0
     ? `Without the official index there is no price of ${coin.name}.`
     : `Without the official index, ${coin.name}'s price is an estimate from ${listed(names)}.`
@@ -111,6 +114,10 @@ export function indexesSent(ids: readonly string[] | null): string | null {
 }
 
 /**
+ * How the official index does. While its price is not made on schedule nothing is
+ * missing, so it is as well as when it arrives: the state is "live", and the note says
+ * when the price comes back. A key that may not read it is a fault at night too.
+ *
  * @param index Null when there is no live feed, which is the only place it comes from.
  * @param coin The coin whose index it is.
  */
@@ -120,22 +127,49 @@ export function indexHealth(
   coin: Coin = BITCOIN
 ): FeedHealth {
   const { lastTs = null, delayMs = null, problem = null } = index ?? {}
-  const isFresh = lastTs !== null && now - lastTs < INDEX_SILENCE
-  const missing = standIn(coin)
+  const feed = { id: "index", label: "Official index", lastTs, delayMs }
+  const { tradingHours, name } = coin
+  if (lastTs !== null && now - lastTs < INDEX_SILENCE)
+    return { ...feed, state: "live", note: null }
+  const opensTs = nextTradingTs(tradingHours, now)
+  const isClosed = opensTs !== null && opensTs !== now
+  const missing = isClosed
+    ? `The price of ${name} is not made now. It is made again ${dayWords(opensTs)}.`
+    : standIn(coin)
+  // The feed counts plain time, so it calls every night a silence. What it says before anything arrived is no silence.
+  const isSilentOnly = problem === null || lastTs !== null
+  if (isClosed && isSilentOnly) return { ...feed, state: "live", note: missing }
+  // In the first seconds of a morning the evening's last reading is the newest there can be.
+  if (lastTs !== null && tradingMs(tradingHours, lastTs, now) < INDEX_SILENCE)
+    return { ...feed, state: "live", note: null }
   return {
-    id: "index",
-    label: "Official index",
-    state: isFresh ? "live" : index && !problem ? "connecting" : "down",
-    lastTs,
-    delayMs,
-    note: isFresh ? null : problem ? `${problem} ${missing}` : missing,
+    ...feed,
+    state: index && !problem ? "connecting" : "down",
+    note: problem ? `${problem} ${missing}` : missing,
   }
 }
 
-/** Every Thursday night Kalshi closes for two hours. Without this the page would look broken. */
-function maintenance(now: number, of: UpDownSeries): string | null {
-  if (currentWindow(now, of)) return null
-  const { hour, minute } = newYork(nextWindow(now, of).openTs)
-  const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`
-  return `Kalshi is closed for its weekly maintenance. The next contract opens at ${time} New York time.`
+const WEEKDAYS =
+  "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ")
+
+/** "9:30 AM New York time" */
+function clockWords(ts: number): string {
+  const { hour, minute } = newYork(ts)
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"} New York time`
+}
+
+/** "on Monday at 9:30 AM New York time". A weekday is enough: the longest pauses take some days. */
+const dayWords = (ts: number): string =>
+  `on ${WEEKDAYS[newYork(ts).weekday] ?? ""} at ${clockWords(ts)}`
+
+/**
+ * Every Thursday night Kalshi closes for two hours, and a price that is not made around
+ * the clock has its nights and weekends. Without this the page would look broken.
+ */
+function pauseWords(now: number, of: UpDownSeries): string | null {
+  const pause = pauseOf(now, of)
+  if (pause === null) return null
+  return pause.why === "closed"
+    ? `${of.coin.name} is closed now. The next contract opens ${dayWords(pause.until)}.`
+    : `Kalshi is closed for its weekly maintenance. The next contract opens at ${clockWords(pause.until)}.`
 }

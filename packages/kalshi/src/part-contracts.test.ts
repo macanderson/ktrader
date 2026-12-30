@@ -189,6 +189,7 @@ describe("an order for a part of a contract, at the exchange", () => {
       mode: "demo",
       credentials: exchange.credentials,
       hosts: exchange.hosts,
+      shard: market.shard,
       now: clock.now,
       timing: TIMING,
     })

@@ -71,8 +71,14 @@ export interface TradeStats extends TradeGroup {
   /** What an average win brought and an average loss cost, both as amounts above zero. */
   averageWin: Micros | null
   averageLoss: Micros | null
-  /** Dollars won for each dollar lost. Null until something was lost. */
-  profitFactor: number | null
+  /** Everything the wins brought. The losses are not taken off. */
+  won: Micros
+  /**
+   * Dollars won for each dollar lost. "endless" when something was won and nothing
+   * lost: a word, because JSON turns `Infinity` into null on the way to the page.
+   * Null until something was won or lost.
+   */
+  profitFactor: number | "endless" | null
   best: BotTrade | null
   worst: BotTrade | null
   averagePaid: Micros | null
@@ -143,6 +149,9 @@ const sum = (values: readonly number[]): number =>
 const share = (part: number, whole: number): number | null =>
   whole === 0 ? null : part / whole
 
+const factorOf = (won: Micros, lost: Micros): TradeStats["profitFactor"] =>
+  won > 0 && lost === 0 ? "endless" : share(won, lost)
+
 const average = (values: readonly Micros[]): Micros | null =>
   values.length === 0 ? null : Math.round(sum(values) / values.length)
 
@@ -203,7 +212,8 @@ export function tradeStats(trades: readonly BotTrade[]): TradeStats {
     returnOnPaid: share(all.net, all.paid),
     averageWin,
     averageLoss,
-    profitFactor: share(sum(won), sum(lost)),
+    won: sum(won),
+    profitFactor: factorOf(sum(won), sum(lost)),
     best: byPnl.at(0) ?? null,
     worst: byPnl.at(-1) ?? null,
     averagePaid: average(paid),

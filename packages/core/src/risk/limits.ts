@@ -24,6 +24,7 @@ import type {
   StopReason,
 } from "../orders"
 import { contractsText } from "../orders"
+import { coinOf, UNKNOWN_PRICE } from "../pricing/volatility-coins"
 import { isValidPrice } from "../ticks"
 import { DOLLAR, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
@@ -148,7 +149,9 @@ function limitProblem(
     return (
       problemOf(sizeProblem(request, limits), true) ??
       problemOf(
-        paceProblem(request, context, limits) ?? feesProblem(context),
+        paceProblem(request, context, limits) ??
+          feesProblem(context) ??
+          priceProblem(context),
         false
       ) ??
       problemOf(lossProblem(request, context, limits), true)
@@ -540,6 +543,10 @@ function paceProblem(
  */
 const feesProblem = ({ spec }: OrderContext): string | null =>
   spec.fees.kind === "flat" ? "The fees of this market are not known." : null
+
+/** Nobody knows which price decides the market, so nobody knows what a contract is worth. What is held there can be sold. */
+const priceProblem = ({ spec }: OrderContext): string | null =>
+  coinOf(spec) === null ? UNKNOWN_PRICE : null
 
 /** What could be lost if this order and everything else went wrong. */
 function lossProblem(

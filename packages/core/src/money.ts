@@ -850,7 +850,7 @@ const SAMPLE_MARKET: MarketSpec = {
   ticker: "EXAMPLE",
   eventTicker: "EXAMPLE",
   seriesTicker: "EXAMPLE",
-  kind: "other",
+  kind: "updown",
   title: "An example",
   label: "Example",
   openTs: 0,

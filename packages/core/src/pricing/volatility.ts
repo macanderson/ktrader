@@ -12,13 +12,15 @@
  * this file to them for every coin.
  */
 import { squaredMoves } from "../readings"
+import { tradingMs } from "../trading-hours"
+import type { TradingHours } from "../trading-hours"
 import { BITCOIN_MODEL } from "./volatility-coins"
 import type { CoinModel } from "./volatility-coins"
 
 const MINUTE = 60_000
 /** Minutes of history a forecast needs. */
 export const HISTORY_MINUTES = 1_440
-/** This many minutes in a row without a price still count as a quiet market. More than that is missing data. */
+/** This many minutes of trading time in a row without a price still count as a quiet market. More than that is missing data. */
 export const LONGEST_GAP = 5
 
 /** The last price of a finished minute. `ts` is when that minute ended. */
@@ -32,21 +34,36 @@ export interface MinuteClose {
   moved?: number
 }
 
-/** Everything the forecast remembers. Plain data: replace it, never edit it. */
+/**
+ * Everything the forecast remembers. Plain data: replace it, never edit it.
+ *
+ * A closed night is no part of it, and neither is the first minute after one. The memory
+ * goes on where it stopped with the second minute of the morning. The jump from the last
+ * price of the evening to the first of the morning is no move of a minute, and it would
+ * make the whole next day look wild.
+ */
 export interface Volatility {
   /** The newest finished minute. */
   last: MinuteClose
-  /** Squared moves of the last 24 hours, one a minute, oldest first, with the daily rhythm taken out. */
+  /** Squared moves of the last 24 hours of trading, one a minute, oldest first, with the daily rhythm taken out. */
   moves: readonly number[]
   /** Expected squared move per minute, without the rhythm, for each horizon of the coin's numbers. */
   levels: readonly number[]
   /** The coin's numbers. Left out, they are Bitcoin's. */
   model?: CoinModel
+  /** When the price is made. Left out, it is around the clock. */
+  tradingHours?: TradingHours
 }
 
 /** The numbers a forecast was made with. */
 export const modelBehind = ({ model }: Pick<Volatility, "model">): CoinModel =>
   model ?? BITCOIN_MODEL
+
+/** Whether more is missing by `ts` than a quiet market explains. A closed night is not missing. */
+export const isOutdated = (
+  { last, tradingHours = "always" }: Pick<Volatility, "last" | "tradingHours">,
+  ts: number
+): boolean => tradingMs(tradingHours, last.ts, ts) > (LONGEST_GAP + 1) * MINUTE
 
 const isPrice = (value: number): boolean => value > 0 && value < Infinity
 
@@ -72,14 +89,26 @@ export function rhythm(
   return size * size
 }
 
-/** Squared moves between two closes. A minute without a price counts as no move. Null when too many are missing. */
+/**
+ * Squared moves between two closes. A minute without a price counts as no move. None for
+ * the first minute after a closed night. Null when too many are missing.
+ */
 function movesBetween(
   model: CoinModel,
   from: MinuteClose,
-  to: MinuteClose
+  to: MinuteClose,
+  tradingHours: TradingHours
 ): number[] | null {
-  const missing = minutesBetween(from, to) - 1
+  const passed = minutesBetween(from, to)
+  const traded =
+    passed === 1
+      ? 1
+      : Math.round(tradingMs(tradingHours, from.ts, to.ts) / MINUTE)
+  const missing = traded - 1
   if (missing > LONGEST_GAP) return null
+  // It was closed in between, and this minute holds the jump over the night. What was measured
+  // inside it does too: a source repeats its old price until some moment after it has opened.
+  if (traded < passed) return []
   // After a hole the step between the closes holds all that happened in it.
   const known = missing === 0 ? to.moved : undefined
   const moved = known ?? squaredMoves([from.close, to.close])
@@ -93,7 +122,8 @@ const average = (values: readonly number[]): number =>
 function forecast(
   model: CoinModel,
   last: MinuteClose,
-  history: readonly number[]
+  history: readonly number[],
+  tradingHours: TradingHours
 ): Volatility | null {
   const moves = history.slice(-HISTORY_MINUTES)
   const day = average(moves)
@@ -106,19 +136,27 @@ function forecast(
     const log = weights.reduce((sum, w, i) => sum + w * (recent[i] ?? 0), base)
     return Math.max(Math.exp(log), model.levelFloor * day)
   })
-  // Bitcoin's numbers are the ones that are left out, however they were asked for.
-  return { last, moves, levels, ...(model !== BITCOIN_MODEL && { model }) }
+  return {
+    last,
+    moves,
+    levels,
+    // Bitcoin's numbers are the ones that are left out, however they were asked for.
+    ...(model !== BITCOIN_MODEL && { model }),
+    ...(tradingHours !== "always" && { tradingHours }),
+  }
 }
 
 /**
  * Starts from history: at least 1,440 closes, oldest first. Null when there are
  * fewer, or when the price never moved. Holes in the history are skipped.
  * `model` holds the coin's numbers (`modelOf` in volatility-coins.ts). Left out,
- * they are Bitcoin's.
+ * they are Bitcoin's. With `tradingHours`, the closes are those of trading minutes
+ * alone (`isTradingMinute`).
  */
 export function createVolatility(
   closes: readonly MinuteClose[],
-  model: CoinModel = BITCOIN_MODEL
+  model: CoinModel = BITCOIN_MODEL,
+  tradingHours: TradingHours = "always"
 ): Volatility | null {
   const moves: number[] = []
   let last: MinuteClose | null = null
@@ -126,11 +164,14 @@ export function createVolatility(
   for (const next of closes) {
     if (!isPrice(next.close)) continue
     if (last && minutesBetween(last, next) < 1) continue
-    if (last) moves.push(...(movesBetween(model, last, next) ?? []))
+    if (last)
+      moves.push(...(movesBetween(model, last, next, tradingHours) ?? []))
     last = next
     used++
   }
-  return last && used >= HISTORY_MINUTES ? forecast(model, last, moves) : null
+  return last && used >= HISTORY_MINUTES
+    ? forecast(model, last, moves, tradingHours)
+    : null
 }
 
 /**
@@ -141,11 +182,11 @@ export function addMinute(
   volatility: Volatility,
   next: MinuteClose
 ): Volatility | null {
-  const { last, moves } = volatility
+  const { last, moves, tradingHours = "always" } = volatility
   if (!isPrice(next.close) || minutesBetween(last, next) < 1) return volatility
   const model = modelBehind(volatility)
-  const added = movesBetween(model, last, next)
-  return added && forecast(model, next, [...moves, ...added])
+  const added = movesBetween(model, last, next, tradingHours)
+  return added && forecast(model, next, [...moves, ...added], tradingHours)
 }
 
 /** The level fitted for the horizon closest to this many minutes. The shorter one wins a tie. */
