@@ -118,16 +118,22 @@ const earlierOf = (
 
 /**
  * What these odds were trusted with when a market opened at `openTs`. Null when the
- * document no longer says: it keeps the newest `NIGHTS` nights, and `trustOn` would
- * answer a moment before the oldest of them with no trust at all.
+ * document does not say: it has no night at that moment or before it. `trustOn` answers
+ * such a moment with no trust at all, which is true before anything was learned. It is
+ * not true for the nights that the document has let go: it keeps the newest `NIGHTS`,
+ * and one that was lost begins again a month and a half back (`advanceTrust`). Whoever
+ * replays a rule to judge it asks here, so that a rule is never replayed without a
+ * trust that it once had.
  */
 export const keptTrustOn = (
   { nights }: Pick<TrustState, "nights">,
   openTs: number
-): Trust | null =>
-  nights.length >= NIGHTS && (nights[0]?.ts ?? 0) > openTs
-    ? null
-    : trustOn(nights, openTs)
+): Trust | null => {
+  const [first] = nights
+  return first !== undefined && first.ts <= openTs
+    ? trustOn(nights, openTs)
+    : null
+}
 
 /** The trust in the odds that these numbers give. Null when there is no usable document. */
 export const readTrust = async (
