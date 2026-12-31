@@ -165,6 +165,8 @@ export const wordsOf = (page: Page): Promise<string> =>
  * Transitions are off while it looks. A new call fades a button from one colour to
  * another, and in the middle of that the checker would measure a colour that is
  * there for a few frames only. Without the fade it measures the colours that stay.
+ * A dialog fades in with an animation, which this lets end. One that never ends,
+ * such as that of a placeholder, goes on.
  *
  * After a click on a link, Next sends the title of the new page after its content. The
  * checker would find a page without a title in between, so this waits for one.
@@ -177,6 +179,20 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
     return sheet
   })
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document
+            .getAnimations()
+            .filter(
+              ({ playState, effect }) =>
+                playState === "running" &&
+                effect?.getComputedTiming().endTime !== Infinity
+            ).length
+      )
+    )
+    .toBe(0)
   const { violations } = await new AxeBuilder({ page }).analyze()
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
