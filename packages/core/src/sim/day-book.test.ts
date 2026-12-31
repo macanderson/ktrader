@@ -275,6 +275,46 @@ describe("a day with a weaker edge", () => {
     }
   })
 
+  describe("with orders of different sizes", () => {
+    /** Four days at 50¢, with odds between 53% and 63%. The more edge a day has, the larger its order. */
+    const BY_ODDS = ruleWith({
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    })
+    const odds = [63, 53, 61, 54]
+    const wins = [true, false, true, true]
+    const days = odds.map((percent, day) => ({
+      ...market(day, wins[day] === true),
+      odds: new Uint16Array(15).fill(100 * percent),
+    }))
+    const worths = [100, 100, 100, 100]
+    const sum = (values: readonly number[]): number =>
+      values.reduce((all, one) => all + one, 0)
+
+    it.each([
+      ["half Kelly", { kind: "kelly", fraction: 0.5 }],
+      ["the same number of contracts", { kind: "contracts", contracts: 20 }],
+      ["the same money", { kind: "dollars", dollars: 10 * DOLLAR }],
+    ] as const)(
+      "leaves nothing but the loss of the fees without an edge, with %s",
+      (_, sizing) => {
+        const run = play([days], sizing, {}, {}, BY_ODDS)
+        const whole = made(run, "whole", worths)
+        /** How many contracts each day bought for every dollar of the account. */
+        const bought = whole.map((share, day) =>
+          wins[day] ? share / WIN : -share / COST
+        )
+        if (sizing.kind === "kelly")
+          expect(Math.max(...bought)).toBeGreaterThan(3 * Math.min(...bought))
+        expect(sum(whole)).toBeGreaterThan(0)
+        expect(sum(made(run, "none", worths))).toBeCloseTo(
+          -FEE * sum(bought),
+          3
+        )
+        expect(sum(made(run, "half", worths))).toBeCloseTo(sum(whole) / 2, 3)
+      }
+    )
+  })
+
   it("goes by the average of each strategy of a set", () => {
     // The first strategy wins its only trade. The second wins one and loses one.
     const set = play([[market(0, true)], [market(1, true), market(2, false)]])

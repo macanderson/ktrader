@@ -633,6 +633,13 @@ export function playSetAccount(input: SetAccountInput): {
       if (!books) throw new Error(`${ticker} is no contract of this market.`)
       return books
     }
+    /** What the account is worth, with what this seat's contracts made since the last step. */
+    const worthNow = (): Micros =>
+      contracts.reduce(
+        (sum, { position, counted }) =>
+          sum - madeOn(counted) + madeOn(position),
+        worth
+      )
     /** Writes down an order that does not go out: an account of another size may send it. */
     const notSent = (
       ask: DayAsk,
@@ -658,11 +665,7 @@ export function playSetAccount(input: SetAccountInput): {
         if (inTurns) notes.isRefused = false
         const { ticker } = view.spec
         const books = on(ticker)
-        const now = contracts.reduce(
-          (sum, { position, counted }) =>
-            sum - madeOn(counted) + madeOn(position),
-          worth
-        )
+        const now = worthNow()
         const arrived = arrivedAt(player, ts)
         const shares = stakeShares(part, arrived)
         const trade = askedTrade(...asked)
@@ -800,7 +803,11 @@ export function playSetAccount(input: SetAccountInput): {
           edge,
           opens: {
             // What the part itself holds is set off and opens nothing. What another part holds is set off too, and this part opens that.
-            opened: { stake: stakeOf(order, opens, fees), qty: opens },
+            opened: {
+              stake: stakeOf(order, opens, fees),
+              qty: opens,
+              worth: worthNow(),
+            },
             // The book is no reason to keep an order back: the bot sends what it offers, however little that is.
             cut: cut ?? (answer?.isCut ? "book" : null),
             isBeyond: !ask?.look && opens > offered,

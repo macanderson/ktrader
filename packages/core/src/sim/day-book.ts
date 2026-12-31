@@ -196,15 +196,21 @@ export type DayOutcome = (worth: number) => number
  */
 export type Edge = "whole" | "half" | "none"
 
-/** One order that opened a position in the test: how much of it, and what that cost with its fee. */
+/** One order that opened a position in the test: how much of it, what that cost with its fee, and what the account was worth before it. */
 export interface Opened {
   stake: Micros
   qty: Qty
+  worth: Micros
 }
 
-/** The orders of one strategy: how many, and what each made and paid in fees for a hundredth of a contract, added up. */
+/**
+ * The orders of one strategy, each at the size that it has in an account of one size: how much
+ * they bought, what that made, and what it paid in fees. The orders of a stake that follows the
+ * edge are the larger the more edge they have. Were each counted once, the average would be too
+ * low for the large ones, and an account "without an edge" would keep some of it.
+ */
 interface Average {
-  orders: number
+  qty: number
   made: number
   fees: number
 }
@@ -258,6 +264,10 @@ export function dayBook(
   settings: DayMoney
 ): DayBook {
   const book: (Day | undefined)[] = Array.from({ length: days })
+  const { kind } = settings.money.sizing
+  /** What the size of an order is a share of. A fixed stake is the same in every account. */
+  const growsWith = ({ worth }: Opened): number =>
+    kind === "contracts" || kind === "dollars" ? 1 : worth
   const averages: Average[] = []
   const spots = new Map<DaySeat, Map<DayContract, Spot>>()
   const places = new Map<DayContract, { day: Day; number: number }>()
@@ -367,12 +377,14 @@ export function dayBook(
     },
     count(part, made, fees, opened) {
       const staked = opened.reduce((sum, { stake }) => sum + stake, 0)
-      const average = (averages[part] ??= { orders: 0, made: 0, fees: 0 })
-      for (const { stake, qty } of opened) {
-        average.orders++
+      const average = (averages[part] ??= { qty: 0, made: 0, fees: 0 })
+      for (const order of opened) {
+        const per = growsWith(order)
         // What a market made is shared among its orders by what they cost.
-        average.made += (made * stake) / staked / qty
-        average.fees += (fees * stake) / staked / qty
+        const share = order.stake / staked / per
+        average.qty += order.qty / per
+        average.made += made * share
+        average.fees += fees * share
       }
     },
     again(at, worth) {
@@ -380,10 +392,10 @@ export function dayBook(
       return day ? tradeDay(day, worth, settings).made : 0
     },
     outcomes(start, edge = "whole") {
-      const less = averages.map(({ orders, made, fees }) =>
-        orders === 0 || edge === "whole"
+      const less = averages.map(({ qty, made, fees }) =>
+        qty === 0 || edge === "whole"
           ? 0
-          : Math.max(0, edge === "half" ? made / 2 : made + fees) / orders
+          : Math.max(0, edge === "half" ? made / 2 : made + fees) / qty
       )
       return readingsOf(start).map(
         (reading): DayOutcome =>
