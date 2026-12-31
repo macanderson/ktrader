@@ -44,7 +44,7 @@ disk holds no table, and the loader would convert every raw file again: that is 
 files that are older than a month costs $30 a TB. Say what comes first, then switch it on:
 
 ```bash
-sudo lake rebuild                              # only when the bucket holds Parquet already
+sudo runuser -u ktrader-lake -- lake rebuild   # only when the bucket holds Parquet already
 sudo rm -f /var/lib/ktrader-lake-disk/new && sudo systemctl enable --now ktrader-lake
 journalctl -u ktrader-lake -f
 ```

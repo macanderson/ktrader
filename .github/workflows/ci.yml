@@ -458,6 +458,7 @@ jobs:
       - secrets
       - recorder-image
       - tape
+      - lake-server
       - bot-image
       - engine-image
       - stream-image

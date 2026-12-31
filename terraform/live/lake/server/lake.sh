@@ -4,7 +4,7 @@ set -euo pipefail
 set -a
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf
-# The name that the AWS libraries read.
-AWS_REGION=$REGION
 set +a
+# The name that the AWS libraries read.
+export AWS_REGION=$REGION
 exec /usr/local/libexec/ktrader-lake "$@"
