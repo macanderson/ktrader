@@ -192,8 +192,9 @@ the index has not come for five seconds the bot opens nothing on the coin's
 contracts and cancels the bids that wait there. `desk.problem` says why in one
 sentence. So nothing is bought on a price that nobody vouches for. What the bot
 holds there it still sells, by the strategy's exit plan or after a stop, because the
-contract's own price comes from Kalshi's order book. A turn that passes meanwhile is
-counted as a turn without odds.
+contract's own price comes from Kalshi's order book. A rule that buys in turns sells
+there only at its stop line ("The stop line" in `docs/strategies.md`). A turn that
+passes meanwhile is counted as a turn without odds.
 
 Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
 once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
