@@ -214,7 +214,8 @@ export class Portfolio {
 
   /** Cancels every order in a group and turns away new ones. */
   async tripGroup(id: string): Promise<void> {
-    accepted(await this.changeGroup("PUT", "/trigger", id))
+    // Without a JSON body Kalshi answers 400 `invalid_content_type`, and the group stays open.
+    accepted(await this.changeGroup("PUT", "/trigger", id, {}))
   }
 
   /** Cancels every order in a group and removes it. */
@@ -226,13 +227,15 @@ export class Portfolio {
   private changeGroup(
     method: "PUT" | "DELETE",
     action: string,
-    id: string
+    id: string,
+    body?: Call["body"]
   ): Promise<Answer> {
     return this.insist({
       method,
       path: `/portfolio/order_groups/{order_group_id}${action}`,
       params: { order_group_id: id },
       query: this.place,
+      ...(body !== undefined && { body }),
     })
   }
 
