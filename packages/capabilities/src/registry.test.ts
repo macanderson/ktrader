@@ -23,6 +23,9 @@ const CHANGES = [
   "rule_delete",
   "backtest_look",
   "candidate_write",
+  "coding_start",
+  "coding_send",
+  "coding_stop",
 ]
 
 it("knows what changes something", () => {

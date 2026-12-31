@@ -70,6 +70,10 @@ it("keeps the changes away from everything else", () => {
   expect(thatMatch(/from "(?:\.|[^"]*\/capabilities)\/candidates"/)).toEqual([
     "apps/web/server/capabilities/handlers.ts",
   ])
+  // `codingChanges` starts work on code.
+  expect(
+    thatMatch(/import[^"]*\bcodingChanges\b[^"]*from "[^"]*\/coding"/)
+  ).toEqual(["apps/web/server/capabilities/handlers.ts"])
 })
 
 it("only prepares in the way in, and leaves the rest to carry.ts", () => {

@@ -75,6 +75,7 @@ export function testTools(viewer: Viewer = OWNER): TestTools {
       kalshi: () => Promise.resolve(Response.json({ ok: true })),
     },
     startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
+    coding: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
   }

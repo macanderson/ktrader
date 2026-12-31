@@ -83,6 +83,19 @@ How a change is made:
   money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
   panel refuses it, and refuses a request from another site.
 
+## Coding sessions
+
+`coding_start` hands work on code to Stella's server (`apps/stella/README.md`): a session with a
+checkout, a branch and a conversation of its own, several at once. `coding_list`, `coding_read`,
+`coding_send` and `coding_stop` do the rest, for the panel, MCP and the CLI alike. The server keeps
+the sessions, and the web app only passes on (`server/capabilities/coding.ts`). A session takes the
+model and effort of the agent unless it is given others, and the key that the server has.
+
+```bash
+node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On the start page the footer …"
+node apps/cli/bin/ktrader.mjs coding_list
+```
+
 ## Which model answers
 
 One model of one provider, with one effort, answers every message. Nothing else steps in for it: when

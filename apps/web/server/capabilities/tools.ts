@@ -4,6 +4,7 @@
  */
 import { randomUUID } from "node:crypto"
 
+import type { CodingServer } from "@ktrader/agent/sessions"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { KalshiRest } from "@ktrader/kalshi/rest"
@@ -18,6 +19,7 @@ import { botTools } from "../../app/api/bot/tools"
 import type { BotSide } from "../../app/bot/side"
 import type { BacktestTools } from "../../lib/backtest/server/service"
 
+import { codingServer } from "./coding"
 import { startJob } from "./job"
 
 export interface Tools {
@@ -34,6 +36,8 @@ export interface Tools {
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
   startJob: typeof startJob
+  /** Stella's server, for the coding sessions. Null when this deployment has none. */
+  coding: CodingServer | null
   /** Keeps this function alive for work that goes on after its answer. */
   waitUntil(work: Promise<unknown>): void
   /** When this function is cut off, whatever it is doing. Such work has to be over by then. */
@@ -71,6 +75,7 @@ export function openTools(viewer: Viewer): Tools {
       kalshi: deployedCheck,
     },
     startJob,
+    coding: codingServer(process.env),
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }

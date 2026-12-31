@@ -35,7 +35,7 @@ resource "aws_route_table_association" "public" {
 # Everything out: a session builds and tries software. In comes only what `door` adds below.
 resource "aws_security_group" "stella" {
   name        = "ktrader-stella"
-  description = "Everything out. In only from this account's CloudFront. Sign in through Session Manager"
+  description = "Everything out. In only from the CloudFront of this account. Sign in through Session Manager"
   vpc_id      = aws_vpc.stella.id
 }
 

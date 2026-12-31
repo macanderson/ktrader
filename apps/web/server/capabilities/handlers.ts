@@ -3,6 +3,7 @@ import { backtestReaders } from "./backtests"
 import { candidateChanges, candidateReaders } from "./candidates"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
+import { codingChanges, codingReaders } from "./coding"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
 import { recordReaders } from "./records"
@@ -12,7 +13,12 @@ export const READERS: Readers = {
   ...recordReaders,
   ...backtestReaders,
   ...candidateReaders,
+  ...codingReaders,
   chart_draw: buildChart,
 }
 
-export const CHANGES: Changes = { ...changes, ...candidateChanges }
+export const CHANGES: Changes = {
+  ...changes,
+  ...candidateChanges,
+  ...codingChanges,
+}

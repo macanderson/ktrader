@@ -26,6 +26,14 @@ run "nothing_from_the_internet_reaches_the_machine" {
     ])
     error_message = "The way in has to end at the outer door, CODING_PORT. The inner one asks for no token."
   }
+  # AWS says so only when it makes them, halfway through an apply.
+  assert {
+    condition = alltrue([
+      for text in [aws_security_group.stella.description, aws_vpc_security_group_ingress_rule.door.description] :
+      can(regex("^[a-zA-Z0-9. _:/()#,@+=&;{}!$*\\[\\]-]{1,255}$", text))
+    ])
+    error_message = "AWS takes no other letters in what a security group says of itself, no apostrophe for example."
+  }
   assert {
     condition     = one(aws_cloudfront_distribution.stella.default_cache_behavior).viewer_protocol_policy == "https-only"
     error_message = "The token must never travel without encryption."

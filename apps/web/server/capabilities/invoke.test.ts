@@ -308,6 +308,10 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     null,
   ],
+  // `coding.test.ts` has a server for them.
+  coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
+  coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
+  coding_stop: [{ id: "abcd1234" }, /no server/],
 }
 
 describe("every capability", () => {
@@ -345,6 +349,7 @@ describe("every capability", () => {
     },
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
+    coding_read: { id: "abcd1234" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
