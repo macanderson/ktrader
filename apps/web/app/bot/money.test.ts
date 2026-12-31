@@ -837,11 +837,8 @@ describe("the next trade with the settings", () => {
   })
 
   it("names the example, and what an order of the strategy may pay", () => {
-    const made =
-      "The numbers of this example are made up: YES is offered at 80¢, and the strategy puts it at 85%."
+    const made = "Example: YES at 80¢, worth 85% to the strategy"
     expect(exampleWords(EVERY_MINUTE)).toBe(made)
-    expect(exampleWords(FAVORITES_PAY_MORE)).toBe(
-      `${made} The order may pay up to 90¢.`
-    )
+    expect(exampleWords(FAVORITES_PAY_MORE)).toBe(`${made}, pays up to 90¢`)
   })
 })

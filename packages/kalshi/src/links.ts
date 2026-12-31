@@ -4,7 +4,7 @@
  * Kalshi's API has no field for them, so they are built from tickers. We only
  * ever hand them to a person to click: nothing here requests kalshi.com.
  */
-import { UPDOWN_SERIES } from "./coins"
+import { KALSHI_SERIES } from "./series-rows"
 
 const SITE = "https://kalshi.com"
 
@@ -16,14 +16,10 @@ export const slugify = (title: string): string =>
     .trim()
     .replace(/[\s-]+/g, "-")
 
-/** What Kalshi puts in the path for the series we follow: made from the title it gives each of them. */
-const SLUGS: Record<string, string> = {
-  ...Object.fromEntries(
-    UPDOWN_SERIES.map(({ series, title }) => [series, slugify(title)])
-  ),
-  KXBTCD: "bitcoin-price-abovebelow",
-  KXBTC: "bitcoin-range",
-}
+/** What Kalshi puts in the path for the series of our list: made from the title it gives each of them. */
+const SLUGS: Record<string, string> = Object.fromEntries(
+  KALSHI_SERIES.map(({ series, title }) => [series, slugify(title)])
+)
 
 /** A `MarketSpec` fits. With only a ticker, the rest is read off it. */
 export interface LinkTarget {

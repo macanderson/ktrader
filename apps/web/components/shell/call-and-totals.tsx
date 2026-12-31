@@ -28,25 +28,45 @@ import { createPoll, pageSeen } from "@/lib/poll"
 const CALL_EVERY_MS = 3_000
 
 /**
- * The open 15-minute contract in a few words, and both accounts: which result is
- * more likely, whether the bot's rule would buy now, and what the accounts are
- * worth. It is in the bar of every page.
+ * What both accounts are worth, and before that, where the page is about it, Bitcoin's open
+ * 15-minute contract in a few words: which result is more likely, and whether the bot's rule
+ * would buy now.
  */
-export function CallAndTotals({ className }: { className?: string }) {
+export function CallAndTotals({
+  hasCall,
+  className,
+}: {
+  hasCall: boolean
+  className?: string
+}) {
   const isPractice = useIsPractice()
   if (isPractice === null)
-    return <CallAndTotalsRow accounts={null} className={className} />
+    return (
+      <CallAndTotalsRow
+        accounts={null}
+        hasCall={hasCall}
+        className={className}
+      />
+    )
   // Practice runs without a server, and its prices have nothing to do with the accounts.
   return isPractice ? (
-    <Row className={className}>
-      <CallInBar signal={null} />
-    </Row>
+    hasCall && (
+      <Row className={className}>
+        <CallInBar signal={null} />
+      </Row>
+    )
   ) : (
-    <Asking className={className} />
+    <Asking hasCall={hasCall} className={className} />
   )
 }
 
-function Asking({ className }: { className?: string }) {
+function Asking({
+  hasCall,
+  className,
+}: {
+  hasCall: boolean
+  className?: string
+}) {
   const [poll] = React.useState(() =>
     createPoll({
       ask: () => readAccounts(ownerFetch),
@@ -64,6 +84,7 @@ function Asking({ className }: { className?: string }) {
     <CallAndTotalsRow
       accounts={value}
       isOld={problem !== null}
+      hasCall={hasCall}
       className={className}
     />
   )
@@ -72,18 +93,20 @@ function Asking({ className }: { className?: string }) {
 /** The same with accounts that are already there, for samples. */
 export function CallAndTotalsRow({
   accounts,
+  hasCall,
   isOld = false,
   className,
 }: {
   /** Null until they have been read. */
   accounts: Accounts | null
+  hasCall: boolean
   /** They could not be read again just now. */
   isOld?: boolean
   className?: string
 }) {
   return (
     <Row className={className}>
-      <CallInBar signal={accounts?.signal ?? null} />
+      {hasCall && <CallInBar signal={accounts?.signal ?? null} />}
       <ul
         aria-label="Accounts"
         className="ml-auto flex items-center gap-2.5 sm:gap-4 xl:ml-0"

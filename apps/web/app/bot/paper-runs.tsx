@@ -38,7 +38,7 @@ export function EndedPaperRuns({ status }: Pick<BotReading, "status">) {
   return (
     <Panel
       title="Paper runs that ended"
-      description="What each one had shown by then"
+      explain="What each one had shown by the time it ended."
     >
       <ul className="grid gap-5">
         {[...runs].reverse().map((run) => (

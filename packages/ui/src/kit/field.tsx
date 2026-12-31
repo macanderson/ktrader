@@ -11,13 +11,16 @@ import {
 } from "@ktrader/ui/components/input-group"
 import { Label } from "@ktrader/ui/components/label"
 import { Switch } from "@ktrader/ui/components/switch"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
 interface FieldProps {
   label: string
-  /** What to type, when the label does not say it all. */
+  /** What it does and what to type. It stands behind an icon beside the label. */
   hint?: React.ReactNode
-  /** What is wrong with the value, as a sentence. It takes the hint's place. */
+  /** What follows from the value: "35 open days, 4 locked". */
+  fact?: React.ReactNode
+  /** What is wrong with the value, as a sentence. It takes the fact's place. */
   error?: string | null
   className?: string
 }
@@ -29,31 +32,62 @@ export interface ControlProps {
   "aria-invalid": true | undefined
 }
 
-/** A label, a control and one line below: the hint, or what is wrong. */
+/** A hint for whoever cannot see the icon: a screen reader reads it with the control. */
+const ReadHint = ({ id, hint }: { id: string; hint: React.ReactNode }) => (
+  <span id={`${id}-hint`} className="sr-only">
+    {hint}
+  </span>
+)
+
+/** The ids of the lines that say more about a control. While something is wrong with the value, only that counts. */
+const described = (
+  id: string,
+  { hint, fact, error }: Pick<FieldProps, "hint" | "fact" | "error">
+): string | undefined =>
+  [(error ?? fact) && `${id}-note`, hint && !error && `${id}-hint`]
+    .filter(Boolean)
+    .join(" ") || undefined
+
+/** A label, a control and at most one line below: what follows from the value, or what is wrong. */
 export function Field({
   label,
   hint,
+  fact,
   error,
   className,
   children,
 }: FieldProps & { children: (control: ControlProps) => React.ReactNode }) {
   const id = React.useId()
-  const note = error ?? hint
+  const note = error ?? fact
+  // The icon stands beside the label and comes after the control, so that Tab gets to the control first.
   return (
-    <div className={cn("grid min-w-0 content-start gap-1.5", className)}>
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,auto)_1fr] content-start gap-x-1 gap-y-1.5",
+        className
+      )}
+    >
       <Label htmlFor={id} className="text-ui text-soft">
         {label}
       </Label>
-      {children({
-        id,
-        "aria-describedby": note ? `${id}-note` : undefined,
-        "aria-invalid": error ? true : undefined,
-      })}
+      <div className="col-span-2 row-start-2 min-w-0">
+        {children({
+          id,
+          "aria-describedby": described(id, { hint, fact, error }),
+          "aria-invalid": error ? true : undefined,
+        })}
+      </div>
+      {hint && (
+        <div className="col-start-2 row-start-1 flex items-center">
+          <Explain about={label}>{hint}</Explain>
+          <ReadHint id={id} hint={hint} />
+        </div>
+      )}
       {note && (
         <p
           id={`${id}-note`}
           className={cn(
-            "text-xs",
+            "col-span-2 text-xs",
             error ? "font-medium text-destructive" : "text-muted-foreground"
           )}
         >
@@ -294,6 +328,7 @@ export function SelectField<T extends string>({
 export function SwitchField({
   label,
   hint,
+  fact,
   error,
   checked,
   onChange,
@@ -302,7 +337,8 @@ export function SwitchField({
 }: {
   label: string
   hint?: React.ReactNode
-  /** Why it cannot be as it is. It takes the hint's place. */
+  fact?: React.ReactNode
+  /** Why it cannot be as it is. It takes the fact's place. */
   error?: string | null
   checked: boolean
   onChange: (checked: boolean) => void
@@ -310,7 +346,7 @@ export function SwitchField({
   className?: string
 }) {
   const id = React.useId()
-  const note = error ?? hint
+  const note = error ?? fact
   return (
     <div className={cn("flex min-w-0 items-start gap-3", className)}>
       <Switch
@@ -320,18 +356,22 @@ export function SwitchField({
         onCheckedChange={onChange}
         // The id goes to a hidden checkbox, which a press on the label switches. The switch itself is named here.
         aria-labelledby={`${id}-label`}
-        aria-describedby={note ? `${id}-note` : undefined}
+        aria-describedby={described(id, { hint, fact, error })}
         aria-invalid={error ? true : undefined}
         className="mt-0.5"
       />
       <div className="grid min-w-0 gap-0.5">
-        <Label
-          id={`${id}-label`}
-          htmlFor={id}
-          className="text-ui leading-5 font-normal"
-        >
-          {label}
-        </Label>
+        <div className="flex items-center gap-1">
+          <Label
+            id={`${id}-label`}
+            htmlFor={id}
+            className="text-ui leading-5 font-normal"
+          >
+            {label}
+          </Label>
+          {hint && <Explain about={label}>{hint}</Explain>}
+        </div>
+        {hint && <ReadHint id={id} hint={hint} />}
         {note && (
           <p
             id={`${id}-note`}

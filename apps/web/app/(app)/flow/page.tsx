@@ -41,7 +41,7 @@ async function History() {
     return (
       <Panel
         title="By order size"
-        description="What each order size did in finished markets"
+        explain="What each order size did in finished markets."
       >
         <EmptyState
           icon={<LockIcon />}

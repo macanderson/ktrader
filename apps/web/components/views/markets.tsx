@@ -1,151 +1,176 @@
 "use client"
 
-import { contractUrl } from "@ktrader/kalshi/links"
-import { EmptyState } from "@ktrader/ui/kit/empty-state"
-import { Panel } from "@ktrader/ui/kit/panel"
-import { PickTable } from "@ktrader/ui/kit/pick-table"
+import { SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
+import { Badge } from "@ktrader/ui/components/badge"
+import { Skeleton } from "@ktrader/ui/components/skeleton"
+import { FeedDot } from "@ktrader/ui/kit/feed-badge"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { ListIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
-import { TimeLeft } from "@/components/live-provider"
-import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
-import { useDesk, useLiveState, useProblem } from "@/lib/live"
-import {
-  type Group,
-  type GroupKind,
-  marketGroups,
-  oldestPrice,
-  priceAgeWords,
-} from "@/lib/live/parts"
-import { offTitle } from "@/lib/live/problem-words"
+import { SIDES } from "@/app/bot/side"
+import { byClass, contractPath } from "@/app/trading/contracts"
+import type { ContractTrading, Trading } from "@/app/trading/model"
+import { Problems } from "@/components/held-back"
+import { useFresh } from "@/lib/fresh"
+import { useDesk } from "@/lib/live"
+import { buysBySeries } from "@/lib/live/parts"
 
-const KINDS: { value: GroupKind; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "calls", label: "Worth buying" },
-  { value: "updown", label: "15 min" },
-  { value: "above", label: "Above" },
-  { value: "range", label: "Range" },
-]
+/** The classes that the list of contract types has, for the choice above it. */
+const CLASSES = byClass(SERIES_FACTS, (facts) => facts).map(({ of }) => of)
+const ALL = "all"
 
-const NOTHING: Record<GroupKind, string> = {
-  all: "Kalshi lists no Bitcoin contracts right now.",
-  calls: "No contract is worth buying after fees right now. That is normal.",
-  updown: "No 15-minute contract is listed right now.",
-  above: "No level is listed right now.",
-  range: "No range is listed right now.",
-}
-
-/** Everything ktrader follows, grouped by when it ends. */
-export function MarketsView({ setup }: { setup?: React.ReactNode }) {
-  const state = useLiveState()
-  const problem = useProblem()
-  const [kind, setKind] = React.useState<GroupKind>("all")
-  if (state === "connecting") return <MarketsSkeleton />
-  if (state === "off")
-    return (
-      <>
-        <MarketsHeader />
-        <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-          <EmptyState
-            size="page"
-            icon={<ListIcon />}
-            title={offTitle(problem)}
-            description="Every Bitcoin contract ktrader follows, in one list, with the side to buy and the prices to get in and out."
-          />
-          {setup}
-        </div>
-      </>
-    )
+/**
+ * Every contract type, asset by asset, with who trades it. The way to the page of each.
+ * What the bots made there stands on the dashboard and on that page.
+ */
+export function MarketsView({ first }: { first: Trading }) {
+  const {
+    value: { contracts, problems },
+    problem,
+  } = useFresh("/api/trading", first)
   return (
     <>
-      <MarketsHeader />
-      <div className="-mx-4 mb-6 overflow-x-auto px-4 md:mx-0 md:px-0">
-        <Segmented
-          className="w-max"
-          label="Show"
-          value={kind}
-          onChange={setKind}
-          segments={KINDS}
-        />
-      </div>
-      <Groups kind={kind} />
+      {(problems.length > 0 || problem !== null) && (
+        <div className="mb-6">
+          <Problems
+            problems={problem === null ? problems : [problem, ...problems]}
+          />
+        </div>
+      )}
+      <MarketList contracts={contracts} />
     </>
   )
 }
 
-function Groups({ kind }: { kind: GroupKind }) {
-  // Drawn again with the contracts, about once a second. What is above this, and the other pages, are not.
-  const groups = useDesk((desk) => marketGroups(desk, kind)) ?? []
-  const age = useDesk((desk) => oldestPrice(desk, kind))
+/** The same list for whoever has no bots: then nothing says who trades. */
+export function MarketList({
+  contracts,
+}: {
+  contracts: readonly Pick<ContractTrading, "facts" | "sides" | "proven">[]
+}) {
+  const [picked, setPicked] = React.useState<string>(ALL)
+  const classes = byClass(contracts, ({ facts }) => facts).filter(
+    ({ of }) => picked === ALL || of.id === picked
+  )
   return (
     <>
-      {age !== null && (
-        <p className="mb-6 text-xs text-muted-foreground tabular-nums">
-          {priceAgeWords(age)}
-        </p>
-      )}
-      {groups.length === 0 && (
-        <EmptyState title="Nothing to show" description={NOTHING[kind]} />
-      )}
-      <div className="grid gap-x-10 gap-y-10 xl:grid-cols-2">
-        {groups.map((group) => (
-          <GroupPanel key={group.title} group={group} />
+      <div className="-mx-4 mb-6 overflow-x-auto px-4 md:mx-0 md:px-0">
+        <Segmented
+          className="w-max"
+          label="Asset class"
+          value={picked}
+          onChange={setPicked}
+          segments={[
+            { value: ALL, label: "All" },
+            ...CLASSES.map(({ id, name }) => ({ value: id, label: name })),
+          ]}
+        />
+      </div>
+      <div className="grid gap-9">
+        {classes.map(({ of, members }) => (
+          <section key={of.id} aria-labelledby={`class-${of.id}`}>
+            <h2 id={`class-${of.id}`} className="mb-3 text-xl headline">
+              {of.name}
+            </h2>
+            <ul className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {byAsset(members).map(({ id, name, kinds }) => (
+                <li
+                  key={id}
+                  className="overflow-hidden rounded-xl border bg-card"
+                >
+                  <h3 className="px-4 pt-3 pb-1 font-semibold">{name}</h3>
+                  <ul className="divide-y">
+                    {kinds.map((contract) => (
+                      <Kind key={contract.facts.series} contract={contract} />
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </section>
         ))}
       </div>
     </>
   )
 }
 
-function GroupPanel({
-  group: { title, closeTs, contracts },
-}: {
-  group: Group
-}) {
-  return (
-    <Panel
-      title={title}
-      className={closeTs === null ? "xl:col-span-2" : undefined}
-      description={
-        closeTs !== null && (
-          <>
-            Close in{" "}
-            <TimeLeft until={closeTs} className="font-medium text-foreground" />
-          </>
-        )
-      }
-    >
-      <PickTable
-        caption={title}
-        rows={contracts}
-        linkTo={(ticker) => contractUrl({ ticker })}
-      />
-    </Panel>
-  )
+type Listed = Pick<ContractTrading, "facts" | "sides" | "proven">
+
+function byAsset(
+  members: readonly Listed[]
+): { id: string; name: string; kinds: Listed[] }[] {
+  const assets = new Map<
+    string,
+    { id: string; name: string; kinds: Listed[] }
+  >()
+  for (const one of members) {
+    const { id, name } = one.facts.asset
+    const known = assets.get(id)
+    if (known) known.kinds.push(one)
+    else assets.set(id, { id, name, kinds: [one] })
+  }
+  return [...assets.values()]
 }
 
-function MarketsHeader() {
-  return (
-    <PageHeader
-      title="Markets"
-      description="Every Bitcoin contract ktrader follows on Kalshi: how it is likely to end, which side to buy, and the prices to get in and out."
-    />
-  )
-}
+const provenWords = (count: number): string =>
+  count === 0
+    ? "No proven strategy yet"
+    : `${count} proven ${count === 1 ? "strategy" : "strategies"}`
 
-function MarketsSkeleton() {
+/** One contract type of an asset: what it asks, who trades it, and whether anything is worth buying this second. */
+function Kind({ contract: { facts, sides, proven } }: { contract: Listed }) {
+  const trading = SIDES.filter(({ value }) => sides[value].duty === "running")
   return (
-    <>
-      <MarketsHeader />
-      <div
-        role="status"
-        aria-label="Loading contracts"
-        className="grid gap-10 xl:grid-cols-2"
-      >
-        <RowsSkeleton rows={15} />
-        <RowsSkeleton rows={15} />
+    <li className="relative flex min-h-13 items-center gap-3 px-4 py-2 hover:bg-muted/50">
+      <div className="min-w-0 flex-1">
+        {/* The whole row leads there. */}
+        <Link
+          href={contractPath(facts)}
+          className="text-ui font-medium after:absolute after:inset-0"
+        >
+          <span className="sr-only">{facts.asset.name}: </span>
+          {facts.kind.name}
+        </Link>
+        <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+          {trading.map(({ value, label }) => (
+            <span key={value} className="flex items-center gap-1.5">
+              <FeedDot state="live" />
+              {label}
+              <span className="sr-only"> trades it now</span>
+            </span>
+          ))}
+          <span>{provenWords(proven.length)}</span>
+        </p>
       </div>
-    </>
+      <Buys series={facts.series} />
+      <ChevronRightIcon
+        aria-hidden="true"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+    </li>
   )
 }
+
+/** Shows nothing for a contract type without live odds, and nothing while none is worth buying. */
+function Buys({ series }: { series: string }) {
+  const count = useDesk(buysBySeries)?.[series] ?? 0
+  if (count === 0) return null
+  return (
+    <Badge className="tabular-nums">
+      {count} to buy<span className="sr-only"> after fees right now</span>
+    </Badge>
+  )
+}
+
+export const MarketsSkeleton = () => (
+  <div role="status" aria-label="Loading markets" className="grid gap-3">
+    <Skeleton className="mb-3 h-8 w-80 max-w-full" />
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {Array.from({ length: 9 }, (_, i) => (
+        <Skeleton key={i} className="h-24 rounded-xl" />
+      ))}
+    </div>
+  </div>
+)

@@ -345,12 +345,11 @@ export function nextTrades(
     }))
 }
 
-/** The example in one sentence: what is on offer, what the strategy thinks of it, and what the order may pay. */
+/** The example in a few words: what is on offer, what the strategy thinks of it, and what the order may pay. */
 export function exampleWords(rule: Rule): string {
   const { price, odds: chance, atMost = price } = exampleOf(rule)
-  const pays =
-    atMost > price ? ` The order may pay up to ${cents(atMost)}.` : ""
-  return `The numbers of this example are made up: YES is offered at ${cents(price)}, and the strategy puts it at ${odds(chance)}.${pays}`
+  const pays = atMost > price ? `, pays up to ${cents(atMost)}` : ""
+  return `Example: YES at ${cents(price)}, worth ${odds(chance)} to the strategy${pays}`
 }
 
 /** A line of the example in words: "12.66 contracts for $10.27", "0.01 contracts for under 1¢", or that no order would leave. */

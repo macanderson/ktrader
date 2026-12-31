@@ -58,6 +58,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   repair: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
+  track: 3 * HOUR,
   watch: 3 * HOUR,
   candidates: 3 * HOUR,
 }

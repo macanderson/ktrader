@@ -22,7 +22,7 @@ export function NavRail() {
     >
       <Link
         href="/"
-        aria-label="ktrader, back to Now"
+        aria-label="ktrader, back to Home"
         className="mb-3 grid h-14 place-items-center rounded-lg"
       >
         <BrandMark />

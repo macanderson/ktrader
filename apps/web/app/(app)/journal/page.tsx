@@ -41,19 +41,21 @@ const KIND: Record<Show, string> = {
   all: "Every minute of a 15-minute window. For an hourly contract, the scored one, the one before it and the calls.",
 }
 
-/** What the list says about its rows: which predictions they are and where they come from. */
+/** What the list says about its rows: which predictions they are, where they come from and how new they are. */
 function listWords(
   show: Show,
   { from, ts }: Pick<JournalRead, "from" | "ts">
-): string {
+): Pick<JournalList, "explain" | "fact"> {
   const source =
     from === "recent"
       ? " From the last hour: without a database nothing older is kept."
       : show === "all"
         ? " Up to a quarter of an hour behind."
         : ""
-  const written = ts === null ? "" : ` Last written ${dayAndTime(ts)}.`
-  return `${KIND[show]}${source}${written}`
+  return {
+    explain: `${KIND[show]}${source}`,
+    fact: ts === null ? undefined : `Last written ${dayAndTime(ts)}`,
+  }
 }
 
 const LINK =
@@ -80,7 +82,7 @@ async function JournalBody({
   )
   const { show, before } = request
   const list: JournalList = {
-    note: listWords(show, read),
+    ...listWords(show, read),
     action: <JournalFilter show={show} />,
     empty:
       show === "calls"

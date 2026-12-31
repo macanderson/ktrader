@@ -28,7 +28,7 @@ export function CalibrationChart({
   if (used.length === 0) return null
   const sentence = shown
     ? `Said ${odds(shown.predicted)}, happened ${percent(shown.actual)} of the time (${count(shown.n)}, likely ${percent(shown.low)} to ${percent(shown.high)}).`
-    : "On the line, the odds are exactly right. Below it they are too confident of YES, above it not confident enough."
+    : "On the line, the odds are exactly right."
   return (
     <figure className={cn("max-w-md min-w-0", className)}>
       <figcaption className="mb-3 min-h-10 text-ui text-muted-foreground">

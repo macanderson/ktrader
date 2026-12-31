@@ -1,21 +1,27 @@
-/** The name of the page, what it is for, and its main control. */
+import { Explain } from "@ktrader/ui/kit/explain"
+
+/** The name of the page and its main control. What the page is for stands behind an icon. */
 export function PageHeader({
   title,
-  description,
+  explain,
+  details,
   action,
 }: {
   title: string
-  description?: React.ReactNode
+  explain?: React.ReactNode
+  /** The same for more than about three sentences. It opens in a window. */
+  details?: React.ReactNode
   action?: React.ReactNode
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 md:mb-8">
-      <div className="min-w-0">
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 md:mb-8">
+      <div className="flex min-w-0 items-center gap-1.5">
         <h1 className="text-3xl headline md:text-4xl">{title}</h1>
-        {description && (
-          <p className="mt-2 max-w-[62ch] text-muted-foreground md:text-base">
-            {description}
-          </p>
+        {explain && <Explain about={title}>{explain}</Explain>}
+        {details && (
+          <Explain about={title} isLong>
+            {details}
+          </Explain>
         )}
       </div>
       {action}

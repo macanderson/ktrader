@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
 export interface ChoiceCard<T extends string> {
@@ -36,10 +37,17 @@ export function ChoiceCards<T extends string>({
   return (
     <fieldset
       disabled={disabled}
-      aria-describedby={hint ? `${id}-note` : undefined}
+      // The legend also holds the icon, which is no part of the name.
+      aria-labelledby={`${id}-label`}
+      aria-describedby={hint ? `${id}-hint` : undefined}
       className={cn("grid min-w-0 gap-1.5", className)}
     >
-      <legend className="mb-1.5 text-ui font-medium text-soft">{label}</legend>
+      <legend className="mb-1.5 text-ui font-medium text-soft">
+        <span className="flex items-center gap-1">
+          <span id={`${id}-label`}>{label}</span>
+          {hint && <Explain about={label}>{hint}</Explain>}
+        </span>
+      </legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {choices.map((choice) => (
           <label
@@ -74,9 +82,9 @@ export function ChoiceCards<T extends string>({
         ))}
       </div>
       {hint && (
-        <p id={`${id}-note`} className="text-xs text-muted-foreground">
+        <span id={`${id}-hint`} className="sr-only">
           {hint}
-        </p>
+        </span>
       )}
     </fieldset>
   )
