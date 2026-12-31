@@ -131,12 +131,20 @@ describe("the research programs", () => {
     const run = job("research")
     assert.match(run, /\spytest research$/m)
     assert.doesNotMatch(run, /^ {4}if:/m)
-    const files = execFileSync("git", ["ls-files", "research"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    }).match(/^.*(\/test_[^/]*|_test)\.py$/gm)
-    // `pytest research` finds them by these names.
-    assert.ok(files?.length >= 3)
+    const withTests = execFileSync(
+      "git",
+      ["grep", "-lE", "^\\s*(async )?def test_", "--", "research"],
+      { cwd: ROOT, encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+    assert.ok(withTests.length >= 3)
+    assert.deepEqual(
+      // `pytest research` finds them by these names alone.
+      withTests.filter((file) => !/\/test_[^/]*\.py$|_test\.py$/.test(file)),
+      [],
+      "Name these test_*.py, or nothing runs their tests."
+    )
   })
 })
 
