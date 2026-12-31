@@ -162,7 +162,12 @@ describe("runNights", () => {
     expect(saved?.nights.at(-1)).toEqual(
       (await nightsFrom(store, ether, NIGHT, NIGHT))[0]
     )
-    expect((await readNightsState(store)).nights).toEqual({ ETH: NIGHT })
+    const state = await readNightsState(store)
+    expect(state.nights).toEqual({ ETH: NIGHT })
+    // Minutes after midnight, and until then the night before had held.
+    const came = state.came?.ETH?.at(-1)
+    expect(came?.heldUntil).toBe(NIGHT)
+    expect(came?.ts).toBeGreaterThanOrEqual(NOW)
   })
 
   it("does nothing until the next midnight", async () => {

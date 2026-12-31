@@ -6,9 +6,8 @@ import { emptyOrdersNotice, flowNotice } from "./flow-notice"
 /** 10:03 AM in New York, on a winter day. */
 const LATE = Date.UTC(2026, 11, 28, 15, 3)
 
-const LIVE = { isConnected: true, isWindowOpen: true }
-const CLOSED = { isConnected: true, isWindowOpen: false }
-const OFF = { isConnected: false, isWindowOpen: true }
+const LIVE = { isWindowOpen: true }
+const CLOSED = { isWindowOpen: false }
 
 const said = (flowState: FlowState, flowFrom: number | null = null) =>
   flowNotice({ flowState, flowFrom }, LIVE)
@@ -27,7 +26,7 @@ describe("the words in place of a window's trades", () => {
     const others: FlowState[] = ["not_open", "waiting", "unknown"]
     for (const state of others)
       expect(said(state)?.title).not.toBe("No trades yet")
-    for (const page of [LIVE, CLOSED, OFF])
+    for (const page of [LIVE, CLOSED])
       expect(flowNotice(null, page)?.title).not.toBe("No trades yet")
   })
 
@@ -64,25 +63,14 @@ describe("the words in place of a window's trades", () => {
     expect(said("not_open")).toEqual(flowNotice(null, CLOSED))
   })
 
-  it("blames the connection first, whatever the last desk said", () => {
-    const off = flowNotice(null, OFF)
-    expect(off).toEqual({
-      title: "Trades are not connected",
-      description: "Every order counts once live prices arrive.",
-    })
-    expect(flowNotice({ flowState: "none", flowFrom: null }, OFF)).toEqual(off)
-    expect(flowNotice({ flowState: "some", flowFrom: null }, OFF)).toEqual(off)
-  })
-
   it("has a different title for every reason", () => {
     const titles = [
-      flowNotice(null, OFF),
       flowNotice(null, CLOSED),
       said("waiting"),
       said("unknown"),
       said("none"),
     ].map((notice) => notice?.title)
-    expect(new Set(titles).size).toBe(5)
+    expect(new Set(titles).size).toBe(4)
   })
 })
 
@@ -110,7 +98,7 @@ describe("the words in an empty list of a window's orders", () => {
         expect(listed(state, size)).toEqual(said(state))
         expect(listed(state, size, LATE)).toEqual(said(state, LATE))
       }
-    for (const page of [OFF, CLOSED, LIVE])
+    for (const page of [CLOSED, LIVE])
       expect(emptyOrdersNotice(null, page, "big")).toEqual(
         flowNotice(null, page)
       )
