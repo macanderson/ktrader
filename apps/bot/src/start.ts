@@ -708,7 +708,13 @@ export async function runBot(
       now: number
     ): Promise<void> => {
       await trader.look(now)
-      followSeries(books().flatMap(seriesNeeded))
+      // Also of a bot that still waits for the lease: see `booksToHear`.
+      followSeries(
+        [...bots.values()].flatMap(({ trader }) => {
+          const heard = trader.booksToHear
+          return heard ? seriesNeeded(heard) : []
+        })
+      )
       followed.forget(now)
       // Not waited for: the page's log must never hold up a trade.
       void page.flush(now)

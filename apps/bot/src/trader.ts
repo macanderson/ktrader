@@ -853,6 +853,8 @@ export class Trader {
   private readonly timing: TraderTiming
   private phase: Phase = "waiting"
   private saved: Books | null = null
+  /** The holder's books as last read while its lease runs. Only for `booksToHear`: nothing is decided or shown by them. */
+  private peeked: Books | null = null
   private etag: string | null = null
   private savedText = ""
   private savedAt = -Infinity
@@ -1028,6 +1030,14 @@ export class Trader {
   /** The state as it was last saved. For tests and for the log. */
   get state(): Books | null {
     return this.saved
+  }
+
+  /**
+   * The books that say which prices to hear: the trader's own, or, while it waits
+   * for the lease, the holder's. A standby so hears them before it takes over.
+   */
+  get booksToHear(): Books | null {
+    return this.saved ?? this.peeked
   }
 
   /** The status as it was last written. */
@@ -1352,6 +1362,7 @@ export class Trader {
       this.leaseHolder = other
       const isSame = seen?.holder === other && seen.leaseUntil === leaseUntil
       if (!isSame) this.leaseSeen = { holder: other, leaseUntil, since: now }
+      this.peeked = before.saved && booksOf(before.saved).books
       return
     }
     if (abandoned !== null && abandoned.leaseUntil > now)
@@ -1363,6 +1374,7 @@ export class Trader {
           : `The process ${abandoned.holder} has not renewed its lease for ${Math.round(this.timing.leaseMs / 1_000)} seconds, although the lease names a later end. This process takes over.`
       )
     this.leaseSeen = null
+    this.peeked = null
     const decided = await this.decisionsBefore()
     // From here on nothing waits, so that nobody sees half of the change.
     // What had no answer when the last process ended may have been sent or not.

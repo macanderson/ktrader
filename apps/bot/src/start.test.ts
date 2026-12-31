@@ -973,6 +973,20 @@ describe("a process that a service starts in the place of the last one", () => {
       () => one.run(LOOK_MS)
     )
   })
+
+  it("hears the coin of the run while it still waits for the lease", async () => {
+    const store = sharedStore()
+    const one = processWith({}, {}, { store })
+    await one.arm({ plan: onEther(ruleWith()) })
+    await one.run(10_000)
+    expect(one.followed()).toEqual([BITCOIN, ETHER])
+
+    const two = processWith({}, {}, { store })
+    await two.run(10_000)
+    expect(two.events()).toContain("lease_waiting")
+    expect(two.events()).not.toContain("lease_taken")
+    expect(two.followed()).toEqual([BITCOIN, ETHER])
+  })
 })
 
 describe("the way from a price to an order", () => {
