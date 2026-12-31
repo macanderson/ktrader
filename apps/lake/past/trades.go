@@ -44,7 +44,6 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 		if source == "historical" {
 			path = "/historical/trades"
 		}
-		head := []byte(`{"type":"` + TradeType + `","source":"` + source + `","msg":`)
 		cursor, first := "", ""
 		for {
 			query := url.Values{
@@ -54,7 +53,7 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 			if cursor != "" {
 				query.Set("cursor", cursor)
 			}
-			body, err := w.Kalshi.get(ctx, "trades", path, query, usualCost)
+			body, sent, err := w.Kalshi.get(ctx, "trades", path, query, usualCost)
 			if err != nil {
 				return 0, err
 			}
@@ -98,8 +97,7 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 				if unreadable {
 					odd++
 				}
-				line := append(append(append(make([]byte, 0, len(head)+len(raw)+1), head...), raw...), '}')
-				if err := file.line(received, line); err != nil {
+				if err := file.frame(received, TradeType, path, sent, "", raw); err != nil {
 					return 0, err
 				}
 				rows++
@@ -111,7 +109,7 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 		}
 	}
 	if err := file.note(w.Now(), "window", map[string]any{
-		"stream": TradeStream, "from": from.Unix(), "to": to.Unix(), "rows": rows, "pages": pages,
+		"stream": TradeStream, "start": from.Unix(), "end": to.Unix(), "rows": rows, "pages": pages,
 		"unreadable": odd, "sources": sources, "cutoff": cutoff.UTC().Format(time.RFC3339),
 	}); err != nil {
 		return 0, err

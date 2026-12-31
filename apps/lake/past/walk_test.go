@@ -267,7 +267,10 @@ func candleSources(files map[string][]storedLine) (map[string]string, []string) 
 	for _, lines := range files {
 		for _, line := range lines {
 			if line.Type == CandleType {
-				sources[line.Ticker] = line.Source
+				sources[line.Ticker] = line.From
+				if line.SentMs != 1796119200000 {
+					sources[line.Ticker] = "without the time of Kalshi's answer"
+				}
 			}
 			without = append(without, line.Without...)
 		}
@@ -284,9 +287,10 @@ func TestCandlesComeFromTheBatchFirstForAYoungDayAndFromTheArchiveFirstForAnOldO
 			t.Fatal(err)
 		}
 		sources, without := candleSources(stored(t, folder))
+		const archive, batch = "/historical/markets/{ticker}/candlesticks", "/markets/candlesticks"
 		want := map[string]string{
-			"KXMADEUP-A": "historical", "KXOTHER-2": "historical", "KXMADEUP-B": "live", "KXMADEUP-C": "live",
-			"KXBTC15M-MADEUP": "live", "KXFAKE-26-X": "live", "KXOTHER-1": "live", "KXOTHER-3": "live",
+			"KXMADEUP-A": archive, "KXOTHER-2": archive, "KXMADEUP-B": batch, "KXMADEUP-C": batch,
+			"KXBTC15M-MADEUP": batch, "KXFAKE-26-X": batch, "KXOTHER-1": batch, "KXOTHER-3": batch,
 		}
 		if !maps.Equal(sources, want) {
 			t.Errorf("age %s: candles from %v", age, sources)

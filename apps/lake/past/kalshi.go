@@ -91,11 +91,12 @@ func (k *Kalshi) learn(kind string, planned float64, header http.Header) {
 	k.mu.Unlock()
 }
 
-// get answers with the body of a 200. It goes on asking through refusals for the pace,
+// get answers with the body of a 200 and Kalshi's `Date` header in ms since 1970 (0 without
+// one). It goes on asking through refusals for the pace,
 // Kalshi's own errors and a broken network, with a wait that doubles up to a minute: the walk
 // runs for weeks and nobody is there to start it again. 404 is errNotFound. Any other answer
 // is an error with its status, and never with its body.
-func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, usual float64) ([]byte, error) {
+func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, usual float64) ([]byte, int64, error) {
 	address := k.Base + path
 	if len(query) > 0 {
 		address += "?" + query.Encode()
@@ -104,21 +105,25 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 	for {
 		planned, ok := k.take(ctx, kind, usual)
 		if !ok {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		req.Header.Set("Accept", "application/json")
 		var body []byte
 		var status int
+		var sent int64
 		wait := pause
 		res, err := k.HTTP.Do(req)
 		if err == nil {
 			body, err = io.ReadAll(res.Body)
 			res.Body.Close()
 			status = res.StatusCode
+			if at, bad := http.ParseTime(res.Header.Get("Date")); bad == nil {
+				sent = at.UnixMilli()
+			}
 			k.learn(kind, planned, res.Header)
 			if seconds, bad := strconv.ParseFloat(res.Header.Get("Retry-After"), 64); bad == nil && seconds > 0 {
 				wait = max(wait, time.Duration(seconds*float64(time.Second)))
@@ -126,13 +131,13 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 		}
 		switch {
 		case ctx.Err() != nil:
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		case err != nil:
 			k.Log("%s did not answer: %v", path, err)
 		case status == http.StatusOK:
-			return body, nil
+			return body, sent, nil
 		case status == http.StatusNotFound:
-			return nil, errNotFound
+			return nil, 0, errNotFound
 		case status == http.StatusTooManyRequests:
 			k.mu.Lock()
 			k.Refused++
@@ -141,10 +146,10 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 		case status >= 500:
 			k.Log("%s: Kalshi answered %d, waiting %s", path, status, wait)
 		default:
-			return nil, fmt.Errorf("kalshi answered %d to %s?%s", status, path, query.Encode())
+			return nil, 0, fmt.Errorf("kalshi answered %d to %s?%s", status, path, query.Encode())
 		}
 		if !k.Sleep(ctx, wait) {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
 		pause = min(2*pause, time.Minute)
 	}

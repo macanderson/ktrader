@@ -116,6 +116,7 @@ func (s *standIn) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"error":{"code":"made_up","message":"made up"}}`)
 		return
 	}
+	w.Header().Set("Date", "Tue, 01 Dec 2026 10:00:00 GMT")
 	for prefix, cost := range s.costs {
 		if strings.HasPrefix(r.URL.Path, prefix) {
 			w.Header().Set("X-RateLimit-Cost", cost)
@@ -224,9 +225,9 @@ func (s *standIn) candles(ticker string, start, end int64, live bool) []string {
 	list := make([]string, 0, len(ends))
 	for _, minute := range ends {
 		if live {
-			list = append(list, fmt.Sprintf(`{"end_period_ts":%d,"yes_bid":{"open_dollars":"0.4100","low_dollars":"0.4000","high_dollars":"0.4300","close_dollars":"0.4200"},"yes_ask":{"open_dollars":"0.4400","low_dollars":"0.4300","high_dollars":"0.4600","close_dollars":"0.4500"},"price":{"open_dollars":null,"close_dollars":null},"volume_fp":%q,"open_interest_fp":"100.00"}`, minute, volume[minute].String()))
+			list = append(list, fmt.Sprintf(`{"end_period_ts":%d,"yes_bid":{"open_dollars":"0.4100","low_dollars":"0.4000","high_dollars":"0.4300","close_dollars":"0.4200"},"yes_ask":{"open_dollars":"0.4400","low_dollars":"0.4300","high_dollars":"0.4600","close_dollars":"0.4500"},"price":{"open_dollars":null,"close_dollars":null},"volume_fp":%q,"open_interest_fp":"100.00"}`, minute, twoDecimals(volume[minute])))
 		} else {
-			list = append(list, fmt.Sprintf(`{"end_period_ts":%d,"yes_bid":{"open":"0.4100","low":"0.4000","high":"0.4300","close":"0.4200"},"yes_ask":{"open":"0.4400","low":"0.4300","high":"0.4600","close":"0.4500"},"price":{"open":null,"low":null,"high":null,"close":null,"mean":null,"previous":"0.4150"},"volume":%q,"open_interest":"100.00"}`, minute, volume[minute].String()))
+			list = append(list, fmt.Sprintf(`{"end_period_ts":%d,"yes_bid":{"open":"0.4100","low":"0.4000","high":"0.4300","close":"0.4200"},"yes_ask":{"open":"0.4400","low":"0.4300","high":"0.4600","close":"0.4500"},"price":{"open":null,"low":null,"high":null,"close":null,"mean":null,"previous":"0.4150"},"volume":%q,"open_interest":"100.00"}`, minute, twoDecimals(volume[minute])))
 		}
 	}
 	if s.otherPrices {
@@ -239,6 +240,11 @@ func (s *standIn) candles(ticker string, start, end int64, live bool) []string {
 
 // A quote of a made-up candle has four decimals, its volume at most two.
 var quote = regexp.MustCompile(`"0\.4(\d{3})"`)
+
+// twoDecimals is a count as Kalshi writes it: "12.00".
+func twoDecimals(count Count) string {
+	return fmt.Sprintf("%d.%02d", count/countScale, count%countScale/(countScale/100))
+}
 
 var swapPrices = regexp.MustCompile(`"yes_price_dollars":"([0-9.]+)","no_price_dollars":"([0-9.]+)"`)
 
@@ -288,7 +294,8 @@ func newWalk(t *testing.T, s *standIn, now, from, to time.Time) (*Walk, *clock, 
 
 type storedLine struct {
 	Type   string          `json:"type"`
-	Source string          `json:"source"`
+	From   string          `json:"from"`
+	SentMs int64           `json:"sent_ms"`
 	Ticker string          `json:"ticker"`
 	Event  string          `json:"event"`
 	Msg    json.RawMessage `json:"msg"`

@@ -1,6 +1,8 @@
-// The raw form: `rest/v1/date=<UTC>/hour=<UTC>/stream=<s>/<start of the window in ns>.tsv.zst`,
+// The raw form: `rest/v1/date=<UTC>/hour=<UTC>/stream=<s>/<start of the hour in ns>.tsv.zst`,
 // one line `<receive time in ns>\t<JSON>` as on the tape (apps/tape/README.md, "Format").
 // Date and hour are those of the trades and candles inside, not of the download.
+// A line of Kalshi's is `{"type":<kind>,"from":<path>,"sent_ms":<ms>,"msg":<object>}`, with
+// `msg` last and byte for byte, as apps/lake/reference writes its lines below `rest/v1/`.
 package past
 
 import (
@@ -29,10 +31,10 @@ const (
 	Root         = "rest/v1/"
 	TradeStream  = "past-trades"
 	CandleStream = "past-candles"
-	// The `type` of a line: one trade, one candle, and a note of this program's own.
-	TradeType  = "past_trade"
-	CandleType = "past_candle"
-	NoteType   = "past"
+	// The `type` of a line: one trade, one candle, and a line of this program's own.
+	TradeType  = "trade"
+	CandleType = "candle"
+	NoteType   = "tape"
 )
 
 // ErrNoFile is what a Store answers for a key that it does not hold.
@@ -97,6 +99,16 @@ func (f *rawFile) line(at time.Time, data []byte) error {
 	}
 	f.lines++
 	return nil
+}
+
+// frame writes one object of Kalshi's with what is known about its answer. `more` is
+// `,"name":<JSON>` for a field of this program's own, or empty.
+func (f *rawFile) frame(at time.Time, kind, from string, sent int64, more string, msg []byte) error {
+	line := make([]byte, 0, len(msg)+len(from)+len(more)+64)
+	line = append(line, `{"type":"`+kind+`","from":"`+from+`","sent_ms":`...)
+	line = strconv.AppendInt(line, sent, 10)
+	line = append(append(append(append(line, more...), `,"msg":`...), msg...), '}')
+	return f.line(at, line)
 }
 
 // note writes a line of this program's own.

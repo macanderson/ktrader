@@ -63,12 +63,11 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	}
 	var rows [24]int64
 	got := map[string]bool{}
-	write := func(source, ticker string, list []json.RawMessage) error {
+	write := func(from string, sent int64, ticker string, list []json.RawMessage) error {
 		name, err := json.Marshal(ticker)
 		if err != nil {
 			return err
 		}
-		head := []byte(`{"type":"` + CandleType + `","source":"` + source + `","ticker":` + string(name) + `,"msg":`)
 		received := w.Now()
 		for _, raw := range list {
 			var candle struct {
@@ -81,8 +80,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 				continue
 			}
 			hour := max((*candle.End-60-start)/3600, 0)
-			line := append(append(append(make([]byte, 0, len(head)+len(raw)+1), head...), raw...), '}')
-			if err := files[hour].line(received, line); err != nil {
+			if err := files[hour].frame(received, CandleType, from, sent, `,"ticker":`+string(name), raw); err != nil {
 				return err
 			}
 			rows[hour]++
@@ -98,7 +96,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 			some := list[:min(batchMarkets, len(list))]
 			list = list[len(some):]
 			query.Set("market_tickers", strings.Join(some, ","))
-			body, err := w.Kalshi.get(ctx, "candles", "/markets/candlesticks", query, usualCost)
+			body, sent, err := w.Kalshi.get(ctx, "candles", "/markets/candlesticks", query, usualCost)
 			if err != nil {
 				return err
 			}
@@ -112,7 +110,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 				return err
 			}
 			for _, market := range answer.Markets {
-				if err := write("live", market.Ticker, market.List); err != nil {
+				if err := write("/markets/candlesticks", sent, market.Ticker, market.List); err != nil {
 					return err
 				}
 			}
@@ -122,7 +120,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	archive := func(list []string) error {
 		query.Del("market_tickers")
 		for _, ticker := range list {
-			body, err := w.Kalshi.get(ctx, "archived candles", "/historical/markets/"+url.PathEscape(ticker)+"/candlesticks", query, archiveCost)
+			body, sent, err := w.Kalshi.get(ctx, "archived candles", "/historical/markets/"+url.PathEscape(ticker)+"/candlesticks", query, archiveCost)
 			if errors.Is(err, errNotFound) {
 				continue
 			}
@@ -135,7 +133,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 			if err := json.Unmarshal(body, &answer); err != nil {
 				return err
 			}
-			if err := write("historical", ticker, answer.List); err != nil {
+			if err := write("/historical/markets/{ticker}/candlesticks", sent, ticker, answer.List); err != nil {
 				return err
 			}
 		}
@@ -166,7 +164,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	var total int64
 	for hour, file := range files {
 		at := from.Add(time.Duration(hour) * time.Hour)
-		fields := map[string]any{"stream": CandleStream, "from": at.Unix(), "to": at.Add(time.Hour).Unix(), "rows": rows[hour]}
+		fields := map[string]any{"stream": CandleStream, "start": at.Unix(), "end": at.Add(time.Hour).Unix(), "rows": rows[hour]}
 		if hour == 0 {
 			// Markets that traded and have no candle anywhere. The check counts them as apart.
 			fields["markets"], fields["without_candles"] = len(tickers), missing()

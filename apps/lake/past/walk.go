@@ -196,7 +196,7 @@ func (w *Walk) begin(ctx context.Context) (State, error) {
 func (w *Walk) oldest(ctx context.Context) (time.Time, error) {
 	before := func(midnight time.Time) (bool, error) {
 		query := url.Values{"max_ts": {strconv.FormatInt(midnight.Unix(), 10)}, "limit": {"1"}}
-		body, err := w.Kalshi.get(ctx, "trades", "/historical/trades", query, usualCost)
+		body, _, err := w.Kalshi.get(ctx, "trades", "/historical/trades", query, usualCost)
 		if err != nil {
 			return false, err
 		}
@@ -248,7 +248,7 @@ func (w *Walk) cutoffNow(ctx context.Context) (time.Time, error) {
 	if !w.cutoffAt.IsZero() && w.Now().Sub(w.cutoffAt) < 10*time.Minute {
 		return w.cutoff, nil
 	}
-	body, err := w.Kalshi.get(ctx, "cutoff", "/historical/cutoff", nil, usualCost)
+	body, _, err := w.Kalshi.get(ctx, "cutoff", "/historical/cutoff", nil, usualCost)
 	if err != nil {
 		return time.Time{}, err
 	}
