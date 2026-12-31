@@ -24,6 +24,7 @@ import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   environmentVault,
   getViewer,
+  listDeletedRuns,
   ownerOfBot,
   readBotList,
   saveBotHistory,
@@ -615,6 +616,11 @@ export async function runBot(
       const db = await clients.getDb()
       if (db) await saveBotHistory(db, viewer, history)
     }
+    const deletedRuns = async (): Promise<string[]> => {
+      const db = await clients.getDb()
+      const rows = db ? await listDeletedRuns(db, viewer) : []
+      return rows.map(({ runId }) => runId)
+    }
 
     /**
      * Every order is timed. With a journal the lease is looked at once more before it leaves.
@@ -678,6 +684,7 @@ export async function runBot(
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
+        deletedRuns: env.DATABASE_URL ? deletedRuns : undefined,
         indexes: () => indexes,
         allotment: () => allotment,
         ...(bot.side === "real" && {

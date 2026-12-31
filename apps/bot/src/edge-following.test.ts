@@ -16,6 +16,7 @@ import {
 import { describe, expect, it } from "vitest"
 
 import { bench, CASH, market, OPEN, ruleWith } from "./testing/bench"
+import type { TraderOptions } from "./trader"
 
 type Desk = ReturnType<typeof bench>
 
@@ -37,9 +38,13 @@ const money = (changes: Partial<BotMoney> = {}): BotMoney => ({
 })
 
 /** A bot that is armed with the four markets open, and no price shown yet. */
-const armed = async (settings: BotMoney, limits = PAPER_LIMITS) => {
+const armed = async (
+  settings: BotMoney,
+  limits = PAPER_LIMITS,
+  options: Partial<TraderOptions> = {}
+) => {
   const desk = bench(OPEN + 30_000)
-  const trader = desk.trader("a")
+  const trader = desk.trader("a", options)
   const results = new Map<string, "yes" | "no">()
   const listed = (): MarketSpec[] =>
     NAMES.map((ticker) => {
@@ -135,6 +140,36 @@ describe("stakes that follow the measured edge", () => {
       shift: { holder: "b" },
       edge: lost,
     })
+  })
+
+  it("forget the trades of a run that was deleted", async () => {
+    const deleted: string[] = []
+    const { desk, show, settle } = await armed(
+      money({ edge: OWN_TRADES }),
+      PAPER_LIMITS,
+      {
+        saveHistory: () => Promise.resolve(),
+        deletedRuns: () => Promise.resolve([...deleted]),
+      }
+    )
+    await show(A)
+    await settle(A, "no")
+    expect((await desk.status())?.edge).toMatchObject({ share: 0, orders: 1 })
+    const runId = (await desk.status())!.runId!
+    await desk.control({ enabled: false })
+    await desk.run(READS_SETTINGS_MS)
+    deleted.push(runId)
+
+    // The next run is saved to the history at its start, and the bot asks then.
+    await desk.arm(TAKE, {
+      money: money({ edge: OWN_TRADES }),
+      limits: PAPER_LIMITS,
+    })
+    await desk.run(READS_SETTINGS_MS)
+    expect((await desk.status())?.runId).not.toBe(runId)
+    expect((await desk.status())?.edge).toMatchObject({ share: 1, orders: 0 })
+    await show(B)
+    expect(await held(desk, B)).toBeGreaterThan(100)
   })
 
   it("come back once hundredths of a contract bring the edge in again", async () => {

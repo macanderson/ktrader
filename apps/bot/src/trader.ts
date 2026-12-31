@@ -307,6 +307,7 @@ import {
   noteRounding,
   noteUnbought,
   settleEdge,
+  takeOutRuns,
   unnoteUnbought,
 } from "./edge"
 import type { UnboughtSignal } from "./edge"
@@ -512,6 +513,8 @@ export interface TraderOptions {
   checksumLike?: typeof checksumLike
   /** Writes the history to Postgres. Left out, there is none. */
   saveHistory?: (history: BotHistory) => Promise<void>
+  /** The ids of the runs that were deleted, from Postgres. Left out, there are none. */
+  deletedRuns?: () => Promise<readonly string[]>
   /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
   indexes?: () => string | null
   /** What this bot has of the account that it shares, for the status alone: `shareCapital` works it out. Null before the first look at the account. Left out for an account of its own. */
@@ -951,6 +954,8 @@ export class Trader {
   private isHistoryDown = false
   /** The row of the run on duty as the history has it. */
   private savedRow: string | null = null
+  /** As last read: see `askDeletedRuns`. Their trades count in no tally of the edge. */
+  private deletedIds: readonly string[] = []
   /** One for each strategy of the run, by its id. The one rule of a plan without several has the empty name. */
   private readonly tracers = new Map<string, TurnTracer>()
   /** The newest decisions, for the status. */
@@ -1262,6 +1267,7 @@ export class Trader {
     this.settleOrders(look)
     this.clearLost(look)
     this.takeResults(look)
+    look.draft.edge = takeOutRuns(look.draft.edge, this.deletedIds)
     this.decide(look)
     this.followMarkets(look)
     if (this.mayTrade(look)) {
@@ -3620,6 +3626,7 @@ export class Trader {
     if (contract === null) return
     draft.edge = noteUnbought(draft.edge, spec.ticker, {
       ...signalName(run, leg, spec, side, now),
+      runId: run.id,
       inTurns: rule.every !== undefined,
       side,
       closeTs: spec.closeTs,
@@ -5557,6 +5564,7 @@ export class Trader {
       (isOver && hasRows)
     const isDue = !isOver && now - this.historyAt >= this.timing.historyMs
     if (!isUrgent && !isDue) return
+    this.askDeletedRuns(now)
 
     const rows = past.map(({ row }) => row)
     if (current) rows.unshift(current)
@@ -5607,6 +5615,26 @@ export class Trader {
             `The history could not be saved. ${reasonOf(error)}`
           )
       })
+  }
+
+  /**
+   * Reads which runs were deleted, only while the history is saved: the database
+   * is awake then, and is paid for by the hour that it is. Nothing waits for it.
+   */
+  private askDeletedRuns(now: number): void {
+    this.options.deletedRuns?.().then(
+      (ids) => {
+        this.deletedIds = ids
+      },
+      (error: unknown) => {
+        if (this.isDue("deleted runs failed", now, HOUR_MS))
+          this.say(
+            "warn",
+            "history_failed",
+            `Which runs were deleted could not be read, so their trades still count in the stakes. It is tried again with the next save. ${reasonOf(error)}`
+          )
+      }
+    )
   }
 }
 
