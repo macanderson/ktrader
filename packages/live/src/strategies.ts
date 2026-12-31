@@ -1,7 +1,10 @@
 /**
- * Follows every strategy version of the catalog on Kalshi's real prices, day by day,
+ * Follows the strategy versions of the catalog on Kalshi's real prices, day by day,
  * so that the Strategies page can say what each one would have made. Every version
  * trades one contract at a time, as the bot would, whether or not a bot trades it.
+ *
+ * The prices here are one a minute. A version whose rule they cannot answer is not
+ * followed: the replay would trade it on another signal than the bot's.
  *
  * All it knows follows from the past. If its document is lost or damaged, it reads
  * the last weeks again. A version that is new in the catalog gets those weeks too, and
@@ -15,6 +18,7 @@ import { newYorkDay } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
 import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
+import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { type DayTally, joinDays, tallyDays } from "@ktrader/core/sim/stats"
 import {
@@ -73,6 +77,15 @@ export const seriesOfMarket = (market: RuleMarket): readonly PastSeries[] =>
   SERIES[market]
 
 export type FollowedVersion = Pick<CatalogVersion, "hash" | "rule">
+
+/** Whether one price a minute can answer a rule. */
+const isAnswerable = ({ rule }: FollowedVersion): boolean =>
+  savedDaysProblem(rule) === null
+
+/** Versions of the catalog that are not followed. A document that was saved before can hold them. */
+const UNANSWERED: ReadonlySet<string> = new Set(
+  STRATEGY_VERSIONS.filter((one) => !isAnswerable(one)).map(({ hash }) => hash)
+)
 
 /** What one version did with one contract at a time. */
 export interface VersionRecord {
@@ -143,7 +156,12 @@ export async function readStrategies(
   numbers?: Numbers
 ): Promise<StrategiesRecord | null> {
   const { value } = await documentOf(viewer, series, numbers).load(store)
-  return value && { through: value.through, versions: value.versions }
+  return (
+    value && {
+      through: value.through,
+      versions: value.versions.filter(({ hash }) => !UNANSWERED.has(hash)),
+    }
+  )
 }
 
 /**
@@ -166,9 +184,10 @@ export async function advanceStrategies(
   numbers?: Numbers
 ): Promise<boolean> {
   const followed = catalog.filter(
-    ({ rule }) =>
-      numbersOf(rule) === numbers &&
-      seriesOfMarket(rule.market).includes(series)
+    (one) =>
+      isAnswerable(one) &&
+      numbersOf(one.rule) === numbers &&
+      seriesOfMarket(one.rule.market).includes(series)
   )
   if (followed.length === 0) return false
   const document = documentOf(viewer, series, numbers)

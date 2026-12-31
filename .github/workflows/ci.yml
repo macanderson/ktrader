@@ -114,18 +114,32 @@ jobs:
           xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
       - run: pnpm exec turbo run build --ui=stream
 
+  research:
+    # The Python in research/ is no workspace, so no part runs its tests. They use made-up
+    # data alone and need no network. The versions are those of the Study workflow.
+    name: Tests of the research programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pipx install uv==0.13.10
+      - run: |
+          uv run -q --no-project --python 3.13 --with httpx==0.29.0 --with pandas==3.1.2 --with pyarrow==27.0.0 \
+            --with scipy==1.18.1 --with numpy==2.6.0 --with pytest==9.2.0 pytest research
+
   check:
-    # One name for the parts and the build, so that main can require it however many parts there are.
+    # One name for the parts, the build and the research tests, so that main can require it however many parts there are.
     name: Lint, type-check, test, build
-    needs: [part, build]
+    needs: [part, build, research]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$PARTS $BUILD" = "success success"
+      - run: test "$PARTS $BUILD $RESEARCH" = "success success success"
         env:
           PARTS: ${{ needs.part.result }}
           BUILD: ${{ needs.build.result }}
+          RESEARCH: ${{ needs.research.result }}
 
   browser:
     # The production build in a real browser. Each part builds and starts its own

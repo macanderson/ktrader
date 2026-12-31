@@ -120,6 +120,42 @@ describe("the paper bot", () => {
     expect(refused[0]).toContain("on this market")
   })
 
+  it("has the payout of a result that it looked up itself to buy with", async () => {
+    const desk = bench()
+    const trader = desk.trader("a", {
+      paperCash: 100 * DOLLAR,
+      findResult: ({ ticker }) =>
+        Promise.resolve(ticker === TICKER ? 10_000 : null),
+    })
+    desk.list(market())
+    await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 150 } }), {
+      limits: PAPER_LIMITS,
+    })
+    desk.quote(TICKER, 48, 50, 1_000)
+    await desk.run(5_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(150 * CONTRACT)
+
+    // The market closes, and the stream drops it before it has a result.
+    const openTs = market().closeTs
+    const next = market({
+      ticker: "TEST-2",
+      openTs,
+      closeTs: openTs + 900_000,
+    })
+    await desk.run(openTs + 200_000 - desk.now)
+    desk.list(next)
+    await desk.run(5_000)
+    expect(trader.state?.account.results).toEqual({ [TICKER]: "yes" })
+
+    // The next 150 contracts cost more than what was left without the payout.
+    desk.quote("TEST-2", 48, 50, 1_000)
+    await desk.run(5_000)
+    expect(trader.state?.account.positions["TEST-2"]?.qty).toBe(150 * CONTRACT)
+    expect(await desk.gateways.at(-1)?.balance()).toBe(
+      trader.state?.account.cash
+    )
+  })
+
   describe("with the owner's money settings", () => {
     const settings = (changes: Partial<BotMoney> = {}): BotMoney => ({
       ...DEFAULT_MONEY,

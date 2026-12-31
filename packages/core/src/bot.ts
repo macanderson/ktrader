@@ -1335,6 +1335,8 @@ export type SignalLine =
       status: OrderStatus
       filledQty: Qty
       error: string | null
+      /** From the index reading to the answer. Left out for an order that never left, after a restart in between, and by an older bot. */
+      times?: OrderLineTimes
     }
   /** The quote some minutes after a signal. Null with the reason when there was none to see. */
   | {
@@ -1354,6 +1356,21 @@ export type SignalLine =
       reason: StopReason
       note: string
     }
+
+/**
+ * When an order went out, by the bot's clock in whole milliseconds. What nobody can tell
+ * is left out. `records/order-delay.ts` makes the seconds of a day out of it.
+ */
+export interface OrderLineTimes {
+  /** The moment that the index reading behind the odds describes. */
+  indexTs?: number
+  /** When the bot heard that reading. */
+  indexHeardTs?: number
+  /** When the order was handed to the place to trade. */
+  sentTs: number
+  /** When the exchange had answered. */
+  answeredTs?: number
+}
 
 /** A line with its place in the chain. `hash` covers `seq`, `prev` and the line. */
 export interface SignalEntry {

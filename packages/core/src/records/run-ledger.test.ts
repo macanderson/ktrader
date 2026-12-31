@@ -243,6 +243,34 @@ describe("a run of several strategies", () => {
       end: "sold",
     })
   })
+
+  it("marks what an earlier run bought as sold when its strategy sells it in a later run", () => {
+    const late = { runId: "mrun2", leg: "a", isSale: true, ts: 5_000 }
+    const [trade, ...rest] = ledger(
+      [fill("yes", 10, 40, { leg: "a" }), fill("yes", 10, 70, late)],
+      { plan: SET, plans: [["mrun2", SET]], results: [[BITCOIN, "no"]] }
+    )
+    expect(rest).toEqual([])
+    // Bought for 4 dollars and sold for 7, with 10 cents of fees each way.
+    expect(trade).toMatchObject({
+      sold: { qty: 10 * CONTRACT },
+      held: 0,
+      end: "sold",
+      pnl: 280 * CENT * CONTRACT,
+    })
+  })
+
+  it("lets the sale of a strategy take what this run bought before what an earlier run did", () => {
+    const [trade] = ledger(
+      [
+        fill("yes", 3, 40, { runId: "mrun0", leg: "a", ts: 500 }),
+        fill("yes", 2, 60, { leg: "a" }),
+        fill("yes", 2, 80, { leg: "a", isSale: true, ts: 5_000 }),
+      ],
+      { plan: SET, plans: [["mrun0", SET]] }
+    )
+    expect(trade).toMatchObject({ sold: { qty: 2 * CONTRACT }, held: 0 })
+  })
 })
 
 describe("the edge at the trade", () => {

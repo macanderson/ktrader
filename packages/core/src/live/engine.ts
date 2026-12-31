@@ -318,7 +318,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     ticker: string,
     fair: FairValue | null,
     now: number
-  ): Pick<MarketView, "indexDelayMs" | "minuteAgeMs"> {
+  ): Pick<MarketView, "indexDelayMs" | "indexTs" | "minuteAgeMs"> {
     const quote = quotes.get(ticker)
     const minute = price.volatility(now + indexAheadMs)?.last
     const isProven = (dated: Pick<Quote, "provenTs">): boolean =>
@@ -329,6 +329,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         fair && quote && isProven(fair) && isProven(quote)
           ? Math.round(confirmedTs(quote) - confirmedTs(fair))
           : null,
+      indexTs: fair && isProven(fair) ? Math.round(confirmedTs(fair)) : null,
       minuteAgeMs: fair && minute ? Math.round(fair.ts - minute.ts) : null,
     }
   }

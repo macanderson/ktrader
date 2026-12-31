@@ -8,6 +8,7 @@
  * them under their class, asset and kind of contract.
  */
 import type { BotPlan } from "../bot"
+import type { RunMode } from "../orders"
 import { legsOf } from "../plan-legs"
 import type { DefaultSeries, PlanMarket } from "../plan-legs"
 import { mergeTallies, tradeOf, tradeStats } from "../records/bot-trades"
@@ -128,7 +129,12 @@ export function tradedParts({
 }: {
   plan: BotPlan | null
   defaults: DefaultSeries
-  runs: readonly { id: string; plan: BotPlan; startedTs: number }[]
+  runs: readonly {
+    id: string
+    mode: RunMode
+    plan: BotPlan
+    startedTs: number
+  }[]
   tallies: readonly LegTally[]
   /** The series that a market belongs to, read off its ticker. */
   seriesOf: (ticker: string) => string
