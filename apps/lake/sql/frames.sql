@@ -1,5 +1,5 @@
 -- frames: every non-empty raw line, parsed once and sent to exactly one table.
--- Run this file first, then any `<table>.sql`. README.md has the contract of `raw`.
+-- Run this file first, then any `<table>.sql`. README.md has the contract of `raw_lines`.
 --
 -- Parts: 1 getters (one per kind of value), 2 `extra`, 3 the alarm for new fields, 4 the view.
 --
@@ -49,6 +49,10 @@ CREATE OR REPLACE FUNCTION lake_decimal6 AS (fields, name) ->
 CREATE OR REPLACE FUNCTION lake_decimal8 AS (fields, name) ->
     if(toDecimalString(toDecimal128OrNull(lake_unquoted(fields, name), 8), 8) = lake_unquoted(fields, name),
         toDecimal128OrNull(lake_unquoted(fields, name), 8), NULL);
+
+-- A field that is an object, as its own `fields`. [] when it is missing or something else.
+CREATE OR REPLACE FUNCTION lake_object AS (fields, name) ->
+    if(startsWith(lake_raw(fields, name), '{'), JSONExtractKeysAndValuesRaw(lake_raw(fields, name)), []);
 
 -- One side of a book: [["<price, 4 decimals>","<size, 2 decimals>"], ...]. [] unless the levels
 -- give the same text back.
@@ -100,8 +104,8 @@ CREATE OR REPLACE VIEW frames AS
 SELECT
     src_key,
     src_line,
+    node,
     line,
-    extract(src_key, 'node=([^/]+)') AS node,
     extract(src_key, 'stream=([^/]+)') AS stream,
     position(line, '\t') AS tab,
     if(tab > 1, toUInt64OrZero(substring(line, 1, tab - 1)), 0) AS recv_ns,
@@ -110,7 +114,7 @@ SELECT
     JSONExtractKeysAndValuesRaw(body) AS top,
     lake_key(top, 'type') AS type,
     -- `msg` counts only as an object with fields. Anything else stays a field around it.
-    if(startsWith(lake_raw(top, 'msg'), '{'), JSONExtractKeysAndValuesRaw(lake_raw(top, 'msg')), []) AS fields,
+    lake_object(top, 'msg') AS fields,
     -- Not `<ns>\t<JSON object with a type>`, or a name twice, or a field called `_frame`:
     -- no row could give such a line back, so it goes to `notes` whole.
     recv_ns = 0 OR type = ''
@@ -131,5 +135,16 @@ SELECT
             'event_lifecycle', 'milestone_updated', 'event_fee_update', 'event_finalized',
             'indicative_opening_price', 'auction', 'exchange_status', 'corporate_actions_delta'), 'life',
         'notes') AS goes_to
-FROM raw
-WHERE line != '';
+FROM
+(
+    -- The types of the contract, whatever the loader read the lines with: `_path` of `file()`
+    -- and `s3()` is LowCardinality and `_row_number` is Nullable.
+    SELECT
+        CAST(src_key AS String) AS src_key,
+        CAST(assumeNotNull(src_line) AS UInt32) AS src_line,
+        CAST(node AS String) AS node,
+        CAST(line AS String) AS line
+    FROM raw_lines
+    -- Every second line of a raw file is empty.
+    WHERE line != ''
+);
