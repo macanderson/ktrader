@@ -79,11 +79,12 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The prices of every underlying are saved up to now, but for these: up to there, or not at all. */
+/** The prices of every underlying are saved up to now, but for these: up to there, or not at all. `isOver`: Kalshi has nothing older. */
 const keptWith = (
-  until: Readonly<Record<string, number | null>>
+  until: Readonly<Record<string, number | null>>,
+  isOver = false
 ): Record<string, KeptUnderlying> => {
-  const back = { from: "2026-12-21", missed: [], isOver: false }
+  const back = { from: "2026-12-21", missed: [], isOver }
   return Object.fromEntries(
     UNDERLYING_CHARTS.map(({ id }) => {
       const newestTs = id in until ? (until[id] ?? null) : NOW
@@ -598,8 +599,11 @@ describe("jobsHealth", () => {
 
   it("names the underlyings whose newest saved price is too old while their market is open", async () => {
     const FRIDAY = Date.UTC(2026, 11, 18)
-    const keep = (until: Record<string, number | null>) =>
-      saveUnderlyingsKept(store, { pausedUntil: 0, kept: keptWith(until) })
+    const keep = (until: Record<string, number | null>, isOver?: boolean) =>
+      saveUnderlyingsKept(store, {
+        pausedUntil: 0,
+        kept: keptWith(until, isOver),
+      })
     await keep({
       // Stocks have only traded for two and a half hours since Christmas Eve.
       INX: Date.UTC(2026, 11, 24, 18),
@@ -607,7 +611,11 @@ describe("jobsHealth", () => {
     })
     expect((await look()).ok).toBe(true)
 
-    await keep({ INX: FRIDAY, GOLD: null })
+    // After the first deploy. An alarm until each has a price would hide a break of another job for a week.
+    await keep({ GOLD: null })
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+
+    await keep({ INX: FRIDAY, GOLD: null }, true)
     const health = await look()
     expect(health.ok).toBe(false)
     expect(health.late).toEqual(["underlying-values"])

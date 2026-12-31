@@ -121,9 +121,13 @@ const LATE_AFTER_MS = 5 * HOUR
 /**
  * The underlyings whose newest value is too old while their market is open: only time in
  * which it trades counts. Where charts draw minutes alone, a chart comes when it is whole,
- * so what one of them covers is allowed on top. One without a value is late from the first
- * day on, also when the job never had its turn and saved no state: nothing else says so,
- * because a run that finds Kalshi taken by another job counts as a good one.
+ * so what one of them covers is allowed on top.
+ *
+ * One without a value is not late while the job still goes back in time with it: the first
+ * chart can take a week, and an alarm that lasts so long hides a break of another job
+ * (`newsOfHealth` in `apps/bot/deploy/aws/messages.mjs`). It is late once Kalshi has nothing
+ * older. So is one of which no state is saved: the job never had its turn then, and nothing
+ * else says so, because a run that finds Kalshi taken by another job counts as a good one.
  */
 export function lateUnderlyings(
   { kept }: UnderlyingsKept,
@@ -131,7 +135,9 @@ export function lateUnderlyings(
   now: number
 ): { row: UnderlyingChart; newestTs: number | null }[] {
   return rows.flatMap((row) => {
-    const newestTs = kept[row.id]?.newestTs ?? null
+    const own = kept[row.id]
+    const newestTs = own?.newestTs ?? null
+    if (own && newestTs === null && !hasAllOf(row, own)) return []
     const covered =
       row.seconds === null
         ? tradingMs(row.tradingHours, now - row.minutes.spanMs, now)

@@ -120,13 +120,20 @@ describe("lateUnderlyings", () => {
     expect(isLate("USDSEK", utc(12, 24, 21), { newestTs: friday })).toBe(false)
   })
 
-  it("names one of which nothing is saved, also when it was never reached", () => {
+  it("names one of which nothing is saved only once Kalshi has nothing older", () => {
     const now = utc(12, 29, 20)
-    const nothing = { newestTs: null, firstTs: null }
+    const nothing = {
+      newestTs: null,
+      firstTs: null,
+      seconds: wayBack("2026-12-14", true),
+      minutes: wayBack("2026-12-14", true),
+    }
     expect(isLate("GOLD", now, nothing)).toBe(true)
-    expect(isLate("GOLD", now, { ...nothing, open: { "2026-12-29": 0 } })).toBe(
-      true
-    )
+    // The first charts are on their way, or one of the last days is asked for once more.
+    const seconds = wayBack("2026-12-29")
+    expect(isLate("GOLD", now, { ...nothing, seconds })).toBe(false)
+    const open = { "2026-12-14": now + HOUR }
+    expect(isLate("GOLD", now, { ...nothing, open })).toBe(false)
   })
 
   it("names every one while the job has saved no state, as when it never got its turn", () => {
