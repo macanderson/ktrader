@@ -3,7 +3,7 @@
  *
  * A backtest says what a rule made. The questions that come after it are answered here:
  *
- * - Was it luck? The same trades are settled again as fair bets, many times over.
+ * - Was it luck? The entries, held to their result, are settled again as fair bets, many times over.
  * - Was it the signal? The rule runs again on signals that know nothing about the market.
  * - Did it last? Month by month, and the newest days against all the days before.
  * - Does it need fast and cheap fills? The same run a moment later, where an order
@@ -193,12 +193,49 @@ function settled(trade: BacktestTrade, yesWins: boolean): BacktestTrade {
   }
 }
 
+/** Whether a trade got out before its result, or sold a part before it. */
+const leftEarly = ({ exit, sold }: BacktestTrade): boolean =>
+  exit !== "result" || sold !== undefined
+
+/**
+ * Every entry as if it had been held to its market's real result: what was paid and
+ * the fees stay, and the result pays for all of it.
+ *
+ * This is what the luck check may settle again. A stop leaves mostly winners to be
+ * held, and a target mostly losers, so what a run holds to the end is no fair bet.
+ * Every entry is one, because it was chosen before anything happened to it.
+ */
+export function heldToResult(
+  trades: readonly BacktestTrade[],
+  contracts: readonly Pick<MarketBars, "ticker" | "closeTs" | "result">[]
+): BacktestTrade[] {
+  const byTicker = new Map(contracts.map((one) => [one.ticker, one]))
+  return trades.map((trade) => {
+    if (!leftEarly(trade)) return trade
+    const contract = byTicker.get(trade.ticker)
+    if (!contract)
+      throw new Error(`There is no result for the trade of ${trade.ticker}.`)
+    const { sold: _, ...entry } = trade
+    const { side, qty, entryPrice, fees } = entry
+    const pays = paidFor(side, contract.result)
+    return {
+      ...entry,
+      exit: "result",
+      exitTs: contract.closeTs,
+      exitPrice: pays,
+      pnl: (pays - entryPrice) * qty - fees,
+    }
+  })
+}
+
 /**
  * The same trades with made-up results. Every trade that was held to the result is
  * settled as a fair bet at the price it paid: one that paid 60¢ wins 6 times in 10.
  * So it loses its fee on average and nothing else, and no rule has an edge here.
  *
- * Trades that got out earlier stay as they were: no result ever decided them.
+ * Trades that got out earlier stay as they were: no result ever decided them. Such
+ * a run has to be given to it as `heldToResult` sees it, or the trades that are left
+ * to settle are picked by the way the price went.
  * Trades that ended at the same moment were decided by the same move, so one
  * draw decides them all.
  *
@@ -280,11 +317,14 @@ export interface Luck extends Standing {
   tries: number
   /** How many of the runs a result has to beat after that many tries: `luckBar`. Null when the runs cannot tell. */
   needed: number | null
-  /** The trades that were held to the result, and so settled again. With none of them every run is the real one. */
-  held: number
+  /**
+   * The trades that got out or sold before the result. The check reads them as held to
+   * it (`heldToResult`), so with any of them `real` is not what the rule made.
+   */
+  early: number
   /** The contracts in all the trades, for saying the sums below per contract. */
   qty: Qty
-  /** What the rule really made. */
+  /** What the trades made that were handed in: what these entries made at the real results. */
   real: Micros
   /** What the made-up runs made: the worst twentieth, the middle and the best twentieth. */
   low: Micros
@@ -344,7 +384,7 @@ export function luckOf(
     ...standingAmong(real, made),
     tries,
     needed: luckBar(tries, runs),
-    held: bets.length,
+    early: trades.filter(leftEarly).length,
     qty,
     real,
     low: shareOf(made, 0.05),
@@ -925,7 +965,7 @@ export interface OldSignals {
 export interface Checks {
   /** The run itself with every trade in it: what `runBacktest` says of all of them. */
   real: BacktestStats
-  /** Whether luck alone could have made it. */
+  /** Whether luck alone could have made it: every entry held to its market's result. */
   luck: Luck
   /** The rule on signals that know nothing about the market. Null for a rule that reads only Kalshi's prices. */
   oldSignals: OldSignals[] | null
@@ -978,7 +1018,15 @@ export function runChecks(
   const later = laterFills(run, laterMs)
   return {
     real: summarize(trades),
-    luck: luckOf(trades, createRandom(seed), runs, input.tried),
+    luck: {
+      ...luckOf(
+        heldToResult(trades, contractsOf(markets)),
+        createRandom(seed),
+        runs,
+        input.tried
+      ),
+      early: trades.filter(leftEarly).length,
+    },
     oldSignals:
       onOthers &&
       daysBack.map((back) => ({

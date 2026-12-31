@@ -420,10 +420,14 @@ can be compared by it.
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
 it is no new try.
 
-- **Luck.** Every trade that was held to the result is settled again as a fair bet at the
+- **Luck.** Every entry, held to its market's result, is settled again as a fair bet at the
   price it paid, a thousand times. Such a run loses its fees on average and nothing else.
-  The check says how many of those runs the real one beat. Trades that ended at the same
-  moment share one draw. Results are never swapped between markets: a 5¢ contract would
+  The check says how many of those runs the same entries beat at the real results. A trade
+  that got out or sold early is read as held too (`heldToResult`): a stop leaves mostly
+  winners to be held and a target mostly losers, so what is left is no fair bet. So the
+  check does not test the exits. For a rule with such trades it does not hold while the
+  rule made no money, and stays open where it made money with entries that did not beat
+  luck. Trades of the same close share one draw. Results are never swapped between markets: a 5¢ contract would
   then win half the time, and any rule that buys the cheap side would win. How many runs
   a result has to beat depends on the tries on the same data (`luckBar`): the one chance
   in twenty of being wrong is shared out over all of them, as it is for the bar of the

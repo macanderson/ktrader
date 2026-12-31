@@ -43,7 +43,7 @@ const checksWith = (changes: Partial<Checks> = {}): Checks => ({
     beaten: 0.998,
     tries: 1,
     needed: 976,
-    held: 880,
+    early: 0,
     qty: 900 * CONTRACT,
     real: 98 * DOLLAR,
     low: -37 * DOLLAR,
@@ -110,7 +110,7 @@ describe("checkLines", () => {
 describe("luck in the results", () => {
   const luck = checksWith().luck
   const runs =
-    "Each run takes the 880 of 900 trades that were held to the result and settles each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. The rule made $0.11 a contract."
+    "Each run takes every trade and settles it as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. The rule made $0.11 a contract."
   const how = `${runs} To be more than luck, it has to beat 976 runs.`
 
   it("holds for a rule that beat as many runs as the engine asks for", () => {
@@ -123,15 +123,6 @@ describe("luck in the results", () => {
       answer: "holds",
       title: "The rule beat 976 of 1,000 runs on luck alone",
     })
-  })
-
-  it("says it shorter when every trade was held to its result", () => {
-    expect(lineOf("luck", { luck: { ...luck, held: 900 } }).detail).toBe(
-      how.replace(
-        "the 880 of 900 trades that were held to the result and settles each",
-        "every trade and settles it"
-      )
-    )
   })
 
   it("stays open for a rule that beat most of them, but one too few", () => {
@@ -203,17 +194,56 @@ describe("luck in the results", () => {
       detail: how,
     })
   })
+})
 
-  it("says so when no trade was held to its result", () => {
-    // Every run is then the real one, and it beats none of them.
-    const none = { ...luck, held: 0, beaten: 0, rank: 1_001 }
-    expect(lineOf("luck", { luck: none })).toEqual({
-      id: "luck",
-      name: "Luck in the results",
+describe("luck in the results of a rule that gets out early", () => {
+  // Held to their results the entries would have made $45, and with its exits the rule made $98.
+  const luck = { ...checksWith().luck, early: 500, real: 45 * DOLLAR }
+  const how =
+    "Each run takes every trade as if it had been held to its result, also the 500 of 900 that got out or sold before it. It settles each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. Held to the result, these entries made $0.050 a contract. With its early exits the rule made $0.11 a contract. What the exits added or took is not tested here. To be more than luck, the entries have to beat 976 runs."
+
+  it("says that it tests the entries, and gives both sums", () => {
+    expect(lineOf("luck", { luck })).toMatchObject({
+      answer: "holds",
+      title: "Its entries beat 998 of 1,000 runs on luck alone",
+      detail: how,
+    })
+    expect(lineOf("luck", { luck: { ...luck, beaten: 0.9 } })).toMatchObject({
       answer: "open",
-      title: "No trade was held to its result",
-      detail:
-        "Every trade got out before its contract ended, so no result decided what the rule made. There is no luck of this kind to test.",
+      title:
+        "Its entries beat 900 of 1,000 runs on luck alone, too few to rule luck out",
+      detail: how,
+    })
+  })
+
+  it("does not hold for a rule that made no money, whatever its entries beat", () => {
+    for (const pnl of [0, -3 * DOLLAR])
+      expect(
+        lineOf("luck", { luck, real: stats({ pnl, net: pnl / 90_000 }) })
+      ).toMatchObject({
+        answer: "open",
+        title:
+          "Its entries beat 998 of 1,000 runs on luck alone, but the rule made no money",
+      })
+  })
+
+  it("stays open for a rule that made money with entries that did not beat luck", () => {
+    expect(lineOf("luck", { luck: { ...luck, beaten: 0.3 } })).toMatchObject({
+      answer: "open",
+      title:
+        "Luck alone did as well or better than its entries in 700 of 1,000 runs",
+      detail: how,
+    })
+  })
+
+  it("fails for a rule that lost money with entries that did not beat luck", () => {
+    const lost = stats({ pnl: -3 * DOLLAR, net: -33 })
+    expect(
+      lineOf("luck", { luck: { ...luck, beaten: 0.3 }, real: lost })
+    ).toMatchObject({
+      answer: "fails",
+      title:
+        "Luck alone did as well or better than its entries in 700 of 1,000 runs",
     })
   })
 })
