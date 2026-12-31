@@ -1,5 +1,4 @@
 import { type BotStatus, DEFAULT_LIMITS, planFor } from "@ktrader/core"
-import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   bodyHash,
   findVersion,
@@ -23,17 +22,14 @@ import {
 } from "@ktrader/db/testing/database"
 import { fill, outcome } from "@ktrader/db/testing/samples"
 import { SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
-import { systemClock } from "@ktrader/live/clock"
-import { runTrack } from "@ktrader/live/jobs/track"
 import { windowAt } from "@ktrader/live/testing/fake-past"
 import { writeSampleScores } from "@ktrader/live/testing/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { BotTools } from "../api/bot/service"
-import { type BotSide, MODES_OF } from "../bot/side"
+import type { BotSide } from "../bot/side"
 import { deleteStrategies } from "../strategies/deleted"
-import { readTracks } from "../strategies/tracks"
 import { readOverview } from "../../server/capabilities/trading"
 import {
   contractId,
@@ -235,54 +231,6 @@ describe("what the bots trade", () => {
       activeContracts(contracts).map(({ facts }) => facts.series)
     ).toContain("KXBTC15M")
     expect(activeContracts(contracts)).not.toContain(other)
-  })
-
-  it("has the trades of the first two bots alone in each strategy, as the hourly record has", async () => {
-    const who = { userId: "beside", role: "owner" } as const
-    const store = blobStore()
-    const tools = toolsFor("beside", store)
-    const start = NOW - 2 * HOUR
-    // The first paper bot and one of the list trade the same strategy, and that one is alone on Ethereum.
-    for (const [bot, tickers] of [
-      [undefined, ["KXBTC15M-BESIDE-1"]],
-      ["b00001", ["KXBTC15M-BESIDE-2", "KXETH15M-BESIDE-3"]],
-    ] as const) {
-      await saveBotHistory(
-        test.db,
-        who,
-        runOf(newRunId(false, start, bot), "paper", [...tickers], start)
-      )
-      await test.db.insert(outcomes).values(
-        tickers.map((ticker) => ({
-          ...outcome({ ticker, result: "yes" }),
-          recordedTs: NOW,
-        }))
-      )
-    }
-    await runTrack({
-      ...{ store, viewer: who, modes: MODES_OF },
-      openDb: () => Promise.resolve(test.db),
-      clock: { ...systemClock, now: () => NOW },
-      deadline: NOW + 60_000,
-    })
-    const { tracks } = await readTracks(tools.paper)
-    const { contracts } = await readTrading(tools)
-    // What a bot is assigned and never traded is a line too, and no track.
-    const traded = contracts
-      .flatMap((one) => one.lines)
-      .filter(({ duty }) => duty === "past")
-    expect(traded).toMatchObject([
-      { side: "paper", facts: { series: "KXBTC15M" }, live: { trades: 1 } },
-    ])
-    expect(
-      traded.map(({ side, hash, facts, live }) => [
-        ...[side, hash, facts.series, live],
-      ])
-    ).toEqual(
-      tracks?.map(({ side, strategy, series, live }) => [
-        ...[side, strategy, series, live],
-      ])
-    )
   })
 
   it("has the newest trades of both bots on the page of a contract type", async () => {

@@ -43,6 +43,7 @@ import {
   trendWeeks,
 } from "@ktrader/core/strategy/trend"
 import {
+  listEveryRun,
   listLegTallies,
   listRules,
   listRuns,
@@ -212,7 +213,7 @@ const STORAGE_PROBLEM =
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
 
-/** Runs that are looked through. */
+/** Runs of all bots together that are looked through. */
 const NEWEST = 500
 const DAY = 86_400_000
 
@@ -296,7 +297,8 @@ async function readDatabase(
     const [all, old, filled] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST, modes }),
       // `side` is the id of the bot from before the list.
-      listRuns(db, viewer, { limit: NEWEST, modes, botId: side }),
+      // All of them, as the track job reads them: with the newest alone, a page would say less than the record.
+      listEveryRun(db, viewer, { modes, botId: side }),
       Promise.all(
         modes.map(async (mode) =>
           (await listLegTallies(db, viewer, mode, { noted })).map((tally) => ({
@@ -314,7 +316,7 @@ async function readDatabase(
         tallies.map(({ tally }) => tally),
         now
       ),
-      old: byStrategyOf(old.rows, fills, now),
+      old: byStrategyOf(old, fills, now),
       fills,
     }
   }
@@ -646,11 +648,11 @@ export interface Everything extends StrategiesRead {
   /** Every fill of each bot. */
   fills: Record<BotSide, LegTally[]>
   /**
-   * What the old bot on that side traded with a strategy, series by series. `StrategyRow.coins`
-   * has the trades of every bot on that side.
+   * What the old bot on that side made with a strategy, series by series. `StrategyRow.coins`
+   * has the trades of every other bot on that side in it too.
    */
-  tradedOf: (side: BotSide, hash: string) => ReadonlyMap<string, Traded>
-  /** The same on one series, day by day. */
+  tradedBy: (side: BotSide, hash: string) => ReadonlyMap<string, Traded>
+  /** The days of the same on one series. */
   daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
   /** The `bodyHash` of each strategy that the owner deleted. */
   gone: string[]
@@ -897,6 +899,9 @@ export async function readEverything(
   for (const { hash, rule, newestRun } of [
     ...found.runs.real,
     ...found.runs.paper,
+    // Those from before the newest runs of all bots.
+    ...found.oldBots.real,
+    ...found.oldBots.paper,
   ])
     unnamed(hash, `run:${newestRun}`, rule)
   for (const [hash, { id, rule }] of backtests)
@@ -946,7 +951,7 @@ export async function readEverything(
     assigned,
     onDuty,
     fills: found.fills,
-    tradedOf: (side, hash) =>
+    tradedBy: (side, hash) =>
       found.oldBots[side].find((one) => one.hash === hash)?.traded ?? new Map(),
     daysOf: (side, hash, series) =>
       found.oldBots[side].find((one) => one.hash === hash)?.days.get(series) ??

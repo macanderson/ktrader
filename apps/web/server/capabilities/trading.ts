@@ -60,7 +60,7 @@ const plainLine = ({
   comparison,
 }: TradedLine) => ({
   ...{ title, ref, duty },
-  live: average(live),
+  live: live && { ...average(live), madeDollars: inDollars(live.pnl) },
   test: average(test?.stats ?? null),
   against: comparison.kind,
 })
