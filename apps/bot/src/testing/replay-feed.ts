@@ -4,13 +4,14 @@
  * event carries the moment it arrives, so a test can make some of them late.
  */
 import type {
+  BookLevel,
   LiveEvent,
   MarketBars,
   MarketSpec,
   Price,
   Quote,
 } from "@ktrader/core"
-import { CONTRACT, PRICE_ONE } from "@ktrader/core"
+import { CENT, CONTRACT, PRICE_ONE } from "@ktrader/core"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
 import { FINE_TAILS, snapDown, snapUp, WHOLE_CENTS } from "@ktrader/core/ticks"
 
@@ -30,8 +31,10 @@ export interface FeedOptions {
    * of a backtest (`ReplaySettings.gone`) for a bot that is a second late.
    */
   between?: "hold" | "line" | "jump"
-  /** Contracts on offer at the best price. The paper exchange and the backtest count what an order took of them as gone for as long as that price stays. */
+  /** Contracts on offer at the best price. The paper exchange and the backtest count what an order took of them as gone for as long as the book shows that price. */
   depth?: number
+  /** How many prices each side of an order book shows, a cent apart and each with `depth`. One, unless it says more. */
+  levels?: number
   /** From a market's close to its result. The backtest has it at once. */
   resultAfterMs?: number | ((market: MarketBars) => number)
 }
@@ -108,7 +111,12 @@ export function priceAt(
 /** What the hub sends about these markets, in the order it arrives. */
 export function feedOf(
   markets: readonly MarketBars[],
-  { between = "hold", depth = 100_000, resultAfterMs = 0 }: FeedOptions = {}
+  {
+    between = "hold",
+    depth = 100_000,
+    levels = 1,
+    resultAfterMs = 0,
+  }: FeedOptions = {}
 ): Arrival[] {
   const arrivals: Arrival[] = []
   const say = (at: number, event: LiveEvent): void => {
@@ -117,6 +125,13 @@ export function feedOf(
   const [first] = markets
   if (!first) return []
   const qty = depth * CONTRACT
+  /** The levels of one side, from the best one on: `step` leads to the next. */
+  const levelsFrom = (best: Price | null, step: number): BookLevel[] =>
+    best === null
+      ? []
+      : Array.from({ length: levels }, (_, n) => best + n * step)
+          .filter((price) => price > 0 && price < PRICE_ONE)
+          .map((price) => ({ price, qty }))
   const settledAt = (market: MarketBars): number =>
     market.closeTs +
     (typeof resultAfterMs === "number" ? resultAfterMs : resultAfterMs(market))
@@ -194,8 +209,8 @@ export function feedOf(
         book: {
           ticker,
           ts,
-          bids: bid === null ? [] : [{ price: bid, qty }],
-          asks: ask === null ? [] : [{ price: ask, qty }],
+          bids: levelsFrom(bid, -CENT),
+          asks: levelsFrom(ask, CENT),
         },
       })
     }

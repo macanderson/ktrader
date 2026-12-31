@@ -113,6 +113,8 @@ export interface BookLook {
   offer: Qty
   /** The orders that take from it, in the order they went out. One that waits in the book takes nothing. */
   takers: Taker[]
+  /** Those before it that took at a price which now stands behind the best one. They count again once that is the best one. */
+  behind: readonly Taker[]
 }
 
 export interface Taker {

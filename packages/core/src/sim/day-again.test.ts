@@ -227,11 +227,14 @@ describe("a day that is traded again in an account of another size", () => {
   })
 
   // What the head of `day-again.ts` says is missing: all of it in accounts that buy what the test did not.
-  it.each<[string, Case]>([
+  // The error of a rule that pauses is the largest one: an order that only this account sends starts
+  // a pause that the test never had, and nobody knows what the rule would have asked for after it.
+  it.each<[string, Case, within?: number]>([
     ["buys once in each market", { rules: [ONCE], offer: 40 }],
     [
       "pauses after a buy",
       { rules: [turns({ maxEntries: 3, cooldown: 180 })], offer: 40 },
+      0.1,
     ],
     [
       "bids before it buys",
@@ -280,10 +283,10 @@ describe("a day that is traded again in an account of another size", () => {
       "has a strategy that buys once behind one that takes the whole look",
       { rules: [EVERY_TURN, ONCE], offer: 60 },
     ],
-  ])("comes within a twentieth of the account that %s", (_, one) => {
+  ])("comes close to the account that %s", (_, one, within = 0.05) => {
     for (const { again, really, ...where } of both(one, ACCOUNTS.slice(2))) {
       const off = Math.abs(again - really) / Math.abs(really)
-      expect({ ...where, isClose: off < 0.05 }).toEqual({
+      expect({ ...where, isClose: off < within }).toEqual({
         ...where,
         isClose: true,
       })

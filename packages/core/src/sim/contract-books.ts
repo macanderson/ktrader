@@ -256,23 +256,27 @@ export function wouldMeet(
 }
 
 /**
- * Whether an order found the same price at the end of every bar from the one that is known at
- * `from` to the one that is known at `to`. Bars show the best price alone, so one that was left
- * and came back within a bar has stayed, and one that a bar shows elsewhere in between has not.
+ * Where a price that an order of this side paid at `from` stands in the book at `to`. "best":
+ * it is the best one. "behind": a better one is in front of it. "gone": in between the best
+ * price was a worse one, or nobody was there, so the book stopped showing it. A real book shows
+ * the prices behind its best one too. Bars have the best one alone, and one that changed and
+ * came back within a bar has stayed.
  */
-export function priceStays(
+export function standingOf(
   bars: MarketBars,
-  book: BookSide,
+  { book, price }: Pick<OrderRequest, "book" | "price">,
   from: number,
   to: number
-): boolean {
+): "best" | "behind" | "gone" {
   const barAt = (ts: number): number =>
     Math.floor((ts - bars.openTs) / bars.stepMs) - 1
-  const first = barAt(from)
-  const price = offeredAt(bars, book, first)
-  for (let bar = first + 1; bar <= barAt(to); bar++)
-    if (offeredAt(bars, book, bar) !== price) return false
-  return true
+  const last = barAt(to)
+  for (let bar = barAt(from) + 1; bar <= last; bar++) {
+    const best = offeredAt(bars, book, bar)
+    if (best === null || (book === "bid" ? best > price : best < price))
+      return "gone"
+  }
+  return offeredAt(bars, book, last) === price ? "best" : "behind"
 }
 
 /** The closest price the market takes. Halfway between two it is the worse one. */

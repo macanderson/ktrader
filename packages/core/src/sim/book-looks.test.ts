@@ -218,16 +218,41 @@ describe("what an order took from a book", () => {
     ])
   })
 
-  it("no longer counts once the best price was another one, better or worse", () => {
-    const second = (other: number) => (bar: number) => (bar === 3 ? other : 50)
-    for (const other of [49, 51])
-      expect(boughtAt(second(other))).toEqual([
-        [60, 10],
-        [120, 10],
-        [180, 5],
-        [240, 10],
-        [300, 10],
-      ])
+  /** Another price for one minute, from the fourth on, and 50¢ in all others. */
+  const left = (other: number) => (bar: number) => (bar === 3 ? other : 50)
+
+  it("no longer counts once the best price was a worse one", () => {
+    expect(boughtAt(left(51))).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 5],
+      [240, 10],
+      [300, 10],
+    ])
+  })
+
+  it("stays gone behind a better price, which has contracts of its own", () => {
+    expect(boughtAt(left(49))).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 5],
+      [240, 10],
+    ])
+  })
+
+  it("is gone at the worse of two prices that take turns, and never at the better one", () => {
+    // 50¢ and 49¢, minute by minute. The book shows 50¢ all the time, and 49¢ is a new price each time.
+    const prices = market(at((bar) => (bar % 2 === 0 ? 50 : 49)))
+    const { orders } = play([turns({ maxEntries: 7 })], wants(10, 25), [prices])
+    expect(orders.map(([, second, , qty]) => [second, qty])).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 10],
+      [240, 10],
+      [300, 5],
+      [360, 10],
+      [480, 10],
+    ])
   })
 
   it("is missing from what the next look shows, however much that is", () => {

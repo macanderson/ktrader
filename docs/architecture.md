@@ -368,9 +368,11 @@ time and with the bot's own sizing (`moneySizer`):
   (`offers`, measured by `packages/live/src/book-offers.ts`). The order buys no more than that
   look offered at the best price, also where a part of it sets off what is held. Strategies
   that share an account share the look: each finds what the ones before it leave. What they
-  bought is gone for as long as the best price stays, as at the bot's paper exchange: a later
-  turn at the same price finds only what is left. A larger account finds no more in it. An order that waits for somebody takes nothing from a book and
-  keeps its size. For a series with too few looks nothing is cut either. The result counts
+  bought is gone for as long as the book shows its price, as at the bot's paper exchange: a later
+  turn at the same price finds only what is left, also when a better price was there in between.
+  Once the best price was a worse one, it is a new book. A strategy that bids first is held to
+  the look of its turn, less what others took of it since. A larger account finds no more in it.
+  An order that waits for somebody takes nothing from a book and keeps its size. For a series with too few looks nothing is cut either. The result counts
   those of these orders that were larger than `usualOffer`.
 
 `apps/bot/src/parity-money.test.ts` holds these orders to the bot's, to the hundredth, and

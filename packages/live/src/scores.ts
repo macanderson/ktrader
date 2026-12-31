@@ -39,9 +39,9 @@ import {
 import { isRunMoney, isStats, isVerdict } from "./result-checks"
 
 /** Raise this when the same days would give a strategy other results than before. */
-export const SCORING = 2
+export const SCORING = 3
 /** The same for a set. `SCORING` is that of a strategy by itself. */
-export const SET_SCORING = 3
+export const SET_SCORING = 4
 
 /** Those of the lines that were made by this way of scoring. */
 const madeBy = <Line extends { scoring: number }>(
