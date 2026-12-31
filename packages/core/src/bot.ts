@@ -1299,6 +1299,8 @@ export type SignalLine =
       minuteAgeMs?: number
       /** Midnight UTC of the night whose numbers gave these odds. Left out where the rule goes by the usual numbers. */
       nightTs?: number
+      /** What the account was worth at that moment, as `BotStatus.worth` counts it. The capture ledger divides what the orders made by it (`capture/growth.ts`). Left out by an older bot. */
+      worth?: Micros
       /** Until when the markets had closed from which the trust behind `blended` was learned. Left out where nothing was learned from odds like these, and by an older bot. */
       through?: number
       /** The order that goes out for it. Null when the limits refused it. */

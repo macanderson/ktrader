@@ -1,0 +1,40 @@
+{
+  "now": 1798754400000,
+  "sides": {
+    "real": {
+      "bots": 1,
+      "trading": 1,
+      "made": { "today": 4090000, "week": 12750000, "all": -38200000 },
+      "open": { "trades": 2, "unpriced": 1, "pnl": 640000 }
+    },
+    "paper": {
+      "bots": 1,
+      "trading": 0,
+      "made": null,
+      "open": { "trades": 1, "unpriced": 1, "pnl": null }
+    }
+  },
+  "bots": [
+    {
+      "id": "real",
+      "name": "Real money",
+      "side": "real",
+      "word": "Running",
+      "trouble": false,
+      "isTrading": true,
+      "made": { "today": 4090000, "week": 12750000, "all": -38200000 },
+      "open": { "trades": 2, "unpriced": 1, "pnl": 640000 }
+    },
+    {
+      "id": "paper",
+      "name": "Paper",
+      "side": "paper",
+      "word": "Stopped itself",
+      "trouble": true,
+      "isTrading": false,
+      "made": null,
+      "open": { "trades": 1, "unpriced": 1, "pnl": null }
+    }
+  ],
+  "problems": ["The database did not answer. Try again in a moment."]
+}

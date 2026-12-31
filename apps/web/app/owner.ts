@@ -25,6 +25,7 @@ import type { LockState, OwnerRefusal } from "../lib/owner/lock"
 import {
   carriesAgentToken,
   carriesJobSecret,
+  carriesWidgetToken,
   SESSION_COOKIE,
   verifySession,
 } from "../lib/owner/session"
@@ -99,6 +100,19 @@ export async function requireOwnerOrProgram(): Promise<Response | null> {
   if (refusal === null) return null
   const authorization = (await headers()).get("authorization")
   return (await carriesAgentToken(authorization, process.env))
+    ? null
+    : refuse(refusal)
+}
+
+/**
+ * The same for the summary of the bots, which the widgets on the owner's phone and Mac ask
+ * for with `KTRADER_WIDGET_TOKEN`.
+ */
+export async function requireOwnerOrWidget(): Promise<Response | null> {
+  const refusal = await ownerRefusal()
+  if (refusal === null) return null
+  const authorization = (await headers()).get("authorization")
+  return (await carriesWidgetToken(authorization, process.env))
     ? null
     : refuse(refusal)
 }

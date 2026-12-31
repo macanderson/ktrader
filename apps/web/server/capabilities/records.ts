@@ -13,6 +13,7 @@ import {
   readHistory,
   readRecord,
 } from "../../app/api/bot/service"
+import { readCapture } from "../../app/api/bot/capture"
 import { readDelays } from "../../app/api/bot/delays"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
@@ -36,6 +37,7 @@ import { missingSettings } from "../../lib/setup"
 import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
+import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
@@ -119,6 +121,7 @@ export const recordReaders: Pick<
   | "bot_history"
   | "bot_report"
   | "bot_delays"
+  | "bot_capture"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -378,6 +381,17 @@ export const recordReaders: Pick<
       time: at(now),
       days: answer.value.days.map(plainDelayDay),
       readToTheFirstDay: answer.value.isWhole,
+    })
+  },
+
+  async bot_capture({ bot, day, cause, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readCapture(listed.value, day ?? null)
+    if (!answer.ok) return answer
+    return yes({
+      time: at(tools.now()),
+      ...plainCapture(answer.value, { cause, most }),
     })
   },
 
