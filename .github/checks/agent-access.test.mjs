@@ -54,7 +54,8 @@ if (args[0] === "sts") {
   state.looks += 1
   const status = state.looks < 3 ? "InProgress" : state.breaks ? "Failed" : "Success"
   if (status === "Success") state.live = state.parameter.Value
-  answer = { Commands: [{ Status: status }] }
+  // At first AWS does not list it yet.
+  answer = { Commands: state.looks === 1 ? [] : [{ Status: status }] }
 } else refuse("unknown")
 writeFileSync(at, JSON.stringify(state))
 console.log(JSON.stringify(answer))

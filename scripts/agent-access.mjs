@@ -195,13 +195,14 @@ async function restartBackend() {
   })
   const look = ["ssm", "list-commands", "--command-id", sent.CommandId]
   for (;;) {
-    const [{ Status: status }] = aws(look).Commands
+    // Before the first look too: AWS can need a moment to list a command it has just taken.
+    await wait(PAUSE_MS)
+    const [{ Status: status } = { Status: "Pending" }] = aws(look).Commands
     if (status === "Success") return
     if (!["Pending", "InProgress"].includes(status))
       throw new Problem(
         `The backend did not restart as it should: ${status}. The password is saved and set. "When it is unwell" in terraform/live/backend/README.md says where to look. Then run this again.`
       )
-    await wait(PAUSE_MS)
   }
 }
 
