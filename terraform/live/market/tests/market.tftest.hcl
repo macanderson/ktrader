@@ -4,6 +4,12 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
+  # The machine's first boot names the bucket. Known at the plan, so that the tests below can read what the
+  # recorder's unit is given.
+  mock_resource "aws_s3_bucket" {
+    override_during = plan
+    defaults        = { id = "ktrader-market-made-up" }
+  }
 }
 
 run "nobody_outside_reads_the_market_data" {
@@ -31,4 +37,121 @@ run "the_owner_hears_when_the_recorder_is_silent" {
     )
     error_message = "Silence of the recorder has to mail the owner."
   }
+}
+
+run "the_owner_hears_when_a_pair_is_not_recorded" {
+  command = plan
+  variables {
+    alarm_topic = "arn:aws:sns:us-east-2:123456789012:alarms"
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].alarm_actions == toset([var.alarm_topic]) &&
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].metric_name == "Incomplete" &&
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].dimensions == tomap({ Node = "coins" })
+    )
+    error_message = "A pair that an exchange refuses has to mail the owner: the machine sends Incomplete with Node=coins."
+  }
+}
+
+# The spec of 31 December 2026: every price that is free, on both exchanges, and all of Kraken's tokens.
+# Read from the unit that coins.sh.tpl writes for the machine, which is all that the recorder gets.
+run "the_recorder_is_given_every_pair" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for pair in ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "HYPE/USD", "BNB/USD", "ZEC/USD", "NEAR/USD",
+      "PAXG/USD", "XAUT/USD", "EUR/USD", "GBP/USD", "AUD/USD", "USD/JPY", "USD/CHF", "USD/CAD", "EUR/GBP"] :
+      contains(split(",", try(regex("\nEnvironment=TAPE_KRAKEN_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], "")), pair)
+    ])
+    error_message = "The recorder's unit lacks a pair of Kraken: the list in coins.tf, or TAPE_KRAKEN_PAIRS in coins.sh.tpl."
+  }
+  assert {
+    condition = alltrue([
+      for pair in ["btcusd", "ethusd", "solusd", "xrpusd", "dogeusd", "hypeusd", "bnbusd", "zecusd", "nearusd", "paxgusd", "eurusd", "gbpusd"] :
+      contains(split(",", try(regex("\nEnvironment=TAPE_BITSTAMP_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], "")), pair)
+    ])
+    error_message = "The recorder's unit lacks a pair of Bitstamp: the list in coins.tf, or TAPE_BITSTAMP_PAIRS in coins.sh.tpl."
+  }
+  assert {
+    # Kraken's socket refuses the names of its REST API for these two.
+    condition     = !strcontains(aws_instance.coins.user_data, "XDG/USD") && !strcontains(aws_instance.coins.user_data, "XBT/USD")
+    error_message = "Kraken's WebSocket v2 says DOGE/USD and BTC/USD."
+  }
+  assert {
+    condition     = tonumber(try(regex("\nEnvironment=TAPE_KRAKEN_TOKEN_CONNECTIONS=([0-9]+)\n", aws_instance.coins.user_data)[0], "0")) > 0
+    error_message = "Without a connection for them, no stock or fund of Kraken is recorded: TAPE_KRAKEN_TOKEN_CONNECTIONS in the recorder's unit."
+  }
+  assert {
+    condition     = strcontains(aws_instance.coins.user_data, "\nExecStart=/usr/local/bin/ktrader-tape coins\n")
+    error_message = "The unit has to start `tape coins`."
+  }
+}
+
+# The unit follows the lists, whatever they are, and names nothing else.
+run "the_unit_names_exactly_the_pairs_of_the_lists" {
+  command = plan
+  variables {
+    kraken_pairs             = ["BTC/USD", "BRK.Bx/USD"]
+    bitstamp_pairs           = []
+    kraken_token_connections = 3
+  }
+  assert {
+    condition = alltrue([
+      for line in ["TAPE_KRAKEN_PAIRS=BTC/USD,BRK.Bx/USD", "TAPE_BITSTAMP_PAIRS=", "TAPE_KRAKEN_TOKEN_CONNECTIONS=3"] :
+      strcontains(aws_instance.coins.user_data, "\nEnvironment=${line}\n")
+    ])
+    error_message = "The recorder's unit does not name the pairs of the lists as readCoinSettings in apps/tape/coins.go reads them."
+  }
+}
+
+# The recorder ends with code 78 on each of these, after the old machine is gone. So the plan has to stop.
+run "a_pair_that_kraken_spells_otherwise_stops_the_plan" {
+  command = plan
+  variables {
+    kraken_pairs = ["BTC/USD", "ETHUSD"]
+  }
+  expect_failures = [aws_instance.coins]
+}
+
+run "a_pair_that_bitstamp_spells_otherwise_stops_the_plan" {
+  command = plan
+  variables {
+    bitstamp_pairs = ["btcusd", "eth/usd"]
+  }
+  expect_failures = [aws_instance.coins]
+}
+
+run "a_pair_of_kraken_that_is_named_twice_stops_the_plan" {
+  command = plan
+  variables {
+    kraken_pairs = ["BTC/USD", "ETH/USD", "BTC/USD"]
+  }
+  expect_failures = [aws_instance.coins]
+}
+
+run "a_pair_of_bitstamp_that_is_named_twice_stops_the_plan" {
+  command = plan
+  variables {
+    bitstamp_pairs = ["btcusd", "btcusd"]
+  }
+  expect_failures = [aws_instance.coins]
+}
+
+run "a_recorder_with_nothing_to_record_stops_the_plan" {
+  command = plan
+  variables {
+    kraken_pairs             = []
+    bitstamp_pairs           = []
+    kraken_token_connections = 0
+  }
+  expect_failures = [aws_instance.coins]
+}
+
+run "more_token_connections_than_the_recorder_takes_stop_the_plan" {
+  command = plan
+  variables {
+    kraken_token_connections = 100
+  }
+  expect_failures = [aws_instance.coins]
 }

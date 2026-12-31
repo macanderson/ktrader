@@ -101,11 +101,12 @@ resource "aws_instance" "lake" {
   ebs_optimized          = true
 
   user_data = templatefile("${path.module}/boot.sh.tpl", {
-    commit = var.commit
-    region = local.region
-    lake   = aws_s3_bucket.lake.id
-    tape   = local.raw.tape
-    market = local.raw.market
+    commit    = var.commit
+    hold_days = var.hold_days
+    region    = local.region
+    lake      = aws_s3_bucket.lake.id
+    tape      = local.raw.tape
+    market    = local.raw.market
   })
 
   metadata_options {

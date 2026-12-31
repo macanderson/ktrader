@@ -424,7 +424,11 @@ const priceAt = (column: Uint16Array, bar: number): Price | null =>
  * as far from the price as they stood there, in log-odds. 0 when either price or
  * the old odds are missing.
  */
-function movedOdds(market: MarketBars, old: MarketBars, bar: number): number {
+export function movedOdds(
+  market: MarketBars,
+  old: MarketBars,
+  bar: number
+): number {
   const mine = impliedOdds({
     bid: priceAt(market.bid, bar),
     ask: priceAt(market.ask, bar),

@@ -30,12 +30,13 @@ fail() {
 # What the machine fetches: this folder as it is now, also what is not committed yet, and the program.
 mkdir -p "$work/repo/terraform/live" "$work/repo/apps"
 tar --directory "$root/terraform/live" --exclude .terraform --create lake | tar --directory "$work/repo/terraform/live" --extract
+mkdir "$work/repo/apps/lake"
 if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root"/apps/lake/*.go; then
   program="apps/lake of this checkout"
-  cp -R "$root/apps/lake" "$work/repo/apps/lake"
+  cp -R "$root/apps/lake/." "$work/repo/apps/lake"
 else
   program="the stand-in for apps/lake"
-  cp -R "$lake/tests/stand-in" "$work/repo/apps/lake"
+  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$work/repo/apps/lake"
 fi
 git -C "$work/repo" init --quiet
 git -C "$work/repo" add --all
@@ -44,7 +45,7 @@ git -C "$work/repo" config uploadpack.allowAnySHA1InWant true
 commit=$(git -C "$work/repo" rev-parse HEAD)
 
 # The user data as terraform renders it: tests/lake.tftest.hcl looks at the real one.
-sed "s|\${commit}|$commit|; s|\${region}|us-east-2|; s|\${lake}|ktrader-lake-123456789012|; s|\${tape}|ktrader-tape-123456789012|; s|\${market}|ktrader-market-123456789012|" \
+sed "s|\${commit}|$commit|; s|\${region}|us-east-2|; s|\${lake}|ktrader-lake-123456789012|; s|\${tape}|ktrader-tape-123456789012|; s|\${market}|ktrader-market-123456789012|; s|\${hold_days}|3|" \
   "$lake/boot.sh.tpl" >"$work/boot.sh"
 # shellcheck disable=SC2016 # The names of the template are meant as they stand.
 ! grep -q '\${' "$work/boot.sh" || fail "boot.sh.tpl has a name that this test does not fill in: $(grep -o '\${[a-z_]*}' "$work/boot.sh" | sort -u | xargs)"
@@ -77,7 +78,8 @@ docker build --quiet "${network[@]}" --build-arg "HTTPS_PROXY=${HTTPS_PROXY:-}" 
 
 cat >"$work/aws" <<'X'
 #!/bin/bash
-echo "aws $*" >>"$HOME/aws-calls"
+# The sign of life has a home to write to. The door has none, and says it in its log.
+if [[ -n ${HOME:-} ]]; then echo "aws $*" >>"$HOME/aws-calls"; else echo "aws $*"; fi
 X
 chmod 0755 "$work/aws" "$work/boot.sh"
 printf '[url "file:///repo"]\n\tinsteadOf = https://github.com/macanderson/ktrader.git\n[safe]\n\tdirectory = *\n' >"$work/gitconfig"
@@ -155,6 +157,43 @@ inside grep -q DiskUsedPercent "$calls" || fail "The disk has to be told also wh
 inside systemctl start clickhouse-server
 answers
 
+# The door, on ClickHouse as the package sets it up. apps/lake/door has the test of every way around it.
+status() { inside curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8123/?query=SELECT%201' "$@"; }
+[[ $(status) != 200 ]] || fail "ClickHouse answers without a password."
+[[ $(status --user default:) != 200 ]] || fail "The login default works without a password."
+count() { # login, table: how many rows it is given
+  # shellcheck disable=SC2016 # The variables belong to the shell inside.
+  inside bash -c 'curl --silent --user "$1:$(</etc/ktrader/login/$1)" "http://127.0.0.1:8123/?log_comment=a+first+boot+on+a+made-up+machine" --data "SELECT count() FROM $2"' _ "$1" "$2"
+}
+rows() { # A held table with one old row and one of now, and the door again.
+  ask "CREATE TABLE lake.quotes (recv_ns Int64) ENGINE = MergeTree ORDER BY recv_ns"
+  ask "INSERT INTO lake.quotes SELECT toUnixTimestamp64Nano(now64(9)) - number * 10 * 86400 * 1000000000 FROM numbers(2)"
+  inside systemctl restart ktrader-lake-door || fail "The door failed: $(inside journalctl --unit ktrader-lake-door --lines 10 --no-pager)"
+}
+door() {
+  [[ $(count author lake.quotes) == 1 ]] || fail "author has to get the old row alone, and gets: $(count author lake.quotes)"
+  [[ $(count judge lake.quotes) == 2 ]] || fail "judge has to get both rows, and gets: $(count judge lake.quotes)"
+  [[ $(count loader lake.quotes) == 2 ]] || fail "loader has to get both rows, and gets: $(count loader lake.quotes)"
+  [[ $(count author system.query_log) == *ACCESS_DENIED* ]] || fail "author reads the log of all questions."
+}
+rows
+door
+! inside runuser -u ktrader-lake -- cat /etc/ktrader/login/judge 2>/dev/null || fail "The loader's user can read the password of judge."
+inside systemctl restart ktrader-lake-door
+said=$(inside journalctl --unit ktrader-lake-door --output cat --no-pager)
+grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log/reads/date=[0-9-]{10}/[0-9a-f-]{36}\.parquet$' <<<"$said" ||
+  fail "The log of reads was not copied: $said"
+[[ $(inside systemctl is-enabled ktrader-lake-door ktrader-lake-door.timer | sort -u) == enabled ]] || fail "The door has to come back by itself."
+
+# Without a hold every held row is shut, and the sign of life stays out, so that somebody hears of it.
+inside sed -i 's/^HOLD_DAYS=.*/HOLD_DAYS=/' /etc/ktrader/lake.conf
+! inside systemctl restart ktrader-lake-door 2>/dev/null || fail "The door took a missing HOLD_DAYS for a good one."
+[[ $(count author lake.quotes) == 0 ]] || fail "Without HOLD_DAYS author has to get no held row, and gets: $(count author lake.quotes)"
+! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "The sign of life went out while the door had failed."
+inside sed -i 's/^HOLD_DAYS=.*/HOLD_DAYS=3/' /etc/ktrader/lake.conf
+inside systemctl restart ktrader-lake-door
+door
+
 # The loader is not started by the boot, and on a disk that was made anew it waits for a word.
 started() { inside systemctl show --property ConditionResult --value ktrader-lake; }
 [[ $(inside systemctl is-active ktrader-lake || true) != active ]] || fail "The first boot must not start the loader."
@@ -176,6 +215,7 @@ inside bash /opt/ktrader/terraform/live/lake/server/install.sh >"$work/again.log
 }
 [[ $(inside systemctl show --property MainPID --value clickhouse-server) == "$before" ]] || fail "install.sh restarted ClickHouse."
 [[ $(ask "SELECT n FROM kept") == 7 ]] || fail "A second install lost a table."
+door
 ! grep -q 'Needs a restart' "$work/again.log" || fail "install.sh asked for a restart though no setting had changed."
 
 # A restart of the machine: the disk is mounted again before ClickHouse, with what it held.
@@ -194,7 +234,11 @@ inside wipefs --quiet --all "$disk"
 inside systemctl start clickhouse-server
 answers
 [[ $(ask "EXISTS TABLE kept") == 0 ]] || fail "The disk was not empty after all."
+# The logins were gone with the disk, and the door makes them again at every start of ClickHouse.
+inside systemctl restart ktrader-lake-door
 inside runuser -u ktrader-lake -- lake health >/dev/null || fail "lake health is not ok on a disk that was made anew."
+rows
+door
 inside systemctl start ktrader-lake
 [[ $(started) == no ]] || fail "The loader started on an emptied disk without a word."
 

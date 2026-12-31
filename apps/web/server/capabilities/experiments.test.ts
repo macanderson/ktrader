@@ -1,0 +1,539 @@
+/**
+ * `experiments_list`, `experiment_read`, `experiment_register` and
+ * `experiment_record_result` as the agent, MCP, the command line and HTTP get them.
+ * Every experiment here is made up. In this order:
+ *
+ * 1. an empty registry, and an experiment from its card to the list
+ * 2. the three refusals of `experiment_register`, and what it takes as input
+ * 3. how an experiment stands: what is kept, what is added, what "done" needs
+ * 4. the list: its filters and its pages
+ * 5. no database, a database from before the registry, and who may use it
+ */
+import { experimentFingerprint } from "@ktrader/core/experiments"
+import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
+import {
+  openTestDatabase,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
+
+import { type Asker, invoke } from "./invoke"
+import { readApprovals } from "./store"
+
+let test: TestDatabase
+beforeAll(async () => {
+  test = await openTestDatabase()
+  await ensureSchema(test.db)
+})
+afterAll(() => test.close())
+
+let tools: TestTools
+let asker: Asker
+beforeEach(async () => {
+  await test.postgres.exec("delete from ktrader.experiments")
+  tools = testTools(OWNER, () => Promise.resolve(test.db))
+  asker = { viewer: OWNER, tools, via: "mcp", conversation: null }
+})
+
+const SAMPLE = {
+  id: "sample-exit-65",
+  title: "A sample exit",
+  question: "Does the sample rule earn more when it sells early?",
+  hypothesis: "Selling at 65 cents earns 1 cent a contract more.",
+  subject: "sample-rule",
+  variation: { exit: "bid<=65", delaySeconds: 1 },
+  data: { source: "made-up books", from: "2026-11-01", to: "2026-11-30" },
+}
+/** Another experiment on the same subject. */
+const variant = (n: number, seen: string[] = []) => ({
+  ...SAMPLE,
+  id: `exit-${n.toString()}`,
+  title: `Exit ${n.toString()}`,
+  variation: { exit: n },
+  seen,
+})
+
+/** What a capability answered. A refusal fails the test, with its words. */
+const done = async (name: string, input: object) => {
+  const answer = await invoke(name, input, asker)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value
+}
+const read = async <T>(name: string, input: object): Promise<T> =>
+  (await done(name, input)).value as T
+/** The words of a refusal. An answer fails the test. */
+const refused = async (name: string, input: object) => {
+  const answer = await invoke(name, input, asker)
+  if (answer.ok) throw new Error(`${name} was not refused`)
+  return { status: answer.status, ...answer.refusal }
+}
+
+interface Listed {
+  older: string | null
+  experiments: { id: string; result: string | null }[]
+}
+const listedIds = async (input: object): Promise<string[]> =>
+  (await read<Listed>("experiments_list", input)).experiments.map(
+    ({ id }) => id
+  )
+const rows = async (): Promise<unknown[]> =>
+  (await test.postgres.query("select * from ktrader.experiments order by id"))
+    .rows
+
+describe("an experiment", () => {
+  it("is on no list before it is registered", async () => {
+    expect(await read("experiments_list", {})).toEqual({
+      older: null,
+      experiments: [],
+    })
+    expect(await refused("experiment_read", { id: SAMPLE.id })).toEqual({
+      status: 404,
+      reason: "no_experiment",
+      error:
+        'There is no experiment called "sample-exit-65". experiments_list has every one.',
+    })
+  })
+
+  it("is registered at once as planned, with a card that says what it tests", async () => {
+    const outcome = await done("experiment_register", {
+      ...SAMPLE,
+      links: { issue: "issue-1" },
+    })
+    expect(outcome.value).toMatchObject({
+      done: 'Registered the experiment "sample-exit-65" as planned.',
+    })
+    expect(outcome.approval).toMatchObject({
+      state: "done",
+      details: [
+        { label: "Experiment", value: "sample-exit-65: A sample exit" },
+        { label: "Question", value: SAMPLE.question },
+        { label: "Hypothesis", value: SAMPLE.hypothesis },
+        { label: "Subject", value: "sample-rule" },
+        { label: "Variation", value: "exit: bid<=65, delaySeconds: 1" },
+        {
+          label: "Data",
+          value: "made-up books, from 2026-11-01 to 2026-11-30",
+        },
+        { label: "Fingerprint", value: experimentFingerprint(SAMPLE) },
+        { label: "Links", value: "issue-1" },
+      ],
+    })
+
+    expect(await read("experiments_list", {})).toEqual({
+      older: null,
+      experiments: [
+        {
+          id: SAMPLE.id,
+          title: SAMPLE.title,
+          subject: SAMPLE.subject,
+          variation: SAMPLE.variation,
+          data: SAMPLE.data,
+          status: "planned",
+          verdict: null,
+          result: null,
+        },
+      ],
+    })
+    expect(await read("experiment_read", { id: SAMPLE.id })).toEqual({
+      ...SAMPLE,
+      fingerprint: experimentFingerprint(SAMPLE),
+      status: "planned",
+      verdict: null,
+      result: null,
+      luck: null,
+      links: { issue: "issue-1" },
+      registered: new Date(NOW).toISOString(),
+      changed: new Date(NOW).toISOString(),
+    })
+  })
+
+  it("reads no end of its data as an open one", async () => {
+    const outcome = await done("experiment_register", {
+      ...SAMPLE,
+      variation: {},
+      data: { source: "made-up books" },
+    })
+    expect(outcome.approval?.details).toEqual(
+      expect.arrayContaining([
+        { label: "Variation", value: "nothing" },
+        {
+          label: "Data",
+          value: "made-up books, from its first day to its last day",
+        },
+        { label: "Links", value: "None" },
+      ])
+    )
+    expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject({
+      data: { source: "made-up books", from: null, to: null },
+    })
+  })
+})
+
+describe("experiment_register refuses, and changes nothing,", () => {
+  beforeEach(async () => {
+    await done("experiment_register", SAMPLE)
+  })
+  /** The refusal, and that neither the registry nor the log of changes has anything new. */
+  const refusedWhole = async (input: object) => {
+    const [before, log] = [
+      await rows(),
+      await readApprovals(tools.store, OWNER),
+    ]
+    const refusal = await refused("experiment_register", input)
+    expect(await rows()).toEqual(before)
+    expect(await readApprovals(tools.store, OWNER)).toEqual(log)
+    return refusal
+  }
+
+  it("what was tested already, and names that experiment", async () => {
+    await done("experiment_record_result", {
+      id: SAMPLE.id,
+      status: "done",
+      verdict: "fails",
+      result: "It lost 2 cents a contract.",
+    })
+    expect(
+      await refusedWhole({
+        ...SAMPLE,
+        id: "the-same-again",
+        title: "Under another name",
+        // Another order of the keys and other capitals are no other experiment.
+        variation: { DelaySeconds: 1, exit: "BID<=65" },
+        seen: [SAMPLE.id],
+      })
+    ).toEqual({
+      status: 409,
+      reason: "tested_already",
+      error:
+        'This was tested already: the experiment "sample-exit-65" (A sample exit) has the same subject, variation and data. It is done, with the verdict "fails". Read it with experiment_read instead of testing it again.',
+    })
+  })
+
+  it("an id that is taken", async () => {
+    expect(
+      await refusedWhole({ ...SAMPLE, subject: "other-rule", title: "Other" })
+    ).toEqual({
+      status: 409,
+      reason: "id_taken",
+      error:
+        'There is an experiment called "sample-exit-65" already: A sample exit. Choose another id.',
+    })
+  })
+
+  it("one on a subject whose experiments were not all seen, and names each of those", async () => {
+    // The oldest is named first.
+    tools.clock.now = NOW + 1
+    await done("experiment_register", variant(2, [SAMPLE.id]))
+    await done("experiment_record_result", {
+      id: "exit-2",
+      status: "abandoned",
+      verdict: "unclear",
+    })
+    expect(await refusedWhole(variant(3))).toEqual({
+      status: 409,
+      reason: "unseen_experiments",
+      error:
+        'Other experiments have tested "sample-rule", and seen does not name all of them. Missing: "sample-exit-65" (A sample exit; exit: bid<=65, delaySeconds: 1; no verdict yet), "exit-2" (Exit 2; exit: 2; unclear). Read each with experiment_read. If this one differs from them, send their ids in seen.',
+    })
+    // One that is seen is not named again, and an id that does not exist counts for nothing.
+    const { error } = await refusedWhole(variant(3, ["exit-2", "exit-9"]))
+    expect(error).toContain('Missing: "sample-exit-65" (')
+    expect(error).not.toContain('"exit-2"')
+
+    await done("experiment_register", variant(3, ["exit-2", SAMPLE.id]))
+    expect(await listedIds({})).toEqual(["exit-3", "exit-2", SAMPLE.id])
+    // Another subject has nothing to see.
+    await done("experiment_register", {
+      ...variant(4),
+      subject: "other-rule",
+    })
+  })
+
+  it("with a refusal that the log of changes can hold, however many were not seen", async () => {
+    const seen = [SAMPLE.id]
+    for (let n = 2; n <= 40; n++) {
+      tools.clock.now = NOW + n
+      await done("experiment_register", {
+        ...variant(n, seen),
+        title: "A long title ".repeat(15).trim(),
+        variation: { exit: n, note: "x".repeat(400) },
+      })
+      seen.push(`exit-${n.toString()}`)
+    }
+    const { error } = await refusedWhole(variant(41))
+    expect(error.length).toBeLessThan(4_000)
+    expect(error).toContain('"sample-exit-65"')
+    expect(error).toMatch(
+      /, and \d+ more that experiments_list shows for this subject\. Read each/
+    )
+  })
+
+  it.each<[string, object]>([
+    ["an id with capitals", { id: "Sample Exit" }],
+    ["a subject with a space", { subject: "sample rule" }],
+    ["a day that is none", { data: { source: "books", from: "November" } }],
+    ["a variation that is not flat", { variation: { exit: { bid: 65 } } }],
+    [
+      "two keys that differ only in capitals",
+      { variation: { exit: 65, Exit: 66 } },
+    ],
+    [
+      "more than 40 keys",
+      {
+        variation: Object.fromEntries(
+          Array.from({ length: 41 }, (_, n) => [`key${n.toString()}`, n])
+        ),
+      },
+    ],
+    ["no hypothesis", { hypothesis: " " }],
+  ])("%s, as bad input", async (_, changes) => {
+    expect(
+      await refusedWhole({ ...variant(5, [SAMPLE.id]), ...changes })
+    ).toMatchObject({ status: 400, reason: "bad_input" })
+  })
+})
+
+describe("experiment_record_result", () => {
+  beforeEach(async () => {
+    await done("experiment_register", {
+      ...SAMPLE,
+      links: { issue: "issue-1", pullRequests: ["pr-1"] },
+    })
+    tools.clock.now = NOW + 60_000
+  })
+
+  it("changes what is sent, keeps the rest, and adds the links to those that are there", async () => {
+    const running = await done("experiment_record_result", {
+      id: SAMPLE.id,
+      status: "running",
+    })
+    expect(running.value).toMatchObject({
+      done: 'Wrote down that the experiment "sample-exit-65" is running.',
+    })
+    expect(running.approval?.details).toEqual([
+      { label: "Experiment", value: "sample-exit-65: A sample exit" },
+      { label: "Status", value: "From planned to running" },
+      { label: "Verdict", value: "None yet" },
+      { label: "Result", value: "None yet" },
+      { label: "Luck", value: "Not said yet" },
+      { label: "Links", value: "issue-1, pr-1" },
+    ])
+
+    const result = "It lost 2 cents a contract.\nOn 40 made-up markets."
+    const finished = await done("experiment_record_result", {
+      id: SAMPLE.id,
+      status: "done",
+      verdict: "fails",
+      result,
+      luck: "One in three.",
+      links: { pullRequests: ["pr-1", "pr-2"], runs: ["run-1"] },
+    })
+    expect(finished.value).toMatchObject({
+      done: 'Wrote down that the experiment "sample-exit-65" is done, with the verdict "fails".',
+    })
+    expect(finished.approval?.details).toEqual([
+      { label: "Experiment", value: "sample-exit-65: A sample exit" },
+      { label: "Status", value: "From running to done" },
+      { label: "Verdict", value: "fails" },
+      { label: "Result", value: "It lost 2 cents a contract." },
+      { label: "Luck", value: "One in three." },
+      { label: "Links", value: "issue-1, pr-1, pr-2, run-1" },
+    ])
+    expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject({
+      title: SAMPLE.title,
+      status: "done",
+      verdict: "fails",
+      result,
+      luck: "One in three.",
+      links: {
+        issue: "issue-1",
+        pullRequests: ["pr-1", "pr-2"],
+        runs: ["run-1"],
+      },
+      registered: new Date(NOW).toISOString(),
+      changed: new Date(NOW + 60_000).toISOString(),
+    })
+    // The list has the first line of the result.
+    expect(
+      (await read<Listed>("experiments_list", {})).experiments[0]
+    ).toMatchObject({
+      status: "done",
+      verdict: "fails",
+      result: "It lost 2 cents a contract.",
+    })
+
+    // A later change that names only the status keeps the verdict and the result.
+    const again = await done("experiment_record_result", {
+      id: SAMPLE.id,
+      status: "done",
+    })
+    expect(again.approval?.details).toContainEqual({
+      label: "Status",
+      value: "Still done",
+    })
+  })
+
+  it("refuses to call an experiment done without a verdict and a result, and says what is missing", async () => {
+    const before = await rows()
+    expect(
+      await refused("experiment_record_result", {
+        id: SAMPLE.id,
+        status: "done",
+      })
+    ).toEqual({
+      status: 400,
+      reason: "not_whole",
+      error:
+        "An experiment that is done needs a verdict and a result. Send a verdict (passes, fails or unclear) and a result, with its numbers too.",
+    })
+    expect(
+      (
+        await refused("experiment_record_result", {
+          id: SAMPLE.id,
+          status: "done",
+          verdict: "passes",
+        })
+      ).error
+    ).toBe(
+      "An experiment that is done needs a verdict and a result. Send a result, with its numbers too."
+    )
+    expect(
+      (
+        await refused("experiment_record_result", {
+          id: SAMPLE.id,
+          status: "done",
+          result: "It earned 1 cent.",
+        })
+      ).error
+    ).toContain("Send a verdict (passes, fails or unclear) too.")
+    expect(await rows()).toEqual(before)
+  })
+
+  it("says so when there is no such experiment", async () => {
+    expect(
+      await refused("experiment_record_result", {
+        id: "none",
+        status: "running",
+      })
+    ).toMatchObject({ status: 404, reason: "no_experiment" })
+  })
+})
+
+describe("experiments_list", () => {
+  beforeEach(async () => {
+    const seen: string[] = []
+    for (const n of [1, 2, 3]) {
+      tools.clock.now = NOW + n
+      await done("experiment_register", variant(n, seen))
+      seen.push(`exit-${n.toString()}`)
+    }
+    await done("experiment_register", {
+      ...variant(4),
+      subject: "other-rule",
+      title: "Another rule",
+    })
+    await done("experiment_record_result", {
+      id: "exit-2",
+      status: "done",
+      verdict: "passes",
+      result: "It EARNED 3 cents.",
+    })
+  })
+
+  it("has the one registered last first, and filters by text, subject, status and verdict", async () => {
+    expect(await listedIds({})).toEqual([
+      "exit-4",
+      "exit-3",
+      "exit-2",
+      "exit-1",
+    ])
+    expect(await listedIds({ text: "earned" })).toEqual(["exit-2"])
+    expect(await listedIds({ text: "ANOTHER" })).toEqual(["exit-4"])
+    expect(await listedIds({ subject: "other-rule" })).toEqual(["exit-4"])
+    expect(await listedIds({ status: "planned" })).toEqual([
+      "exit-4",
+      "exit-3",
+      "exit-1",
+    ])
+    expect(await listedIds({ verdict: "passes" })).toEqual(["exit-2"])
+    expect(
+      await listedIds({ subject: "sample-rule", status: "planned" })
+    ).toEqual(["exit-3", "exit-1"])
+    expect(await listedIds({ subject: "nothing-yet" })).toEqual([])
+  })
+
+  it("goes on page by page with what the answer before names", async () => {
+    const first = await read<Listed>("experiments_list", { most: 3 })
+    expect(first.experiments.map(({ id }) => id)).toEqual([
+      "exit-4",
+      "exit-3",
+      "exit-2",
+    ])
+    expect(first.older).toEqual(expect.any(String))
+    expect(
+      await read("experiments_list", { most: 3, before: first.older })
+    ).toMatchObject({ older: null, experiments: [{ id: "exit-1" }] })
+  })
+})
+
+const EVERY: [string, object][] = [
+  ["experiments_list", {}],
+  ["experiment_read", { id: SAMPLE.id }],
+  ["experiment_register", SAMPLE],
+  ["experiment_record_result", { id: SAMPLE.id, status: "running" }],
+]
+
+describe("without the registry", () => {
+  it.each(EVERY)(
+    "%s says that no database is connected",
+    async (name, input) => {
+      asker.tools = testTools()
+      expect(await refused(name, input)).toEqual({
+        status: 503,
+        reason: "no_database",
+        error: "No database is connected, so there is no experiment registry.",
+      })
+    }
+  )
+
+  describe("in a database from before migration 0015", () => {
+    let old: TestDatabase
+    beforeAll(async () => {
+      old = await openTestDatabase()
+      const at = MIGRATIONS.findIndex(({ tag }) => tag === "0015_experiments")
+      await ensureSchema(old.db, MIGRATIONS.slice(0, at))
+    })
+    afterAll(() => old.close())
+
+    it.each(EVERY)(
+      "%s says that the registry is not there yet, and changes nothing",
+      async (name, input) => {
+        asker.tools = testTools(OWNER, () => Promise.resolve(old.db))
+        expect(await refused(name, input)).toEqual({
+          status: 503,
+          reason: "no_experiment_registry",
+          error:
+            "The experiment registry is not in the database yet. It arrives with the next update of the backend.",
+        })
+        expect(await readApprovals(asker.tools.store, OWNER)).toEqual([])
+      }
+    )
+  })
+})
+
+it.each(EVERY)(
+  "%s is for an account that may test rules",
+  async (name, input) => {
+    const member = { userId: "somebody", role: "member" } as const
+    expect(
+      await invoke(name, input, { ...asker, viewer: member })
+    ).toMatchObject({
+      ok: false,
+      status: 403,
+      refusal: { reason: "not_allowed" },
+    })
+  }
+)

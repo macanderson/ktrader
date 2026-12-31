@@ -47,7 +47,9 @@ again. With the paid developer program it runs for a year.
 
 3. Pick your Mac or your iPhone at the top and press Run. An iPhone has to be connected once, with
    Developer Mode switched on in Settings, Privacy & Security.
-4. Make the key: `node scripts/agent-access.mjs --widget`. It copies a setup code.
+4. Make the key: `node scripts/agent-access.mjs --widget`. It copies a setup code. It needs the AWS CLI,
+   signed in with `aws login --profile ktrader --region us-east-2`, and restarts the backend when
+   that does not know the key yet.
 5. Open ktrader and press Paste. What you copy on a Mac can be pasted on an iPhone.
 6. iPhone: hold the Home Screen, Edit, Add Widget, ktrader. Mac: right-click the desktop, Edit
    Widgets, ktrader.

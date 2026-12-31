@@ -13,7 +13,7 @@ import {
 } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
-import { logError } from "../log"
+import { logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
 import { carry } from "./carry"
@@ -56,12 +56,15 @@ export async function invoke(
   if (!isCapabilityName(name))
     return no(404, "no_capability", `There is no capability called ${name}.`)
   const { needs, input } = CAPABILITIES[name]
-  if (!mayUse(asker.viewer, needs))
+  if (!mayUse(asker.viewer, needs)) {
+    // These ways in ask a route for `signed_in` only, so the line of a refused change is written here.
+    if (isChange(name)) logRefusal("not_allowed", asker.viewer.userId)
     return no(
       403,
       "not_allowed",
       "This account does not include this part of ktrader."
     )
+  }
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 

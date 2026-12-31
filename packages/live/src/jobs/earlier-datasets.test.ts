@@ -203,7 +203,7 @@ describe("fillEarlierDatasets", () => {
     expect(await daysOf(store, BITCOIN.id)).toBe(2)
   }, 60_000)
 
-  it("takes the 15-minute contracts before the levels, and the levels of a day after its windows", async () => {
+  it("reads the levels of a day after its windows", async () => {
     const store = await begun(BITCOIN, LEVELS, UNLEARNED, OTHER)
     const { asked, ...kalshi } = past({ begins: FIRST - DAY })
     const all = [BITCOIN, LEVELS, UNLEARNED, OTHER]
@@ -223,6 +223,18 @@ describe("fillEarlierDatasets", () => {
     expect(asked.map((one) => [one.series, one.day])).toEqual([
       [BITCOIN.series, 1],
       [LEVELS.series, 1],
+    ])
+  }, 60_000)
+
+  it("reads the dataset first that reaches back least, also when it is the levels", async () => {
+    const store = await begun(BITCOIN, LEVELS, UNLEARNED)
+    await keepEarlierDay(store, UNLEARNED.id, FIRST, [])
+    await keepEarlierDay(store, BITCOIN.id, FIRST, [])
+    const { asked, ...kalshi } = past({ begins: FIRST - 2 * DAY })
+    await runAll(store, kalshi, [BITCOIN, LEVELS, UNLEARNED])
+    expect(asked.slice(0, 2).map((one) => [one.series, one.day])).toEqual([
+      [LEVELS.series, 1],
+      [UNLEARNED.series, 2],
     ])
   }, 60_000)
 

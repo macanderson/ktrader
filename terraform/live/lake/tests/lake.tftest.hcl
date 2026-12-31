@@ -15,6 +15,8 @@ mock_provider "aws" {
 
 variables {
   commit = "0123456789abcdef0123456789abcdef01234567"
+  # Made up, like the commit.
+  hold_days = 3
 }
 
 run "the_lake_is_private_and_keeps_what_was_overwritten" {
@@ -207,10 +209,10 @@ run "the_first_boot_installs_this_commit_with_the_names_of_the_buckets" {
   }
   assert {
     condition = alltrue([
-      for line in ["REGION=us-east-2", "LAKE_BUCKET=ktrader-lake-123456789012", "TAPE_BUCKET=ktrader-tape-123456789012", "MARKET_BUCKET=ktrader-market-123456789012"] :
+      for line in ["REGION=us-east-2", "LAKE_BUCKET=ktrader-lake-123456789012", "TAPE_BUCKET=ktrader-tape-123456789012", "MARKET_BUCKET=ktrader-market-123456789012", "HOLD_DAYS=3"] :
       strcontains(aws_instance.lake.user_data, "\n${line}\n")
     ])
-    error_message = "The machine learns the buckets from /etc/ktrader/lake.conf. The repository is public and never names the account."
+    error_message = "The machine learns the buckets and the hold from /etc/ktrader/lake.conf. The repository is public and never names the account."
   }
 }
 
@@ -220,6 +222,14 @@ run "a_commit_is_a_whole_commit" {
     commit = "main"
   }
   expect_failures = [var.commit]
+}
+
+run "a_hold_is_a_whole_number_of_days" {
+  command = plan
+  variables {
+    hold_days = 2.5
+  }
+  expect_failures = [var.hold_days]
 }
 
 run "clickhouse_is_pinned_and_listens_to_this_machine_only" {

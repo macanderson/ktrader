@@ -7,6 +7,7 @@ REGION=${region}
 LAKE_BUCKET=${lake}
 TAPE_BUCKET=${tape}
 MARKET_BUCKET=${market}
+HOLD_DAYS=${hold_days}
 CONF
 dnf install -y git
 # The repository is public, and the commit names every byte of it.

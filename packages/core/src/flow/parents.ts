@@ -37,6 +37,9 @@ interface Group {
   order: ParentOrder | null
 }
 
+/** What the grouper has to know of a market. */
+export type GroupedMarket = Pick<MarketSpec, "ticker" | "kind" | "closeTs">
+
 /** What a trade says about Bitcoin: buying NO on "above" is a bet on a fall. */
 function directionOf(kind: MarketKind, taker: Side): ParentOrder["direction"] {
   if (kind === "range" || kind === "other") return 0
@@ -44,7 +47,7 @@ function directionOf(kind: MarketKind, taker: Side): ParentOrder["direction"] {
 }
 
 function toOrder(
-  spec: MarketSpec,
+  spec: GroupedMarket,
   prints: Group["prints"],
   limits: TierThresholds
 ): ParentOrder {
@@ -79,7 +82,7 @@ const byId = (a: Print, b: Print): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 
 /** Groups the prints of one market for as long as the market is followed. */
-export function createOrderGrouper(spec: MarketSpec): OrderGrouper {
+export function createOrderGrouper(spec: GroupedMarket): OrderGrouper {
   const seen = new Set<string>()
   const groups = new Map<string, Group>()
   return {

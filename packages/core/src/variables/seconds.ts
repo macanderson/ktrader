@@ -1,0 +1,322 @@
+/**
+ * Works out the variables second by second. The bot gives it live events, the job gives it the
+ * rows of recorded days, and both get the same numbers: it goes by the events and their times
+ * alone. Second t is worked out once an event arrives after t, from what had arrived by t.
+ *
+ * A row comes only when a number changed. A second without one is the same as the row before it.
+ */
+import { BookHistory, IndexHistory, TradeHistory } from "./history"
+import { countSize, countValue, dayOf, hourOf, newTally, pastOf } from "./past"
+import type { DayTally, Past } from "./past"
+import { columnOf } from "./registry"
+import type { Registry, Variable } from "./registry"
+import { STREAMS } from "./events"
+import type { MarketEvent, Stream } from "./events"
+import { viewsOf } from "./view"
+
+const SECOND = 1_000
+
+export interface SecondRow {
+  kind: Variable["of"]
+  /** The ticker of the market, or the id of the index. */
+  of: string
+  /** The end of the second, in ms: all of it is known then. */
+  ts: number
+  /** In the order of `Seconds.columns` for this kind. */
+  raw: (number | null)[]
+  /** The same against the asset's own past: what a model reads. Null also while there is no past. */
+  value: (number | null)[]
+}
+
+/** How often an input was there at the age that the settings state. */
+export interface Arrivals {
+  /** Events with a time of their own. */
+  all: number
+  /** Those that arrived later than that: a second went without them. */
+  late: number
+}
+
+export interface Seconds {
+  /** The columns of a row, by what it is of. */
+  columns: Readonly<Record<Variable["of"], readonly string[]>>
+  /** Takes the next event and returns the seconds that ended before it. */
+  hear(event: MarketEvent): SecondRow[]
+  /** The same without an event: nothing more will arrive with a time of arrival before `now`. */
+  advance(now: number): SecondRow[]
+  /** The numbers of one market or index as they stand now. Null when it is not known. */
+  latest(of: string): SecondRow | null
+  arrivals(): Record<Stream, Arrivals>
+  /**
+   * What the days so far were like, by asset and day. A day is finished, and may be saved, with
+   * the first second after it.
+   */
+  tallies(asset?: string): DayTally[]
+}
+
+export interface SecondsOptions {
+  registry: Registry
+  /**
+   * The saved tallies of an asset, asked for once a day (`pastAgeSeconds`). The job answers with
+   * its own (`Seconds.tallies`), too. The bot never may: it has seen a part of the day.
+   */
+  tallies: (asset: string) => readonly DayTally[]
+}
+
+interface Subject {
+  of: string
+  kind: Variable["of"]
+  /** Whose past it is read against: the series, or the index itself. */
+  asset: string
+  book: BookHistory
+  trades: TradeHistory
+  index: IndexHistory
+  /** Since when its trades are complete. Infinity while they are not. */
+  since: number
+  /** When it was last heard of. */
+  heardTs: number
+  /** The hour and the past of the last second that was worked out. With another one the numbers change. */
+  hour: number
+  past: Past | null
+  row: SecondRow
+}
+
+/** The series of a ticker: "KXBTC15M-26DEC281015-15" is of KXBTC15M. */
+const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ticker
+
+export function createSeconds({
+  registry,
+  tallies: saved,
+}: SecondsOptions): Seconds {
+  const { settings, variables } = registry
+  const {
+    ageSeconds,
+    spansSeconds,
+    barReachSeconds,
+    pastDays,
+    pastAgeSeconds,
+  } = settings
+  const kinds = {
+    market: variables.filter(({ of }) => of === "market"),
+    index: variables.filter(({ of }) => of === "index"),
+  }
+  const columns = {
+    market: kinds.market.map(columnOf),
+    index: kinds.index.map(columnOf),
+  }
+  /** Nothing older is looked at: two spans, or the reach of the bars. */
+  const reachMs =
+    Math.ceil(
+      Math.max(2 * (spansSeconds.at(-1) ?? 0), barReachSeconds) +
+        Math.max(...STREAMS.map((stream) => ageSeconds[stream])) +
+        // A reading of the index counts for a second.
+        1
+    ) * SECOND
+
+  const subjects = new Map<string, Subject>()
+  const pasts = new Map<string, { day: number; past: Past }>()
+  const tallies = new Map<string, Map<number, DayTally>>()
+  const arrivals: Record<Stream, Arrivals> = {
+    book: { all: 0, late: 0 },
+    trades: { all: 0, late: 0 },
+    index: { all: 0, late: 0 },
+  }
+  let allSince = Infinity
+  /** The next second to finish. Null before the first event. */
+  let next: number | null = null
+
+  function pastFor(asset: string, day: number): Past {
+    const known = pasts.get(asset)
+    if (known?.day === day) return known.past
+    const past = pastOf(saved(asset), {
+      asset,
+      day,
+      registry: registry.id,
+      pastDays,
+      bigAbove: settings.bigAbove,
+      smallBelow: settings.smallBelow,
+    })
+    pasts.set(asset, { day, past })
+    return past
+  }
+
+  function tallyFor(asset: string, day: number): DayTally {
+    let days = tallies.get(asset)
+    if (!days) tallies.set(asset, (days = new Map<number, DayTally>()))
+    let tally = days.get(day)
+    if (!tally) {
+      days.set(day, (tally = newTally(asset, day, registry.id)))
+      // Those that nobody looks at any more. One day more, because the past is late.
+      for (const old of days.keys())
+        if (old < day - pastDays - 1) days.delete(old)
+    }
+    return tally
+  }
+
+  function subjectOf(of: string, kind: Variable["of"]): Subject {
+    const known = subjects.get(of)
+    if (known) return known
+    const none = columns[kind].map(() => null)
+    const added: Subject = {
+      of,
+      kind,
+      asset: kind === "market" ? seriesOf(of) : of,
+      book: new BookHistory(reachMs),
+      trades: new TradeHistory(of, reachMs),
+      index: new IndexHistory(reachMs),
+      since: allSince,
+      heardTs: -Infinity,
+      hour: -1,
+      past: null,
+      row: { kind, of, ts: 0, raw: none, value: none },
+    }
+    subjects.set(of, added)
+    return added
+  }
+
+  /** The row of second `t`. Null when nothing changed. */
+  function finish(subject: Subject, t: number): SecondRow | null {
+    // All that is looked at lies before this, so nothing can change any more.
+    const isQuiet = t - subject.heardTs > reachMs
+    // The last millisecond of the second says which hour and day it is of.
+    const [day, hour] = [dayOf(t - 1), hourOf(t - 1)]
+    const { asset, kind, book, trades, index, since: tradesSince } = subject
+    const past = pastFor(asset, dayOf(t - 1 - pastAgeSeconds * SECOND))
+    if (isQuiet && hour === subject.hour && past === subject.past) return null
+    subject.hour = hour
+    subject.past = past
+    const view = viewsOf({
+      t,
+      hour,
+      past,
+      book,
+      trades,
+      tradesSince,
+      index,
+    })
+    const tally = isQuiet ? null : tallyFor(asset, day)
+    const row: SecondRow = {
+      kind,
+      of: subject.of,
+      ts: t,
+      raw: [],
+      value: [],
+    }
+    kinds[kind].forEach((variable, i) => {
+      const column = columns[kind][i] ?? ""
+      const raw = variable.raw(view(column, variable.inputs))
+      row.raw.push(raw)
+      if (raw === null || variable.unit === "itself") {
+        row.value.push(raw)
+        return
+      }
+      if (tally) countValue(tally, hour, column, raw)
+      const usual = past.usual(column, hour)
+      row.value.push(usual === null ? null : raw / usual)
+    })
+    const { raw, value } = subject.row
+    const isSame =
+      row.raw.every((one, i) => one === raw[i]) &&
+      row.value.every((one, i) => one === value[i])
+    subject.row = row
+    return isSame ? null : row
+  }
+
+  /** Finishes every second that ended before `now`. */
+  function advance(now: number): SecondRow[] {
+    const rows: SecondRow[] = []
+    next ??= Math.ceil(now / SECOND) * SECOND
+    for (; next < now; next += SECOND)
+      for (const subject of subjects.values()) {
+        const row = finish(subject, next)
+        if (row) rows.push(row)
+      }
+    return rows
+  }
+
+  function arrived(stream: Stream, ts: number, seenTs: number): void {
+    arrivals[stream].all += 1
+    if (seenTs - ts > ageSeconds[stream] * SECOND) arrivals[stream].late += 1
+  }
+
+  /** The markets a message is about. */
+  const markets = (tickers: readonly string[] | null): Subject[] =>
+    tickers
+      ? tickers.map((ticker) => subjectOf(ticker, "market"))
+      : [...subjects.values()].filter(({ kind }) => kind === "market")
+
+  /** Takes the event and returns those that it says something new about. */
+  function take(event: MarketEvent): Subject[] {
+    const { seenTs } = event
+    switch (event.type) {
+      case "book": {
+        const subject = subjectOf(event.ticker, "market")
+        return subject.book.whole(event) ? [subject] : []
+      }
+      case "change": {
+        const subject = subjectOf(event.ticker, "market")
+        arrived("book", event.ts, seenTs)
+        return subject.book.change(event) ? [subject] : []
+      }
+      case "print": {
+        const { print } = event
+        const subject = subjectOf(print.ticker, "market")
+        const change = subject.trades.add(print, seenTs)
+        if (!change) return []
+        arrived("trades", print.ts, seenTs)
+        const { now, before } = change
+        // By arrival: a trade that comes after midnight must not change a day that is saved.
+        const tally = tallyFor(subject.asset, dayOf(seenTs - 1))
+        if (before) countSize(tally, before.effective, -1)
+        countSize(tally, now.effective, 1)
+        return [subject]
+      }
+      case "index": {
+        const subject = subjectOf(event.index, "index")
+        if (!subject.index.add(event.ts, event.value, seenTs)) return []
+        arrived("index", event.ts, seenTs)
+        return [subject]
+      }
+      case "gap": {
+        const about = markets(event.tickers)
+        if (event.stream === "book")
+          return about.filter(({ book }) => book.lose())
+        if (event.tickers === null) allSince = Infinity
+        const changed = about.filter(({ since }) => since !== Infinity)
+        for (const subject of changed) subject.since = Infinity
+        return changed
+      }
+      case "complete": {
+        if (event.tickers === null) allSince = Math.min(allSince, seenTs)
+        const changed = markets(event.tickers).filter(
+          ({ since }) => since === Infinity
+        )
+        for (const subject of changed) subject.since = seenTs
+        return changed
+      }
+      case "end":
+        subjects.delete(event.ticker)
+        return []
+    }
+  }
+
+  return {
+    columns,
+    hear(event) {
+      const rows = advance(event.seenTs)
+      for (const subject of take(event)) subject.heardTs = event.seenTs
+      return rows
+    },
+    advance,
+    latest: (of) => subjects.get(of)?.row ?? null,
+    arrivals: () => ({
+      book: { ...arrivals.book },
+      trades: { ...arrivals.trades },
+      index: { ...arrivals.index },
+    }),
+    tallies: (asset) =>
+      (asset === undefined
+        ? [...tallies.values()]
+        : [tallies.get(asset) ?? new Map<number, DayTally>()]
+      ).flatMap((days) => [...days.values()]),
+  }
+}

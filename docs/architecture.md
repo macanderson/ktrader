@@ -90,6 +90,11 @@ when the server has to ask Kalshi for them, when it last got an answer (`readAt`
 The engine turns both into the desk's `flowState`. A page can then tell a window
 in which nobody traded from one whose trades are not known.
 
+**Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
+studies and for bots with the same code (its `README.md`). They hear every message through
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
+strategy reads one yet, so no bot listens.
+
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
 posts a compact snapshot to the page. The page never computes a number. The Bot page
@@ -418,6 +423,11 @@ can be compared by it.
   `/backtest?rule=version:<id>` and `/backtest?rule=saved:<id>` open the page with a rule.
 - **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
   browser, without storage and without a server's record.
+
+**How far to trust the judge.** `packages/core/src/factory/` tests whoever judges rules, and the data
+they are judged on. `planted-days.ts` copies saved days so that a rule is worth nothing in them, or earns an
+edge of a known size. `planted-batch.ts` hides both among real candidates and reads the judge's words: a
+fake that passes, or a plant that is missed too often, puts the results since the last good check in doubt.
 
 **How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so

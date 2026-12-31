@@ -4,7 +4,7 @@
  * guess: after a gap it stays unknown until Kalshi sent it whole again.
  */
 import type { Book } from "@ktrader/core"
-import { LiveBook } from "@ktrader/kalshi/orderbook"
+import { LiveBook } from "@ktrader/core/flow/orderbook"
 import {
   readLevels,
   readPrice,

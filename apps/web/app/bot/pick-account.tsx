@@ -53,7 +53,7 @@ export function PickAccount({
             }))}
             disabled={locked !== null || isSending}
             error={refusal}
-            hint={locked ?? note}
+            fact={locked ?? note}
           />
           {locked === null && (
             <Button

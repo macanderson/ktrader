@@ -77,7 +77,8 @@ async function begun(
           bars: windows(from, LAST),
           through: LAST,
         })
-      })()
+      })(),
+      LAST
     )
   return store
 }
