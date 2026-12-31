@@ -123,6 +123,20 @@ describe("a paper fill", () => {
 })
 
 describe("the paper gateway", () => {
+  it("is paid for a result that the stream did not show, one time", async () => {
+    const { gateway, fills } = await open()
+    void gateway.place(request())
+    gateway.advance(START + PAPER_DELAY_MS)
+    expect(deals(fills)).toEqual([[50, 3]])
+    const paid = await gateway.balance()
+
+    gateway.settle(TICKER, "yes", START + 1_000)
+    expect(await gateway.balance()).toBe(paid + 3 * DOLLAR)
+    expect(await gateway.positions()).toEqual([])
+    gateway.settle(TICKER, "yes", START + 2_000)
+    expect(await gateway.balance()).toBe(paid + 3 * DOLLAR)
+  })
+
   it("names its fills and orders after its own process", async () => {
     const { gateway, fills, orders } = await open()
     void gateway.place(request())

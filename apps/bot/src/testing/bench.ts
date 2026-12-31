@@ -287,6 +287,9 @@ export function bench(start = OPEN + 60_000): Bench {
       setBack: (ms) => {
         gateway.setBack(ms)
       },
+      settle: (ticker, result, ts) => {
+        gateway.settle(ticker, result, ts)
+      },
     }
   }
 

@@ -20,6 +20,7 @@ import {
   noteRounding,
   noteUnbought,
   settleEdge,
+  takeOutRuns,
 } from "./edge"
 
 /** One cent, in micro-dollars. */
@@ -476,6 +477,80 @@ describe("what is no longer needed", () => {
     // Nothing to forget leaves the books as they are.
     const all = new Set(["r1-a", "r1-b"])
     expect(forgetEdge(books, all, new Set(["TEST-1"]))).toBe(books)
+  })
+})
+
+describe("a run that was deleted", () => {
+  const HALF_LIFE = DEFAULT_EDGE.halfLifeDays
+  const LATER = NOW + 10 * 86_400_000
+  /** The run buys ten contracts, of which the rule expected 3 cents each, and has its result. */
+  const trade = (
+    books: EdgeBooks,
+    runId: string,
+    result: "yes" | "no",
+    ts: number,
+    { key = KEY, buyer = runId } = {}
+  ): EdgeBooks => {
+    const clientId = `${buyer}-a`
+    const noted = noteBought(
+      noteOpening(books, clientId, key, 3 * CENT),
+      fill(clientId, 10, buyer),
+      false
+    )
+    const positions = { [buyer]: yes(10, 500, 18) }
+    return settleEdge(noted, "TEST-1", positions, result, ts, HALF_LIFE)
+  }
+  const read = (books: EdgeBooks, key = KEY) =>
+    readEdge(books.tallies[key], LATER, DEFAULT_EDGE)
+
+  it("is taken out of its tally, which then reads as if it had never traded", () => {
+    const both = trade(trade(NO_EDGE, "r1", "no", NOW), "r2", "yes", LATER)
+    const alone = trade(NO_EDGE, "r2", "yes", LATER)
+    const left = read(takeOutRuns(both, ["r1"]))
+    expect(left.share).toBeCloseTo(read(alone).share, 9)
+    expect(left.orders).toBeCloseTo(1, 9)
+    expect(left.made).toBe(read(alone).made)
+    expect(left.expected).toBe(read(alone).expected)
+    expect(read(both).orders).toBeGreaterThan(1.5)
+  })
+
+  it("leaves no tally behind when no other run traded its strategy", () => {
+    const books = trade(NO_EDGE, "r1", "no", NOW)
+    const left = takeOutRuns(books, ["r1"])
+    expect(left.tallies).toEqual({})
+    expect(left.byRun).toEqual({})
+    // Nothing more to take: the books are not written again.
+    expect(takeOutRuns(left, ["r1"])).toBe(left)
+    expect(takeOutRuns(books, ["r9"])).toBe(books)
+  })
+
+  it("is found under the strategies of a set, and among the signals without an order", () => {
+    const set = { key: "paper:eth:rule-a", buyer: "r1-eth" }
+    let books = trade(NO_EDGE, "r1", "no", NOW, set)
+    books = noteUnbought(books, "TEST-1", unbought("yes", { runId: "r1" }))
+    books = settle(books, {}, "no")
+    expect(Object.keys(books.tallies)).toEqual([set.key, KEY])
+    expect(takeOutRuns(books, ["r1"]).tallies).toEqual({})
+  })
+
+  it("is taken out of a tally of real money as well", () => {
+    const books = trade(NO_EDGE, "m1", "no", NOW, { key: "live:rule-a" })
+    expect(books.tallies["live:rule-a"]).toBeDefined()
+    expect(takeOutRuns(books, ["m1"]).tallies).toEqual({})
+  })
+
+  it("is still found after the books were saved and read again", () => {
+    const books = trade(NO_EDGE, "r1", "no", NOW)
+    const saved: unknown = JSON.parse(JSON.stringify(books))
+    expect(edgeBooksOf(saved)).toEqual(books)
+    expect(takeOutRuns(edgeBooksOf(saved), ["r1"]).tallies).toEqual({})
+  })
+
+  it("leaves what an older bot summed without its runs", () => {
+    const { tallies } = trade(NO_EDGE, "r1", "no", NOW)
+    const old = edgeBooksOf({ tallies, orders: {}, open: {}, signals: {} })
+    const next = trade(old, "r2", "yes", NOW)
+    expect(takeOutRuns(next, ["r1", "r2"]).tallies).toEqual(tallies)
   })
 })
 

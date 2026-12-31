@@ -111,10 +111,19 @@ const memory = jsonDocument<NewsMemory>("jobs/news.json", (saved) =>
   isMemory(saved) ? saved : null
 )
 
-/** The headlines and dates as the job left them. Null before its first run. One read. */
+/**
+ * "news/latest.json" and its etag, in one read. Both null: the job has never written it.
+ * A null value with an etag: it is there and cannot be read.
+ */
+export const loadNewsDocument = (
+  store: DocumentStore
+): Promise<{ value: NewsDocument | null; etag: string | null }> =>
+  latest.load(store)
+
+/** The headlines and dates as the job left them. Null before its first run, and when they cannot be read. One read. */
 export const readNewsDocument = async (
   store: DocumentStore
-): Promise<NewsDocument | null> => (await latest.load(store)).value
+): Promise<NewsDocument | null> => (await loadNewsDocument(store)).value
 
 export interface NewsRequest extends JobTools {
   pollNews: (
