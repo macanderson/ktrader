@@ -89,6 +89,8 @@ describe("a crew", () => {
     const said = { isOn: true, series: ["KXBTC15M"], account: 0 }
     one.say("real", { ...said, learned: of("KXBTC15M") })
     expect(first.learned()).toEqual([of("KXBTC15M")])
+    // The capital is shared by what a bot says of its place, and this is none of it.
+    expect(first.claims()[0]).not.toHaveProperty("learned")
     // It trades something else at the same exchange from now on.
     one.say("real", { ...said, learned: of("KXBTCD") })
     late.hear({ kind: "word", id: "b00001", ...said, learned: of("KXETH15M") })
