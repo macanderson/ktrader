@@ -444,6 +444,10 @@ export class MockExchange {
       const wrong = this.checkSignature(request, url.pathname)
       if (wrong) return refusal(401, wrong)
     }
+    // Kalshi wants JSON in every PUT, also where there is nothing to say.
+    const type = request.headers["content-type"]
+    if (request.method === "PUT" && !type?.startsWith("application/json"))
+      return refusal(400, "invalid_content_type")
     try {
       return this.route(call, url.searchParams, body ?? {})
     } catch (error) {
