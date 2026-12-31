@@ -6,6 +6,12 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import {
+  EXPERIMENT_SLUG,
+  EXPERIMENT_STATUSES,
+  EXPERIMENT_VERDICTS,
+  sameVariationKeys,
+} from "@ktrader/core/experiments"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
 import {
@@ -70,6 +76,35 @@ const newYorkDay = (what: string) =>
     .describe(
       `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
     )
+const experimentSlug = (what: string) =>
+  z
+    .string()
+    .regex(EXPERIMENT_SLUG)
+    .max(80)
+    .describe(
+      `${what} Lower case, with hyphens between the words: fast-exit-65.`
+    )
+const experimentText = (most: number) => z.string().trim().min(1).max(most)
+const experimentDay = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .default(null)
+    .describe(`${what} A day in UTC, as 2026-11-30. Null for an open end.`)
+const experimentAddresses = z.array(z.string().trim().min(1).max(500)).max(50)
+const experimentLinks = z
+  .strictObject({
+    issue: experimentText(500).optional().describe("The address of its issue."),
+    pullRequests: experimentAddresses.optional(),
+    notes: experimentText(500)
+      .optional()
+      .describe("The path of its notes in the private data repository."),
+    runs: experimentAddresses
+      .optional()
+      .describe("The addresses of the runs that worked it out."),
+  })
+  .describe("Where the rest about the experiment is.")
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -702,6 +737,130 @@ export const CAPABILITIES = {
         .describe(
           "What one contract has to make on average after fees before the rule counts as earning, in cents with two decimals at most: 1.5 for a cent and a half."
         ),
+    }),
+  }),
+
+  /* The experiment registry: docs/agent.md, "The experiment registry" */
+  experiments_list: capability({
+    title: "List experiments",
+    description:
+      'Every research experiment that was registered, the one registered last first: its id, title, subject, what set it apart from the others on its subject, the data it read, how it stands, its verdict and the first line of its result. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          "Only experiments with this text in their title, question, hypothesis, result or id. Capitals make no difference."
+        ),
+      subject: experimentSlug("Only experiments on this subject.").optional(),
+      status: z.enum(EXPERIMENT_STATUSES).optional(),
+      verdict: z.enum(EXPERIMENT_VERDICTS).optional(),
+      before: z
+        .string()
+        .max(2_000)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(100).default(50),
+    }),
+  }),
+  experiment_read: capability({
+    title: "Read an experiment",
+    description:
+      "One experiment, whole: its question, its hypothesis, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, and where its issue, pull requests, notes and runs are.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      id: experimentSlug("The id that experiments_list shows."),
+    }),
+  }),
+  experiment_register: capability({
+    title: "Register an experiment",
+    description:
+      "Writes an experiment down as planned, before its study begins. It is refused, and nothing changes, in three cases. The same subject, variation and data were registered already: read that experiment instead of testing it again. The id is taken. Or other experiments have the same subject and their ids are not all in seen: the refusal names them, so read each with experiment_read, and send their ids in seen if this one differs. Capitals and the order of the keys do not make two experiments different.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({
+      id: experimentSlug("A short name of your choice for this experiment."),
+      title: experimentText(200),
+      question: experimentText(2_000).describe(
+        "What is asked, in plain words."
+      ),
+      hypothesis: experimentText(1_000).describe(
+        "One sentence with a number that can turn out wrong."
+      ),
+      subject: experimentSlug(
+        "The short, stable name of the thing under test, such as above-98 or order-book. Experiments of one kind share it: use the one that experiments_list shows for them."
+      ),
+      variation: z
+        .record(
+          z.string().min(1).max(80),
+          z.union([z.string().max(400), z.number(), z.boolean()])
+        )
+        .refine((variation) => Object.keys(variation).length <= 40, {
+          error: "A variation has 40 keys at most.",
+        })
+        .refine((variation) => sameVariationKeys(variation).length === 0, {
+          error:
+            "Two keys of the variation differ only in capitals or spaces. Use one of them.",
+        })
+        .describe(
+          'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
+        ),
+      data: z
+        .strictObject({
+          source: experimentText(200).describe(
+            "Which data it reads, by the name that the other experiments use for it."
+          ),
+          from: experimentDay("The first day it reads."),
+          to: experimentDay("The last day it reads."),
+        })
+        .describe("The data that the experiment reads."),
+      links: experimentLinks.optional(),
+      seen: z
+        .array(z.string().max(80))
+        .max(500)
+        .default([])
+        .describe(
+          "The ids of the experiments on the same subject that you have read."
+        ),
+    }),
+  }),
+  experiment_record_result: capability({
+    title: "Write down how an experiment stands",
+    description:
+      "Changes the status of an experiment, and with it its verdict, its result, how likely luck alone does as well, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({
+      id: experimentSlug("The id that experiments_list shows."),
+      status: z
+        .enum(EXPERIMENT_STATUSES)
+        .describe(
+          "running once its study has begun, done with its verdict and result, abandoned when nobody will finish it."
+        ),
+      verdict: z
+        .enum(EXPERIMENT_VERDICTS)
+        .optional()
+        .describe(
+          "What the result says about the hypothesis: passes, fails, or unclear when it cannot tell."
+        ),
+      result: experimentText(20_000)
+        .optional()
+        .describe(
+          "What came out, with its numbers. The first line is what experiments_list shows."
+        ),
+      luck: experimentText(2_000)
+        .optional()
+        .describe(
+          "How likely luck alone does as well, after all versions tried."
+        ),
+      links: experimentLinks.optional(),
     }),
   }),
 

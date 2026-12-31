@@ -39,6 +39,11 @@ export const legsOfRun = (
 ): readonly TradedLeg[] =>
   legs ?? legsOf({ kind: "rule", rule, counted, checksum: null }, defaults)
 
+/** Whether a fill is of the order by which a rule sold at its stop line, the one sale of a rule that buys in turns. Its order is `reduceOnly`. */
+export const sellsAtLine = (
+  tracked: { readonly order: Pick<Order, "reduceOnly"> } | undefined
+): boolean => tracked?.order.reduceOnly === true
+
 /** True for a sale of everything on a market that this run made after a stop. */
 const isAfterStop = (runId: string, clientId: string): boolean =>
   clientId.startsWith(`${runId}x-`)
@@ -313,21 +318,22 @@ export function partFill(
  * what a leg bought there. The leg then holds nothing there any more, and buys
  * again when a plan with it comes back. What the run bought itself goes first.
  *
- * Only a sale counts. A rule that buys in turns never sells, except after a stop:
- * when it buys the other side of what a leg holds, both wait for the result, each
- * with what it bought.
+ * Only a sale counts. A rule that buys in turns sells at its stop line (`sells`) and
+ * after a stop of the run, and never else: when it buys the other side of what a leg
+ * holds, both wait for the result, each with what it bought.
  *
  * @param held What the bot held on the market before this fill, and what this run bought of that.
  * @param result The market's, when that is booked already.
  */
 export function partSale(
   parts: Parts,
-  { id, every }: { id: string } & Pick<Rule, "every">,
+  { id, every, sells }: { id: string; sells?: boolean } & Pick<Rule, "every">,
   fill: Fill,
   { byBot, byRun }: { byBot: Position; byRun: Position },
   result: Ending | undefined
 ): PartsBooked {
-  const isSale = every === undefined || isAfterStop(id, fill.clientId)
+  const isSale =
+    every === undefined || sells === true || isAfterStop(id, fill.clientId)
   const onSide = ({ qty }: Position): number =>
     Math.max(0, fill.book === "ask" ? qty : -qty)
   const sold = isSale ? Math.min(fill.qty, onSide(byBot)) - onSide(byRun) : 0
@@ -428,7 +434,8 @@ export interface OrderRole {
 
 /**
  * Says what an order of a rule is. A rule that buys in turns only ever buys, and
- * holds everything to the result. When it buys the other side, the exchange sets
+ * holds everything to the result or to its stop line, where it sells with
+ * `reduceOnly`. When it buys the other side, the exchange sets
  * that off against what the strategy holds, and it is a buy all the same: it is
  * never cut the way a sale is. Where another strategy holds that other side, the
  * buy opens a position for the account, so there it is a new trade, sized and

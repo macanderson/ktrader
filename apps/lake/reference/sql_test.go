@@ -301,3 +301,40 @@ func TestEveryTickerInADaysTradesHasARowInRefMarkets(t *testing.T) {
 		t.Fatalf("after cover the day's trades still lack %v", lacking)
 	}
 }
+
+// Sealed rows lie in a database of their own. `missing_ref_markets.sql` names no database,
+// so the same file asks there when that database is the default one.
+func TestTheSameQuestionAsksTheDatabaseThatIsTheDefault(t *testing.T) {
+	day := time.Date(2026, 12, 31, 5, 0, 0, 0, time.UTC).UnixNano()
+	rows := query(t, t.TempDir(),
+		"CREATE TABLE ref_markets (ticker String) ENGINE = Memory",
+		"CREATE TABLE trades (ticker String, recv_ns UInt64) ENGINE = Memory",
+		fmt.Sprintf("INSERT INTO trades VALUES ('KXMADEUPOPEN-1', %d)", day),
+		"CREATE DATABASE shut",
+		"CREATE TABLE shut.ref_markets (ticker String) ENGINE = Memory",
+		"CREATE TABLE shut.trades (ticker String, recv_ns UInt64) ENGINE = Memory",
+		"INSERT INTO shut.ref_markets VALUES ('KXMADEUPSHUT-1')",
+		fmt.Sprintf("INSERT INTO shut.trades VALUES ('KXMADEUPSHUT-1', %d), ('KXMADEUPSHUT-2', %d)", day, day),
+		"USE shut",
+		"SET param_day = '2026-12-31'",
+		readSQL(t, "missing_ref_markets"))
+	if len(rows) != 1 || rows[0]["ticker"] != "KXMADEUPSHUT-2" {
+		t.Fatalf("with the other database as the default, the trades there lack %v, want KXMADEUPSHUT-2 alone", rows)
+	}
+}
+
+// A row of `ref_*` is a line, and the same version of an object comes in several lines.
+// README.md, "Tables", says how versions are counted: this is that way.
+func TestVersionsAreCountedByKeyAndBody(t *testing.T) {
+	dir := t.TempDir()
+	was, is := `{"ticker":"KXMADEUP-1","status":"active"}`, `{"ticker":"KXMADEUP-1","status":"finalized"}`
+	var lines []string
+	for _, object := range []string{was, was, was, is, is} {
+		lines = append(lines, string(line("market", "/markets", 0, json.RawMessage(object))))
+	}
+	rawFile(t, dir, "markets", lines...)
+	rows := query(t, dir, "SELECT count() AS given, uniqExact(ticker, body) AS versions, argMax(status, recv_ns) AS newest FROM ("+readSQL(t, "ref_markets")+")")
+	if len(rows) != 1 || fmt.Sprint(rows[0]["given"]) != "5" || fmt.Sprint(rows[0]["versions"]) != "2" || rows[0]["newest"] != "finalized" {
+		t.Fatalf("five lines of two versions: %v", rows)
+	}
+}

@@ -22,6 +22,8 @@
 
 1893456000012000036	{"id":3,"sid":7,"seq":10,"type":"ok","sending_ts_ms":1893456000011,"msg":{"market_tickers":["KXMADEUP-30JAN01-T1","KXMADEUP-30JAN01-T2"]}}
 
+1893456000012500037	{"id":6,"type":"orderbook_snapshot","sending_ts_ms":1893456000011,"sid":7,"msg":{"market_ticker":"KXMADEUP-30JAN01-T2","market_id":"22222222-2222-4222-8222-222222222222","clock":106,"yes_dollars_fp":[["0.5000","10.00"]]}}
+
 1893456000013000039	{"id":4,"sid":7,"seq":11,"type":"unsubscribed","sending_ts_ms":1893456000012}
 
 1893456000014000042	{"id":5,"type":"ok","sending_ts_ms":1893456000013,"msg":[{"channel":"orderbook_delta","sid":7}]}

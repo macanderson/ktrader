@@ -1,8 +1,9 @@
-/** scripts/agent-access.mjs, against a stand-in for the Vercel CLI and for the site. */
+/** scripts/agent-access.mjs, against a stand-in for the AWS CLI and for ktrader. */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,42 +23,40 @@ const SCRIPT = fileURLToPath(
 const TOP = mkdtempSync(join(tmpdir(), "agent-access-"))
 after(() => rmSync(TOP, { recursive: true, force: true }))
 
-/** Keeps what Vercel would, in state.json. A password works once production was deployed with it. */
-const VERCEL = `#!/usr/bin/env node
-const { readFileSync, writeFileSync, appendFileSync } = require("node:fs")
+/** Keeps what AWS would, in state.json. A password works once the machines restarted with it. */
+const AWS = `#!/usr/bin/env node
+const { appendFileSync, readFileSync, statSync, writeFileSync } = require("node:fs")
 const args = process.argv.slice(2)
 const at = process.env.STAND_IN
 const state = JSON.parse(readFileSync(at, "utf8"))
 appendFileSync(at + ".calls", args.join(" ") + "\\n")
-const body = () => JSON.parse(readFileSync(0, "utf8"))
-const [what, path] = args
-let answer = {}
-if (what === "api") {
-  if (path.startsWith("/v9/projects/")) answer = { id: "prj_1", protectionBypass: Object.fromEntries(Object.entries(state.bypasses).map(
-    ([secret, one], at) => [secret, { ...one, isEnvVar: state.main ? secret === state.main : at === 0 }])) }
-  else if (path.includes("/protection-bypass")) {
-    const { generate, revoke, update } = body()
-    if (update) state.main = update.secret
-    if (revoke && revoke.secret === (state.main ?? Object.keys(state.bypasses)[0])) process.exit(1)
-    if (generate) state.bypasses[generate.secret] = {}
-    if (revoke) delete state.bypasses[revoke.secret]
-  } else if (path.includes("/env?upsert=true")) {
-    const sent = body()
-    if (state.refuses) {
-      console.error("no access for " + sent.value)
-      process.exit(1)
-    }
-    state.env = sent
-  } else if (path.startsWith("/v6/deployments"))
-    answer = { deployments: [{ url: "failed", state: "ERROR" }, { url: "newest", state: "BUILDING" }, { url: "older", state: "READY" }] }
-} else if (what === "redeploy") {
-  if (state.breaks) {
-    console.error("The build of " + Object.keys(state.bypasses).join(" ") + " failed.")
-    process.exit(1)
-  }
-  state.live = state.env.value
-  state.redeployed = path
+const file = args[args.indexOf("--cli-input-json") + 1].replace("file://", "")
+const input = () => {
+  state.inputs = [...(state.inputs ?? []), { file, mode: statSync(file).mode & 0o777 }]
+  return JSON.parse(readFileSync(file, "utf8"))
 }
+const refuse = (why) => {
+  console.error(why)
+  process.exit(1)
+}
+let answer = {}
+if (args[0] === "sts") {
+  if (state.isSignedOut) refuse("Your session has expired.")
+} else if (args[1] === "put-parameter") {
+  const sent = input()
+  if (state.refuses) refuse("no access for " + sent.Value)
+  state.parameter = sent
+} else if (args[1] === "send-command") {
+  state.command = input()
+  state.looks = 0
+  answer = { Command: { CommandId: "c-1" } }
+} else if (args[1] === "list-commands") {
+  state.looks += 1
+  const status = state.looks < 3 ? "InProgress" : state.breaks ? "Failed" : "Success"
+  if (status === "Success") state.live = state.parameter.Value
+  // At first AWS does not list it yet.
+  answer = { Commands: state.looks === 1 ? [] : [{ Status: status }] }
+} else refuse("unknown")
 writeFileSync(at, JSON.stringify(state))
 console.log(JSON.stringify(answer))
 `
@@ -68,20 +67,22 @@ const { readFileSync, writeFileSync } = require("node:fs")
 writeFileSync(process.env.STAND_IN + ".clipboard", readFileSync(0))
 `
 
-/** The site, inside the process of the script. */
+/** ktrader, inside the process of the script. With `isHalf` only every second answer knows it. */
 const SITE = `
 import { readFileSync } from "node:fs"
+let asked = 0
 globalThis.fetch = async (url, { headers }) => {
   const state = JSON.parse(readFileSync(process.env.STAND_IN, "utf8"))
-  if (!Object.hasOwn(state.bypasses, headers["x-vercel-protection-bypass"]))
-    return Response.json({ protection: {} }, { status: 401 })
-  const isKnown = headers.Authorization === "Bearer " + state.live
+  const isKnown =
+    url.startsWith("https://api.ktrader.app/api/") &&
+    headers.Authorization === "Bearer " + state.live &&
+    !(state.isHalf && asked++ % 2 === 1)
   return Response.json({}, { status: isKnown ? 200 : 401 })
 }
 `
 
 let count = 0
-function bench({ env, ignores = true, refuses = false } = {}) {
+function bench({ env, ignores = true, ...given } = {}) {
   const root = join(TOP, String((count += 1)))
   const bin = join(root, "bin")
   mkdirSync(join(root, "apps/cli/bin"), { recursive: true })
@@ -89,13 +90,13 @@ function bench({ env, ignores = true, refuses = false } = {}) {
   writeFileSync(join(root, "apps/cli/bin/ktrader.mjs"), "")
   writeFileSync(join(root, ".gitignore"), ignores ? ".env.local\n" : "")
   if (env !== undefined) writeFileSync(join(root, ".env.local"), env)
-  writeFileSync(join(bin, "vercel"), VERCEL)
-  chmodSync(join(bin, "vercel"), 0o755)
+  writeFileSync(join(bin, "aws"), AWS)
+  chmodSync(join(bin, "aws"), 0o755)
   writeFileSync(join(bin, "pbcopy"), PBCOPY)
   chmodSync(join(bin, "pbcopy"), 0o755)
   writeFileSync(join(bin, "site.mjs"), SITE)
   const state = join(root, "state.json")
-  writeFileSync(state, JSON.stringify({ bypasses: {}, refuses }))
+  writeFileSync(state, JSON.stringify(given))
   writeFileSync(`${state}.calls`, "")
   execFileSync("git", ["init", "-q"], { cwd: root })
   return {
@@ -125,11 +126,11 @@ function bench({ env, ignores = true, refuses = false } = {}) {
     },
     file: () => readFileSync(join(root, ".env.local"), "utf8"),
     saved: () => parseEnv(readFileSync(join(root, ".env.local"), "utf8")),
-    vercel: () => JSON.parse(readFileSync(state, "utf8")),
-    /** While it is broken, no deployment gets through. */
-    breaks: (isBroken) => {
+    aws: () => JSON.parse(readFileSync(state, "utf8")),
+    /** Changes how the stand-ins behave from now on. */
+    set: (changes) => {
       const now = JSON.parse(readFileSync(state, "utf8"))
-      writeFileSync(state, JSON.stringify({ ...now, breaks: isBroken }))
+      writeFileSync(state, JSON.stringify({ ...now, ...changes }))
     },
     calls: () => readFileSync(`${state}.calls`, "utf8"),
     clipboard: () => readFileSync(`${state}.clipboard`, "utf8"),
@@ -137,27 +138,32 @@ function bench({ env, ignores = true, refuses = false } = {}) {
 }
 
 describe("agent-access", () => {
-  it("saves two passwords, sets them in Vercel and deploys the newest again", () => {
-    const { root, run, saved, vercel, calls } = bench()
+  it("saves a password, gives it to the backend and restarts one machine after the other", () => {
+    const { root, run, saved, aws, calls } = bench()
     const { status, said } = run()
     assert.equal(status, 0, said)
-    const { KTRADER_TOKEN: token, VERCEL_AUTOMATION_BYPASS_SECRET: bypass } =
-      saved()
+    const { KTRADER_TOKEN: token } = saved()
     assert.match(token, /^[A-Za-z0-9]{48}$/)
-    assert.match(bypass, /^[A-Za-z0-9]{32}$/)
     assert.equal(statSync(join(root, ".env.local")).mode & 0o777, 0o600)
-    const state = vercel()
-    assert.deepEqual(state.env, {
-      key: "AGENT_ACCESS_TOKEN",
-      value: token,
-      type: "sensitive",
-      target: ["production"],
+    const { parameter, command, inputs } = aws()
+    assert.deepEqual(parameter, {
+      ...{ Name: "/ktrader/web/AGENT_ACCESS_TOKEN", Value: token },
+      ...{ Type: "SecureString", Overwrite: true },
     })
-    assert.deepEqual(Object.keys(state.bypasses), [bypass])
-    assert.equal(state.redeployed, "newest")
-    for (const secret of [token, bypass]) {
-      assert.ok(!said.includes(secret), "A password was printed.")
-      assert.ok(!calls().includes(secret), "A password was an argument.")
+    assert.deepEqual(command.Targets, [
+      {
+        Key: "tag:Name",
+        Values: ["ktrader-backend-a", "ktrader-backend-b"],
+      },
+    ])
+    assert.equal(command.MaxConcurrency, "1")
+    assert.equal(command.MaxErrors, "0")
+    assert.ok(!JSON.stringify(command).includes(token))
+    assert.ok(!said.includes(token), "The password was printed.")
+    assert.ok(!calls().includes(token), "The password was an argument.")
+    for (const { file, mode } of inputs) {
+      assert.equal(mode, 0o600)
+      assert.ok(!existsSync(file), "A file with the password was left.")
     }
   })
 
@@ -167,145 +173,84 @@ describe("agent-access", () => {
     })
     assert.equal(run().status, 0)
     const first = file()
-    assert.match(
-      first,
-      /^# mine\nOTHER=1\nKTRADER_TOKEN=\w{48}\nLAST=2\nVERCEL_AUTOMATION_BYPASS_SECRET=\w{32}\n$/
-    )
+    assert.match(first, /^# mine\nOTHER=1\nKTRADER_TOKEN=\w{48}\nLAST=2\n$/)
     const { status, said } = run()
     assert.equal(status, 0)
     assert.match(said, /Nothing to change/)
     assert.equal(file(), first)
-    assert.equal(calls().match(/^redeploy/gm).length, 1)
+    assert.equal(calls().match(/send-command/g).length, 1)
   })
 
-  it("makes new ones when asked, and takes the old bypass back", () => {
-    const { run, saved, vercel } = bench()
+  it("makes a new one when asked", () => {
+    const { run, saved, aws } = bench()
     run()
-    const old = saved()
+    const { KTRADER_TOKEN: old } = saved()
     assert.equal(run("--new").status, 0)
-    const fresh = saved()
-    assert.notEqual(fresh.KTRADER_TOKEN, old.KTRADER_TOKEN)
-    assert.deepEqual(Object.keys(vercel().bypasses), [
-      fresh.VERCEL_AUTOMATION_BYPASS_SECRET,
-    ])
-    assert.equal(vercel().live, fresh.KTRADER_TOKEN)
+    assert.notEqual(saved().KTRADER_TOKEN, old)
+    assert.equal(aws().live, saved().KTRADER_TOKEN)
   })
 
-  it("takes every replaced bypass back in the first run that ends well", () => {
-    const { run, file, saved, vercel, breaks } = bench({ env: "OTHER=1\n" })
+  it("restarts again when only one machine knows it", () => {
+    const { run, set, calls } = bench()
     run()
-    const used = [saved()]
-    breaks(true)
-    for (let tries = 0; tries < 2; tries++) {
-      const { status, said } = run("--new")
-      assert.equal(status, 1)
-      used.push(saved())
-      for (const { VERCEL_AUTOMATION_BYPASS_SECRET: bypass } of used)
-        assert.ok(!said.includes(bypass), "A password was printed.")
-      // Whoever uses an older one is not shut out yet.
-      assert.equal(Object.keys(vercel().bypasses).length, used.length)
-    }
-    breaks(false)
+    set({ isHalf: true })
     const { status, said } = run()
-    assert.equal(status, 0, said)
-    const { KTRADER_TOKEN: token, VERCEL_AUTOMATION_BYPASS_SECRET: bypass } =
-      used.at(-1)
-    assert.deepEqual(Object.keys(vercel().bypasses), [bypass])
-    assert.equal(
-      file(),
-      `OTHER=1\nKTRADER_TOKEN=${token}\nVERCEL_AUTOMATION_BYPASS_SECRET=${bypass}\n`
-    )
+    assert.equal(status, 1)
+    assert.match(said, /answered with 401/)
+    assert.equal(calls().match(/send-command/g).length, 2)
   })
 
-  it("takes a replaced bypass back when somebody else's deployment made the new one work", () => {
-    const { root, run, saved, vercel, breaks } = bench()
+  it("makes the widgets a password of their own, and copies their setup code", () => {
+    const { run, saved, aws, calls, clipboard } = bench()
     run()
-    breaks(true)
-    run("--new")
-    const now = vercel()
-    writeFileSync(
-      join(root, "state.json"),
-      JSON.stringify({
-        ...{ ...now, live: now.env.value },
-        bypasses: { ...now.bypasses, "of somebody else": {} },
-      })
-    )
-    const { status, said } = run()
-    assert.equal(status, 0, said)
-    assert.match(said, /already takes them/)
-    assert.match(said, /taken back/)
-    assert.deepEqual(Object.keys(vercel().bypasses).sort(), [
-      ...[saved().VERCEL_AUTOMATION_BYPASS_SECRET, "of somebody else"].sort(),
-    ])
-    assert.match(run().said, /Nothing to change in Vercel/)
-  })
-
-  it("makes the widgets two passwords of their own, and copies their setup code", () => {
-    const { run, saved, vercel, calls, clipboard } = bench()
-    run()
-    const agents = saved()
+    const { KTRADER_TOKEN: agents } = saved()
     const { status, said } = run("--widget")
     assert.equal(status, 0, said)
-    const { KTRADER_WIDGET_TOKEN: token, KTRADER_WIDGET_BYPASS: bypass } =
-      saved()
+    const { KTRADER_WIDGET_TOKEN: token } = saved()
     assert.match(token, /^[A-Za-z0-9]{48}$/)
-    assert.equal(vercel().env.key, "KTRADER_WIDGET_TOKEN")
-    assert.equal(vercel().env.value, token)
+    assert.equal(aws().parameter.Name, "/ktrader/web/KTRADER_WIDGET_TOKEN")
+    assert.equal(aws().parameter.Value, token)
     const code = clipboard()
     assert.deepEqual(JSON.parse(Buffer.from(code, "base64url").toString()), {
-      ...{ address: "https://ktrader-alpha.vercel.app", token, bypass },
+      ...{ address: "https://api.ktrader.app", token },
     })
-    for (const secret of [token, bypass, code]) {
+    for (const secret of [token, code]) {
       assert.ok(!said.includes(secret), "A password was printed.")
       assert.ok(!calls().includes(secret), "A password was an argument.")
     }
-
-    // New ones for the widgets leave the agents theirs, and Vercel's default with them.
     assert.equal(run("--widget", "--new").status, 0)
-    const { KTRADER_TOKEN, VERCEL_AUTOMATION_BYPASS_SECRET } = saved()
-    assert.deepEqual(
-      { KTRADER_TOKEN, VERCEL_AUTOMATION_BYPASS_SECRET },
-      { ...agents }
-    )
-    assert.deepEqual(Object.keys(vercel().bypasses), [
-      VERCEL_AUTOMATION_BYPASS_SECRET,
-      saved().KTRADER_WIDGET_BYPASS,
-    ])
-    assert.equal(vercel().main, undefined)
+    assert.notEqual(saved().KTRADER_WIDGET_TOKEN, token)
+    assert.equal(saved().KTRADER_TOKEN, agents)
   })
 
-  it("makes new ones for widgets that were set up before the agents", () => {
-    const { run, saved, vercel, clipboard } = bench()
-    run("--widget")
-    const { status, said } = run("--widget", "--new")
-    assert.equal(status, 0, said)
-    const { KTRADER_WIDGET_BYPASS: bypass } = saved()
-    assert.deepEqual(Object.keys(vercel().bypasses), [bypass])
-    const { bypass: copied } = JSON.parse(
-      Buffer.from(clipboard(), "base64url").toString()
-    )
-    assert.equal(copied, bypass)
-  })
-
-  it("prints no password of the agents when a run for the widgets fails", () => {
-    const { run, saved, breaks } = bench()
-    run()
-    breaks(true)
-    const { status, said } = run("--widget")
+  it("says so when a machine does not come back, and goes on in the next run", () => {
+    const { run, saved, set, aws } = bench({ breaks: true })
+    const { status, said } = run()
     assert.equal(status, 1)
-    assert.match(said, /The build of \[password\] \[password\] failed/)
-    assert.ok(!said.includes(saved().VERCEL_AUTOMATION_BYPASS_SECRET))
+    assert.match(said, /did not restart as it should: Failed/)
+    const { KTRADER_TOKEN: token } = saved()
+    set({ breaks: false })
+    assert.equal(run().status, 0)
+    assert.equal(aws().live, token)
+  })
+
+  it("writes nothing when nobody is signed in", () => {
+    const { root, run } = bench({ isSignedOut: true })
+    const { status, said } = run()
+    assert.equal(status, 1)
+    assert.match(said, /aws login --profile ktrader --region us-east-2/)
+    assert.ok(!existsSync(join(root, ".env.local")))
   })
 
   it("does nothing where Git would take the file", () => {
-    const { run, vercel } = bench({ ignores: false })
+    const { run, aws } = bench({ ignores: false })
     const { status, said } = run()
     assert.equal(status, 1)
     assert.match(said, /does not ignore/)
-    assert.deepEqual(vercel().bypasses, {})
+    assert.equal(aws().parameter, undefined)
   })
 
-  it("prints no password when Vercel refuses, and has it saved", () => {
+  it("prints no password when AWS refuses, and has it saved", () => {
     const { run, saved } = bench({ refuses: true })
     const { status, said } = run()
     assert.equal(status, 1)

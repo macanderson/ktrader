@@ -54,6 +54,7 @@ import {
   toPage,
 } from "./paging"
 import { payoutsOf } from "./payouts"
+import { accountOf, ensureUser } from "./row-owner"
 import { chunks, incoming, omit, ROWS_AT_ONCE } from "./rows"
 import { botIdOfRow, inShapeOfToday, isOfBot, planOfRun } from "./run-rows"
 import {
@@ -67,22 +68,8 @@ import {
   savedRules,
   settings,
   trials,
-  users,
 } from "./schema"
 import type { Viewer } from "./viewer"
-
-/** Undefined leaves it to the database, which knows only one account without a name: the owner's. */
-const accountOf = (viewer: Viewer): string | undefined =>
-  "accountId" in viewer && typeof viewer.accountId === "string"
-    ? viewer.accountId
-    : undefined
-
-/** The first thing somebody saves creates their row. Whoever has an account got theirs with it. */
-async function ensureUser(db: Db, viewer: Viewer): Promise<void> {
-  if (accountOf(viewer) !== undefined) return
-  const { userId, role } = viewer
-  await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
-}
 
 // Settings
 

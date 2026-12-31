@@ -246,6 +246,23 @@ const PLATFORM_ROWS = {
     payout: "4000",
     settled_ts: TS,
   },
+  experiments: {
+    user_id: "'a'",
+    id: "'sample-exit-65'",
+    title: "'T'",
+    question: "'Q'",
+    hypothesis: "'H'",
+    subject: "'sample-rule'",
+    variation: "'{}'",
+    data: "'{}'",
+    fingerprint: "'f'",
+    status: "'planned'",
+    verdict: "null",
+    result: "null",
+    links: "'{}'",
+    created_ts: TS,
+    updated_ts: TS,
+  },
 } satisfies Record<string, Row>
 type PlatformTable = keyof typeof PLATFORM_ROWS
 const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
@@ -348,6 +365,12 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   ],
   trading_connections_state: ["trading_connections", { state: "'gone'" }],
   trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
+  experiments_id: ["experiments", { id: "'Sample exit'" }],
+  experiments_subject: ["experiments", { subject: "'sample-'" }],
+  experiments_status: ["experiments", { status: "'finished'" }],
+  experiments_verdict: ["experiments", { verdict: "'wins'" }],
+  // Done, and the row has neither a verdict nor a result.
+  experiments_done: ["experiments", { status: "'done'" }],
 }
 
 let test: TestDatabase

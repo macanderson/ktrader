@@ -31,6 +31,8 @@ const CHANGES = [
   "strategy_restore",
   "backtest_look",
   "candidate_write",
+  "experiment_register",
+  "experiment_record_result",
   "coding_start",
   "coding_send",
   "coding_stop",

@@ -132,6 +132,12 @@ export interface ExitPlan {
   target: number | null
   /** Sell once it is down this many cents. */
   stop: number | null
+  /**
+   * Sell everything once the best bid for the side held is at or below this many cents,
+   * whatever was paid. The one way out that a rule that buys in turns can have: such a rule
+   * then buys nothing more on that market. Left out, there is no such line.
+   */
+  stopLine?: number
   /** Sell after this many seconds. */
   after: number | null
   /** Sell this many seconds before the close, so the final result never matters. */
@@ -170,13 +176,18 @@ export interface Rule {
    * Then `maxEntries` counts the orders sent, filled or not, and `cooldown` counts
    * from the turn that sent one: turns within it are left out (`turnPause`). For a
    * rule with `bidFirst` both count only the turns that bought something. Left
-   * out, the rule makes one trade after the other.
+   * out, the rule makes one trade after the other. Such a rule holds to the result,
+   * or sells everything at `exit.stopLine` and is then done with that market.
    */
   every?: number
 }
 
 /** Whether whatever this rule buys is held until its result comes. */
-export const holdsToResult = ({
+export const holdsToResult = ({ exit }: Pick<Rule, "exit">): boolean =>
+  leavesOnlyAtLine({ exit }) && exit.stopLine === undefined
+
+/** Whether the stop line is the only way out before the result that this rule has, if it has that. */
+export const leavesOnlyAtLine = ({
   exit: { target, stop, after, beforeClose, onReversal },
 }: Pick<Rule, "exit">): boolean =>
   [target, stop, after, beforeClose].every((way) => way === null) && !onReversal

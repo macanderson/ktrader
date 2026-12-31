@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -179,5 +182,98 @@ func TestMoreThanAHundredGamesAreAskedInSeveralRequests(t *testing.T) {
 	asked := fake.requests("/live_data/batch")
 	if len(asked) != 3 || strings.Contains(strings.Join(asked, " "), "game-117") {
 		t.Fatalf("the next round took %d requests, want 3 without the refused game", len(asked))
+	}
+}
+
+// A score is remembered as written only when the disk has it. Remembered before, a write
+// that failed would lose that version for good: a final score never changes again.
+func TestLiveDataThatDidNotReachTheDiskIsWrittenTheNextTime(t *testing.T) {
+	fake, _ := exchange(t)
+	c := newClock()
+	now := c.now()
+	fake.stones = []thing{stone(t, "game-in-play", now.Add(-time.Hour), now.Add(2*time.Hour))}
+	final := madeUp(t, "live_data", "milestone_id", "game-in-play")
+	fake.live["game-in-play"] = final
+	dir := t.TempDir()
+	r := start(t, fake, dir, c)
+	games := &live{r: r, fast: 10 * time.Second, slow: 5 * time.Minute, games: map[string]*game{}}
+	r.seen = games.see
+	if err := games.fill(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The disk is gone for one round: the folder for files is below a file.
+	blocked := filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.out.rotate(0, true); err != nil {
+		t.Fatal(err)
+	}
+	r.out.dir = filepath.Join(blocked, "below")
+	if err := games.round(t.Context()); err == nil {
+		t.Fatal("the line could not be written and the round says nothing")
+	}
+	if pages, lines := r.pages.Load(), r.lines.Load(); lines != 1 || pages != 1 {
+		t.Fatalf("counted %d pages and %d lines: only the milestone of fill is on the disk", pages, lines)
+	}
+	r.out.dir = dir
+	c.pass(11 * time.Second)
+	if err := games.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveLines(t, dir); !slices.Equal(got, []string{final}) {
+		t.Fatalf("after the disk came back the live data has these lines, want the one score: %q", got)
+	}
+	c.pass(11 * time.Second)
+	if err := games.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveLines(t, dir); len(got) != 1 {
+		t.Fatalf("the same score was written again: %q", got)
+	}
+}
+
+// What an answer of live data holds beside its list is kept once, and again when it differs.
+func TestWhatLiveDataHoldsBesideItsListIsKeptWhenItChanges(t *testing.T) {
+	fake := newFakeKalshi(t)
+	c := newClock()
+	now := c.now()
+	beside := `"field_of_tomorrow":1`
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fmt.Fprintf(w, `{"live_datas":[{"milestone_id":"game-in-play","details":{"home_points":14}}],%s}`, beside)
+	})
+	dir := t.TempDir()
+	r := start(t, fake, dir, c)
+	games := &live{r: r, fast: 10 * time.Second, slow: 5 * time.Minute, games: map[string]*game{}}
+	games.see("milestone", []byte(stone(t, "game-in-play", now.Add(-time.Hour), now.Add(2*time.Hour)).raw))
+	kept := func() []string {
+		var out []string
+		for _, w := range readFiles(t, dir) {
+			if w.Event == "unlisted" {
+				out = append(out, w.whole)
+			}
+		}
+		return out
+	}
+	for range 3 {
+		if err := games.round(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c.pass(11 * time.Second)
+	}
+	first := `{"type":"tape","event":"unlisted","list":"live","path":"/live_data/batch","query":"","fields":{"field_of_tomorrow":1}}`
+	if got := kept(); !slices.Equal(got, []string{first}) {
+		t.Fatalf("three answers with the same field beside the list: %q, want one line %q", got, first)
+	}
+	fake.mu.Lock()
+	beside = `"field_of_tomorrow":2`
+	fake.mu.Unlock()
+	if err := games.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept(); len(got) != 2 || !strings.Contains(got[1], `"field_of_tomorrow":2`) {
+		t.Fatalf("the field changed: %q", got)
 	}
 }

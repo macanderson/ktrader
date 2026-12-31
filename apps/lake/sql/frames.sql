@@ -1,14 +1,16 @@
 -- frames: every non-empty raw line, parsed once and sent to exactly one table.
 -- Run this file first, then any `<table>.sql`. README.md has the contract of `raw_lines`.
 --
--- Parts: 1 getters (one per kind of value), 2 `extra`, 3 the alarm for new fields, 4 the view.
+-- Parts: 1 getters (one per kind of value), 2 `extra`, 3 the alarm for new fields,
+-- 4 numbers that `extra` could not give back, 5 the view.
 --
 -- A getter returns NULL (or '', 0, [] for a column that is never NULL) unless the column gives
 -- the field back exactly. `lake_extra` then keeps every field whose column is NULL or default.
 -- So no file lists a field's kind twice, and nothing a column cannot hold is lost.
 --
 -- Trap: JSONExtractKeysAndValuesRaw is not raw. It writes each value anew: `1.50` becomes `1.5`,
--- `\u00e9` becomes `é`. Values stay equal, texts do not. Only `body` holds a frame's own text.
+-- `\u00e9` becomes `é`. Values stay equal, texts do not, and a number that would not stay equal
+-- sends its frame to `notes` (part 4). Only `body` holds a frame's own text.
 
 -- 1 Getters. `fields` is Array(Tuple(name, value as JSON)).
 
@@ -29,7 +31,8 @@ CREATE OR REPLACE FUNCTION lake_bool AS (fields, name) ->
     CAST(multiIf(lake_raw(fields, name) = 'true', 1, lake_raw(fields, name) = 'false', 0, NULL) AS Nullable(Bool));
 
 -- A JSON number that is a double at its source (the funding rate). JSONExtractFloat rounds
--- correctly; toFloat64OrNull does not unless precise_float_parsing is set.
+-- correctly whatever the session says; toFloat64OrNull does so only while
+-- `precise_float_parsing` is on (the default of 26.12), so the test runs with it off.
 CREATE OR REPLACE FUNCTION lake_float AS (fields, name) ->
     if(match(lake_raw(fields, name), '^-?[0-9]'), JSONExtractFloat(lake_raw(fields, name)), NULL);
 
@@ -46,9 +49,16 @@ CREATE OR REPLACE FUNCTION lake_decimal4 AS (fields, name) ->
 CREATE OR REPLACE FUNCTION lake_decimal6 AS (fields, name) ->
     if(toDecimalString(toDecimal128OrNull(lake_unquoted(fields, name), 6), 6) = lake_unquoted(fields, name),
         toDecimal128OrNull(lake_unquoted(fields, name), 6), NULL);
-CREATE OR REPLACE FUNCTION lake_decimal8 AS (fields, name) ->
-    if(toDecimalString(toDecimal128OrNull(lake_unquoted(fields, name), 8), 8) = lake_unquoted(fields, name),
+
+-- An index value: text with as many decimals as its source likes ("68000.12"), so no column
+-- gives the text back. The column holds the number when it is equal to the text's: digits, at
+-- most eight decimals that are not 0, no exponent. Otherwise NULL, never a cut number. The
+-- text itself is in `body`.
+CREATE OR REPLACE FUNCTION lake_number8 AS (fields, name) ->
+    if(match(lake_unquoted(fields, name), '^-?[0-9]+(\\.[0-9]{1,8}0*)?$'),
         toDecimal128OrNull(lake_unquoted(fields, name), 8), NULL);
+
+CREATE OR REPLACE FUNCTION lake_has AS (fields, name) -> arrayExists(f -> f.1 = name, fields);
 
 -- A field that is an object, as its own `fields`. [] when it is missing or something else.
 CREATE OR REPLACE FUNCTION lake_object AS (fields, name) ->
@@ -79,6 +89,7 @@ CREATE OR REPLACE FUNCTION lake_extra AS (top, top_taken, fields, taken) ->
 -- 3 The alarm. Names in `extra` that no one expects there: `x` for a field of `msg`, `_frame.x`
 -- for one around it. Expected are the fields that Kalshi documents and the table has no column for.
 -- Anything else is new, or has a form its column cannot hold, and somebody has to look.
+-- `life`, `index_1s` and `index_5hz` expect nothing: what they have no column for is in `body`.
 
 CREATE OR REPLACE FUNCTION lake_extra_names AS (extra) ->
     arrayConcat(
@@ -88,16 +99,52 @@ CREATE OR REPLACE FUNCTION lake_extra_names AS (extra) ->
 CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
     arrayFilter(k -> NOT has(map(
         'book_changes', ['ts', 'client_order_id', 'subaccount'],
-        'book_full', [],
+        -- `_frame.id`: a full book that answers the tape's hourly `get_snapshot` carries the command's id.
+        'book_full', ['_frame.id'],
         'trades', ['ts'],
         'quotes', ['ts', 'time', '_frame.sid', '_frame.seq'],
         'perp_changes', ['ts', 'last_update_reason', 'client_order_id', 'subaccount', 'subaccount_type'],
         'perp_full', ['_frame.id'],
         'perp_trades', [],
-        'perp_quotes', ['time', '_frame.sid', '_frame.seq']
+        'perp_quotes', ['time', '_frame.sid', '_frame.seq'],
+        'life', [],
+        'index_1s', [],
+        'index_5hz', []
     )[table_name], k), lake_extra_names(extra));
 
--- 4 The view. `goes_to` is the only place that decides which table a line belongs to, so a
+-- 4 Numbers that `extra` could not give back. `extra` is built from JSONExtractKeysAndValuesRaw,
+-- which reads a JSON number as Int64, UInt64 or a double and writes it anew. So a number with
+-- more digits than a double holds comes back rounded, one below the smallest double as 0, an
+-- integer past 64 bits as a text, and `-0` as `0` (`-0.0` too, inside a list).
+-- `lake_number_kept` is 1 for a number that comes back equal.
+-- `lake_number_form` is a number's value as text, the same for `1.50`, `1.5` and `15e-1`.
+
+CREATE OR REPLACE FUNCTION lake_number_form3 AS (negative, digits, power) ->
+    if(digits = '', '0', concat(if(negative, '-', ''), replaceRegexpOne(digits, '0+$', ''), 'e',
+        toString(power + length(digits) - length(replaceRegexpOne(digits, '0+$', '')))));
+-- `parts` is [digits before the point, digits after it, exponent].
+CREATE OR REPLACE FUNCTION lake_number_form2 AS (negative, parts) ->
+    lake_number_form3(negative, replaceRegexpOne(concat(parts[1], parts[2]), '^0+', ''),
+        toInt64OrZero(replaceOne(parts[3], '+', '')) - length(parts[2]));
+CREATE OR REPLACE FUNCTION lake_number_form AS (number) ->
+    lake_number_form2(startsWith(number, '-'),
+        extractGroups(number, '^-?([0-9]*)\\.?([0-9]*)(?:[eE]([-+]?[0-9]+))?$'));
+CREATE OR REPLACE FUNCTION lake_number_kept AS (number) ->
+    if(match(number, '^-?[0-9]+$'),
+        number != '-0' AND (toInt64OrNull(number) IS NOT NULL OR toUInt64OrNull(number) IS NOT NULL),
+        isFinite(JSONExtractFloat(number)) AND NOT match(number, '^-0\\.?0*([eE]|$)')
+            AND lake_number_form(number) = lake_number_form(toString(JSONExtractFloat(number))));
+-- 1 when a frame has a number outside its texts that would not come back equal. The first
+-- `match` is the cheap way out for nearly every frame: such a number has an exponent, or 17
+-- digits and points in a row (16 digits and a point round to a double, 20 digits pass UInt64),
+-- or is a zero with a minus.
+CREATE OR REPLACE FUNCTION lake_inexact AS (body) ->
+    match(body, '[0-9.]{17}|[0-9][eE][-+]?[0-9]+[\\s,}\\]]|-0\\.?0*[\\s,}\\]]')
+    AND arrayExists(number -> NOT lake_number_kept(number),
+        extractAll(replaceRegexpAll(body, '"(?:[^"\\\\]|\\\\.)*"', '""'),
+            '-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?'));
+
+-- 5 The view. `goes_to` is the only place that decides which table a line belongs to, so a
 -- line is in one table and in one only, and a stream feeds only the tables that README.md
 -- lists for it. The loader's count of lines against rows relies on both.
 
@@ -141,7 +188,11 @@ SELECT
         stream IN ('life', 'life-combos', 'life-cover') AND type IN ('market_lifecycle_v2',
             'multivariate_market_lifecycle', 'cover_market_lifecycle', 'event_lifecycle',
             'milestone_updated', 'event_fee_update', 'event_finalized'), 'life',
-        'notes') AS goes_to
+        'notes') AS table_of,
+    -- A table without `body` gives a frame back from its columns and `extra` alone. A frame with
+    -- a number that `extra` could not give back (part 4) goes to `notes` whole instead.
+    table_of NOT IN ('notes', 'life', 'index_1s', 'index_5hz') AND lake_inexact(body) AS inexact,
+    if(inexact, 'notes', table_of) AS goes_to
 FROM
 (
     -- The types of the contract, whatever the loader read the lines with: `_path` of `file()`

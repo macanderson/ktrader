@@ -4,3 +4,9 @@
 
 1893456000003000009	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000293,"sid":1,"seq":3,"msg":{"index_id":"MADEUP_RTI","value_usd":"123.4","source_ts_ms":"late","received_at":1893456000292,"new_tomorrow":0}}
 
+1893456000004000012	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000493,"sid":1,"seq":4,"msg":{"index_id":"MADEUP_RTI","value_usd":"65000.123456789999","source_ts_ms":1893456000491,"received_at":1893456000492}}
+
+1893456000005000015	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000693,"sid":1,"seq":5,"msg":{"index_id":"MADEUP_RTI","value_usd":"1.5e-9","source_ts_ms":1893456000691,"received_at":1893456000692}}
+
+1893456000006000018	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000893,"sid":1,"seq":6,"msg":{"index_id":"MADEUP_RTI","value_usd":68000.12,"source_ts_ms":1893456000891,"received_at":1893456000892}}
+

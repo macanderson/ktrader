@@ -75,11 +75,10 @@ func writesProfitWithItsSign(micros: Int, full: String, short: String) {
 }
 
 @Test func takesASetupCode() throws {
-  let made = #"{"address":"https://ktrader.test","token":"a?>made-up","bypass":"b"}"#
+  let made = #"{"address":"https://ktrader.test","token":"a?>made-up"}"#
   let access = try #require(Access(setupCode: "  \(code(made))\n"))
   #expect(access.address.host() == "ktrader.test")
   #expect(access.token == "a?>made-up")
-  #expect(access.bypass == "b")
 }
 
 @Test(arguments: [

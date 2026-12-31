@@ -32,10 +32,12 @@ import { detail, plan, ruleDetails } from "./change-words"
 const refsOf = (names: readonly string[]): StrategyRef[] =>
   names.filter(isStrategyRef)
 
-/** Every change but those that `candidates.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
+/** Every change but those that `candidates.ts`, `experiments.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
 export const changes: Omit<
   Changes,
   | "candidate_write"
+  | "experiment_register"
+  | "experiment_record_result"
   | keyof typeof botListChanges
   | Extract<keyof Changes, `coding_${string}`>
 > = {

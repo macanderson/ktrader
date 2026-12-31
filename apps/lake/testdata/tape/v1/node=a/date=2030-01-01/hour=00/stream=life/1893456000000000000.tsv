@@ -28,3 +28,13 @@
 
 1893456000015000045	{"type":"life_weather","sending_ts_ms":1893456000053,"sid":13,"seq":14,"msg":{"sky":"clear"}}
 
+1893456000016000048	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000054,"sid":13,"seq":15,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","event_type":"settled","settlement_value":"0.50","result":7,"open_ts":"12","close_ts":1.5}}
+
+1893456000017000051	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000055,"sid":13,"seq":16,"msg":{"market_ticker":"KXMADEUP-30JAN01-T3","event_type":"metadata_updated","floor_strike":0.12345678901234567890123}}
+
+1893456000018000054	{"type":"milestone_updated","sending_ts_ms":1893456000056,"sid":13,"seq":17,"msg":"none"}
+
+1893456000019000057	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000057,"sid":13,"seq":18,"msg":{"market_ticker":"KXMADEUP-30JAN01-T4","event_type":"created","additional_metadata":{"title":"Made-up","event_ticker":5}}}
+
+1893456000020000060	{"type":"market_lifecycle_v2","sending_ts_ms":"soon","sid":13,"seq":19,"msg":{"market_ticker":"KXMADEUP-30JAN01-T4","event_type":"created","additional_metadata":null}}
+
