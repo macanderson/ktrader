@@ -40,6 +40,7 @@ import {
   settingsNow,
   SIZING_FIELDS,
   SIZING_KINDS,
+  worthLabel,
   worthOf,
 } from "./money"
 import { NextTrades } from "./next-trade"
@@ -335,13 +336,7 @@ export function ChangeSettings({
                   reading.status?.edge?.share
                 )}
                 rule={rule}
-                first={
-                  isNew
-                    ? "The new account"
-                    : known === null
-                      ? "An account of"
-                      : "The account now"
-                }
+                first={isNew ? "The new account" : worthLabel(reading)}
               />
             </div>
           )}

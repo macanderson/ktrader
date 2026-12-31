@@ -30,6 +30,10 @@ import {
   REAL_MONEY,
   SHARE_NAMES,
 } from "@ktrader/core/money"
+import {
+  predictionsBalance,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
 import { CONTRACT, DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import { cents, dollars, odds } from "@ktrader/ui/lib/format"
 
@@ -313,6 +317,24 @@ export function worthOf({
   const worth = status.worth ?? accountValue(status.cash, status.positions)
   // An account at Kalshi that the bot has not read yet looks empty here. So nothing is no size to work from.
   return side === "real" && worth <= 0 ? null : worth
+}
+
+/**
+ * How the page names that sum. It is the account only when it is all of it: the bot
+ * works its stakes out from less while it can't use a part of the balance yet.
+ */
+export function worthLabel(
+  reading: Pick<BotReading, "side" | "status" | "control">
+): string {
+  const worth = worthOf(reading)
+  if (worth === null) return "An account of"
+  const { status } = reading
+  if (status === null) return "The account now"
+  if (sharedCapital(status)) return "Its share now"
+  const balance = predictionsBalance(status)
+  return balance === null || balance - worth >= DOLLAR / 100
+    ? "What the bot can use now"
+    : "The account now"
 }
 
 /** One line of the example: an account of some size, and what the settings make of the example there. */

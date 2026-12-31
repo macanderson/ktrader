@@ -1082,18 +1082,18 @@ describe("what an action will do", () => {
 describe("cash that the bot cannot use", () => {
   it("is named with its sum and the reason", () => {
     expect(elsewhereWords({ cashElsewhere: 25_500_000 })).toBe(
-      "Another $25.50 is in your Kalshi predictions account, in a part that does not pay for these contracts. The bot can't use it there."
+      "The bot can't use $25.50 of your balance yet: Kalshi keeps it ready for other contracts."
     )
   })
 
   it("says that the bot moves it, or why it does not, for a bot that can", () => {
     const there = { cashElsewhere: 25_500_000, movesCash: true }
-    const words =
-      "Another $25.50 is in your Kalshi predictions account, in a part that does not pay for these contracts."
-    expect(elsewhereWords(there)).toBe(`${words} The bot is moving it.`)
+    expect(elsewhereWords(there)).toBe(
+      "The bot is getting $25.50 of your balance ready for its contracts."
+    )
     const cashStuck = "The bot moves it once it trades."
     expect(elsewhereWords({ ...there, cashStuck })).toBe(
-      `${words} The bot can't use it there. ${cashStuck}`
+      `The bot can't use $25.50 of your balance yet: Kalshi keeps it ready for other contracts. ${cashStuck}`
     )
   })
 

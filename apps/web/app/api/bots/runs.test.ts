@@ -1,5 +1,5 @@
 /** The profit and loss of one run, the list of bots and the runs of a version, from a real database. */
-import { planFor } from "@ktrader/core"
+import { type BotStatusDetails, planFor } from "@ktrader/core"
 import { addBot, putAway } from "@ktrader/core/bots/list"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { bodyHash, findVersion } from "@ktrader/core/strategy/catalog"
@@ -378,16 +378,46 @@ describe("the list of bots", () => {
         bots
       )
     )
-    const says = (id: string, used: number, ts: number, all: number) =>
+    const listed = [{ subaccount: 0, cash: 0, cashElsewhere: 0 }]
+    const says = (
+      id: string,
+      used: number,
+      ts: number,
+      all: number,
+      more: Partial<BotStatusDetails> = {}
+    ) =>
       writeBotStatus(tools.store, ownerOfBot(OWNER, of(id)), {
         ...{ ...botStatus("live"), listed: true, heartbeatTs: ts },
-        accounts: { used, usable: null, isBound: false },
+        accounts: { used, usable: listed, isBound: false },
         capital: { all: all * DOLLAR, of: 1, whole: 2 },
+        ...more,
       })
     await says("real", 0, NOW - 2_000, 490)
     await says("b00001", 0, NOW - 1_000, 500)
     await says("b00002", 3, NOW - 3_000, 200)
     expect((await view()).capital).toBe(700 * DOLLAR)
+    // Cash on Kalshi's other exchanges is part of the balance.
+    await says("b00001", 0, NOW - 1_000, 500, { cashElsewhere: 60 * DOLLAR })
+    expect((await view()).capital).toBe(760 * DOLLAR)
+    // A sum without an account that nobody knows yet would be too small.
+    const accounts = { used: 3, usable: null, isBound: false }
+    await says("b00002", 3, NOW - 500, 200, { accounts })
+    expect((await view()).capital).toBeNull()
+  })
+
+  it("says the whole predictions balance for a bot that has all of it, and its part for one that shares", async () => {
+    const real = ownerOfBot(OWNER, { id: "real", side: "real" })
+    const says = (of: number) =>
+      writeBotStatus(tools.store, real, {
+        ...botStatus("live"),
+        ...{ listed: true, cash: 300 * DOLLAR, positions: [] },
+        ...{ worth: 300 * DOLLAR, cashElsewhere: 194 * DOLLAR },
+        capital: { all: 600 * DOLLAR, of, whole: 2 },
+      })
+    await says(2)
+    expect((await view()).bots[0]?.account).toBe(494 * DOLLAR)
+    await says(1)
+    expect((await view()).bots[0]?.account).toBe(300 * DOLLAR)
   })
 
   it("still has the bots when the database does not answer", async () => {
