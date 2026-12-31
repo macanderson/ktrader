@@ -50,6 +50,11 @@ export interface IndexEstimator {
   /** Null when nothing fresh is known. */
   read(now: number): IndexReading | null
   /**
+   * The estimate whatever the official index says, for a reader that keeps the two apart
+   * and chooses itself (`coin-price.ts`). Null without a fresh exchange.
+   */
+  estimate(now: number): IndexReading | null
+  /**
    * This device's clock was set back, so nobody knows how old the last prices are.
    * They no longer count. What was learned about the exchanges stays.
    */
@@ -135,7 +140,7 @@ export function createIndexEstimator({
     )
   }
 
-  function estimate(now: number) {
+  function fromExchanges(now: number) {
     const fresh = freshPrices(now)
     const fastest = Math.min(...fresh.map((one) => one.delay))
     const current = fresh.filter((one) => one.delay - fastest <= LATE_MS)
@@ -154,6 +159,23 @@ export function createIndexEstimator({
       used: kept.map((one) => one.id),
       disagreement:
         prices.length > 1 ? Math.max(...prices) - Math.min(...prices) : null,
+    }
+  }
+
+  function estimate(now: number): IndexReading | null {
+    const ours = fromExchanges(now)
+    if (!ours) return null
+    const { confidence, note } = trust(ours.value, ours.disagreement, dollars)
+    return {
+      ts: ours.ts,
+      value: rounded(ours.value),
+      source: "estimate",
+      venues: confidence === "poor" ? 1 : ours.used.length,
+      used: ours.used,
+      disagreement: orNull(ours.disagreement),
+      drift: null,
+      confidence,
+      note,
     }
   }
 
@@ -192,7 +214,7 @@ export function createIndexEstimator({
         if (quote && seenTs - quote.seenTs <= QUOTE_MS)
           learn(lessons, seenTs, middle(quote), tick.value, 1 / 60)
 
-      const ours = estimate(seenTs)
+      const ours = fromExchanges(seenTs)
       if (!ours) return
       const gap = ours.value - tick.value
       drift =
@@ -216,21 +238,20 @@ export function createIndexEstimator({
       for (const venue of venues.values()) venue.quote = null
     },
 
+    estimate,
+
     read(now) {
-      const ours = estimate(now)
-      const check = {
-        used: ours?.used ?? [],
-        disagreement: orNull(ours?.disagreement ?? null),
-      }
       if (official && now - official.seenTs <= OFFICIAL_MS) {
         const { ts, value } = official
+        const ours = fromExchanges(now)
         const gap = ours ? drift : null
         const isOff = gap !== null && Math.abs(gap) > DRIFT_LIMIT * value
         return {
           ts,
           value,
           source: "official",
-          ...check,
+          used: ours?.used ?? [],
+          disagreement: orNull(ours?.disagreement ?? null),
           drift: orNull(gap),
           confidence: isOff ? "fair" : "good",
           note: isOff
@@ -238,18 +259,7 @@ export function createIndexEstimator({
             : null,
         }
       }
-      if (!ours) return null
-      const { confidence, note } = trust(ours.value, ours.disagreement, dollars)
-      return {
-        ts: ours.ts,
-        value: rounded(ours.value),
-        source: "estimate",
-        venues: confidence === "poor" ? 1 : ours.used.length,
-        ...check,
-        drift: null,
-        confidence,
-        note,
-      }
+      return estimate(now)
     },
   }
 }
