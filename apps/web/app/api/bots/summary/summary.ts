@@ -46,7 +46,8 @@ export interface BotSummary {
   trouble: boolean
   /** Null while the database does not answer. */
   made: Made | null
-  open: OpenProfit
+  /** Null when nobody can tell what it holds. */
+  open: OpenProfit | null
 }
 
 export interface SideSummary {
@@ -54,7 +55,8 @@ export interface SideSummary {
   /** How many of them trade right now. */
   trading: number
   made: Made | null
-  open: OpenProfit
+  /** Null when that of one of its bots is: a sum without it would be wrong. */
+  open: OpenProfit | null
 }
 
 export interface BotsSummary {
@@ -68,10 +70,14 @@ export interface BotsSummary {
 
 /** Kalshi takes no more in one question. */
 const MOST_TICKERS = 100
+/** For all tries together. The widgets wait 25 seconds for the whole answer. */
+const PRICES_WITHIN_MS = 8_000
 const NO_PRICES =
   "Kalshi did not send the prices of the open trades. Try again in a moment."
 const LIST_DOWN =
   "The list of your bots cannot be read right now, so only the first two are here."
+const holdingsDown = (names: readonly string[]): string =>
+  `The open trades of ${names.join(", ")} cannot be read right now. Try again in a moment.`
 const SIDES: readonly BotSide[] = ["real", "paper"]
 
 type Rest = Pick<KalshiRest, "markets">
@@ -124,8 +130,9 @@ async function pricesOf(
     (_, at) => tickers.slice(at * MOST_TICKERS, (at + 1) * MOST_TICKERS)
   )
   try {
+    const signal = AbortSignal.timeout(PRICES_WITHIN_MS)
     const rows = await Promise.all(
-      pages.map((page) => rest.markets({ tickers: page }))
+      pages.map((page) => rest.markets({ tickers: page }, signal))
     )
     return new Map(
       rows
@@ -146,8 +153,10 @@ const madeOf = (groups: Iterable<readonly LegTally[]>, now: number): Made => {
   return { today: today.pnl, week: week.pnl, all: all.pnl }
 }
 
-const together = (parts: readonly OpenProfit[]): OpenProfit => {
-  const known = parts.filter(({ trades }) => trades > 0)
+const together = (parts: readonly (OpenProfit | null)[]): OpenProfit | null => {
+  const read = parts.flatMap((one) => one ?? [])
+  if (read.length < parts.length) return null
+  const known = read.filter(({ trades }) => trades > 0)
   const priced = known.flatMap(({ pnl }) => (pnl === null ? [] : [pnl]))
   return {
     trades: known.reduce((sum, { trades }) => sum + trades, 0),
@@ -169,7 +178,8 @@ export async function readBotsSummary(
   const now = tools.now()
   const [list, tallies] = await Promise.all([
     readBotList(store, viewer).then(
-      (saved) => saved?.bots ?? OLD_BOTS,
+      // Null when the list is damaged: then it names no bots.
+      (saved) => saved?.bots ?? null,
       (error: unknown) => {
         logError("reading the list of bots", error)
         return null
@@ -189,24 +199,37 @@ export async function readBotsSummary(
       const over = new Set(
         own.flatMap(({ ticker, result }) => (result === null ? [] : [ticker]))
       )
-      const held: Position[] = botsPositions(reading.status).filter(
+      const { status, statusUnreachable } = reading
+      const held: Position[] = botsPositions(status).filter(
         ({ ticker, qty }) => qty !== 0 && !over.has(ticker)
       )
-      return { bot, reading, own, held }
+      // A damaged status reads as none at all, but whoever traded has written one.
+      const isUnknown = statusUnreachable || (status === null && own.length > 0)
+      // The demo exchange has prices of its own, and `rest` asks the real one.
+      const isPriced = status?.mode !== "demo"
+      return { bot, reading, own, held, isUnknown, isPriced }
     })
   )
   const tickers = [
-    ...new Set(read.flatMap(({ held }) => held.map(({ ticker }) => ticker))),
+    ...new Set(
+      read.flatMap(({ held, isPriced }) =>
+        isPriced ? held.map(({ ticker }) => ticker) : []
+      )
+    ),
   ]
   const prices = await pricesOf(rest, tickers, now)
   const bots = read
-    .map(({ bot, reading, own, held }): BotSummary => {
+    .map(({ bot, reading, own, held, isUnknown, isPriced }): BotSummary => {
       const { word, dot, trouble } = botWord(reading, now)
       return {
         ...{ id: bot.id, name: bot.name, side: bot.side, word, trouble },
         isTrading: dot === "live",
         made: byBot && madeOf([own], now),
-        open: openProfit(held, (ticker) => prices?.get(ticker) ?? null),
+        open: isUnknown
+          ? null
+          : openProfit(held, (ticker) =>
+              isPriced ? (prices?.get(ticker) ?? null) : null
+            ),
       }
     })
     .sort((a, b) => SIDES.indexOf(a.side) - SIDES.indexOf(b.side))
@@ -219,6 +242,7 @@ export async function readBotsSummary(
       open: together(own.map(({ open }) => open)),
     }
   }
+  const unknown = bots.flatMap(({ name, open }) => (open ? [] : [name]))
   return {
     ok: true,
     value: {
@@ -228,6 +252,7 @@ export async function readBotsSummary(
       problems: [
         ...(list === null ? [LIST_DOWN] : []),
         ...(typeof tallies === "string" ? [tallies] : []),
+        ...(unknown.length > 0 ? [holdingsDown(unknown)] : []),
         ...(prices === null ? [NO_PRICES] : []),
       ],
     },

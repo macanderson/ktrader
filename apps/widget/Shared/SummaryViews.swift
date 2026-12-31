@@ -18,16 +18,28 @@ struct AmountText: View {
   }
 }
 
-/// What the open trades would bring now. A word where there is no number.
+/// What the open trades would bring now. A word where there is no number, and a mark beside one
+/// that leaves out a trade without a price.
 struct OpenText: View {
-  let open: Summary.Open
+  let open: Summary.Open?
   var size = Amount.Size.full
 
   var body: some View {
+    if let open { known(open) } else { AmountText(micros: nil) }
+  }
+
+  @ViewBuilder private func known(_ open: Summary.Open) -> some View {
     if open.trades == 0 {
       Text("None").foregroundStyle(Color.quiet).lineLimit(1).minimumScaleFactor(0.6)
     } else if open.pnl == nil {
       Text("No price").foregroundStyle(Color.quiet).lineLimit(1).minimumScaleFactor(0.6)
+    } else if open.unpriced > 0 {
+      HStack(spacing: 1) {
+        Image(systemName: "exclamationmark").imageScale(.small).foregroundStyle(Color.warn)
+        AmountText(micros: open.pnl, size: size)
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(Amount.spoken(open.pnl)), without \(open.unpriced) that has no price")
     } else {
       AmountText(micros: open.pnl, size: size)
     }
@@ -57,9 +69,9 @@ struct SmallTable: View {
         head("Real", .real)
         head("Paper", .paper)
       }
-      row("Today", \.today)
-      row("7 days", \.week)
-      row("All", \.all)
+      row("Today") { $0.today }
+      row("7 days") { $0.week }
+      row("All") { $0.all }
       GridRow {
         name("Open")
         OpenText(open: summary.sides.real.open, size: .short)
@@ -89,11 +101,11 @@ struct SmallTable: View {
       .gridColumnAlignment(.leading)
   }
 
-  private func row(_ title: String, _ part: KeyPath<Summary.Made, Int>) -> some View {
+  private func row(_ title: String, _ part: (Summary.Made) -> Int?) -> some View {
     GridRow {
       name(title)
-      AmountText(micros: summary.sides.real.made?[keyPath: part], size: .short)
-      AmountText(micros: summary.sides.paper.made?[keyPath: part], size: .short)
+      AmountText(micros: summary.sides.real.made.flatMap(part), size: .short)
+      AmountText(micros: summary.sides.paper.made.flatMap(part), size: .short)
     }
   }
 }
@@ -104,6 +116,7 @@ struct SideBlock: View {
   let money: Summary.Money
 
   private var side: Summary.Side { money == .real ? summary.sides.real : summary.sides.paper }
+  private var trades: Int { side.open?.trades ?? 0 }
 
   var body: some View {
     let standing = summary.standing(of: money)
@@ -120,7 +133,7 @@ struct SideBlock: View {
         cell("Today") { AmountText(micros: side.made?.today, size: .short) }
         cell("7 days") { AmountText(micros: side.made?.week, size: .short) }
         cell("All time") { AmountText(micros: side.made?.all, size: .short) }
-        cell(side.open.trades > 0 ? "Open now (\(side.open.trades))" : "Open now") {
+        cell(trades > 0 ? "Open now (\(trades))" : "Open now") {
           OpenText(open: side.open, size: .short)
         }
       }
@@ -188,17 +201,12 @@ struct ReadAt: View {
       if Calendar.newYork.isDate(summary.date, inSameDayAs: at) {
         Text(summary.date, format: .dateTime.hour().minute())
       } else {
-        Text(summary.date, format: .dateTime.month().day().hour().minute())
+        ViewThatFits(in: .horizontal) {
+          Text(summary.date, format: .dateTime.month().day().hour().minute())
+          Text(summary.date, format: .dateTime.month().day())
+        }
       }
     }
     .font(.system(size: 10)).foregroundStyle(Color.quiet).lineLimit(1).monospacedDigit()
   }
-}
-
-extension Calendar {
-  static let newYork: Calendar = {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
-    return calendar
-  }()
 }

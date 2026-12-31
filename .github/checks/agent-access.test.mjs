@@ -33,7 +33,8 @@ const body = () => JSON.parse(readFileSync(0, "utf8"))
 const [what, path] = args
 let answer = {}
 if (what === "api") {
-  if (path.startsWith("/v9/projects/")) answer = { id: "prj_1", protectionBypass: state.bypasses }
+  if (path.startsWith("/v9/projects/")) answer = { id: "prj_1", protectionBypass: Object.fromEntries(Object.entries(state.bypasses).map(
+    ([secret, one], at) => [secret, { ...one, isEnvVar: state.main ? secret === state.main : at === 0 }])) }
   else if (path.includes("/protection-bypass")) {
     const { generate, revoke, update } = body()
     if (update) state.main = update.secret
@@ -271,6 +272,29 @@ describe("agent-access", () => {
       saved().KTRADER_WIDGET_BYPASS,
     ])
     assert.equal(vercel().main, undefined)
+  })
+
+  it("makes new ones for widgets that were set up before the agents", () => {
+    const { run, saved, vercel, clipboard } = bench()
+    run("--widget")
+    const { status, said } = run("--widget", "--new")
+    assert.equal(status, 0, said)
+    const { KTRADER_WIDGET_BYPASS: bypass } = saved()
+    assert.deepEqual(Object.keys(vercel().bypasses), [bypass])
+    const { bypass: copied } = JSON.parse(
+      Buffer.from(clipboard(), "base64url").toString()
+    )
+    assert.equal(copied, bypass)
+  })
+
+  it("prints no password of the agents when a run for the widgets fails", () => {
+    const { run, saved, breaks } = bench()
+    run()
+    breaks(true)
+    const { status, said } = run("--widget")
+    assert.equal(status, 1)
+    assert.match(said, /The build of \[password\] \[password\] failed/)
+    assert.ok(!said.includes(saved().VERCEL_AUTOMATION_BYPASS_SECRET))
   })
 
   it("does nothing where Git would take the file", () => {

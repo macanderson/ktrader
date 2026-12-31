@@ -3,6 +3,7 @@ import WidgetKit
 
 struct MainView: View {
   let model: Model
+  @State private var isStarting = true
 
   var body: some View {
     Group {
@@ -10,6 +11,12 @@ struct MainView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.ground)
+    .overlay {
+      if isStarting {
+        Splash { withAnimation(.easeOut(duration: 0.25)) { isStarting = false } }
+          .transition(.opacity)
+      }
+    }
     #if os(macOS)
       .frame(minWidth: 380, minHeight: 420)
     #endif
@@ -21,6 +28,7 @@ struct SetupView: View {
 
   var body: some View {
     VStack(spacing: 18) {
+      Image("Wordmark").accessibilityLabel("ktrader").padding(.bottom, 12)
       Text("See how your bots do")
         .font(.title2.bold()).foregroundStyle(Color.ink)
       Text("On your Mac, run this in your ktrader folder. It copies a setup code.")
@@ -48,7 +56,7 @@ struct PasteCode: View {
       guard let code = codes.first else { return }
       Task { @MainActor in await model.setUp(with: code) }
     }
-    .buttonBorderShape(.capsule).tint(Color(red: 0, green: 0.45, blue: 0.34))
+    .buttonBorderShape(.capsule).tint(Color.ink)
     .disabled(model.isBusy)
     if let problem = model.setupProblem {
       Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.warn)
@@ -69,8 +77,14 @@ struct BotsView: View {
         head
         if let problem = model.reading.problem { warning(problem.localizedDescription) }
         if model.reading.problem == .refused { PasteCode(model: model) }
-        if let summary = model.reading.summary {
+        if let summary = model.reading.summary?.on(.now) {
           ForEach(summary.problems, id: \.self) { warning($0) }
+          if summary.unpriced > 0 {
+            warning(
+              summary.unpriced == 1
+                ? "One open trade has no price right now. The profit is without it."
+                : "\(summary.unpriced) open trades have no price right now. The profit is without them.")
+          }
           card { SideBlock(summary: summary, money: .real) }
           card { SideBlock(summary: summary, money: .paper) }
           card {
@@ -110,7 +124,7 @@ struct BotsView: View {
 
   private var head: some View {
     HStack {
-      Text("Your bots").font(.title2.bold()).foregroundStyle(Color.ink)
+      Image("Wordmark").accessibilityLabel("ktrader").accessibilityAddTraits(.isHeader)
       Spacer()
       if let summary = model.reading.summary {
         ReadAt(summary: summary, problem: model.reading.problem)
@@ -127,7 +141,7 @@ struct BotsView: View {
       Spacer()
       Button("Disconnect") { asksToDisconnect = true }.buttonStyle(.borderless)
     }
-    .font(.footnote).tint(Color.up)
+    .font(.footnote).tint(Color.ink)
   }
 
   private func warning(_ text: String) -> some View {

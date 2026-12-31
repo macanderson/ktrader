@@ -5,13 +5,13 @@ they made today, in 7 days and in all, and what the open trades stand at, for re
 paper. Swift and WidgetKit, one code for both. It only reads. ADR 0008 says why it is native and has
 a key of its own.
 
-| Folder    | What lives there                                                                    |
-| --------- | ----------------------------------------------------------------------------------- |
-| `Shared/` | The answer of the server, the key, the request, amounts, colours and the numbers    |
-| `App/`    | The app: takes the setup code and shows the numbers live                            |
-| `Widget/` | The widget in three sizes, and when it asks again                                   |
-| `Tests/`  | Tests, and `summary.json`: one answer that the tests of the web app hold to as well |
-| `Config/` | The settings of the build, and what each app may do                                 |
+| Folder    | What lives there                                                                     |
+| --------- | ------------------------------------------------------------------------------------ |
+| `Shared/` | The answer of the server, the key, the request, amounts, colours, the k, the numbers |
+| `App/`    | The app: takes the setup code and shows the numbers live                             |
+| `Widget/` | The widget in three sizes, and when it asks again                                    |
+| `Tests/`  | Tests, and `summary.json`: one answer that the tests of the web app hold to as well  |
+| `Config/` | The settings of the build, and what each app may do                                  |
 
 A file in these folders belongs to its target by being there. The project does not list files.
 
@@ -23,6 +23,13 @@ into `Shared/Summary.swift` and `Tests/summary.json`.
 
 A widget asks every 15 minutes, and iOS may make that longer. The arrow in its corner asks at once.
 The app asks every 30 seconds while it is open.
+
+## The logo, the icon and the start screen
+
+`docs/brand/source/apple.py` draws them all from `docs/brand/source/brand.py`: run it there after a
+change of the logo, and never edit the files. iOS shows `StartMark` on `StartGround` before the app
+runs (`UILaunchScreen` in `Config/App-Info.plist`), and `App/Splash.swift` goes on from the same
+place. Mint is for money and the logo only, never for a button or a link.
 
 ## Install it
 

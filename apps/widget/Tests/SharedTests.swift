@@ -16,8 +16,32 @@ private func code(_ json: String) -> String {
   let summary = try answer()
   #expect(summary.sides.real.made?.all == -38_200_000)
   #expect(summary.sides.paper.made == nil)
-  #expect(summary.sides.paper.open.pnl == nil)
+  #expect(summary.sides.paper.open?.pnl == nil)
+  #expect(summary.unpriced == 2)
   #expect(summary.date == Date(timeIntervalSince1970: 1_798_754_400))
+}
+
+@Test func readsAnAnswerWithoutWhatABotHolds() throws {
+  let known = try JSONEncoder().encode(answer())
+  var json = try #require(JSONSerialization.jsonObject(with: known) as? [String: Any])
+  var sides = try #require(json["sides"] as? [String: [String: Any]])
+  sides["real"]?["open"] = NSNull()
+  json["sides"] = sides
+  let summary = try JSONDecoder().decode(
+    Summary.self, from: JSONSerialization.data(withJSONObject: json))
+  #expect(summary.sides.real.open == nil)
+  #expect(summary.sides.paper.open != nil)
+}
+
+@Test func forgetsTheProfitOfTodayAtMidnightInNewYork() throws {
+  let summary = try answer()
+  let midnight = try #require(Calendar.newYork.midnight(after: summary.date))
+  #expect(midnight == Date(timeIntervalSince1970: 1_798_779_600))
+  #expect(summary.on(midnight.addingTimeInterval(-1)) == summary)
+  let old = summary.on(midnight)
+  #expect(old.sides.real.made?.today == nil)
+  #expect(old.bots[0].made?.today == nil)
+  #expect(old.sides.real.made?.week == 12_750_000)
 }
 
 @Test func saysHowTheBotsAre() throws {

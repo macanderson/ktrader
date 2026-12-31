@@ -43,9 +43,11 @@ struct Provider: TimelineProvider {
     Task {
       let reading = await Reading.now()
       let wait = reading.problem == nil ? Self.again : Self.afterProblem
+      // iOS can be late by hours. At midnight "today" must go even when no new answer came.
+      let times = [Date.now, Calendar.newYork.midnight(after: .now)].compactMap(\.self)
       completion(
         Timeline(
-          entries: [Entry(date: .now, reading: reading)],
+          entries: times.map { Entry(date: $0, reading: reading) },
           policy: .after(.now.addingTimeInterval(wait))))
     }
   }
@@ -64,7 +66,7 @@ struct BotsWidgetView: View {
   let entry: Entry
 
   var body: some View {
-    if let summary = entry.reading.summary {
+    if let summary = entry.reading.summary?.on(entry.date) {
       Group {
         switch family {
         case .systemSmall: small(summary)
@@ -76,13 +78,17 @@ struct BotsWidgetView: View {
     } else {
       VStack(spacing: 8) {
         Image(systemName: entry.reading.problem == .notSetUp ? "key.fill" : "wifi.exclamationmark")
-          .font(.title2).foregroundStyle(Color.up)
+          .font(.title2).foregroundStyle(Color.ink)
         Text(entry.reading.problem?.errorDescription ?? "")
           .font(.system(size: 12)).foregroundStyle(Color.ink).multilineTextAlignment(.center)
         if entry.reading.problem != .notSetUp { refresh }
       }
       .padding(12)
     }
+  }
+
+  private var logo: some View {
+    Image("Mark").resizable().scaledToFit().frame(height: 11).accessibilityHidden(true)
   }
 
   private var refresh: some View {
@@ -94,7 +100,8 @@ struct BotsWidgetView: View {
   }
 
   private func foot(_ summary: Summary) -> some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 5) {
+      logo
       ReadAt(summary: summary, problem: entry.reading.problem, at: entry.date)
       Spacer(minLength: 0)
       refresh
@@ -118,6 +125,7 @@ struct BotsWidgetView: View {
     }
     .overlay(alignment: .topTrailing) {
       HStack(spacing: 0) {
+        logo.padding(.trailing, 6)
         ReadAt(summary: summary, problem: entry.reading.problem, at: entry.date)
         refresh
       }

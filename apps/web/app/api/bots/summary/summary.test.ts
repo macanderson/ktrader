@@ -140,6 +140,8 @@ describe("readBotsSummary", () => {
     await traded({ side: "real" }, HOUR)
     await traded({ side: "real" }, 3 * DAY, "no")
     await traded({ side: "paper" }, 20 * DAY)
+    await holds("real", [])
+    await holds("paper", [])
     const { sides, problems } = await read()
     expect(sides.real.made).toEqual({
       ...{ today: 4 * DOLLAR, week: -2 * DOLLAR, all: -2 * DOLLAR },
@@ -186,7 +188,10 @@ describe("readBotsSummary", () => {
     expect(bots[0]).toMatchObject({ word: "Running", isTrading: true })
     expect(sides.real.trading).toBe(1)
     expect(rest.markets).toHaveBeenCalledTimes(1)
-    expect(rest.markets).toHaveBeenCalledWith({ tickers: [open] })
+    expect(rest.markets).toHaveBeenCalledWith(
+      { tickers: [open] },
+      expect.any(AbortSignal)
+    )
   })
 
   it("has no number for a trade whose market is closed and has no result yet", async () => {
@@ -221,6 +226,68 @@ describe("readBotsSummary", () => {
       open: { trades: 1, pnl: DOLLAR },
     })
     expect(noDatabase.problems).toHaveLength(1)
+  })
+
+  it("waits for Kalshi only so long", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const within = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(AbortSignal.abort(new Error("too late")))
+    await holds("real", [held("OPEN")])
+    const { sides, problems } = await read({
+      markets: (_, signal) =>
+        signal?.aborted
+          ? Promise.reject(signal.reason as Error)
+          : new Promise(() => undefined),
+    })
+    expect(within).toHaveBeenCalledWith(8_000)
+    expect(sides.real.open).toEqual({ trades: 1, unpriced: 1, pnl: null })
+    expect(problems).toEqual([expect.stringMatching(/^Kalshi/)])
+  })
+
+  it("does not take a bot whose status cannot be read for one that holds nothing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    // It traded, so it has written a status: none is a damaged one.
+    await traded({ side: "real" }, HOUR)
+    await holds("paper", [held("OPEN")])
+    const { sides, bots, problems } = await read(
+      kalshi({ OPEN: [7_000, 7_100] })
+    )
+    expect(bots.map(({ name, open }) => [name, open?.pnl])).toEqual([
+      ["Real money", undefined],
+      ["Paper", DOLLAR],
+    ])
+    expect(sides.real.open).toBeNull()
+    expect(sides.paper.open).toMatchObject({ pnl: DOLLAR })
+    expect(problems).toEqual([expect.stringContaining("Real money")])
+  })
+
+  it("says so when the list of bots is damaged", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const saved = vi.spyOn(tools.store, "compareAndSwap")
+    await changeBotList(tools.store, OWNER, (bots) =>
+      addBot(bots, {
+        ...{ id: "b00001", name: "Second", side: "paper", series: null },
+        ...{ share: null, version: null, createdTs: NOW - DAY },
+      })
+    )
+    const [name = ""] = saved.mock.lastCall ?? []
+    await tools.store.write(name, "{")
+    const { bots, problems } = await read()
+    expect(bots).toHaveLength(2)
+    expect(problems).toEqual([expect.stringMatching(/^The list of your bots/)])
+  })
+
+  it("does not price what a bot holds on the demo exchange", async () => {
+    await writeBotStatus(
+      tools.store,
+      ownerOfBot(OWNER, { id: "paper", side: "paper" }),
+      { ...botStatus("demo"), state: "running", positions: [held("OPEN")] }
+    )
+    const rest = kalshi({ OPEN: [7_000, 7_100] })
+    const { sides } = await read(rest)
+    expect(sides.paper.open).toEqual({ trades: 1, unpriced: 1, pnl: null })
+    expect(rest.markets).not.toHaveBeenCalled()
   })
 
   it("answers in the shape that the widgets read", async () => {

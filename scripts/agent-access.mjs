@@ -214,11 +214,12 @@ async function main(args) {
   const project = vercel.api(`/v9/projects/${PROJECT}`)
 
   const { path, passwords, replaced } = savePasswords(root, isNew)
-  known.push(...Object.values(passwords), ...replaced)
-  say(`Saved both passwords in ${path}`)
-
   const at = `/v1/projects/${project.id}/protection-bypass`
   const bypasses = project.protectionBypass ?? {}
+  // Those of the other mode too: Vercel can name any of them in an error.
+  known.push(...Object.values(passwords), ...replaced, ...Object.keys(bypasses))
+  say(`Saved both passwords in ${path}`)
+
   /**
    * Only once the new passwords work, so that whoever uses an old one is not shut out by a run
    * that failed. That run left its old ones in the file, for the next one that ends well.
@@ -227,9 +228,11 @@ async function main(args) {
     const left = replaced.filter(
       (one) => one !== passwords[BYPASS] && Object.hasOwn(bypasses, one)
     )
-    // The widgets' own one is never the default, which stays with the agents.
-    if (left.length > 0 && !IS_WIDGET) {
-      // One bypass is always the default of the project, and the default cannot be taken back.
+    // One bypass is always the default of the project, and the default cannot be taken back. The
+    // agents' one takes its place. The widgets' one does only where theirs was it: they came first.
+    // Vercel leaves `isEnvVar` out for a default from before it had several.
+    const wasDefault = left.some((one) => bypasses[one].isEnvVar !== false)
+    if (left.length > 0 && (!IS_WIDGET || wasDefault)) {
       const update = { secret: passwords[BYPASS], isEnvVar: true }
       vercel.api(at, "PATCH", { update })
     }
@@ -309,7 +312,7 @@ function handSetupCode(passwords) {
     )
   say(`
 The setup code is on the clipboard. Open ktrader on this Mac or on your iPhone and press
-Paste setup code. What you copy on a Mac can be pasted on an iPhone with the same Apple Account.
+Paste. What you copy on a Mac can be pasted on an iPhone with the same Apple Account.
 
 It shows how your bots do and can change nothing. Never paste it into a chat.`)
 }

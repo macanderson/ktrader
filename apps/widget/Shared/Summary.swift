@@ -25,7 +25,8 @@ struct Summary: Codable, Equatable, Sendable {
     var bots: Int
     var trading: Int
     var made: Made?
-    var open: Open
+    /// Nil when nobody can tell what is held.
+    var open: Open?
   }
 
   struct Bot: Codable, Equatable, Identifiable, Sendable {
@@ -36,7 +37,8 @@ struct Summary: Codable, Equatable, Sendable {
     var isTrading: Bool
     var trouble: Bool
     var made: Made?
-    var open: Open
+    /// Nil when nobody can tell what is held.
+    var open: Open?
   }
 
   enum Money: String, Codable, Sendable {
@@ -45,7 +47,8 @@ struct Summary: Codable, Equatable, Sendable {
 
   /// After fees. Nil in place of all three while the database is away.
   struct Made: Codable, Equatable, Sendable {
-    var today: Int
+    /// Nil once that day is over: see `Summary.on`.
+    var today: Int?
     var week: Int
     var all: Int
   }
@@ -84,5 +87,34 @@ extension Summary {
 extension Summary.Bot {
   var standing: Standing {
     Standing(mark: trouble ? .trouble : isTrading ? .running : .resting, word: word)
+  }
+}
+
+extension Summary {
+  /// What still holds at that time. Profit "today" is that of a day in New York, so once it is
+  /// over nobody knows the new one until the next answer.
+  func on(_ time: Date) -> Summary {
+    guard !Calendar.newYork.isDate(date, inSameDayAs: time) else { return self }
+    var old = self
+    old.sides.real.made?.today = nil
+    old.sides.paper.made?.today = nil
+    for index in old.bots.indices { old.bots[index].made?.today = nil }
+    return old
+  }
+
+  /// Open trades that the numbers leave out.
+  var unpriced: Int { (sides.real.open?.unpriced ?? 0) + (sides.paper.open?.unpriced ?? 0) }
+}
+
+extension Calendar {
+  static let newYork: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
+    return calendar
+  }()
+
+  /// When the next day begins.
+  func midnight(after time: Date) -> Date? {
+    date(byAdding: .day, value: 1, to: startOfDay(for: time))
   }
 }

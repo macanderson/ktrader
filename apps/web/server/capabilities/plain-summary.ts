@@ -16,10 +16,11 @@ const plainMade = (made: Made | null) =>
     allTimeDollars: inDollars(made.all),
   }
 
-const plainOpen = ({ trades, unpriced, pnl }: OpenProfit) => ({
-  ...{ trades, withoutAPrice: unpriced },
-  ifSoldNowDollars: inDollars(pnl),
-})
+const plainOpen = (open: OpenProfit | null) =>
+  open && {
+    ...{ trades: open.trades, withoutAPrice: open.unpriced },
+    ifSoldNowDollars: inDollars(open.pnl),
+  }
 
 const plainSide = ({ bots, trading, made, open }: SideSummary) => ({
   ...{ bots, trading, made: plainMade(made), open: plainOpen(open) },
