@@ -999,6 +999,8 @@ export interface BotStatusDetails {
   speed?: SpeedReport
   /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
   clockGapMs?: number
+  /** When the process that learns on the bot's server in place of the web app last ended because memory ran out. Only until a later one ends well or the web app learns again. */
+  learnerOutOfMemoryTs?: number
   /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
   pings?: PingReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
@@ -1294,6 +1296,8 @@ export type SignalLine =
       minuteAgeMs?: number
       /** Midnight UTC of the night whose numbers gave these odds. Left out where the rule goes by the usual numbers. */
       nightTs?: number
+      /** Until when the markets had closed from which the trust behind `blended` was learned. Left out where nothing was learned from odds like these, and by an older bot. */
+      through?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

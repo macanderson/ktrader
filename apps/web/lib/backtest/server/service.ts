@@ -170,6 +170,7 @@ const dayOf =
     bytes: shard.bytes,
     locked: isLocked(info, shard),
     missingEvents: shard.missingEvents,
+    events: shard.events,
   })
 
 const emptyDaysOf = ({

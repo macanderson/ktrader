@@ -77,6 +77,44 @@ describe("a crew", () => {
     expect(late.claims()).toEqual(reader.claims())
   })
 
+  it("knows in every thread what the bots with real money trade by", () => {
+    const [first, one, late] = threads()
+    first.read(list)
+    expect(first.learned()).toEqual([])
+    const of = (series: string) => ({
+      usual: [series],
+      nightly: [],
+      nights: ["BTC"],
+    })
+    const said = { isOn: true, series: ["KXBTC15M"], account: 0 }
+    one.say("real", { ...said, learned: of("KXBTC15M") })
+    expect(first.learned()).toEqual([of("KXBTC15M")])
+    // The capital is shared by what a bot says of its place, and this is none of it.
+    expect(first.claims()[0]).not.toHaveProperty("learned")
+    // It trades something else at the same exchange from now on.
+    one.say("real", { ...said, learned: of("KXBTCD") })
+    late.hear({ kind: "word", id: "b00001", ...said, learned: of("KXETH15M") })
+    for (const crew of [first, one])
+      expect(crew.learned()).toEqual([of("KXBTCD")])
+    expect(late.learned()).toEqual([of("KXBTCD"), of("KXETH15M")])
+  })
+
+  it("knows in every thread when memory ran out for the process that learns, also in one that begins later", () => {
+    const heard: CrewNews[] = []
+    const reader = new Crew((news) => void heard.push(news))
+    const [trader, late] = [new Crew(), new Crew()]
+    reader.read(list)
+    reader.sayLearner(5)
+    for (const news of heard.splice(0)) trader.hear(news)
+    reader.hear({ kind: "ask" })
+    for (const news of heard.splice(0)) late.hear(news)
+    for (const crew of [reader, trader, late])
+      expect(crew.learnerOutOfMemoryTs).toBe(5)
+    reader.sayLearner(null)
+    for (const news of heard) trader.hear(news)
+    expect(trader.learnerOutOfMemoryTs).toBeNull()
+  })
+
   it("passes on where a bot trades and whether it may bring cash there", () => {
     const [first, one, two] = threads()
     first.read(list)

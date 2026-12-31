@@ -63,7 +63,7 @@ only what someone who works in this repository should know first.
 - The bot's template and script never ran against real AWS. CI builds its image
   and checks that it refuses to start without its keys. The handover during an
   update is tested with made-up time, not with two containers. Its memory limit
-  of 768 MB is a guess.
+  rests on a measure with stand-ins.
 - The demo exchange is proven against the stand-in only. Nobody knows yet whether
   Kalshi's own behaves the same (answers, timing, order groups, rate limits), or
   whether it lists the Bitcoin markets this bot trades, with the same tickers and

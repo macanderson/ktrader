@@ -188,8 +188,15 @@ export async function runUnderlyingValues(
 
     let pause = 0
     if (next("new")) {
-      const job = KALSHI_LEASE
-      const lease = await waitForLease({ store, job, clock, until, signal })
+      const lease = await waitForLease({
+        store,
+        job: KALSHI_LEASE,
+        clock,
+        until,
+        // A run whose turn does not come leaves its place to the next one.
+        name: "underlying-values",
+        signal,
+      })
       if (!lease) {
         did.state = "busy"
         return done(

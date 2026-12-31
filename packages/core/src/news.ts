@@ -41,6 +41,21 @@ export interface CalendarEvent {
   exact: boolean
 }
 
+/**
+ * A scheduled event for a test on a past day: when it keeps a rule out, and between which
+ * moments the calendar of the bots is known to have had it. The id says what it was. An
+ * event that left the calendar and came back is there once for each time.
+ */
+export interface KnownEvent extends Pick<
+  CalendarEvent,
+  "id" | "quietFrom" | "quietTo"
+> {
+  /** Epoch ms. A look before this moment may not use it. */
+  knownFrom: number
+  /** From this moment on it is not known to be there. Missing when it stayed until its quiet time was over. */
+  knownTo?: number
+}
+
 export interface SourceStatus {
   id: string
   label: string

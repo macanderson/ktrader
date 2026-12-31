@@ -11,6 +11,9 @@
  * a line of its own in the list of saved days (`EmptyDay`). The newest four weeks are
  * locked: a rule may look at them once, after its owner has committed to it.
  *
+ * With the day goes the scheduled news that touches it, as the bots' calendar had it
+ * (`news-days.ts`), unless nobody kept that for the whole day.
+ *
  * Two things a day can get later. They stand beside everything else in it.
  * - The odds of the nightly numbers, when its coin had no night for it yet
  *   (`nightly-days.ts`). The trust in them begins with these days.
@@ -47,15 +50,17 @@ import {
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
+import { readKnownEvents } from "../news-days"
 import { readNightsState } from "../nights"
 import { beginNightlyTrust } from "../trust"
-import { KALSHI_LEASE, waitForLease } from "./lease"
-import type { Lease } from "./lease"
+import { KALSHI_LEASE, takeTurns, TurnLost } from "./lease"
+import type { Turns } from "./lease"
 import { sentenceOf } from "./learn"
 import { addNightlyOdds } from "./nightly-days"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
-import { type ChangedDays, savedDays } from "./saved-days"
+import { datasetOf, forgetParts } from "./saved-bars"
+import { type ChangedDays, dayOfClose, savedDays } from "./saved-days"
 import { sealedFrom } from "./seal"
 import { addWindowStrikes, withStrikesOfDay } from "./window-strikes"
 
@@ -64,8 +69,11 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
-/** A day of hourly contracts takes more than three minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
-const LONGEST_STEP_MS = 400 * SECOND
+/**
+ * A second day only starts with this much time left. That is enough for a part of it at
+ * least, and the next run goes on after the last part (`saved-bars.ts`).
+ */
+const LONGEST_STEP_MS = 120 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 /** Publishing a dataset, and beginning the trust from its days, is not started with less time than this. */
 const PUBLISH_MARGIN_MS = 60 * SECOND
@@ -114,7 +122,7 @@ const upDownPlan = ({
 export const DATASETS: readonly DatasetPlan[] = [
   upDownPlan(BITCOIN_15M),
   {
-    id: "btc-hourly",
+    id: datasetOf("KXBTCD"),
     title: "Bitcoin, hourly levels",
     kind: "above",
     series: "KXBTCD",
@@ -175,6 +183,17 @@ export const lockedFromAt = (now: number): number =>
  */
 export const newestDay = ({ series }: DatasetPlan, now: number): number =>
   Math.min(newestFullDay(now), sealedFrom(series, now))
+
+/**
+ * Whether a dataset has days to come. One that has not begun does, wherever it begins. The
+ * trust in the nightly numbers begins only from one that has none: learning would have to
+ * read those days from Kalshi once more.
+ */
+export const isDatasetBehind = (
+  { through }: HistoryState,
+  plan: DatasetPlan,
+  now: number
+): boolean => (through[plan.id] ?? 0) < newestDay(plan, now)
 
 /** The end of the last day whose results are in, for whoever saves whole days. */
 export const newestFullDay = (now: number): number =>
@@ -255,7 +274,7 @@ export async function runHistory(
 
   const lockedFrom = lockedFromAt(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
-  let lease: Lease | null = null
+  let turns: Turns | null = null
   /** Datasets whose series could not be read from Kalshi in this run, each with what went wrong. */
   const failed = new Map<string, string>()
   let hasWorked = false
@@ -271,17 +290,16 @@ export async function runHistory(
     try {
       return { value: await read() }
     } catch (error) {
-      if (signal.aborted) throw error
+      if (signal.aborted || error instanceof TurnLost) throw error
       failed.set(plan.id, sentenceOf(error))
       return null
     }
   }
   try {
     let state = await readHistoryState(store)
-    // A dataset that has not begun is behind, wherever it begins.
     const through = (plan: DatasetPlan): number => state.through[plan.id] ?? 0
     const isBehind = (plan: DatasetPlan): boolean =>
-      through(plan) < newestDay(plan, clock.now())
+      isDatasetBehind(state, plan, clock.now())
     const isStale = (plan: DatasetPlan): boolean =>
       state.lockedFrom[plan.id] !== undefined &&
       state.lockedFrom[plan.id] !== lockedFrom
@@ -310,14 +328,16 @@ export async function runHistory(
       lacksStrikes(plan)
     if (!DATASETS.some(hasWork)) return done()
 
-    lease = await waitForLease({
+    const held = await takeTurns({
       store,
       job: KALSHI_LEASE,
+      name: "history",
       clock,
       until: end + LEASE_MARGIN_MS,
       signal,
     })
-    if (!lease) {
+    turns = held
+    if (!held) {
       did.state = "busy"
       return done(
         "Another job is reading Kalshi's past right now. The next run tries again."
@@ -390,7 +410,6 @@ export async function runHistory(
     let hasRead = false
     for (const plan of DATASETS) {
       while (!failed.has(plan.id) && isBehind(plan)) {
-        // A day that is cut off has to be read all over again.
         const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
         if (signal.aborted || isShort) {
           did.state = "behind"
@@ -408,7 +427,12 @@ export async function runHistory(
           continue
         }
         const read = await reading(plan, () =>
-          load(day, signal, (closeTs) => unsettled.add(closeTs))
+          load(
+            day,
+            signal,
+            (closeTs) => unsettled.add(closeTs),
+            () => held.next()
+          )
         )
         if (!read) break
         hasWorked = true
@@ -426,15 +450,17 @@ export async function runHistory(
             plan.id,
             await withStrikesOfDay(store, bars, windows, dayEnd)
           )
+          const events = await readKnownEvents(store, dayOfClose(dayEnd))
           await publish(
             plan,
-            [...shards, { ...shard, missingEvents }],
+            [...shards, { ...shard, missingEvents, ...(events && { events }) }],
             emptyDays
           )
           did.markets += bars.length
           did.between += countBetween(bars)
         } else await addEmptyDay(plan, { from, to: dayEnd, missingEvents })
         await remember(plan, dayEnd)
+        await forgetParts(store, plan.id, dayEnd)
         did.days[plan.id] = (did.days[plan.id] ?? 0) + 1
         did.unsettled += missingEvents
       }
@@ -487,7 +513,6 @@ export async function runHistory(
         (saved, from) =>
           addNightlyOdds(store, coinOfPlan(plan), saved, from, until, isOver),
         async (saved) => {
-          // From a dataset with days to come, learning would have to read those from Kalshi once more.
           if (!isBehind(plan))
             await beginNightlyTrust(store, plan.series, savedDays(store, saved))
         }
@@ -506,10 +531,11 @@ export async function runHistory(
     }
   } catch (error) {
     did.state = "behind"
-    if (!signal.aborted) did.problem = sentenceOf(error)
+    if (!signal.aborted && !(error instanceof TurnLost))
+      did.problem = sentenceOf(error)
   } finally {
     cancel()
-    await lease?.release().catch(() => undefined)
+    await turns?.release().catch(() => undefined)
   }
   if (failed.size > 0) {
     did.state = "behind"

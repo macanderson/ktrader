@@ -40,6 +40,8 @@ import {
   RESULT_WAIT_MS,
   stepOf,
 } from "./bars"
+import { dayOfClose } from "./jobs/saved-days"
+import { type QuietTimes, readQuietTimes } from "./news-days"
 import { isDayTally } from "./track"
 import { readTrust, type TrustState } from "./trust"
 
@@ -159,10 +161,10 @@ export async function advanceStrategies(
   const reached = value && isComplete ? value.through : null
   const through = Math.max(
     begins,
-    await goOnFrom(load, series, reached, now, signal)
+    await goOnFrom(load, series, reached, now, signal, numbers)
   )
   const until = Math.min(now, trust.through)
-  const finished = await nextBars(load, series, through, until, signal)
+  const finished = await nextBars(load, series, through, until, signal, numbers)
   const next =
     finished && followed.some(({ rule }) => isLadder(rule))
       ? await withStrikes(finished, stepOf(series), load, now, signal)
@@ -170,11 +172,19 @@ export async function advanceStrategies(
   if (!next) return false
 
   const rules = followed.map(({ hash, rule }) => ({ id: hash, rule }))
+  /** By UTC day. A day that nobody kept has none, and then no version stays out. */
+  const quietTimes = new Map<number, QuietTimes | undefined>()
   const traded = new Map<string, DayTally[]>()
   for (const markets of byClose(next.bars)) {
-    const openTs = markets[0]?.openTs ?? 0
-    const window = playEvent(markets, rules, () =>
-      trustOn(trust.nights, openTs)
+    const { openTs, closeTs } = markets[0] ?? { openTs: 0, closeTs: 0 }
+    const day = dayOfClose(closeTs)
+    if (!quietTimes.has(day))
+      quietTimes.set(day, (await readQuietTimes(store, day)) ?? undefined)
+    const window = playEvent(
+      markets,
+      rules,
+      () => trustOn(trust.nights, openTs),
+      quietTimes.get(day)
     )
     if (!window) continue
     for (const [hash, trades] of window.trades)
@@ -211,8 +221,14 @@ async function withStrikes(
 ): Promise<NextBars | null> {
   const [first, last] = [hours.bars[0], hours.bars.at(-1)]
   if (!first || !last) return hours
-  const period = { from: first.closeTs, to: last.closeTs }
-  const windows = await load({ series: BITCOIN_15M.series, ...period }, signal)
+  const asked = {
+    series: BITCOIN_15M.series,
+    from: first.closeTs,
+    to: last.closeTs,
+  }
+  const saved = await load.saved?.(asked)
+  const windows =
+    saved?.to === asked.to ? saved.bars : await load(asked, signal)
   const bars = withWindowStrikes(hours.bars, windows)
   const waiting = bars.find(
     ({ closeTs, windowStrike }) =>

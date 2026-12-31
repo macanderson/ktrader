@@ -1,6 +1,7 @@
 /** The bots of the list in one process: which thread runs which, and what becomes of the others when one begins, ends or fails. */
 import { EventEmitter } from "node:events"
 
+import type { BotControl } from "@ktrader/core"
 import type { ListedBot } from "@ktrader/core/bots/list"
 import { addBot, putAway } from "@ktrader/core/bots/list"
 import type { DocumentStore } from "@ktrader/db"
@@ -12,15 +13,28 @@ import {
   readBotState,
   readBotStatus,
 } from "@ktrader/db"
+import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { describe, expect, it } from "vitest"
 
 import type { CrewNews } from "./crew"
 import { EXIT, runBot } from "./start"
 import type { BotClients } from "./start"
 import { LIMITS, OWNER, ruleWith } from "./testing/bench"
-import { LOOK_MS, processWith, sharedStore, WAITS } from "./testing/bot-process"
+import {
+  BITCOIN,
+  ETHER,
+  LOOK_MS,
+  onEther,
+  processWith,
+  sharedStore,
+  WAITS,
+} from "./testing/bot-process"
+import { leaveLearning } from "./testing/learning"
 import { AGAIN_MS, placeOf, runThreads } from "./threads"
 import type { ThreadTask, Wire } from "./threads"
+
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 
 const bot = (
   id: string,
@@ -41,7 +55,10 @@ const ownerOf = (id: string, side: ListedBot["side"]) =>
   ownerOfBot(OWNER, { id, side })
 
 /** A process whose threads all run in this one, with a way to make one of them die. */
-function threaded(store: DocumentStore = sharedStore()) {
+function threaded(
+  store: DocumentStore = sharedStore(),
+  more: Pick<BotClients, "startSelfLearning"> = {}
+) {
   const listeners = new Map<object, (news: CrewNews) => void>()
   const wire = (): Wire => {
     const me = {}
@@ -56,48 +73,42 @@ function threaded(store: DocumentStore = sharedStore()) {
   const tasks: ThreadTask[] = []
   const codes = new Map<string, number>()
   const deaths = new Map<string, (code: number) => void>()
-  const process = processWith(
-    {},
-    {},
-    {
-      store,
-      runProcess: (env, clients) =>
-        runThreads(env, clients, wire(), (task) => {
-          tasks.push(task)
-          const own: BotClients = {
-            ...clients,
-            // Only the first thread of a process hears its signals.
-            signals: new EventEmitter(),
-            // A thread that died writes nothing any more.
-            openDocuments: () => {
-              const stopped = (): never => {
-                throw new Error("This thread is gone.")
-              }
-              const isGone = (): boolean => !deaths.has(key)
-              return {
-                ...store,
-                write: (...about) =>
-                  isGone() ? stopped() : store.write(...about),
-                compareAndSwap: (...about) =>
-                  isGone() ? stopped() : store.compareAndSwap(...about),
-              }
-            },
-          }
-          const key = `${task.botId}/${task.attempt}`
-          const died = new Promise<number>((resolve) =>
-            deaths.set(key, resolve)
-          )
-          return Promise.race([
-            died,
-            runBot(env, own, placeOf(task, wire())),
-          ]).then((code) => {
-            deaths.delete(key)
-            codes.set(key, code)
-            return code
-          })
-        }),
-    }
-  )
+  const process = processWith({}, more, {
+    store,
+    runProcess: (env, clients) =>
+      runThreads(env, clients, wire(), (task) => {
+        tasks.push(task)
+        const own: BotClients = {
+          ...clients,
+          // Only the first thread of a process hears its signals.
+          signals: new EventEmitter(),
+          // A thread that died writes nothing any more.
+          openDocuments: () => {
+            const stopped = (): never => {
+              throw new Error("This thread is gone.")
+            }
+            const isGone = (): boolean => !deaths.has(key)
+            return {
+              ...store,
+              write: (...about) =>
+                isGone() ? stopped() : store.write(...about),
+              compareAndSwap: (...about) =>
+                isGone() ? stopped() : store.compareAndSwap(...about),
+            }
+          },
+        }
+        const key = `${task.botId}/${task.attempt}`
+        const died = new Promise<number>((resolve) => deaths.set(key, resolve))
+        return Promise.race([
+          died,
+          runBot(env, own, placeOf(task, wire())),
+        ]).then((code) => {
+          deaths.delete(key)
+          codes.set(key, code)
+          return code
+        })
+      }),
+  })
   return {
     process,
     run: (ms: number) => process.run(ms),
@@ -112,11 +123,19 @@ function threaded(store: DocumentStore = sharedStore()) {
       (await readBotState(store, ownerOf(id, side))).saved,
     list: (change: Parameters<typeof changeBotList>[2]) =>
       changeBotList(store, OWNER, change),
-    start: (id: string, rule = WAITS) =>
-      changeBotControl(store, ownerOf(id, "paper"), process.now(), () => ({
+    /** On paper, whatever the bot: a thread of its own is what the bots with real money have here. */
+    start: (
+      id: string,
+      rule = WAITS,
+      {
+        side = "paper",
+        plan = { kind: "rule", rule, counted: false, checksum: null },
+      }: Partial<Pick<ListedBot, "side"> & Pick<BotControl, "plan">> = {}
+    ) =>
+      changeBotControl(store, ownerOf(id, side), process.now(), () => ({
         enabled: true,
         mode: "paper",
-        plan: { kind: "rule", rule, counted: false, checksum: null },
+        plan,
         limits: LIMITS,
         armedTs: process.now(),
         armedUntil: null,
@@ -263,6 +282,38 @@ describe("the threads of the process", () => {
     expect(all.process.events()).toContain("thread_ended")
     expect((await all.books("b00001", "real"))?.lease.holder).toBe(`${first}-2`)
     expect((await all.books("real", "real"))?.lease.holder).toBe(other)
+  })
+
+  it("starts one process that learns in place of the web app, for the bots of all threads", async () => {
+    const orders: SelfLearningOrder[] = []
+    const told: string[] = []
+    const store = sharedStore()
+    const all = threaded(store, {
+      startSelfLearning: (order) => {
+        orders.push(order)
+        return {
+          ended: new Promise(() => undefined),
+          end: () => void told.push("end"),
+          kill: () => void told.push("kill"),
+        }
+      },
+    })
+    await all.list((bots) => addBot(bots, bot("b00001", "real")))
+    const old = all.process.now() - DAY
+    await leaveLearning(store, old, undefined, BITCOIN)
+    await leaveLearning(store, old, undefined, ETHER)
+    await all.start("paper")
+    await all.start("b00001", WAITS, { side: "real", plan: onEther(WAITS) })
+    // The first look at what was learned may come before a bot has said what it trades.
+    for (let minutes = 0; orders.length === 0 && minutes < 30; minutes++)
+      await all.run(MINUTE)
+    // Neither the thread of the old bot with real money nor that of the new one starts a second one.
+    await all.run(5 * MINUTE)
+    expect(orders).toMatchObject([
+      { usual: [BITCOIN, ETHER], nightly: [], nights: [] },
+    ])
+    all.process.signals.emit("SIGTERM")
+    expect(told).toEqual(["end"])
   })
 
   it("hands every bot over when the process is told to stop", async () => {

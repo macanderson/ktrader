@@ -576,6 +576,7 @@ export function plainReading(
             connectionsOpened: status.pings.opened,
           }
         : null,
+      serverHadNoMemoryToLearn: at(status.learnerOutOfMemoryTs ?? null),
       measuredEdge: status.edge?.sentence ?? null,
       nightlyNumbers: nightFacts(status, reading.now),
       noNightlyNumbers: withoutNightWords(status),

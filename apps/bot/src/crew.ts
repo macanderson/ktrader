@@ -5,6 +5,8 @@
  * one (`threads.ts`). One thread reads the list of bots and passes it on. Every bot with
  * real money says whether it is on, which series it trades and in which account at Kalshi,
  * because the others need that to know their part of the capital (`@ktrader/core/bots/capital`).
+ * It also says what it trades by, because the first thread has that learned for all
+ * (`self-learning.ts`).
  *
  * WHAT IS NOT KNOWN YET COUNTS AS TAKEN. A bot of the list that has said nothing so far
  * counts as on, with its share. So right after a start a bot may use less than its part,
@@ -15,6 +17,8 @@ import type { ListedBot } from "@ktrader/core/bots/list"
 import { inUse, withRealMoney } from "@ktrader/core/bots/list"
 import type { SavedBotList } from "@ktrader/db"
 
+import type { LearnedNames } from "./self-learning"
+
 /** What one bot with real money says of itself: `wordOf` in `shared-capital.ts`. */
 export interface Word {
   isOn: boolean
@@ -24,12 +28,16 @@ export interface Word {
   /** Where it trades and whether it may bring cash there, for `cashPeers`. */
   shard?: number
   bringsCash?: boolean
+  /** What was learned that it trades by. Left out, nobody learns it in place of the web app. */
+  learned?: LearnedNames
 }
 
 /** A message between two threads. It holds plain data only. */
 export type CrewNews =
   | { kind: "list"; list: SavedBotList }
   | ({ kind: "word"; id: string } & Word)
+  /** How the learning of the first thread is (`self-learning.ts`), for the status of every bot. */
+  | { kind: "learner"; outOfMemoryTs: number | null }
   /** A thread that has just begun wants to hear everything that is known. */
   | { kind: "ask" }
   | { kind: "leave" }
@@ -43,6 +51,7 @@ export class Crew {
   private readonly own = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private isLeaving = false
+  private outOfMemoryTs: number | null = null
 
   /** @param post Sends to the other threads. Left out where there are none. */
   constructor(
@@ -88,6 +97,17 @@ export class Crew {
     this.post({ kind: "word", id, ...word })
   }
 
+  /** When the process that learns for all bots last ran out of memory. Null while that is over or never was. */
+  get learnerOutOfMemoryTs(): number | null {
+    return this.outOfMemoryTs
+  }
+
+  /** The thread that starts that process says how it ended. It is the one that reads the list. */
+  sayLearner(outOfMemoryTs: number | null): void {
+    this.outOfMemoryTs = outOfMemoryTs
+    this.post({ kind: "learner", outOfMemoryTs })
+  }
+
   /** Every thread ends its bots and goes. */
   leave(): void {
     if (this.isLeaving) return
@@ -108,6 +128,9 @@ export class Crew {
         this.words.set(id, word)
         return
       }
+      case "learner":
+        this.outOfMemoryTs = news.outOfMemoryTs
+        return
       case "leave":
         this.isLeaving = true
         this.tell()
@@ -115,6 +138,8 @@ export class Crew {
       case "ask":
         if (this.isReader && this.saved)
           this.post({ kind: "list", list: this.saved })
+        if (this.isReader && this.outOfMemoryTs !== null)
+          this.post({ kind: "learner", outOfMemoryTs: this.outOfMemoryTs })
         for (const [id, word] of this.words)
           if (this.own.has(id)) this.post({ kind: "word", id, ...word })
         if (this.isLeaving) this.post({ kind: "leave" })
@@ -127,6 +152,8 @@ export class Crew {
       const {
         isOn = true,
         series: said = [],
+        // Not a matter of capital: `learned()` has it.
+        learned: _,
         ...place
       } = this.words.get(bot.id) ?? {}
       const series = new Set(said)
@@ -139,6 +166,13 @@ export class Crew {
         ...place,
       }
     })
+  }
+
+  /** What the bots with real money trade by, whatever their thread. One that has said nothing yet is missing. */
+  learned(): LearnedNames[] {
+    return withRealMoney(this.saved?.bots ?? []).flatMap(
+      ({ id }) => this.words.get(id)?.learned ?? []
+    )
   }
 
   /**

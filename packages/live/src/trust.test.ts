@@ -214,9 +214,8 @@ describe("the trust in the odds of the nightly numbers", () => {
     expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(false)
 
     expect(await go(NOW)).toBe(false)
-    expect(asked).toEqual([
-      { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE },
-    ])
+    const wanted = { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE }
+    expect(asked).toEqual([{ ...wanted, numbers: "nightly" }])
     expect(await nightly(store)).toEqual({
       through: CLOSE,
       ...learnFrom(null, windows(from, CLOSE, 0.7)),
@@ -343,6 +342,19 @@ describe("a day from before the trust in the odds of the nightly numbers began",
     const { load } = fakePast({ ours: 0.3, nightly: 0.7 })
     await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
     expect(await known(store)).toEqual(inARow(FIRST - 3 * DAY, CLOSE))
+  })
+
+  it("leaves the word that the bot's server has learned last", async () => {
+    // The earlier days are a job's work too. They say nothing about who learns the new ones.
+    const store = memoryStore()
+    await beginNightlyTrust(store, SERIES, own(), true)
+    await addEarlierDay(store, SERIES, dayBefore(FIRST))
+    const standInFrom = async () =>
+      (await readLearning(store, [SERIES], "nightly")).standInFrom
+    expect(await standInFrom()).toEqual({ [SERIES]: LAST })
+    const { load } = fakePast({ ours: 0.3, nightly: 0.7 })
+    await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
+    expect(await standInFrom()).toEqual({})
   })
 
   it("counts once, also when a run stopped between the two documents", async () => {
@@ -477,10 +489,12 @@ describe("readLearned", () => {
     expect(await readLearning(store)).toEqual({
       learned: { [SERIES]: learned },
       through: { [SERIES]: CLOSE },
+      standInFrom: {},
     })
     expect(await readLearning(store, ["KXBTCD"])).toEqual({
       learned: {},
       through: {},
+      standInFrom: {},
     })
     // A day without a trade taught nothing.
     await advanceTrust(store, "KXBTCD", () => Promise.resolve([]), NOW)

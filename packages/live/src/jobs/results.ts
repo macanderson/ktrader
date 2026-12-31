@@ -130,6 +130,11 @@ export interface ResultsReport {
   between: number
   /** Contracts whose result is no longer waited for. The repair job asks once more. */
   gaveUp: number
+  /**
+   * Contracts that have a result, but whose trades could not all be read in time. They
+   * keep the result and never get order sizes.
+   */
+  tapesGivenUp: number
   problem: string | null
 }
 
@@ -276,6 +281,7 @@ export async function collectResults(
     waiting: 0,
     between: 0,
     gaveUp: 0,
+    tapesGivenUp: 0,
     problem: null,
   }
   const payouts: MarketPayout[] = []
@@ -399,14 +405,14 @@ export async function collectResults(
     (total, { counted }) => total + counted.size,
     0
   )
-  const { events } = advance(state, found, [], clock.now())
-  const kept = new Set(events.map(({ eventTicker }) => eventTicker))
-  report.waiting = events.filter(({ closeTs }) => closeTs <= clock.now()).length
-  for (const { eventTicker, open } of state.events)
-    if (!kept.has(eventTicker))
-      report.gaveUp += open.filter(
-        (ticker) => !found.get(eventTicker)?.resolved.has(ticker)
-      ).length
+  const { state: after, dropped } = follow(state, found, [], clock.now())
+  report.waiting = after.events.filter(
+    ({ closeTs }) => closeTs <= clock.now()
+  ).length
+  for (const { open, tapes } of dropped) {
+    report.gaveUp += open.length
+    report.tapesGivenUp += tapes.length
+  }
 
   return {
     rows,
@@ -448,12 +454,19 @@ const without = (list: readonly string[], gone: (ticker: string) => boolean) =>
  * The state after what was found. Safe to apply to a state that another run has
  * already changed: whatever is no longer waiting there is not counted again.
  */
-export function advance(
+export const advance = (...facts: Parameters<typeof follow>): ResultsState =>
+  follow(...facts).state
+
+function follow(
   state: ResultsState,
   found: ReadonlyMap<string, Found>,
   predictions: readonly Prediction[],
   now: number
-): ResultsState {
+): {
+  state: ResultsState
+  /** The events that are given up, with what was still missing. */
+  dropped: FollowedEvent[]
+} {
   const sizes = { ...state.sizes }
   /** Events that Kalshi has just answered about. Nothing is given up without asking once more. */
   const asked = new Set<string>()
@@ -509,7 +522,7 @@ export function advance(
 
   const hasWaited = (event: FollowedEvent, ms: number): boolean =>
     asked.has(event.eventTicker) && now - (event.missedTs ?? now) > ms
-  const kept = [...events.values()]
+  const unfinished = [...events.values()]
     .map((event) => ({
       ...event,
       nextTs: Math.round(event.nextTs),
@@ -517,8 +530,15 @@ export function advance(
     }))
     .filter(
       (event) =>
-        !hasWaited(event, RESULT_WAIT_MS) &&
         event.open.length + event.average.length + event.tapes.length > 0
     )
-  return { events: inOrder(kept), sizes }
+  const isDropped = (event: FollowedEvent): boolean =>
+    hasWaited(event, RESULT_WAIT_MS)
+  return {
+    state: {
+      events: inOrder(unfinished.filter((event) => !isDropped(event))),
+      sizes,
+    },
+    dropped: unfinished.filter(isDropped),
+  }
 }

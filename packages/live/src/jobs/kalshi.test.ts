@@ -82,7 +82,7 @@ describe("the jobs' two ways to Kalshi", () => {
     await Promise.all(day)
   })
 
-  it("keeps asking in bulk while strangers use up what Kalshi gives the address, for three minutes at most, and not when Kalshi is down", async () => {
+  it("keeps asking in bulk while strangers use up what Kalshi gives the address, but not longer than a run, and not when Kalshi is down", async () => {
     for (const [status, asked] of [
       [429, BULK_PATIENCE + 4],
       [503, 4],
@@ -95,7 +95,10 @@ describe("the jobs' two ways to Kalshi", () => {
       await vi.runAllTimersAsync()
       await refused
       expect(fetch).toHaveBeenCalledTimes(asked)
-      expect(Date.now() - began).toBeLessThan(180_000)
+      expect(Date.now() - began).toBeLessThan(800_000)
+      // Never less than a second for each refusal, which is what a stay away without a time means.
+      if (status === 429)
+        expect(Date.now() - began).toBeGreaterThan((asked - 1) * 1_000)
     }
   })
 })

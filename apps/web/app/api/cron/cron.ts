@@ -9,6 +9,7 @@
  */
 import { environmentVault, getDocuments, getViewer } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
+import { countAnswers } from "@ktrader/live/jobs/kalshi"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 import { finishedBy } from "@ktrader/live/jobs/report"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
@@ -72,6 +73,7 @@ export function cronJob<Did>(
     const deadline =
       getDeadline()?.getTime() ?? startedTs + maxDuration * SECOND
     const store = getDocuments()
+    const kalshi = countAnswers()
     let cancel = (): void => undefined
     /** The end of a run, once: whatever comes after it is too late to count. */
     const close = async (
@@ -86,6 +88,8 @@ export function cronJob<Did>(
         name,
         status,
         requestId: request.headers.get("x-vercel-id"),
+        // How often Kalshi was asked, and how often it refused, by the job and the minute.
+        kalshi: kalshi(),
         ...body,
       })
       if (failed === null) console.log(line)

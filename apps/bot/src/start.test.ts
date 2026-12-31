@@ -405,7 +405,9 @@ describe("the start", () => {
 
     const midnight = Date.UTC(2026, 11, 28)
     await leaveNights(bot.store, "ETH", [midnight])
-    await leaveNightlyTrust(bot.store, ETHER, bot.now())
+    const through = bot.now()
+    await leaveNightlyTrust(bot.store, ETHER, through)
+    await leaveLearning(bot.store, through - 60_000, undefined, ETHER)
     await bot.run(70_000)
     // The coin would have to rise by a percent, and our odds say that it hardly does.
     const after = await seen()
@@ -417,6 +419,10 @@ describe("the start", () => {
       problem: null,
     })
     expect(told().slice(1)).toEqual(["The nightly numbers can be read again."])
+    const signals = (await readSignals(bot.store, OWNER)).flatMap(({ line }) =>
+      line.kind === "signal" ? [line] : []
+    )
+    expect(signals).toMatchObject([{ nightTs: midnight, through }])
   })
 
   it("reads the demo exchange with the demo's key when that is allowed", async () => {

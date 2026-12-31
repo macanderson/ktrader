@@ -265,17 +265,50 @@ describe("the pack job", () => {
     expect(await store.read("recordings/parts/INDEX/x")).not.toBeNull()
   })
 
-  it("leaves the nightly check to the next run when another job reads Kalshi in bulk", async () => {
-    const { options, calls } = stage()
-    const held = await takeLease(
-      options.store,
-      KALSHI_LEASE,
-      NOW,
-      NOW + 5 * MINUTE
-    )
-    expect(held).not.toBeNull()
-    await runPack(options)
+  /** Lets the clock run until the job answers. */
+  async function answer({ options, clock }: Stage): Promise<number> {
+    const took: number[] = []
+    const running = runPack(options).then(({ tookMs }) => {
+      took.push(tookMs)
+      return tookMs
+    })
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve))
+      if (took.length > 0) return running
+      clock.pass(5 * SECOND)
+    }
+  }
+
+  it("lets the nightly check wait for its turn while another job reads Kalshi in bulk", async () => {
+    const one = stage()
+    const { store } = one.options
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 4 * MINUTE)
+    await answer(one)
+    expect(one.calls.at(-1)).toBe("has the turn")
+  })
+
+  it("keeps the place of the nightly check for the next run when its turn does not come", async () => {
+    const one = stage()
+    const { options, clock, calls } = one
+    const { store } = options
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
+    // It has to have five minutes left when its turn comes.
+    options.deadline = NOW + 7 * MINUTE
+    expect(await answer(one)).toBeLessThanOrEqual(2 * MINUTE + 5 * SECOND)
     expect(calls.at(-1)).toBe("no turn")
+
+    // Half an hour later another job came, and it has waited ever since.
+    const place = { name: "archive", forMs: 60 * MINUTE }
+    const at = NOW + 30 * MINUTE
+    const learning = { name: "learning", forMs: 90 * SECOND }
+    const held = await takeLease(store, KALSHI_LEASE, at, at + MINUTE, learning)
+    expect(await takeLease(store, KALSHI_LEASE, at, at, place)).toBeNull()
+    await held?.release()
+    // The next run is an hour later, and it packs for longer before it comes to the check.
+    clock.pass(NOW + 68 * MINUTE - clock.now())
+    options.deadline = clock.now() + LIMIT
+    expect(await answer(one)).toBe(0)
+    expect(calls.at(-1)).toBe("has the turn")
   })
 
   it("does not start the nightly check with less than five minutes left", async () => {

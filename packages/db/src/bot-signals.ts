@@ -180,6 +180,7 @@ export const isSignalLine = byKind<SignalLine>({
     indexDelayMs: orMissing(isInteger),
     minuteAgeMs: orMissing(isInteger),
     nightTs: orMissing(isMoment),
+    through: orMissing(isMoment),
     order: orNull(isSent),
     refused: orNull(isText),
   },

@@ -690,6 +690,21 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps when memory ran out for the process that learns, and does without it when it is no time", async () => {
+    const store = memoryStore()
+    const learnerOutOfMemoryTs = Date.UTC(2026, 11, 30)
+    await writeBotStatus(store, owner, { ...status, learnerOutOfMemoryTs })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      learnerOutOfMemoryTs,
+    })
+    for (const damaged of ["today", null]) {
+      const saved = { ...status, learnerOutOfMemoryTs: damaged }
+      await writeBotStatus(store, owner, saved as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps how Kalshi answers the pings, and does without it when it is damaged", async () => {
     const store = memoryStore()
     const pings = {

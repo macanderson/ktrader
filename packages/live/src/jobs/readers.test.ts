@@ -396,6 +396,7 @@ describe("the readers, after the jobs have run", () => {
       nights: {},
       datasets: {},
       archive: {},
+      standInFrom: { learned: {}, nights: {} },
     })
   })
 })

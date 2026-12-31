@@ -18,10 +18,12 @@ export const BULK_PACE = { capacity: 100, perSecond: 20 }
 /**
  * How many refusals bulk reading bears on top of its tries. Kalshi gives an address 600
  * tokens and 200 more a second, and strangers behind the same one use them too. A list of
- * markets wants 100 at once, so Kalshi can send it away several times in a row, and a day
- * that is given up for that has to be read all over again.
+ * markets wants 100 at once, so Kalshi can send it away many times in a row. When it
+ * refuses seven of eight, one request in three hundred still fails after this many. Each
+ * is at least a second apart, longer when Kalshi says so, and the pace stays the same.
+ * The end of a run cuts all of it off.
  */
-export const BULK_PATIENCE = 8
+export const BULK_PATIENCE = 40
 
 /**
  * For the few things that cannot wait behind a day of charts: Bitcoin's last
@@ -29,10 +31,52 @@ export const BULK_PATIENCE = 8
  */
 export const QUICK_PACE = { capacity: 300, perSecond: 10 }
 
-/** Keep one for the process: everything it reads comes out of the same allowance. */
-export const bulkRest = (): KalshiRest =>
-  new KalshiRest({ budget: createBudget(BULK_PACE), patience: BULK_PATIENCE })
+/** Requests at one of the paces above. */
+interface Answers {
+  /** Every request that went out, the ones that were sent again too. */
+  asked: number
+  /** How many Kalshi refused with "too many requests". */
+  refused: number
+}
+const answers = {
+  bulk: { asked: 0, refused: 0 },
+  quick: { asked: 0, refused: 0 },
+} satisfies Record<string, Answers>
+
+/**
+ * What Kalshi has answered to this process from now on. Jobs that run in it at the same
+ * time count together, but only one of them reads in bulk (`KALSHI_LEASE`).
+ */
+export function countAnswers(): () => typeof answers {
+  const before = structuredClone(answers)
+  const since = (pace: keyof typeof answers): Answers => ({
+    asked: answers[pace].asked - before[pace].asked,
+    refused: answers[pace].refused - before[pace].refused,
+  })
+  return () => ({ bulk: since("bulk"), quick: since("quick") })
+}
+
+const counted =
+  (count: Answers): typeof fetch =>
+  async (...request) => {
+    count.asked += 1
+    const response = await fetch(...request)
+    if (response.status === 429) count.refused += 1
+    return response
+  }
+
+/** Keep one for the process: everything it reads comes out of the same allowance. `signal` ends all of it. */
+export const bulkRest = (signal?: AbortSignal): KalshiRest =>
+  new KalshiRest({
+    budget: createBudget(BULK_PACE),
+    patience: BULK_PATIENCE,
+    fetch: counted(answers.bulk),
+    signal,
+  })
 
 /** Keep one of these as well. */
 export const quickRest = (): KalshiRest =>
-  new KalshiRest({ budget: createBudget(QUICK_PACE) })
+  new KalshiRest({
+    budget: createBudget(QUICK_PACE),
+    fetch: counted(answers.quick),
+  })

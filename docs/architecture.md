@@ -325,6 +325,14 @@ the bot or by hand. On bars of a second it meets the price of the bar that has e
 and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
 is a setting of the replay, and the checks below run it.
 
+**Scheduled news.** A rule with `skipNews` stays out in a test when the bot did. The news job
+writes down what the bots' calendar said of each day (`packages/live/src/news-days.ts`), the
+history job copies the events of a day to that day (`events` in the manifest), and `wasQuiet`
+in `packages/core/src/live/calendar.ts` counts an event only from the moment on at which it
+was known. The Backtest page and its checks, `backtest_run` and the scores job go by that. A
+day from before this was written down has no `events`. That means that nobody knows, not that
+nothing was due: the rule trades all day, and the result names the filter in `ignored`.
+
 **A turn that bids first.** Its bid waits for a few seconds, at the best bid or one price step
 below the offer (`order.bidAt`), and what the bid did not buy is bought at once. The replay
 asks the rule again at the moment the bid is over, inside a bar too, as the bot does. The bid
@@ -541,7 +549,9 @@ followed, before the result is known. When a contract settles it writes the
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
 series on its own. It needs no journal: like the strategies' results, everything it knows
 can be worked out again from Kalshi's past prices. A backtest learns the same way as it
-goes along, so on every day it knows only what was known then.
+goes along, so on every day it knows only what was known then. The minute job calls it, and
+the bot's server when that job has not for hours ("Learning in place of the web app" in
+`docs/bot.md`).
 
 `runScoreStrategies` (`packages/live/src/jobs/score-strategies.ts`) runs the Backtest
 page's test for every catalog strategy on every saved dataset, and the Strategies page
@@ -560,7 +570,7 @@ in `docs/jobs.md`), so the trust grows for some days after it has begun.
 `trust/nightly/earlier/<series>.json` keeps what they taught. Bot and server read nights and
 trust through `createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
 `jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
-line names the night behind its odds (`nightTs`). Without a night, or without a trust in
+line names the night behind its odds (`nightTs`) and how far their trust had learned (`through`). Without a night, or without a trust in
 its odds where the rule needs one, the fixed numbers would stand in, on which no such rule
 was tested. So the bot takes the odds away (`apps/bot/src/nights.ts`), and the rule buys
 nothing until they are there. With a night that is old the bot trades on.

@@ -19,8 +19,10 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
+import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
+import { newsAt } from "./testing/calendar"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
 
@@ -222,6 +224,29 @@ describe("advanceStrategies", () => {
     )
     expect(trades.length).toBeGreaterThan(2_000)
     expect(version?.days).toEqual(tallyDays(trades))
+  })
+
+  it("stays out around news on the days whose calendar was kept, as the bot did", async () => {
+    const careful = versionOf(ruleWith({ filters: { skipNews: true } }))
+    const store = memoryStore()
+    const midnight = Date.UTC(2026, 11, 20)
+    await keepNewsDays(store, midnight - HOUR, [
+      newsAt("cpi", midnight + 10 * HOUR),
+    ])
+    // The calendar got the second one late, so the bot was still in the market before that.
+    await keepNewsDays(store, midnight + 15 * HOUR, [
+      newsAt("speech", midnight + 15 * HOUR),
+    ])
+    const { load } = fakePast()
+    await catchUp(store, load, NOW, [UP, careful])
+    expect((await statsOf(store, UP))?.trades).toBe(45 * 96)
+    expect((await statsOf(store, careful))?.trades).toBe(45 * 96 - 8 - 4)
+
+    // Where nobody kept a day it trades as it always did.
+    const unknown = memoryStore()
+    await catchUp(unknown, load, NOW, [UP, careful])
+    const [up, same] = (await read(unknown))?.versions ?? []
+    expect(same?.days).toEqual(up?.days)
   })
 
   it("does not get ahead of what is known about our odds", async () => {
@@ -432,6 +457,33 @@ describe("advanceStrategies for a ladder rule", () => {
     expect(version?.days).toEqual(tallyDays(trades))
     const stats = summarizeDays(version?.days ?? [])
     expect(stats.markets).toBe(stats.trades)
+  })
+
+  it("takes the windows of its hours from the saved days, and asks Kalshi only when one is missing", async () => {
+    const whole = await trustedStore(CLOSE)
+    while (await follow(whole, past(), NOW));
+    /** The windows are saved until `end`, and the hours are not. */
+    const recordWith = async (end: number) => {
+      const asked: string[] = []
+      const kalshi: BarsLoader = (request) => {
+        asked.push(request.series)
+        return past()(request)
+      }
+      const saved: BarsLoader["saved"] = async (request) =>
+        request.series === "KXBTCD" || request.from > end
+          ? null
+          : {
+              bars: await past()({ ...request, to: Math.min(request.to, end) }),
+              to: Math.min(request.to, end),
+            }
+      const store = await trustedStore(CLOSE)
+      while (await follow(store, Object.assign(kalshi, { saved }), NOW));
+      expect(await recordOf(store)).toEqual(await recordOf(whole))
+      return asked.filter((series) => series === "KXBTC15M").length
+    }
+    expect(await recordWith(CLOSE)).toBe(0)
+    // The step that goes past the saved days needs the windows after them.
+    expect(await recordWith(CLOSE - HOUR)).toBe(1)
   })
 
   it("waits with an hour while the result of its window is still to come", async () => {

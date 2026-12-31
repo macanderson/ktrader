@@ -128,6 +128,7 @@ describe("collectResults", () => {
       waiting: 0,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: null,
     })
     expect(market.kalshi.requests).toEqual([])
@@ -193,6 +194,7 @@ describe("collectResults", () => {
       waiting: 0,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: null,
     })
 
@@ -348,6 +350,7 @@ describe("collectResults", () => {
       waiting: 1,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: null,
     })
     expect(await partsIn(store)).toHaveLength(1)
@@ -419,7 +422,11 @@ describe("collectResults", () => {
     expect(await partsIn(store)).toHaveLength(1)
 
     vi.setSystemTime(CLOSE + 3 * HOUR + MINUTE)
-    await finish(look(store, rest, [], Date.now() + 12 * SECOND))
+    const { report } = await finish(
+      look(store, rest, [], Date.now() + 12 * SECOND)
+    )
+    // It has its result, so nobody would notice otherwise.
+    expect(report).toMatchObject({ gaveUp: 0, tapesGivenUp: 1 })
     expect((await readResultsState(store)).events).toEqual([])
     expect(await partsIn(store)).toEqual([])
   })
@@ -438,6 +445,7 @@ describe("collectResults", () => {
       waiting: 1,
       between: 0,
       gaveUp: 0,
+      tapesGivenUp: 0,
       problem: "Kalshi answered 503",
     })
 

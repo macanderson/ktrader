@@ -1,7 +1,7 @@
 /** Historical data, runs and results. */
 import type { AccountResult } from "./account"
 import type { Ending, MarketKind, Side } from "./market"
-import type { CalendarEvent } from "./news"
+import type { KnownEvent } from "./news"
 import type { Reaction, Rule } from "./rule"
 import type { Micros, Price, Qty } from "./units"
 
@@ -115,7 +115,7 @@ export interface CalendarDay {
   /** Epoch ms: from the first open to the last close it speaks for. */
   from: number
   to: number
-  events: readonly CalendarEvent[]
+  events: readonly KnownEvent[]
 }
 
 /** What a rule asks for and a dataset cannot answer. The rule was tested as if it had not asked. */

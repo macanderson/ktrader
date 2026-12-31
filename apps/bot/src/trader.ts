@@ -478,6 +478,11 @@ export interface TraderOptions {
    */
   engine: Pick<Engine, "view">
   /**
+   * Until when the markets of a series had closed from which the engine's trust in the odds
+   * of these numbers was learned, for the signal log alone. Left out, no line says it.
+   */
+  learnedThrough?: (series: string, numbers?: Numbers) => number | undefined
+  /**
    * Why nothing may be opened on the contracts of a series right now, as one
    * sentence: nobody vouches for the price of its coin. What is held there can
    * still be sold. Null when nothing is in the way. Left out, nothing ever is.
@@ -514,6 +519,8 @@ export interface TraderOptions {
   cashPeers?: (account: number) => CashPeers
   /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
   hasNewCommands?: (revision: number) => boolean
+  /** When the process that learns in place of the web app ran out of memory, for the status alone: `Crew.learnerOutOfMemoryTs`. */
+  learnerOutOfMemoryTs?: () => number | null
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
   /** How Kalshi answers the pings of this process, for the status alone. */
@@ -4615,6 +4622,13 @@ export class Trader {
     const book = this.books.get(spec.ticker)
     const isKnown = (odds: number | null): odds is number =>
       odds !== null && odds >= 0 && odds <= 1
+    // Only the blended odds rest on a trust. Odds with other tails have none.
+    const through = isKnown(view.blended)
+      ? this.options.learnedThrough?.(
+          spec.seriesTicker,
+          view.nightTs == null ? undefined : "nightly"
+        )
+      : undefined
     return {
       kind: "signal",
       ts: now,
@@ -4637,6 +4651,7 @@ export class Trader {
       index: view.past.index(0),
       ...lateness(view),
       ...(view.nightTs != null && { nightTs: view.nightTs }),
+      ...(through !== undefined && { through }),
       order: null,
       refused: null,
     }
@@ -5330,6 +5345,7 @@ export class Trader {
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
+    const learnerOutOfMemoryTs = this.options.learnerOutOfMemoryTs?.() ?? null
     const allotment = this.options.allotment?.() ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
@@ -5430,6 +5446,7 @@ export class Trader {
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
+      ...(learnerOutOfMemoryTs !== null && { learnerOutOfMemoryTs }),
       ...(this.options.pings && { pings: this.options.pings() }),
     }
   }

@@ -115,6 +115,8 @@ it("buys an Ether contract on the odds of Ether's own numbers", async () => {
   expect(odds).toBeCloseTo(oddsOf("ETH", signal?.ts ?? 0) ?? NaN, 9)
   // The same facts with Bitcoin's numbers give other odds.
   expect(odds).not.toBeCloseTo(oddsOf("BTC", signal?.ts ?? 0) ?? NaN, 3)
+  // Nothing was learned about it yet.
+  expect(signal).not.toHaveProperty("through")
 
   // The page shows the odds that the bot bought on, and the paper account holds the contract.
   const status = await readBotStatus(bot.store, OWNER)
@@ -166,6 +168,7 @@ it("goes by what was learned about Ether, and never by what was learned about Bi
   await bot.run(2 * MINUTE)
   const [signal] = await signalsOf(bot)
   expect(signal).toMatchObject({ ticker: TICKER, side: "yes" })
+  expect(signal?.through).toBe(START)
   // Nine tenths of the way from Kalshi's price to our own odds.
   expect(signal?.blended).toBeGreaterThan(0.55)
   expect(signal?.blended).toBeLessThan(signal?.model ?? 0)

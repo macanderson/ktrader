@@ -5,7 +5,9 @@
  * One compressed document per series and UTC day:
  * "archive/<series>/<yyyy-mm-dd>.json.gz". A day is saved once, three hours after
  * it ended, and never changed. "jobs/archive.json" remembers how far each series
- * has come.
+ * has come. A day of price levels takes longer than a run when Kalshi refuses most
+ * requests. So it is read in parts, and the parts wait under "jobs/parts/archive/" until
+ * the day is whole.
  *
  * Once a day the job also tidies up after the journal.
  */
@@ -36,16 +38,18 @@ import {
   BITCOIN_HOURLY,
   COINS,
   UPDOWN_SERIES,
+  upDownOf,
 } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
 import { newestFullDay } from "./history"
-import { KALSHI_LEASE, waitForLease } from "./lease"
-import type { Lease } from "./lease"
+import { KALSHI_LEASE, takeTurns, TurnLost } from "./lease"
+import type { Turns } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { forgetParts, partsFolder } from "./saved-bars"
 import { isSealedDay } from "./seal"
 
 const SECOND = 1_000
@@ -59,8 +63,16 @@ const LONGEST_KEPT_MS = DAY
 /** What Kalshi answers at once: this many candles, for this many markets. */
 const CANDLES_AT_ONCE = 10_000
 const MARKETS_AT_ONCE = 100
-/** A day of the largest series is about seventy requests: more than three minutes at the pace the jobs keep. Another day only starts with this much time left. */
-const LONGEST_STEP_MS = 400 * SECOND
+/** Another day only starts with this much time left. That is enough for a part of the largest series. */
+const LONGEST_STEP_MS = 120 * SECOND
+/** A day of the largest series is about seventy requests, more than three minutes at the pace the jobs keep. A part is ten. */
+const PART_MS = 3 * HOUR
+/**
+ * How long a day waits for a part that Kalshi answers without a single market, while other
+ * parts of the day have some. Such an answer looks like one that is right, and a saved day is
+ * never read again. Below the twelve hours after which the archive counts as late.
+ */
+const EMPTY_PART_PATIENCE_MS = 6 * HOUR
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** A journal minute that could not be copied is kept this long for someone to look at. */
@@ -137,12 +149,18 @@ export interface ArchiveState {
   days: Record<string, number>
   /** When the journal's leftovers were last cleared. */
   cleanedTs: number
+  /**
+   * By series: the last day that came with a part without markets, by its end, and since when
+   * it waited for them. Missing where no day ever did.
+   */
+  waiting?: Record<string, { to: number; since: number }>
 }
 
 const isState = shape<ArchiveState>({
   through: recordOf(isMoment),
   days: recordOf(isCount),
   cleanedTs: isMoment,
+  waiting: orMissing(recordOf(shape({ to: isMoment, since: isMoment }))),
 })
 const stateDocument = jsonDocument<ArchiveState>(
   "jobs/archive.json",
@@ -192,12 +210,28 @@ const isDay = shape<ArchiveDay>({
   ),
 })
 
+/** The series of price levels. A day of any other one is a handful of requests. */
+const IN_PARTS: ReadonlySet<string> = new Set([
+  ...BITCOIN_HOURLY,
+  ...COINS.map(({ chart }) => chart).filter((chart) => !upDownOf(chart)),
+])
+
 const dayStart = (ts: number): number => Math.floor(ts / DAY) * DAY
 /** "2026-12-27" for the day that ends at `dayEnd`. */
 const dayName = (dayEnd: number): string =>
   new Date(dayEnd - DAY).toISOString().slice(0, 10)
 const nameOf = (series: string, day: string): string =>
   `archive/${series}/${day}.json.gz`
+/** Where the parts of a series wait: "jobs/parts/archive/KXBTCD/<end>.json.gz" for the part until then. */
+const partsKey = (series: string): string => `archive/${series}`
+/** The ends of the parts that a day of the series is read in, the first one first. None when it is read at once. */
+const partsOf = (series: string, dayEnd: number): number[] =>
+  IN_PARTS.has(series)
+    ? Array.from(
+        { length: DAY / PART_MS },
+        (_, i) => dayEnd - DAY + (i + 1) * PART_MS
+      )
+    : []
 
 /**
  * One day of one series. Null when it was never saved or is damaged, and also
@@ -210,8 +244,23 @@ export async function readArchiveDay(
   day: string,
   now: number
 ): Promise<ArchiveDay | null> {
-  if (isSealedDay(series, day, now)) return null
-  const found = await store.read(nameOf(series, day))
+  return isSealedDay(series, day, now)
+    ? null
+    : readDocument(store, nameOf(series, day))
+}
+
+const saveDocument = (
+  store: DocumentStore,
+  name: string,
+  day: ArchiveDay
+): Promise<string> => store.write(name, gzipSync(JSON.stringify(day)))
+
+/** Null when it is not there or damaged. */
+async function readDocument(
+  store: DocumentStore,
+  name: string
+): Promise<ArchiveDay | null> {
+  const found = await store.read(name)
   if (!found) return null
   try {
     const saved: unknown = JSON.parse(gunzipSync(found.body).toString("utf8"))
@@ -276,9 +325,11 @@ export async function runArchive(
   const { signal, cancel } = abortAt(clock, end, request.signal)
   /** Asked anew each time: the time runs out while a day is read. */
   const isOver = (): boolean => signal.aborted
-  let lease: Lease | null = null
+  let turns: Turns | null = null
   /** Series that could not be read in this run, each with what went wrong. */
   const failed = new Map<string, string>()
+  /** Series whose oldest day lacks the markets of a part, each with that day. The next run asks again. */
+  const incomplete = new Map<string, string>()
   let hasWorked = false
   try {
     let state = await readArchiveState(store)
@@ -287,14 +338,16 @@ export async function runArchive(
     const cleanIsDue = startedTs - state.cleanedTs >= DAY
     if (!series.some(isBehind) && !cleanIsDue) return done()
 
-    lease = await waitForLease({
+    const held = await takeTurns({
       store,
       job: KALSHI_LEASE,
+      name: "archive",
       clock,
       until: end + LEASE_MARGIN_MS,
       signal,
     })
-    if (!lease) {
+    turns = held
+    if (!held) {
       did.state = "busy"
       return done(
         "Another job is reading Kalshi's past right now. The next run tries again."
@@ -329,7 +382,7 @@ export async function runArchive(
       const behind: { name: string; through: number }[] = []
       for (const name of series) {
         // A series that failed stays the oldest. Left in, it would be asked again and again and nothing else would be saved.
-        if (failed.has(name)) continue
+        if (failed.has(name) || incomplete.has(name)) continue
         const through = await throughOf(name)
         if (through < newest) behind.push({ name, through })
       }
@@ -342,30 +395,68 @@ export async function runArchive(
       }
       hasRead = true
       const dayEnd = next.through + DAY
-      let markets: ArchivedMarket[]
-      let day: ArchiveDay
-      try {
-        markets = await readDay(rest, next.name, dayEnd, signal)
-        day = {
-          series: next.name,
-          day: dayName(dayEnd),
-          savedTs: clock.now(),
-          markets,
-        }
-        if (markets.length > 0 && !isDay(day))
+      const parts = partsOf(next.name, dayEnd)
+      const dayOf = (markets: ArchivedMarket[]): ArchiveDay => ({
+        series: next.name,
+        day: dayName(dayEnd),
+        savedTs: clock.now(),
+        markets,
+      })
+      /** Null when the series could not be read. It is then left for the next run. */
+      const readPeriod = async (
+        from: number,
+        to: number
+      ): Promise<ArchiveDay | null> => {
+        await held.next()
+        try {
+          const day = dayOf(
+            await readMarkets(rest, next.name, { from, to }, signal)
+          )
+          if (isDay(day)) return day
           throw new Error("Kalshi sent a day that cannot be kept.")
-      } catch (error) {
-        // Out of time is no fault of the series.
-        if (isOver()) throw error
-        failed.set(next.name, sentenceOf(error))
-        continue
+        } catch (error) {
+          // Out of time is no fault of the series.
+          if (isOver()) throw error
+          failed.set(next.name, sentenceOf(error))
+          return null
+        }
       }
+      /** Null as well while a part has no markets: see `EMPTY_PART_PATIENCE_MS`. */
+      const readDay = async (): Promise<ArchiveDay | null> => {
+        if (parts.length === 0) return readPeriod(next.through, dayEnd)
+        const markets: ArchivedMarket[] = []
+        let isWhole = true
+        for (const to of parts) {
+          const name = `${partsFolder(partsKey(next.name))}${to}.json.gz`
+          let part = await readDocument(store, name)
+          if (!part || part.markets.length === 0) {
+            part = await readPeriod(to - PART_MS, to)
+            if (!part) return null
+            if (part.markets.length > 0) await saveDocument(store, name, part)
+            else isWhole = false
+          }
+          markets.push(...part.markets)
+        }
+        // A series without a market on the whole day was not listed yet.
+        if (isWhole || markets.length === 0) return dayOf(markets)
+        const known = state.waiting?.[next.name]
+        if (known?.to !== dayEnd) {
+          const waits = { [next.name]: { to: dayEnd, since: clock.now() } }
+          await change((before) => ({
+            ...before,
+            waiting: { ...before.waiting, ...waits },
+          }))
+        } else if (clock.now() - known.since >= EMPTY_PART_PATIENCE_MS)
+          return dayOf(markets)
+        incomplete.set(next.name, dayName(dayEnd))
+        return null
+      }
+      const day = await readDay()
+      if (!day) continue
+      const { markets } = day
       hasWorked = true
       if (markets.length > 0)
-        await store.write(
-          nameOf(next.name, day.day),
-          gzipSync(JSON.stringify(day))
-        )
+        await saveDocument(store, nameOf(next.name, day.day), day)
       await change((before) => ({
         ...before,
         through: {
@@ -382,6 +473,8 @@ export async function runArchive(
               : 0),
         },
       }))
+      if (parts.length > 0)
+        await forgetParts(store, partsKey(next.name), dayEnd)
       state.through[next.name] = dayEnd
       did.days[next.name] = (did.days[next.name] ?? 0) + 1
       did.markets += markets.length
@@ -392,32 +485,42 @@ export async function runArchive(
     )
   } catch (error) {
     did.state = "behind"
-    if (!signal.aborted) did.problem = sentenceOf(error)
+    if (!signal.aborted && !(error instanceof TurnLost))
+      did.problem = sentenceOf(error)
   } finally {
     cancel()
-    await lease?.release().catch(() => undefined)
+    await turns?.release().catch(() => undefined)
   }
   if (failed.size > 0) {
     did.state = "behind"
     // What ended the whole run says more than what one series lacked.
     did.problem ??= problemOf(failed, hasWorked)
   }
+  if (incomplete.size > 0) did.state = "behind"
+  const waits = [...incomplete].map(
+    ([name, day]) =>
+      `Kalshi sent no markets of ${name} for a part of ${day}, so that day waits.`
+  )
   return done(
     did.state === "behind"
-      ? "There are finished days left to save. The next run carries on."
+      ? [
+          "There are finished days left to save.",
+          ...waits,
+          "The next run carries on.",
+        ].join(" ")
       : null
   )
 }
 
-/** Every market of a series that closed in the day ending at `dayEnd`, with its minutes. */
-async function readDay(
+/** Every market of a series that closed after `from` and by `to`, first to close first, with its minutes. */
+async function readMarkets(
   rest: ArchiveRest,
   series: string,
-  dayEnd: number,
+  { from, to }: { from: number; to: number },
   signal: AbortSignal
 ): Promise<ArchivedMarket[]> {
   const rows = await rest.markets(
-    { seriesTicker: series, closesFrom: dayEnd - DAY + 1, closesTo: dayEnd },
+    { seriesTicker: series, closesFrom: from + 1, closesTo: to },
     signal
   )
   rows.sort(
@@ -425,15 +528,24 @@ async function readDay(
       a.spec.closeTs - b.spec.closeTs ||
       (a.spec.ticker < b.spec.ticker ? -1 : 1)
   )
-  const candles = new Map<string, Candle[]>()
-  for (const batch of batches(rows)) {
-    const answer = await rest.candles(
-      batch.rows.map(({ spec }) => spec.ticker),
-      { fromTs: batch.fromTs, toTs: batch.toTs, minutes: 1 },
-      signal
+  // Asked for together, so that one that Kalshi keeps refusing holds up none of the others.
+  // They still go out one by one, at the pace of the budget. When one fails nobody wants the
+  // rest any more, and whoever reads next must not stand in line behind it.
+  const givenUp = new AbortController()
+  const wanted = AbortSignal.any([signal, givenUp.signal])
+  const answers = await Promise.all(
+    batches(rows).map((batch) =>
+      rest.candles(
+        batch.rows.map(({ spec }) => spec.ticker),
+        { fromTs: batch.fromTs, toTs: batch.toTs, minutes: 1 },
+        wanted
+      )
     )
-    for (const [ticker, minutes] of answer) candles.set(ticker, minutes)
-  }
+  ).catch((error: unknown) => {
+    givenUp.abort(error)
+    throw error
+  })
+  const candles = new Map(answers.flatMap((answer) => [...answer]))
   return rows.map((row) => archived(row, candles.get(row.spec.ticker) ?? []))
 }
 
