@@ -64,7 +64,7 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
 
 /** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
 const inKellyPercent = (share: number): number => share / 100
-const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, no cap on a trade, one false alarm of the watch a year and no mail when a sign is only in doubt.`
+const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade. The watch may give one false alarm a year, and sends no mail when a sign is only in doubt.`
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
