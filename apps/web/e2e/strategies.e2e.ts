@@ -651,13 +651,13 @@ test.describe("Strategies", () => {
       .getByRole("listitem")
       .filter({ hasText: "For the paper bot" })
     await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
-    // An agent was faster, with another strategy for each bot: nothing is left to propose.
-    await assignElsewhere(page, "real", "version:learned-odds@12")
-    await assignElsewhere(page, "paper", "version:learned-odds@12")
+    // An agent was faster. It gave each bot one for which nothing better is known.
+    await assignElsewhere(page, "real", "version:learned-odds@10")
+    await assignElsewhere(page, "paper", "version:above-98@2")
     const dialog = page.getByRole("dialog", { name: "Trade this version?" })
     await dialog.getByRole("button", { name: /^Move the paper bot/ }).click()
     await expect(dialog).toBeHidden()
-    await expect(row(main, LEARNED_12)).toContainText("Paper")
+    await expect(row(main, NEW_ONE)).toContainText("Paper")
     await expect(proposal).toHaveCount(0)
     await expect(
       main.getByRole("button", { name: "Suggestions", exact: true })
@@ -667,7 +667,7 @@ test.describe("Strategies", () => {
     ).toBeVisible()
     await expect(
       main.getByRole("region", { name: "What the paper bot trades now" })
-    ).toContainText(LEARNED_12)
+    ).toContainText(NEW_ONE)
     await looksRight(page, "strategies-proposal-refused")
     await refusedOnce(problems)
   })
