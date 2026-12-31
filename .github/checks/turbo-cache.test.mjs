@@ -143,11 +143,15 @@ function problems(plan) {
     })
 }
 
+/** Where no test that turbo keeps may read. The tests of apps/bot ran again for every change of ci.yml. */
+const WORKFLOWS = ".github"
 /** @param {{ taskId: string, file: string, path: string }} problem */
 const told = ({ taskId, file, path }) =>
-  path === "."
-    ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
-    : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
+  isIn(path, WORKFLOWS)
+    ? `${file} reads ${path}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "${taskId}" would run again after every change there.`
+    : path === "."
+      ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
+      : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
 
 const HOW =
   'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
@@ -167,29 +171,44 @@ describe("a test that reads outside its package", () => {
     }))
     const found = problems(without)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
-      "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
       "apps/recorder/src/shift/reads-only.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
-      "packages/db/src/migrate-live.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(
       found.filter(({ taskId }) => taskId !== "recorder#test").map(told),
       [
-        'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
         ...["app", "components", "lib", "worker"].map(
           (name) =>
             `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
         ),
-        'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
         'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
         'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
         'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
       ]
+    )
+  })
+
+  it("reads no workflow, and says where a check of one belongs", () => {
+    assert.deepEqual(
+      tasks
+        .filter(({ resolvedTaskDefinition }) => resolvedTaskDefinition.cache)
+        .flatMap(({ taskId, directory, inputs }) =>
+          Object.keys(inputs)
+            .map((name) => pathOf(directory, name))
+            .filter((path) => isIn(path, WORKFLOWS))
+            .map((path) => `${taskId} counts ${path}`)
+        ),
+      [],
+      `Take these out of turbo.json, and move the check that reads them to .github/checks.`
+    )
+    assert.match(
+      told({ taskId: "a#test", file: "a.test.ts", path: ".github/workflows" }),
+      /^a\.test\.ts reads \.github\/workflows\. Move that check to \.github\/checks,/
     )
   })
 

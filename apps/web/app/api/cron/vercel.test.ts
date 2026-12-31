@@ -15,6 +15,7 @@ const ROOT = new URL("../../../", import.meta.url)
 const inRoot = (path: string): string => fileURLToPath(new URL(path, ROOT))
 
 interface VercelSettings {
+  buildCommand: string
   crons: { path: string; schedule: string }[]
   functions: Record<
     string,
@@ -53,6 +54,17 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
 }
 
 describe("vercel.json", () => {
+  it("brings the tables up to date before the build and outside its cache", () => {
+    // What the step does and when it stops the build is tested in packages/db/src/migrate-live.test.ts.
+    expect(settings.buildCommand).toMatch(
+      /^pnpm --filter @ktrader\/db migrate-live && .*turbo run build/
+    )
+    const { scripts } = JSON.parse(
+      readFileSync(inRoot("../../packages/db/package.json"), "utf8")
+    ) as { scripts: Record<string, string> }
+    expect(scripts["migrate-live"]).toBe("tsx scripts/migrate-live.ts")
+  })
+
   const jobs = readdirSync(inRoot("app/api/cron"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map(({ name }) => name)

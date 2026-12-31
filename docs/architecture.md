@@ -40,6 +40,11 @@ flowchart LR
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent (types only)            |
 
+`packages/core` is one package on purpose, although a change of it runs nearly every test again. The bot
+and `packages/live` reach every folder of it but `charts`, and most folders import each other in a
+circle, so no split along the folders spares the slow tests. `src/platform` as a package of its own costs
+more than it saves: `packages/db` needs it, and nearly everything needs `packages/db` (the count is in #310).
+
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
 under `exports` is `null` for the `browser` condition. A build that imports one in a client component

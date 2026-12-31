@@ -1,6 +1,8 @@
-/** The deploy step as the build on Vercel starts it. What it does to the tables is tested in migrations.test.ts. */
+/**
+ * The deploy step as the build on Vercel starts it. What it does to the tables is tested in migrations.test.ts,
+ * and that Vercel starts it in apps/web/app/api/cron/vercel.test.ts, beside the settings that say so.
+ */
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import { expect, it } from "vitest"
@@ -48,17 +50,4 @@ it("signs in as the owner of the tables when it has that login", () => {
 it("never touches a database from a preview, and passes without one", () => {
   expect(run({ VERCEL_ENV: "preview", DATABASE_URL: at(1) }).status).toBe(0)
   expect(run({ VERCEL_ENV: "production" }).status).toBe(0)
-})
-
-it("is what Vercel runs, before the build and outside its cache", () => {
-  const { buildCommand } = JSON.parse(
-    readFileSync(inPackage("../../apps/web/vercel.json"), "utf8")
-  ) as { buildCommand: string }
-  expect(buildCommand).toMatch(
-    /^pnpm --filter @ktrader\/db migrate-live && .*turbo run build/
-  )
-  const { scripts } = JSON.parse(
-    readFileSync(inPackage("package.json"), "utf8")
-  ) as { scripts: Record<string, string> }
-  expect(scripts["migrate-live"]).toBe("tsx scripts/migrate-live.ts")
 })

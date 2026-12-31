@@ -66,11 +66,6 @@
         "$TURBO_ROOT$/apps/web/worker/**"
       ]
     },
-    "@ktrader/db#test": {
-      "dependsOn": ["transit"],
-      "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
-    },
     "recorder#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
@@ -118,11 +113,7 @@
     "bot#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.github/workflows/ci.yml",
-        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
-      ]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     }
   }
 }
