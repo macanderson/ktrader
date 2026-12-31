@@ -6,6 +6,8 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 - `live/platform`: the recorders of every market. The rest of this page is about it.
 - `live/stella`: Stella's server. `terraform/run.sh stella plan`, and `apps/stella/README.md`.
 - `live/data`: the database server and the buckets. `terraform/run.sh data plan`, and `live/data/README.md`.
+- `live/market`: past trades of the price sources, and the recorder of their order books.
+  `terraform/run.sh market plan`, and "The coins" in `apps/tape/README.md`.
 
 State lives in a bucket of the account, with S3's own lock. GitHub has
 no access to AWS: CI checks the format and the schema, and plans the files against a
