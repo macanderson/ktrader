@@ -1,9 +1,9 @@
 /**
  * What the Bot page says about a plan of several strategies: the name of each
- * one, the coins it trades, each coin's share of the stake, what each one made,
+ * one, the coins it trades, each coin's share of the stake,
  * and what a change of the plan will do. No markup.
  */
-import type { Micros, Rule } from "@ktrader/core"
+import type { Rule } from "@ktrader/core"
 import { moneyOf } from "@ktrader/core/bot"
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { sharePercent } from "@ktrader/core/edge-track"
@@ -26,7 +26,6 @@ import { marketName, nameInSentence } from "../strategies/markets"
 import type { BotReading } from "./api"
 import type { SetLeg } from "./plan-set"
 import { paperRunOf } from "./reading"
-import { paidDollars } from "./small-money"
 
 const OWN_RULE = "A rule of your own"
 
@@ -167,17 +166,6 @@ export const OLD_FOR_SETS =
 /** What to do about a bot from before there were parts that grow (`PlanMarket.grows`). */
 export const OLD_FOR_GROWTH =
   'The bot on your server is an older version that cannot let a part of the stake grow. Press "Move both bots" on the Bot page first, then assign these strategies here.'
-
-/**
- * What a strategy made since its run started, after fees: "Made $1.23 after
- * $0.10 in fees", "Lost $0.50 after $0.10 in fees", or "No result yet".
- */
-export function madeWords(pnl: Micros, fees: Micros): string {
-  if (pnl === 0 && fees === 0) return "No result yet"
-  const after = fees === 0 ? "" : ` after ${paidDollars(fees)} in fees`
-  if (pnl === 0) return `Made nothing${after}`
-  return `${pnl > 0 ? "Made" : "Lost"} ${paidDollars(Math.abs(pnl))}${after}`
-}
 
 type PaperRunBot = Pick<BotReading, "control" | "status">
 

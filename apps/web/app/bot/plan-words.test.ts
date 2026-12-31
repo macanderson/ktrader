@@ -33,7 +33,6 @@ import {
   coinsOf,
   endsPaperRunWords,
   legName,
-  madeWords,
   OLD_FOR_SETS,
   planEditLines,
   planEditWords,
@@ -286,20 +285,6 @@ describe("what the bot says of a strategy of the plan", () => {
     expect(runsSet(legs, [told("btc", other), eth])).toBe(false)
     expect(runsSet(legs, [told("btc")])).toBe(false)
     expect(runsSet(legs, [told("btc"), eth, told("sol")])).toBe(false)
-  })
-})
-
-describe("what a strategy made", () => {
-  it("says made or lost in words, with the fees", () => {
-    expect(madeWords(0, 0)).toBe("No result yet")
-    expect(madeWords(1_230_000, 100_000)).toBe("Made $1.23 after $0.10 in fees")
-    expect(madeWords(-500_000, 100_000)).toBe("Lost $0.50 after $0.10 in fees")
-    expect(madeWords(2_000_000, 0)).toBe("Made $2.00")
-    expect(madeWords(0, 70_000)).toBe("Made nothing after $0.07 in fees")
-    // A hundredth of a contract makes less than a cent.
-    expect(madeWords(-3_000, 1_000)).toBe(
-      "Lost under 1¢ after under 1¢ in fees"
-    )
   })
 })
 

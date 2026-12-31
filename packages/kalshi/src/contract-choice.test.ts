@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   choiceIn,
+  choiceKey,
   choiceOf,
   choiceProblem,
   choiceWords,
@@ -12,6 +13,7 @@ import {
   optionsAmong,
   pressed,
   searchWith,
+  seriesChosen,
 } from "./contract-choice"
 import { SERIES_FACTS } from "./contract-kinds"
 
@@ -46,6 +48,16 @@ describe("which contracts a choice means", () => {
     expect(chosen({ asset: "KXHIGHNY" })).toEqual([WEATHER])
   })
 
+  it("is a list of series for a table that names them", () => {
+    expect(seriesChosen(choiceOf({ class: "currencies" }))).toEqual([
+      "KXEURUSD15M",
+      "KXEURUSDAH",
+    ])
+    expect(
+      seriesChosen(choiceOf({ asset: "BTC,KXHIGHNY", kind: "above-60,other" }))
+    ).toEqual(["KXBTCD", "KXHIGHNY"])
+  })
+
   it("puts every contract into exactly one class, asset and kind, so that parts make the whole", () => {
     const options = optionsAmong(ALL, EVERY_CONTRACT)
     for (const facet of FACETS)
@@ -62,6 +74,13 @@ describe("a choice in an address", () => {
     expect(search.get("tab")).toBe("history")
     expect(choiceIn(search)).toEqual(choice)
     expect(searchWith(search, EVERY_CONTRACT).toString()).toBe("tab=history")
+  })
+
+  it("has one key for one choice, whatever the order it was made in", () => {
+    expect(choiceKey(choiceOf({ asset: "ETH,BTC" }))).toBe(
+      choiceKey(choiceOf({ asset: ["BTC", "ETH", "BTC"] }))
+    )
+    expect(choiceKey(EVERY_CONTRACT)).toBe("")
   })
 
   it("leaves out what cannot be an id", () => {

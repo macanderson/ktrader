@@ -8,12 +8,17 @@ const png = (src: string, size: number) => ({
   type: "image/png",
 })
 
-/** Pages a long press on the app's icon leads to. */
-const shortcut = (name: string, url: string, description: string) => ({
+/** Pages a long press on the app's icon leads to. `picture` names its file in `public`. */
+const shortcut = (
+  name: string,
+  url: string,
+  description: string,
+  picture = name.toLowerCase()
+) => ({
   name,
   url,
   description,
-  icons: [png(`/shortcut-${name.toLowerCase()}.png`, 96)],
+  icons: [png(`/shortcut-${picture}.png`, 96)],
 })
 
 /** Lets a phone put ktrader on its home screen and open it without browser bars. */
@@ -44,7 +49,7 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       shortcut("Home", "/", "Your accounts and every market your bots trade"),
       shortcut("Markets", "/markets", "Every contract type"),
-      shortcut("Bot", "/bot", "What the bot is doing"),
+      shortcut("Bots", "/bots", "What each bot does and made", "bot"),
       shortcut("Journal", "/journal", "Every call and its result"),
     ],
   }

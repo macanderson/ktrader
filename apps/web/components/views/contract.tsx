@@ -23,7 +23,7 @@ import { ChevronRightIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import { type BotSide, SIDES, sidePath } from "@/app/bot/side"
+import { type BotSide, SIDES, botPath } from "@/app/bot/side"
 import { contractId } from "@/app/trading/contracts"
 import type { OneContract } from "@/app/trading/load"
 import {
@@ -87,7 +87,7 @@ function BotsHere({
       {SIDES.map(({ value: side, label }) => (
         <li key={side} className="relative min-w-0 px-4 py-2.5">
           <Link
-            href={sidePath(side)}
+            href={botPath(side)}
             className="flex items-center gap-1.5 text-ui font-medium after:absolute after:inset-0 hover:underline"
           >
             {isOnDuty(sides[side]) && <FeedDot state={bots[side].dot} />}

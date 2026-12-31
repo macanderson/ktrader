@@ -29,6 +29,7 @@ import {
   type BotControl,
   defaultPlan,
   type BotPlan,
+  type BotStatus,
   type BotStatusDetails,
   isSubaccount,
   knowsAccounts,
@@ -1012,19 +1013,22 @@ async function spokesmanOf({
 }
 
 /** What the old bot with real money trades now, and what it still holds something on. While it is off it leaves its series to others. */
+export const seriesHeld = (
+  { enabled, plan }: Pick<BotControl, "enabled" | "plan">,
+  status: Pick<BotStatus, "positions"> | null
+): string[] => [
+  ...(enabled ? seriesOfPlan(plan ?? defaultPlan(), DEFAULT_SERIES) : []),
+  ...(status?.positions ?? []).map(({ ticker }) => seriesOf(ticker)),
+]
+
 async function seriesOfOld({
   store,
   viewer,
 }: Pick<BotTools, "store" | "viewer">): Promise<string[]> {
   const old = ownerOfBot(viewer, { id: "real", side: "real" })
-  const [{ enabled, plan }, status] = await Promise.all([
-    controlNow(store, old),
-    readBotStatus(store, old),
-  ])
-  return [
-    ...(enabled ? seriesOfPlan(plan ?? defaultPlan(), DEFAULT_SERIES) : []),
-    ...(status?.positions ?? []).map(({ ticker }) => seriesOf(ticker)),
-  ]
+  return seriesHeld(
+    ...(await Promise.all([controlNow(store, old), readBotStatus(store, old)]))
+  )
 }
 
 /** Refuses a plan with a series that another bot trades with real money. */

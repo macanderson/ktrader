@@ -184,20 +184,20 @@ export const isFollowed = ({ coins }: Pick<StrategyRow, "coins">): boolean =>
 export interface ResultLine {
   /** Tells the line from the others of its strategy. */
   key: string
-  /** "Bitcoin test", "Ethereum paper bot": every line says whose contracts it is about. */
+  /** "Bitcoin test", "Ethereum on paper": every line says whose contracts it is about. */
   name: string
   stats: BacktestStats
   tradesADay: number | null
 }
 
 const LINE_NAMES: Record<BotSide, string> = {
-  paper: "paper bot",
-  real: "real money",
+  paper: "on paper",
+  real: "with real money",
 }
 
 /**
- * The lines of the table, coin by coin: the test on a coin, then each bot that traded
- * there. A strategy that nobody followed begins with its newest backtest and its nightly
+ * The lines of the table, coin by coin: the test on a coin, then what bots traded
+ * there on paper and with real money. A strategy that nobody followed begins with its newest backtest and its nightly
  * tests, the newer of the two for a coin that has both. Only what has a trade with a
  * result gets a line.
  */
@@ -336,7 +336,7 @@ export function moneyWords(
   }
 }
 
-/** One bot against the test on one coin. */
+/** What bots traded on one coin against the test there. */
 export const comparisonOf = (
   { backtested, nightly }: Tests,
   coin: OnCoin,
@@ -350,7 +350,7 @@ export const comparisonOf = (
 const SIDES = ["real", "paper"] as const
 const SAYS_MUCH: readonly Comparison["kind"][] = ["behind", "in_line", "ahead"]
 
-/** The bot that the sentence about one coin is about: real money first, unless only the paper bot has something to say. */
+/** The trades that the sentence about one coin is about: those with real money, unless only those on paper have something to say. */
 export function comparedSide(row: Tests, coin: OnCoin): BotSide {
   const kindOf = (side: BotSide) => comparisonOf(row, coin, side).kind
   return (
@@ -364,15 +364,12 @@ export function comparedSide(row: Tests, coin: OnCoin): BotSide {
 /**
  * Whether the bots make what the test says: one sentence for every coin that a bot
  * traded, each against the test on that coin, and one in all while no bot traded.
- * `side` is the bot of the page, where the page is about one.
  */
 export function comparisons(
-  row: Pick<StrategyRow, "coins" | "backtested" | "nightly">,
-  side?: BotSide
+  row: Pick<StrategyRow, "coins" | "backtested" | "nightly">
 ): string[] {
-  const sides = side === undefined ? SIDES : [side]
   const traded = row.coins.filter((coin) =>
-    sides.some((one) => coin.traded[one] !== null)
+    SIDES.some((side) => coin.traded[side] !== null)
   )
   if (traded.length === 0) {
     const hasTest =
@@ -380,48 +377,48 @@ export function comparisons(
       nightTests(row.nightly).some(({ stats }) => stats.trades > 0) ||
       row.coins.some(({ followed }) => hasTrades(followed))
     return [
-      compareWords(
-        { kind: hasTest ? "no_trades" : "no_test" },
-        side ?? "paper"
-      ),
+      hasTest
+        ? "No trade of a bot has a result yet, so there is nothing to compare with the test."
+        : "There is no test to hold the bots against yet.",
     ]
   }
   return traded.map((coin) => {
-    const about = side ?? comparedSide(row, coin)
-    return compareWords(comparisonOf(row, coin, about), about, coin.name)
+    const side = comparedSide(row, coin)
+    return compareWords(comparisonOf(row, coin, side), side, coin.name)
   })
 }
 
-/** Whether a bot makes what the test says, in one sentence. With `coin`, a name of `marketName`, it is about those contracts. */
+const KIND_OF_TRADE: Record<BotSide, string> = {
+  paper: "paper trade",
+  real: "real-money trade",
+}
+
+/** Whether the bots on one side make what the test says, in one sentence. `coin` is a name of `marketName`. */
 export function compareWords(
   comparison: Comparison,
   side: BotSide,
-  coin: string | null = null
+  coin: string
 ): string {
-  const name = BOT_NAMES[side]
-  const on = coin === null ? "" : ` on ${nameInSentence(coin)}`
-  const bot =
-    coin === null ? `The ${name}` : `On ${nameInSentence(coin)} the ${name}`
+  const kind = KIND_OF_TRADE[side]
+  const on = `on ${nameInSentence(coin)}`
   switch (comparison.kind) {
     case "no_test":
-      return `There is no test${on} to hold the bots against yet.`
+      return `There is no test ${on} to hold the bots against yet.`
     case "no_trades":
-      return coin === null
-        ? "No trade of a bot has a result yet, so there is nothing to compare with the test."
-        : `No trade of the ${name}${on} has a result yet, so there is nothing to compare with the test.`
+      return `No ${kind} ${on} has a result yet, so there is nothing to compare with the test.`
     case "too_few": {
       const { trades, days } = comparison
       const has = `${counted(trades, "trade")} on ${counted(days, "day")}`
       const needs = `It takes ${COMPARE_TRADES} trades on ${COMPARE_DAYS} days.`
       return comparison.side === "live"
-        ? `Too few trades${on} to compare the ${name} with the test: ${has} so far. ${needs}`
-        : `The test${on} is too short to compare with: ${has}. ${needs}`
+        ? `Too few ${kind}s ${on} to compare with the test: ${has} so far. ${needs}`
+        : `The test ${on} is too short to compare with: ${has}. ${needs}`
     }
     case "behind":
     case "ahead":
-      return `${bot} is ${comparison.kind === "behind" ? "behind" : "ahead of"} its test: it makes ${gapWords(comparison.difference)}. That is more than chance explains.`
+      return `The ${kind}s ${on} are ${comparison.kind === "behind" ? "behind" : "ahead of"} the test: they make ${gapWords(comparison.difference)}. That is more than chance explains.`
     case "in_line":
-      return `${bot} is in line with its test: it makes ${gapWords(comparison.difference)}, which can be chance.`
+      return `The ${kind}s ${on} are in line with the test: they make ${gapWords(comparison.difference)}, which can be chance.`
   }
 }
 
@@ -429,23 +426,6 @@ function gapWords(difference: number): string {
   const gap = eachDollars(Math.abs(difference))
   if (!/[1-9]/.test(gap)) return "the same on each contract"
   return `${gap} ${difference < 0 ? "less" : "more"} on each contract`
-}
-
-/** Which bot trades it, and which one is told to but does not trade now. */
-export function tradingWords({
-  trading,
-  assigned,
-}: Pick<StrategyRow, "trading" | "assigned">): string {
-  const names = (sides: readonly BotSide[]): string =>
-    sides.map((side) => `the ${BOT_NAMES[side]}`).join(" and ")
-  const waiting = assigned.filter((side) => !trading.includes(side))
-  const told = `is assigned to ${names(waiting)}, which ${waiting.length > 1 ? "trade" : "trades"} it from the next start on.`
-  if (trading.length === 0)
-    return waiting.length === 0
-      ? "No bot trades it now."
-      : `No bot trades it now. It ${told}`
-  const now = names(trading)
-  return `${now.charAt(0).toUpperCase()}${now.slice(1)} ${trading.length > 1 ? "trade" : "trades"} it now.${waiting.length > 0 ? ` It ${told}` : ""}`
 }
 
 /** The Backtest page with this rule loaded. Null for a rule that the page cannot find by a name. */

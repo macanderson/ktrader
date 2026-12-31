@@ -10,6 +10,11 @@ describe("isCurrent", () => {
     expect(isCurrent("/markets", "/")).toBe(false)
   })
 
+  it("counts the page of one bot to the list of all", () => {
+    expect(isCurrent("/bots", "/bot")).toBe(true)
+    expect(isCurrent("/bots", "/bots")).toBe(true)
+  })
+
   it("is not Home on every page, although every path starts with its slash", () => {
     expect(isCurrent("/", "/")).toBe(true)
     expect(isCurrent("/", "/markets")).toBe(false)
@@ -20,7 +25,7 @@ it("a phone reaches every page, by tab or through More", () => {
   expect(TAB_SECTIONS.map(({ label }) => label)).toEqual([
     "Home",
     "Markets",
-    "Bot",
+    "Bots",
     "Strategies",
   ])
   expect(

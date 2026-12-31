@@ -9,13 +9,8 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
-import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
-import {
-  DIRECTION_TEXT,
-  DirectionMark,
-  directionOf,
-} from "@ktrader/ui/kit/direction"
+import { DirectionMark, directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
@@ -28,16 +23,15 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { payoutWords, STOP_WORDS } from "@ktrader/ui/lib/words"
+import { payoutWords } from "@ktrader/ui/lib/words"
 import * as React from "react"
 
 import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
 import { comparedWords } from "@/app/bot/live-words"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { resultWords } from "@/app/bot/turn-words"
-import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
-import { DeleteRun, type DeleteRunHandler } from "@/components/views/delete-run"
+import { Money } from "@/components/money"
 import { sideOn, tickerName } from "@/lib/records"
 
 type Scope = "all" | "run"
@@ -55,21 +49,6 @@ const MODE_NOTE: Record<RunMode, string> = {
   paper: "on paper money",
   demo: "on Kalshi's demo exchange",
   live: "with real money",
-}
-
-function Money({ amount }: { amount: number }) {
-  const direction = directionOf(amount)
-  return (
-    <span
-      className={cn(
-        "inline-flex items-baseline gap-1 whitespace-nowrap",
-        DIRECTION_TEXT[direction]
-      )}
-    >
-      <DirectionMark direction={direction} className="size-2" />
-      {signedPaidDollars(amount)}
-    </span>
-  )
 }
 
 /** Wins and losses as two parts of one bar. The words above it say the same. */
@@ -426,122 +405,6 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
         <Recent trades={recent} own={own} />
       </Group>
     </div>
-  )
-}
-
-/** Every run in a line. The newest one can be short, and what the day brought is then in those before it. */
-export function Runs({
-  record,
-  shown,
-  isBusy,
-  onRun,
-  onDelete,
-}: {
-  record: TradeRecord | null
-  /** The run whose profit and orders are on the page. */
-  shown: string | null
-  isBusy: boolean
-  onRun: (runId: string) => void
-  onDelete: DeleteRunHandler
-}) {
-  if (record?.state !== "ready" || record.runs.length === 0) return null
-  const [newest] = record.runs
-  // The run that is going on cannot go. An older one without an end was cut off.
-  const canGo = ({ id, endedTs }: { id: string; endedTs: number | null }) =>
-    record.mode === "paper" && (endedTs !== null || id !== newest?.id)
-  return (
-    <Panel
-      title="Runs"
-      explain="A run lasts from a start of the bot to its end. Choose one to see its profit and its orders below."
-    >
-      <div className="max-h-96 overflow-y-auto">
-        <DataTable
-          caption="Runs, newest first"
-          rows={record.runs}
-          keyOf={({ id }) => id}
-          columns={[
-            {
-              head: "Started",
-              cell: ({ startedTs, endedTs, stopReason }) => (
-                <span>
-                  <span className="block font-medium whitespace-nowrap tabular-nums">
-                    {momentWords(startedTs)}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {endedTs === null
-                      ? "Still open"
-                      : `${stopReason ? STOP_WORDS[stopReason].title : "Ended"}, ${momentWords(endedTs)}`}
-                  </span>
-                </span>
-              ),
-            },
-            {
-              head: "Markets",
-              numeric: true,
-              wideOnly: true,
-              cell: ({ markets }) => count(markets),
-            },
-            {
-              head: "Orders",
-              numeric: true,
-              cell: ({ sent, filled, markets }) => (
-                <>
-                  <span className="block whitespace-nowrap">
-                    {count(sent)} sent
-                  </span>
-                  <span className="block whitespace-nowrap">
-                    {count(filled)} filled
-                  </span>
-                  {/* A phone has no room for a column of its own: the button at the end of the row has to stay on the screen. */}
-                  <span className="block whitespace-nowrap @min-[34rem]/table:hidden">
-                    {count(markets)} {markets === 1 ? "market" : "markets"}
-                  </span>
-                </>
-              ),
-            },
-            {
-              head: "Contracts",
-              numeric: true,
-              wideOnly: true,
-              cell: ({ qty }) => contractsText(qty),
-            },
-            {
-              head: "Profit",
-              numeric: true,
-              cell: ({ pnl }) => <Money amount={pnl} />,
-            },
-            {
-              head: "Below",
-              numeric: true,
-              cell: ({ id, startedTs, endedTs }) => (
-                <span className="flex flex-col items-end gap-2">
-                  {id === shown ? (
-                    <span className="text-muted-foreground">Shown</span>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      disabled={isBusy}
-                      aria-label={`Show the run of ${momentWords(startedTs)}`}
-                      onClick={() => onRun(id)}
-                      className="touch-target"
-                    >
-                      Show
-                    </Button>
-                  )}
-                  {canGo({ id, endedTs }) && (
-                    <DeleteRun
-                      id={id}
-                      started={momentWords(startedTs)}
-                      onDelete={onDelete}
-                    />
-                  )}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </div>
-    </Panel>
   )
 }
 

@@ -106,7 +106,8 @@ export const RESULT_EVERY_MS = 60_000
 
 const OFFLINE = "The server did not answer. Check your connection."
 
-const problemOf = (refusal: Refusal | "offline"): string =>
+/** Why the server said no, for the page that asked. */
+export const refusalWords = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
 
 /** What a command did, for the page that gave it. */
@@ -303,7 +304,7 @@ export function createDesk({
     historyRead = null
     if (ask.check) busy({ check: false })
     if (!reply.ok) {
-      set({ historyProblem: problemOf(reply.refusal) })
+      set({ historyProblem: refusalWords(reply.refusal) })
       return
     }
     const { value } = reply
@@ -336,7 +337,7 @@ export function createDesk({
     if (isStopped || changes !== before) return
     if (!reply.ok) {
       set({
-        readingProblem: `The bot's status could not be read again just now, so what is shown may be out of date. ${problemOf(reply.refusal)}`,
+        readingProblem: `The bot's status could not be read again just now, so what is shown may be out of date. ${refusalWords(reply.refusal)}`,
       })
       return
     }
@@ -393,7 +394,7 @@ export function createDesk({
     },
     async send(command) {
       const reply = await api.command(command)
-      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
       const { value } = reply
       changes += 1
       set({
@@ -412,7 +413,7 @@ export function createDesk({
     },
     async ownPrice(price) {
       const reply = await api.ownPrice(price)
-      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
       changes += 1
       const { history } = state
       if (history) set({ history: { ...history, own: reply.value } })
@@ -426,7 +427,7 @@ export function createDesk({
     },
     async deleteRun(runId) {
       const reply = await api.deleteRun(runId)
-      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
       // It leaves the list at once, also when the history is being read just now.
       deleted.add(runId)
       changes += 1
@@ -491,7 +492,7 @@ export function createDesk({
             historyProblem: null,
           })
         }
-      } else if (!reply.ok) set({ historyProblem: problemOf(reply.refusal) })
+      } else if (!reply.ok) set({ historyProblem: refusalWords(reply.refusal) })
       busy({ older: false })
     },
   }

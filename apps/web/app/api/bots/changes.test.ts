@@ -13,8 +13,9 @@ import { describe, expect, it } from "vitest"
 
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import type { BotListChange } from "../../bots/api"
-import type { BotTools } from "../bot/service"
+import { type BotTools, sendCommand } from "../bot/service"
 import { changeBots } from "./changes"
+import { readBots } from "./list"
 import { type ListLogEntry, listLogName, readListChanges } from "./list-log"
 
 const leg = (series: string, share = 1) => ({
@@ -200,6 +201,27 @@ describe("a new bot", () => {
     expect(again[1]).toBe("series_taken")
     expect(again[2]).toContain("Ether already trades Ethereum with real money")
     expect(await listOf(tools)).toHaveLength(3)
+  })
+
+  it("is told which contract types are taken: those of each bot with real money, and of the first one while it is on", async () => {
+    const tools = await bench()
+    const taken = async () => {
+      const answer = await readBots(tools)
+      return answer.ok ? answer.value.taken : null
+    }
+    expect(await taken()).toEqual([])
+    await changed(tools, PAPER)
+    await changed(tools, ETHER)
+    expect(await taken()).toEqual(["KXETH15M"])
+    const viewer = ownerOfBot(OWNER, { id: "real", side: "real" })
+    for (const command of [
+      { kind: "assign_set", legs: [leg("KXSOL15M")] },
+      { kind: "arm", forMs: null },
+    ])
+      expect(await sendCommand({ ...tools, viewer }, command)).toMatchObject({
+        ok: true,
+      })
+    expect(await taken()).toEqual(["KXSOL15M", "KXETH15M"])
   })
 
   it("is refused for strategies on another contract type than its own", async () => {

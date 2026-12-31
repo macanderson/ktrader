@@ -4,6 +4,7 @@ import {
   planFor,
   type Rule,
 } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
@@ -43,6 +44,7 @@ import { type BotTools, readBot, sendCommand } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
+  readEverything,
   readStrategiesPage,
   readStrategyResults,
   type StrategyRow,
@@ -427,6 +429,42 @@ describe("the Strategies page", () => {
         traded: { paper: { tradesADay: 0.5, each: { trades: 1 } }, real: null },
       },
     ])
+  })
+
+  it("counts what every bot on a side traded with a strategy, and keeps the first two apart for Home", async () => {
+    const who = { userId: "many", role: "owner" } as const
+    const { db } = test
+    const tools = toolsFor("many", blobStore(), () => Promise.resolve(db))
+    const [old, named] = [NOW - 2 * DAY, NOW - DAY].map((ts, n) =>
+      newRunId(false, ts, n === 0 ? undefined : "b00001")
+    ) as [string, string]
+    for (const [runId, tickers] of [
+      [old, ["KXBTC15M-MANY-1"]],
+      [named, ["KXBTC15M-MANY-2", "KXBTC15M-MANY-3"]],
+    ] as const)
+      await saveBotHistory(db, who, {
+        ...runOf(runId, "paper", FAVORITES),
+        fills: tickers.map((ticker) => fill({ id: ticker, ticker, ts: NOW })),
+      })
+    await db.insert(outcomes).values(
+      [1, 2, 3].map((n) => ({
+        ...outcome({ ticker: `KXBTC15M-MANY-${n}`, result: "yes" }),
+        recordedTs: NOW,
+      }))
+    )
+    const hash = bodyHash(FAVORITES)
+    const [found] = await readStrategyResults(tools, { hash })
+    expect(found?.row.coins).toMatchObject([
+      { traded: { paper: { each: { trades: 3 } }, real: null } },
+    ])
+    const { daysOf, fills } = await readEverything(tools)
+    expect(fills.paper.map(({ ticker }) => ticker)).toEqual(["KXBTC15M-MANY-1"])
+    expect(
+      daysOf("paper", hash, "KXBTC15M").reduce(
+        (sum, day) => sum + day.trades,
+        0
+      )
+    ).toBe(1)
   })
 
   it("tells the bot that trades a strategy from one that is only assigned to it", async () => {

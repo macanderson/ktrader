@@ -44,6 +44,7 @@ import { GET as getBots, POST as postBots } from "./bots/route"
 import { GET as getRunOfBot } from "./bots/run/route"
 import { POST as postCapability } from "./capabilities/[name]/route"
 import { GET as getCapabilities } from "./capabilities/route"
+import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { POST as postMcp } from "./mcp/route"
@@ -213,6 +214,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postTurn(post("/api/agent/turn", {}, SAME_SITE)),
   ],
   ["GET /api/capabilities", () => getCapabilities()],
+  ["GET /api/coins", () => getCoins(get("/api/coins"))],
   [
     "POST /api/capabilities/[name]",
     () =>
@@ -303,8 +305,8 @@ describe("with the lock on", () => {
   it("answers the owner once they carry their session", async () => {
     carry(await ownersSession())
     for (const [name, ask] of ROUTES.filter(
-      // The stream stays open, and Kalshi is not asked from a test.
-      ([name]) => !/stream|kalshi|start/.test(name)
+      // The stream stays open, and Kalshi and Kraken are not asked from a test.
+      ([name]) => !/stream|kalshi|start|coins/.test(name)
     ))
       expect((await ask()).status, name).not.toBe(401)
     expect((await getBot()).status).toBe(200)

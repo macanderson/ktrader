@@ -2,22 +2,19 @@
 
 import { DEFAULT_ACCOUNT, FAIR_SCORE, GOOD_SCORE } from "@ktrader/core/account"
 import { Button } from "@ktrader/ui/components/button"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@ktrader/ui/components/collapsible"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Folded } from "@ktrader/ui/kit/folded"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { plainDollars } from "@ktrader/ui/lib/format"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
 import { Proposals } from "@/app/strategies/actions"
 import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
 import { scoreBook } from "@/app/strategies/picked"
+import { strategyPath } from "@/app/strategies/version-path"
 import {
   ContractChoiceBar,
   useContractChoice,
@@ -28,14 +25,9 @@ import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
   DeletedStrategies,
-  type Deleting,
   DeletingBar,
   useDeleting,
 } from "@/components/strategies/deleting"
-import {
-  type Assigning,
-  StrategyDetails,
-} from "@/components/strategies/details"
 import { TrackRecord } from "@/components/strategies/record"
 import { Setups } from "@/components/strategies/setups"
 import {
@@ -108,7 +100,7 @@ export function StrategiesView({
   setupTests,
   readings,
   gone,
-  ...assigning
+  paperRunEnds,
 }: StrategiesPage) {
   const [choice, setChoice] = useContractChoice()
   const [order, setOrder] = React.useState<Order>("score")
@@ -169,7 +161,7 @@ export function StrategiesView({
                 </Button>
               )}
             </div>
-            <ShelfList {...{ shelves, testedTs, order, assigning, deleting }} />
+            <ShelfList {...{ shelves, testedTs, order, deleting }} />
           </>
         )}
       </div>
@@ -180,16 +172,12 @@ export function StrategiesView({
         gone={gone}
         scores={scores}
       />
-      <Own
-        rows={own.filter(({ ref }) => !deleting.isHidden(ref))}
-        assigning={assigning}
-        deleting={deleting}
-      />
+      <Own rows={own} />
       {proposals.length > 0 && (
         <Folded title={`Suggestions (${proposals.length})`}>
           <Proposals
             proposals={proposals}
-            paperRunEnds={assigning.paperRunEnds}
+            paperRunEnds={paperRunEnds}
             scores={scores}
           />
         </Folded>
@@ -200,15 +188,7 @@ export function StrategiesView({
   )
 }
 
-function Own({
-  rows,
-  assigning,
-  deleting,
-}: {
-  rows: readonly StrategyRow[]
-  assigning: Assigning
-  deleting: Deleting
-}) {
+function Own({ rows }: { rows: readonly StrategyRow[] }) {
   return (
     <Panel
       title="Your own"
@@ -225,29 +205,23 @@ function Own({
         <ul className="divide-y border-y">
           {rows.map((row) => (
             <li key={row.ref}>
-              <Collapsible>
-                <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-                  <span className="grid min-w-0 gap-0.5">
-                    <span className="font-semibold">{row.title}</span>
-                    <span className="text-ui text-soft">{testWords(row)}</span>
-                  </span>
-                  <KScorePair
-                    scores={scoresOf(row)}
-                    unscored={lacks(newestTest(row)?.account ?? null)}
-                  />
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pb-4">
-                  <StrategyDetails
-                    row={row}
-                    assigning={assigning}
-                    deleting={deleting}
-                  />
-                </CollapsibleContent>
-              </Collapsible>
+              <Link
+                href={strategyPath(row.ref)}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]"
+              >
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="font-semibold">{row.title}</span>
+                  <span className="text-ui text-soft">{testWords(row)}</span>
+                </span>
+                <KScorePair
+                  scores={scoresOf(row)}
+                  unscored={lacks(newestTest(row)?.account ?? null)}
+                />
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="mt-1 size-4 text-muted-foreground"
+                />
+              </Link>
             </li>
           ))}
         </ul>

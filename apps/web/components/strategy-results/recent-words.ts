@@ -25,7 +25,7 @@ import { BOT_NAMES } from "./words"
 const counted = (count: number, one: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : `${one}s`}`
 
-/** One line of the table: the test of a strategy on a coin, or what a bot bought there. */
+/** One line of the table: the test of a strategy on a coin, or what bots bought there. */
 export interface RecentLine {
   /** Tells the line from all the others. */
   key: string
@@ -35,7 +35,7 @@ export interface RecentLine {
   recent: readonly RecentEdge[]
 }
 
-/** A strategy on one coin: its test first, then each bot that bought there in the last 90 days. */
+/** A strategy on one coin: its test first, then what bots bought there in the last 90 days. */
 export type RecentGroup = RecentLine[]
 
 const hasTrades = (recent: readonly RecentEdge[]): boolean =>
@@ -88,7 +88,7 @@ export const recentGroups = (
 
 /** Whose numbers a line holds. */
 export const whoseWords = (bot: BotSide | null): string =>
-  bot === null ? "Test" : bot === "real" ? "Real money" : "Paper bot"
+  bot === null ? "Test" : bot === "real" ? "Real money" : "Paper"
 
 /** One cell: what a contract made on average, and below it how sure that is. Null without a trade. */
 export function edgeCell(

@@ -91,11 +91,11 @@ const lines = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, line]) =>
   )
 )
 
-it("has a line for the test on each coin, and one for each bot that traded there", () => {
+it("has a line for the test on each coin, and one for what bots traded there", () => {
   expect(lines.map(([name]) => name)).toEqual([
     "Whose result",
     "Bitcoin test",
-    "Bitcoin paper bot",
+    "Bitcoin on paper",
     "Ethereum test",
   ])
 })

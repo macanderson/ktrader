@@ -56,7 +56,6 @@ import {
   paperRunWords,
   readingProblems,
   type Reported,
-  runFeesWords,
   runningWords,
   SIDE_WORDS,
   spanWords,
@@ -371,24 +370,6 @@ describe("the line that says what the bot is doing", () => {
     expect(
       line({ state: "halted", problem: "The books do not match." })
     ).toBeNull()
-  })
-})
-
-describe("the fees below the profit of this run", () => {
-  const fees = (status: Partial<BotStatus & BotStatusDetails> = {}) =>
-    runFeesWords({ ...STATUS, ...status })
-  /** Of the paper run, the only one that counts. */
-  const rule = { checksum: "r1-0f3a9c2d41b7", counted: true }
-
-  it("are the fees of this run alone", () => {
-    expect(fees({ feesRun: 70_000, rule })).toBe("Fees $0.07")
-    // Right after a start that goes on with the paper run.
-    expect(fees({ feesRun: 0, rule })).toBe("Fees $0.00")
-  })
-
-  it("say what they are of where an older bot knows only all of them", () => {
-    expect(fees({ rule })).toBe("Fees $0.61 since the paper run began")
-    expect(fees()).toBe("Fees $0.61")
   })
 })
 

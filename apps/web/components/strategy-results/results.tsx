@@ -17,7 +17,6 @@ import {
 import { cn } from "@ktrader/ui/lib/utils"
 import type { Route } from "next"
 
-import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
 import { MoreLink } from "@/components/more-link"
 
@@ -35,7 +34,6 @@ import {
   scoresOf,
   testAddress,
   testWords,
-  tradingWords,
 } from "./words"
 
 /** Money with its sign, its mark and its colour. */
@@ -109,19 +107,16 @@ const NAME_CELL =
   "sticky left-0 z-10 bg-[var(--results-surface,var(--background))] pr-2"
 
 /**
- * What is known about one strategy, the same on every page: what its tests say on each
- * coin, what each bot made with it there, whether the two agree, and who trades it.
+ * What is known about one strategy: what its tests say on each coin, what bots made with
+ * it there, and whether the two agree. Its runs say which bot trades it.
  */
 export function StrategyResults({
   row,
   title,
-  side,
 }: {
   row: StrategyRow
   /** What the strategy is called in the heading above. It names the table for whoever lands on it by keyboard. */
   title: string
-  /** The bot that the comparison is about. The one with more to say when it is left out. */
-  side?: BotSide
 }) {
   const lines = resultLines(row)
   const backtests = backtestWords(row.backtested)
@@ -173,8 +168,7 @@ export function StrategyResults({
           >
             <table className="w-full text-ui">
               <caption className="sr-only">
-                What the test says and what each bot made on each coin, after
-                fees
+                What the test says and what bots made on each coin, after fees
               </caption>
               <thead className="text-muted-foreground">
                 <tr className="[&>th]:py-2 [&>th]:font-medium">
@@ -220,12 +214,11 @@ export function StrategyResults({
         )}
         <div className="grid max-w-[75ch] content-start gap-1.5 text-ui">
           {hasNumbers &&
-            comparisons(row, side).map((words) => (
+            comparisons(row).map((words) => (
               <p key={words} className="font-medium">
                 {words}
               </p>
             ))}
-          <p>{tradingWords(row)}</p>
           {row.stakes.map((line) => (
             <p key={line} className="figure">
               {line}

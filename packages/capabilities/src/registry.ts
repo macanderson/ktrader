@@ -428,6 +428,7 @@ export const CAPABILITIES = {
         .describe(
           "How many rows of the permanent journal. The first page adds those that are newer than it."
         ),
+      ...contracts,
     }),
   }),
   lab_read: capability({

@@ -1,44 +1,46 @@
 "use client"
 
-import { usePathname, useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import * as React from "react"
 
 import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
 
 import { BotView } from "@/components/views/bot"
+import type { RunLedger } from "@/app/bots/api"
+import { usePicks } from "@/app/strategies/use-picks"
+import { askForChange } from "@/components/bots/change"
+import { useLater } from "@/lib/fresh"
 import { ownerFetch } from "@/lib/owner/leave"
-
-import type { Trading } from "@/app/trading/model"
 
 import type { BotReading } from "./api"
 import { useBuyAlert } from "./buy-alert"
 import { createApi } from "./client"
 import { LiveLog } from "./live-log"
-import { createDesk } from "./store"
-import { type Tab, tabAddress, tabOf } from "./tabs"
-import { useTrading } from "./use-trading"
+import { withBot } from "./side"
+import { createDesk, type Reply } from "./store"
+import { runAddress, type Tab, tabAddress, tabOf } from "./tabs"
 import { readingProblems } from "./words"
 
 /** This device's clock as it is, which is the one that `heardAt` was read from. `useClock` is put right by the server's, so the two differ on a device whose clock is wrong. */
 const device = createClock()
 
 /**
- * The Bot page once the server has read the documents of one of the two bots
+ * The Bot page once the server has read the documents of a bot
  * for the first time. From here on the page asks again by itself while somebody
  * looks at it, always about that bot: the other one gets a desk of its own.
  */
 export function Desk({
   initial,
-  trading: first,
+  ledger: first,
 }: {
   initial: BotReading
-  /** What the bots trade against their tests. It comes after the rest of the page. */
-  trading: Promise<Trading>
+  /** What its newest run made. It comes after the rest of the page. */
+  ledger: Promise<Reply<RunLedger>>
 }) {
   const [desk] = React.useState(() =>
     createDesk({
       initial,
-      api: createApi(ownerFetch, initial.side),
+      api: createApi(ownerFetch, initial.bot),
       isSeen: () => document.visibilityState === "visible",
       onSeen(listener) {
         document.addEventListener("visibilitychange", listener)
@@ -50,7 +52,7 @@ export function Desk({
   // A page that comes back gets a newer one with the way there.
   React.useEffect(() => desk.take(initial), [desk, initial])
   React.useEffect(() => desk.start(), [desk])
-  const { trading, problem: tradingProblem } = useTrading(first)
+  const ledger = useLater(withBot("/api/bots/run", initial.bot), first)
   const clock = useNow(device)
   const { reading, heardAt } = state
   // The server's clock at the reading, plus the time that has passed here since it arrived.
@@ -65,20 +67,27 @@ export function Desk({
     now,
     watch: desk.watch,
   })
+  const router = useRouter()
   const path = usePathname()
-  const tab = tabOf(useSearchParams().get("tab"))
+  const query = useSearchParams()
+  const tab = tabOf(query.get("tab"))
+  // Strategies are picked on the settings tab, and beside a new version.
+  const { scores, gone } = usePicks(
+    tab === "setup" || reading.release?.ready != null
+  )
+  // `useSearchParams` follows these, so the address is the one place that says what is shown.
+  const goTo = (address: string): void =>
+    window.history.replaceState(null, "", address)
   const showTab = (next: Tab): void =>
-    window.history.replaceState(
-      null,
-      "",
-      tabAddress(path, window.location.search, next)
-    )
+    goTo(tabAddress(path, window.location.search, next))
+  const showRun = (run: string | null): void =>
+    goTo(runAddress(path, window.location.search, run))
   const problems = [
     ...readingProblems(reading),
     state.readingProblem,
     // Without any history the panels say so themselves.
     state.history === null ? null : state.historyProblem,
-    tradingProblem,
+    ledger.value === null ? null : ledger.problem,
   ].filter((problem): problem is string => problem !== null)
   return (
     <BotView
@@ -87,21 +96,39 @@ export function Desk({
         history: state.history,
         historyProblem: state.historyProblem,
         check: state.check,
-        trading,
+        ledger: ledger.value,
+        ledgerProblem: ledger.problem,
+        scores,
+        gone,
       }}
       now={now}
       tab={tab}
       onTab={showTab}
+      askedRun={query.get("run")}
+      onAskedRun={showRun}
       busy={state.busy}
       problems={problems}
-      liveLog={<LiveLog side={initial.side} />}
+      liveLog={<LiveLog bot={initial.bot} />}
       handlers={{
         onCommand: desk.send,
         onCheck: (from) => void desk.checkLog(from),
         onRun: (runId) => void desk.showRun(runId),
         onOlder: () => void desk.showOlder(),
         onOwnPrice: desk.ownPrice,
-        onDeleteRun: desk.deleteRun,
+        onDeleteRun: async (runId) => {
+          const deleted = await desk.deleteRun(runId)
+          if (deleted.ok) ledger.again()
+          return deleted
+        },
+        onList: async (change) => {
+          const changed = await askForChange(change)
+          if (!changed.ok) return changed
+          if (change.kind === "put_away") router.push("/bots")
+          // The name stands in the heading and in the switch, which the server wrote.
+          else router.refresh()
+          ledger.again()
+          return changed
+        },
       }}
     />
   )

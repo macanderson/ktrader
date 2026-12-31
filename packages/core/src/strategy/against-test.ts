@@ -47,6 +47,8 @@ export interface AgainstTest {
   profit: Comparison
   /** What those trades made, and what the tests had promised for the same contracts. Null without one. */
   money: { made: Micros; promised: Micros } | null
+  /** What those trades made on one contract after fees, in price units. Null without one, and without a test. */
+  madeEdge: number | null
   /** What the tests made on one contract, in price units, weighted by what the bot bought where. Null without a test. */
   testedEdge: number | null
 }
@@ -150,16 +152,15 @@ export function againstTest(
       share: qty === 0 ? 1 / compared.length : qtyOf(one.over) / qty,
     }))
   )
+  const made = all.reduce((sum, { pnl }) => sum + (pnl ?? 0), 0)
   return {
     trades: ratioOf(traded, startedTs, untilTs),
     profit: compareWithTest(all.length > 0 ? ledgerStats(all) : null, test),
     money:
       test === null || all.length === 0
         ? null
-        : {
-            made: all.reduce((sum, { pnl }) => sum + (pnl ?? 0), 0),
-            promised: Math.round(test.net * qty),
-          },
+        : { made, promised: Math.round(test.net * qty) },
+    madeEdge: qty === 0 ? null : made / qty,
     testedEdge: test?.net ?? null,
   }
 }

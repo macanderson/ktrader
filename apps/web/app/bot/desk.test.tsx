@@ -12,6 +12,7 @@ const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 const { shown } = vi.hoisted(() => ({ shown: { now: 0 } }))
 vi.mock("next/navigation", () => ({
   usePathname: () => "/bot",
+  useRouter: () => ({ push: () => undefined }),
   useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock("@/components/views/bot", () => ({
@@ -22,9 +23,6 @@ vi.mock("@/components/views/bot", () => ({
 }))
 vi.mock("./live-log", () => ({ LiveLog: () => null }))
 vi.mock("./buy-alert", () => ({ useBuyAlert: () => undefined }))
-vi.mock("./use-trading", () => ({
-  useTrading: () => ({ trading: null, problem: null }),
-}))
 // Without a browser no effect runs and every clock is null, so both are done here.
 vi.mock("@ktrader/ui/hooks/use-now", async (original) => ({
   ...(await original<typeof UseNow>()),
@@ -67,7 +65,7 @@ it("counts on from a reading by the clock that heard it, on a device whose clock
     statusUnreachable: false,
   } as unknown as BotReading
   renderToStaticMarkup(
-    <Desk initial={reading} trading={new Promise(() => undefined)} />
+    <Desk initial={reading} ledger={new Promise(() => undefined)} />
   )
   expect(shown.now).toBe(NOW)
 })
