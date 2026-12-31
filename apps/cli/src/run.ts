@@ -4,7 +4,10 @@
  * happens at once.
  */
 import { flagOf, inputFrom, type Schema, typesOf, UsageError } from "./flags"
+import { Problem } from "./problem"
 import { BrokeOff, type Send } from "./send"
+import { tokenOf } from "./token"
+import { inWords } from "./words"
 
 interface Listed {
   name: string
@@ -15,6 +18,10 @@ interface Listed {
 
 export interface Surroundings {
   env: Readonly<Record<string, string | undefined>>
+  /** The home folder, where the token may be. */
+  home: string
+  /** Whether a person reads the answer. A program gets JSON unless it asks for words. */
+  isTerminal: boolean
   send: Send
   out: (text: string) => void
   err: (text: string) => void
@@ -31,15 +38,18 @@ const HELP = `ktrader <command> [--flag value]
   ktrader help              every command
   ktrader help <command>    what one takes
   ktrader <command> --json '{"bot":"paper"}'
+  ktrader <command> --output json    or words. Unless given: words in a terminal,
+                                     JSON for a program
 
 Every command happens at once, also with real money.
-Settings: KTRADER_TOKEN, the value of AGENT_ACCESS_TOKEN in Vercel. A cloud session
-leaves it out: its network adds the saved token. KTRADER_URL only for another
-address than ${OWNERS}. Answers are JSON.
+The token is the value of AGENT_ACCESS_TOKEN in Vercel. Save it in ~/.config/ktrader/token,
+which only you may read (chmod 600), or in the file that KTRADER_TOKEN_FILE names, or
+set KTRADER_TOKEN. A cloud session needs none of them: its network adds the saved token.
+KTRADER_URL only for another address than ${OWNERS}.
 Exit code: 0 done, 1 failed, 2 wrong use.`
 
-const NO_TOKEN = `ktrader does not know this caller. On your own computer, set KTRADER_TOKEN to the
-value of AGENT_ACCESS_TOKEN in Vercel. In a cloud session, save it as a network
+const NO_TOKEN = `ktrader does not know this caller. On your own computer, save the value of
+AGENT_ACCESS_TOKEN in Vercel in ~/.config/ktrader/token. In a cloud session, save it as a network
 secret of the environment for this host. docs/agent.md says how.`
 
 /** Vercel's own login stands before the whole site and answers in ktrader's place. */
@@ -49,9 +59,6 @@ Protection Bypass for Automation. On your own computer, set it as
 VERCEL_AUTOMATION_BYPASS_SECRET. In a cloud session, save it as a network secret
 with the header x-vercel-protection-bypass. docs/agent.md says how.`
 
-/** Something that the person can put right. The message says how. */
-class Problem extends Error {}
-
 /** Whoever reads only that it failed gives the command a second time: another order, another try of a backtest. */
 const noAnswer = (host: string): Problem =>
   new Problem(
@@ -60,6 +67,22 @@ const noAnswer = (host: string): Problem =>
 
 const plural = (types: string[]): string =>
   types.map((type) => (type === "null" ? "none" : type)).join(" or ")
+
+/** Beside the input of every command, and never sent. `registry.test.ts` keeps the name free. */
+const OUTPUT: Schema = {
+  enum: ["json", "words"],
+  description: "How the answer is printed.",
+}
+
+/** The server's word for a refusal, for a program. Once it sends a sentence as the reason, only `code` is one. */
+const codeOf = ({
+  code,
+  reason,
+}: Readonly<Record<string, unknown>>): string | undefined =>
+  [code, reason].find(
+    (word): word is string =>
+      typeof word === "string" && /^[a-z][a-z0-9_]*$/.test(word)
+  )
 
 function describe({ name, title, description, input }: Listed): string {
   const required = new Set(input.required ?? [])
@@ -82,11 +105,10 @@ function describe({ name, title, description, input }: Listed): string {
 
 export async function run(
   words: readonly string[],
-  { env, send, out, err }: Surroundings
+  { env, home, isTerminal, send, out, err }: Surroundings
 ): Promise<number> {
   async function ask(path: string, body?: unknown): Promise<unknown> {
     const url = env.KTRADER_URL?.trim() || OWNERS
-    const token = env.KTRADER_TOKEN?.trim()
     const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim()
     const base = URL.parse(url)
     const isHere =
@@ -95,6 +117,7 @@ export async function run(
     if (!base || (base.protocol !== "https:" && !isHere))
       throw new Problem("KTRADER_URL has to begin with https://.")
     const isCommand = body !== undefined
+    const token = await tokenOf(env, home)
     let answer: Response
     try {
       answer = await send(new URL(path, base), {
@@ -123,13 +146,15 @@ export async function run(
           : NO_TOKEN
       )
     if (answer.ok && said !== null) return said
-    const error = (said as { error?: unknown } | null)?.error
+    const refusal = (said ?? {}) as Record<string, unknown>
+    const { error } = refusal
+    const code = codeOf(refusal)
     // Vercel says these in ktrader's place, such as 504 when the function was cut off.
     if (typeof error !== "string" && answer.status >= 502 && isCommand)
       throw noAnswer(base.host)
     throw new Problem(
       typeof error === "string"
-        ? error
+        ? `${error}${code ? ` (${code})` : ""}`
         : `${base.host} answered with ${answer.status}.`
     )
   }
@@ -166,11 +191,20 @@ export async function run(
       out(describe(command))
       return EXIT.done
     }
+    const { output = isTerminal ? "words" : "json", ...input } = inputFrom(
+      rest,
+      {
+        ...command.input,
+        properties: { ...command.input.properties, output: OUTPUT },
+      }
+    )
+    if (output !== "words" && output !== "json")
+      throw new UsageError("--output takes json or words.")
     const { value } = (await ask(
       `/api/capabilities/${command.name}`,
-      inputFrom(rest, command.input)
+      input
     )) as { value: unknown }
-    out(JSON.stringify(value, null, 2))
+    out(output === "words" ? inWords(value) : JSON.stringify(value, null, 2))
     return EXIT.done
   } catch (error) {
     if (error instanceof UsageError) {

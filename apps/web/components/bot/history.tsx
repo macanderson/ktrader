@@ -70,6 +70,7 @@ export function HistoryTab({
   busy,
   handlers,
   liveLog,
+  report,
 }: {
   data: BotData
   failed: string | null
@@ -77,10 +78,12 @@ export function HistoryTab({
   busy: BotBusy
   handlers: BotHandlers
   liveLog: React.ReactNode
+  report: React.ReactNode
 }) {
   const orders = history?.orders ?? null
   return (
     <div className="grid gap-10">
+      {report}
       <BotRecord
         record={history?.record ?? null}
         own={history?.own ?? null}

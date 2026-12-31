@@ -43,9 +43,9 @@ import {
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { contractName } from "@ktrader/ui/lib/words"
 
-import type { PeriodReport } from "../../app/api/bot/period"
 import type {
   BotReading,
+  PeriodReport,
   RecordSums,
   RunView,
   SetupTests,

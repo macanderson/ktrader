@@ -163,13 +163,25 @@ Anthropic with medium effort.
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, with the header
    `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
 
-4. **The command line.** It runs with Node alone, nothing has to be installed. Set
-   `KTRADER_TOKEN` to the value of `AGENT_ACCESS_TOKEN`, then:
+4. **The command line.** It runs with Node alone, nothing has to be installed. Save the value of
+   `AGENT_ACCESS_TOKEN` in a file that only you can read. Paste it after this command, then press
+   Enter and Ctrl+D:
 
    ```bash
-   node apps/cli/bin/ktrader.mjs help
-   node apps/cli/bin/ktrader.mjs bot_status --bot paper
+   (umask 077 && mkdir -p ~/.config/ktrader && cat > ~/.config/ktrader/token)
    ```
+
+   ```bash
+   node apps/cli/bin/ktrader.mjs bot_report --bot paper --from 2026-12-01
+   ```
+
+   `KTRADER_TOKEN_FILE` names another file, and `KTRADER_TOKEN` holds the token itself and goes
+   first. A file that others can open is refused (`apps/cli/src/token.ts`).
+
+   In a terminal the answer is in words, and a program gets JSON. `--output json` or
+   `--output words` says which. The words know no capability: a field says its unit in its name,
+   like `profitDollars`, `winPercent` or `priceCents` (`apps/cli/src/words.ts`). A refusal ends with
+   the server's word for it in brackets, such as `(too_many)`.
 
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
    was not done, and the command says why, or that the connection broke before the answer: then
@@ -185,7 +197,7 @@ Anthropic with medium effort.
    token: the environment keeps it, and the network of the session adds it to each request.
    In the settings of the environment, save a network secret for `ktrader-alpha.vercel.app`, as a
    bearer token with the value of `AGENT_ACCESS_TOKEN`. That also lets the session reach the
-   host. Do not set `KTRADER_TOKEN` there. A session can show the form for it by itself, with its
+   host. Do not set `KTRADER_TOKEN` there, and save no file. A session can show the form for it by itself, with its
    tool `request_credential`. Never paste the token into a chat.
 
    When Vercel's own login (Deployment Protection) stands before the site, the token alone does

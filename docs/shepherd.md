@@ -232,6 +232,9 @@ How a new rule earns its place:
    later day. With each entry it tells how its test stands, as the judge last wrote it
    (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
    is on the way, when it earned its place or why its test ended, and the days on which it took no round.
+   The page `/shepherd` shows the same answer as "Rules on trial" (`app/shepherd/candidates.ts`,
+   `components/views/candidates.tsx`): both read `apps/web/server/capabilities/candidates-read.ts`, which cannot
+   write.
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.
