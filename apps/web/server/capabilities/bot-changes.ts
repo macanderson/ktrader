@@ -3,7 +3,7 @@
  * same service. `changes.ts` says how a change is made.
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
-import { readingOf, send } from "./bot-command"
+import { readingForStop, readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
 import {
   accountName,
@@ -48,22 +48,35 @@ export const botChanges: Pick<
 
   bot_stop: {
     async prepare({ bot, sells }, context) {
-      const read = await readingOf(bot, context)
+      const read = await readingForStop(bot, context)
       if (!read.ok) return read
       const reading = read.value
-      if (sells !== undefined && !choosesSale(reading))
+      const { controlProblem, statusUnreachable } = reading
+      // Commands or a status that cannot be read say nothing about what a stop sells.
+      const isKnown =
+        (controlProblem === null || controlProblem === "missing") &&
+        !statusUnreachable
+      // The stop goes ahead all the same, and drops the choice where it cannot tell: `saleOf`.
+      if (
+        sells !== undefined &&
+        (reading.side === "real" || (isKnown && !choosesSale(reading)))
+      )
         return no(
           400,
           "bad_request",
           "Whether it sells what it holds can be chosen on paper only. Leave that out."
         )
       return plan(
-        `Stop ${botWords(read.value)}.`,
-        money(read.value.side),
-        detail(
-          "What it holds",
-          positionWords(sells ?? reading.control.flattenOnStop)
-        )
+        `Stop ${botWords(reading)}.`,
+        money(reading.side),
+        ...(isKnown
+          ? [
+              detail(
+                "What it holds",
+                positionWords(sells ?? reading.control.flattenOnStop)
+              ),
+            ]
+          : [])
       )
     },
     run: ({ bot, sells }, context) =>

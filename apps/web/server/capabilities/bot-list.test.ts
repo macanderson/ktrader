@@ -5,6 +5,7 @@ import { newRunId } from "@ktrader/core/bots/run-id"
 import { BEST_SETUPS, findVersion } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
+  botFolder,
   changeBotList,
   ownerOfBot,
   readBotControl,
@@ -216,6 +217,19 @@ describe("an agent", () => {
     expect((await refusal("bot_put_away", { bot: id })).error).toMatch(
       /put away already/
     )
+  })
+
+  it("puts a bot away whose commands cannot be read, and stops it with that", async () => {
+    await ask("bot_create", real())
+    const id = await idOf("Mine")
+    const owner = ownerOfBot(OWNER, { id, side: "real" })
+    await tools.store.write(`${botFolder(owner)}control.json`, "{")
+    await ask("bot_put_away", { bot: id })
+    expect((await ask("bots_list", {})).putAway).toMatchObject([{ bot: id }])
+    expect(await readBotControl(tools.store, owner)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
   })
 
   it("reads who changed the list last, and the commands of a change have the same giver", async () => {

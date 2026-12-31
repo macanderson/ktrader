@@ -21,7 +21,7 @@ import { shareWords } from "../../app/bots/words"
 import { marketName } from "../../app/strategies/markets"
 import type { Answer } from "../http"
 
-import { readingOf } from "./bot-command"
+import { readingForStop, readingOf } from "./bot-command"
 import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
 import { plainListChanges } from "./given-commands"
@@ -240,7 +240,8 @@ export const botListChanges: Pick<
 
   bot_put_away: {
     async prepare({ bot }, context) {
-      const read = await readingOf(bot, context)
+      // Putting a bot away stops it, so it goes ahead where a stop does.
+      const read = await readingForStop(bot, context)
       if (!read.ok) return read
       const words = botWords(read.value)
       if (isOldBot(bot))

@@ -621,3 +621,40 @@ it("tries any strategy on paper", async () => {
   const other = { bot: "paper", strategy: "version:learned-odds@1" }
   expect((await invoke("bot_assign_strategy", other, asker)).ok).toBe(true)
 })
+
+describe("a stop while the commands of a bot cannot be read", () => {
+  const damage = (path: string) => tools.store.write(path, "{")
+  const stored = (owner: typeof PAPER | typeof REAL) =>
+    readBotControl(tools.store, owner)
+
+  it("stops the bot with real money, and replaces them with ones that say off", async () => {
+    await damage("bot/owner/real/control.json")
+    // Every other change would rest on a guess.
+    expect(
+      await invoke("bot_set_limits", { bot: "real", limits: {} }, asker)
+    ).toMatchObject({ ok: false, status: 409 })
+    const done = await card("bot_stop", { bot: "real" }, REAL)
+    // Nobody can tell what it sells.
+    expect(done.said).not.toHaveProperty("What it holds")
+    expect(await stored(REAL)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
+  })
+
+  it("takes a choice about selling on paper, which the stop drops", async () => {
+    await damage("bot/owner/control.json")
+    await card("bot_stop", { bot: "paper", sells: true })
+    expect(await stored(PAPER)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
+  })
+
+  it("has no choice about selling with real money all the same", async () => {
+    await damage("bot/owner/real/control.json")
+    expect(
+      await invoke("bot_stop", { bot: "real", sells: true }, asker)
+    ).toMatchObject({ ok: false, status: 400 })
+  })
+})
