@@ -93,6 +93,10 @@ func listenPoly(t *testing.T, l *polyLine, enough func(tape []string) bool) []st
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 	defer stop()
 	go l.run(ctx)
+	go func() {
+		for range l.whole {
+		}
+	}()
 	var tape []string
 	for f := range l.frames {
 		tape = append(tape, string(f.data))
@@ -277,30 +281,297 @@ func TestAnAnswerThatChangesNothingIsNoRefusal(t *testing.T) {
 	}
 }
 
-func TestEveryFullHourEachBookIsAskedForInFull(t *testing.T) {
-	asked := make(chan polyCommand, 8)
-	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
-		answerPings(ctx, conn, func(command string) { asked <- commandOf(t, command) })
-	})
-	l := testLine(url)
-	l.untilWhole = func() time.Duration { return 50 * time.Millisecond }
-	l.follow(conditionA, []string{assetA1})
+// hourOf is a stand-in that tells the connection that records (`custom_feature_enabled`) from
+// the one that only fetches whole books, and keeps what each was told.
+type hourOf struct {
+	mu           sync.Mutex
+	main, second []string
+	// What the second connection answers to each command.
+	answer func(c polyCommand) []string
+}
+
+func (h *hourOf) talk(t *testing.T) func(ctx context.Context, conn *websocket.Conn, visit int) {
+	return func(ctx context.Context, conn *websocket.Conn, _ int) {
+		recording := false
+		for n := 0; ; n++ {
+			command, ok := hear(ctx, conn)
+			if !ok {
+				return
+			}
+			c := commandOf(t, command)
+			if n == 0 {
+				recording = c.Custom
+			}
+			h.mu.Lock()
+			if recording {
+				h.main = append(h.main, command)
+			} else {
+				h.second = append(h.second, command)
+			}
+			answer := h.answer
+			h.mu.Unlock()
+			if !recording && answer != nil {
+				polySay(ctx, conn, answer(c)...)
+			}
+		}
+	}
+}
+
+func (h *hourOf) told() (main, second []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.main), slices.Clone(h.second)
+}
+
+// runHour runs a line whose full hour comes at once and then never again, until `enough` holds
+// for what went on the stream of whole books. It gives both streams.
+func runHour(t *testing.T, l *polyLine, enough func(whole []string) bool) (tape, whole []string) {
+	t.Helper()
+	var once atomic.Bool
+	l.untilWhole = func() time.Duration {
+		if once.CompareAndSwap(false, true) {
+			return 30 * time.Millisecond
+		}
+		return time.Hour
+	}
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 	defer stop()
 	go l.run(ctx)
-	go func() {
-		for range l.frames {
+	var both sync.WaitGroup
+	both.Go(func() {
+		for f := range l.frames {
+			tape = append(tape, string(f.data))
 		}
-	}()
-	if c := <-asked; c.Type != "market" {
-		t.Fatalf("it began with %+v", c)
+	})
+	for f := range l.whole {
+		whole = append(whole, string(f.data))
+		if enough(whole) {
+			stop()
+		}
 	}
-	// Polymarket sends a book only for an asset that it does not send yet.
-	if c := <-asked; c.Operation != "unsubscribe" || !slices.Equal(c.Assets, []string{assetA1}) {
-		t.Fatalf("at the full hour it said %+v", c)
+	both.Wait()
+	if !enough(whole) {
+		t.Fatalf("the stream of whole books never had what the test waits for: %v", whole)
 	}
-	if c := <-asked; c.Operation != "subscribe" || !c.Custom || !slices.Equal(c.Assets, []string{assetA1}) {
-		t.Fatalf("then it said %+v", c)
+	return tape, whole
+}
+
+func TestEveryFullHourEachBookIsAskedForInFull(t *testing.T) {
+	book := `[{"market":"` + conditionA + `","asset_id":"` + assetA1 + `","timestamp":"1798761600000","hash":"made-up","bids":[{"price":"0.41","size":"30.5"}],"asks":[],"event_type":"book"}]`
+	stand := &hourOf{answer: func(polyCommand) []string { return []string{book} }}
+	l := testLine(polymarket(t, stand.talk(t)))
+	l.follow(conditionA, []string{assetA1})
+	tape, whole := runHour(t, l, func(whole []string) bool { return onTape(whole, `"event":"whole"`) })
+
+	if l.wholeName != "poly-whole-00" {
+		t.Fatalf("the stream of whole books is %q", l.wholeName)
+	}
+	if !slices.Contains(whole, book) {
+		t.Fatalf("the book of the full hour is not on the tape as it came: %v", whole)
+	}
+	if !onTape(whole, `"assets":1,"books":1,"event":"whole"`) || !onTape(whole, `"event":"subscribe"`) {
+		t.Fatalf("the tape does not say what was asked for and what came: %v", whole)
+	}
+	// Polymarket sends a book only for an asset that it does not send yet. So a second
+	// connection asks, without the extra events that the first one records already.
+	main, second := stand.told()
+	if want := []string{`{"assets_ids":["` + assetA1 + `"],"type":"market"}`}; !slices.Equal(second, want) {
+		t.Fatalf("the connection for whole books was told %v, want %v", second, want)
+	}
+	// The connection that records is never given up: a trade in such a gap would be in no book.
+	if len(main) != 1 || commandOf(t, main[0]).Type != "market" || onTape(tape, "unsubscribe") || onTape(tape, "disconnected") {
+		t.Fatalf("the connection that records was told %v, and its tape says %v", main, tape)
+	}
+	now := time.Now()
+	h := lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
+	if len(h.Lines) != 1 || h.Lines[0].WholeAsked != 1 || h.Lines[0].WholeCame != 1 {
+		t.Fatalf("the page says of the full hour: %+v", h.Lines)
+	}
+}
+
+func TestBooksThatDoNotComeAtTheFullHourAreAskedForAgainAndSaid(t *testing.T) {
+	book := func(asset string) string {
+		return `[{"market":"` + conditionA + `","asset_id":"` + asset + `","timestamp":"1","hash":"","bids":[],"asks":[],"event_type":"book"}]`
+	}
+	// Polymarket answers an asset that it does not know with `[]`, and one that it sends already
+	// with NO NEW ASSETS. Neither is a book.
+	stand := &hourOf{answer: func(c polyCommand) []string {
+		if slices.Contains(c.Assets, assetA1) {
+			return []string{book(assetA1), "NO NEW ASSETS"}
+		}
+		return []string{`[]`}
+	}}
+	l := testLine(polymarket(t, stand.talk(t)))
+	l.wholeWait = 50 * time.Millisecond
+	l.follow(conditionA, []string{assetA1, assetA2})
+	_, whole := runHour(t, l, func(whole []string) bool { return onTape(whole, `"event":"whole"`) })
+
+	if !onTape(whole, `"assets":2,"books":1,"event":"whole","missing":["`+assetA2+`"]`) {
+		t.Fatalf("the tape does not name the book that did not come: %v", whole)
+	}
+	_, second := stand.told()
+	if len(second) != polyWholeTries {
+		t.Fatalf("it asked %d times, want %d: %v", len(second), polyWholeTries, second)
+	}
+	// What came is not asked for twice.
+	for _, command := range second[1:] {
+		if c := commandOf(t, command); !slices.Equal(c.Assets, []string{assetA2}) {
+			t.Fatalf("it asked again for %v", c.Assets)
+		}
+	}
+	// A market that is over has no book any more, so this is counted and is no alarm.
+	now := time.Now()
+	h := lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
+	if h.Lines[0].WholeAsked != 2 || h.Lines[0].WholeCame != 1 || strings.Contains(strings.Join(h.Problems, " "), "whole") {
+		t.Fatalf("the page says %+v, %v", h.Lines, h.Problems)
+	}
+}
+
+func TestWholeBooksThatAreRefusedAreAskedForAgainAndShowOnTheHealthPage(t *testing.T) {
+	book := `[{"market":"` + conditionA + `","asset_id":"` + assetA1 + `","timestamp":"1","hash":"","bids":[],"asks":[],"event_type":"book"}]`
+	page := func(l *polyLine) polyHealth {
+		now := time.Now()
+		return lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
+	}
+	// Refused twice, then taken.
+	var asked atomic.Int64
+	stand := &hourOf{answer: func(polyCommand) []string {
+		if asked.Add(1) < 3 {
+			return []string{"INVALID OPERATION"}
+		}
+		return []string{book}
+	}}
+	l := testLine(polymarket(t, stand.talk(t)))
+	l.follow(conditionA, []string{assetA1})
+	tape, whole := runHour(t, l, func(whole []string) bool { return onTape(whole, `"event":"whole"`) })
+	refusals := 0
+	for _, line := range whole {
+		if strings.Contains(line, `"event":"no books"`) && strings.Contains(line, "INVALID OPERATION") {
+			refusals++
+		}
+	}
+	if refusals != 2 || !slices.Contains(whole, book) || !onTape(whole, `"assets":1,"books":1,"event":"whole"`) {
+		t.Fatalf("refused twice and then taken, and the tape says %v", whole)
+	}
+	// What the second connection is told does not break the first.
+	if onTape(tape, "disconnected") || onTape(tape, "refused") {
+		t.Fatalf("the connection that records broke: %v", tape)
+	}
+	if h := page(l); strings.Contains(strings.Join(h.Problems, " "), "whole") {
+		t.Fatalf("the books came and the page says %v", h.Problems)
+	}
+
+	// Refused for good.
+	stand = &hourOf{answer: func(polyCommand) []string { return []string{"INVALID OPERATION"} }}
+	l = testLine(polymarket(t, stand.talk(t)))
+	l.wholeWithin = 20 * time.Millisecond
+	l.follow(conditionA, []string{assetA1})
+	_, whole = runHour(t, l, func(whole []string) bool { return onTape(whole, `"event":"whole"`) })
+	if !onTape(whole, `"assets":1,"books":0,"event":"whole"`) {
+		t.Fatalf("the tape does not say that no book came: %v", whole)
+	}
+	if h := page(l); h.OK || !strings.Contains(strings.Join(h.Problems, " "), "poly-00 got no whole books: INVALID OPERATION") {
+		t.Fatalf("the page says %+v", h)
+	}
+}
+
+func TestAnAnswerThatNobodyKnowsIsKeptWholeAndBreaksNothing(t *testing.T) {
+	notice := "NOTICE " + strings.Repeat("x", 300) + " END"
+	after := `{"event_type":"best_bid_ask","market":"` + conditionA + `","asset_id":"` + assetA1 + `"}`
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		polySay(ctx, conn, notice, "", "two\nlines", "\xff\xfe", after)
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return slices.Contains(tape, after) })
+
+	for _, want := range []string{
+		`{"event":"answer","text":"` + notice + `","type":"tape"}`,
+		`{"event":"answer","text":"","type":"tape"}`,
+		`{"event":"answer","text":"two\nlines","type":"tape"}`,
+		// No text: the bytes as they came, in base64.
+		`{"base64":"//4=","event":"answer","type":"tape"}`,
+	} {
+		if !slices.Contains(tape, want) {
+			t.Fatalf("%s is not on the tape: %v", want, tape)
+		}
+	}
+	if onTape(tape, "refused") || onTape(tape, "disconnected") {
+		t.Fatalf("an answer that nobody knows ended the connection: %v", tape)
+	}
+	// It may be a refusal in new words, so the page shows it for a while.
+	now := time.Now()
+	h := lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
+	if h.OK || !strings.Contains(strings.Join(h.Problems, " "), "poly-00 got an answer that nobody knows") || h.Lines[0].Answers != 4 {
+		t.Fatalf("the page says %+v", h)
+	}
+	if h := lookAtPoly(now.Add(2*polyUnknownShown), now, []*polyLine{l}, matchState{rows: 1, read: now}, now.Add(2*polyUnknownShown), 0, 0); strings.Contains(strings.Join(h.Problems, " "), "nobody knows") {
+		t.Fatalf("the page still says %v", h.Problems)
+	}
+}
+
+func TestARefusalIsOnTheTapeWhole(t *testing.T) {
+	refusal := "INVALID MESSAGE " + strings.Repeat("y", 300) + " END"
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		polySay(ctx, conn, refusal)
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.settling = time.Hour
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return onTape(tape, `"event":"disconnected"`) })
+	if !slices.Contains(tape, `{"event":"refused","type":"tape","why":"`+refusal+`"}`) {
+		t.Fatalf("the refusal is not on the tape as it came: %v", tape)
+	}
+	if got := l.refusal.Load().(string); len(got) != 200 || !strings.HasPrefix(refusal, got) {
+		t.Fatalf("the page gets %q", got)
+	}
+}
+
+func TestAMessageWithALineBreakIsOneLineOfTheTape(t *testing.T) {
+	broken := "{\"event_type\":\"best_bid_ask\",\n  \"market\":\"" + conditionA + "\",\r\n\"asset_id\":\"" + assetA1 + "\"}\n"
+	whole := `{"event_type":"best_bid_ask","market":"` + conditionA + `","asset_id":"` + assetA1 + `"}`
+	// No JSON, so no break can be taken out of it without a guess.
+	torn := "{\"event_type\":\"an_event_of_tomorrow\",\n\"cut"
+	last := `{"event_type":"tick_size_change","market":"` + conditionA + `","asset_id":"` + assetA1 + `"}`
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		polySay(ctx, conn, broken, torn, last)
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return slices.Contains(tape, last) })
+
+	if !slices.Contains(tape, whole) {
+		t.Fatalf("the message is not on the tape with its values as they came: %v", tape)
+	}
+	if !slices.Contains(tape, `{"event":"unreadable","text":"{\"event_type\":\"an_event_of_tomorrow\",\n\"cut","type":"tape"}`) {
+		t.Fatalf("the message that is no JSON is not on the tape: %v", tape)
+	}
+	// Through the writer of the files: every line has its time of receipt.
+	dir := t.TempDir()
+	var closed []string
+	w := &tapeWriter{dir: dir, stream: "poly-00", closed: func(path string) { closed = append(closed, path) }}
+	for i, line := range tape {
+		if err := w.write(frame{int64(i + 1), []byte(line)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(closed) != 1 {
+		t.Fatalf("%d files", len(closed))
+	}
+	text, err := read(t, closed[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		if at, _, ok := strings.Cut(line, "\t"); line != "" && (!ok || strings.Trim(at, "0123456789") != "") {
+			t.Fatalf("a line of the file has no time of receipt: %q", line)
+		}
 	}
 }
 
@@ -347,13 +618,15 @@ func recordWith(t *testing.T, url string, perLine int) *recording {
 	r.hub = newPolyHub(perLine, func(l *polyLine) {
 		l.url, l.pause, l.ping, l.settling = url, time.Millisecond, 20*time.Millisecond, 0
 		go l.run(ctx)
-		go func() {
-			for f := range l.frames {
-				r.mu.Lock()
-				r.tape[l.name] = append(r.tape[l.name], string(f.data))
-				r.mu.Unlock()
-			}
-		}()
+		for name, frames := range map[string]chan frame{l.name: l.frames, l.wholeName: l.whole} {
+			go func() {
+				for f := range frames {
+					r.mu.Lock()
+					r.tape[name] = append(r.tape[name], string(f.data))
+					r.mu.Unlock()
+				}
+			}()
+		}
 	})
 	return r
 }

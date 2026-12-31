@@ -17,12 +17,23 @@
 //   - `new_market` and `market_resolved` come for every market of Polymarket. Those of a market
 //     that is not followed are left out and counted (`skipped` on the health page). A market gets
 //     its twin after it was made, so its own `new_market` is left out too: `poly-events` has what it said.
+//   - A message is one line. A line break between two fields is taken out, which changes no value.
+//     One with a break that is no JSON stands whole in the note `unreadable`, as `text`.
 //   - Notes: `connected`, `disconnected`, `stopped`, `subscribe` and `unsubscribe` with the
-//     `assets` of one command, `refused` with Polymarket's text as `why`, `answer` with its `text`.
-//     A book counts from the first `book` after the `subscribe` that names its asset.
-//   - Every full hour each book is asked for in full, so an hour can be read alone. Polymarket
-//     sends a book only for an asset that it does not send yet, so each batch of 200 is given up
-//     and asked for again: what changed in between is in the new book and in no `price_change`.
+//     `assets` of one command, `refused` with Polymarket's whole text as `why`, `answer` with a
+//     plain `text` of Polymarket that is no refusal, whole (`base64` when it is no text).
+//     A book counts from the first `book` after the `subscribe` that names its asset. A
+//     connection never gives up an asset that it still wants, so between that `subscribe` and the
+//     next `disconnected` or `unsubscribe` of the asset nothing is missing by the recorder's doing.
+//   - `poly-whole-00` and so on, one for each connection: every full hour the whole book of each
+//     asset, so that an hour can be read alone. Polymarket sends a book only for an asset that it
+//     does not send yet, so a second connection asks, for seconds, and the first one goes on.
+//     Take only `book` from this stream: whatever else came in those seconds is in `poly-00` too.
+//     Changes of `poly-00` whose `timestamp` is that of the book or later go on top of it.
+//     Notes: `subscribe`, `refused`, `no books` with `why`, and `whole` with the number of
+//     `assets` asked for, the `books` that came and the assets `missing`: a market that is over
+//     has no book. A book that did not come is asked for three times, and a connection that
+//     fails or is refused is tried again for half an hour, with a problem on the health page.
 //   - A market leaves when its row leaves the match list, five minutes after `market_resolved`,
 //     or a day after its `to_ts` when no `market_resolved` came. After a restart the recorder
 //     asks again for markets that were resolved less than a day after their `to_ts`.
@@ -30,7 +41,7 @@
 //
 // Settings: TAPE_BUCKET, AWS_REGION, TAPE_DIR as for Kalshi. TAPE_POLY_MATCH is the file with
 // the match list (poly_match.go). TAPE_POLY_ASSETS is the number of assets on one connection,
-// 200 unless set: Polymarket names no limit, so raise it slowly and watch for `refused`.
+// 200 unless set: Polymarket names no limit, so raise it slowly and watch `refused` and `answers`.
 // TAPE_HEALTH_PORT, 8788 unless set: `GET 127.0.0.1:<port>/health`, 503 when something is wrong.
 //
 // The recordings are Polymarket's data: never in this repository, and never to a customer.
@@ -130,6 +141,7 @@ func recordPoly(set polySettings) error {
 	hub := newPolyHub(set.perLine, func(l *polyLine) {
 		running.Go(func() { l.run(ctx) })
 		running.Go(func() { write(l.name, l.frames) })
+		running.Go(func() { write(l.wholeName, l.whole) })
 	})
 	events := newPolyLister(polyEventsURL, hub.followed)
 	running.Go(func() { events.run(ctx, polyListEvery) })
@@ -159,11 +171,20 @@ type polyHealth struct {
 	Markets int `json:"markets"`
 	Assets  int `json:"assets"`
 	// Events about markets without a twin, which were left out.
-	Skipped int64        `json:"skipped"`
-	Waiting int64        `json:"filesWaiting"`
-	Sent    int64        `json:"filesSent"`
-	Stored  int64        `json:"bytesStored"`
-	Lines   []lineReport `json:"lines"`
+	Skipped int64            `json:"skipped"`
+	Waiting int64            `json:"filesWaiting"`
+	Sent    int64            `json:"filesSent"`
+	Stored  int64            `json:"bytesStored"`
+	Lines   []polyLineReport `json:"lines"`
+}
+
+type polyLineReport struct {
+	lineReport
+	// Plain texts of Polymarket that are no known answer and no refusal.
+	Answers int64 `json:"answers"`
+	// Of the last full hour: assets whose whole book was asked for, and books that came.
+	WholeAsked int64 `json:"wholeAsked"`
+	WholeCame  int64 `json:"wholeCame"`
 }
 
 // lookAtPoly is the health page. listed: when the last whole list of events ended.
@@ -178,14 +199,22 @@ func lookAtPoly(now, started time.Time, lines []*polyLine, list matchState, list
 		h.Problems = append(h.Problems, "the match list names no market")
 	}
 	for _, l := range lines {
-		r := lineReport{Name: l.name, Connected: l.stats.connected.Load(), Want: l.stats.want.Load(), Have: l.stats.have.Load(), Refused: l.stats.refused.Load(),
-			Frames: l.stats.frames.Load(), Bytes: l.stats.bytes.Load(), Breaks: l.stats.breaks.Load(), Queue: len(l.frames)}
+		r := polyLineReport{lineReport: lineReport{Name: l.name, Connected: l.stats.connected.Load(), Want: l.stats.want.Load(), Have: l.stats.have.Load(), Refused: l.stats.refused.Load(),
+			Frames: l.stats.frames.Load(), Bytes: l.stats.bytes.Load(), Breaks: l.stats.breaks.Load(), Queue: len(l.frames)},
+			Answers: l.answers.Load(), WholeAsked: l.wholeAsked.Load(), WholeCame: l.wholeCame.Load()}
 		if at := l.stats.heard.Load(); at > 0 {
 			r.QuietMs = now.Sub(time.Unix(0, at)).Milliseconds()
 		}
 		// A connection with nothing to ask for is not open.
 		if !r.Connected && r.Want > 0 {
 			h.Problems = append(h.Problems, strings.TrimSpace(l.name+" is not connected "+l.refusal.Load().(string)))
+		}
+		// It may be a refusal in words that are new: the tape has it whole, in a note `answer`.
+		if at := l.unknownAt.Load(); at > 0 && now.Sub(time.Unix(0, at)) < polyUnknownShown {
+			h.Problems = append(h.Problems, l.name+" got an answer that nobody knows: "+l.unknown.Load().(string))
+		}
+		if why := l.wholeProblem.Load().(string); why != "" {
+			h.Problems = append(h.Problems, l.name+" got no whole books: "+why)
 		}
 		h.Skipped += l.skipped.Load()
 		h.Lines = append(h.Lines, r)
