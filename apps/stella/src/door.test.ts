@@ -1,0 +1,202 @@
+import { execFile } from "node:child_process"
+import { createServer, type RequestListener, type Server } from "node:http"
+import type { AddressInfo } from "node:net"
+import path from "node:path"
+
+import { connectCoding } from "@ktrader/agent/sessions"
+import { afterEach, expect, it } from "vitest"
+
+import { openDoor } from "./door"
+import { ASKED, openBench, settled } from "./testing/tools"
+
+const open: Server[] = []
+afterEach(() => {
+  for (const server of open.splice(0)) {
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+async function listen(server: Server): Promise<number> {
+  open.push(server)
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      resolve()
+    })
+  )
+  return (server.address() as AddressInfo).port
+}
+
+async function doors({
+  engine = (_, response) => response.end("{}"),
+  token = "right",
+  silenceMs,
+}: {
+  engine?: RequestListener
+  token?: string | null
+  silenceMs?: number
+} = {}) {
+  const bench = openBench()
+  const { sessions } = bench
+  const report = (what: string) => bench.problems.push(what)
+  const enginePort = await listen(createServer(engine))
+  const outer = await listen(
+    openDoor({
+      sessions,
+      token: () => token,
+      engine: { host: "127.0.0.1", port: enginePort },
+      report,
+      silenceMs,
+    })
+  )
+  const inner = await listen(
+    openDoor({ sessions, token: null, engine: null, report })
+  )
+  return { ...bench, url: `http://127.0.0.1:${outer}`, inner }
+}
+const RIGHT = { authorization: "Bearer right" }
+
+it("lets nobody in without the token", async () => {
+  const { url } = await doors()
+  for (const authorization of ["", "Bearer wrong", "right"])
+    for (const at of ["/sessions", "/v1/turns"])
+      expect(
+        (await fetch(url + at, { headers: { authorization } })).status
+      ).toBe(401)
+  expect((await fetch(`${url}/healthz`)).status).toBe(200)
+  const { url: early } = await doors({ token: null })
+  expect((await fetch(`${early}/sessions`, { headers: RIGHT })).status).toBe(
+    503
+  )
+})
+
+it("serves the client that the web app uses", async () => {
+  const { url, turns } = await doors()
+  const coding = connectCoding({ url: `${url}/`, token: "right" })
+  const { id } = await coding.start(ASKED)
+  await settled()
+  expect((await coding.list()).sessions).toMatchObject([
+    { id, state: "working", repository: "macanderson/ktrader" },
+  ])
+  turns[0]?.heard.onEntry({ kind: "said", text: "Hello." })
+  const { entries, next } = await coding.read(id, 1)
+  expect(entries).toEqual([{ kind: "said", text: "Hello." }])
+  expect(next).toBe(2)
+  expect((await coding.stop(id)).state).toBe("stopped")
+  expect((await coding.send(id, "Go on.")).state).toBe("working")
+  await expect(coding.read("nosuch", 0)).rejects.toThrow(
+    "There is no session with the id nosuch."
+  )
+})
+
+it("takes no request that git or a path could misread", async () => {
+  const { url, sessions } = await doors()
+  const wrong = [
+    { repository: "--upload-pack=x/y" },
+    { repository: "a/b/c" },
+    { repository: "../x" },
+    { base: "-x" },
+    { base: "a..b" },
+    { model: "--api-key" },
+    { effort: "huge" },
+    { prompt: " " },
+  ]
+  for (const one of wrong) {
+    const answer = await fetch(`${url}/sessions`, {
+      method: "POST",
+      headers: RIGHT,
+      body: JSON.stringify({ ...ASKED, ...one }),
+    })
+    expect(answer.status, JSON.stringify(one)).toBe(400)
+  }
+  expect(
+    (await fetch(`${url}/sessions/..%2Fx`, { headers: RIGHT })).status
+  ).toBe(400)
+  expect(sessions.list().sessions).toEqual([])
+})
+
+it("hands the turns of the in-app agent on, and keeps a silent answer alive between two events", async () => {
+  const seen: { url?: string; host?: string; body: string }[] = []
+  const { url } = await doors({
+    silenceMs: 30,
+    engine: (request, response) => {
+      let body = ""
+      request.on("data", (part: Buffer) => (body += part.toString()))
+      request.on("end", () => {
+        seen.push({ url: request.url, host: request.headers.host, body })
+        response.writeHead(200, { "content-type": "text/event-stream" })
+        response.write("data: 1\n\n")
+        // The second event comes in two halves, with a long silence in it and after it.
+        setTimeout(() => response.write("data: "), 80)
+        setTimeout(() => response.write("2\n\n"), 180)
+        setTimeout(() => response.end("data: 3\n\n"), 260)
+      })
+    },
+  })
+  const answer = await fetch(`${url}/v1/turns/7/events?after=0`, {
+    method: "POST",
+    headers: RIGHT,
+    body: "hello",
+  })
+  const text = await answer.text()
+  expect(seen).toMatchObject([
+    { url: "/v1/turns/7/events?after=0", body: "hello" },
+  ])
+  expect(seen[0]?.host).toMatch(/^127\.0\.0\.1/)
+  expect(text).toContain(": still here\n\n")
+  expect(text.replaceAll(": still here\n\n", "")).toBe(
+    "data: 1\n\ndata: 2\n\ndata: 3\n\n"
+  )
+})
+
+it("is not well when the engine of the agent is gone", async () => {
+  const { url } = await doors({
+    engine: (_, response) => {
+      response.statusCode = 500
+      response.end()
+    },
+  })
+  expect((await fetch(`${url}/healthz`)).status).toBe(503)
+})
+
+it("lets a session start another one from its shell, with its own repository and model", async () => {
+  const { inner, sessions, turns } = await doors()
+  const { id } = sessions.start(
+    { ...ASKED, repository: "macanderson/stella", effort: "high" },
+    null
+  )
+  await settled()
+  const run = (args: string[], input = "") =>
+    new Promise<{ out: string; err: string }>((resolve) => {
+      const child = execFile(
+        process.execPath,
+        [
+          path.join(import.meta.dirname, "..", "bin", "coding-session.mjs"),
+          ...args,
+        ],
+        {
+          env: {
+            CODING_SESSION: id,
+            CODING_LOCAL_PORT: inner.toString(),
+          },
+        },
+        (_, out, err) => {
+          resolve({ out, err })
+        }
+      )
+      child.stdin?.end(input)
+    })
+  const { out } = await run(["start", "--title", "A part"], "Build the part.")
+  expect(JSON.parse(out)).toMatchObject({
+    parent: id,
+    title: "A part",
+    repository: "macanderson/stella",
+    model: ASKED.model,
+    effort: "high",
+  })
+  await settled()
+  expect(turns[1]?.asked.prompt).toMatch(/Build the part\.$/)
+  expect((await run(["start"])).err).toMatch(/Give it a title/)
+  expect((await run(["read", "nosuch"])).err).toMatch(/There is no session/)
+  expect((await run(["--help"])).out).toMatch(/^coding-session:/)
+})

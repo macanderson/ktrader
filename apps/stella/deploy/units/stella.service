@@ -1,0 +1,45 @@
+[Unit]
+Description=Stella's server: coding sessions, and the door to the engine of the in-app agent
+Wants=network-online.target
+After=network-online.target stella-engine.service
+RequiresMountsFor=/srv/stella
+StartLimitIntervalSec=0
+
+[Service]
+User=coding
+Group=stella
+UMask=0027
+# To start each session as another user, who gets none of these, and to stop it.
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_KILL
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_KILL
+Environment=CODING_AS="setpriv --reuid=stella --regid=stella --init-groups --inh-caps=-all --ambient-caps=-all --no-new-privs --"
+Environment=CODING_DIR=/srv/stella CODING_RUN_DIR=/run/stella CODING_EFFORTS=/srv/stella/efforts
+Environment=CODING_PORT=8090 CODING_LOCAL_PORT=8091 CODING_ENGINE_PORT=8080
+# About 2.5 GB for each on a machine of 16 GB.
+Environment=CODING_AT_ONCE=6
+Environment=CODING_TRUSTED=macanderson
+# AWS_REGION and CODING_PARAMETERS.
+EnvironmentFile=/etc/stella/machine.env
+WorkingDirectory=/opt/ktrader/apps/stella
+# The rights of this machine in AWS are the server's. No session gets them.
+ExecStartPre=+/bin/sh -c 'iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner stella -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner stella -j REJECT'
+ExecStart=/usr/local/bin/node --import tsx src/main.ts
+Restart=always
+RestartSec=5
+RuntimeDirectory=stella
+RuntimeDirectoryMode=0750
+# The server ends at once and takes every session along. It lets them go on when it is back.
+KillMode=mixed
+TimeoutStopSec=20
+# A build that needs too much memory ends alone.
+OOMPolicy=continue
+TasksMax=infinity
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/stella
+
+[Install]
+WantedBy=multi-user.target

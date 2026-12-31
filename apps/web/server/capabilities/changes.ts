@@ -19,10 +19,12 @@ import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
 
-/** Every change but those that `candidates.ts` and `bot-list.ts` hold beside their readers. */
+/** Every change but those that `candidates.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
 export const changes: Omit<
   Changes,
-  "candidate_write" | keyof typeof botListChanges
+  | "candidate_write"
+  | keyof typeof botListChanges
+  | Extract<keyof Changes, `coding_${string}`>
 > = {
   ...botChanges,
 
