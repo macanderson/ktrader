@@ -1290,8 +1290,10 @@ doubt:
 - Orders and cancels arrive 250 milliseconds late and meet the book as it is
   by then.
 - A market for which no order book comes, such as an hourly level, has only its
-  best prices. Nothing behind them is offered to an order that takes. An order
-  that waits at a worse price knows nobody ahead of it, and fills only once
+  best prices. Nothing behind them is offered to an order that takes, and what
+  was taken at a price stays gone while a better price stands in front of it. An
+  order that joins behind the best price does not know who waits ahead of it.
+  Until the best price has come to its price or past it, it fills only when
   somebody trades through its price.
 
 So a paper fill is never better than the true price. It can still be better
