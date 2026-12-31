@@ -136,14 +136,6 @@ export function StrategyResults({
         )}
       >
         <div className="grid max-w-[75ch] content-start gap-1.5">
-          {money !== null && (
-            <p>
-              <span className="text-lg headline">{money.became}</span>{" "}
-              <span className="text-ui text-muted-foreground">
-                {money.where}
-              </span>
-            </p>
-          )}
           <div className="flex items-start gap-1">
             <p>{testWords(row)}</p>
             {followed && (
@@ -158,6 +150,12 @@ export function StrategyResults({
           ) : (
             <p className="text-ui text-muted-foreground">
               {noScoresWords(row)}
+            </p>
+          )}
+          {/* One order of days. The range above says how far another one could end from it. */}
+          {money !== null && (
+            <p className="text-ui text-muted-foreground">
+              {money.became} {money.where}.
             </p>
           )}
         </div>

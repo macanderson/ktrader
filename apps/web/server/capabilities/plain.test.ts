@@ -36,6 +36,7 @@ describe("the K scores of a backtest", () => {
         inside:
           "That is the range of 1,000 replays, without the worst and the best 5 of 100. In the middle $100 became $251.",
         source: null,
+        mark: "From an older test that does not say what it rests on",
       },
       worstTwentiethDollars: 40,
       middleDollars: 251,

@@ -2,7 +2,12 @@
 import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
 import type { Comparison } from "@ktrader/core/strategy/compare"
+import type {
+  MonthEnds,
+  ProjectedMonths,
+} from "@ktrader/core/strategy/projected-months"
 
+import { projectionSource } from "../../app/bots/month-words"
 import type {
   BotLine,
   RunLedger,
@@ -125,6 +130,32 @@ export const plainNewest = ({
   },
 })
 
+const plainMonthEnds = ({ low, middle, high }: MonthEnds) => ({
+  lowDollars: inDollars(low),
+  middleDollars: inDollars(middle),
+  highDollars: inDollars(high),
+})
+
+/** What the run made in each month beside what the tests had projected for it. Whoever tells the sums tells the source with them. */
+const plainMonths = ({ basis, months }: ProjectedMonths) => ({
+  restsOn: projectionSource(basis),
+  months: months.map(({ month, days, trades, made, projected, verdict }) => ({
+    month,
+    days: Math.round(days * 10) / 10,
+    tradesOver: trades,
+    madeDollars: inDollars(made),
+    projected: projected && {
+      lowDollars: inDollars(projected.low),
+      highDollars: inDollars(projected.high),
+      withAllOfTheEdge: plainMonthEnds(projected.whole),
+      withHalfOfTheEdge: plainMonthEnds(projected.half),
+      withNoEdge: plainMonthEnds(projected.none),
+      canTellTheEdgeFromNone: projected.tellsEdge,
+    },
+    verdict,
+  })),
+})
+
 const plainPart = (part: RunPart) => ({
   strategy: part.strategy,
   id: part.leg,
@@ -175,6 +206,7 @@ export const plainLedger = (
   name: bot.name,
   run: run && {
     ...plainLine(run),
+    monthsAgainstTheProjection: run.months && plainMonths(run.months),
     strategies: run.parts.map(plainPart),
     trades: run.trades.slice(0, most).map(plainLedgerTrade),
     tradesLeftOut: Math.max(0, run.trades.length - most),

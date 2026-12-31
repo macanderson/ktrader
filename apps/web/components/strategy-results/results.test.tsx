@@ -156,7 +156,16 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
   expect(shown).toMatch(
     /62<span class="sr-only"> out of 100,<\/span> <span[^>]*>Fair</
   )
-  expect(shown).toContain("$100 became $1,740 in 90 days")
+  // The range comes first and with its source. The middle is behind the icon, and one order of days comes last.
+  const [range, mark, single] = [
+    "In 90 days $100 became between $1 and $2,000",
+    "From an older test that does not say what it rests on",
+    "$100 became $140 in 45 days",
+  ].map((words) => shown.indexOf(words))
+  expect(range).toBeGreaterThan(-1)
+  expect(mark).toBeGreaterThan(range ?? 0)
+  expect(single).toBeGreaterThan(mark ?? 0)
+  expect(shown).not.toContain("$1,740")
 })
 
 it("shows no scores for a strategy whose runs worked none out", () => {

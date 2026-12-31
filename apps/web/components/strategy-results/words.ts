@@ -64,10 +64,10 @@ export function kScoreWords({
   const of100 = (share: number): number => Math.round(share * 100)
   return {
     short: {
-      profit: `${became(start, middle)} in ${counted(days, "day")}`,
+      profit: "By the middle one of the replays",
       safety: `${of100(profitable)} of 100 replays made money`,
     },
-    profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
+    profit: `The score goes by the middle one of ${paths.toLocaleString("en-US")} replays: ${became(start, middle)} in ${counted(days, "day")}. The range says how far others ended from it.`,
     safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
     // One sentence at most: what speaks most against a low score.
     warning:

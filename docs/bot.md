@@ -182,7 +182,15 @@ Every address about one bot takes `?bot=<id>`.
 - **Profit against the tests**: what one contract made beside what it made in the tests,
   with the same words as everywhere (`compareWithTest`).
 
-Both are worked out from the nightly tests (`readVersionTests` in
+- **Month by month against the projection** (`projectedMonths` in
+  `packages/core/src/strategy/projected-months.ts`, `months` of the run): what each New York month
+  of the run made, beside the range that the tests from before the run had projected for as many
+  days. The range goes from the low end with no edge left to the high end with all the edge, as
+  `projectionWords` does. Its size is what the bot bought in a market that month, so growing stakes do
+  not count as edge. `tellsEdge` says whether a month like that can tell all the edge from none at
+  all: while it is false, a month in the range proves nothing. A run with a strategy that has no test from before it has none.
+
+All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
 
 ## The documents

@@ -165,6 +165,12 @@ describe("the ledger of a run", () => {
       contracts: "Bitcoin",
       hash: bodyHash(RULE),
     })
+    // The month so far beside what the days before the run had projected for it.
+    const month = read?.months?.months[0]
+    expect(month).toMatchObject({ trades: 2, made: -170_000 })
+    expect(month?.verdict).toBe("too_early")
+    expect(month?.projected?.low).toBeLessThan(month?.projected?.high ?? 0)
+    expect(read?.months?.basis.trades).toBeGreaterThan(24 * 50)
   })
 
   it("counts a run that was cut off to the last sign of life of its bot", async () => {
@@ -249,7 +255,9 @@ describe("the edge at the time of a trade", () => {
       read: () => Promise.reject(new Error("down")),
     }
     const { run: blind } = await ledger(RUN, { ...tools, store: readFails })
-    expect(blind).toMatchObject({ knowsEdges: false, against: null })
+    expect(blind).toMatchObject({
+      ...{ knowsEdges: false, against: null, months: null },
+    })
     expect(blind?.trades).toHaveLength(3)
   })
 })

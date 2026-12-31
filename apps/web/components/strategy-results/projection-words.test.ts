@@ -84,6 +84,18 @@ describe("the words of a projection", () => {
       inside:
         "That is the range of 2,000 replays, without the worst and the best 5 of 100. In the middle $100 became $190.",
       source: null,
+      mark: "From an older test that does not say what it rests on",
     })
+  })
+})
+
+describe("the mark beside a range", () => {
+  it("says at a glance whether the rule was chosen on these weeks", () => {
+    const markOf = (isLocked: boolean) =>
+      projectionWords({ ...scores, basis: { ...basis, isLocked } }).mark
+    expect(markOf(false)).toBe("From weeks that the rule was chosen on")
+    expect(markOf(true)).toBe(
+      "From the locked weeks, tested once the rule was final"
+    )
   })
 })

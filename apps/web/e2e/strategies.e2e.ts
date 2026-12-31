@@ -314,7 +314,9 @@ test.describe("Strategies", () => {
     ).toBeEnabled()
     // The scores of a night with what they mean in money.
     const scored = await openRow(await backToAll(page), LEARNED_12)
-    await expect(scored).toContainText("$100 became $210 in 90 days")
+    await expect(scored).toContainText(
+      "In 90 days $100 became between $40 and $900"
+    )
     await expect(scored.getByRole("link", { name: "Test it" })).toHaveAttribute(
       "href",
       "/backtest?rule=version%3Alearned-odds%4012"
@@ -333,7 +335,9 @@ test.describe("Strategies", () => {
     const own = await openRow(yours, "My patient one")
     await expect(own).toContainText("The newest of its 2 backtests")
     await expect(own).toContainText("K Profit Score")
-    await expect(own).toContainText("$100 became $1,740 in 90 days")
+    await expect(own).toContainText(
+      "In 90 days $100 became between $30 and $4,000"
+    )
   })
 
   test("proposes what did better in the last days, and moves a bot by one press", async ({
@@ -479,7 +483,9 @@ test.describe("Strategies", () => {
       hours.getByRole("rowheader", { name: `${HOURS} test`, exact: true })
     ).toHaveCount(1)
     await expect(hours).toContainText("K Profit Score")
-    await expect(hours).toContainText("$100 became $260 in 90 days")
+    await expect(hours).toContainText(
+      "In 90 days $100 became between $120 and $540"
+    )
     await expect(hours.getByRole("link", { name: "Test it" })).toHaveAttribute(
       "href",
       "/backtest?rule=version%3Aladder-above-98%401"

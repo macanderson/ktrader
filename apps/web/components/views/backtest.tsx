@@ -6,7 +6,7 @@ import type {
   Rule,
   TrialRecord,
 } from "@ktrader/core"
-import type { RunMoney } from "@ktrader/core/account"
+import type { KScores, RunMoney } from "@ktrader/core/account"
 import { describeRule, ruleInWords } from "@ktrader/core/rules/describe"
 import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -54,6 +54,10 @@ import {
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { KScoresView } from "@/components/strategy-results/k-scores"
+import {
+  endsWords,
+  projectionWords,
+} from "@/components/strategy-results/projection-words"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
@@ -726,9 +730,9 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
               {locked && <Badge variant="outline">Locked weeks</Badge>}
             </p>
           </div>
-          <p
+          <div
             className={cn(
-              "figure font-medium whitespace-nowrap",
+              "text-right figure font-medium whitespace-nowrap",
               !outcome || outcome.stats.trades === 0
                 ? "text-muted-foreground"
                 : DIRECTION_TEXT[
@@ -747,10 +751,33 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
                 : outcome.account
                   ? became(outcome.account.start, outcome.account.end)
                   : perContract(outcome.stats.net)}
-          </p>
+            {outcome?.account && outcome.stats.trades > 0 && (
+              <TriedRange scores={outcome.account.kScores ?? null} />
+            )}
+          </div>
         </li>
       ))}
     </ol>
+  )
+}
+
+/** Where the replays of a test ended, below the sum that its own order of days made. */
+function TriedRange({ scores }: { scores: KScores | null }) {
+  if (scores === null)
+    return (
+      <span className="block text-xs font-normal text-muted-foreground">
+        No range
+      </span>
+    )
+  const { inside, source } = projectionWords(scores)
+  return (
+    <span className="flex items-center justify-end gap-1 text-xs font-normal text-muted-foreground">
+      {endsWords(scores)} in {scores.days} days
+      <Explain about="this range" isLong>
+        <p>{inside}</p>
+        {source !== null && <p>{source}</p>}
+      </Explain>
+    </span>
   )
 }
 

@@ -1,6 +1,6 @@
 /**
  * What a projection in dollars says and what it rests on, the same for the agent
- * (`plainMoney` in `server/capabilities/plain.ts`) and for a page that shows `KScores`. It leads with the range: from the low end with no edge left to the high end
+ * (`plainMoney` in `server/capabilities/plain.ts`) and for the pages (`KScoresView`). It leads with the range: from the low end with no edge left to the high end
  * with the edge of the test. The middle comes after it, never alone. The numbers are
  * worked out in `@ktrader/core/sim/k-scores`.
  */
@@ -41,6 +41,8 @@ export interface ProjectionWords {
   inside: string
   /** The days, the trades, the margin, the pace and the order books behind it. Null for scores from before they said it. */
   source: string | null
+  /** The source in a few words, for a page to show beside the range at all times. */
+  mark: string
 }
 
 export function projectionWords(scores: KScores): ProjectionWords {
@@ -54,6 +56,11 @@ export function projectionWords(scores: KScores): ProjectionWords {
       ? `The low end is with no edge left, the high end with all the edge of the test, each from ${left}. In the middle it was ${plainDollars(weaker.none.middle)} with no edge, ${plainDollars(weaker.half.middle)} with half of it and ${plainDollars(middle)} with all of it.`
       : `That is the range of ${left}. In the middle ${became(start, middle)}.`,
     source: basis ? sourceWords(basis) : null,
+    mark: basis
+      ? basis.isLocked
+        ? "From the locked weeks, tested once the rule was final"
+        : "From weeks that the rule was chosen on"
+      : "From an older test that does not say what it rests on",
   }
 }
 

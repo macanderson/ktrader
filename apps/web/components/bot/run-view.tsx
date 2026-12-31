@@ -23,6 +23,7 @@ import { versionPath } from "@/app/strategies/version-path"
 import { AgainstTests } from "@/components/against-tests"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
+import { MonthsAgainstTests } from "@/components/projected-months"
 import { resultColumns } from "@/components/result-columns"
 import { endWords, RunTable } from "@/components/run-table"
 import { RowsSkeleton } from "@/components/rows-skeleton"
@@ -175,7 +176,7 @@ function OneRun({
   /** Leads back to the newest run, when this is an older one. */
   back?: React.ReactNode
 }) {
-  const { totals, against, curve, parts, trades, knowsEdges } = run
+  const { totals, against, curve, parts, months, trades, knowsEdges } = run
   const { stats, open } = totals
   return (
     <>
@@ -226,6 +227,7 @@ function OneRun({
           <MoreNumbers totals={totals} />
         </div>
       </Panel>
+      {against !== null && <MonthsAgainstTests months={months} />}
       <RunTrades trades={trades} now={now} knowsEdges={knowsEdges} />
       {parts.length > 1 && <Parts parts={parts} />}
     </>
