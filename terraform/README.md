@@ -8,8 +8,8 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 - `live/data`: the database server and the buckets. `terraform/run.sh data plan`, and `live/data/README.md`.
 
 State lives in a bucket of the account, with S3's own lock. GitHub has
-  no access to AWS: CI checks the format and the schema, and plans the files against a
-  made-up AWS (`tests/`).
+no access to AWS: CI checks the format and the schema, and plans the files against a
+made-up AWS (`tests/`).
 
 | File                | Holds                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------ |

@@ -32,9 +32,16 @@ test("saves every variable, names what it could not save, and never prints a val
   writeFileSync(store, "{}")
   const save = (text) => {
     writeFileSync(join(folder, "some.env"), text)
-    const env = { ...process.env, PATH: `${folder}:${process.env.PATH}`, STORE: store }
+    const env = {
+      ...process.env,
+      PATH: `${folder}:${process.env.PATH}`,
+      STORE: store,
+    }
     const words = [script, join(folder, "some.env"), "laptop"]
-    const { status, stdout, stderr } = spawnSync("node", words, { env, encoding: "utf8" })
+    const { status, stdout, stderr } = spawnSync("node", words, {
+      env,
+      encoding: "utf8",
+    })
     assert.doesNotMatch(stdout + stderr, /hidden/)
     return { status, stdout }
   }
@@ -43,7 +50,10 @@ test("saves every variable, names what it could not save, and never prints a val
   assert.equal(second.status, 2)
   assert.match(second.stdout, /Empty in the file, NOT saved: 1\n {2}EMPTY/)
   assert.match(second.stdout, /another value, NOT changed: 1\n {2}ONE/)
-  assert.match(second.stdout, /Failed, NOT saved: 1\n {2}REFUSED \(AccessDeniedException\)/)
+  assert.match(
+    second.stdout,
+    /Failed, NOT saved: 1\n {2}REFUSED \(AccessDeniedException\)/
+  )
   assert.deepEqual(JSON.parse(readFileSync(store, "utf8")), {
     "/ktrader/saved-env/laptop/ONE": "hidden-1",
     "/ktrader/saved-env/laptop/KEY": "hidden-2\nhidden-3",
