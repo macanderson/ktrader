@@ -43,10 +43,10 @@ it("keeps a connection longer than the load balancer, however it is started", ()
 })
 
 describe("the timers of the jobs", () => {
-  const { crons } = JSON.parse(read("../vercel.json")) as {
+  const { crons } = JSON.parse(read("../jobs.json")) as {
     crons: { path: string; schedule: string }[]
   }
-  const onVercel = Object.fromEntries(
+  const planned = Object.fromEntries(
     crons.map(({ path, schedule }) => [
       path.replace("/api/cron/", ""),
       schedule,
@@ -73,13 +73,13 @@ describe("the timers of the jobs", () => {
     return `${cron} * * * *`
   }
 
-  it("are those of vercel.json, without the two jobs of the recorder", () => {
+  it("are those of jobs.json, without the two jobs of the recorder", () => {
     const expected = Object.fromEntries(
-      Object.entries(onVercel).filter(
+      Object.entries(planned).filter(
         ([job]) => !RECORDERS_JOBS.some((name) => name === job)
       )
     )
-    expect(Object.keys(onVercel)).toEqual(
+    expect(Object.keys(planned)).toEqual(
       expect.arrayContaining([...RECORDERS_JOBS])
     )
     expect(
@@ -89,10 +89,10 @@ describe("the timers of the jobs", () => {
     ).toEqual(expected)
   })
 
-  it("say the schedule at their top as `vercel.json` has it", () => {
+  it("say the schedule at their top as `jobs.json` has it", () => {
     for (const [job, timer] of Object.entries(timers))
       expect(timer.split("\n", 1)[0], job).toBe(
-        `# ${onVercel[job]} in apps/web/vercel.json. deploy/deploy.test.ts compares the two.`
+        `# ${planned[job]} in apps/web/jobs.json. deploy/deploy.test.ts compares the two.`
       )
   })
 

@@ -5,13 +5,13 @@
 stream, MCP and the scheduled jobs. Everything that differs is a setting. Where none is set the
 app does what it does on Vercel, and where Vercel's own signs are present they win.
 
-| File                                      | What it does                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------ |
-| `apps/web/deploy/Dockerfile`              | The image. No secret is in it, and it runs as the user `node`      |
-| `apps/web/deploy/aws/ktrader-web.sh`      | `ktrader-web` on the server: set up, update, migrate, run a job    |
-| `apps/web/deploy/aws/ktrader-web.service` | Fetches the secrets and runs the container                         |
-| `apps/web/deploy/aws/ktrader-web-job@*`   | One timer for each job, at the times of `vercel.json`              |
-| `apps/web/deploy/deploy.test.ts`          | Timers and `vercel.json` agree. The script, with stand-ins for AWS |
+| File                                      | What it does                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| `apps/web/deploy/Dockerfile`              | The image. No secret is in it, and it runs as the user `node`    |
+| `apps/web/deploy/aws/ktrader-web.sh`      | `ktrader-web` on the server: set up, update, migrate, run a job  |
+| `apps/web/deploy/aws/ktrader-web.service` | Fetches the secrets and runs the container                       |
+| `apps/web/deploy/aws/ktrader-web-job@*`   | One timer for each job, at the times of `jobs.json`              |
+| `apps/web/deploy/deploy.test.ts`          | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
 
 ## Settings
 
@@ -110,8 +110,6 @@ With `BACKEND_URL` a build of the same app is a frontend: it serves the pages an
 | `OWNER_ACCESS_KEY`       | The same as at the backend. Another one signs nobody in                                     |
 | `KTRADER_FORWARD_SECRET` | The same as at the backend. Without it one who guesses keys locks out everybody             |
 
-It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Deploy it with
-`vercel --local-config vercel.frontend.json`, which starts no job and migrates nothing. A project that Vercel
-builds from the repository reads `vercel.json` instead. Its build then leaves the database alone because of `BACKEND_URL`, and
-its jobs are answered with 404. Vercel ends a request that is silent for 120 seconds, so programs ask the
-backend at its own address.
+It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Vercel builds it from
+`main` with `apps/web/vercel.json`, which starts no job and migrates nothing. Vercel ends a request that is
+silent for 120 seconds, so programs ask the backend at its own address.
