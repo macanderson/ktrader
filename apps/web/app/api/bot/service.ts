@@ -93,7 +93,7 @@ import {
   changeBotRelease,
   checkSignalLog,
   clearBotOrder,
-  deletePaperRun,
+  deleteWholeRun,
   getRun,
   listDeletedRuns,
   listEquity,
@@ -378,10 +378,10 @@ async function readCheck(
 }
 
 /** None while the database does not answer. */
-async function readDeleted({
+export async function readDeleted({
   openDb,
   viewer,
-}: BotTools): Promise<DeletedRun[]> {
+}: Pick<BotTools, "openDb" | "viewer">): Promise<DeletedRun[]> {
   try {
     const db = await openDb()
     return db ? await listDeletedRuns(db, viewer) : []
@@ -832,7 +832,10 @@ export const DATABASE_DOWN = no(
   "The database did not answer. Try again in a moment."
 )
 
-/** The run on paper that may be deleted, or why it may not. */
+/**
+ * The run that may be deleted, or why it may not. One on paper when its bot is not in the
+ * middle of it. One on an exchange once it has ended: Kalshi keeps its own record.
+ */
 export async function deletableRun(
   { viewer, store, openDb }: BotTools,
   runId: unknown
@@ -850,13 +853,13 @@ export async function deletableRun(
     const run = await getRun(db, viewer, runId)
     if (run === null)
       return no(404, "no_such_run", "There is no run with this id any more.")
-    if (run.mode !== "paper")
-      return no(
-        409,
-        "not_paper",
-        "Only a run on paper can be deleted. What was traded on an exchange stays."
-      )
     if (run.endedTs === null) {
+      if (run.mode !== "paper")
+        return no(
+          409,
+          "run_open",
+          "This run on an exchange has not ended. Stop its bot or give it other strategies first, then delete the run."
+        )
       const bot = ownerOfBot(viewer, { id: botOfRun(run), side: "paper" })
       const status = await readBotStatus(store, bot)
       if (status?.runId === runId)
@@ -873,7 +876,7 @@ export async function deletableRun(
   }
 }
 
-/** Deletes a whole run on paper. There is no way to delete or change a part of one. */
+/** Deletes a whole run. There is no way to delete or change a part of one. */
 export async function deleteRun(
   tools: BotTools,
   { runId }: Readonly<Record<string, unknown>>
@@ -883,7 +886,7 @@ export async function deleteRun(
   try {
     const db = await tools.openDb()
     // A second request can have been faster. Then the run is gone as well.
-    if (db) await deletePaperRun(db, tools.viewer, found.value.id)
+    if (db) await deleteWholeRun(db, tools.viewer, found.value.id)
   } catch (error) {
     logError("deleting a run", error)
     return DATABASE_DOWN

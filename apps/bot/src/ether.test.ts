@@ -55,7 +55,7 @@ function onOtherCoins(known = Infinity) {
         asked.add(coin?.id)
         const closes =
           coin?.id === "ETH" ? closesUntil(Math.min(now, known)) : []
-        return Promise.resolve({ closes })
+        return Promise.resolve({ closes, statuses: [] })
       },
     }
   )

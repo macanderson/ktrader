@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
-import { deletePaperRun, listDeletedRuns } from "./deleted-runs"
+import { deleteWholeRun, listDeletedRuns } from "./deleted-runs"
 import * as inPersonal from "./personal"
 import { listRunFills } from "./run-record"
 import * as schema from "./schema"
@@ -31,7 +31,7 @@ import type { Viewer } from "./viewer"
 /** Every function that reads or writes the rows of one person. */
 const personal = {
   ...inPersonal,
-  deletePaperRun,
+  deleteWholeRun,
   listDeletedRuns,
   listRunFills,
 }
@@ -99,14 +99,14 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       equity: [{ ts: NOW, pnl: n }],
     }),
   // The second time neither the run nor its delete does anything.
-  deletePaperRun: async (who, n) => {
+  deleteWholeRun: async (who, n) => {
     await personal.saveBotHistory(db, who, {
       run: run({ id: "deleted", startedTs: NOW + n }),
       orders: [],
       fills: [],
       equity: [],
     })
-    await personal.deletePaperRun(db, who, "deleted")
+    await personal.deleteWholeRun(db, who, "deleted")
   },
   saveAlerts: (who, n) =>
     personal.saveAlerts(db, who, [alert("alert", NOW, `person ${n}`)]),
@@ -131,6 +131,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   countTried: (who) => personal.countTried(db, who, "windows"),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
+  listEveryRun: (who) => personal.listEveryRun(db, who),
   listNewestRuns: (who) => personal.listNewestRuns(db, who),
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),

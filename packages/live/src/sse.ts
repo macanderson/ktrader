@@ -3,7 +3,8 @@ import type { LiveEvent } from "@ktrader/core"
 
 export const STREAM_HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
-  "Cache-Control": "no-cache, no-transform",
+  // A frontend passes the stream on through a cache, which "no-cache" alone would let keep it.
+  "Cache-Control": "no-store, no-cache, no-transform",
   // Asks proxies not to hold events back.
   "X-Accel-Buffering": "no",
 } as const

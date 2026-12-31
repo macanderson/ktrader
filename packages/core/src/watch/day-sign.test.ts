@@ -219,6 +219,37 @@ describe("days that come twice, out of order or not at all", () => {
   })
 })
 
+describe("a run length that was made shorter", () => {
+  /** Days that fall, so the level rises and stays far below the long run length. */
+  const PLACES = Array.from({ length: 12 }, (_, i) => i + 1)
+  const start = after(
+    feed(
+      SMALL,
+      PLACES.map((place) => day(place, -place))
+    )
+  )
+  const level = addSignDay(SMALL, start, day(13, null)).level
+  const shorter: DaySignRule = { ...SMALL, runLength: level / 2 }
+
+  it("does not ring on a day without evidence, and does on the next one with it", () => {
+    expect(level).toBeGreaterThan(2)
+    for (const [kind, isClosed] of [
+      ["quiet", () => false],
+      // The first day of a kind has nothing of the same kind to stand beside.
+      ["new", () => false],
+      ["quiet", () => true],
+    ] as const) {
+      const value = kind === "new" ? -13 : null
+      const step = addSignDay(shorter, start, day(13, value, kind), isClosed)
+      expect(step).toMatchObject({ alarm: false, level })
+      expect(step.sign.detector.levels).toEqual(start.detector.levels)
+      expect(step.sign.alarms).toBe(start.alarms)
+      const next = addSignDay(shorter, step.sign, day(14, -14))
+      expect(next).toMatchObject({ outcome: "counted", alarm: true })
+    }
+  })
+})
+
 describe("days on which the market is closed", () => {
   /** No day leaves its window in this test. */
   const LONG: DaySignRule = { ...SMALL, windowDays: 20 }

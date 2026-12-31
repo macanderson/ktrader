@@ -25,6 +25,7 @@ with its report.
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
+On our own server systemd's timers start them: `docs/web-on-aws.md`.
 
 ## What every job has in common
 
@@ -32,6 +33,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   comparison takes the same time whatever was sent. A wrong or missing secret gets
   `401`. When `CRON_SECRET` is not set, everybody gets `503` and a sentence that
   says what to do. Nothing is read before the check.
+- **The switch.** With `KTRADER_JOBS` set, a server runs no job, or with `on` all but record
+  and pack (`apps/web/server/job-switch.ts`). A job that is switched off answers `503` with the
+  reason `not_here`, reads nothing and leaves no trace.
 - **The report.** Every job answers with a small JSON report, `200` when it went well:
 
   ```ts
@@ -622,10 +626,13 @@ the web app because the shepherd works through the capabilities, and those live 
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
   day or the round that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
+- **Without `STELLA_URL` and `STELLA_TOKEN` no wake begins.** The run fails and says so, and the reasons stay: the
+  first run that has the settings wakes the shepherd.
 - **A wake that ends without a report is tried again** an hour after it began, three times in all.
   So the same reasons cost up to three times the limit, and an alarm in between starts the count anew.
   One that spent its limit is not tried again: the next one would only cost as much. After that the
-  reasons are over, and the next day or alarm wakes it as before. Three wakes that were cut off leave
+  reasons are over, and the next day or alarm wakes it as before. Until then each run fails, and says that the
+  reason is that of the last wake. Three wakes that were cut off leave
   their reasons open: an alarm among them comes along with the wake of the next day.
 - **What is stored, and when.** That a wake has begun, before anything is read: the next run sees
   one that was cut off. What it knew, before a model is asked. Its end, with the report, in one write
@@ -688,7 +695,9 @@ that were moved. When it cannot make room, the job has failed and says why.
 day of New York on its own. A day is due three hours after it ended. While it has a
 difference or a market without a result it is compared again every hour for three days,
 because the repair job finds a lost result a day later. After that it stays as it is. The
-first run begins a week back, or with the first run.
+first run begins a week back, or with the first run of a bot. After an outage the job goes on
+from the newest day that it compared, at most 30 days back, because Kalshi keeps only recent
+weeks in the lists that the job reads.
 
 **Any number of bots** ("Many bots" in `docs/bot.md`). The days of all bots with real money
 are compared together, in whichever accounts at Kalshi they trade, and lie with the bot `real`. So are the days of
@@ -928,6 +937,11 @@ interface JobsHealth {
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
   a test of the strategies by more than 36 behind its dataset.
+- The minute job is late too when learning from a series goes on and takes in no market: a
+  whole UTC day on which its contracts closed lies between the newest market that taught
+  something and how far the learning has come (`isUntaught` in `trust.ts`). The learning
+  also moves on past markets that are not to be had, so nothing else says that the weights
+  grow old.
 - What the bot's server learns in place of a job hides nothing: the minute job is late when it
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
@@ -1114,7 +1128,9 @@ Notes for whoever wires a page:
 - **Journal.** `loadJournal` scores one prediction per finished contract: the one
   made with five to six minutes left (`SCORED_SECONDS_LEFT`). Pass `secondsLeft`
   for another moment, `days` for another stretch (30 by default) and `entries` for
-  which predictions to list. For the newest minutes, which Neon does not have yet,
+  which predictions to list. In the scores and the calibration the predictions about
+  one event (a window, or all price levels of an hour) count as one result between
+  them (`Resolved.weight`); `n` and `scored` count predictions. For the newest minutes, which Neon does not have yet,
   add `loadRecentJournal`.
 - **Flow.** `sumTiers` (in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
@@ -1149,7 +1165,9 @@ Notes for whoever wires a page:
 | Variable                                  | Needed for                                                                                         |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set                                                |
+| `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                      |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                               |
 | `DATABASE_URL`                            | The permanent journal                                                                              |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
 | `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |

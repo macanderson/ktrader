@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
+import type { RunMode } from "@ktrader/core"
 import * as React from "react"
 
 import { NotNow, Problem } from "@/app/bot/actions"
@@ -17,13 +18,22 @@ export type DeleteRunHandler = (
   runId: string
 ) => Promise<{ ok: boolean; text: string }>
 
-/** Deletes a whole run on paper after asking once. A part of a run cannot be deleted or changed. */
+/** What the question calls the run, by where it traded. */
+const RUN_WORDS: Record<RunMode, string> = {
+  paper: "paper run",
+  live: "run with real money",
+  demo: "run on the demo exchange",
+}
+
+/** Deletes a whole run after asking once. A part of a run cannot be deleted or changed. */
 export function DeleteRun({
   id,
+  mode,
   started,
   onDelete,
 }: {
   id: string
+  mode: RunMode
   started: string
   onDelete: DeleteRunHandler
 }) {
@@ -60,9 +70,12 @@ export function DeleteRun({
           <DialogHeader>
             <DialogTitle>Delete this run?</DialogTitle>
             <DialogDescription>
-              The paper run of {started} goes with all its orders, trades and
-              profit, and its trades no longer count in any result. You cannot
-              get it back.
+              The {RUN_WORDS[mode]} of {started} goes with all its orders,
+              trades and profit, and its trades no longer count in any result.
+              {mode === "paper"
+                ? ""
+                : " Kalshi keeps its own record of the orders."}{" "}
+              You cannot get it back.
             </DialogDescription>
           </DialogHeader>
           <Problem problem={problem} />

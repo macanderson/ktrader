@@ -294,7 +294,8 @@ export function addSignDay(
   // shiftEvidence gives null only for a place outside 0 to 1, which a place with a tie never is.
   const evidence = high === null ? null : shiftEvidence(high, rule.side)
   const fed = isShut ? sign.detector : addEvidence(sign.detector, evidence)
-  const alarm = isAlarm(fed, daySignLine(rule))
+  // A level that no evidence moved does not ring because the run length has changed.
+  const alarm = evidence !== null && isAlarm(fed, daySignLine(rule))
   return {
     sign: {
       ...base,

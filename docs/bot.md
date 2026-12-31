@@ -58,11 +58,12 @@ from the browser. The web app writes `control.json`, and the bot reads it.
 All of them are read from the bot's own environment at start. A setting that is
 wrong stops the start with exit code 78 and a list of what to fix. With
 `NODE_ENV=production`, as in the image for the server, the bot also refuses to
-start without the Blob store or without a Kalshi key.
+start without a store that it shares with the web app or without a Kalshi key.
 
 | Setting                                               | Default | Meaning                                                             |
 | ----------------------------------------------------- | ------- | ------------------------------------------------------------------- |
-| `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
+| `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production without a bucket     |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | none    | The web app's S3 bucket. It wins over the Blob store                |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
 | `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi account of real money until one is picked       |
@@ -80,7 +81,7 @@ is a mistake, and a mistake never switches something on. One process reads the p
 of one exchange. With `BOT_ALLOW_DEMO=true` it therefore trades neither on paper nor
 with real money.
 
-Without `BLOB_READ_WRITE_TOKEN`, a process on a developer's computer keeps its
+Without `BLOB_READ_WRITE_TOKEN` and `DOCUMENTS_BUCKET`, a process on a developer's computer keeps its
 documents in `data/documents/` of the repository, which the web app in
 development reads too. That folder is git-ignored.
 
@@ -101,6 +102,18 @@ the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a
 
 **Paper bots.** Each has an account of its own, and any of them may trade the same
 markets. They share the first thread of the process.
+
+**Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
+be held against its tests (the owner's decision of 30 December 2026). `versionBots` in
+`apps/web/app/bots/each-version.ts` says which bots are missing. A version has one when a paper bot in use
+trades it and nothing else, whoever made that bot and also while it is stopped. The list notes the
+version that a bot was made for, and when it is put away the one that it traded alone last (`ListedBot.version`):
+nobody makes a bot for that one again. A version that the
+owner deleted gets none. Such a bot trades every contract type that its version is tested on and a bot can be
+given, each with a whole stake.
+The missing ones are made with one button on the Bots page, or by an agent: `bots_list` has the call for
+each under `versionsWithoutPaperBot`, and the shepherd carries them out. No timer, deploy or migration
+makes or starts one.
 
 **Bots with real money** share the account at Kalshi:
 
@@ -173,7 +186,8 @@ Every address about one bot takes `?bot=<id>`.
   one side of one contract. It has what was bought, what was sold or that it was held to
   the close, the fees, the profit, and the edge at the trade: what a contract was worth by
   the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
-  strategy that goes by the price alone has none.
+  strategy that goes by the price alone has none. A sale of a later run of the bot shows
+  in the trade of the run that bought, and the later run has no trade for it.
 - **Trades against the tests** (`againstTest` in
   `packages/core/src/strategy/against-test.ts`): how many the run found, how many the tests
   of the same strategies on the same contracts would have found in that time, and how far
@@ -471,6 +485,10 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
   to the result. For a rule that bids first that is the price of the offer, as if nobody had
   met its bid. A signal that failed for another reason, such as an old price, does not count.
+  When the stream has not shown the result of its market, the bot asks Kalshi for it, as for a
+  market that it traded. A signal for which the bot has no result an hour after the close,
+  and whose market nothing lists any more, is dropped, also when the bot's program was not
+  running during that hour.
 - **What is measured** is each strategy by itself, on paper and with real money apart, and
   only the bot's own orders. A market whose position the books took from the exchange is
   left out. Strategies that differ in their size alone share one measure.
@@ -523,7 +541,8 @@ is bought, the exchange sets it off against what is held. The contracts of one w
 mostly win or lose together. A stake by the edge counts what is held there already, so all
 the turns together stake it once. With another size the limit for the loss on one market is
 what caps them. Such a rule may trade wherever any other rule may: `permission` asks both for
-the same.
+the same. A run that starts inside a window keeps what the rule has bought of it ("What a new
+run knows of a window").
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it
@@ -701,7 +720,8 @@ share of the capital or its paper account, and what its newest run made. Beside 
 stands how many trades the run found against how many the tests expect (`1.47×`, 44 of 30) and
 whether its profit is better or worse than tested. Here a bot is made ("New bot") and the
 capital is shared out ("Change shares"). The form for a bot with real money offers only
-contract types that no other bot has (`taken` in `GET /api/bots`). Bots that were put away
+contract types that no other bot has (`taken` in `GET /api/bots`). Beside "Paper" stands how many
+strategy versions have no paper bot, with a button that makes and starts them (`toMake`). Bots that were put away
 stand below, with their runs.
 
 ## The Bot page
@@ -794,6 +814,8 @@ slowest tenth of the last 24 hours, and one sentence names the slowest step.
 | `index`                                | How far the index was behind the price. `indexDelayMs` of a decision, with one that was ahead counted as zero |
 | `minute`                               | How old the newest minute in the forecast was. `minuteAgeMs` of a decision                                    |
 | `decided`, `saved`, `sent`, `answered` | The steps of an order, each from the end of the one before. A step that was not measured has no row           |
+| `tick`                                 | The whole way: from the second that the index reading in the odds describes until the order left              |
+| `heard`                                | The bot's own part of that way: from when it heard the reading                                                |
 
 `indexDelayMs` is the moment up to which the bot knows the contract's price to be right,
 less the time of the newest index reading in the odds. Both are put on the bot's clock by
@@ -807,6 +829,17 @@ each of `status.turns`. The counts have every turn that was decided, bought or n
 without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
+
+**From the index to each order.** The `order` line of the signal log, which says that the order of
+a signal is over, has `times` (`OrderLineTimes`): the second of the index reading in the odds,
+when the bot heard it, when the order left and when the exchange first said something of it.
+`OrderTimes` (`apps/bot/src/order-times.ts`) takes them and nothing waits for it. What nobody can
+tell is left out: the index of a rule without odds, the answer to an order that the exchange never
+spoke of, all of it for an order that the gateway turned down itself (`OrderGateway.reachOf`) or that
+was over only after a restart. `bot_delays` gives the middle and the slowest tenth of each day
+(`packages/core/src/records/order-delay.ts`), and `bot_history` the milliseconds of each order.
+`heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it
+arrives, and a rule that decides at the end of a minute goes by the newest one that is there.
 
 An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
 each of `status.turns` the age of the price, how far the index was behind it, and their sum,
@@ -876,11 +909,14 @@ sides of every difference of the last 30 days. `bot_history` says the same to an
 report of results quotes it. A difference changes nothing in the books and does not stop a bot.
 The server of the bots mails each one once.
 
-**Deleting a run.** A run on paper that has ended can be deleted in the list of runs on the first
-tab, for example when a mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
-and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
-a run, and a run with real money or on the demo exchange stays for ever. The database holds
-to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql`):
+**Deleting a run.** A run that has ended can be deleted in the list of runs on the first
+tab, for example when a mistake in the code or an empty account made its numbers wrong. It goes whole: the run, its orders, its fills
+and its profit curve, and nothing counts it any more. A run on paper that was cut off without an end can go too.
+A run with real money or on the demo exchange can go only once it has ended (the owner's decision of
+31 December 2026, in place of "never" of the day before): Kalshi keeps its own record of every order,
+and the daily comparison with Kalshi reads the orders of a deleted run like trades made by hand.
+Nobody can delete or change a part of a run. The database holds
+to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql` and `0014_delete_ended_exchange_runs.sql`):
 
 - A row in `deleted_runs` is the delete. It takes the run with it in one step, and it never
   goes away.
@@ -896,6 +932,12 @@ runs of one paper account together, so it goes as a whole with any of them (`wit
 The count of an account that is still open keeps a run that was deleted. "Start over" gives
 the bot a new account. The bot's own documents, such as its account and its live log, are its
 memory and no record of runs.
+
+The measured edge, which sizes the stakes ("Money and trade size"), drops the run all the
+same: every tally keeps what each run added to it (`apps/bot/src/edge.ts`). The bot
+reads which runs were deleted whenever it saves its history, which it does at the start of a
+run and then at least every 15 minutes while the run is on. What an older version of the bot
+summed without the run stays in the tally and fades.
 
 ## Limits and stops
 
@@ -969,7 +1011,9 @@ curve in the history get it. When a later run sells what an earlier one bought, 
 later one gets the price of its sale and the earlier one the result, so the two add up
 to what the account made. `state.json` keeps what each run has traded in `shares`
 until the result is in. The stops do not look at this: `pnlTotal`, the loss of the day
-and the fall from the best point count everything the account books.
+and the fall from the best point count everything the account books. So what such a sale
+made or lost counts as soon as it fills, on that day, and not only once the result has
+split it between the two runs.
 
 **A change of limits during a run.** The run goes on with the new limits. The bot
 writes a `limits` line into the signal log and adds the change, with its time, to
@@ -1063,6 +1107,8 @@ A run goes on across shifts: the same run id, the same books, the same log.
 An update on the server is such a handover too. The new version starts next to
 the old one and waits, and then the old one is told to stop. It takes over between
 two decisions of a minute, and goes on with the list of the newest decisions.
+While a process waits for the lease, it follows the series that the books of the
+holder name, so it hears their prices before it takes over.
 The owner starts it on the Bot page: `docs/bot-on-aws.md`, "New versions".
 `src/handover.test.ts` plays days on which shifts start late, twice or not at
 all, and die: never two traders, no order lost or sent twice, one unbroken log.
@@ -1270,10 +1316,20 @@ doubt:
   ahead of it has traded, or when somebody trades through its price.
 - Orders and cancels arrive 250 milliseconds late and meet the book as it is
   by then.
+- A market for which no order book comes, such as an hourly level, has only its
+  best prices. Nothing behind them is offered to an order that takes, and what
+  was taken at a price stays gone while a better price stands in front of it. An
+  order that joins behind the best price does not know who waits ahead of it.
+  Until the best price has come to its price or past it, it fills only when
+  somebody trades through its price.
 
 So a paper fill is never better than the true price. It can still be better
 than a real fill would have been: a real order moves the market, and the paper
 order does not. The trade record of the real-money bot is what shows the difference.
+
+The paper exchange pays a market out when the stream shows its result. The stream
+does that for a few minutes only. A result that the bot looks up after that goes
+to the paper exchange too, when the books take it (`Venue.settle`).
 
 ## The demo exchange
 
@@ -1350,8 +1406,9 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   so a tenth is lost, as before. A trade counts with the share that it had of the account when
   it was bought. So taking money out never ends a run, and paying money in hides no loss
   (`followMoney` in `packages/core/src/risk/loss-base.ts`).
-- **A trade by hand** in a market of the bot shows in Kalshi's list of positions. When two
-  lists in a row differ from the books, the books take what the account holds. The bot's own
+- **A trade by hand** in a market of the bot shows in Kalshi's list of positions. One list can
+  trail on any market, so each market is judged by itself: when two lists, some seconds apart,
+  hold the same other count there than the books, the books take what the account holds. The bot's own
   contracts are told apart by the ids of its orders. `state.json` keeps them in `shares` and
   what a person holds beside them in `byHand`.
 - **What a person bought stays theirs.** The bot never sells more than its own orders bought.
@@ -1360,7 +1417,9 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   as the bot's: today's and the total profit, open trades and the line about a result. The status
   has `ownPositions` for it beside `positions`, which is what the account holds. Read it with
   `botsPositions` in `packages/core/src/bot.ts`. A profit made by hand goes to the sum that the
-  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`).
+  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`). On a
+  market without such a trade the books count all that the account booked. On one with such a
+  trade they count what the bot's orders of all its runs made together (`ownOfBooked`).
 - **The size of the account measures nothing.** A percentage of success divides by what the
   bot's contracts cost (`returnOnPaid`), never by the account.
 - **A stake by the edge** counts everything that the account holds on that market, whoever
@@ -1635,6 +1694,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price, a store or the end of the minute that comes late in a turn                |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `order-delay.test.ts`             | The way from an index reading to its order: in the log, in the counts, and without a change to any order          |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
@@ -1692,11 +1752,11 @@ owner's loss limits for the run.
 **Ends that the bot could not foresee.** Three reasons are about what the bot knows, not
 about money:
 
-| Reason              | What happened                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `position_mismatch` | On paper: the account holds something else than the books, in two lists in a row. On an exchange: an order was filled and its trades were never told     |
-| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                |
-| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it |
+| Reason              | What happened                                                                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position_mismatch` | On paper: a market holds something else than the books say, in two lists some seconds apart. On an exchange: an order was filled and its trades were never told |
+| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                       |
+| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it        |
 
 After one of these the bot stays switched on: `enabled` stays true in `control.json`. It
 tells its place to trade to stop and waits for that. Then it opens a new one, as a new
@@ -1713,6 +1773,16 @@ without a final answer, and reads the positions and the cash. After that:
 - When a list agrees with the books and no order is open, the next run starts in the same
   look, with a new run id. The strategy, the money settings and the limits are the ones in
   `control.json`.
+
+**What a new run knows of a window.** A rule that buys in turns counts its buys of a market
+in its memory, not by what is held. So a new run takes over, for each strategy whose rule is
+the same as in the run before, how often it has bought a market, counted as within a run, and
+until when it pauses there. A strategy takes over from the one of its name, and under a new
+name from those that had its rule (`apps/bot/src/carried-turns.ts`). That holds for every new
+run: one that the bot started by itself, one for another plan and one after a stop. A rule that
+has bought `maxEntries` times in a window buys no more there. A strategy whose rule changed
+starts over, and so does every strategy with the books of another mode or of a new paper
+account.
 
 **The waits.** The first try comes 5 seconds after the end. Each try that does not get
 there doubles the wait, up to 5 minutes, and the tries go on for as long as it takes. A

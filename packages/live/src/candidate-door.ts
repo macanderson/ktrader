@@ -13,7 +13,7 @@
 import type { Rule, RuleMarket } from "@ktrader/core"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { parseRule } from "@ktrader/core/rules/schema"
-import { barsProblem } from "@ktrader/core/sim/backtest"
+import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { needsOf } from "@ktrader/core/watch/candidate-day"
 import type {
   CandidateEntry,
@@ -165,9 +165,6 @@ function togetherWords(
   return null
 }
 
-/** A saved day has one price a minute (`barsOf` in bars.ts). */
-const SAVED_STEP_SECONDS = 60
-
 /**
  * Why the days that the judge replays cannot answer the rule of a wish, in words for
  * whoever asked. Null when they can, and for what is no rule: `addCandidate` refuses that
@@ -176,9 +173,10 @@ const SAVED_STEP_SECONDS = 60
 export function candidateRuleProblem(rule: unknown): string | null {
   const parsed = parseRule(rule)
   if (!parsed.ok) return null
-  if (parsed.rule.entry.kind === "big_orders")
-    return "The saved days do not say how large orders were, so this rule could never trade there. Write down one with another signal."
-  return barsProblem(parsed.rule, SAVED_STEP_SECONDS)
+  const problem = savedDaysProblem(parsed.rule)
+  return problem !== null && parsed.rule.entry.kind === "big_orders"
+    ? `${problem} Write down one with another signal.`
+    : problem
 }
 
 /**

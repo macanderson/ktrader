@@ -21,6 +21,12 @@ export const newRunId = (
   botId?: string
 ): string => `${isRealMoney ? "m" : "r"}${startedTs.toString(36)}${botId ?? ""}`
 
+/**
+ * Whether the id is of a run in the real-money half of a bot: `newRunId` begins those with
+ * `m`. For a run of which only the id is left, as in `deleted_runs`.
+ */
+export const isMoneyRunId = (id: string): boolean => id.startsWith("m")
+
 /** The id on the list of the bot that a run belongs to. The bot on paper is also the one that trades on the demo exchange. */
 export function botOfRun(run: { id: string; mode: RunMode }): string {
   const named = run.id.slice(-BOT_ID_LENGTH)

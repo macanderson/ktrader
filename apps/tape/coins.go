@@ -30,6 +30,8 @@ const (
 	krakenURL        = "wss://ws.kraken.com/v2"
 	bitstampURL      = "wss://ws.bitstamp.net"
 	bitstampBooksURL = "https://www.bitstamp.net/api/v2/order_book/%s/?group=2"
+	// A whole book is asked for every full hour. Older than this, and one of those did not come.
+	bookWithin = 65 * time.Minute
 )
 
 // source is one coin on one exchange: one connection, one stream of files.
@@ -44,6 +46,8 @@ type source struct {
 
 	frames chan frame
 	stats  lineStats
+	// When the last whole book came, in nanoseconds. 0: none yet.
+	booked atomic.Int64
 	// What the exchange refused last. Empty: it is well.
 	refusal atomic.Value
 	// How long without a word until the connection counts as broken.
@@ -204,6 +208,7 @@ func (s *source) wholeBook(ctx context.Context) {
 	for failures := 1; ; failures++ {
 		book, err := getBook(ctx, s.book)
 		if err == nil {
+			s.booked.Store(time.Now().UnixNano())
 			s.note("book", map[string]any{"book": book})
 			return
 		}
@@ -211,6 +216,7 @@ func (s *source) wholeBook(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		log.Printf("%s: no full book: %v", s.name, err)
 		s.note("no book", map[string]any{"why": err.Error(), "again_after_ms": wait.Milliseconds()})
 		if !sleep(ctx, wait) {
 			return
@@ -341,6 +347,16 @@ func lookAtCoins(now, started time.Time, sources []*source, waiting, took int64)
 		}
 		if !r.Connected {
 			h.Problems = append(h.Problems, strings.TrimSpace(s.name+" is not connected "+s.refusal.Load().(string)))
+		}
+		if s.book != "" {
+			// Without a whole book the changes of an hour have nothing to stand on.
+			since := started
+			if at := s.booked.Load(); at > 0 {
+				since = time.Unix(0, at)
+			}
+			if age := now.Sub(since); age > bookWithin {
+				h.Problems = append(h.Problems, fmt.Sprintf("%s has had no full book for %d minutes", s.name, int(age.Minutes())))
+			}
 		}
 		h.Lines = append(h.Lines, r)
 	}

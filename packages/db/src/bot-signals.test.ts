@@ -384,6 +384,29 @@ describe("the chain of the signal log", () => {
     expect(isSignalLine({ ...learned, through: null })).toBe(false)
   })
 
+  it("takes the end of an order with and without its times, and finds a changed one", () => {
+    const old = {
+      ...{ kind: "order", ts: 5_000, signal: 1, clientId: "r-1" },
+      ...{ status: "filled", filledQty: 100, error: null },
+    } as const
+    const times = { indexTs: 1, indexHeardTs: 2, sentTs: 3, answeredTs: 4 }
+    const first = chainSignal(NO_SIGNALS, old)
+    const second = chainSignal(headOf([first]), { ...old, times })
+    expect(checkSignals([first, second], headOf([second]))).toMatchObject({
+      ok: true,
+      count: 2,
+    })
+    const faster = { ...old, times: { ...times, sentTs: 2 } }
+    expect(
+      checkSignals([first, { ...second, line: faster }], headOf([second]))
+    ).toMatchObject({ ok: false, at: 2 })
+    expect(isSignalLine({ ...old, times: { sentTs: 3 } })).toBe(true)
+    // As a version that knows more would write it.
+    expect(isSignalLine({ ...old, times: { ...times, more: 1 } })).toBe(true)
+    expect(isSignalLine({ ...old, times: {} })).toBe(false)
+    expect(isSignalLine({ ...old, times: { sentTs: "now" } })).toBe(false)
+  })
+
   it("finds a log that was written anew from some line on", () => {
     const entries = chain(8)
     // Everything from line 5 on is replaced by a chain that adds up.

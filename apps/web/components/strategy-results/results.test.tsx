@@ -163,3 +163,26 @@ it("shows no scores for a strategy whose runs worked none out", () => {
   expect(html).not.toContain("K Profit Score")
   expect(html).toContain("K scores: not tested yet.")
 })
+
+it("says once why a strategy cannot be tested", () => {
+  const problem = "This data does not say how large orders were."
+  const shown = renderToStaticMarkup(
+    <StrategyResults
+      row={{
+        ...row,
+        coins: [],
+        nightly: [
+          {
+            series: "KXBTC15M",
+            market: "Bitcoin",
+            line: { ts: Date.UTC(2026, 11, 28), problem },
+          },
+        ],
+      }}
+      title="Every minute"
+    />
+  )
+  expect(shown.split(problem)).toHaveLength(2)
+  expect(shown).toContain(`No test. ${problem}`)
+  expect(shown).toContain("K scores: none.")
+})

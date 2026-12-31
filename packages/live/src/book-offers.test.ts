@@ -5,7 +5,7 @@ import {
   chainSignal,
   changeBotList,
   type Db,
-  deletePaperRun,
+  deleteWholeRun,
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
@@ -82,7 +82,7 @@ async function withRuns(
     await check(
       () => Promise.resolve(test.db),
       async (id) => {
-        expect(await deletePaperRun(test.db, VIEWER, id)).toBe(true)
+        expect(await deleteWholeRun(test.db, VIEWER, id)).toBe(true)
       }
     )
   } finally {

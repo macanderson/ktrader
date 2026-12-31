@@ -13,6 +13,7 @@ import {
   readHistory,
   readRecord,
 } from "../../app/api/bot/service"
+import { readDelays } from "../../app/api/bot/delays"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import type { BooksReading } from "../../app/bot/api"
@@ -54,7 +55,7 @@ import {
   stopWord,
 } from "./plain"
 import { readChanges } from "./store"
-import { plainSpeed, plainTiming, signalTiming } from "./timings"
+import { plainDelayDay, plainSpeed, plainTiming, signalTiming } from "./timings"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -117,6 +118,7 @@ export const recordReaders: Pick<
   | "bot_status"
   | "bot_history"
   | "bot_report"
+  | "bot_delays"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -363,6 +365,19 @@ export const recordReaders: Pick<
       to,
       contracts: choiceWords(choice.value) ?? "All contracts",
       ...plainReport(answer.value),
+    })
+  },
+
+  async bot_delays({ bot, days }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const now = tools.now()
+    const answer = await readDelays(listed.value, days, now)
+    if (!answer.ok) return answer
+    return yes({
+      time: at(now),
+      days: answer.value.days.map(plainDelayDay),
+      readToTheFirstDay: answer.value.isWhole,
     })
   },
 

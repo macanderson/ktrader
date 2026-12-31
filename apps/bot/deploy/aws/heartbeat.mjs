@@ -19,7 +19,6 @@ import { isBotSilent } from "@ktrader/core/bot"
 import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import {
   getViewer,
-  openDocuments,
   ownerOfBot,
   readBotList,
   readBotControl,
@@ -38,6 +37,7 @@ import { readLearning } from "@ktrader/live/trust"
 import { learnedNews, seriesLearned, seriesOnNight } from "../../src/inputs"
 import { NAMES, newsFor, readMemory } from "./messages.mjs"
 
+import { openLastingDocuments } from "../../src/lasting-documents"
 import { reasonOf } from "../../src/log"
 import { nightNews } from "../../src/nights"
 import {
@@ -273,9 +273,7 @@ export const clockGapOf = ({ real, paper }) =>
 
 /** @param {string[]} args */
 async function run([command]) {
-  const store = openDocuments(process.env)
-  if (store.kind === "memory")
-    throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
+  const store = openLastingDocuments(process.env)
   const now = Date.now()
   const bots = await watchedBots(store)
   const statuses = await readStatuses(store, bots)
