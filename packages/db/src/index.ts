@@ -71,6 +71,7 @@ export {
   type RunTurn,
   type SavedTurns,
   turnHourOf,
+  turnsKeptSince,
 } from "./bot-turns"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {

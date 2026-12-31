@@ -151,13 +151,17 @@ const turn = (n: number, outcome: TurnOutcome): KeptTurn => ({
   ...{ leg: null, ticker: TICKER, turn: minute(n), outcome },
 })
 
+const kept = (list: KeptTurn[], sinceTs = 0): CapturedRun["turns"] => ({
+  ...{ sinceTs, list },
+})
+
 const run = (
   over: Partial<CapturedRun> = {},
   version = EACH_MINUTE
 ): CapturedRun => ({
   ...{ fromTs: 0, toTs: Infinity, trades: [], fills: [], signals: [] },
   legs: [{ id: null, version, trades: (series) => series === SERIES }],
-  turns: [],
+  turns: kept([]),
   ...over,
 })
 const ledger = (
@@ -202,7 +206,7 @@ describe("captureLedger", () => {
         line(3),
       ]),
       fills: [fillOf(1, 49)],
-      turns: [turn(4, "no_odds"), turn(3, "bought")],
+      turns: kept([turn(4, "no_odds"), turn(3, "bought")]),
     })
 
   it("finds taken + missed by cause = all signals, for all strategies and for each", () => {
@@ -268,6 +272,15 @@ describe("captureLedger", () => {
     expect(
       made.missed.find(({ cause }) => cause === "filtered_out")
     ).toMatchObject({ signals: 5, assumed: 5 })
+    // And when it began to keep them in the middle of the day.
+    const later = ledger([run({ turns: kept([], minute(3)) })])
+    expect(causesOf(later)).toEqual([
+      ...["filtered_out", "filtered_out"],
+      ...["not_watched", "not_watched", "not_watched"],
+    ])
+    expect(later.list.map(({ isAssumed }) => isAssumed)).toEqual([
+      ...[true, true, false, false, false],
+    ])
   })
 
   it("counts a signal that only the bot saw, on a strategy that the catalog has not", () => {

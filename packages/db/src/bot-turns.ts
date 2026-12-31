@@ -110,3 +110,18 @@ export async function readTurns(
   }
   return found.filter(({ turn }) => turn >= fromTs && turn < toTs)
 }
+
+/**
+ * Since when the bot keeps its turns: the end of the first hour that it kept any of. Null
+ * for one that never did. A document never goes, so the first name says it.
+ */
+export async function turnsKeptSince(
+  store: DocumentStore,
+  owner: BotOwner
+): Promise<number | null> {
+  const prefix = `${botFolder(owner)}turns/`
+  const { documents } = await store.list(prefix)
+  const hour = documents[0]?.name.slice(prefix.length, prefix.length + 13)
+  const begin = hour === undefined ? NaN : Date.parse(`${hour}:00:00Z`)
+  return Number.isNaN(begin) ? null : begin + HOUR
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
 import type { BotOwner } from "./bot-owner"
-import { mergeTurns, readTurns, turnHourOf } from "./bot-turns"
+import { mergeTurns, readTurns, turnHourOf, turnsKeptSince } from "./bot-turns"
 import type { RunTurn } from "./bot-turns"
 
 const OWNER: BotOwner = { userId: "owner", role: "owner" }
@@ -31,6 +31,14 @@ describe("the kept turns", () => {
     expect(await readTurns(store, { ...OWNER, botId: "other" }, all)).toEqual(
       []
     )
+  })
+
+  it("say since when there are any", async () => {
+    const store = memoryStore()
+    expect(await turnsKeptSince(store, OWNER)).toBeNull()
+    for (const at of [DAY + 5 * HOUR, DAY + 30 * HOUR])
+      await turnHourOf(OWNER, at).save(store, mergeTurns(NONE, []))
+    expect(await turnsKeptSince(store, OWNER)).toBe(DAY + 6 * HOUR)
   })
 
   it("of two that tell of one turn, keep the later word", () => {

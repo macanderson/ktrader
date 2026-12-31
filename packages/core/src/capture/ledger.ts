@@ -53,8 +53,11 @@ export interface CapturedRun {
     LedgerFill,
     "clientId" | "ticker" | "price" | "qty" | "fee" | "isSale"
   >[]
-  /** Null for a bot from before it kept them. Then a turn without a signal in the log has `isAssumed`. */
-  turns: readonly KeptTurn[] | null
+  /**
+   * What it kept of its turns, and since when. Null for a bot from before it kept them. A
+   * signal of a time without them that is not in the log either has `isAssumed`.
+   */
+  turns: { sinceTs: number; list: readonly KeptTurn[] } | null
 }
 
 export interface CapturedSignal {
@@ -171,7 +174,7 @@ function ownSignals(
   { legs, signals, trades, fills, turns }: CapturedRun,
   results: ReadonlyMap<string, Ending>
 ): OwnSignal[] {
-  const outcomes = outcomesOf(legs, turns ?? [])
+  const outcomes = outcomesOf(legs, turns?.list ?? [])
   const found = new Map<string, OwnSignal>()
   const nth = new Map<string, number>()
   for (const { line } of signals) {
@@ -256,7 +259,10 @@ function whyUnseen(
       if (leg.version.hash !== version || !leg.trades(series)) continue
       const told = outcomes.get(turnKey(leg.id, leg.version, ticker, look))
       // A rule without turns tells of none.
-      const isKept = turns !== null && leg.version.rule.every !== undefined
+      const isKept =
+        turns !== null &&
+        ts >= turns.sinceTs &&
+        leg.version.rule.every !== undefined
       const found = {
         cause: told
           ? causeOfTurn(told)
@@ -334,7 +340,7 @@ export function captureLedger({
     }
   const kept = runs.map((run) => ({
     ...run,
-    outcomes: outcomesOf(run.legs, run.turns ?? []),
+    outcomes: outcomesOf(run.legs, run.turns?.list ?? []),
   }))
 
   const list: CapturedSignal[] = []
