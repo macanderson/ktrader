@@ -27,7 +27,7 @@ import { ruleInWords } from "@ktrader/core/rules/describe"
 import { predictionsBalance } from "@ktrader/core/predictions-balance"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, Ending, MarketKind } from "@ktrader/core"
-import { canMoveCash } from "@ktrader/core/bot"
+import { botsPositions, canMoveCash } from "@ktrader/core/bot"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { isLostLook, sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
@@ -614,14 +614,16 @@ export function plainReading(
       profitTotalDollars: inDollars(status.pnlTotal),
       feesDollars: inDollars(status.feesTotal),
       belowBestPointDollars: inDollars(status.drawdown),
-      positions: status.positions.filter(isAbout).map((one) => ({
-        ticker: one.ticker,
-        side: one.qty < 0 ? "no" : "yes",
-        contracts: Math.abs(inContracts(one.qty)),
-        costDollars: inDollars(one.cost),
-        realizedDollars: inDollars(one.realized),
-        feesDollars: inDollars(one.fees),
-      })),
+      positions: botsPositions(status)
+        .filter(isAbout)
+        .map((one) => ({
+          ticker: one.ticker,
+          side: one.qty < 0 ? "no" : "yes",
+          contracts: Math.abs(inContracts(one.qty)),
+          costDollars: inDollars(one.cost),
+          realizedDollars: inDollars(one.realized),
+          feesDollars: inDollars(one.fees),
+        })),
       openOrders: status.openOrders.filter(isAbout).map((one) => ({
         ...plainOrder(one),
         isLost: lost.has(one.clientId),

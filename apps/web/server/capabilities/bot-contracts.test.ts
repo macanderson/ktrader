@@ -125,7 +125,11 @@ beforeAll(async () => {
   await writeBotStatus(tools.store, PAPER, {
     ...botStatus("paper"),
     runId: "now",
-    positions: [EURO_OPEN, UNLISTED].map((ticker) => ({
+    // The account also holds a euro contract that a person bought by hand.
+    positions: [EURO_OPEN, UNLISTED, EURO].map((ticker) => ({
+      ...{ ticker, qty: 100, cost: 400_000, realized: 0, fees: 20_000 },
+    })),
+    ownPositions: [EURO_OPEN, UNLISTED].map((ticker) => ({
       ...{ ticker, qty: 100, cost: 400_000, realized: 0, fees: 20_000 },
     })),
     openOrders: [BITCOIN_OPEN, EURO_OPEN].map((ticker) =>

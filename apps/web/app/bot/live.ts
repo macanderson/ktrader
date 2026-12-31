@@ -11,7 +11,7 @@
  * the hour, and each of its decisions names the strike that it was about.
  */
 import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
-import { defaultPlan } from "@ktrader/core/bot"
+import { botsPositions, defaultPlan } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
 import { EVERY_SERIES, legsOf } from "@ktrader/core/plan-legs"
@@ -396,7 +396,7 @@ export function liveView({
     const lastTs = window ? turnsOf(rule, window).at(-1) : undefined
     return { kind: "none", isOver: lastTs !== undefined && now > lastTs }
   })()
-  const positions = status?.positions ?? []
+  const positions = botsPositions(status)
   return {
     part,
     parts,

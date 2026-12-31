@@ -7,6 +7,7 @@
  * on from the moment the reading arrived.
  */
 import { accountName, knowsOpenEnds } from "@ktrader/core"
+import { botsPositions } from "@ktrader/core/bot"
 
 import type {
   BotCommand,
@@ -200,7 +201,7 @@ const booksOf = ({ status }: BotReading): string =>
         status.runId,
         status.signals.seq,
         status.pnlTotal,
-        status.positions.map(({ ticker, qty }) => [ticker, qty]),
+        botsPositions(status).map(({ ticker, qty }) => [ticker, qty]),
       ])
 
 export interface DeskOptions {
