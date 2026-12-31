@@ -30,12 +30,14 @@ import {
   CallAndTotals,
   CallAndTotalsRow,
 } from "@/components/shell/call-and-totals"
+import { CoinStrip } from "@/components/shell/coin-strip"
 import { isPractice, worstFeed } from "@/lib/feeds"
 import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { PROBLEM_WORDS } from "@/lib/live/problem-words"
 
 /**
- * What to know on every page: is the data alive, and what both accounts are worth. A page
+ * What to know on every page: is the data alive, what both accounts are worth, and in a
+ * line of its own each main coin with its prediction (`CoinStrip`). A page
  * about a contract type with live odds has its price up here too, and Bitcoin's 15-minute
  * contract its clock and its call: `barOf` says which. Each part reads only what it shows,
  * so a new price does not draw the clock again.
@@ -89,6 +91,7 @@ export function StatusBar({
           {account}
         </div>
       </div>
+      <CoinStrip hasBitcoin={!hasPrice} />
       <Notice />
     </header>
   )

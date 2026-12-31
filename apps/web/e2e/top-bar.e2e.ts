@@ -87,6 +87,36 @@ test("no other page speaks of the 15-minute contract up here", async ({
   }
 })
 
+test("every page has the main coins with their price, prediction and quote", async ({
+  page,
+  context,
+}) => {
+  await ask(context, "running")
+  for (const path of ["/", "/bot", "/strategies"]) {
+    await page.goto(path)
+    const coins = statusBar(page).getByRole("list", { name: "Coins" })
+    await expect(coins.getByRole("listitem"), path).toHaveCount(4)
+    const ether = coins.getByRole("link", { name: /^ETH/ })
+    await expect(ether).toContainText("$1,500.00")
+    await expect(ether).toContainText("DOWN 62%")
+    await expect(ether).toContainText("at 58¢")
+    await expect(ether).toHaveAttribute("href", "/markets/eth-updown-15")
+    await expect(coins.getByRole("link", { name: /^SOL/ })).toContainText(
+      "UP at 52¢"
+    )
+  }
+  expect(await accessibilityProblems(page)).toEqual([])
+  // The line scrolls by itself and never makes the page wider.
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
+  await page.screenshot({
+    path: `test-results/screens/${test.info().project.name}/top-bar-coins.png`,
+  })
+})
+
 test("the call stays for three seconds, while Bitcoin's price goes on", async ({
   page,
 }) => {
