@@ -73,6 +73,10 @@ How a change is made:
   reads the list, then the record page by page.
 - `carry()` works the change out anew first. When anything it rests on has moved since it was written
   down, nothing happens and the caller asks again.
+- **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
+  closed the page, or the agent's time was up. One that has not begun by then is not made.
+- Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
+  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -108,8 +112,8 @@ Anthropic with medium effort.
   the page of the owner can save one. It is no input of a capability, because the log of changes
   writes inputs down, and no answer has it.
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
-  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, which cannot count what
-  has no known price.
+  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
+  known cost counts as its tokens at the dearest price that is known (`purse.ts`).
 - **The shepherd** asks the same model with the same effort. What one of its wakes may cost is a
   setting of its own (`docs/jobs.md`, "The shepherd's job").
 - OpenRouter is told not to use a provider that keeps or trains on what it is sent.
@@ -139,7 +143,7 @@ Anthropic with medium effort.
    | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
-   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: the most that one wake may cost, like `2`   |
+   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
 
    Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
    word and says whether that worked.

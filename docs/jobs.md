@@ -484,26 +484,38 @@ the web app because the shepherd works through the capabilities, and those live 
 - **The timer changes nothing.** A run asks what there is to wake the shepherd for (`dueWake` in
   `wake.ts`), and most runs find nothing. Each change is an act of the agent, through `invoke()`,
   written down before it is made (`docs/agent.md`).
-- **The switch is `SHEPHERD_WAKE_LIMIT_USD`,** the most that one wake may cost. Without it every run
-  is a good one and says how to switch the shepherd on. A value that is no sum of dollars fails.
+- **The switch is `SHEPHERD_WAKE_LIMIT_USD`,** the dollars that one wake may spend on models. Without it
+  every run is a good one and says how to switch the shepherd on. A value that is no sum of dollars fails.
+- **The limit is asked before an answer,** never in the middle of one, so the last answer can go beyond it.
+  An answer whose cost nobody says, by a model without a known price or one that broke off, counts as its
+  tokens at the dearest price that is known (`packages/agent/src/purse.ts`). `shepherd_read` tells both: what
+  a wake cost, null when nobody knows, and what counted.
 - **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
-  model answers"). The limit cannot count what has no known price. Then the time and the number of
-  calls end a wake.
+  model answers").
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
   day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
 - **A wake that ends without a report is tried again** an hour after it began, three times in all.
-  So a bad day costs up to three times the limit. One that spent its limit is not tried again: the
-  next one would only cost as much. After that the reasons are over, and the next day or alarm
-  wakes it as before.
+  So the same reasons cost up to three times the limit, and an alarm in between starts the count anew.
+  One that spent its limit is not tried again: the next one would only cost as much. After that the
+  reasons are over, and the next day or alarm wakes it as before. Three wakes that were cut off leave
+  their reasons open: an alarm among them comes along with the wake of the next day.
 - **What is stored, and when.** That a wake has begun, before anything is read: the next run sees
-  one that was cut off. What it knew, before a model is asked. Its report, before its reasons count
-  as over. Without the Blob store nothing would remember that a day had its wake, so no model is asked.
+  one that was cut off. What it knew, before a model is asked. Its end, with the report, in one write
+  into the wake's own document, which is made again until it works or the function is over.
+  Whether its reasons are over is worked out from that document (`readShepherdState`): with a second
+  write for it, a wake whose second write failed would be paid twice. Without the Blob store nothing
+  would remember that a day had its wake, so no model is asked.
 - **It ends with its report.** When its time, its money or its number of calls is nearly used up,
-  every tool answers that the report is due (`scarce` in `turn.ts`): two minutes before its last
-  writes, at three quarters of the limit, or after `ROUNDS` rounds of calls. At the last writes the model
-  is cut off, whatever a tool is still at. A backtest that it started with `asJob` goes on until the
-  function ends, and the next wake can read it.
+  every tool answers that the report is due (`scarce` in `turn.ts`): `REPORT_MS` before the model is
+  stopped, once less is left than a quarter of the limit or than two answers like the dearest so far,
+  or after `ROUNDS` rounds of calls. A tool that is still at work then is not waited for. The model is
+  stopped `LAST_WRITE_MS` before the function is over. Last words count as the report when they
+  have one of its parts (`isReport`), so a wake that ends with "Let me look at the bots" is tried again.
+- **What has begun comes to its end.** A change that is being made when the report is due is made, and
+  the log of changes says what came of it. One that has not begun by then is not made (`over` in
+  `invoke.ts`). A backtest started with `asJob` ends with this function, by the `endsBy` of its answer:
+  one that is not done by then has no result.
 
 ## The repair job
 

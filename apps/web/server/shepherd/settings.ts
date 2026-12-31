@@ -1,7 +1,8 @@
 /**
- * Whether the shepherd is on, and what a wake may cost. One setting says both. It lives on
+ * Whether the shepherd is on, and what a wake may spend. One setting says both. It lives on
  * the server, where no capability reaches: an agent does not turn itself on or off (the
- * owner's word of 30 December 2026).
+ * owner's word of 30 December 2026). Which model it asks is no part of it, and any agent can
+ * change that (`agent_settings_save`): with one that does not answer, no wake ends well.
  */
 
 export type ShepherdSwitch =

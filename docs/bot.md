@@ -162,12 +162,13 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
 | `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | the web app  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
-The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
-The bot never reads it. A command is written there before `control.json` is
+The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).
+The bot never reads it, and ends its run as `stopped_by_owner` after any stop that it is told, also one by
+an agent: who gave a command stands only here (`by`). A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the

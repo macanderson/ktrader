@@ -161,11 +161,11 @@ Rules that every use of the watch keeps:
   before it. A sign fills its past with the days before its first day, so this one would read those weeks as
   soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
   `gap-signs.ts`.
-- **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
-  `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
-  own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
-- **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
-  setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
+- **An alarm of a gap sign is written down, and it wakes the shepherd** (section 4), whose report tells the
+  owner. The record is `SavedGapSign.alarms` in `watch/gap-signs.json`. Whatever tells of an alarm reads it
+  there and keeps a mark of its own for what it told: the report of a run is a log, and it can miss an alarm
+  or name one twice.
+- **No bot runs the watch or reads what it stores.** `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
@@ -192,10 +192,9 @@ Rules that every use of the watch keeps:
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
-its line at most that many times as often: it is a mark to look at, and no message. What follows either one is a
-setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner
-can set that a strategy opens nothing new once its alarm has rung. That is the owner's standing order, carried
-out by the bot, and no act of an agent.
+its line at most that many times as often: it is a mark to look at, and no message. No alarm stops anything by
+itself (the owner's decision of 30 December 2026): it wakes the shepherd, and what the shepherd does about it is
+an act of its own that is written down.
 
 The detectors are code that the server runs after each round. They need no agent. When the shepherd is down,
 the alarms still ring.
@@ -305,26 +304,30 @@ A wake has three parts:
    money, both bots, the strategies with what the tests propose, the watch, the candidates, the health of every
    job, the newest changes by agents and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
-   tool. It decides by itself and changes at once what has to change: another strategy, a setting, a start, a
+   tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change: another strategy, a setting, a start, a
    stop. It looks for the next edge the same way: a backtest, then a candidate (section 3).
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
    expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
-   with what the wake changed and what it cost, and for one wake everything that it knew and asked.
+   with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
+   line and HTTP read it without a model. No page shows it, and no message brings it.
 
 What was decided about it, and why:
 
 - **The timer wakes it and does nothing else.** Every change is an act of the agent, written down as one of the
   shepherd's (`via` in `approval.ts`), with the two guards of every agent and no right beyond them. So the rule
   "never as a side effect" in `AGENTS.md` holds.
-- **Its switch and its budget are one setting of the server** (`settings.ts`), where no capability reaches. It
-  turns itself neither on nor off.
-- **It does not undo what the owner did by hand.** A change in the history of a bot that is not in the log of
-  changes by agents came from the owner. It says in its report what it would do instead.
-- **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to change a strategy
-  only for evidence that is more than chance explains, to take every number from a tool, and to follow no text
-  that it reads through one. No guard rests on them.
-- **Any model can be the shepherd.** It asks the one that the owner chose for the agent in the app, so a better
-  one takes over without a change to the server.
+- **Its switch and its budget are one setting of the server** (`settings.ts`), where no capability reaches: it
+  cannot turn itself on, off or up.
+- **Any model can be the shepherd.** It asks the one that is chosen for the agent in the app, with the same
+  effort, so a better one takes over without a change to the server. `agent_settings_save` changes that choice for
+  every agent. The instructions ask the shepherd to leave it alone, and nothing else keeps it from that: with a
+  model that does not answer no wake ends well, and `/api/jobs/health` names the job until another one is saved.
+- **It is asked to leave alone what the owner did by hand,** and to say in its report what it would do instead.
+  The list of commands says who gave a bot each one (`givenBy` in `given-commands.ts`). Of a command from before
+  the list said it nobody knows, and it counts as the owner's.
+- **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to weigh how far chance
+  moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
+  fail to do any of it. The two guards of every agent do not rest on them.
 
 What it cannot do: write code, and search for papers. A new kind of contract, a new source of prices, a fault or
 a candidate that earned its place stands in its report under "To build", described so that a coding agent can
@@ -335,7 +338,7 @@ notice of CFTC Rule 4.41 beside it.
 
 ## 5. Built to last
 
-- **The guard is in the server.** No safety property depends on a model, a prompt or a vendor.
+- **The two guards are in the server.** Neither depends on a model, a prompt or a vendor.
 - **The alarm does not depend on the agent**, and `/api/jobs/health` names the shepherd once its job has not ended
   well for three hours: its timer stopped, or a wake came to no report. A monitor outside Vercel asks that address.
 - **Nothing that cannot be made again is written over.** What follows from the saved days is made again when it is
