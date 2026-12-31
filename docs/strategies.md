@@ -101,8 +101,8 @@ engine 2 knows an order that pays up to the edge, engine 3 an order that bids fi
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
 levels, engine 7 a first bid that stands one price step below the offer and a rule with
-a highest edge, and engine 8 a turn that waits for its minute. `engineNeeded` says which
-engine a rule needs.
+a highest edge, engine 8 a turn that waits for its minute, and engine 9 a stop line
+(`exit.stopLine`). `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -115,6 +115,27 @@ and never trades, a rule that its engine cannot work out:
   (`engineGap`). It says which engine the strategy needs and which one the bot has, and
   that the bot is updated first, with "Move both bots" on the Bot page.
 - The bot starts no plan that needs a newer engine than its own code has (`planProblem`).
+
+## The stop line
+
+`exit.stopLine` is a price in cents. Once the best bid for the side that a rule holds is at
+the line or below it, the rule sells everything it holds on that market, whatever it paid:
+an order that fills at once or not at all, up to 5 cents below the bid, asked again every
+second until nothing is left (`leaveAtLine` in `packages/core/src/sim/rule-engine.ts`).
+After that it buys nothing more on that market.
+
+- It is the one way out before the result that a rule that buys in turns (`every`) can have.
+  `exit.stop` counts cents below the price paid, and a rule in turns has no one price.
+- The line has to be below `filters.price.min`: `parseRule` refuses a rule that would sell
+  what it has just bought.
+- Left out, a rule trades as before and keeps its hash. A rule with a line needs engine 9.
+- The bot looks every 250 ms and sells at the first look with the bid at the line, also
+  while the coin's index is away. A backtest on bars sees the bid only at the end of each
+  bar, and sells at that bid: with bars of a minute it sells later and lower than the bot.
+
+The owner decided on 31 December 2026 that the favorites above 98¢ are sold at 65¢, on
+paper and with real money: `above-98@3` (`ABOVE_98_STOP_65`). The number is the owner's.
+The session that built it could reserve no ADR number, so this paragraph is the record.
 
 ## The numbers behind the odds
 
@@ -312,6 +333,8 @@ price step below the offer, for 5 seconds, and what is left is bought up to the 
 that had the edge when the turn began. One purchase in a window means a purchase here and not
 a try: a turn that bought nothing leaves the next minute free to buy, and one that bought a
 part is the purchase of that window.
+
+`above-98@3` buys as `above-98@2` does and has a stop line at 65¢ ("The stop line" below).
 
 Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
 both as legs, the two never decide at the same price. A contract counts for the leg that sent

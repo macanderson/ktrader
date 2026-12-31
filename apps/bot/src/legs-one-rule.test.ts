@@ -59,11 +59,12 @@ describe("a sale of a run of one rule", () => {
     one: Fill,
     byRun: number,
     byBot: number,
-    { every }: Pick<Rule, "every"> = STOPS
+    { every }: Pick<Rule, "every"> = STOPS,
+    sells = false
   ) =>
     partSale(
       PARTS,
-      { id: "r1", every },
+      { id: "r1", every, sells },
       one,
       { byRun: holding(byRun), byBot: holding(byBot) },
       undefined
@@ -97,6 +98,10 @@ describe("a sale of a run of one rule", () => {
     expect(sell(sale({}), 0, 0)).toEqual({ parts: PARTS, gains: [] })
     // A rule that buys in turns never sells. The two sides wait for the result, each with what it bought.
     expect(sell(sale({}), 0, 50, TURNS)).toEqual({ parts: PARTS, gains: [] })
+  })
+
+  it("takes from the strategies what a rule that buys in turns sold at its stop line", () => {
+    expect(ofA(sell(sale({}), 0, 50, TURNS, true).parts)).toBe(0)
   })
 
   it("takes from the strategies what the sale after a stop sold, also of a rule that buys in turns", () => {

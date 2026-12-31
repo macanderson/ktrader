@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest"
 import type { Intent, Lookback, MarketView } from "../engine"
 import type { Order, Position } from "../orders"
 import { applyFill, flatPosition } from "../risk/account"
+import { holdsToResult } from "../rule"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
+import { engineNeeded } from "../strategy/version"
 import { createRandom } from "../testing/random"
 import {
   judgeTurn,
@@ -1086,6 +1088,168 @@ describe("buying in turns", () => {
     ])
     expect(count(did)).toEqual([1, 1, 0])
     expect(play(TURNS, [{ ts: CLOSE }]).last).toEqual([])
+  })
+})
+
+describe("the stop line", () => {
+  /** A turn a minute, one purchase a window, and out once the bid for what it holds is at 65 cents or less. */
+  const LINE = ruleWith({
+    every: 60,
+    filters: {
+      secondsLeft: { min: 60, max: 840 },
+      price: { min: 90, max: 99 },
+    },
+    exit: { stopLine: 65 },
+  })
+  const high = { bid: 9_700, ask: 9_800 }
+  const sale = (changes = {}) => ({
+    kind: "place",
+    request: {
+      ticker: "TEST-1",
+      book: "ask",
+      price: 6_000,
+      qty: 300,
+      tif: "ioc",
+      postOnly: false,
+      reduceOnly: true,
+      expiresTs: null,
+      reason: "The stop is reached.",
+      ...changes,
+    },
+  })
+
+  it("is a rule that the schema takes, and one that needs engine 9", () => {
+    expect(parseRule(LINE)).toEqual({ ok: true, rule: LINE })
+    expect(holdsToResult(LINE)).toBe(false)
+    expect(engineNeeded(LINE)).toBe(9)
+    expect(engineNeeded(ruleWith({ every: 60 }))).toBe(1)
+  })
+
+  it("holds above the line and sells everything at the first look at or below it", () => {
+    const position = held(3, 98)
+    const { did, state } = play(LINE, [
+      { ...high },
+      { after: 1, ...high, position },
+      { after: 30, bid: 6_600, ask: 7_000, position },
+      { after: 31, bid: 6_500, ask: 7_000, position },
+    ])
+    expect(did.map((one) => one.length)).toEqual([1, 0, 0, 1])
+    // 5 cents below the bid, so that it trades although the price is falling.
+    expect(did[3]).toEqual([sale()])
+    expect(state.trade).toMatchObject({ side: "yes", leaving: "stop" })
+  })
+
+  it("asks again a second later for what is left, and no sooner", () => {
+    const { did } = play(LINE, [
+      { bid: 6_500, ask: 7_000, position: held(3, 98) },
+      { after: 0.5, bid: 6_000, ask: 7_000, position: held(1, 98) },
+      { after: 1, bid: 5_000, ask: 7_000, position: held(1, 98) },
+    ])
+    expect(did[1]).toEqual([])
+    expect(did[2]).toEqual([sale({ price: 4_500, qty: 100 })])
+  })
+
+  it("goes on selling when the price is back above the line, and never buys there again", () => {
+    const often = { ...LINE, maxEntries: 14 }
+    const { did, state } = play(often, [
+      { bid: 6_500, ask: 6_600, position: held(2, 98) },
+      { after: 2, ...high, position: held(1, 98) },
+      // Flat, at every turn that is left, with a price that the rule buys at.
+      ...Array.from({ length: 13 }, (_, n) => ({
+        after: 60 * (n + 1),
+        ...high,
+      })),
+    ])
+    expect(did[1]).toEqual([sale({ price: 9_200, qty: 100 })])
+    expect(did.slice(2).flat()).toEqual([])
+    expect(state.entries).toBe(14)
+  })
+
+  it("sells what it holds of NO by the bid for NO", () => {
+    const position = held(-2, 98)
+    const { did } = play(LINE, [
+      // NO is bid at 66 cents: above the line.
+      { bid: 100, ask: 3_400, position },
+      // NO is bid at 65 cents. It is sold down to 60, which is a bid for YES at 40.
+      { after: 1, bid: 100, ask: 3_500, position },
+    ])
+    expect(did[0]).toEqual([])
+    expect(did[1]).toEqual([sale({ book: "bid", price: 4_000, qty: 200 })])
+  })
+
+  it("pulls the bid of its turn before it sells, and buys nothing of what that bid left", () => {
+    const rule: Rule = {
+      ...LINE,
+      order: { kind: "take", maxSlippage: 0, bidFirst: 5 },
+    }
+    const waiting = orderWith({ price: 9_700, expiresTs: at(5) })
+    const { did, state } = play(rule, [
+      { ...high },
+      // The bid bought one of two contracts, and then the price fell through the line.
+      {
+        after: 2,
+        bid: 6_000,
+        ask: 6_400,
+        position: held(1, 97),
+        orders: [waiting],
+      },
+      { after: 6, bid: 6_000, ask: 6_400 },
+    ])
+    expect(did[1]).toEqual([
+      { kind: "cancel", clientId: "run-1", reason: "The stop is reached." },
+      sale({ price: 5_500, qty: 100 }),
+    ])
+    expect(did[2]).toEqual([])
+    expect(state.attempt).toBeNull()
+  })
+
+  it("remembers that it has to get out while nobody bids", () => {
+    const position = held(1, 98)
+    const { did } = play(LINE, [
+      { bid: 6_500, ask: 6_600, position },
+      { after: 1, bid: null, ask: 6_600, position },
+      { after: 2, bid: 9_000, ask: 9_100, position },
+    ])
+    expect(did[1]).toEqual([])
+    expect(did[2]).toEqual([sale({ price: 8_500, qty: 100 })])
+  })
+
+  it("changes nothing for a rule in turns that has no line", () => {
+    const plain = { ...LINE, exit: NO_EXIT }
+    const { did, state } = play(plain, [
+      { bid: 500, ask: 600, position: held(3, 98) },
+      { after: 60, bid: 500, ask: 600, position: held(3, 98) },
+    ])
+    expect(did.flat()).toEqual([])
+    expect(state.trade).toBeNull()
+  })
+
+  it("sells at the line for a rule that makes one trade after the other, whatever it paid", () => {
+    const rule = ruleWith({
+      filters: { price: { min: 70, max: 99 } },
+      exit: { stopLine: 65 },
+    })
+    const position = held(1, 70)
+    const { did } = play(rule, [
+      { bid: 6_900, ask: 7_000 },
+      { after: 1, bid: 6_600, ask: 6_700, position },
+      { after: 2, bid: 6_500, ask: 6_600, position },
+    ])
+    expect(did[1]).toEqual([])
+    expect(did[2]).toEqual([sale({ qty: 100 })])
+  })
+
+  it("refuses a line that the lowest price it buys at has reached already, and any other way out for a rule in turns", () => {
+    const atLine = parseRule({ ...LINE, exit: { ...NO_EXIT, stopLine: 90 } })
+    expect(atLine).toMatchObject({
+      ok: false,
+      problems: [{ field: "exit.stopLine" }],
+    })
+    const withStop = parseRule({ ...LINE, exit: { ...LINE.exit, stop: 20 } })
+    expect(withStop).toMatchObject({
+      ok: false,
+      problems: [{ field: "every" }],
+    })
   })
 })
 
