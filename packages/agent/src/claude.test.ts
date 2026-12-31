@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 
 import {
+  assumedCost,
   type Claude,
   claudeFor,
   costOf,
@@ -76,4 +77,11 @@ it("does not guess the price of a model that it does not know", () => {
   const used = { read: 1, cached: 0, intoCache: 0, written: 1 }
   expect(costOf("claude-opus-5-7", used)).toBeNull()
   expect(costOf("claude-opus-6", used)).toBeNull()
+})
+
+it("counts such a model at the dearest price, and any other at its own", () => {
+  const used = { read: 1_000, cached: 0, intoCache: 0, written: 1_000 }
+  expect(assumedCost("claude-opus-5-6", used)).toBeCloseTo(0.024, 10)
+  // Read at $10 and written at $50 for a million.
+  expect(assumedCost("claude-opus-99", used)).toBeCloseTo(0.06, 10)
 })

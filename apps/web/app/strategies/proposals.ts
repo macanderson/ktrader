@@ -1,7 +1,8 @@
 /**
  * What the last days propose for one bot, and the command that one press sends. The bar is
  * `proposeSwaps` in `@ktrader/core/strategy/propose`. Nothing here moves a bot: a proposal
- * is read with the page, and only the press of a signed-in person sends its command.
+ * is read with the page, and its command goes out when a signed-in person presses, or when
+ * an agent asks for the same through a capability (`strategies_list`).
  *
  * A proposal puts another version of the same strategy in one place of the bot's plan.
  * Everything else of the plan stays: the other strategies, the coins, the shares, and
@@ -22,6 +23,7 @@ import {
 import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { isOurBest } from "@ktrader/kalshi/setup-parts"
 
 import type { BotCommand, BotReading } from "../bot/api"
 import { planKey, strategyOf } from "../bot/plan-set"
@@ -45,6 +47,12 @@ export interface Proposal {
     /** `RecentPair.held` */
     held: number
   }[]
+  /**
+   * Whether the proposed version is one of our best on every coin of the place. An agent
+   * gives the bot with real money nothing else (`notOurBest` in `bot-runs.ts`), and the
+   * owner takes what the owner likes.
+   */
+  isOurBest: boolean
   /** What the press sends. `onPlan` names the plan that it was made for, and the server refuses it on any other. */
   command: Extract<BotCommand, { kind: "assign" | "assign_set" }> & {
     onPlan: string
@@ -137,6 +145,9 @@ export function proposalsFor(
       to,
       held,
     })),
+    isOurBest: proposal.series.every(({ series }) =>
+      isOurBest(proposal.to.rule, series, reading.status)
+    ),
     command: commandOf(plan, proposal),
   }))
 }

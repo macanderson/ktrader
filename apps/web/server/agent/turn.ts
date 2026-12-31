@@ -4,6 +4,7 @@
  */
 import { type AskModel, ModelError } from "@ktrader/agent/answer"
 import type { Provider } from "@ktrader/agent/provider"
+import { openPurse } from "@ktrader/agent/purse"
 import { type Stella, StellaError } from "@ktrader/agent/stella"
 import { runTurn, type Tool, type ToolAnswer } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
@@ -69,9 +70,13 @@ export async function answerMessage(
     conversation: asked.conversation,
   } as const
 
-  async function callTool(name: string, input: unknown): Promise<ToolAnswer> {
+  async function callTool(
+    name: string,
+    input: unknown,
+    over: AbortSignal
+  ): Promise<ToolAnswer> {
     try {
-      const answer = await invoke(name, input, asker)
+      const answer = await invoke(name, input, { ...asker, over })
       if (!answer.ok) return { ok: false, text: answer.refusal.error }
       const outcome = answer.value
       if (outcome.approval)
@@ -110,7 +115,7 @@ export async function answerMessage(
         } else send(event)
       },
       signal,
-      limitUsd,
+      purse: openPurse(limitUsd),
     })
     const { ok, costUsd, models } = end
     console.log(JSON.stringify({ event: "agent_turn", ok, costUsd, models }))

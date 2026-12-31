@@ -2,7 +2,7 @@
  * Every strategy that ktrader trades, with all of its versions.
  *
  * All of them are listed and can be picked, whatever they made: the owner chooses, and
- * deletes what they do not want (`packages/live/src/deleted.ts`). A version that the owner
+ * deletes what they do not want (`apps/web/app/strategies/deleted.ts`). A version that the owner
  * deleted stays here, because runs, orders and tests name it. A version is never edited:
  * another rule is another version, at the end of its strategy's list. So a result always
  * belongs to exactly one rule.

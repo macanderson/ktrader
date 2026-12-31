@@ -4,10 +4,10 @@ ktrader has to keep earning when an edge fades, for as long as anybody runs it. 
 possible, and this document is the design that each of them is built against:
 
 1. **The watch.** Code that notices a change with a known rate of false alarms.
-2. **One list of capabilities.** Everything that can be read, set or asked in ktrader, with the same name on
-   every door: the web app, an API, an MCP server and a command line.
-3. **The shepherd.** An agent that reads the watch, looks for the cause, researches the next edge and answers
-   an account's questions. It uses the same doors as any other agent and has no rights of its own.
+2. **One list of capabilities.** Everything that can be read, set or asked in ktrader, with the same name for
+   the agent in the app, over MCP, over HTTP and on the command line.
+3. **The shepherd.** An agent that wakes by itself, sees how everything stands, changes what has to change,
+   looks for the next edge and reports. It uses the same list as any other agent and has no rights of its own.
 
 `docs/architecture.md` describes what runs today. Where this document differs, that part is not built yet.
 
@@ -16,9 +16,10 @@ possible, and this document is the design that each of them is built against:
 | The rule for who may use a capability                     | `packages/core/src/platform/capability.ts`                                            |
 | The alarm math, and the bar for a new rule                | `packages/core/src/watch/`                                                            |
 | The list of capabilities, its runner, and the doors       | `docs/agent.md`                                                                       |
-| The trail                                                 | no code yet                                                                           |
+| The log of what agents change                             | `docs/agent.md`, "How a change is made"                                               |
 | The list of candidate rules, its judge and what they tell | `packages/live/src/candidate-store.ts`, `jobs/candidates.ts`, `candidate-standing.ts` |
-| The watch on a running bot, the shepherd                  | no code yet                                                                           |
+| The watch on a running bot                                | no code yet                                                                           |
+| The shepherd                                              | `apps/web/server/shepherd/`, `docs/jobs.md`, "The shepherd's job"                     |
 
 This repository is public. A weakness that is still open, a result of a private test and a number worked out
 from Kalshi's data do not belong in this file.
@@ -37,7 +38,17 @@ The same message asks for a command line, an MCP server and an API over one arch
 dynamic threshold", that can "survive losing an edge" and research a new one, with "an agent to the system in
 charge of being its shepherd", which users can ask for "financial progress reports on the trades".
 
-Later the same day the owner took the guards back, but for two:
+Later the same day the owner said what the shepherd is for:
+
+> The only goal of the shepherd is to ensure that maximum profit is being captured at all times and to capture
+> profit on any contract vehicle that Kalshi offers in their prediction markets. I want the shepherd to expand
+> the scope of what it is responsible for to include adding new contract classes and strategies to trade them
+> whenever an edge can be detected and confirmed by rigorous back testing.
+
+> Sports betting etc are out of scope. Anything that is yes/no on a price or amount/volume of a financial
+> security is in scope.
+
+And took the guards back, but for two:
 
 > I want the system to be fully autonomous I just want to prevent an agent from being able to send my money to
 > someone else and prevent them from trading strategies that are not the best most profitable ones. I dont want
@@ -45,83 +56,43 @@ Later the same day the owner took the guards back, but for two:
 
 How this document reads those words, the later ones first:
 
-| The owner's words                         | What is built against them                                                                                                                          |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "fully autonomous"                        | An agent does whatever the app can do, at once. No approval, no mandate, no range                                                                   |
-| "send my money to someone else"           | The effect `money` is `PERSON_ONLY` in `capability.ts`. A customer's Kalshi key that could move money out is refused: `docs/platform.md`, D2        |
-| "strategies that are not the best"        | An agent gives the bot with real money only what is on `BEST_SETUPS` (`docs/agent.md`, "The two guards"). On paper it tries anything                |
-| "everything you can configure in the app" | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                          |
-| "manipulate the data collected for a run" | The database refuses it to everybody, and booked money is compared with Kalshi's own account. A whole run on paper can be deleted, no part of a run |
+| The owner's words                         | What is built against them                                                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "fully autonomous"                        | An agent does whatever the app can do, at once. No approval, no mandate, no range                                                                  |
+| "send my money to someone else"           | The effect `money` is `PERSON_ONLY` in `capability.ts`. A customer makes a Kalshi key that can read and trade, and no more: `docs/platform.md`, D2 |
+| "strategies that are not the best"        | An agent gives the bot with real money only what is on `BEST_SETUPS` (`docs/agent.md`, "The two guards"). On paper it tries anything               |
+| "everything you can configure in the app" | `parity.test.ts` fails when an address of the app, a command of the bot or a job has no capability                                                 |
+| "manipulate the data collected for a run" | The database refuses it to everybody. A whole run on paper can be deleted, no part of a run                                                        |
+| "maximum profit ... at all times"         | The goal in the shepherd's instructions (section 4), and proposals of better strategies that it can carry out by itself (`docs/strategies.md`)     |
 
 Both guards bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
 `AGENTS.md` leaves them standing. Only a decision of the owner adds or removes one.
 
 ## 1. Capabilities
 
-A capability is one thing that can be done: `bot_status`, `bot_set_limits`, `backtest_run`.
-`Capability` in `capability.ts` is its declaration, and `callProblem` there is the only rule for who may use
-it. No other code decides that, and no prompt does: an agent that ignores its instructions gets the same
-refusal as one that follows them.
+A capability is one thing that can be done: `bot_status`, `bot_set_limits`, `backtest_run`. The agent in the
+app, the shepherd, MCP, HTTP and the command line reach each one through `invoke()`, under the same name.
+`docs/agent.md` says how a call goes, how a change is made and how to add one. What this design asks of it:
 
-### Callers
+- **A program is never a person.** A `person` is somebody signed in to the web app, in a browser. Every key and
+  every token is an `agent`, also one that a person made for their own use, such as the token of the command line.
+  So is the shepherd. So nothing that a program holds can send money away.
+- **The guard is code.** `callProblem` in `capability.ts` decides by the effect of a capability who may use it,
+  and `notOurBest` which strategy an agent may give the bot with real money. No prompt decides it: an agent that
+  ignores its instructions gets the same refusal as one that follows them.
+- **Each capability has exactly one effect.** `CAPABILITY_EFFECTS` in `capability.ts` says what each covers. An
+  agent may use all of them but `money`, and `strategy` with real money only for our best. A command that can do
+  two is two capabilities, or it takes the one further down that list.
+- **An account never gets more through an agent than it has.** `invoke()` asks for that first. The launch gates
+  for customers are a rule of their own and stay with an operator (`docs/platform.md`).
 
-| Caller   | Who                                                                                                                                                         | What decides                                             |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `person` | Somebody signed in to the web app, in a browser                                                                                                             | The sign-in, and `isAllowed` for what the account bought |
-| `agent`  | Every key and every token: an API key, the token of the command line, the token an MCP client got when a person signed in for it, the shepherd's credential | `callProblem`: everything but `money`                    |
+Every change is written down before it is made. Three parts of the trail have no code yet:
 
-So nothing that a program holds can send money away.
-
-### Effects
-
-Each capability has exactly one effect. A command that can do two is two capabilities, or it takes the one
-further down.
-
-| Effect       | What it does                                                                           | An agent                           |
-| ------------ | -------------------------------------------------------------------------------------- | ---------------------------------- |
-| `ask`        | Asks: what may I do, will you decide this proposal                                     | yes                                |
-| `read`       | Shows something of the account                                                         | yes                                |
-| `study`      | Research that touches no bot: a backtest, a saved rule, a candidate                    | yes                                |
-| `setting`    | Changes how a bot trades or how the account is set up                                  | yes                                |
-| `strategy`   | Chooses what a bot trades                                                              | yes, with real money only our best |
-| `power`      | Starts, stops, arms, restarts, or moves a bot to another version                       | yes                                |
-| `permission` | Changes what somebody may do: a key, a member, access, a gate                          | yes                                |
-| `money`      | Sends money to anybody but the account's owner, or gives anybody else a way to take it | never                              |
-| `record`     | Writes, changes or removes something saved                                             | yes                                |
-
-A person does all of them. The launch gates for customers are a rule of their own and stay with an operator
-(`docs/platform.md`).
-
-### What a door does
-
-A door turns its own form of a request into a `CapabilityCall` and the result into its own form of an answer.
-It adds no rule. In this order:
-
-1. Find the caller from the session or the credential. The account comes from there, never from the request.
-2. Find the capability by its id and check the input against its schema.
-3. Read what is stored: the bot, with whether it trades real money.
-4. `callProblem`. A refusal is written to the trail and returned as it is.
-5. `isAllowed`, and for a customer the launch gates: an agent never gets more than its account has.
-6. Carry it out against the revision that step 3 read. If somebody changed it since, start again at step 3.
-7. Write the trail: caller, capability, values before and after, outcome.
-
-| Door         | Form                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Web app      | Its Route Handlers call the runner with a `person`. A control without a capability fails a check                 |
-| API          | One address for each capability, JSON in and out, a bearer key. The description of the API is made from the list |
-| MCP server   | One tool for each capability on the list. The hints of a tool come from the effect                               |
-| Command line | One command for each capability, made from the list. Signing in gives it a token, which is an agent              |
-
-Each capability names the doors it is offered on and has a schema, a test and a line of help for each. A
-check lists what is missing, so the four doors cannot drift apart.
-
-### The trail
-
-Every call and every refusal is one entry, added and never changed: who called, as a person or an agent, and
-what the values were before and after. Each entry holds the checksum of the one before it, and
-the checksum of the newest is written, at fixed times, to a place that the server cannot rewrite. A missing or
-changed entry then shows. Fills, results and statements follow the same rule, and booked money is compared
-with what Kalshi's own account says: the exchange is the source of truth for money, and a difference is an alarm.
+- **Refusals and readings.** Only changes are written down.
+- **Checksums.** Each entry holds the checksum of the one before it, and the newest is written, at fixed times,
+  to a place that the server cannot rewrite. A missing or changed entry then shows.
+- **Booked money against Kalshi's own account.** The exchange is the source of truth for money, and a difference
+  is an alarm.
 
 ## 2. The watch
 
@@ -190,11 +161,11 @@ Rules that every use of the watch keeps:
   before it. A sign fills its past with the days before its first day, so this one would read those weeks as
   soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
   `gap-signs.ts`.
-- **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
-  `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
-  own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
-- **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
-  setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
+- **An alarm of a gap sign is written down, and it wakes the shepherd** (section 4), whose report tells the
+  owner. The record is `SavedGapSign.alarms` in `watch/gap-signs.json`. Whatever tells of an alarm reads it
+  there and keeps a mark of its own for what it told: the report of a run is a log, and it can miss an alarm
+  or name one twice.
+- **No bot runs the watch or reads what it stores.** `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
@@ -221,10 +192,9 @@ Rules that every use of the watch keeps:
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
-its line at most that many times as often: it is a mark to look at, and no message. What follows either one is a
-setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner
-can set that a strategy opens nothing new once its alarm has rung. That is the owner's standing order, carried
-out by the bot, and no act of an agent.
+its line at most that many times as often: it is a mark to look at, and no message. No alarm stops anything by
+itself (the owner's decision of 30 December 2026): it wakes the shepherd, and what the shepherd does about it is
+an act of its own that is written down.
 
 The detectors are code that the server runs after each round. They need no agent. When the shepherd is down,
 the alarms still ring.
@@ -233,11 +203,11 @@ the alarms still ring.
 
 Three loops, from fast to slow. None changes a published rule.
 
-| Loop     | How often            | What changes                                                      | Who                                    |
-| -------- | -------------------- | ----------------------------------------------------------------- | -------------------------------------- |
-| Stakes   | Every settled order  | The stake follows the share of the expected edge that arrived     | The bot, by the owner's setting        |
-| Weights  | Every learning step  | How far the odds lean on the model and on the price               | The learner, inside the published rule |
-| The rule | When the watch rings | A new version at the end of the catalog replaces the assigned one | An agent, once it is one of our best   |
+| Loop     | How often           | What changes                                                  | Who                                          |
+| -------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------- |
+| Stakes   | Every settled order | The stake follows the share of the expected edge that arrived | The bot, by the owner's setting              |
+| Weights  | Every learning step | How far the odds lean on the model and on the price           | The learner, inside the published rule       |
+| The rule | At every wake       | A version with better evidence replaces the assigned one      | The shepherd, with real money among our best |
 
 How a new rule earns its place:
 
@@ -260,8 +230,8 @@ How a new rule earns its place:
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.
-   `candidate_write` writes an entry down at once. An entry is never taken back, and no later candidate has
-   to show less because of it, and most have to show more, so write only what is meant.
+   `candidate_write` writes an entry down at once. An entry is never taken back. No later candidate has to
+   show less because it was written down, and most have to show more, so write only what is meant.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar for its place:
@@ -273,8 +243,8 @@ How a new rule earns its place:
    is expected to be at most a number that the owner sets, whatever the candidates have in common. The bar
    never falls below what one test alone needs, which is one over that number. Without that floor a search
    that runs for decades would in the end give a place to a candidate whose rounds speak against it. With
-   it, each candidate that in truth makes no more than its line gets a place with at most that probability,
-   whatever the others do. The owner's number is one in ten: `CANDIDATES_ACCEPTED` in
+   it, each candidate that in no round is expected to make more than its line gets a place with at most that
+   probability, whatever the others do. The owner's number is one in ten: `CANDIDATES_ACCEPTED` in
    `packages/live/src/candidate-tests.ts`. The stored tests remember the number that they were kept with, and
    when it is changed every test begins anew.
 3. **Replayed forward.** From then on the candidate is replayed on every finished market of its series, at one
@@ -313,39 +283,75 @@ How a new rule earns its place:
    - **A series that counts from a later day** is not read before it: the judge asks `seriesCountsFrom` before it
      looks for a market.
 4. **Used.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
-   alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd adds it to the catalog and to
-   `BEST_SETUPS` in a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an
-   agent can put it on the bot with real money.
+   alarm is (`wayToItsPlace`). A bot trades only what is in the catalog. So when a candidate has earned its
+   place, the shepherd says so in its report, and a coding agent adds it to the catalog and to `BEST_SETUPS` in
+   a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an agent can put it on
+   the bot with real money.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.
 
 ## 4. The shepherd
 
-The shepherd is an `agent` caller with a credential of its own. Its instructions are a file in this repository and change by pull request. Any model can be the
-shepherd, and a better one replaces it without a change to the server, because the guard is `callProblem`.
+An agent that wakes by itself and looks after the owner's ktrader. Its goal is the owner's word above: the most
+profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of
+something financial. It wakes once a day and at every alarm of the watch. `docs/jobs.md`, "The shepherd's job",
+says when a wake is due, what it may cost and what follows one that ended badly.
 
-What it does when it wakes, by a timer or by an alarm:
+A wake has three parts:
 
-1. **Read.** The levels of the watch, the heartbeat of every part, the comparison with Kalshi's account.
-2. **Find the cause.** Which sign rang first: the inputs, the orders, the chances, the odds or the results.
-3. **Act.** It changes what has to change: a setting, a start, a stop, another one of our best strategies.
-4. **Research.** New papers and changes of the exchanges, a candidate with its entry, a backtest, a replay.
-5. **Report.** What it saw and did, with the evidence, to the trail.
+1. **The brief** (`brief.ts`). Before a model is asked, the server reads how everything stands (`PARTS`): the
+   money, every bot with what its newest run made, the status of the first two, the strategies with what the tests
+   propose, the watch, the candidates, the health of every job, the newest changes by agents and its own last
+   reports.
+2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
+   tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change:
+   another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It looks for the next
+   edge the same way: a backtest, then a candidate (section 3).
+3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
+   expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
+   with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
+   line and HTTP read it without a model. No page shows it, and no message brings it.
 
-An account's people reach it from the web app, and from their own agents through the MCP server and the
-command line. A report is made of capabilities with the effect `read`. The shepherd never works out a number
-about money: it quotes what `packages/core` worked out, with the range around it, and a result of a backtest
-or of paper carries the notice of CFTC Rule 4.41.
+What was decided about it, and why:
+
+- **The timer wakes it and does nothing else.** Every change is an act of the agent, written down as one of the
+  shepherd's (`via` in `approval.ts`), with the two guards of every agent and no right beyond them. So the rule
+  "never as a side effect" in `AGENTS.md` holds.
+- **Its switch and its budget are one setting of the server** (`settings.ts`), where no capability reaches: it
+  cannot turn itself on, off or up.
+- **Any model can be the shepherd.** It asks the one that is chosen for the agent in the app, with the same
+  effort, so a better one takes over without a change to the server. `agent_settings_save` changes that choice for
+  every agent. The instructions ask the shepherd to leave it alone, and nothing else keeps it from that: with a
+  model that does not answer no wake ends well, and `/api/jobs/health` names the job until another one is saved.
+- **It is asked to leave alone what the owner did by hand,** and to say in its report what it would do instead.
+  `bot_status`, `bot_history` and `bots_list` say who gave a bot each command and who changed the list of bots
+  (`givenBy` in `given-commands.ts`). Of a command from before this was written down nobody knows, and it counts
+  as the owner's.
+- **It reads new research** (`arxiv_search`) on Mondays and when an edge has faded, three searches at most. An
+  idea from a paper takes the way of every other idea: a backtest, then a candidate that names the paper.
+- **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to weigh how far chance
+  moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
+  fail to do any of it. The two guards of every agent do not rest on them.
+
+What it cannot do: write code. A new kind of contract, a new source of prices, a fault or
+a candidate that earned its place stands in its report under "To build", described so that a coding agent can
+start from it. The owner asks about anything it did in the panel of the app, whose agent has the same tools.
+
+It looks after the owner's account alone. A result of a backtest or of paper that a customer is shown carries the
+notice of CFTC Rule 4.41 beside it.
 
 ## 5. Built to last
 
-- **The guard is in the server.** No safety property depends on a model, a prompt or a vendor.
-- **The alarm does not depend on the agent**, and a plain timer watches the shepherd's own heartbeat.
-- **Every stored document has a version, and every old version keeps its reader.**
+- **The two guards are in the server.** Neither depends on a model, a prompt or a vendor.
+- **The alarm does not depend on the agent**, and `/api/jobs/health` names the shepherd once its job has not ended
+  well for three hours: its timer stopped, or a wake came to no report. A monitor outside Vercel asks that address.
+- **Nothing that cannot be made again is written over.** What follows from the saved days is made again when it is
+  damaged. The list of candidates, its tests and the log of changes are then left as they are, and whatever needs
+  them says so.
 - **The math reads no clock and no random source**, so any decision can be replayed years later.
-- **Records are only added to**, with checksums that reach outside the server, and money is checked against
-  the exchange.
-- **False alarms have a budget**, and so do false discoveries. Both are settings, both are spent in the open.
+- **Records are only added to.** The checksums and the comparison with the exchange of section 1 are to come.
+- **False alarms have a budget**, and so do false discoveries. The owner chose both numbers, and both are spent in
+  the open.
 - **Every part can be replaced alone**: a model, a door, a price source, an exchange's API version. The list
   of capabilities and the stored documents are what stays.

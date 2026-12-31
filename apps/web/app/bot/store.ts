@@ -6,7 +6,7 @@
  * the bot said: every reading carries the server's time, and the page counts
  * on from the moment the reading arrived.
  */
-import { knowsOpenEnds } from "@ktrader/core"
+import { accountName, knowsOpenEnds } from "@ktrader/core"
 
 import type {
   BotCommand,
@@ -149,6 +149,12 @@ export const doneWords = (
         return reading.permission.ok
           ? "The trading settings are saved. The bot uses them within seconds."
           : "The trading settings are saved. Start the bot to trade with them."
+      case "kalshi_account": {
+        const account = accountName(command.subaccount)
+        return reading.permission.ok
+          ? `The bot is told to trade in ${account}. It goes on there within seconds.`
+          : `The bot is told to trade in ${account}. Start it to trade there.`
+      }
       case "clear":
         return "The bot is told to count the order as over."
       case "move":

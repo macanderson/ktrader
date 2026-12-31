@@ -28,20 +28,27 @@ describe("the places to trade", () => {
     ).toBe("paper")
   })
 
-  it("trade real money in the subaccount of the settings, on the exchange that is asked for", async () => {
+  it("trade real money in the account that was picked, or else in that of the settings, on the exchange that is asked for", async () => {
     const exchange = await MockExchange.start()
     try {
       exchange.floor.openSubaccount(3, 5_000_000)
-      const cashWith = (env: Record<string, string>, shard = CRYPTO_SHARD) =>
+      const cashWith = (
+        env: Record<string, string>,
+        shard = CRYPTO_SHARD,
+        picked?: number
+      ) =>
         venueOpener({
           switches: readConfig(env).switches,
           holder: "a",
           demoKey: null,
           tradeKey: { credentials: exchange.credentials },
           gateway: { hosts: exchange.hosts },
-        })("live", account, 0, new Set(), shard).gateway.balance()
+        })("live", account, 0, new Set(), shard, picked).gateway.balance()
       expect(await cashWith({ KALSHI_TRADE_SUBACCOUNT: "3" })).toBe(5_000_000)
       expect(await cashWith({})).toBe(exchange.floor.cash)
+      expect(await cashWith({}, CRYPTO_SHARD, 3)).toBe(5_000_000)
+      const named = { KALSHI_TRADE_SUBACCOUNT: "3" }
+      expect(await cashWith(named, CRYPTO_SHARD, 0)).toBe(exchange.floor.cash)
       exchange.floor.deposit(7_000_000, 5)
       expect(await cashWith({}, 5)).toBe(7_000_000)
     } finally {

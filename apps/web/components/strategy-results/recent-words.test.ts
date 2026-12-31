@@ -88,6 +88,7 @@ describe("a proposal in words", () => {
         held: 200,
       },
     ],
+    isOurBest: true,
     command: {
       kind: "assign",
       strategy: "version:learned-odds@12",
