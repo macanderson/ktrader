@@ -162,6 +162,7 @@ it("gives the same days the same results as before while SCORING is the same", a
       store,
       clock: clockAt(NOW),
       viewer: OWNER,
+      openDb: () => Promise.resolve(null),
       deadline: NOW + 800 * SECOND,
     })
   const lines: string[] = []

@@ -19,11 +19,18 @@
  * is still shaping. A strategy of the catalog never changes, and `../strategies.ts`
  * already follows each one on the newest days.
  *
+ * Before the first test it measures how much order books offer (`../book-offers.ts`), so
+ * that no sum of money comes from an order that nobody could have filled.
+ *
  * Each result is written at once, so a run that is cut off loses one test at most.
  */
 import type { MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
-import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
+import {
+  type AccountSettings,
+  DEFAULT_ACCOUNT,
+  runMoneyOf,
+} from "@ktrader/core/account"
 import {
   backtestProblem,
   marketsFor,
@@ -34,9 +41,10 @@ import {
   STRATEGY_VERSIONS,
 } from "@ktrader/core/strategy/catalog"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
-import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
+import type { DatasetManifest, Db, DocumentStore, Viewer } from "@ktrader/db"
 import { loadDataset, updateDocument } from "@ktrader/db"
 
+import { measureOffers, readOffers } from "../book-offers"
 import {
   scoresDocument,
   type ScoresRecord,
@@ -79,8 +87,10 @@ export type ScoredStrategy = Pick<CatalogVersion, "id" | "hash" | "rule">
 export type ScoredDataset = Pick<DatasetPlan, "id" | "series">
 
 export interface ScoreStrategiesRequest extends JobTools {
-  /** Whose documents the results go to. */
+  /** Whose documents the results go to, and whose bot looked at the order books. */
   viewer: Viewer
+  /** For the runs of the bot that were deleted. Null where no database is connected. */
+  openDb: () => Promise<Db | null>
   catalog?: readonly ScoredStrategy[]
   datasets?: readonly ScoredDataset[]
   sets?: readonly ScoredSet[]
@@ -179,6 +189,17 @@ export async function runScoreStrategies(
       did.state = "busy"
       return done()
     }
+    const offers = await measureOffers(
+      store,
+      viewer,
+      request.openDb,
+      startedTs
+    ).catch((error: unknown) => {
+      failed.set("What order books offer", sentenceOf(error))
+      // This throws too when nobody can say which runs were deleted. Then the tests wait for the next run.
+      return readOffers(store, viewer, request.openDb)
+    })
+    const money: AccountSettings = { ...DEFAULT_ACCOUNT, offers }
     for (const { plan, manifest, wanted, due } of work) {
       if (!fits()) {
         did.state = "behind"
@@ -212,7 +233,7 @@ export async function runScoreStrategies(
         }
         let score: StrategyScore
         try {
-          score = { ...about, ...testOn(strategy, markets, manifest) }
+          score = { ...about, ...testOn(strategy, markets, manifest, money) }
         } catch (error) {
           // The same days would throw again, so it waits for a new one like any other.
           const problem = sentenceOf(error)
@@ -232,7 +253,7 @@ export async function runScoreStrategies(
       }
       const before = clock.now()
       try {
-        const score = await testSet(store, one, before, setDays, signal)
+        const score = await testSet(store, one, before, setDays, offers, signal)
         await saveSet(store, viewer, wantedSets, { [one.key]: score })
         did.tested.sets = (did.tested.sets ?? 0) + 1
         if ("problem" in score) failed.set(one.name, score.problem)
@@ -346,7 +367,8 @@ const save = (
 function testOn(
   { rule }: ScoredStrategy,
   all: readonly MarketBars[],
-  { info }: DatasetManifest
+  { info }: DatasetManifest,
+  money: AccountSettings
 ) {
   const { markets, problem } = testable(rule, all)
   if (problem !== null) return { problem }
@@ -358,10 +380,7 @@ function testOn(
     locked: false,
     tried: 1,
     // A size that this data cannot give must not cost the result of a rule that runs without it.
-    account:
-      backtestProblem(rule, markets, DEFAULT_ACCOUNT) === null
-        ? DEFAULT_ACCOUNT
-        : undefined,
+    account: backtestProblem(rule, markets, money) === null ? money : undefined,
   })
   const tested = marketsFor(rule, markets)
   return {

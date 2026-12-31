@@ -3,10 +3,16 @@
  * runs (`apps/web/lib/backtest/server/record.ts`) and the nightly tests (`scores.ts`).
  */
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
-import type { KScores, RunMoney } from "@ktrader/core/account"
+import type {
+  KScores,
+  ReplayEnds,
+  RunMoney,
+  TestBasis,
+} from "@ktrader/core/account"
 import {
   isAmount,
   isCount,
+  isMoment,
   isNumber,
   oneOf,
   orMissing,
@@ -37,18 +43,38 @@ export const isVerdict = oneOf<BacktestVerdict>({
   promising: true,
 })
 
+const ends = {
+  low: isAmount,
+  middle: isAmount,
+  high: isAmount,
+  profitable: isAmount,
+}
+const isEnds = shape<ReplayEnds>(ends)
+
+const isBasis = shape<TestBasis>({
+  from: isMoment,
+  to: isMoment,
+  trades: isCount,
+  tradingDays: isCount,
+  net: isNumber,
+  margin: isAmount,
+  tradesADay: isAmount,
+  lately: isAmount,
+  isLocked: (value): value is boolean => typeof value === "boolean",
+  looks: orNull(isCount),
+})
+
 const isKScores = shape<KScores>({
   profit: isAmount,
   safety: isAmount,
   days: isAmount,
   paths: isAmount,
   start: isAmount,
-  low: isAmount,
-  middle: isAmount,
-  high: isAmount,
-  profitable: isAmount,
+  ...ends,
   dead: isAmount,
   fall: isAmount,
+  basis: orMissing(isBasis),
+  weaker: orMissing(shape({ half: isEnds, none: isEnds })),
 })
 
 export const isRunMoney = shape<RunMoney>({

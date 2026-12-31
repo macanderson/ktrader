@@ -352,7 +352,11 @@ watched all along.
 for every strategy of the catalog on every dataset, with the account that the page opens
 with, so that each one has its numbers and its K scores. After them it tests every set of
 strategies that a setup of the Strategies page starts in one account (`jobs/score-sets.ts`). It
-asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
+asks Kalshi for nothing, and it changes nothing that a bot reads. Before the first test it
+measures what order books offered at the newest signals of all bots (`book-offers.ts`), and no
+order of a test buys more than that. Every look is saved with its runs, and whoever reads them
+leaves out the runs that were deleted since. While the list of deleted runs cannot be read,
+nothing is tested. The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -789,6 +793,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/<series>.json`         | minute            | What every strategy version made. Read it with `readStrategies`                                                                                  |
 | `strategies/<userId>/scores/<id>.json`      | scores            | What each version made on the saved days of a dataset (`ScoresRecord`)                                                                           |
 | `strategies/<userId>/scores/sets.json`      | scores            | What each set of strategies made in one account (`SetScoresRecord`)                                                                              |
+| `strategies/<userId>/scores/offers.json`    | scores            | What the best price offered at the newest signals of the bots, by series, each with its runs. Read it with `readOffers`                          |
 | `strategies/<userId>/deleted.json`          | the owner         | What the owner deleted from the lists. The Strategies page and two capabilities write it, no job reads it (`apps/web/app/strategies/deleted.ts`) |
 | `strategies/<userId>/track/<month>.json`    | track             | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`                           |
 | `news/latest.json`                          | news              | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                                           |

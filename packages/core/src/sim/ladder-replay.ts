@@ -19,6 +19,7 @@ import {
   showBar,
   viewOf,
   withTurnFreed,
+  wouldMeet,
 } from "./contract-books"
 import type { Arriving, ContractBooks, Now } from "./contract-books"
 import { stepLadder } from "./ladder-step"
@@ -141,6 +142,12 @@ export function startHour(
     fills: () => booked.fills,
     traded: () => booked.fills.map(({ clientId }) => clientId),
     rounding: () => booked.rounding,
+    meets(order) {
+      const strike = strikeOf(order.ticker)
+      if (!strike) return null
+      const { bars, books } = strike
+      return wouldMeet(bars, order, settings, now, books.leaves(order.book))
+    },
     result: () => ({ trades: booked.trades, unfilled: 0, missed }),
   }
 }

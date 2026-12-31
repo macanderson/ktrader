@@ -1,5 +1,5 @@
 import type { BacktestStats, Rule } from "@ktrader/core"
-import { BOT_REACTION } from "@ktrader/core"
+import { BOT_REACTION, DEFAULT_LIMITS, defaultPlan } from "@ktrader/core"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { summarize } from "@ktrader/core/sim/stats"
@@ -8,16 +8,19 @@ import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   commitRule,
+  deletePaperRun,
   listTrials,
   memoryStore,
   publishDataset,
   recordTrial,
+  saveBotHistory,
   saveRule,
   saveShard,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
+import { LEAST_LOOKS, looksDocument } from "@ktrader/live/book-offers"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import type { RunTicket, StartRequest } from "../api"
@@ -234,6 +237,54 @@ describe("an open run", () => {
       "2026-10-08",
       "2026-10-09",
     ])
+  })
+
+  it("gets what order books were measured to offer, without the runs deleted since", async () => {
+    // No user who deleted a run can be deleted, so this has a database of its own.
+    const own = await openTestDatabase()
+    try {
+      await ensureSchema(own.db)
+      const tools = await desk({ database: () => Promise.resolve(own.db) })
+      const offered = async (changes: Partial<BacktestTools> = {}) =>
+        ticketOf(await startRun({ ...tools, ...changes }, openStart())).offers
+      expect(await offered()).toEqual({})
+      const sizes = (size: number): number[] =>
+        Array.from({ length: LEAST_LOOKS }, () => size)
+      const looksOf = (runId: string, size: number) =>
+        sizes(size).map((one) => ({ size: one, runs: [runId] }))
+      await looksDocument(owner).save(tools.store, {
+        ts: 1,
+        looks: {
+          KXSAMPLE15M: [...looksOf("gone", 500), ...looksOf("kept", 200)],
+        },
+      })
+      await saveBotHistory(own.db, owner, {
+        run: {
+          id: "gone",
+          mode: "paper",
+          plan: defaultPlan(),
+          limits: DEFAULT_LIMITS,
+          limitChanges: [],
+          startedTs: NOW,
+          updatedTs: NOW,
+          endedTs: NOW,
+          stopReason: null,
+          pnl: 0,
+          fees: 0,
+        },
+        equity: [],
+      })
+      expect(await offered()).toEqual({
+        KXSAMPLE15M: [...sizes(500), ...sizes(200)],
+      })
+      expect(await deletePaperRun(own.db, owner, "gone")).toBe(true)
+      expect(await offered()).toEqual({ KXSAMPLE15M: sizes(200) })
+      // Nobody can say then which runs were deleted, so no look counts.
+      const database = () => Promise.reject(new Error("asleep"))
+      expect(await offered({ database })).toEqual({})
+    } finally {
+      await own.close()
+    }
   })
 
   it("is counted when it starts, and stored with its settings", async () => {

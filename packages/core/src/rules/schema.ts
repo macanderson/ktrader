@@ -3,7 +3,7 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
-import { BID_FIRST_LEAD } from "../rule"
+import { BID_FIRST_LEAD, holdsToResult } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS, priceFromCents } from "../units"
 import { hashOf } from "./hash"
@@ -331,13 +331,9 @@ function* contradictions({
     ]
 
   if (every === undefined) return
-  const { target, stop, after, beforeClose, onReversal } = exit
   if (order.kind !== "take")
     yield ["every", "Buying in turns only works with orders that buy at once."]
-  if (
-    [target, stop, after, beforeClose].some((way) => way !== null) ||
-    onReversal
-  )
+  if (!holdsToResult({ exit }))
     yield ["every", "A rule that buys in turns has to hold to the result."]
   if (size.kind !== "contracts")
     yield [
