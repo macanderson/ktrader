@@ -119,6 +119,9 @@ const order = (main: Locator, name = "Crypto"): Promise<string[]> =>
       )
     )
 
+/** In the card of a proposal. A pattern, because a plain text ignores capitals and finds "No suggestion for the paper bot" too. */
+const CARD = /For the paper bot/
+
 test.describe("Strategies", () => {
   test("lists every strategy by asset class, best first, and which bot has it", async ({
     page,
@@ -342,9 +345,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context)
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await expect(proposal).toContainText("in place of Learned odds 5")
     await looksRight(page, "strategies-proposal")
     // Nobody pressed yet, so the bot still has version 5.
@@ -528,9 +529,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context, "proof")
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await expect(proposal).toContainText("This ends the paper run")
     await expect(proposal).not.toContainText("Everything else stays")
     const move = proposal.getByRole("button", { name: /^Move the paper bot/ })
