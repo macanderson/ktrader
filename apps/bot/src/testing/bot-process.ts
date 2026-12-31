@@ -215,7 +215,7 @@ export function processWith(
     },
     readMinutes() {
       seen.minutes++
-      return Promise.resolve({ closes: [] })
+      return Promise.resolve({ closes: [], statuses: [] })
     },
     askIndexList: () => Promise.reject(new Error("Nobody should ask.")),
     clock: { now: () => step.now() + computer.aheadMs, ...step.timers },

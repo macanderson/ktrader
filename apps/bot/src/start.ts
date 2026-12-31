@@ -63,7 +63,13 @@ import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { Crew } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
-import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
+import {
+  hoursNews,
+  inputNews,
+  learnedNews,
+  seriesLearned,
+  seriesOnNight,
+} from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import { isOrderOf, legsOfRun } from "./legs"
@@ -135,7 +141,10 @@ export interface BotClients {
   /** Public reads of the real exchange, for results that the stream no longer shows. */
   rest: Pick<KalshiRest, "event" | "markets">
   /** The last hours of a coin. Bitcoin's unless another coin is named. */
-  readMinutes(now: number, coin?: Coin): Promise<Pick<MinuteHistory, "closes">>
+  readMinutes(
+    now: number,
+    coin?: Coin
+  ): Promise<Pick<MinuteHistory, "closes" | "statuses">>
   /** The computer's clock. The process goes by Kalshi's time as soon as that is known: see `clock.ts`. */
   clock: Clock
   /** `timePassed()`. Left out, nobody ever sets `clock`. */
@@ -535,9 +544,10 @@ export async function runBot(
         ...desk.followed().map(({ series, coin }) =>
           read(
             tellOf(`${coin.name}'s last hours`),
-            clients.readMinutes(now, coin).then(({ closes }) => {
+            clients.readMinutes(now, coin).then((history) => {
+              const { closes } = history
               if (closes.length > 0) desk.addCloses(series, closes)
-              return null
+              return hoursNews(history, coin, now)
             })
           )
         ),

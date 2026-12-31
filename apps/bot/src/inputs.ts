@@ -2,8 +2,12 @@
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { HISTORY_MINUTES, isOutdated } from "@ktrader/core/pricing/volatility"
 import { isLadder } from "@ktrader/core/rules/ladder"
+import { isTradingMinute } from "@ktrader/core/trading-hours"
+import type { Coin } from "@ktrader/kalshi/coins"
 import { PAST_SERIES } from "@ktrader/live/bars"
+import type { MinuteHistory } from "@ktrader/live/history"
 import { isUntaught } from "@ktrader/live/trust"
 import type { Learning } from "@ktrader/live/trust"
 
@@ -13,6 +17,29 @@ const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
 export const LEARNING_OLD_MS = 36 * HOUR_MS
+
+/**
+ * What is wrong with a coin's last hours. A source that fails does not fail the read
+ * (`createMinuteHistory`), and one that others stand in for is nothing to tell. It is
+ * when too few minutes of trading came, or old ones, for the engine to start from.
+ */
+export function hoursNews(
+  { closes, statuses }: Pick<MinuteHistory, "closes" | "statuses">,
+  { tradingHours }: Pick<Coin, "tradingHours">,
+  now: number
+): string | null {
+  const failed = statuses.flatMap(({ label, error }) => (error ? [label] : []))
+  if (failed.length === 0) return null
+  const traded = closes.filter(({ ts }) => isTradingMinute(tradingHours, ts))
+  const last = traded.at(-1)
+  const isEnough =
+    traded.length >= HISTORY_MINUTES &&
+    last !== undefined &&
+    !isOutdated({ last, tradingHours }, now)
+  return isEnough
+    ? null
+    : `Too little came for a forecast, so there may be no odds. Failed: ${failed.join("; ")}.`
+}
 
 const seriesOf = (legs: readonly TradedLeg[]): string[] =>
   legs.flatMap(({ markets }) => markets.map(({ series }) => series))

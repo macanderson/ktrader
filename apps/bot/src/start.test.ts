@@ -219,7 +219,7 @@ describe("the start", () => {
       {
         readMinutes(_now, coin) {
           coins.push(coin?.id)
-          return Promise.resolve({ closes: [] })
+          return Promise.resolve({ closes: [], statuses: [] })
         },
       }
     )
@@ -338,6 +338,44 @@ describe("the start", () => {
     expect(bot.events()).toContain("lease_taken")
   })
 
+  it("says when a coin's last hours came too short for odds because a source failed", async () => {
+    const failed = {
+      id: "bitstamp-history",
+      label: "Bitstamp price history",
+      okTs: null,
+      error: "No answer",
+    }
+    let minutes = 0
+    const bot = processWith(
+      {},
+      {
+        readMinutes: (now) =>
+          Promise.resolve({
+            closes: Array.from({ length: minutes }, (_, i) => ({
+              ts: now - (minutes - 1 - i) * 60_000,
+              close: 60_000 + (i % 2),
+            })),
+            statuses: [failed],
+          }),
+      }
+    )
+    const told = (): [string, string][] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("Bitcoin's last hours") ? [[event, message]] : []
+      )
+    await bot.run(1_000)
+    expect(told()).toEqual([
+      ["inputs_failed", expect.stringContaining("Bitstamp price history")],
+    ])
+    // A day of minutes is enough, whatever one source says.
+    minutes = 1_500
+    await bot.run(120_000)
+    expect(told().map(([event]) => event)).toEqual([
+      "inputs_failed",
+      "inputs_read",
+    ])
+  })
+
   it("says when the learning of what it trades has stopped, and trades on", async () => {
     const bot = await trading({})
     await leaveLearning(bot.store, bot.now())
@@ -369,7 +407,7 @@ describe("the start", () => {
     }))
     const bot = processWith(
       {},
-      { readMinutes: () => Promise.resolve({ closes }) }
+      { readMinutes: () => Promise.resolve({ closes, statuses: [] }) }
     )
     bot.index.price = 2_970
     const rule = ruleWith({
@@ -791,8 +829,8 @@ describe("the shutdown", () => {
 
   it("never takes the lease when it is told to stop while it still starts", async () => {
     let answer: () => void = () => undefined
-    const slow = new Promise<{ closes: [] }>((done) => {
-      answer = () => done({ closes: [] })
+    const slow = new Promise<{ closes: []; statuses: [] }>((done) => {
+      answer = () => done({ closes: [], statuses: [] })
     })
     const bot = processWith({}, { readMinutes: () => slow })
     await bot.settle()
