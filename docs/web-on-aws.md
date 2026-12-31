@@ -67,7 +67,9 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
 2. `sudo apps/web/deploy/aws/ktrader-web.sh setup`. The timers tick from now on, and every job
    answers that it does not run here.
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
-   applies the migrations, starts it, and takes it back when it does not answer.
+   applies the migrations, starts it, and takes it back when it does not answer. The script, the
+   unit and the timers come out of the same image each time, so a job that is new, gone or moved in
+   `vercel.json` needs no other step. What `web.env` says stays as it is.
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
 store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool
@@ -82,6 +84,10 @@ there. Wait until the last run has ended, at most 800 seconds. Then set `KTRADER
 `systemctl restart ktrader-web`. Between the two, no odds are written down, so do it without a
 pause. To go back, do the same the other way round, and delete the setting on Vercel, because
 `on` leaves out `record` and `pack`.
+
+With two servers behind the load balancer only one gets `on`. The other keeps `off` and names it in
+`KTRADER_ADDRESS`, or it would refuse the jobs that somebody starts by hand and call `record` and
+`pack` late. A server with `on` takes no notice of `KTRADER_ADDRESS`.
 
 `GET /api/jobs/health` says whether all of them run. It no longer waits for `record` and `pack` then: `docs/recorder-on-aws.md`.
 
