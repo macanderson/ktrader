@@ -135,6 +135,12 @@ export interface ClockMeasure {
   ahead: () => number | null
   /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. The true difference may be larger by `doubtMs`. */
   set: (ms: number, doubtMs?: number) => void
+  /**
+   * What an answer over REST says of the same difference, to the second: at least `least`,
+   * and `most` at most. It comes from another server than the socket's messages. An answer
+   * out of a cache makes both too small, never too large.
+   */
+  witness?: (least: number, most: number) => void
   pings?: PingCounts
 }
 

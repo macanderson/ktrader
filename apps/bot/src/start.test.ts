@@ -671,6 +671,25 @@ describe("the clock of the bot's computer", () => {
     expect(await holder(other)).toBe(theirs)
   })
 
+  it("waits ten seconds more at most when a first measurement far off the computer's clock has no second witness", async () => {
+    const bot = wrongFrom({
+      aheadMs: 10 * MINUTE,
+      isCompared: false,
+      isWitnessed: false,
+    })
+    await start(bot)
+    await bot.run(1_000)
+    bot.compareClocks()
+    await bot.run(9_750)
+    expect(bot.events()).not.toContain("lease_taken")
+    await bot.run(500)
+    expect(bot.events()).toContain("lease_taken")
+    await bot.run(120_000)
+    // The market was in its first minute at the start, and that turn is over after ten seconds.
+    expect(await minutes(bot)).toEqual([2, 3])
+    expect(bot.events()).not.toContain("clock_set_back")
+  })
+
   it("looks after 5 seconds in any case, by the only clock that there is", async () => {
     const bot = wrongFrom({ isCompared: false })
     await bot.run(4_750)

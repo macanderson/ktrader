@@ -1757,8 +1757,13 @@ to agree on how far it is off, because one can have a wrong date (`AGREED` in
 followed (`isCredible` in `clock.ts`). Messages that wait at Kalshi before they leave make
 its clock look further back than it is, never further ahead. So a new connection that puts
 it further back is believed only when the computer's clock agrees, or after ten minutes,
-and until then the messages count as old (`waiting-messages.test.ts`). The first look
-waits up to 5 seconds for the first measurement. After that it makes no difference when
+and until then the messages count as old (`waiting-messages.test.ts`). The first connection
+of a process has no other to be compared with. When it is more than 5 seconds off the
+computer's clock, the bot follows it only when the date of Kalshi's answers over REST, which
+come from another server, says about the same (`ClockMeasure.witness`), or after 10 seconds
+when REST does not back the computer's clock instead (`waitOf` in `clock.ts`). The first look
+waits up to 5 seconds for the first measurement, and until those 10 seconds are over for one
+that has no witness yet. After that it makes no difference when
 the computer's clock is set back or leaps ahead: the bot's time runs on by the time that
 passes, a sleep of the computer included. Kalshi refuses a signature that is more than 30
 seconds off, and its refusal says what time it is, so a connection comes about on a
