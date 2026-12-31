@@ -52,14 +52,13 @@ export const botChanges: Pick<
       if (!read.ok) return read
       const reading = read.value
       const { controlProblem, statusUnreachable } = reading
-      // Commands or a status that cannot be read say nothing about what a stop sells.
-      const isKnown =
-        (controlProblem === null || controlProblem === "missing") &&
-        !statusUnreachable
+      const isReadable = controlProblem === null || controlProblem === "missing"
+      // Whether a choice to sell is taken, nobody can tell without the commands and the status.
+      const canTellSale = isReadable && !statusUnreachable
       // The stop goes ahead all the same, and drops the choice where it cannot tell: `saleOf`.
       if (
         sells !== undefined &&
-        (reading.side === "real" || (isKnown && !choosesSale(reading)))
+        (reading.side === "real" || (canTellSale && !choosesSale(reading)))
       )
         return no(
           400,
@@ -69,7 +68,8 @@ export const botChanges: Pick<
       return plan(
         `Stop ${botWords(reading)}.`,
         money(reading.side),
-        ...(isKnown
+        // Without a choice the stored setting stays, whatever the bot says of itself.
+        ...((sells === undefined ? isReadable : canTellSale)
           ? [
               detail(
                 "What it holds",

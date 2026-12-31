@@ -642,6 +642,23 @@ describe("a stop while the commands of a bot cannot be read", () => {
     })
   })
 
+  it("says what it holds where only the status cannot be read", async () => {
+    const read = tools.store.read
+    tools.store.read = (name) =>
+      name === "bot/owner/status.json"
+        ? Promise.reject(new Error("no answer"))
+        : read(name)
+    // The setting stays as it is stored, whatever the bot says of itself.
+    const plain = await card("bot_stop", { bot: "paper" })
+    expect(plain.said).toHaveProperty("What it holds")
+    // Whether a choice about selling would be taken, nobody can tell.
+    const chosen = await card("bot_stop", { bot: "paper", sells: true })
+    expect(chosen.said).not.toHaveProperty("What it holds")
+    expect(await stored(PAPER)).toMatchObject({
+      control: { enabled: false, flattenOnStop: false },
+    })
+  })
+
   it("takes a choice about selling on paper, which the stop drops", async () => {
     await damage("bot/owner/control.json")
     await card("bot_stop", { bot: "paper", sells: true })
