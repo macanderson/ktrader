@@ -1,0 +1,16 @@
+[Unit]
+Description=The engine of the in-app agent
+Requires=docker.service
+Wants=network-online.target
+After=docker.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/stella/machine.env
+ExecStart=/opt/ktrader/apps/stella/deploy/engine.sh
+ExecStop=/usr/bin/docker stop stella-serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

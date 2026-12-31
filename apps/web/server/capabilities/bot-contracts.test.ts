@@ -391,6 +391,46 @@ describe("a bot's trades for a choice of contracts", () => {
     ])
   })
 
+  it("draws every trade of a run, however many markets it had", async () => {
+    // A cut at the newest 5,000 markets would leave out the oldest, the only one that won.
+    const long = await openTestDatabase()
+    try {
+      await ensureSchema(long.db)
+      const markets = Array.from({ length: 5_001 }, (_, n) => `KXBTC15M-${n}`)
+      await saveBotHistory(long.db, PAPER, {
+        run: run({
+          ...{ id: "long", mode: "paper", plan: PLAN, updatedTs: NOW },
+          startedTs: NOW - HOUR,
+        }),
+        fills: markets.map((ticker, n) =>
+          fill({
+            ...{ id: `fill-${n}`, ticker, qty: 100, price: 4_000, fee: 0 },
+            ...{ book: "bid", ts: NOW - HOUR + n },
+          })
+        ),
+      })
+      const results = markets.map((ticker, n) => ({
+        ...outcome({ ticker, result: n === 0 ? "yes" : "no" }),
+        recordedTs: NOW,
+      }))
+      while (results.length > 0)
+        await long.db.insert(outcomes).values(results.splice(0, 1_000))
+      const tools = testTools(OWNER, () => Promise.resolve(long.db))
+      const { record, orders } = await read<History>(
+        "bot_history",
+        { asset: "BTC" },
+        { ...asker, tools }
+      )
+      const profit = (100 * 6_000 - 5_000 * 100 * 4_000) / 1e6
+      expect(record.runs[0]).toMatchObject({
+        ...{ id: "long", markets: 5_001, profitDollars: profit },
+      })
+      expect(orders.profitNowDollars).toBe(profit)
+    } finally {
+      await long.close()
+    }
+  })
+
   it("goes on to older lines of the log with the same choice", async () => {
     // Lines 1 and 2 are the signals of Bitcoin and the euro, 3 and 4 the ends of their orders.
     const linesOf = async (beforeLine?: number) => {

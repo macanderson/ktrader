@@ -794,7 +794,7 @@ the profit and fees that the bot booked for all their contracts. What the chosen
 run is in `record.runs`. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
-together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
