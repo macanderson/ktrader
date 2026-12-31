@@ -373,8 +373,11 @@ func heed(data []byte) (why, pair string, leave bool) {
 		return "the exchange asked for a new connection", "", true
 	}
 	why = "refused: " + said.Error + said.Data.Message
-	// A book that could not be given up would stay without its hourly `snapshot`: that needs a new connection.
-	if said.Method == "subscribe" && said.Symbol != "" {
+	// Seen on Kraken: these two say that the connection holds something else than the recorder thinks, and
+	// Kraken calls a refused `unsubscribe` a `subscribe`. A book that was not given up gets no new `snapshot`
+	// at the full hour, so the connection is made anew.
+	outOfStep := strings.Contains(said.Error, "Already subscribed") || strings.Contains(said.Error, "Subscription Not Found")
+	if said.Method == "subscribe" && said.Symbol != "" && !outOfStep {
 		return why, said.Symbol, false
 	}
 	return why, "", true

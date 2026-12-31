@@ -577,3 +577,23 @@ func TestKrakensInstrumentsAreGivenUpAsTheyWereAskedFor(t *testing.T) {
 		t.Fatalf("Kraken is told %v at the full hour, want %v", hourly, want)
 	}
 }
+
+// Kraken's own words, with made-up pairs. Only a pair that Kraken does not have may stay refused on a
+// connection that goes on.
+func TestOnlyAPairThatKrakenDoesNotHaveStaysRefusedOnItsConnection(t *testing.T) {
+	why, pair, leave := heed([]byte(`{"error":"Currency pair not supported GONEx/USD","method":"subscribe","success":false,"symbol":"GONEx/USD"}`))
+	if pair != "GONEx/USD" || leave || !strings.Contains(why, "Currency pair not supported") {
+		t.Fatalf("%q, %q, %t", why, pair, leave)
+	}
+	for _, text := range []string{
+		// The book of this pair was not given up, so it would get no whole book at this hour.
+		`{"error":"Already subscribed","method":"subscribe","success":false,"symbol":"AAPLx/USD"}`,
+		// Kraken's answer to an `unsubscribe` that it refuses.
+		`{"error":"Subscription Not Found","method":"subscribe","success":false,"symbol":"AAPLx/USD"}`,
+		`{"error":"Subscription Not Found","method":"subscribe","success":false}`,
+	} {
+		if why, pair, leave := heed([]byte(text)); why == "" || pair != "" || !leave {
+			t.Fatalf("%s needs a new connection, got %q, %q, %t", text, why, pair, leave)
+		}
+	}
+}
