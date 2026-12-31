@@ -56,6 +56,18 @@ describe("code that must be deterministic", () => {
     "const width = window.innerWidth",
     "const root = document.body",
     'const saved = localStorage.getItem("a")',
+    "const id = globalThis.crypto.randomUUID()",
+    'await self.fetch("/a")',
+    "setImmediate(done)",
+    "const agent = navigator.userAgent",
+    'const saved = sessionStorage.getItem("a")',
+    'const news = new EventSource("/a")',
+    'import { randomUUID } from "node:crypto"',
+    'import { randomInt } from "crypto"',
+    'import { setTimeout } from "node:timers/promises"',
+    'const fs = await import("node:fs")',
+    'export { randomBytes } from "node:crypto"',
+    'export * from "timers/promises"',
   ]) {
     it(`may not say: ${code}`, () => {
       assert.equal(problems("src/a.ts", code).length, 1)
@@ -70,6 +82,9 @@ describe("code that must be deterministic", () => {
     "const text = new Date(now).toISOString()",
     "function f(window: number, process: string) { return [window, process] }",
     "const first = counts.window.document",
+    'import { a } from "./crypto"',
+    'import { b } from "events-of-ours"',
+    "export const at = 1",
   ])
     it(`may say: ${code}`, () => {
       assert.deepEqual(problems("src/a.ts", code), [])
@@ -77,9 +92,12 @@ describe("code that must be deterministic", () => {
 })
 
 describe("an app", () => {
-  it("may use the network and its environment", () => {
-    const code = "await fetch(process.env.URL)"
-    assert.deepEqual(problems("src/a.ts", code, deterministicApp), [])
+  it("may use the network, its environment and Node", () => {
+    for (const code of [
+      "await fetch(process.env.URL)",
+      'import { readFile } from "node:fs/promises"',
+    ])
+      assert.deepEqual(problems("src/a.ts", code, deterministicApp), [])
   })
 
   it("still may not read the clock", () => {
