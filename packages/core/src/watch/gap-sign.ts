@@ -26,12 +26,17 @@
  * measured once from all its markets (`gapDaysOf`), a day without markets included,
  * and the same rule from the first day to the last. A place that is left out is a day
  * that nobody can feed later. Before the cut points it is no day of the fill. After
- * them the day sign counts it as refused.
+ * them the day sign counts it as refused, unless it is a closed one (`IsClosedDay`).
  *
  * `GapSign` is plain numbers and texts, so a job stores it as it is.
  */
 import { addSignDay, daySignRuleProblem, startDaySign } from "./day-sign"
-import type { DaySign, DaySignOutcome, DaySignRule } from "./day-sign"
+import type {
+  DaySign,
+  DaySignOutcome,
+  DaySignRule,
+  IsClosedDay,
+} from "./day-sign"
 import { alarmShare, eDetectorLevel } from "./e-detector"
 import {
   gapDayCuts,
@@ -75,7 +80,7 @@ export interface GapSign {
 /**
  * What came of a day: an outcome of the day sign (`DaySignOutcome` in day-sign.ts), or
  * one of the three of this file. `counted`, `no_reading` and `too_few_same` mean what
- * they mean there. The others:
+ * they mean there, and so does `closed`, also while the past fills. The others:
  *
  * - `not_begun`: the series has not begun, `firstPlace` is null. Nothing changed.
  * - `bad_place`: the place is no day that a date can hold. Nothing changed.
@@ -137,12 +142,14 @@ export const startGapSign = (): GapSign => ({
  *
  * @param place The UTC day, counted since 1970 (`gapDayPlace`). Days come in the order of their places.
  * @param day What all markets of the series that opened on that day measure (`gapDayOf`).
+ * @param isClosed Left out: no day is closed, as for a price that is made around the clock.
  */
 export function addGapDay(
   rule: GapSignRule,
   state: GapSign,
   place: number,
-  day: GapDay
+  day: GapDay,
+  isClosed?: IsClosedDay
 ): GapSignStep {
   const unchanged = (outcome: GapSignOutcome): GapSignStep => ({
     state,
@@ -183,17 +190,17 @@ export function addGapDay(
   }
 
   if (cuts === null) {
-    const kept = hasGapDayReading(day, leastGaps)
-      ? [...fill, { place, day }].slice(-fillDays)
-      : fill
+    const isRead = hasGapDayReading(day, leastGaps)
+    const kept = isRead ? [...fill, { place, day }].slice(-fillDays) : fill
+    const outcome = place < firstPlace ? "before_first" : "filling"
     return {
-      ...unchanged(place < firstPlace ? "before_first" : "filling"),
+      ...unchanged(!isRead && isClosed?.(place) ? "closed" : outcome),
       state: { fill: kept, cuts: null, sign, lastPlace: place },
     }
   }
 
   const reading = gapDayReading(day, { leastGaps, cuts })
-  const step = addSignDay(rule.sign, sign, { place, reading })
+  const step = addSignDay(rule.sign, sign, { place, reading }, isClosed)
   // Neither can come from a sign that this file kept: the rule was checked, and the
   // place is after every day that went in. If one does, the day sign took nothing, and
   // neither does this.

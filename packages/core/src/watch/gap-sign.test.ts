@@ -7,7 +7,7 @@
  *  4. the first day that scores: the cut points, and which days the day sign gets
  *  5. a rule that was changed while the past filled, and a stored sign that lost its past
  *  6. a day is taken once
- *  7. after the past is filled: days without a reading, and days that were never fed
+ *  7. after the past is filled: days without a reading, days that were never fed, and closed days
  *  8. the same days give the same sign, also when it was stored in between
  *  9. with the form of the first gap sign: it rings when the gap closes, and not while it holds
  * 10. from finished markets, as a job feeds it
@@ -422,6 +422,42 @@ describe("after the past is filled", () => {
     ])
     expect(steps.at(-1)?.outcome).toBe("counted")
     expect(state.sign.refused).toBe(1)
+  })
+
+  it("refuses no closed day: not while the past fills, not before the first day that scores, and not after it", () => {
+    const isClosed = (place: number): boolean =>
+      [FIRST - 4, FIRST - 1, FIRST + 1, FIRST + 2].includes(place)
+    let state = startGapSign()
+    const outcomes: string[] = []
+    const days: Fed[] = [
+      { place: FIRST - 5, day: measured(0.3, 0.001) },
+      { place: FIRST - 4, day: EMPTY },
+      { place: FIRST - 3, day: measured(0.4, 0.002) },
+      { place: FIRST - 2, day: measured(0.5, 0.003) },
+      { place: FIRST - 1, day: EMPTY },
+      { place: FIRST, day: measured(0.45, 0.003) },
+      { place: FIRST + 1, day: EMPTY },
+      // Closed too, and never fed: FIRST + 2.
+      { place: FIRST + 3, day: measured(0.44, 0.003) },
+      { place: FIRST + 4, day: EMPTY },
+    ]
+    for (const { place, day } of days) {
+      const step = addGapDay(rule, state, place, day, isClosed)
+      state = step.state
+      outcomes.push(step.outcome)
+    }
+    expect(outcomes).toEqual([
+      "before_first",
+      "closed",
+      "before_first",
+      "before_first",
+      "closed",
+      "counted",
+      "closed",
+      "counted",
+      "no_reading",
+    ])
+    expect(state.sign).toMatchObject({ counted: 2, refused: 1 })
   })
 
   it("reads a day with a number that no day can measure as a day without a reading", () => {

@@ -142,7 +142,10 @@ export interface SocketStatus {
   /** What is wrong, as one sentence. */
   problem: string | null
   /** The official index, which not every key may read. */
-  index: Pick<SocketStatus, "lastTs" | "delayMs" | "problem">
+  index: Pick<SocketStatus, "lastTs" | "delayMs" | "problem"> & {
+    /** Whether a reading made now would get here: Kalshi is heard on this line, and refused neither the key nor the index. */
+    canArrive: boolean
+  }
 }
 
 export class KalshiSocket {
@@ -241,7 +244,8 @@ export class KalshiSocket {
 
   status(): SocketStatus {
     const { isRefused, heardTs, delayMs, clockGapMs } = this.connection
-    const problem = this.problem(this.now())
+    const now = this.now()
+    const problem = this.problem(now)
     return {
       isLive: problem === null,
       isRefused,
@@ -250,9 +254,14 @@ export class KalshiSocket {
       clockGapMs,
       problem,
       index: {
+        canArrive:
+          !isRefused &&
+          this.connection.refusal(INDEX) === null &&
+          heardTs !== null &&
+          now - heardTs <= QUIET,
         lastTs: this.indexSeenTs,
         delayMs: this.indexDelayMs,
-        problem: this.indexProblem(this.now()),
+        problem: this.indexProblem(now),
       },
     }
   }

@@ -264,6 +264,9 @@ results keep the decimals of the coin's row.
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
   with all of its events as missing.
+- **Closed days.** On a weekend or a holiday of a price that has them (`isClosedDay` in
+  `bars.ts`) Kalshi is asked for nothing. The manifest lists the day under `emptyDays` with
+  no event missing, so whoever reads the saved days can tell it from a day that was lost.
 - **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
@@ -287,7 +290,9 @@ in `packages/core/src/pricing/nightly.ts`.
   coin's official index moved in it, and where it stood at the end (`index-days.ts`). It
   comes from Kalshi's chart of the index, eight requests a day for most coins and 24 for
   Zcash and NEAR. Where the chart has a hole, as in Kalshi's weekly maintenance, the moves
-  are those of Bitstamp's minute prices. A day is saved once and never changed.
+  are those of Bitstamp's minute prices. A price that no exchange trades (`pair: null`) has
+  nothing for a hole: the minute is saved without a price, and no night learns from it. A day
+  is saved once and never changed.
 - **A night** holds from midnight UTC until the next one. It rests on the 77 days before
   it and on nothing later. The job learns it minutes after midnight and adds it to
   `model/nights/<coin>.json`. A night that is there never changes, because odds were
@@ -655,8 +660,9 @@ interface JobsHealth {
   history job saves several days at once after a day without a market and while it catches
   up. Or its newest three days in a row had no reading (`gapSignUnreadDays` in
   `gap-signs.ts`): too few of the saved markets carry our odds, or the series had no market.
-  Such a sign takes every day and can never ring. A day with a reading and too few days of
-  its kind raises no alarm: it joins the sign's window, so that passes by itself.
+  Such a sign takes every day and can never ring. A day on which the price of the series is
+  not made is none of the three. A day with a reading and too few days of its kind raises no
+  alarm: it joins the sign's window, so that passes by itself.
 - The candidates job is late as well when its runs end well and it judges nothing
   (`silentJudge` in `jobs/health.ts`). The check asks the judge itself which day is next
   (`readCandidatesDue`), and names that day once it ended more than eight days ago: longer

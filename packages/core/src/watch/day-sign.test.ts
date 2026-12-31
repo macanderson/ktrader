@@ -217,6 +217,48 @@ describe("days that come twice, out of order or not at all", () => {
   })
 })
 
+describe("days on which the market is closed", () => {
+  /** No day leaves its window in this test. */
+  const LONG: DaySignRule = { ...SMALL, windowDays: 20 }
+  const isClosed = (place: number): boolean => place === 6 || place === 7
+  const start = after(
+    feed(
+      LONG,
+      [1, 2, 3, 4, 5].map((place) => day(place, place * 10))
+    )
+  )
+
+  it("are neither evidence nor refused, whether they were fed or left out", () => {
+    let fed = start
+    for (const place of [6, 7]) {
+      const step = addSignDay(LONG, fed, day(place, null), isClosed)
+      expect(step).toMatchObject({
+        outcome: "closed",
+        high: null,
+        alarm: false,
+      })
+      expect(step.level).toBe(addSignDay(LONG, fed, day(place, null)).level)
+      fed = step.sign
+    }
+    expect(fed).toEqual({ ...start, lastPlace: 7 })
+    const next = day(9, 25)
+    const [one, other] = [fed, start].map((sign) =>
+      addSignDay(LONG, sign, next, isClosed)
+    )
+    expect(one).toEqual(other)
+    expect(one?.outcome).toBe("counted")
+    // Day 8 was open and never fed.
+    expect(one?.sign.refused).toBe(start.refused + 1)
+    expect(one?.sign.detector.refused).toBe(start.detector.refused + 1)
+  })
+
+  it("count all the same when something was measured", () => {
+    const said = addSignDay(LONG, start, day(6, 25), isClosed)
+    expect(said).toEqual(addSignDay(LONG, start, day(6, 25)))
+    expect(said.outcome).toBe("counted")
+  })
+})
+
 describe("a rule", () => {
   it("can be used when every part is in its range, and says which one is not", () => {
     expect(daySignRuleProblem(SMALL)).toBeNull()
