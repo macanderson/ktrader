@@ -23,8 +23,9 @@
 //   - Every full hour each book is asked for in full, so an hour can be read alone. Polymarket
 //     sends a book only for an asset that it does not send yet, so each batch of 200 is given up
 //     and asked for again: what changed in between is in the new book and in no `price_change`.
-//   - A market leaves when its row leaves the match list, when its `to_ts` has passed, or five
-//     minutes after `market_resolved`.
+//   - A market leaves when its row leaves the match list, five minutes after `market_resolved`,
+//     or a day after its `to_ts` when no `market_resolved` came. After a restart the recorder
+//     asks again for markets that were resolved less than a day after their `to_ts`.
 //   - `poly-events`: see poly_events.go.
 //
 // Settings: TAPE_BUCKET, AWS_REGION, TAPE_DIR as for Kalshi. TAPE_POLY_MATCH is the file with

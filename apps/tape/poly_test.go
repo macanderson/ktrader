@@ -414,7 +414,12 @@ func TestAListThatChangesIsFollowed(t *testing.T) {
 	// A list that was cut short takes nothing out.
 	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0)}, false, now)
 	// A market leaves the list, and the match of an asset ends.
-	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later)}, true, now.Add(2*time.Minute))
+	// Right after the end of a match its result is still to come.
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later), twin(conditionB, assetB1, 0)}, true, now.Add(2*time.Minute))
+	if got := r.hub.state().assets; got != 3 {
+		t.Fatalf("%d assets two minutes after the end of a match, want 3", got)
+	}
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later)}, true, now.Add(polyAfterEnd+2*time.Minute))
 	untilIt(t, "the market that left is given up", said("unsubscribe", assetB1))
 	untilIt(t, "the asset whose match ended is given up", said("unsubscribe", assetA2))
 	if said("unsubscribe", assetA1)() {
@@ -441,7 +446,12 @@ func TestAMarketThatWasResolvedIsGivenUpAfterAWhileAndNotAskedForAgain(t *testin
 	now := time.UnixMilli(1_798_761_600_000)
 	r.hub.apply(rows, true, now)
 	untilIt(t, "the end of the market is on the tape", func() bool { return r.has("poly-00", "market_resolved") })
-	untilIt(t, "the hub knows of it", func() bool { return r.hub.isOver(conditionA) })
+	untilIt(t, "the hub knows of it", func() bool {
+		r.hub.mu.Lock()
+		defer r.hub.mu.Unlock()
+		_, over := r.hub.over[conditionA]
+		return over
+	})
 
 	// What Polymarket still says about it right after the end is kept.
 	r.hub.apply(rows, true, time.Now().Add(polyLinger/2))
@@ -526,9 +536,10 @@ func TestOnlyTwinsOfTheListAreFollowed(t *testing.T) {
 		`{"condition_id":"` + conditionA + `","asset_id":"` + assetA1 + `","kalshi_ticker":"KXMADEUP-1","kind":"same"}`,
 		``,
 		`{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kalshi_ticker":"KXMADEUP-2","kind":"no"}`,
-		`{"condition_id":"` + conditionB + `","asset_id":"` + assetA2 + `","kalshi_ticker":"KXMADEUP-2","kind":"near","to_ts":` + "1798761500000" + `}`,
+		`{"condition_id":"` + conditionB + `","asset_id":"` + assetA2 + `","kalshi_ticker":"KXMADEUP-2","kind":"near","to_ts":1798671600000}`,
+		`{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kalshi_ticker":"KXMADEUP-2","kind":"near","to_ts":1798761540000}`,
 	}, "\n")))
-	if !whole || problem != "" || len(rows) != 3 {
+	if !whole || problem != "" || len(rows) != 4 {
 		t.Fatalf("%d rows, whole %t, %q", len(rows), whole, problem)
 	}
 	var live []string
@@ -537,7 +548,8 @@ func TestOnlyTwinsOfTheListAreFollowed(t *testing.T) {
 			live = append(live, r.Asset)
 		}
 	}
-	if !slices.Equal(live, []string{assetA1}) {
+	// Not the one that is no twin, and not the one whose match ended more than a day ago.
+	if !slices.Equal(live, []string{assetA1, assetB1}) {
 		t.Fatalf("followed: %v", live)
 	}
 }

@@ -23,6 +23,9 @@ const (
 	matchEvery = 5 * time.Second
 	// How long a market is still followed after Polymarket said that it is resolved.
 	polyLinger = 5 * time.Minute
+	// How long a market is still followed after `to_ts` while Polymarket has not said that it is
+	// resolved: the result comes minutes after the end, and for some markets hours.
+	polyAfterEnd = 24 * time.Hour
 )
 
 type matchRow struct {
@@ -35,9 +38,10 @@ type matchRow struct {
 }
 
 // live is true while the row asks for a recording. A market is followed before it opens, whatever
-// `from_ts` says, so that its first book is there.
+// `from_ts` says, so that its first book is there, and for polyAfterEnd after `to_ts`, so that
+// its result is there.
 func (r matchRow) live(now time.Time) bool {
-	return (r.Kind == "same" || r.Kind == "near") && (r.To == 0 || r.To > now.UnixMilli())
+	return (r.Kind == "same" || r.Kind == "near") && (r.To == 0 || now.Before(time.UnixMilli(r.To).Add(polyAfterEnd)))
 }
 
 // parseMatch gives the rows that can be read. whole is false when a line cannot be read or no
@@ -164,13 +168,6 @@ func (h *polyHub) resolved(condition string, at time.Time) {
 	if _, known := h.over[condition]; !known {
 		h.over[condition] = at
 	}
-}
-
-func (h *polyHub) isOver(condition string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	_, over := h.over[condition]
-	return over
 }
 
 func (h *polyHub) all() []*polyLine {
