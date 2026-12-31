@@ -52,7 +52,7 @@ same name, at `/ktrader/<environment>/<service>/<name>`.
 | `BLOB_READ_WRITE_TOKEN`                   | Bot         | The file store for the bot's books, as today                                        |
 | `STREAM_TOKEN_PUBLIC_KEY`                 | Stream      | The public half of the key with which the web app makes the tokens of its customers |
 | `STREAM_PORT`                             | Stream      | 8080. The health check is `GET /healthz`                                            |
-| `CONTRACT_PACKAGES`                       | Engine, bot | The name of the private package with the paid models                                |
+| `CONTRACT_PACKAGES`                       | Engine, bot | The name of the private package with the paid models. Only the engine reads it yet  |
 | `VAULT_KMS_KEY_ID`                        | Bot         | The KMS key that opens a customer's Kalshi key                                      |
 
 To add a secret, add its name to `SECRETS` in `src/settings.ts`, and make the

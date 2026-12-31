@@ -1,7 +1,7 @@
 "use client"
 
 import type { Order } from "@ktrader/core"
-import { contractsText } from "@ktrader/core/orders"
+import { contractsText, isSaleOrder } from "@ktrader/core/orders"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
@@ -244,7 +244,7 @@ function orderWords(order: Order): { title: string; detail: string } {
   const { verb, side, price } = tradeWords(
     order.book,
     order.price,
-    order.reduceOnly
+    isSaleOrder(order)
   )
   const filled =
     order.filledQty === 0

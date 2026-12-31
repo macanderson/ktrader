@@ -156,13 +156,17 @@ function together(parts, claims, apart) {
   return [...new Set(groups.values())].map((group) => group.sort(newer))
 }
 
-/** Makes one lane of all notes, branches and copies that nobody touched for a day. */
-function gather(lanes, now) {
+/**
+ * Makes one lane of all notes, branches and copies that nobody touched for a day. What a
+ * session holds stays a lane of its own, or another one could take it with the rest.
+ */
+function gather(lanes, now, holderOf) {
   const old = lanes.filter(
     (l) =>
       /^(?:note|branch|copy)$/.test(l.kind) &&
       l.pulls.length === 0 &&
-      now - l.changedAt > DAY
+      now - l.changedAt > DAY &&
+      !holderOf(l.id)
   )
   const before = lanes.find((l) => l.id === "leftovers")
   if (old.length < 2 && !before) return lanes
@@ -295,7 +299,11 @@ export function lanesOf(facts, now) {
     // A branch that is on main already: its notes can still name work that is left.
     const after =
       !key && merged.find(({ branch }) => note.where.includes(branch))
-    if (after && !byBranch.has(`${after.repo}:${after.branch}`))
+    const ofSession = [...lanes.values()].find((l) =>
+      l.saves.some((part) => !part.lane && head.includes(part.session))
+    )
+    // Only for a note that goes there: a lane without anything in it cannot be finished.
+    if (!ofSession && after && !byBranch.has(`${after.repo}:${after.branch}`))
       byBranch.set(
         `${after.repo}:${after.branch}`,
         lane(`after-${safe(`${after.repo}/${after.branch}`)}`, {
@@ -304,9 +312,7 @@ export function lanesOf(facts, now) {
         })
       )
     const made =
-      [...lanes.values()].find((l) =>
-        l.saves.some((part) => !part.lane && head.includes(part.session))
-      ) ??
+      ofSession ??
       byBranch.get(key || `${after?.repo}:${after?.branch}`) ??
       lane(`note-${safe(note.name)}`, {
         kind: "note",
@@ -350,7 +356,7 @@ export function lanesOf(facts, now) {
       ? `something changed ${Math.round((now - last) / 60_000)} minutes ago`
       : null
   }
-  const ready = gather([...lanes.values()], now)
+  const ready = gather([...lanes.values()], now, holderOf)
   return {
     aside,
     lanes: ready.map((l) => {

@@ -5,7 +5,7 @@
  * needs prices starts one, feeds the same engine the browser's worker runs,
  * reads it once and stops the hub again. Nothing stays open after the answer.
  */
-import type { Desk, LiveEvent } from "@ktrader/core"
+import type { Desk, LiveEvent, MarketSpec } from "@ktrader/core"
 import type { Engine } from "@ktrader/core/live/engine"
 
 import type { Clock } from "../clock"
@@ -46,24 +46,43 @@ export interface DeskReading {
 
 export async function readDesk(request: DeskRequest): Promise<DeskReading> {
   const { engine, clock, listenMs, needsIndex, until, signal } = request
-  const heard = { markets: false, quotes: false, prints: false }
+  let markets: readonly MarketSpec[] = []
+  let hasQuotes = false
+  /** The contracts whose trades were read or are listened to. */
+  const taped = new Set<string>()
   let indexTs: number | null = null
 
   const listen = (event: LiveEvent): void => {
     engine.push(event)
     if (event.type === "hello") {
-      heard.markets = heard.quotes = heard.prints = false
+      markets = []
+      hasQuotes = false
+      taped.clear()
       indexTs = null
-    } else if (event.type === "markets")
-      heard.markets = event.markets.length > 0
-    else if (event.type === "quotes") heard.quotes ||= event.quotes.length > 0
-    else if (event.type === "prints") heard.prints = true
-    else if (event.type === "index") indexTs ??= clock.now()
+    } else if (event.type === "markets") markets = event.markets
+    else if (event.type === "quotes") hasQuotes ||= event.quotes.length > 0
+    else if (event.type === "prints") {
+      for (const ticker of Object.keys({
+        ...event.completeFrom,
+        ...event.readAt,
+      }))
+        taped.add(ticker)
+    } else if (event.type === "index") indexTs ??= clock.now()
   }
+  /**
+   * Whether the trades of the up-or-down contract that trades now are in. An empty event
+   * says nothing: a hub begins with one, and the hourly contracts are named in
+   * `completeFrom` while their trades are missing. None trades during Kalshi's maintenance.
+   */
+  const hasTrades = (now: number): boolean =>
+    markets.every(
+      ({ ticker, kind, openTs, closeTs }) =>
+        kind !== "updown" || now < openTs || now >= closeTs || taped.has(ticker)
+    )
   const isWhole = (): boolean =>
-    heard.markets &&
-    heard.quotes &&
-    heard.prints &&
+    markets.length > 0 &&
+    hasQuotes &&
+    hasTrades(clock.now()) &&
     (!needsIndex || (indexTs !== null && clock.now() - indexTs >= listenMs))
 
   const hub = request.openHub()

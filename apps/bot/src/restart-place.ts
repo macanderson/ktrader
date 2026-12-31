@@ -71,7 +71,9 @@ export async function openRestartPlace(
     if (own === -1) throw new Error("The line that was added is not there.")
     const before = new Set(lines.slice(0, own))
     return {
-      ranBefore: (other) => before.has(other),
+      // `start.ts` adds "-<attempt>" to the holder of a thread that was started again. The file has only the process.
+      ranBefore: (other) =>
+        before.has(other) || before.has(other.replace(/-\d+$/, "")),
       isLatest: () => {
         try {
           return linesOf(readFileSync(path, "utf8")).at(-1) === holder

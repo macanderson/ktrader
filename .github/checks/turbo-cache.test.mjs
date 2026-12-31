@@ -92,9 +92,17 @@ function readsOutside(file, code, folder, paths = there) {
 }
 
 /** What turbo would run for the tests, and the files that it counts: for each task, and for all. */
-const { tasks, globalCacheInputs } = JSON.parse(
-  said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
-)
+/** A picture of a browser test, as a run of them leaves it. Git ignores it, so turbo may not count it either. */
+const PICTURE = join(ROOT, "apps/web/test-results/turbo-cache-check.png")
+mkdirSync(dirname(PICTURE), { recursive: true })
+writeFileSync(PICTURE, "")
+let plan
+try {
+  plan = said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
+} finally {
+  rmSync(PICTURE)
+}
+const { tasks, globalCacheInputs } = JSON.parse(plan)
 const forAll = Object.keys(globalCacheInputs.files)
 
 /**
@@ -159,9 +167,11 @@ describe("a test that reads outside its package", () => {
     }))
     const found = problems(without)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
+      "apps/bot/vitest.config.mjs",
       "apps/recorder/src/shift/reads-only.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
+      "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
@@ -173,8 +183,10 @@ describe("a test that reads outside its package", () => {
           (name) =>
             `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
         ),
+        'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
         'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
+        'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
       ]
     )
   })

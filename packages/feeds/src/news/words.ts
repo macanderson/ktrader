@@ -8,3 +8,7 @@ export function words(list: string): RegExp {
     .map((word) => word.trim().replace(/[.$]/g, "\\$&").replaceAll("*", "\\w*"))
   return new RegExp(`(?<!\\w)(?:${patterns.join("|")})(?!\\w)`, "i")
 }
+
+/** Calls the coin Bitcoin Cash "BCH", so that no list takes it for Bitcoin. Contracts on Bitcoin that are "cash-settled" stay. */
+export const withoutBitcoinCash = (text: string): string =>
+  text.replace(/\bbitcoin cash\b(?![-\s]settle)/gi, "BCH")

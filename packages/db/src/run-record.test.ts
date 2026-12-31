@@ -1,6 +1,7 @@
 import type { SignalLine } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import type { SignalEntry } from "@ktrader/core/bot"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
@@ -76,6 +77,33 @@ describe("the fills of a run", () => {
         `${RUN} ONLY-${RUN} bought`,
       ].sort()
     )
+  })
+
+  it("know the sale that waited at the target, which could have opened a position too", async () => {
+    const id = newRunId(false, NOW + 1_000)
+    const offer = order({ clientId: `${id}-target`, book: "ask" })
+    await saveBotHistory(db, viewer, {
+      run: run({ id }),
+      orders: [
+        { ...offer, reason: WAITING_AT_TARGET },
+        order({ clientId: `${id}-down`, book: "ask" }),
+      ],
+      fills: ["target", "down"].map((name) =>
+        fill({
+          ...{ id: name, clientId: `${id}-${name}`, book: "ask" },
+          ticker: `TARGET-${id}`,
+        })
+      ),
+    })
+    const { of } = await read([id])
+    expect(
+      of(id)
+        .map(({ clientId, isSale }) => [clientId, isSale])
+        .sort()
+    ).toEqual([
+      [`${id}-down`, false],
+      [`${id}-target`, true],
+    ])
   })
 
   it("are never mixed with those of another bot on the same market", async () => {
@@ -185,6 +213,42 @@ describe("the log of a run", () => {
     expect(entries.length).toBeGreaterThan(5 * SEGMENT)
     // A few to find the place, and the one file.
     expect(reads).toBeLessThan(12)
+  })
+
+  it.each([
+    ["the first line of the file it begins in", 674, /^.*/],
+    ["that whole file", 800, /^[^]*$/],
+  ] as const)(
+    "has every other line about an ended run after damage to %s",
+    async (_what, lost, part) => {
+      const { store, entries } = await written()
+      // The search for the end of the third run asks for the first line of this file.
+      const name = "bot/first/signals/0000000601.jsonl"
+      const file = await store.read(name)
+      const body = new TextDecoder().decode(file?.body)
+      await store.write(name, body.replace(part, "{"))
+      const start = NOW + 336 * HOUR
+      const lines = await readRunSignals(
+        store,
+        owner,
+        { id: "three", startedTs: start, endedTs: start + 168 * HOUR },
+        entries.length
+      )
+      expect(lines).toEqual(entries.slice(lost))
+    }
+  )
+
+  it("ends in front of a stretch behind the run that cannot be read", async () => {
+    const { store, entries } = await written()
+    // The search for the end of the first run asks for this one, and the file before it says where to go on.
+    await store.write("bot/first/signals/0000000601.jsonl", "")
+    const lines = await readRunSignals(
+      store,
+      owner,
+      { id: "one", startedTs: NOW, endedTs: NOW + 168 * HOUR - 1 },
+      entries.length
+    )
+    expect(lines).toEqual(entries.slice(0, 337))
   })
 
   it("is empty for a bot that has never written a line", async () => {

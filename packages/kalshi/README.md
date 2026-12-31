@@ -11,6 +11,7 @@ These need Node, and most of them hold the private key.
 | `sign`, `check`         | Sign requests, and try out whether a key works          |
 | `socket`, `connection`  | Live quotes, order books, trades and the official index |
 | `gateway`               | Orders                                                  |
+| `index-list`            | Which official indexes a key gets                       |
 | `testing/mock-exchange` | A stand-in for Kalshi on this computer, for tests       |
 | `testing/storm`         | Runs the socket through made-up faults, for its test    |
 
@@ -21,6 +22,8 @@ React, and `server-only` throws there. `src/server-modules.test.ts` fails when a
 ## Safe in the browser
 
 - `hosts`, `tickers`, `links`
+- `series-rows`, `coins`, `contract-kinds`, `contract-choice`: which series there are, and choosing among them
+- `plan-series`, `setup-parts`: the series that a bot trades by its plan, and by the setup it was started with
 - `wire`, `normalize`, `orderbook`: from Kalshi's messages to our own types
 - `budget`, `order-wire`, `order-log`: helpers of the clients
 - everything in `testing` but the two parts above

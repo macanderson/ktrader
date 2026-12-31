@@ -62,9 +62,12 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | shepherd         | the last wake ended without a report, until one ends with it                                     |
   | books            | the books with real money, those on paper or the cash could not be compared                      |
   | track            | the database or the store did not answer                                                         |
+  | scores           | something went wrong before a single strategy or setup was tested                                |
+  | watch            | a sign could not be fed, also when others were                                                   |
+  | candidates       | the candidates or the saved days could not be read, or a day has waited too long for a part      |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
-  stays `200`. So does the answer of a job that has nothing to work with because
+  stays `200`. For watch and candidates every `problem` counts as failed. `200` is also the answer of a job that has nothing to work with because
   something is not connected. Results that do not come in are something smaller too:
   the next run asks again, and `GET /api/jobs/health` says so when that goes on.
 
@@ -92,16 +95,16 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   well before it. A second step of learning only starts with 200
   seconds left, a second day of the history or the archive with 400.
 - **Secrets.** Every string in an answer or in the log passes through
-  `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
-  `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN`,
-  `RECORDER_NOTIFY_URL` and `OWNER_ACCESS_KEY`.
+  `withoutSecrets`, which hides the values of every secret setting (`SECRET_NAMES` in
+  `apps/web/server/secrets.ts`).
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
-  the 40 a second the project allows itself. Learning, the datasets, the archive,
-  the nights and the books share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. All but learning wait up to five minutes for their
-  turn, and say in the lease that somebody waits. Learning then starts no new step,
+  the 40 a second the project allows itself. Learning, the earlier days, the
+  datasets, the archive, the nights, the books and the recorder's nightly check share one lease,
+  `jobs/leases/kalshi.json`, so only one of them reads in bulk at a time. The datasets, the
+  archive, the nights and the books wait up to five minutes for their turn, and say in the lease that
+  somebody waits. The other three only take a lease that is free. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
   is up. The days before learning began come last of all: they are read only while
@@ -112,9 +115,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
   that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
-- **Neon.** Only three jobs touch Neon. The minute job does it through `flushJournal`,
+- **Neon.** Four jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
-  after that, once an hour, while Neon is still awake, and the books job two minutes later.
+  after that, once an hour, while Neon is still awake, and the books job two minutes later. The track job reads the bots' runs
+  and trades at minute 31 of every hour, a minute after the copy of the half hour. The shepherd
+  can read it too while it is awake, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
@@ -300,7 +305,7 @@ in `packages/core/src/pricing/nightly.ts`.
 - **When something fails**, the document stays as it is, and whoever reads it goes on
   with the newest night there is. The next run tries again, and makes up for every night
   that was missed. A day that Kalshi or Bitstamp does not give for a whole day is saved
-  without that source.
+  without that source, and so are the newer days that it does not give by then.
 - Every coin gets the day that has just ended before one that is new goes back in time. A
   coin that fails waits for the next run, and the others go on without it.
 - **A price that closes** (`tradingHours` of its row) gets a night after every day, also a
@@ -811,15 +816,15 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                                         |
 | `bot/<userId>/books-check.json`             | books             | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
-| `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                                           |
+| `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until, wantedUntil }`: who reads Kalshi's past right now                                                                              |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                                          |
-| `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the gap signs right now                                                                                     |
+| `jobs/leases/watch.json`                    | watch             | `{ holder, until, wantedUntil }`: which run feeds the gap signs right now                                                                        |
 | `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                                     |
 | `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out             |
-| `jobs/leases/candidates.json`               | candidates        | `{ holder, until }`: which run judges the candidates right now                                                                                   |
+| `jobs/leases/candidates.json`               | candidates        | `{ holder, until, wantedUntil }`: which run judges the candidates right now                                                                      |
 | `agent/<userId>/shepherd/state.json`        | shepherd          | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                              |
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd          | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
-| `jobs/leases/shepherd.json`                 | shepherd          | `{ holder, until }`: which run is awake right now                                                                                                |
+| `jobs/leases/shepherd.json`                 | shepherd          | `{ holder, until, wantedUntil }`: which run is awake right now                                                                                   |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
@@ -871,13 +876,13 @@ quarter of an hour, the data does not change faster.
 
 Readers that existed before and that the jobs keep fresh:
 
-| Reader                                                                                       | For                 | Returns                                  |
-| -------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------- |
-| `readLearned(store)` in `@ktrader/live/trust`                                                | Now, Lab            | What the engine needs, by series         |
-| `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
-| `readStrategies(store, viewer, series)`                                                      | Strategies          | `StrategiesRecord`: each version's days  |
-| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
-| `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
+| Reader                                                                           | For           | Returns                                  |
+| -------------------------------------------------------------------------------- | ------------- | ---------------------------------------- |
+| `readLearned(store)` in `@ktrader/live/trust`                                    | Now, Lab      | What the engine needs, by series         |
+| `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
+| `readStrategies(store, viewer, series)`                                          | Strategies    | `StrategiesRecord`: each version's days  |
+| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows from Neon                  |
 
 Notes for whoever wires a page:
 
@@ -909,8 +914,8 @@ Notes for whoever wires a page:
   are left out (`packages/db/src/left-out.ts`). `sealedSeries(now)` in
   `jobs/seal.ts` is what to pass: the rows are then never read. The readers above
   do it by themselves, going by the `now` they are given.
-- **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
-  `findLockedTrial` in `@ktrader/db`.
+- **Backtest.** The trials of a rule are personal: `listTrials` and `countTried` in
+  `@ktrader/db`.
 - **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No
   job writes them.
 

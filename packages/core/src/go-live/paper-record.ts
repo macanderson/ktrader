@@ -8,7 +8,7 @@
  * It counts whole markets once they have their result. All orders of one market win
  * or lose together, so a verdict comes with the first market that reaches its number.
  */
-import { tradingDay } from "../learning/margins"
+import { errorsFor95, tradingDay } from "../learning/margins"
 import type { Micros, Qty } from "../units"
 import { CONTRACT } from "../units"
 
@@ -131,7 +131,9 @@ export function totalsOf(tallies: readonly PaperTally[]): PaperTotals {
       days < 2
         ? null
         : Math.round(
-            ((1.96 * Math.sqrt((spread * days) / (days - 1))) / qty) * CONTRACT
+            ((errorsFor95(days) * Math.sqrt((spread * days) / (days - 1))) /
+              qty) *
+              CONTRACT
           ),
   }
 }

@@ -11,6 +11,7 @@
  * each paper account had shown, and `withoutDeleted` is the same for that list.
  */
 import type { SignalEntry } from "@ktrader/core"
+import { botOfRun } from "@ktrader/core/bots/run-id"
 import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import { and, desc, eq } from "drizzle-orm"
 
@@ -34,16 +35,26 @@ export async function deletePaperRun(
   { userId }: Viewer,
   runId: string
 ): Promise<boolean> {
-  const [run] = await db
-    .select({ mode: botRuns.mode, startedTs: botRuns.startedTs })
-    .from(botRuns)
-    .where(and(eq(botRuns.userId, userId), eq(botRuns.id, runId)))
+  const find = async () => {
+    const [run] = await db
+      .select({ mode: botRuns.mode, startedTs: botRuns.startedTs })
+      .from(botRuns)
+      .where(and(eq(botRuns.userId, userId), eq(botRuns.id, runId)))
+    return run
+  }
+  const run = await find()
   if (run?.mode !== "paper") return false
   // The database fills in the account and the times, and takes the run with it.
   const { startedTs } = run
-  await db
-    .insert(deletedRuns)
-    .values({ userId, runId, startedTs, deletedTs: startedTs })
+  try {
+    await db
+      .insert(deletedRuns)
+      .values({ userId, runId, startedTs, deletedTs: startedTs })
+  } catch (error) {
+    // The database refuses a run that is not there. Another request took it since the look above.
+    if (sqlState(error) === "23001" && !(await find())) return false
+    throw error
+  }
   return true
 }
 
@@ -96,19 +107,26 @@ export function withoutRuns(
 }
 
 /**
- * The ended paper accounts that no deleted run was a part of. One account can have had
+ * The ended paper accounts of the bot `botId` that no deleted run was a part of. The runs
+ * may be of all bots: only its own count. One account can have had
  * several runs, after a pause or a restart. Its totals and verdicts are of all of them
  * together and cannot be worked out again without one, so the whole entry goes.
  */
 export function withoutDeleted(
   ended: readonly EndedPaperRun[],
-  deleted: readonly Pick<DeletedRun, "startedTs">[]
+  deleted: readonly Pick<DeletedRun, "runId" | "startedTs">[],
+  botId: string
 ): EndedPaperRun[] {
   // Oldest first: until the old account has ended, a run that starts is still of that one.
   const spoiled = new Set(
-    deleted.map(({ startedTs }) =>
-      ended.find((one) => startedTs >= one.openedTs && startedTs < one.endedTs)
-    )
+    deleted
+      // Only a run on paper can be deleted.
+      .filter(({ runId }) => botOfRun({ id: runId, mode: "paper" }) === botId)
+      .map(({ startedTs }) =>
+        ended.find(
+          (one) => startedTs >= one.openedTs && startedTs < one.endedTs
+        )
+      )
   )
   return ended.filter((one) => !spoiled.has(one))
 }

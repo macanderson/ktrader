@@ -227,7 +227,12 @@ const WAIT_WORDS: Record<WaitNow, string> = {
 
 function CallInBar({ signal }: { signal: Accounts["signal"] | null }) {
   const desk = useHeldDesk(CALL_EVERY_MS)
-  if (!desk?.current)
+  // Nothing has been heard yet, or live prices cannot run here.
+  if (desk === null)
+    return (
+      <p className="whitespace-nowrap text-muted-foreground">No odds yet</p>
+    )
+  if (!desk.current)
     return (
       <p className="whitespace-nowrap text-muted-foreground">
         No contract open

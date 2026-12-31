@@ -141,6 +141,12 @@ export interface BacktestTrade {
   pnl: Micros
   /** The entry was a waiting order. */
   waited: boolean
+  /**
+   * Of a trade with exit "result": the contracts of `qty` that were sold before it, and
+   * what they brought before fees. Only a rule that buys in turns sells a part, and the
+   * result decides nothing about it. Missing when all of it was held to the result.
+   */
+  sold?: { qty: Qty; received: Micros }
 }
 
 /** Averages are per contract, in price units (100 = 1¢), after fees. */

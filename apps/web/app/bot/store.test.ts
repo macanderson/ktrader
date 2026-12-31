@@ -229,6 +229,7 @@ function bench(initial = reading()) {
   }
   return {
     desk,
+    api,
     asked,
     calls,
     answers,
@@ -765,6 +766,206 @@ describe("the page's side of the bot", () => {
     expect(asked.slice(before)).toEqual([
       { check: false, run: null, before: null },
     ])
+  })
+
+  const numbersOn = ({
+    get,
+  }: Pick<ReturnType<typeof createDesk>, "get">): number[] => {
+    const orders = get().history?.orders
+    return orders?.state === "ready"
+      ? orders.orders.map(({ clientId }) => Number(clientId.split("-")[2]))
+      : []
+  }
+
+  it.each([
+    ["one page", false],
+    ["two pages", true],
+  ])(
+    "starts the list again when %s of it do not meet the newest orders",
+    async (_shown, hasOlder) => {
+      const { desk, answers, tick, settle } = bench()
+      const pages: Record<string, OrderHistory> = {
+        first: ordersOf([4, 3], "c3"),
+        c3: ordersOf([2, 1], null),
+        fresh: ordersOf([9, 8], "c8"),
+        c8: ordersOf([7, 6, 5, 4], "c4"),
+      }
+      let newest = "first"
+      answers.history = (ask) => ({
+        ok: true,
+        value: history(ask, pages[ask.before ?? newest]),
+      })
+      desk.start()
+      await settle()
+      if (hasOlder) await desk.showOlder()
+      // More orders came in than a page holds while nobody looked.
+      newest = "fresh"
+      answers.reading = () => ({ ok: true, value: reading(7) })
+      await tick(HISTORY_EVERY_MS)
+      expect(numbersOn(desk)).toEqual([9, 8])
+      await desk.showOlder()
+      expect(numbersOn(desk)).toEqual([9, 8, 7, 6, 5, 4])
+      expect(desk.get().history?.orders).toMatchObject({ older: "c4" })
+    }
+  )
+
+  describe("while an answer is on its way", () => {
+    /** Holds the next answers of one question until the test lets them go. */
+    function hold<Ask extends unknown[], T>(
+      answer: (...ask: Ask) => Reply<T>
+    ): { ask: (...ask: Ask) => Promise<Reply<T>>; letGo: () => void } {
+      const waiting: (() => void)[] = []
+      return {
+        ask: (...ask) => {
+          // What the server knows is what it knew when it was asked.
+          const known = answer(...ask)
+          return new Promise((resolve) => waiting.push(() => resolve(known)))
+        },
+        letGo: () => waiting.shift()?.(),
+      }
+    }
+    const recordOf = (...ids: string[]) =>
+      ({
+        state: "ready",
+        runs: ids.map((id) => ({ id })),
+      }) as unknown as NonNullable<BotHistory["record"]>
+    const runsOn = (desk: ReturnType<typeof createDesk>): string[] => {
+      const record = desk.get().history?.record
+      return record?.state === "ready" ? record.runs.map(({ id }) => id) : []
+    }
+    /** A desk with a history, on which a read by itself is under way. */
+    async function whileReading() {
+      const one = bench()
+      one.desk.start()
+      await one.settle()
+      const held = hold(one.answers.history)
+      one.api.history = (ask) => {
+        one.asked.push(ask)
+        return held.ask(ask)
+      }
+      return { ...one, held }
+    }
+
+    it("shows the run that was chosen once the read under way has ended", async () => {
+      const { desk, asked, answers, held, tick, settle } = await whileReading()
+      answers.reading = () => ({ ok: true, value: reading(4) })
+      await tick(HISTORY_EVERY_MS)
+      const before = asked.length
+      const chosen = desk.showRun("run-0")
+      await settle()
+      expect(asked).toHaveLength(before)
+      expect(desk.get().busy.run).toBe(true)
+      held.letGo()
+      await settle()
+      expect(asked.at(-1)).toMatchObject({ run: "run-0" })
+      held.letGo()
+      await chosen
+      expect(asked).toHaveLength(before + 1)
+      expect(desk.get().busy.run).toBe(false)
+    })
+
+    it("proves the log once the read under way has ended", async () => {
+      const { desk, asked, answers, held, tick, settle } = await whileReading()
+      answers.reading = () => ({ ok: true, value: reading(4) })
+      await tick(HISTORY_EVERY_MS)
+      const checked = desk.checkLog("start")
+      expect(desk.get().busy.check).toBe(true)
+      held.letGo()
+      await settle()
+      expect(asked.at(-1)).toMatchObject({ check: "all" })
+      expect(desk.get().busy.check).toBe(true)
+      held.letGo()
+      await checked
+      expect(desk.get().busy.check).toBe(false)
+    })
+
+    it("does not bring back a run that was deleted, and reads again without it", async () => {
+      const one = bench()
+      one.answers.history = (ask) => ({
+        ok: true,
+        value: { ...history(ask), record: recordOf("new", "old") },
+      })
+      one.answers.deleteRun = (runId) => ({ ok: true, value: { runId } })
+      one.desk.start()
+      await one.settle()
+      const held = hold(one.answers.history)
+      one.api.history = (ask) => {
+        one.asked.push(ask)
+        return held.ask(ask)
+      }
+      one.answers.reading = () => ({ ok: true, value: reading(4) })
+      await one.tick(HISTORY_EVERY_MS)
+      const before = one.asked.length
+      expect((await one.desk.deleteRun("old")).ok).toBe(true)
+      expect(runsOn(one.desk)).toEqual(["new"])
+      held.letGo()
+      await one.settle()
+      expect(runsOn(one.desk)).toEqual(["new"])
+      expect(one.asked).toHaveLength(before + 1)
+    })
+
+    const stopped = (): CommandAnswer => {
+      const entry = {
+        id: "stop",
+        ts: NOW,
+        userId: "owner",
+        command: { kind: "stop" as const },
+        outcome: { kind: "done" as const, ts: NOW, revision: 1 },
+      }
+      return {
+        entry,
+        logged: true,
+        reading: reading(9),
+        commands: { state: "ready", entries: [entry] },
+      }
+    }
+
+    it("keeps a command that the history does not know yet, and reads it again", async () => {
+      const { desk, asked, answers, held, tick, settle } = await whileReading()
+      answers.reading = () => ({ ok: true, value: reading(9) })
+      answers.command = () => ({ ok: true, value: stopped() })
+      await tick(HISTORY_EVERY_MS)
+      await desk.send({ kind: "stop" })
+      held.letGo()
+      await settle()
+      expect(desk.get().history?.commands).toMatchObject({
+        entries: [{ id: "stop" }],
+      })
+      const before = asked.length
+      await tick(HISTORY_EVERY_MS)
+      expect(asked).toHaveLength(before + 1)
+    })
+
+    it("does not put a status from before a command back over the newer one", async () => {
+      const { desk, api, answers, tick, settle } = bench()
+      desk.start()
+      await settle()
+      const held = hold(() => ({ ok: true, value: reading(1) }) as const)
+      api.reading = () => held.ask()
+      answers.command = () => ({ ok: true, value: stopped() })
+      await tick()
+      await desk.send({ kind: "stop" })
+      held.letGo()
+      await settle()
+      expect(desk.get().reading.status?.signals.seq).toBe(9)
+    })
+  })
+
+  it("asks at once when the page comes back, and shows a newer reading that came with it", async () => {
+    const { desk, calls, clock, settle } = bench()
+    const leave = desk.start()
+    await settle()
+    leave()
+    expect(calls.reading).toBe(0)
+    clock.now += 300_000
+    const newer = { ...reading(3), now: NOW + 300_000 }
+    desk.take(newer)
+    expect(desk.get()).toMatchObject({ reading: newer, heardAt: clock.now })
+    desk.take(reading(1))
+    expect(desk.get().reading).toBe(newer)
+    desk.start()
+    await settle()
+    expect(calls.reading).toBe(1)
   })
 
   it("stops asking when the page is left", async () => {

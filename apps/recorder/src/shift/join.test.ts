@@ -665,4 +665,74 @@ describe("joining exchange prices", () => {
       "480001 gap kraken:BTC restart from 480000",
     ])
   })
+
+  it("says that a halt is over before the first price of a shift that did not see it begin", async () => {
+    const before = [
+      quote(T + MINUTE + 500, "kraken", "BTC", 60_010),
+      halt(T + 2 * MINUTE, "kraken", "BTC", "maintenance"),
+    ]
+    const started = T + 3 * MINUTE
+    const first = quote(T + 5 * MINUTE, "kraken", "BTC", 60_020)
+    const during = [
+      halt(started + 500, "kraken", "BTC", "maintenance"),
+      halt(T + 4 * MINUTE, "kraken", "BTC", null),
+    ]
+    for (const heard of [during, []]) {
+      const later: ShiftLines = {
+        ...spot(B, started, [], T + 8 * MINUTE),
+        lines: [
+          gap(started, "s-late", "restart", null, KEY),
+          ...heard,
+          resume(T + 5 * MINUTE, "s-late"),
+          first,
+        ],
+      }
+      const lines = joinHour(
+        SPOT_STREAM,
+        HOUR_NAME,
+        [spot(A, T + MINUTE, before, T + 4 * MINUTE - 1), later],
+        null
+      )
+      expect(brief(lines, T)).toEqual([
+        "0 gap kraken:BTC restart from unknown",
+        "60100 resume",
+        "60100 quote kraken:BTC 60000",
+        "60500 quote kraken:BTC 60010",
+        "120000 halt kraken:BTC maintenance",
+        "240000 gap kraken:BTC restart from 239999",
+        "300000 resume",
+        "300000 halt kraken:BTC over",
+        "300000 quote kraken:BTC 60020",
+        "480001 gap kraken:BTC restart from 480000",
+      ])
+      expect((await carryOf(read(lines))).halted.get(KEY) ?? null).toBeNull()
+    }
+  })
+
+  it("writes the gap of an exchange that never sent a price", () => {
+    const started = T + MINUTE
+    const silent = "bitstamp:BTC"
+    const shift = spot(A, started, [], T + 5 * MINUTE)
+    const lines = joinHour(
+      SPOT_STREAM,
+      HOUR_NAME,
+      [
+        {
+          ...shift,
+          lines: [
+            gap(started, "s-silent", "restart", null, silent),
+            ...shift.lines,
+          ],
+        },
+      ],
+      null
+    )
+    expect(brief(lines, T)).toEqual([
+      "0 gap bitstamp:BTC restart from unknown",
+      "0 gap kraken:BTC restart from unknown",
+      "60100 resume",
+      "60100 quote kraken:BTC 60000",
+      "300001 gap kraken:BTC restart from 300000",
+    ])
+  })
 })

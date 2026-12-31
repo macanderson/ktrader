@@ -40,6 +40,8 @@ export const flagOf = (name: string): string =>
 function valueOf(flag: string, text: string, schema: Schema): unknown {
   const types = typesOf(schema)
   if (text === "none" && types.includes("null")) return null
+  if (types.includes("boolean") && (text === "true" || text === "false"))
+    return text === "true"
   if (types.includes("string") && !types.includes("object")) return text
   try {
     const value: unknown = JSON.parse(text)
@@ -85,8 +87,7 @@ export function inputFrom(
     const isSwitch =
       typesOf(property).includes("boolean") &&
       rest.length === 0 &&
-      next !== "true" &&
-      next !== "false"
+      (next === undefined || next.startsWith("--"))
     input[name] = isSwitch ? true : valueOf(flag, takeNext(), property)
   }
   return input

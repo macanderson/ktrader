@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { HOUR, hourStart, writeLine } from "./format"
 import type { Line } from "./format"
+import { restartGapId } from "./journal"
 import { packHour } from "./pack"
 import { sha256 } from "./stores"
 import { cleanFolders, packedLines, tempFolder } from "./testing/files"
@@ -135,6 +136,69 @@ describe("packing an hour", () => {
         toTs: null,
         scope: "KXBTCD-A",
       },
+    ])
+  })
+
+  it("ends the gaps of the run before when the recorder starts again within the hour", async () => {
+    const gap = (
+      seenTs: number,
+      id: string,
+      cause: "restart" | "lost connection",
+      fromTs: number,
+      scope?: string
+    ): Line => ({
+      t: "gap",
+      ...stamp(seenTs),
+      id,
+      cause,
+      fromTs,
+      ...(scope !== undefined && { scope }),
+    })
+    const ends = async (lines: Line[]) =>
+      (await pack(lines)).packed.stats.gaps.map(({ id, toTs }) => [id, toTs])
+
+    const from = T + 400
+    expect(
+      await ends([
+        gap(T + 100, "a", "lost connection", T + 90),
+        gap(T + 200, "b", "lost connection", T + 190, "kraken:BTC"),
+        gap(T + 500, restartGapId(from), "restart", from),
+        gap(T + 600, "c", "lost connection", T + 590),
+        {
+          t: "resume",
+          ...stamp(T + 700),
+          id: restartGapId(from),
+          toTs: T + 700,
+        },
+      ])
+    ).toEqual([
+      ["a", T + 500],
+      ["b", T + 500],
+      [restartGapId(from), T + 700],
+      ["c", null],
+    ])
+    // A stream that is made of parts restarts one part at a time.
+    const id = restartGapId(from, "BTC")
+    expect(
+      await ends([
+        gap(T + 100, "a", "lost connection", T + 90, "BTC"),
+        gap(T + 100, "b", "lost connection", T + 90, "ETH"),
+        gap(T + 500, id, "restart", from, "BTC"),
+      ])
+    ).toEqual([
+      ["a", T + 500],
+      ["b", null],
+      [id, null],
+    ])
+    // A joined hour says `restart` where no shift was there. That ends no other gap.
+    expect(
+      await ends([
+        gap(T + 100, "a", "lost connection", T + 90, "news"),
+        gap(T + 500, "KXBTCD-500-all", "restart", from),
+      ])
+    ).toEqual([
+      ["a", null],
+      ["KXBTCD-500-all", null],
     ])
   })
 

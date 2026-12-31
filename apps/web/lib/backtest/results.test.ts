@@ -481,6 +481,10 @@ describe("what the verdict means for money", () => {
   })
 
   it("says what a loss was", () => {
+    // Too few days say nothing about the next ones, but what they lost was lost.
+    expect(meaning("too_few", undefined, -560)).toMatch(
+      /^On average it lost \$0\.056 a contract on \d+ days, too few to expect the same again\.$/
+    )
     expect(meaning("loses", down, -560)).toBe(
       "It lost $35 of $100. On average each contract lost $0.056 after fees."
     )

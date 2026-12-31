@@ -390,6 +390,15 @@ describe("an account that trades a rule", () => {
         skipped: 13,
         edge: trade(EVERY_TURN, [sixty()], poor).edge,
       })
+      // On bars of a second the order after the refused bid is refused in the same turn. That is still one signal.
+      const bySecond = barsFrom(
+        Array.from({ length: 900 }, (): Row => [48, 50]),
+        { stepMs: 1_000, odds: new Uint16Array(900).fill(6_000) }
+      )
+      expect(trade(bidsFirst, [bySecond], poor)).toMatchObject({
+        skipped: 13,
+        edge: { reading: { orders: 13, contracts: 13 } },
+      })
       // A rule that asks again at every look has one signal.
       expect(
         trade(BY_ODDS, [sixty({ result: "no" })], poor).edge?.reading

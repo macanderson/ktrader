@@ -2,7 +2,7 @@ import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
-import { legMarkets, plainMoney } from "./plain"
+import { legMarkets, plainEnding, plainMoney } from "./plain"
 
 const money = { start: 100 * DOLLAR, end: 250 * DOLLAR, days: 30 }
 
@@ -116,6 +116,12 @@ describe("the K scores of a backtest", () => {
     })
     expect(plainMoney(money).kScores).toEqual({ none: "Not scored yet" })
   })
+})
+
+it("says how a market ended: the side that won, or what a YES paid in cents", () => {
+  expect(["yes" as const, "no" as const, null, 5_000].map(plainEnding)).toEqual(
+    ["yes", "no", null, { yesPaidCents: 50 }]
+  )
 })
 
 it("says which part of the hour a strategy of a plan trades, with its share", () => {

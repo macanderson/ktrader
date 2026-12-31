@@ -96,8 +96,10 @@ Your lane: ${lane.id} (${lane.kind}): ${lane.title}
       { label: `finish ${lane.id}`, phase: "Finish", schema: WORK }
     ),
   async (work, lane) => {
-    if (!work) return { work: null, findings: [] }
-    if (work.state !== "ready") return { work, findings: [] }
+    // null: nobody has reviewed what is there. []: a review found nothing, or there is nothing.
+    if (!work) return { work: null, findings: null }
+    if (work.state !== "ready")
+      return { work, findings: work.state === "stuck" ? null : [] }
     const review = await agent(
       `${RULES}
 
@@ -117,7 +119,7 @@ Read the whole change against main, and the code around it. Change nothing. Repo
 You land the lane ${lane.id}: ${lane.title}
 What the agent before you reported: ${work ? JSON.stringify(work) : "nothing, it ended early. Finish its work first."}
 Its folder is still there: \`${P} take ${lane.id}\` names it again and changes nothing in it. When somebody saved more of the lane since, that comes in a folder of its own: it belongs to the lane too.
-What the review found: ${findings === null ? "the review did not end. Review the change yourself first." : JSON.stringify(findings)}
+What the review found: ${findings === null ? "nobody has reviewed the change. Review the change yourself first, before you merge anything." : JSON.stringify(findings)}
 
 1. Fix every finding, or answer it on the pull request with the reason why it is none. Push, and wait until all checks are green again.
 2. When a pull request is up to date with main, has all checks green on its last commit and no open thread, merge it (squash, with the head commit pinned). When main moved, merge main in and wait again.

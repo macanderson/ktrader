@@ -53,7 +53,11 @@ class Rows:
 
 
 def list_markets(api: Kalshi, series: str, out: Path) -> None:
-    """The whole list on the first run.  Later runs read the live list down to what is known."""
+    """The whole list on the first run.  Later runs read each list down to what is known.
+
+    A later run stores its pages only when it got that far.  Stored one by one, a run that is broken off would leave
+    a known page on top of unread ones, and the next run would stop there.
+    """
     file, state = out / f"{series}_markets.parquet", out / f"_{series}_list.json"
     raw = out / f"_{series}_raw.jsonl"
     store = Rows()
@@ -65,23 +69,27 @@ def list_markets(api: Kalshi, series: str, out: Path) -> None:
     for tier, path, extra in (("live", "/markets", {"status": "settled"}), ("historical", "/historical/markets", {})):
         complete = done.get(tier) == "complete"
         cursor = None if complete else done.get(tier)
-        while True:
-            for markets, cursor in api.pages(path, "markets", cursor=cursor, series_ticker=series, limit=1000, **extra):
-                wrong = {m["ticker"].split("-")[0] for m in markets} - {series}
-                if wrong:
-                    raise RuntimeError(f"{series}: the list also holds {sorted(wrong)[:5]}")
-                before = set(store.rows)
-                new = store.add(markets, tier)
-                with raw.open("a") as handle:
-                    handle.writelines(json.dumps(store.rows[t]) + "\n" for t in store.rows.keys() - before)
-                if not complete:
-                    done[tier] = cursor or "complete"
-                    state.write_text(json.dumps(done))
-                last = markets[-1]["close_time"] if markets else "end"
-                print(f"{series} {tier}: {len(store.rows):,} markets, {new} new, back to {last}, {api.told()}", flush=True)
-                if complete and not new:
-                    break
-            break
+        before = set(store.rows)
+
+        def keep() -> None:
+            with raw.open("a") as handle:
+                handle.writelines(json.dumps(store.rows[t]) + "\n" for t in store.rows.keys() - before)
+            before.update(store.rows)
+
+        for markets, cursor in api.pages(path, "markets", cursor=cursor, series_ticker=series, limit=1000, **extra):
+            wrong = {m["ticker"].split("-")[0] for m in markets} - {series}
+            if wrong:
+                raise RuntimeError(f"{series}: the list also holds {sorted(wrong)[:5]}")
+            new = store.add(markets, tier)
+            if not complete:
+                keep()
+                done[tier] = cursor or "complete"
+                state.write_text(json.dumps(done))
+            last = markets[-1]["close_time"] if markets else "end"
+            print(f"{series} {tier}: {len(store.rows):,} markets, {new} new, back to {last}, {api.told()}", flush=True)
+            if complete and not new:
+                break
+        keep()
         done[tier] = "complete"
         state.write_text(json.dumps(done))
     if store.rows:

@@ -34,6 +34,12 @@ const cents = (price: number): string => {
   return `${text === "-0.0" ? "0.0" : text}¢`
 }
 
+/** An edge as the rule has it, in cents: "1.0¢", and "0.25¢" where one decimal would be another edge. */
+const edgeSetting = (inCents: number): string => {
+  const exact = inCents.toFixed(2)
+  return `${exact.endsWith("0") ? exact.slice(0, -1) : exact}¢`
+}
+
 const minutesLeft = ({ closeTs }: MarketSpec, turn: number): string => {
   const seconds = Math.round((closeTs - turn) / 1_000)
   return seconds % 60 === 0 ? `${seconds / 60} min left` : `${seconds} s left`
@@ -91,7 +97,7 @@ function seenWords(rule: Rule, view: MarketView): string {
     ...sides,
     ...(entry.kind === "edge"
       ? [
-          `The rule needs ${cents(entry.minEdge * CENT)}${entry.maxEdge === undefined ? "" : ` or more, and less than ${cents(entry.maxEdge * CENT)}`}.`,
+          `The rule needs ${edgeSetting(entry.minEdge)}${entry.maxEdge === undefined ? "" : ` or more, and less than ${edgeSetting(entry.maxEdge)}`}.`,
         ]
       : []),
   ].join(" ")

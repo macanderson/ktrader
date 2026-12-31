@@ -1,9 +1,9 @@
 /**
  * Loads packages of contract types by name when a process starts.
  *
- * The names come from the setting CONTRACT_PACKAGES. The engine and the bot read it,
- * and neither starts when a package that it names is missing: a process that quietly
- * leaves out a contract type would look healthy and trade nothing.
+ * The names come from the setting CONTRACT_PACKAGES. The engine reads it, and does not
+ * start when a package that it names is missing: a process that quietly leaves out a
+ * contract type would look healthy and send no signal for it. The bot does not read it yet.
  */
 import { packageProblems } from "./package"
 import type { ContractPackage } from "./package"

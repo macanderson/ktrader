@@ -62,6 +62,11 @@ def lines(path) -> list[dict]:
     return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
 
 
+def pays_maker_fee(ticker: pd.Series, time: pd.Series) -> pd.Series:
+    """Whether the maker of a parlay print paid a fee.  The football-only series never had one."""
+    return (time >= FEE_START) & ~ticker.str.startswith("KXMVECROSSCATEGORY0")
+
+
 def load_orders() -> tuple[pd.DataFrame, pd.Series]:
     """One row per order (same market, instant and side), and the chance each market was drawn."""
     f = ex.load_slices()
@@ -75,7 +80,7 @@ def load_orders() -> tuple[pd.DataFrame, pd.Series]:
     o = f.groupby(["ticker", "time", "taker_yes", "at"], as_index=False).agg(n=("count", "sum"), value=("value", "sum"))
     span = {e["at"]: e["seconds"] for e in lines(ex.OUT / "slices/ledger.jsonl")}
     o["w"] = 86400 / (INSTANTS * o["at"].map(span))
-    o["price"], o["day"] = o["value"] / o["n"], o["time"].dt.floor("D")
+    o["price"], o["day"] = (o["value"] / o["n"]).round(6), o["time"].dt.floor("D")
     o["lock"] = np.where(o["taker_yes"], o["n"] - o["value"], o["value"])
     return o, drawn
 
@@ -134,7 +139,7 @@ def load() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     d["w"] /= d["ticker"].map(drawn)
     d["game"], d["won"] = d["game"].fillna(d["ticker"]), np.where(d["result"] == "yes", 1.0, np.where(d["result"] == "no", 0.0, np.nan))
     d["hours"] = (pd.to_datetime(d["close_time"], utc=True, format="ISO8601") - d["time"]).dt.total_seconds() / 3600
-    d["pays"] = (d["time"] >= FEE_START) & ~d["ticker"].str.startswith("KXMVECROSSCATEGORY0")  # football-only series: no fee
+    d["pays"] = pays_maker_fee(d["ticker"], d["time"])
     d["fee"], d["lock1"] = np.where(d["pays"], 0.035 * d["price"] * (1 - d["price"]), 0.0), np.where(d["taker_yes"], 1 - d["price"], d["price"])
     cells = [t["taker_yes"].astype(str) + pd.cut(t["price"], PRICES).astype(str) + pd.cut(t["lock"], [0, 50, 500, np.inf]).astype(str) for t in (o, d)]
     full, seen = ((t["w"] * t["value"]).groupby(cell).sum() for t, cell in zip((o, d), cells))

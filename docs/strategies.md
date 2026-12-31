@@ -526,8 +526,9 @@ The types here say how a strategy is stored, versioned and followed. They fit to
 
 ## What is left open
 
-ktrader publishes strategies, and an account can have private ones. The model supports
-sharing from the start, behind a launch gate that is closed.
+ktrader publishes strategies, and an account can have private ones. The package format
+would carry a shared one too, but sharing is not built and no launch gate covers it
+(`docs/platform.md`, sections 3 and 12).
 
 What customers can build, and in which format, is left open on purpose. Nothing here
 decides it.

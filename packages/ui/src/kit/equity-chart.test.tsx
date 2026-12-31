@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
+import { DirectionMark } from "@ktrader/ui/kit/direction"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 
 /** 9 December 2026, 2:15 PM in New York. */
@@ -69,5 +70,57 @@ describe("EquityChart of an account", () => {
     expect(markup).toContain("$99.95")
     expect(markup).toContain("Worth")
     expect(markup).not.toContain("+$")
+  })
+
+  it("marks a gain and a loss with more than their colour", () => {
+    const caption = (dollars: number, start?: number) =>
+      /<figcaption.*?<\/figcaption>/.exec(
+        renderToStaticMarkup(
+          <EquityChart
+            points={[{ ts: OPEN, pnl: dollars * 1_000_000 }]}
+            start={start}
+          />
+        )
+      )?.[0] ?? ""
+    const mark = (direction: "up" | "down") =>
+      /<path.*<\/svg>/.exec(
+        renderToStaticMarkup(<DirectionMark direction={direction} />)
+      )?.[0]
+    expect(caption(-5, 100_000_000)).toContain(`${mark("down")}$95.00`)
+    expect(caption(5, 100_000_000)).toContain(`${mark("up")}$105.00`)
+    expect(caption(0, 100_000_000)).not.toContain("<svg")
+    // A profit has its sign, which is enough.
+    expect(caption(-5)).not.toContain("<svg")
+  })
+
+  it("gives every line of the grid an exact amount of its own", () => {
+    const labels = (start: number, high: number, low: number) =>
+      [
+        ...renderToStaticMarkup(
+          <EquityChart
+            points={[high, low].map((dollars, i) => ({
+              ts: OPEN + i * MINUTE,
+              pnl: dollars * 1_000_000,
+            }))}
+            start={start * 1_000_000}
+            table={false}
+          />
+        ).matchAll(/-translate-y-1\/2 whitespace-nowrap[^>]*>([^<]*)</g),
+      ].map(([, label]) => label)
+    expect(labels(1_000, 12, -3)).toEqual(["$1,000", "$1,005", "$1,010"])
+    expect(labels(10_000, 12, -10)).toEqual(["$9,990", "$10,000", "$10,010"])
+    expect(labels(10_000, 90, -60)).toEqual([
+      "$9,950",
+      "$10,000",
+      "$10,050",
+      "$10,100",
+    ])
+    // The short form stays where it says the same.
+    expect(labels(10_000, 900, -600)).toEqual([
+      "$9.5K",
+      "$10K",
+      "$10.5K",
+      "$11K",
+    ])
   })
 })

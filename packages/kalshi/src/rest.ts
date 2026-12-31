@@ -19,15 +19,7 @@ import {
   specFrom,
 } from "./normalize"
 import type { Candle, MarketContext, SeriesInfo } from "./normalize"
-import {
-  asRow,
-  optional,
-  readNumber,
-  readQty,
-  readRows,
-  readText,
-  readTime,
-} from "./wire"
+import { asRow, optional, readQty, readRows, readText, readTime } from "./wire"
 import type { Row } from "./wire"
 
 /** Kalshi refused a request, or never answered it. */
@@ -155,13 +147,6 @@ export interface Period {
   fromTs: number
   toTs: number
   archive?: boolean
-}
-
-export interface ShardStatus {
-  shard: number
-  /** False when nothing at all is accepted, cancels included. */
-  exchangeActive: boolean
-  tradingActive: boolean
 }
 
 export class KalshiRest {
@@ -522,29 +507,6 @@ export class KalshiRest {
       marketsTs: readTime(body, "market_settled_ts"),
       tradesTs: readTime(body, "trades_created_ts"),
     }
-  }
-
-  /** Whether each shard of the exchange is trading. `MarketSpec.shard` says which one a market is on. */
-  async exchangeStatus(signal?: AbortSignal): Promise<ShardStatus[]> {
-    const shards = await this.shards(signal)
-    if (shards.every((shard) => shard.exchangeActive && shard.tradingActive))
-      return shards
-    // Kalshi also says "not active" when it merely failed to look. Ask twice before believing it.
-    await this.sleep(1_500, signal)
-    return this.shards(signal)
-  }
-
-  private async shards(signal?: AbortSignal): Promise<ShardStatus[]> {
-    const body = await this.read("/exchange/status", { signal })
-    const status = (row: Row, shard: number): ShardStatus => ({
-      shard,
-      exchangeActive: row.exchange_active === true,
-      tradingActive: row.trading_active === true,
-    })
-    const rows = readRows(body, "exchange_index_statuses")
-    return rows.length > 0
-      ? rows.map((row) => status(row, readNumber(row, "exchange_index")))
-      : [status(body, 0)]
   }
 }
 

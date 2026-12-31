@@ -909,6 +909,28 @@ describe("commands that this version of the bot cannot read", () => {
   })
 
   it.each([
+    ["have a field that it does not know", (known: string) => known],
+    ["are cut off", (known: string) => known.slice(0, -1)],
+  ])("end the run at a stop when they %s", async (_what, damage) => {
+    const { desk, trader, first } = await withRun()
+    await saveNewer(desk)
+    const newer = await desk.store.read(FILE)
+    await desk.store.write(FILE, damage(new TextDecoder().decode(newer?.body)))
+    await desk.run(20_000)
+    expect(trader.state?.run).toMatchObject({ id: first, endedTs: null })
+    await stopBot(desk.store, OWNER, desk.now)
+    await desk.run(60_000)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "stopped_by_owner",
+    })
+    expect(openPositions(trader.state?.account ?? openAccount(0))).toHaveLength(
+      1
+    )
+    expect((await desk.status())?.state).toBe("off")
+  })
+
+  it.each([
     ["sell what is held", "in the process that runs", true, false],
     ["sell what is held", "in a process that starts", true, true],
     ["keep what is held", "in the process that runs", false, false],

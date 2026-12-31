@@ -16,6 +16,7 @@ import { parseQty } from "@ktrader/core"
 
 import { dayAt, HOUR, hourStart, readLine, SECOND, tickerOf } from "./format"
 import type { GapCause, Line } from "./format"
+import { restartGapId } from "./journal"
 
 export interface GapStat {
   id: string
@@ -159,15 +160,22 @@ export function hourCounter(hour: string) {
           return
         case "gap": {
           const { id, seenTs, cause, fromTs, scope } = line
-          if (!gaps.has(id))
-            gaps.set(id, {
-              id,
-              seenTs,
-              cause,
-              fromTs,
-              toTs: null,
-              ...(scope !== undefined && { scope }),
-            })
+          if (gaps.has(id)) return
+          // A new run knows nothing of the gaps the run before had open and never
+          // ends them. From here on its own gap covers them. A joined hour has
+          // `restart` gaps with other ids, and there the other gaps go on.
+          if (fromTs !== null && id === restartGapId(fromTs, scope))
+            for (const gap of gaps.values())
+              if (scope === undefined || gap.scope === scope)
+                gap.toTs ??= seenTs
+          gaps.set(id, {
+            id,
+            seenTs,
+            cause,
+            fromTs,
+            toTs: null,
+            ...(scope !== undefined && { scope }),
+          })
           return
         }
         case "resume": {

@@ -41,11 +41,11 @@ describe("the record of the paper run", () => {
       margin: null,
     })
     record = add(record, 1, 10, 1)
-    // Two days, one cent above and one below the average: 1.96 × 1 cent.
+    // Two days, one cent above and one below the average: 12.706 × 1 cent.
     expect(summaryOf(record).totals).toMatchObject({
       days: 2,
       perContract: 2 * CENT,
-      margin: 19_600,
+      margin: 127_062,
     })
     // More markets of one day are no more days.
     expect(summaryOf(add(record, 1, 10, 1)).totals.days).toBe(2)

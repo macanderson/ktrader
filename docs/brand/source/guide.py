@@ -178,7 +178,7 @@ def typeset():
 
 def icons():
     tint = {"up": "var(--up-mark)", "edge": "var(--up-mark)", "money": "var(--up-mark)", }
-    names = "now levels flow markets backtest bot news journal lab up down wait edge money stop alert".split()
+    names = "home now levels flow markets backtest bot news journal lab up down wait edge money stop alert".split()
     grid = "".join(f'<li class="{n}" style="--icon-accent:{tint.get(n, "currentColor")}">{icon(n)}{n.capitalize()}</li>' for n in names)
     spinner = lambda look: f'<img src="spinner/spinner-on-{look}.svg" alt="Spinner" width="72" height="88">'
     apps = [("icon-192", "App icon"), ("icon-maskable-192", "Android app icon"), ("shortcut-home", "Home shortcut"), ("shortcut-markets", "Markets shortcut"), ("shortcut-bot", "Bot shortcut"), ("shortcut-journal", "Journal shortcut")]
@@ -280,7 +280,7 @@ def templates():
 
 def files():
     paths = [
-        ("logo/", "The full name and the k, as SVG and PNG"), ("icons/", "16 interface icons, as SVG and PNG"), ("spinner/", "Animated SVGs and a GIF"),
+        ("logo/", "The full name and the k, as SVG and PNG"), ("icons/", "17 interface icons, as SVG and PNG"), ("spinner/", "Animated SVGs and a GIF"),
         ("pwa/", "Favicons, app icons, start screens, web manifest, offline page and head tags"), ("tokens/", "Color tokens for shadcn/ui, for any other project, and as JSON"),
         ("wallpapers/", "Phone and desktop"), ("social/", "X, LinkedIn, TikTok, YouTube, link preview and posts"), ("templates/", "PowerPoint and Word"),
         ("voice.md", "The full voice guide"), ("source/", "The scripts that make all of this"),

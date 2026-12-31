@@ -116,6 +116,7 @@ import { kScoresOf } from "./k-scores"
 import { contractsOf, hourName } from "./ladder-hour"
 import { asideFor, letOut, paidBy, sideOf } from "./order-cash"
 import type { ReplaySettings, ReplaySteps } from "./replay"
+import { sinceTurn } from "./rule-engine"
 
 const HOUR = 3_600_000
 /** Days are drawn again in runs of a week, so that a weekend stays next to its Friday. */
@@ -623,6 +624,10 @@ export function playSetAccount(input: SetAccountInput): {
     const { part } = player
     const { fees } = part
     const inTurns = part.rule.every !== undefined
+    const everyMs = (part.rule.every ?? 0) * 1_000
+    /** One signal is one entry in `unbought`, whichever order of its turn was refused: `signalName` in the bot. */
+    const signalOf = (side: Side, ts: number): string =>
+      inTurns ? String(ts - sinceTurn(everyMs, market.closeTs, ts)) : side
     const on = (ticker: string): ContractInAccount => {
       const books = contracts.find(({ bars }) => bars.ticker === ticker)
       if (!books) throw new Error(`${ticker} is no contract of this market.`)
@@ -746,6 +751,8 @@ export function playSetAccount(input: SetAccountInput): {
         const answer = inTurns || wanted > 0 ? notes.answers[side] : undefined
         const ask = answer?.ask ?? null
         const send = (buys: Sent["buys"]): Qty => {
+          // Its turn had the money after all, even where the bid was refused.
+          if (inTurns) notes.unbought.delete(signalOf(side, ts))
           const one = { ts, book, price, postOnly, ask }
           const sent = byDay.out(day, books.day, one)
           notes.sent.set(clientId, { order: sent, buys })
@@ -768,19 +775,23 @@ export function playSetAccount(input: SetAccountInput): {
           if (goes === 0) return 0
           return send(inTurns ? { qty: goes, edge, opens: null } : null)
         }
-        if (opens === 0) {
+        if (goes > 0 && opens === 0) {
+          // It opens nothing, but it goes out, so the measured edge counts it. The bot does the same.
+          notes.isRefused = false
+          return send({ qty: goes, edge, opens: null })
+        }
+        if (goes === 0) {
           // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
-          if (answer === undefined || order.qty >= answer.qty) {
-            leaveOut(notes, "no cash")
-            const signal = follows ? (answer?.unbought() ?? null) : null
-            if (signal !== null)
-              notes.unbought.set(inTurns ? String(ts) : side, {
-                ...signal,
-                side,
-                bars: books.bars,
-              })
-          }
-          return goes === 0 ? 0 : send(null)
+          if (answer && order.qty < answer.qty) return 0
+          leaveOut(notes, "no cash")
+          const signal = follows ? (answer?.unbought() ?? null) : null
+          if (signal !== null)
+            notes.unbought.set(signalOf(side, ts), {
+              ...signal,
+              side,
+              bars: books.bars,
+            })
+          return 0
         }
         notes.isRefused = false
         // Whether the order trades is not known yet. It is counted when it does.
