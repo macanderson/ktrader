@@ -325,11 +325,11 @@
 
   /* What gets the focus must not end up under the status bar or the tabs. */
   html {
-    scroll-padding-block: calc(5.75rem + env(safe-area-inset-top))
+    scroll-padding-block: calc(3.5rem + env(safe-area-inset-top))
       calc(4.5rem + env(safe-area-inset-bottom));
   }
 
-  /* Below this width the status bar can have three lines: itself, the call, the coins. */
+  /* Below this width the status bar has two lines, and on a phone sometimes a third one for the rule. */
   @media (width < 80rem) {
     html {
       scroll-padding-block-start: calc(8.25rem + env(safe-area-inset-top));

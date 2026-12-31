@@ -30,19 +30,18 @@ import {
   CallAndTotals,
   CallAndTotalsRow,
 } from "@/components/shell/call-and-totals"
-import { CoinStrip } from "@/components/shell/coin-strip"
 import { isPractice, worstFeed } from "@/lib/feeds"
 import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { PROBLEM_WORDS } from "@/lib/live/problem-words"
 
 /**
- * What to know on every page: is the data alive, what both accounts are worth, and in a
- * line of its own each main coin with its prediction (`CoinStrip`). A page
- * about a contract type with live odds has its price up here too, and Bitcoin's 15-minute
- * contract its clock and its call: `barOf` says which. Each part reads only what it shows,
- * so a new price does not draw the clock again.
+ * What to know on every page: is the data alive, what both accounts are worth, and Bitcoin's
+ * 15-minute contract with its prediction, which opens the list of all open markets
+ * (`MarketChip`). A page about a contract type with live odds has its price up here too, and
+ * that of Bitcoin's 15-minute contract the clock and what the bot's rule would do: `barOf` says
+ * which. Each part reads only what it shows, so a new price does not draw the clock again.
  *
- * On a phone, a tablet and a small laptop the call has a line of its own, with the accounts.
+ * On a phone, a tablet and a small laptop the chip and the accounts have a line of their own.
  */
 export function StatusBar({
   path,
@@ -56,10 +55,9 @@ export function StatusBar({
   accounts?: Accounts
 }) {
   const pathname = usePathname()
-  const { hasPrice, hasCall, hasTotals } = barOf(path ?? pathname)
-  const line = hasCall
-    ? "max-xl:order-last max-xl:h-10 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
-    : "max-sm:gap-x-2"
+  const { hasPrice, hasCall } = barOf(path ?? pathname)
+  const line =
+    "max-xl:order-last max-xl:min-h-11 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
       <div className="flex flex-wrap items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6 xl:flex-nowrap">
@@ -71,19 +69,18 @@ export function StatusBar({
           >
             <BrandMark className="h-6" />
           </Link>
-          <FeedStatus isShort={hasTotals && !hasCall} />
+          <FeedStatus />
           {hasPrice && <BitcoinPrice />}
         </div>
-        {(hasCall || hasTotals) &&
-          (accounts ? (
-            <CallAndTotalsRow
-              accounts={accounts}
-              hasCall={hasCall}
-              className={line}
-            />
-          ) : (
-            <CallAndTotals hasCall={hasCall} className={line} />
-          ))}
+        {accounts ? (
+          <CallAndTotalsRow
+            accounts={accounts}
+            hasCall={hasCall}
+            className={line}
+          />
+        ) : (
+          <CallAndTotals hasCall={hasCall} className={line} />
+        )}
         <div className="flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6 xl:ml-auto">
           {hasCall && <TimeLeftInWindow />}
           <TimeOfDay />
@@ -91,7 +88,6 @@ export function StatusBar({
           {account}
         </div>
       </div>
-      <CoinStrip hasBitcoin={!hasPrice} />
       <Notice />
     </header>
   )
@@ -154,8 +150,7 @@ function Notice() {
   )
 }
 
-/** `isShort` leaves the word to screen readers on a phone, where the accounts are on the same line. */
-function FeedStatus({ isShort }: { isShort: boolean }) {
+function FeedStatus() {
   const state = useLiveState()
   const feeds = useDesk((desk) => desk.feeds) ?? []
   const mode = useDesk((desk) => desk.mode)
@@ -164,18 +159,14 @@ function FeedStatus({ isShort }: { isShort: boolean }) {
     return (
       <p className="flex items-center gap-2 whitespace-nowrap text-muted-foreground">
         <FeedDot state={state === "off" ? "down" : "connecting"} />
-        <span className={cn(isShort && "max-sm:sr-only")}>
-          {state === "off" ? "Not connected" : "Connecting"}
-        </span>
+        {state === "off" ? "Not connected" : "Connecting"}
       </p>
     )
   return (
     <>
       <p className="flex min-w-0 items-center gap-2 whitespace-nowrap min-[120rem]:hidden">
         <FeedDot state={worst.state} className="shrink-0" />
-        <span
-          className={cn("truncate font-medium", isShort && "max-sm:sr-only")}
-        >
+        <span className="truncate font-medium">
           {feedWord(feeds, mode, worst)}
         </span>
         {worst.delayMs !== null && (

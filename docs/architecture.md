@@ -719,19 +719,22 @@ from `getProfile()`, and leads to the settings.
 
 ### The status bar
 
-It is on every page of `app/(app)/`. `barOf` in `components/shell/bar.ts` says what it shows
-on a page. Bitcoin's price is there on the pages with its live odds alone, and the call only
-on the page of its 15-minute contract and on Flow. The accounts are on every page but the
-dashboard and the Bot page, which show them larger themselves.
+It is on every page of `app/(app)/`. Every one of them has both accounts and the chip with the
+open markets. `barOf` in `components/shell/bar.ts` says what comes on top: Bitcoin's price on
+the pages with its live odds alone, and the clock and "buy or not" only on the page of its
+15-minute contract and on Flow.
 
-- **The coins:** a line on every page with each coin that has a tested 15-minute contract: its
-  price, the side that ktrader thinks is more likely with the chance, and what that side costs on
-  Kalshi (`components/shell/coin-strip.tsx`). Bitcoin comes from the browser's own feed. The rest
-  comes from `GET /api/coins`: Kraken's price, Kalshi's open contract, and the newest odds that a
-  bot had for it. Without such odds it shows the quote alone and no prediction. Where Bitcoin's
-  price is in the bar already, the line leaves it out.
-- **The call:** the side that is more likely and its chance.
-  Kalshi's price stands in while ktrader has no odds of its own, and the bar says so.
+- **The chip:** Bitcoin's 15-minute contract: the side that is more likely with the chance, and
+  what that side costs (`components/shell/market-chip.tsx`). Kalshi's price stands in while
+  ktrader has no odds of its own. It is grey then, and the bar says so.
+- **The open markets:** a press on the chip lists every market that is active, with the time
+  left, the prediction, the price of both sides and the way to its page. `openMarkets` in
+  `app/coins/open-markets.ts` decides what is active: the open 15-minute contract of every
+  followed coin, and of each of Bitcoin's hourly ladders the contract nearest to the price.
+  Bitcoin comes from the browser's own feed. The rest comes from `GET /api/coins`: Kraken's
+  price, Kalshi's open contract, and the newest odds that a bot had for it. It is asked only
+  while the list is open or the browser has no quote for Bitcoin. The chip is Bitcoin's row of
+  that list, so the two cannot differ.
 - **Buy or not:** what the bot's rule makes of the contract right now, with the
   side, the price and the expected profit per contract after the fee. It leads to
   the contract at Kalshi. `ruleNow` in `packages/core/src/call-now.ts` asks the same
@@ -740,10 +743,12 @@ dashboard and the Bot page, which show them larger themselves.
   turn of its rule and holds what it buys to the result, so that is what its results
   are about.
 - **Real and paper:** what each account is worth: its cash, and what is open at
-  what it cost. `GET /api/bot/accounts` reads it every ten seconds from the status of
-  the two bots. When a bot has gone quiet, its last total stays with the time of it.
+  what it cost. Cash on another of Kalshi's exchanges counts too, and the icon beside the
+  total says how much of it the bot cannot use yet (`elsewhere` in `AccountTotal`).
+  `GET /api/bot/accounts` reads it every ten seconds from the status of the two bots. When a
+  bot has gone quiet, its last total stays with the time of it.
 
-The call and the rule's answer are renewed every three seconds together
+The chip and the rule's answer are renewed every three seconds together
 (`useHeldDesk`), so that they can be read. In practice mode the accounts are left out.
 
 ## The settings area

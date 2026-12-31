@@ -1,16 +1,10 @@
 "use client"
 
-import { type BotSide, defaultPlan, type Micros } from "@ktrader/core"
-import { callNow, ruleNow, type WaitNow } from "@ktrader/core/call-now"
+import { type BotSide, defaultPlan, DOLLAR, type Micros } from "@ktrader/core"
+import { ruleNow, type WaitNow } from "@ktrader/core/call-now"
 import { contractUrl } from "@ktrader/kalshi/links"
-import { DIRECTION_TEXT, DirectionMark } from "@ktrader/ui/kit/direction"
-import {
-  cents,
-  dollars,
-  odds,
-  signedCents,
-  timeOfDay,
-} from "@ktrader/ui/lib/format"
+import { Explain } from "@ktrader/ui/kit/explain"
+import { cents, dollars, signedCents, timeOfDay } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { sideWord } from "@ktrader/ui/lib/words"
 import Link from "next/link"
@@ -20,17 +14,14 @@ import type { Accounts, AccountTotal } from "@/app/bot/api"
 import { readAccounts } from "@/app/bot/client"
 import { ASK_EVERY_MS } from "@/app/bot/store"
 import { botPath } from "@/app/bot/side"
+import { CALL_EVERY_MS, MarketChip } from "@/components/shell/market-chip"
 import { useHeldDesk, useIsPractice } from "@/lib/live"
 import { ownerFetch } from "@/lib/owner/leave"
 import { createPoll, pageSeen } from "@/lib/poll"
 
-/** How long a call stays before the next one replaces it. */
-const CALL_EVERY_MS = 3_000
-
 /**
- * What both accounts are worth, and before that, where the page is about it, Bitcoin's open
- * 15-minute contract in a few words: which result is more likely, and whether the bot's rule
- * would buy now.
+ * Bitcoin's open 15-minute contract with the way to all open markets, and what both accounts
+ * are worth. Where the page is about that contract, also whether the bot's rule would buy now.
  */
 export function CallAndTotals({
   hasCall,
@@ -50,11 +41,10 @@ export function CallAndTotals({
     )
   // Practice runs without a server, and its prices have nothing to do with the accounts.
   return isPractice ? (
-    hasCall && (
-      <Row className={className}>
-        <CallInBar signal={null} />
-      </Row>
-    )
+    <Row className={className}>
+      <MarketChip />
+      {hasCall && <RuleInBar signal={null} />}
+    </Row>
   ) : (
     <Asking hasCall={hasCall} className={className} />
   )
@@ -106,13 +96,14 @@ export function CallAndTotalsRow({
 }) {
   return (
     <Row className={className}>
-      {hasCall && <CallInBar signal={accounts?.signal ?? null} />}
+      <MarketChip />
+      {hasCall && <RuleInBar signal={accounts?.signal ?? null} />}
       <ul
         aria-label="Accounts"
         className="ml-auto flex items-center gap-2.5 sm:gap-4 xl:ml-0"
       >
         {TOTALS.map(({ side, label, name }) => (
-          <li key={side}>
+          <li key={side} className="flex items-center gap-0.5">
             <Total
               side={side}
               label={label}
@@ -120,6 +111,7 @@ export function CallAndTotalsRow({
               account={accounts?.[side] ?? null}
               isOld={isOld}
             />
+            <Elsewhere name={name} account={accounts?.[side] ?? null} />
           </li>
         ))}
       </ul>
@@ -199,6 +191,24 @@ function Total({
   )
 }
 
+/** Which part of the total the bot cannot use yet. Nothing while that is less than a cent. */
+export function Elsewhere({
+  name,
+  account,
+}: {
+  name: string
+  account: AccountTotal | null
+}) {
+  // A server from before this change does not say it.
+  const part = account?.elsewhere ?? 0
+  if (!account || account.total === null || part < DOLLAR / 100) return null
+  return (
+    <Explain about={name}>
+      {`${dollars(account.total)} in all. ${dollars(part)} of it is on another of Kalshi’s exchanges, where the bot can’t use it yet.`}
+    </Explain>
+  )
+}
+
 /** The narrowest phones have no room for the cents. They are still read out. */
 function Dollars({ amount }: { amount: Micros }) {
   const [whole, rest] = dollars(amount).split(".")
@@ -225,43 +235,14 @@ const WAIT_WORDS: Record<WaitNow, string> = {
   price: "the price is out of range",
 }
 
-function CallInBar({ signal }: { signal: Accounts["signal"] | null }) {
+/** Nothing while no contract is open. The chip says that already. */
+function RuleInBar({ signal }: { signal: Accounts["signal"] | null }) {
   const desk = useHeldDesk(CALL_EVERY_MS)
-  if (!desk?.current)
-    return (
-      <p className="whitespace-nowrap text-muted-foreground">
-        No contract open
-      </p>
-    )
+  if (!desk?.current) return null
   const { current } = desk
-  const call = callNow(current)
   const buy = ruleNow(signal?.rule ?? defaultPlan().rule, desk, current)
-  const direction = call?.side === "yes" ? "up" : "down"
   return (
     <>
-      {call === null ? (
-        <p className="whitespace-nowrap text-muted-foreground">No odds yet</p>
-      ) : (
-        <p
-          className={cn(
-            "flex items-baseline gap-1.5 font-semibold whitespace-nowrap tabular-nums",
-            DIRECTION_TEXT[direction]
-          )}
-        >
-          <DirectionMark direction={direction} className="size-2.5" />
-          <span className="text-sm">
-            {sideWord(call.side)} {odds(call.odds)}
-          </span>
-          <span className="sr-only">
-            chance that Bitcoin ends this window {direction}
-          </span>
-          {call.by === "kalshi" && (
-            <span className="font-normal text-muted-foreground max-sm:sr-only">
-              by Kalshi’s price
-            </span>
-          )}
-        </p>
-      )}
       {buy?.kind === "buy" && (
         <a
           href={contractUrl(current.spec)}

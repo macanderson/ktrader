@@ -213,7 +213,17 @@ describe("GET /api/bot/accounts", () => {
     await writeBotStatus(store, REAL, { ...STATUS, mode: "live", cash: 0 })
     const { real, paper } = await read()
     expect(real.total).toBeNull()
-    expect(paper).toEqual({ total: null, ts: null, isOld: false })
+    expect(paper).toEqual({
+      ...{ total: null, elsewhere: 0, ts: null, isOld: false },
+    })
+  })
+
+  it("counts the cash that Kalshi keeps on another exchange, and says how much that is", async () => {
+    const status = { ...STATUS, cashElsewhere: 300_000_000 }
+    await writeBotStatus(store, REAL, { ...status, mode: "live", cash: 0 })
+    const { real, paper } = await read()
+    expect(real).toMatchObject({ total: 300_000_000, elsewhere: 300_000_000 })
+    expect(paper.elsewhere).toBe(0)
   })
 
   it("shows a real account that is empty", async () => {

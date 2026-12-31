@@ -38,6 +38,7 @@ const plainReturns = ({ today, week, month, all }: Returns) => {
 const plainBot = ({ account, word, isTrading, returns, open }: BotTrading) => ({
   ...{ state: word, isTrading, openTrades: open },
   accountDollars: inDollars(account.total),
+  cashElsewhereDollars: inDollars(account.elsewhere),
   accountAsOf: at(account.ts),
   made: plainReturns(returns),
 })

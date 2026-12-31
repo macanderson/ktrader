@@ -1455,8 +1455,14 @@ export const stoppedBot: BotStatus = {
 
 /** What the accounts of a made-up owner are worth. */
 export const sampleAccounts: Accounts = {
-  real: { total: 212_400_000, ts: SAMPLE_NOW, isOld: false },
-  paper: { total: 1_036_720_000, ts: SAMPLE_NOW, isOld: false },
+  real: {
+    ...{ total: 212_400_000, elsewhere: 50_000_000 },
+    ...{ ts: SAMPLE_NOW, isOld: false },
+  },
+  paper: {
+    ...{ total: 1_036_720_000, elsewhere: 0 },
+    ...{ ts: SAMPLE_NOW, isOld: false },
+  },
   signal: {
     side: "paper",
     rule: EVERY_MINUTE,

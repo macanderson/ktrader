@@ -1,12 +1,25 @@
-import type { CoinNow } from "./model"
+import { BAR_SERIES, type CoinNow } from "./model"
 
-/** Made up, for browser tests. */
-export const SAMPLE_COINS: CoinNow[] = [
-  ["KXBTC15M", "BTC", "Bitcoin", 50_000, 6_100, 6_300, 0.64],
-  ["KXETH15M", "ETH", "Ethereum", 1_500, 4_200, 4_400, 0.38],
-  ["KXSOL15M", "SOL", "Solana", 61, 5_000, 5_200, null],
-  ["KXXRP15M", "XRP", "XRP", 1.05, null, null, 0.91],
-].map(
-  ([series, id, name, price, bid, ask, up]) =>
-    ({ series, id, name, price, bid, ask, up }) as CoinNow
-)
+const QUARTER_MS = 900_000
+
+type Numbers = Pick<CoinNow, "price" | "bid" | "ask" | "up"> &
+  Partial<Pick<CoinNow, "isUnread">>
+
+/** The coins that are not here have a price and nothing else. */
+const NUMBERS: Readonly<Record<string, Numbers>> = {
+  BTC: { price: 50_000, bid: 6_100, ask: 6_300, up: 0.64 },
+  ETH: { price: 1_500, bid: 4_200, ask: 4_400, up: 0.38 },
+  SOL: { price: 61, bid: 5_000, ask: 5_200, up: null },
+  XRP: { price: 1.05, bid: null, ask: null, up: 0.91 },
+  DOGE: { price: 0.1, bid: null, ask: null, up: null, isUnread: true },
+}
+const NOTHING: Numbers = { price: 20, bid: null, ask: null, up: null }
+
+/** Made up, for browser tests: the contracts of the quarter hour that `now` is in. */
+export const sampleCoins = (now: number): CoinNow[] =>
+  BAR_SERIES.map(({ series, coin: { id, name } }) => ({
+    ...{ series, id, name },
+    ...{ isUnread: false, by: "ktrader" as const },
+    closeTs: (Math.floor(now / QUARTER_MS) + 1) * QUARTER_MS,
+    ...(NUMBERS[id] ?? NOTHING),
+  }))
