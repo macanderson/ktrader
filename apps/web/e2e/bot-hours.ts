@@ -10,6 +10,7 @@ import { type BotTurn, defaultPlan, type Position } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import type { LegStatus } from "@ktrader/core/plan-legs"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
@@ -27,7 +28,7 @@ import {
   formatMarket,
   nextEvents,
 } from "@ktrader/kalshi/tickers"
-import { SCORING, scoresDocument } from "@ktrader/live/scores"
+import { scoresDocument } from "@ktrader/live/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
 import { type SetLeg, strategyOf } from "../app/bot/plan-set"

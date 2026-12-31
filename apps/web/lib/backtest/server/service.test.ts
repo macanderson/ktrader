@@ -967,7 +967,7 @@ describe("finishRun", () => {
     expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({ account })
   })
 
-  it("keeps the K scores, and that there were too few days for them", async () => {
+  it("keeps the K scores with the way that they count, and that there were too few days for them", async () => {
     const money = { start: 100_000_000, end: 124_000_000, days: 5 }
     const scores = {
       ...{ profit: 62, safety: 48, days: 90, paths: 2_000 },
@@ -980,10 +980,16 @@ describe("finishRun", () => {
       const account = { ...money, kScores }
       await finishRun(tools, run.id, {
         datasetId: SAMPLE_DATASET,
-        end: { kind: "result", stats: STATS, verdict: "too_few", account },
+        end: {
+          ...{ kind: "result", stats: STATS, verdict: "too_few", account },
+          scoring: 7,
+        },
       })
       const setup = await readSetup(tools)
-      expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({ account })
+      expect(setup.datasets[0]?.runs[0]?.end).toMatchObject({
+        account,
+        scoring: 7,
+      })
     }
   })
 

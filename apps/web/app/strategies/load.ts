@@ -16,6 +16,7 @@ import {
   legsOf,
   rulesOf,
 } from "@ktrader/core/plan-legs"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { type DayTally, summarizeDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
@@ -63,6 +64,7 @@ import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
 import { readSetupTests } from "../bot/setup-tests"
+import type { RunView } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { type DeletedStrategy, readDeletedStrategies } from "./deleted"
@@ -354,6 +356,18 @@ async function readDatabase(
   }
 }
 
+/**
+ * What the money became in a run. The scores of an older way to count are left out, as those of
+ * the nights are (`readScores`), because they do not compare with today's. Another run of the
+ * same backtest brings new ones.
+ */
+function moneyOf(end: RunView["end"]): RunMoney | null {
+  if (end?.kind !== "result" || !end.account) return null
+  if (end.scoring === SCORING) return end.account
+  const { kScores: _, ...money } = end.account
+  return money
+}
+
 /** The same backtests with what only the record of runs in file storage knows. */
 async function withRecord(
   { store, viewer }: Pick<BotTools, "store" | "viewer">,
@@ -381,7 +395,7 @@ async function withRecord(
           ? {
               ...one,
               tradesADay: tradesADay(one.stats.trades, run.from, run.to),
-              account: (run.end?.kind === "result" && run.end.account) || null,
+              account: moneyOf(run.end),
             }
           : one,
       ]

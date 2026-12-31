@@ -4,6 +4,7 @@ import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { runSetBacktest } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import {
   BEST_SETUPS,
   setKey,
@@ -18,7 +19,6 @@ import type { Clock } from "../clock"
 import {
   readScores,
   readSetScores,
-  SCORING,
   scoresDocument,
   SET_SCORING,
   type SetScore,

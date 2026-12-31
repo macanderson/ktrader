@@ -9,6 +9,7 @@ import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { PRICE_ONE } from "@ktrader/core/units"
 import {
   bodyHash,
@@ -556,6 +557,41 @@ describe("the Strategies page", () => {
       account,
       tradesADay: stats.trades / 10,
     })
+  })
+
+  it("leaves out the scores of a backtest that counted another way, or did not say how", async () => {
+    const { db } = test
+    const tested = { hash: bodyHash(EVERY_MINUTE) }
+    const money = { start: 100_000_000, end: 124_000_000, days: 10 }
+    const kScores = {
+      ...{ profit: 62, safety: 48, days: 90, paths: 2_000 },
+      ...{ start: money.start, low: 0, middle: 1, high: 2 },
+      ...{ profitable: 0.91, dead: 0.01, fall: 0.47 },
+    }
+    /** What the pages get of a backtest that was scored that way. */
+    const accountOf = async (id: string, scoring?: number) => {
+      const who = { userId: id, role: "owner" } as const
+      const store = blobStore()
+      const tools = toolsFor(id, store, () => Promise.resolve(db))
+      const { stats, verdict, ...started } = trial({
+        ...{ id, ts: NOW, rule: EVERY_MINUTE },
+      })
+      await recordStart(store, who, started.datasetId, {
+        ...started,
+        ...{ ruleHash: "hash", from: NOW - 10 * DAY, to: NOW, end: null },
+      })
+      await recordEnd(store, who, started.datasetId, id, {
+        ...{ kind: "result", ts: NOW, stats, verdict },
+        account: { ...money, kScores },
+        ...(scoring !== undefined && { scoring }),
+      })
+      await recordTrial(db, who, { ...started, stats, verdict })
+      const [found] = await readStrategyResults(tools, tested)
+      return found?.row.backtested?.account
+    }
+    expect(await accountOf("todays", SCORING)).toEqual({ ...money, kScores })
+    expect(await accountOf("older", SCORING - 1)).toEqual(money)
+    expect(await accountOf("unnamed")).toEqual(money)
   })
 
   it("says whose prices the newest backtest ran with", async () => {

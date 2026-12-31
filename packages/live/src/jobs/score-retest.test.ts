@@ -14,17 +14,13 @@
  * an hour of one processor (`TEST_MS`, `SET_MS`), so two or three runs. The clock here is as
  * much slower as makes a round last about ten hours.
  */
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db"
 import { expect, it } from "vitest"
 
-import {
-  SCORING,
-  scoresDocument,
-  SET_SCORING,
-  setScoresDocument,
-} from "../scores"
+import { scoresDocument, SET_SCORING, setScoresDocument } from "../scores"
 import { seriesOfMarket } from "../strategies"
 import { jobsHealth } from "./health"
 import { DATASETS } from "./history"

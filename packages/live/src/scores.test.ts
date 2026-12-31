@@ -1,3 +1,4 @@
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { memoryStore } from "@ktrader/db"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
@@ -5,7 +6,6 @@ import { describe, expect, it } from "vitest"
 import {
   readScores,
   readSetScores,
-  SCORING,
   scoresDocument,
   SET_SCORING,
   setScoresDocument,

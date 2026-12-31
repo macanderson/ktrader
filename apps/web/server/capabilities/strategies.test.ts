@@ -1,17 +1,14 @@
 /** `strategies_list` and `strategy_read` as the agent, MCP, the command line and HTTP get them. */
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { KScores } from "@ktrader/core/account"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { systemClock } from "@ktrader/live/clock"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { runScoreStrategies } from "@ktrader/live/jobs/score-strategies"
-import {
-  SCORING,
-  scoresDocument,
-  type StrategyScore,
-} from "@ktrader/live/scores"
+import { scoresDocument, type StrategyScore } from "@ktrader/live/scores"
 import { seriesOfMarket } from "@ktrader/live/strategies"
 import {
   sampleDays as followedDays,

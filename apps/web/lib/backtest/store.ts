@@ -11,6 +11,7 @@
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
 import { runMoneyOf } from "@ktrader/core/account"
 import type { Checks } from "@ktrader/core/sim/robust"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type {
@@ -282,6 +283,7 @@ export function createBench({
       kind: "result",
       stats: result.all,
       verdict: result.verdict,
+      scoring: SCORING,
       ...(result.account && {
         account: runMoneyOf(result.account),
       }),

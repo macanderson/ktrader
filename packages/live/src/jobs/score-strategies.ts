@@ -37,6 +37,7 @@ import {
   marketsFor,
   runBacktest,
 } from "@ktrader/core/sim/backtest"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import {
   type CatalogVersion,
   STRATEGY_VERSIONS,
@@ -47,7 +48,6 @@ import { loadDataset, updateDocument } from "@ktrader/db"
 
 import { measureOffers, readOffers } from "../book-offers"
 import {
-  SCORING,
   scoresDocument,
   type ScoresRecord,
   type StrategyScore,

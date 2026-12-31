@@ -20,6 +20,7 @@ import type { RunMoney } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore } from "@ktrader/db"
@@ -28,7 +29,6 @@ import { expect, it } from "vitest"
 import {
   readScores,
   readSetScores,
-  SCORING,
   type SetScore,
   type StrategyScore,
 } from "../scores"
