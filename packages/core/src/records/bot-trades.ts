@@ -60,6 +60,11 @@ export interface BotTrade {
   qty: Qty
   /** What the contracts cost, without fees. */
   paid: Micros
+  /**
+   * What the contracts that opened it cost. A sale at a target or a stop buys the other
+   * side, which `paid` counts too. Missing when nothing was sold.
+   */
+  bought?: Micros
   /** What one contract cost on average, in price units. */
   price: Price
   fees: Micros
@@ -100,11 +105,13 @@ export interface TradeStats extends TradeGroup {
   /** Everything the wins brought. The losses are not taken off. */
   won: Micros
   /**
-   * Dollars won for each dollar lost. "endless" when something was won and nothing
-   * lost: a word, because JSON turns `Infinity` into null on the way to the page.
-   * Null until something was won or lost.
+   * Dollars won for each dollar lost. Null until something was won or lost.
+   *
+   * Without a loss (`losses` is 0) it is an estimate, and a page says so: it counts one
+   * loss of what an average trade cost with its fees, which is all a losing trade loses.
+   * The ratio itself has no end then.
    */
-  profitFactor: number | "endless" | null
+  profitFactor: number | null
   best: BotTrade | null
   worst: BotTrade | null
   averagePaid: Micros | null
@@ -117,15 +124,19 @@ export interface TradeStats extends TradeGroup {
   byPrice: Record<PriceRange, TradeGroup>
 }
 
+const costOf = ({ yesValue, noQty, noValue }: BoughtAndSold): Micros =>
+  yesValue + noQty * PRICE_ONE - noValue
+
 /**
  * One trade from its fills. Contracts of both sides are no special case: of each
  * pair the two together pay a dollar, whatever the result, and so the sums come out
  * the same as when the exchange sets the two off against each other.
  */
 export function tradeOf(tally: TradeTally): BotTrade {
-  const { ticker, ts, result, yesQty, yesValue, noQty, noValue, fees } = tally
+  const { ticker, ts, result, yesQty, noQty, fees } = tally
+  const { closed } = tally
   const qty = yesQty + noQty
-  const paid = yesValue + noQty * PRICE_ONE - noValue
+  const paid = costOf(tally)
   const payout =
     result === null
       ? null
@@ -137,6 +148,9 @@ export function tradeOf(tally: TradeTally): BotTrade {
     qty,
     paid,
     price: qty === 0 ? 0 : Math.round(paid / qty),
+    // A sale of all of it closed what another run held, and so it stands for itself.
+    ...(closed &&
+      closed.yesQty + closed.noQty < qty && { bought: paid - costOf(closed) }),
     fees,
     result,
     pnl: payout === null ? null : payout - paid - fees,
@@ -177,11 +191,20 @@ const sum = (values: readonly number[]): number =>
 const share = (part: number, whole: number): number | null =>
   whole === 0 ? null : part / whole
 
-const factorOf = (won: Micros, lost: Micros): TradeStats["profitFactor"] =>
-  won > 0 && lost === 0 ? "endless" : share(won, lost)
-
 const average = (values: readonly Micros[]): Micros | null =>
   values.length === 0 ? null : Math.round(sum(values) / values.length)
+
+function factorOf(
+  settled: readonly Settled[],
+  won: Micros,
+  lost: Micros
+): number | null {
+  if (lost > 0 || won === 0) return share(won, lost)
+  const stake = average(
+    settled.map(({ bought, paid, fees }) => (bought ?? paid) + fees)
+  )
+  return share(won, stake ?? 0)
+}
 
 function groupOf(trades: readonly Settled[]): TradeGroup {
   const wins = trades.filter(({ pnl }) => pnl > 0).length
@@ -241,7 +264,7 @@ export function tradeStats(trades: readonly BotTrade[]): TradeStats {
     averageWin,
     averageLoss,
     won: sum(won),
-    profitFactor: factorOf(sum(won), sum(lost)),
+    profitFactor: factorOf(settled, sum(won), sum(lost)),
     best: byPnl.at(0) ?? null,
     worst: byPnl.at(-1) ?? null,
     averagePaid: average(paid),

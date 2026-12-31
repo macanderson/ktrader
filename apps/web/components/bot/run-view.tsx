@@ -6,12 +6,7 @@ import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { Button } from "@ktrader/ui/components/button"
-import {
-  decimal,
-  percent,
-  signedCents,
-  signedDollars,
-} from "@ktrader/ui/lib/format"
+import { percent, signedCents, signedDollars } from "@ktrader/ui/lib/format"
 import Link from "next/link"
 import * as React from "react"
 
@@ -23,6 +18,7 @@ import { versionPath } from "@/app/strategies/version-path"
 import { AgainstTests } from "@/components/against-tests"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
+import { ProfitFactorTile } from "@/components/profit-factor-tile"
 import { resultColumns } from "@/components/result-columns"
 import { endWords, RunTable } from "@/components/run-table"
 import { RowsSkeleton } from "@/components/rows-skeleton"
@@ -249,13 +245,7 @@ function MoreNumbers({
         label="Average loss"
         value={known(stats.averageLoss, (lost) => signedPaidDollars(-lost))}
       />
-      <StatTile
-        label="Profit factor"
-        value={known(stats.profitFactor, (factor) =>
-          factor === "endless" ? "∞" : decimal(factor, 2)
-        )}
-        explain="Dollars won for each dollar lost. Above 1 the trades made money."
-      />
+      <ProfitFactorTile stats={stats} />
       <StatTile
         label="Deepest fall"
         value={paidDollars(maxDrawdown)}
