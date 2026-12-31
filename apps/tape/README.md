@@ -137,7 +137,8 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
   comes first, the exchange's own time is in the frame.
 - **A book is whole again** after `connected` and every full hour. Kraken sends a new `snapshot` for each pair. For
   Bitstamp the line `"event":"book"` holds the answer of its REST API with every order, and `pair` says whose it is.
-  Drop the changes whose `microtimestamp` is not later than the one in it.
+  Drop the changes whose `microtimestamp` is not later than the one in it. When that line has not come for 65
+  minutes, `/health` says so, and the log has the reason of each failed try.
 - **A pair that nobody trades is not silent.** Kraken sends a `heartbeat` every second. Bitstamp says nothing by
   itself, so it is asked every ten seconds, and its answer `bts:heartbeat` is on the tape. A connection counts as
   broken after 25 seconds without any frame.
@@ -148,7 +149,7 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
   ten minutes after about 150 in ten minutes.
 
 `/health` on port 8788 answers 503 while something is lost: a connection is down, the list of tokens has never come,
-or the bucket has taken no file for ten minutes. `/health/complete` answers 503 while the connections record but not
+Bitstamp's whole book has not come for 65 minutes, or the bucket has taken no file for ten minutes. `/health/complete` answers 503 while the connections record but not
 every pair: `missing` names each one with its reason. Each has an alarm (`coins.tf`).
 
 | Name                                    | Default  | Meaning                                                                                                |

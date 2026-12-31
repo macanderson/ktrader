@@ -1,4 +1,4 @@
-import { config, deterministic } from "@ktrader/eslint-config/library"
+import { config, deterministicApp } from "@ktrader/eslint-config/library"
 
 /**
  * Time and randomness are passed in everywhere, so that every test runs on a
@@ -9,7 +9,7 @@ import { config, deterministic } from "@ktrader/eslint-config/library"
  */
 export default [
   ...config,
-  ...deterministic.map((rules) => ({
+  ...deterministicApp.map((rules) => ({
     ...rules,
     ignores: [...(rules.ignores ?? []), "src/main.ts", "src/testing/**"],
   })),

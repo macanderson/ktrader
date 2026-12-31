@@ -225,7 +225,12 @@ describe("a bot that learns in place of the web app", () => {
               BITCOIN,
               stopped
             ).then(() => ({
-              report: { state: "up_to_date", problem: null, moved },
+              report: {
+                state: "up_to_date",
+                problem: null,
+                moved,
+                daysRead: 0,
+              },
               detail: "",
             })),
             end: () => undefined,
@@ -266,6 +271,7 @@ describe("a bot that learns in place of the web app", () => {
                 state: "up_to_date",
                 problem: null,
                 moved: { usual: {}, nightly: {}, nights: {} },
+                daysRead: 0,
               },
               detail: "",
             }

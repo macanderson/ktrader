@@ -21,6 +21,7 @@ import {
   edgeOverTime,
   everyTrade,
   fadingOf,
+  heldToResult,
   laterFills,
   luckBar,
   luckOf,
@@ -375,11 +376,56 @@ describe("a trade that sold a part before the result", () => {
     }
   })
 
+  it("is read by the luck check as if all of it had been held", () => {
+    const whole = (result: "yes" | "no") =>
+      heldToResult(
+        [partlySold("yes")],
+        [{ ticker: "TEST-1", closeTs: CLOSE, result }]
+      )
+    const { sold: _, ...bought } = partlySold("yes")
+    const paid = bought.entryPrice * bought.qty + bought.fees
+    expect(whole("yes")).toEqual([
+      { ...bought, exitPrice: 10_000, pnl: 10_000 * bought.qty - paid },
+    ])
+    expect(whole("no")).toEqual([{ ...bought, exitPrice: 0, pnl: -paid }])
+  })
+
   it("loses a cent on what it bought and on what it sold, and none on the result", () => {
     const won = partlySold("yes")
     const [worse] = withWorseFills([won])
     expect(won.pnl - (worse?.pnl ?? 0)).toBe(50_000)
     expect(worse?.sold?.received).toBe(2 * CONTRACT * 4_700)
+  })
+})
+
+describe("heldToResult", () => {
+  const ended = (result: "yes" | "no" | 3_000) => [
+    { ticker: "TEST-1", closeTs: CLOSE, result },
+  ]
+  const stopped = trade({
+    exit: "stop",
+    exitTs: CLOSE - 60_000,
+    exitPrice: 4_000,
+    pnl: -100_000 - FEE,
+  })
+
+  it("pays a trade that got out early what its market paid at the close", () => {
+    expect(heldToResult([stopped], ended("yes"))).toEqual([trade()])
+    // NO of a market that was settled between yes and no gets the rest of the dollar.
+    expect(heldToResult([{ ...stopped, side: "no" }], ended(3_000))).toEqual([
+      trade({ side: "no", exitPrice: 7_000, pnl: 2_000 * CONTRACT - FEE }),
+    ])
+  })
+
+  it("leaves a trade alone that was held, whole, to its result", () => {
+    const held = [trade()]
+    expect(heldToResult(held, [])[0]).toBe(held[0])
+  })
+
+  it("asks for the result of every trade that got out", () => {
+    expect(() => heldToResult([stopped], [])).toThrow(
+      "There is no result for the trade of TEST-1."
+    )
   })
 })
 
@@ -478,7 +524,7 @@ describe("luckOf", () => {
   it("loses the fees on average, and nothing else", () => {
     const trades = everyTrade(inputOf(ruleWith(), daily))
     const luck = luckOf(trades, createRandom(1), 2_000)
-    expect(luck).toMatchObject({ held: 60, qty: 60 * CONTRACT })
+    expect(luck).toMatchObject({ early: 0, qty: 60 * CONTRACT })
     expect(luck.real).toBe(40 * WIN + 20 * LOSS)
     // 60 fair bets of 50¢ each: one standard deviation of their sum is $3.87.
     expect(luck.middle).toBeGreaterThan(-60 * FEE - 500_000)
@@ -499,7 +545,7 @@ describe("luckOf", () => {
       tries: 1,
       // Ten runs cannot show one chance in forty.
       needed: null,
-      held: 0,
+      early: 2,
       qty: 2 * CONTRACT,
       real: -240_000,
       low: -240_000,
@@ -563,6 +609,63 @@ describe("luckOf", () => {
     expect(luckOf(trades, createRandom(9), 100)).not.toEqual(
       luckOf(trades, createRandom(10), 100)
     )
+  })
+})
+
+describe("the luck check of a rule that gets out before the result", () => {
+  /**
+   * 600 contracts that are each bought at 50¢, and half of them end YES: no entry is
+   * better than a fair bet. In 500 of them the bid then moves to `moved`, and the rule
+   * gets out. Of those, `movedWins` in every 5 end YES. The other 100 are held.
+   */
+  const evenEntries = (
+    moved: number,
+    movedWins: number,
+    heldResult: "yes" | "no"
+  ): MarketBars[] =>
+    Array.from({ length: 600 }, (_, i) => {
+      const isHeld = i % 6 === 0
+      // The place of a contract among those in which the price moves.
+      const place = i - Math.floor(i / 6) - 1
+      return barsFrom(
+        Array.from({ length: 15 }, (_, bar): Row =>
+          isHeld || bar < 2 ? [48, 50] : [moved, moved + 2]
+        ),
+        {
+          ticker: `TEST-${i}`,
+          openTs: OPEN + i * 15 * 60_000,
+          result: isHeld ? heldResult : place % 5 < movedWins ? "yes" : "no",
+        }
+      )
+    })
+
+  const checksOf = (exit: Partial<Rule["exit"]>, markets: MarketBars[]) => {
+    // A contract that costs 20¢ or more can fall by 10¢.
+    const rule = ruleWith({ filters: { price: { min: 20, max: 90 } }, exit })
+    return runChecks(inputOf(rule, markets), { runs: 400 })
+  }
+
+  it("does not call a stop more than luck, which keeps only the winners", () => {
+    // 100 held trades win 50¢, 500 lose 10¢ at the stop: nothing, before fees.
+    const { luck, real } = checksOf({ stop: 10 }, evenEntries(40, 2, "yes"))
+    expect(real.trades).toBe(600)
+    expect(luck.early).toBe(500)
+    // Both came out even before fees, and the fees count alike for both.
+    expect(luck.real).toBe(real.pnl)
+    expect(luck.beaten).toBeGreaterThan(0.3)
+    expect(luck.beaten).toBeLessThan(0.7)
+  })
+
+  it("does not fail a target for keeping only the losers", () => {
+    // 500 trades win 10¢ at the target, 100 held ones lose 50¢: nothing, before fees.
+    const { luck, real } = checksOf(
+      { target: 10, targetStyle: "take" },
+      evenEntries(60, 3, "no")
+    )
+    expect(real.trades).toBe(600)
+    expect(luck.early).toBe(500)
+    expect(luck.beaten).toBeGreaterThan(0.3)
+    expect(luck.beaten).toBeLessThan(0.7)
   })
 })
 

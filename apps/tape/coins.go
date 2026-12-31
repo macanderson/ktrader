@@ -47,6 +47,8 @@ const (
 	bitstampHeartbeat = `{"event":"bts:heartbeat"}`
 	// How often Kraken's list of tokens is read. A new token is recorded from the next full hour.
 	tokensEvery = 10 * time.Minute
+	// A whole book is asked for every full hour. Older than this, and one of those did not come.
+	bookWithin = 65 * time.Minute
 )
 
 // source is one connection to one exchange and one stream of files. The frames name their pair, the stream does not have to.
@@ -71,6 +73,8 @@ type source struct {
 
 	frames chan frame
 	stats  lineStats
+	// When the last whole book of every pair had come over REST, in nanoseconds. 0: none yet.
+	booked atomic.Int64
 	// What the exchange refused last, when that ended the connection. Empty: it is well.
 	refusal atomic.Value
 	// How long without a word until the connection counts as broken.
@@ -400,7 +404,7 @@ func (s *source) wholeBooks(ctx context.Context, pairs []string) {
 	}
 	for _, pair := range pairs {
 		for failures := 1; ; failures++ {
-			book, err := getJSON(ctx, s.book(pair))
+			book, err := getJSON(ctx, s.book(pair), "the book")
 			if err == nil {
 				s.note("book", map[string]any{"pair": pair, "book": book})
 				lacks(pair, "")
@@ -411,15 +415,18 @@ func (s *source) wholeBooks(ctx context.Context, pairs []string) {
 				return
 			}
 			lacks(pair, err.Error())
+			log.Printf("%s: no full book: %v", s.name, err)
 			s.note("no book", map[string]any{"pair": pair, "why": err.Error(), "again_after_ms": wait.Milliseconds()})
 			if !sleep(ctx, wait) {
 				return
 			}
 		}
 	}
+	s.booked.Store(time.Now().UnixNano())
 }
 
-func getJSON(ctx context.Context, address string) (json.RawMessage, error) {
+// getJSON: `what` names the thing in the error, "the book did not come: 403 Forbidden".
+func getJSON(ctx context.Context, address, what string) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -436,7 +443,7 @@ func getJSON(ctx context.Context, address string) (json.RawMessage, error) {
 		return nil, err
 	}
 	if answer.StatusCode != http.StatusOK || !json.Valid(body) {
-		return nil, fmt.Errorf("no JSON came, but %s", answer.Status)
+		return nil, fmt.Errorf("%s did not come: %s", what, answer.Status)
 	}
 	return body, nil
 }
@@ -459,7 +466,7 @@ func (l *tokenList) read(ctx context.Context) error {
 			Name string `json:"wsname"`
 		} `json:"result"`
 	}
-	body, err := getJSON(ctx, l.address)
+	body, err := getJSON(ctx, l.address, "the list")
 	if err == nil {
 		err = json.Unmarshal(body, &said)
 	}
@@ -728,6 +735,16 @@ func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, w
 		// A connection that has no pair to hold is not one that fails.
 		if !r.Connected && (s.pairs == nil || len(wanted) > 0) {
 			h.Problems = append(h.Problems, strings.TrimSpace(s.name+" is not connected "+s.refusal.Load().(string)))
+		}
+		if s.book != nil {
+			// Without a whole book the changes of an hour have nothing to stand on.
+			since := started
+			if at := s.booked.Load(); at > 0 {
+				since = time.Unix(0, at)
+			}
+			if age := now.Sub(since); age > bookWithin {
+				h.Problems = append(h.Problems, fmt.Sprintf("%s has had no full book for %d minutes", s.name, int(age.Minutes())))
+			}
 		}
 		h.Missing = append(h.Missing, missing...)
 		h.Lines = append(h.Lines, r)

@@ -21,7 +21,7 @@ const WIDEST_MARGIN = logLoss(LEAST_ODDS, 1)
 export function scoreboard(resolved: readonly Resolved[]): ScoreLine[] {
   const comparable = resolved.filter((row) => row.weight > 0)
   return SOURCES.flatMap(({ source, label }) => {
-    const rows = comparable.flatMap(({ prediction, outcome, won }) => {
+    const rows = comparable.flatMap(({ prediction, outcome, won, weight }) => {
       const odds = oddsOf(prediction, source)
       const market = oddsOf(prediction, "kalshi")
       if (odds === null || market === null) return []
@@ -29,6 +29,7 @@ export function scoreboard(resolved: readonly Resolved[]): ScoreLine[] {
       return [
         {
           day: tradingDay(outcome.closeTs),
+          weight,
           value: loss - logLoss(market, won),
           loss,
           brier: (odds - won) ** 2,
@@ -37,14 +38,17 @@ export function scoreboard(resolved: readonly Resolved[]): ScoreLine[] {
     })
     if (rows.length === 0) return []
     const { average, days, error } = averageByDay(rows)
+    const meanOf = (key: "brier" | "loss"): number =>
+      rows.reduce((sum, row) => sum + row.weight * row[key], 0) /
+      rows.reduce((sum, row) => sum + row.weight, 0)
     return [
       {
         source,
         label,
         n: rows.length,
         days,
-        brier: rows.reduce((sum, row) => sum + row.brier, 0) / rows.length,
-        logLoss: rows.reduce((sum, row) => sum + row.loss, 0) / rows.length,
+        brier: meanOf("brier"),
+        logLoss: meanOf("loss"),
         versusMarket: average,
         margin: days < 2 ? WIDEST_MARGIN : errorsFor95(days) * error,
       },

@@ -27,6 +27,7 @@ const SESSION: CodingSession = {
   updatedTs: NOW,
   turns: 1,
   costUsd: 0.25,
+  isCostReported: true,
   pull: null,
 }
 

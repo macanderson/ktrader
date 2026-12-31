@@ -77,6 +77,41 @@ describe("one trade", () => {
     })
   })
 
+  it("counts what was bought, and not the sale that closed it", () => {
+    // Ten YES at 40 cents, sold at a stop of 10 cents. The sale stands as NO contracts.
+    const sale = { noQty: 10 * CONTRACT, noValue: 1 * DOLLAR }
+    const closed = { yesQty: 0, yesValue: 0, ...sale }
+    expect(
+      tradeOf(
+        tally("A", 1, "no", {
+          ...{ yesValue: 4 * DOLLAR, fees: 0, ...sale, closed },
+        })
+      )
+    ).toMatchObject({
+      side: "yes",
+      qty: 10 * CONTRACT,
+      paid: 4 * DOLLAR,
+      price: 4_000,
+      pnl: -3 * DOLLAR,
+    })
+  })
+
+  it("lets a sale stand for itself in a run that bought nothing of the market", () => {
+    const sale = { noQty: 10 * CONTRACT, noValue: 1 * DOLLAR }
+    const only = tradeOf(
+      tally("A", 1, "no", {
+        ...{ yesQty: 0, yesValue: 0, fees: 0, ...sale },
+        closed: { yesQty: 0, yesValue: 0, ...sale },
+      })
+    )
+    expect(only).toMatchObject({
+      side: "no",
+      qty: 10 * CONTRACT,
+      paid: 9 * DOLLAR,
+      pnl: 1 * DOLLAR,
+    })
+  })
+
   it("brings what the bot's own books say, whatever was bought and sold", () => {
     const random = createRandom(7)
     const below = (limit: number) => Math.floor(random.uniform() * limit)
