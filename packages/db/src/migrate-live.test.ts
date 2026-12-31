@@ -1,6 +1,7 @@
 /** The deploy step as the build on Vercel starts it. What it does to the tables is tested in migrations.test.ts. */
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 
 import { expect, it } from "vitest"
@@ -48,6 +49,21 @@ it("signs in as the owner of the tables when it has that login", () => {
 it("never touches a database from a preview, and passes without one", () => {
   expect(run({ VERCEL_ENV: "preview", DATABASE_URL: at(1) }).status).toBe(0)
   expect(run({ VERCEL_ENV: "production" }).status).toBe(0)
+})
+
+it("has its scripts inside the type check", () => {
+  const listed = spawnSync(
+    process.execPath,
+    [
+      createRequire(import.meta.url).resolve("typescript/bin/tsc"),
+      "--noEmit",
+      "--listFilesOnly",
+    ],
+    { cwd: inPackage("."), encoding: "utf8" }
+  ).stdout
+  for (const script of readdirSync(inPackage("scripts")))
+    if (/\.[cm]?[jt]s$/.test(script))
+      expect(listed).toContain(`/packages/db/scripts/${script}`)
 })
 
 it("is what Vercel runs, before the build and outside its cache", () => {

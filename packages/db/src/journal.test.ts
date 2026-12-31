@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import type { Prediction, SavedPick } from "@ktrader/core"
 import {
   afterAll,
@@ -226,6 +228,18 @@ describe("readMinutes", () => {
 })
 
 describe("the journal's limit", () => {
+  // Turbo keeps a variable that it does not name from the tasks that it starts.
+  it("reaches what turbo starts", () => {
+    const turbo = readFileSync(
+      new URL("../../../turbo.json", import.meta.url),
+      "utf8"
+    )
+    const { globalPassThroughEnv } = JSON.parse(turbo) as {
+      globalPassThroughEnv: string[]
+    }
+    expect(globalPassThroughEnv).toContain("JOURNAL_LIMIT_MB")
+  })
+
   it("is a setting, and 900 MB without a usable one", () => {
     expect(journalLimit({ JOURNAL_LIMIT_MB: "8000" })).toBe(8_000_000_000)
     for (const JOURNAL_LIMIT_MB of [undefined, "", " ", "0", "-5", "lots"])

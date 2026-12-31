@@ -1,7 +1,15 @@
 /** What the migrations do to a database that is in use, and what it refuses from then on. */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
-import { deploy } from "../scripts/migrate"
+import { deploy, main } from "../scripts/migrate"
 import { appliedMigrations, ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
@@ -493,7 +501,11 @@ describe("the deploy step", () => {
   it("only says what it would do when asked to look, then does it once", async () => {
     const lines: string[] = []
     const step = (onlyLook: boolean) =>
-      deploy(test.db, { onlyLook, say: (line) => lines.push(line) })
+      deploy(test.db, {
+        onlyLook,
+        newDatabase: true,
+        say: (line) => lines.push(line),
+      })
     const names = MIGRATIONS.map(({ tag }) => tag).join(", ")
 
     expect(await step(true)).toBe(MIGRATIONS.length)
@@ -501,11 +513,69 @@ describe("the deploy step", () => {
     expect(await step(false)).toBe(0)
     expect(await step(false)).toBe(0)
     expect(await appliedMigrations(test.db)).toHaveLength(MIGRATIONS.length)
+    const database = "Database: postgres"
     expect(lines).toEqual([
+      database,
       `Still to apply: ${names}`,
+      database,
       `Applying: ${names}`,
       "Done.",
+      database,
       "The database is up to date.",
     ])
+  })
+
+  it.each([
+    ["to apply", false],
+    ["with --check", true],
+  ])(
+    "leaves a database that is not ktrader's untouched: %s",
+    async (_, onlyLook) => {
+      // Another app's database, with a log of migrations of its own.
+      await test.postgres.exec(`
+        drop table if exists public.invoices;
+        create table public.invoices (id int);
+        create schema drizzle;
+        create table drizzle."__drizzle_migrations" (id serial, hash text, created_at bigint);`)
+      const relations = async () =>
+        (
+          await test.postgres.query(
+            `select schemaname, tablename from pg_tables
+             where schemaname not in ('pg_catalog', 'information_schema') order by 1, 2`
+          )
+        ).rows
+      const before = await relations()
+      const lines: string[] = []
+
+      await expect(
+        deploy(test.db, { onlyLook, say: (line) => lines.push(line) })
+      ).rejects.toThrow(
+        /"postgres" has none of ktrader's migrations.*--new-database/
+      )
+      expect(lines).toEqual(["Database: postgres"])
+      expect(await relations()).toEqual(before)
+    }
+  )
+
+  it("goes on without the word in a database of ktrader that is behind", async () => {
+    await ensureSchema(test.db, MIGRATIONS.slice(0, 1))
+    const lines: string[] = []
+    const say = (line: string) => lines.push(line)
+
+    expect(await deploy(test.db, { onlyLook: true, say })).toBe(
+      MIGRATIONS.length - 1
+    )
+    expect(await deploy(test.db, { onlyLook: false, say })).toBe(0)
+    expect(await appliedMigrations(test.db)).toHaveLength(MIGRATIONS.length)
+  })
+
+  it.each([
+    [[], { onlyLook: false, newDatabase: false }],
+    [["--check"], { onlyLook: true, newDatabase: false }],
+    [["--new-database"], { onlyLook: false, newDatabase: true }],
+  ])("reads the words of the command: %j", async (args, options) => {
+    const run = vi.fn().mockResolvedValue(0)
+    await main(args, { DATABASE_OWNER_URL: "postgres://made-up" }, run)
+    expect(run).toHaveBeenCalledExactlyOnceWith("postgres://made-up", options)
   })
 })
