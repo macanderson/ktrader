@@ -11,6 +11,7 @@ import {
 import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
+  changeBotRelease,
   readBotControl,
   startPaperRun,
   stopBot,
@@ -421,6 +422,40 @@ describe("the bot with real money", () => {
       kind: "set",
       legs: [{ markets: [{ series: "KXETH15M" }] }],
     })
+  })
+
+  it("goes back with the other bot only to a version that reads its settings", async () => {
+    const [BEFORE, CURRENT] = ["a".repeat(40), "b".repeat(40)]
+    const release = {
+      checkedTs: NOW,
+      current: { commit: CURRENT, ts: NOW - 1_000 },
+      ready: null,
+      previous: { commit: BEFORE, ts: NOW - 2_000 },
+      strategies: {},
+      settings: { [CURRENT]: ["moveCash"] },
+      move: null,
+      problem: null,
+    }
+    await changeBotRelease(tools.store, OWNER, () => release)
+    const money = (moveCash?: false) =>
+      changeBotControl(tools.store, REAL, NOW - 500, () => ({
+        money: { ...REAL_MONEY, ...(moveCash === false && { moveCash }) },
+      }))
+    await money(false)
+    const documents = async () => (await tools.store.list("", null)).documents
+    const before = await documents()
+    const answer = await invoke("bot_move", { commit: BEFORE }, asker)
+    expect(answer).toMatchObject({ ok: false, status: 409 })
+    expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+    // It is refused before anything is asked of the server or written down.
+    expect(await documents()).toEqual(before)
+    await money()
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
+    // Settings that nobody can read hold up no move: the way back may be what helps.
+    await changeBotRelease(tools.store, OWNER, () => release)
+    await tools.store.write("bot/owner/real/control.json", "{")
+    expect((await readBotControl(tools.store, REAL)).problem).toBe("damaged")
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
   })
 
   it("starts with the strategy it falls back on", async () => {

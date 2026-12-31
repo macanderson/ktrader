@@ -965,6 +965,12 @@ export const CAPABILITIES = {
         .describe(
           "Whether a Kelly stake follows the edge that the bot's own trades bring in."
         ),
+      movesCash: z
+        .boolean()
+        .optional()
+        .describe(
+          "With real money only: whether a bot that trades moves the account's cash from Kalshi's other exchanges to the one that it trades on. It is on until somebody turns it off. Money never leaves the account by it."
+        ),
       paperAccountDollars: z
         .number()
         .positive()

@@ -21,6 +21,9 @@ export interface Word {
   series: readonly string[]
   /** The number of its account at Kalshi. */
   account: number
+  /** Where it trades and whether it may bring cash there, for `cashPeers`. */
+  shard?: number
+  bringsCash?: boolean
 }
 
 /** A message between two threads. It holds plain data only. */
@@ -76,9 +79,9 @@ export class Crew {
   }
 
   /** A bot of this thread says how it is. Passed on when it is news. */
-  say(id: string, { isOn, series, account }: Word): void {
+  say(id: string, { series, ...rest }: Word): void {
     this.own.add(id)
-    const word = { isOn, series: [...series].sort(), account }
+    const word = { ...rest, series: [...series].sort() }
     const before = this.words.get(id)
     if (JSON.stringify(before) === JSON.stringify(word)) return
     this.words.set(id, word)
@@ -100,13 +103,11 @@ export class Crew {
         this.saved = news.list
         this.tell()
         return
-      case "word":
-        this.words.set(news.id, {
-          isOn: news.isOn,
-          series: news.series,
-          account: news.account,
-        })
+      case "word": {
+        const { kind: _, id, ...word } = news
+        this.words.set(id, word)
         return
+      }
       case "leave":
         this.isLeaving = true
         this.tell()
@@ -123,15 +124,19 @@ export class Crew {
   /** What each bot with real money has of the capital, and what it trades there. */
   claims(): CapitalClaim[] {
     return withRealMoney(this.saved?.bots ?? []).map((bot) => {
-      const word = this.words.get(bot.id)
-      const series = new Set(word?.series ?? [])
+      const {
+        isOn = true,
+        series: said = [],
+        ...place
+      } = this.words.get(bot.id) ?? {}
+      const series = new Set(said)
       if (bot.series !== null) series.add(bot.series)
       return {
         id: bot.id,
         share: bot.share ?? 0,
-        isOn: word?.isOn ?? true,
+        isOn,
         series: [...series],
-        ...(word && { account: word.account }),
+        ...place,
       }
     })
   }

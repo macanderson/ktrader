@@ -35,6 +35,7 @@ import {
   knowsAccounts,
   type EquityPoint,
   knowsMoney,
+  knowsMoveCash,
   knowsShares,
   knowsOpenEnds,
   knowsGrowth,
@@ -48,7 +49,12 @@ import {
   type SignalEntry,
   type SignalHead,
 } from "@ktrader/core"
-import { type BotList, seriesProblem } from "@ktrader/core/bots/list"
+import {
+  type BotList,
+  OLD_BOTS,
+  seriesProblem,
+  withRealMoney,
+} from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import {
@@ -66,7 +72,12 @@ import {
   type TradeTally,
 } from "@ktrader/core/records/bot-trades"
 import { profitCurve } from "@ktrader/core/records/profit-curve"
-import { moveProblem, withMove } from "@ktrader/core/release"
+import {
+  type LateSetting,
+  moveProblem,
+  settingsInUse,
+  withMove,
+} from "@ktrader/core/release"
 import { tradedParts } from "@ktrader/core/strategy/traded-parts"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
@@ -147,7 +158,7 @@ import type {
 import { accountsOf } from "../../bot/accounts"
 import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { limitsProblem } from "../../bot/limits"
-import { moneyProblem, needsShares } from "../../bot/money"
+import { moneyProblem, needsMoveCash, needsShares } from "../../bot/money"
 import {
   isSetLegs,
   legsFor,
@@ -170,6 +181,7 @@ import {
   OLD_BOT,
   OLD_FOR_LIST,
   OLD_FOR_OPEN_ENDS,
+  OLD_FOR_MOVE_CASH,
   OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
@@ -1053,6 +1065,24 @@ async function controlNow(
   return control
 }
 
+/**
+ * What the settings of the bots hold that an older version may not read, for a move of
+ * all bots to it. Only the settings for real money can. When nobody can read them, no bot
+ * trades by them, and that holds up no move. Throws when the store does not answer.
+ */
+export async function lateSettings({
+  store,
+  viewer,
+}: Pick<BotTools, "store" | "viewer">): Promise<LateSetting[]> {
+  const bots = (await readBotList(store, viewer))?.bots ?? OLD_BOTS
+  const found = await Promise.all(
+    withRealMoney(bots).map(async (bot) =>
+      settingsInUse((await controlNow(store, ownerOfBot(viewer, bot))).money)
+    )
+  )
+  return [...new Set(found.flat())]
+}
+
 /** How long a stop waits to learn whether it may sell. Storage that does not answer may not hold it up. */
 const SALE_WAIT_MS = 2_000
 
@@ -1230,6 +1260,8 @@ async function carryOut(
       // A bot from before there were shares takes commands that name one for damaged, and stays off.
       if (needsShares(money) && !knowsShares(status))
         throw new Refused("old_bot", OLD_FOR_SHARES)
+      if (needsMoveCash(money) && !knowsMoveCash(status))
+        throw new Refused("old_bot", OLD_FOR_MOVE_CASH)
       await mustKnowOpenLimits(tools, limits)
       if (!(await setBotMoney(store, viewer, now, money, limits, newAccount)))
         throw new Refused(
@@ -1334,10 +1366,11 @@ async function carryOut(
     }
     case "move": {
       const ask = { ...command, id: tools.newId() }
+      const inUse = await lateSettings(tools)
       await changeBotRelease(store, viewer, (saved) => {
         // An answer got lost on the way, and the first try was saved.
         if (saved?.move?.id === ask.id) return null
-        const problem = moveProblem(saved, ask, now)
+        const problem = moveProblem(saved, ask, now, inUse)
         if (saved === null || problem !== null)
           throw new Refused("not_ready", problem ?? "")
         const { id, commit, strategies } = ask

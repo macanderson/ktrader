@@ -42,6 +42,15 @@ describe("the versions of the bot on its server", () => {
     expect(await readBotRelease(store, other)).toBeNull()
   })
 
+  it("keep which settings each version reads, and are read without that from an older server", async () => {
+    const store = memoryStore()
+    const release = { ...RELEASE, settings: { [COMMIT]: ["moveCash"] } }
+    await changeBotRelease(store, owner, () => release)
+    expect(await readBotRelease(store, owner)).toEqual(release)
+    await changeBotRelease(store, owner, () => RELEASE)
+    expect(await readBotRelease(store, owner)).toEqual(RELEASE)
+  })
+
   it("stay as they are when a change has nothing to say", async () => {
     const store = memoryStore()
     await changeBotRelease(store, owner, () => RELEASE)
@@ -58,6 +67,7 @@ describe("the versions of the bot on its server", () => {
       { ...RELEASE, current: { commit: "main", ts: 1 } },
       { ...RELEASE, move: { ...RELEASE.move, state: "lost" } },
       { ...RELEASE, strategies: { [COMMIT]: "learned-odds@2" } },
+      { ...RELEASE, settings: { [COMMIT]: "moveCash" } },
     ]) {
       await store.write(NAME, JSON.stringify(damaged))
       expect(await readBotRelease(store, owner)).toBeNull()
