@@ -1,4 +1,4 @@
-# 16 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
+# 16 * * * * in apps/web/jobs.json. deploy/deploy.test.ts compares the two.
 
 [Unit]
 Description=ktrader scheduled job repair, on time
