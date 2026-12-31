@@ -286,7 +286,7 @@ describe("several strategies", () => {
 
   it("reads how Kalshi answers the bot's pings, and nothing from a bot that does not count them", async () => {
     const pingsOf = async (): Promise<unknown> => {
-      const read = await invoke("bot_status", { side: "real" }, asker)
+      const read = await invoke("bot_status", { bot: "real" }, asker)
       if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
       const { bot } = read.value.value as { bot: { pingsToKalshi: unknown } }
       return bot.pingsToKalshi
