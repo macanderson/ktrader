@@ -18,7 +18,7 @@ browser. The voice guide is in [voice.md](voice.md).
 | `social/`     | X, LinkedIn, TikTok and YouTube images, a link preview, posts and profile photos   |
 | `templates/`  | PowerPoint and Word                                                                |
 | `artifact/`   | Styles, a starting page and a reskin script for Claude artifacts                   |
-| `readme/`     | The banner and maps in the repository's README, for dark and light pages           |
+| `readme/`     | The banner, system map and example in the repository's README, dark and light      |
 | `source/`     | The scripts that make these files                                                  |
 
 ## Four rules

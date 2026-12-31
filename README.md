@@ -156,10 +156,15 @@ This is a [pnpm](https://pnpm.io) workspace, built with
 and `packages/core` imports no other part of ktrader. The one exception: the web
 app also runs the recorder in short shifts.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme/packages-dark.png">
-  <img src="docs/brand/readme/packages-light.png" alt="Four layers. Programs: apps/web, apps/bot and apps/recorder. Shared parts: packages/ui and packages/live. Connections: packages/kalshi, packages/feeds and packages/db. Engine: packages/core." width="100%">
-</picture>
+| Layer        | Workspaces                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Programs     | `apps/web`, `apps/bot`, `apps/engine`, `apps/stream`, `apps/recorder`, `apps/cli`, `apps/stella`                                      |
+| Shared parts | `packages/ui`, `packages/live`, `packages/contracts`, `packages/capabilities`, `packages/agent`, `packages/billing`, `packages/vault` |
+| Connections  | `packages/kalshi`, `packages/feeds`, `packages/db`                                                                                    |
+| Engine       | `packages/core`                                                                                                                       |
+
+[`packages/eslint-config/boundaries.js`](packages/eslint-config/boundaries.js) says for each one what
+it may import. `apps/tape` is written in Go and stands outside the workspace.
 
 ### Where to make a change
 
