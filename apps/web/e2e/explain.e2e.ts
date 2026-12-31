@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 
 import { accessibilityProblems, seen, test } from "./support"
 
@@ -19,6 +19,23 @@ const icon = (page: Page, about: string) =>
 const opened = (page: Page, about: string) =>
   page.getByRole("dialog", { name: about, exact: true })
 
+/**
+ * The edges of a panel that are not on the screen once it has opened. `toBeInViewport({ ratio: 1 })`
+ * cannot tell: on a phone Chrome gives 0.99999988 for a panel at rest that is whole on the
+ * screen, and 1 only while it opens.
+ */
+const edgesOutside = (panel: Locator): Promise<string[]> =>
+  panel.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map(({ finished }) => finished))
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    return Object.entries({
+      left: left >= 0,
+      top: top >= 0,
+      right: right <= window.innerWidth,
+      bottom: bottom <= window.innerHeight,
+    }).flatMap(([edge, isInside]) => (isInside ? [] : [edge]))
+  })
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/lab")
   await expect(icon(page, SHORT.about)).toBeVisible()
@@ -33,7 +50,7 @@ test("a press opens a short explanation, and one beside it closes it", async ({
   await expect(panel).toBeVisible()
   await expect(panel).toContainText(SHORT.says)
   // The panel fits the screen, also from an icon at its edge.
-  await expect(panel).toBeInViewport({ ratio: 1 })
+  expect(await edgesOutside(panel)).toEqual([])
   expect(await accessibilityProblems(page)).toEqual([])
   await page.mouse.click(5, 600)
   await expect(panel).toHaveCount(0)
