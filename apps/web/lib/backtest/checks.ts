@@ -41,22 +41,22 @@ const monthOf = (day: string): string => {
   return `${MONTHS[Number(month) - 1] ?? month} ${year}`
 }
 
+/**
+ * Where trades got out before the result, the check is about the entries, each held
+ * to it: see `heldToResult` of the engine. So it cannot say that such a rule made
+ * more than luck does while the rule made nothing, nor that luck explains what a
+ * rule made with its exits.
+ */
 function luckLine(
   { luck, real }: Checks,
   verdict: BacktestVerdict | undefined
 ): CheckLine {
   const line = { id: "luck", name: "Luck in the results" }
-  const { runs, beaten, held, qty, low, high, tries, needed } = luck
-  if (held === 0 || runs === 0 || qty === 0)
-    return {
-      ...line,
-      answer: "open",
-      title: "No trade was held to its result",
-      detail:
-        "Every trade got out before its contract ended, so no result decided what the rule made. There is no luck of this kind to test.",
-    }
+  const { runs, beaten, early, qty, low, high, tries, needed } = luck
   const beat = Math.round(beaten * runs)
   const all = runs.toLocaleString("en-US")
+  const isEarly = early > 0
+  const subject = isEarly ? "Its entries" : "The rule"
   // The worst and the best twentieth of the runs, for one contract.
   const [from, to] = [low / qty, high / qty]
   // Every try on the same data raises what a result has to beat, as it raises the bar of the result itself.
@@ -65,34 +65,45 @@ function luckLine(
   const bar =
     needed === null
       ? `${all} runs are too few to tell luck from more${after}.`
-      : `To be more than luck${after}, it has to beat ${needed.toLocaleString("en-US")} runs.`
-  const settled =
-    held === real.trades
-      ? "every trade and settles it"
-      : `the ${held.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")} trades that were held to the result and settles each`
-  const detail = `Each run takes ${settled} as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. The rule ${madeEach(real.net)}. ${bar}`
+      : `To be more than luck${after}, ${isEarly ? "the entries have" : "it has"} to beat ${needed.toLocaleString("en-US")} runs.`
+  const settled = isEarly
+    ? `every trade as if it had been held to its result, also the ${early.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")} that got out or sold before it, with every fee the trade paid. It settles each`
+    : "every trade and settles it"
+  const made = isEarly
+    ? `Held to the result, these entries ${madeEach(luck.real / qty)}. With its early exits the rule ${madeEach(real.net)}. What the exits added or took is not tested here.`
+    : `The rule ${madeEach(real.net)}.`
+  const detail = `Each run takes ${settled} as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made ${betweenEach((from + to) / 2, (to - from) / 2)}. ${made} ${bar}`
+  const beatThem = `${subject} beat ${beat.toLocaleString("en-US")} of ${all} runs on luck alone`
   if (needed !== null && beat >= needed)
-    return {
-      ...line,
-      answer: "holds",
-      title: `The rule beat ${beat.toLocaleString("en-US")} of ${all} runs on luck alone`,
-      // The result's own answer can be more careful than this check, and the reader sees both.
-      detail:
-        verdict === "could_be_luck"
-          ? `${detail} The result is still called "${BACKTEST_WORDS.could_be_luck.title}", because that answer asks for more: it goes by how much the days differ, and each half of them has to hold on its own.`
-          : detail,
-    }
+    return isEarly && real.pnl <= 0
+      ? {
+          ...line,
+          answer: "open",
+          title: `${beatThem}, but the rule made no money`,
+          detail,
+        }
+      : {
+          ...line,
+          answer: "holds",
+          title: beatThem,
+          // The result's own answer can be more careful than this check, and the reader sees both.
+          detail:
+            verdict === "could_be_luck"
+              ? `${detail} The result is still called "${BACKTEST_WORDS.could_be_luck.title}", because that answer asks for more: it goes by how much the days differ, and each half of them has to hold on its own.`
+              : detail,
+        }
   if (beaten >= 0.5)
     return {
       ...line,
       answer: "open",
-      title: `The rule beat ${beat.toLocaleString("en-US")} of ${all} runs on luck alone, too few to rule luck out`,
+      title: `${beatThem}, too few to rule luck out`,
       detail,
     }
   return {
     ...line,
-    answer: "fails",
-    title: `Luck alone did as well or better in ${(runs - beat).toLocaleString("en-US")} of ${all} runs`,
+    // What the exits made, this check cannot put down to luck.
+    answer: isEarly && real.pnl > 0 ? "open" : "fails",
+    title: `Luck alone did as well or better${isEarly ? " than its entries" : ""} in ${(runs - beat).toLocaleString("en-US")} of ${all} runs`,
     detail,
   }
 }

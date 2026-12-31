@@ -120,7 +120,8 @@ key and reads the public feeds of Kraken and Bitstamp, one connection per coin a
 Files, lines and notes are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt comes first,
 the exchange's own time is in the frame. A book is whole again after `connected` and every full hour: Kraken sends a new
 `snapshot`, and for Bitstamp the line `"event":"book"` holds the answer of its REST API with every order. Drop the
-changes whose `microtimestamp` is not later than the one in it.
+changes whose `microtimestamp` is not later than the one in it. When that line has
+not come for 65 minutes, `/health` says so, and the log has the reason of each failed try.
 
 Settings: `TAPE_BUCKET`, `AWS_REGION`, `TAPE_DIR`, and `TAPE_COINS`, for example `BTC,ETH,SOL,XRP`. `/health` is on port 8788.
 Four coins write about 0.05 MB a second after compression, so about 140 GB a month. Never add an exchange that

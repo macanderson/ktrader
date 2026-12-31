@@ -557,6 +557,38 @@ describe("a plan of several strategies", () => {
     ])
   })
 
+  it("keeps the buys of a window in the next run, for the strategies that stay as they are", async () => {
+    /** Buys once in a window, at the first turn that it sees. */
+    const once = ruleWith({ every: 60, maxEntries: 1 })
+    const desk = bench()
+    const trader = desk.trader("a", { series: SERIES })
+    desk.list(bitcoin, ether)
+    const quotes = [
+      [bitcoin.ticker, 48, 50],
+      [ether.ticker, 48, 50],
+    ] as [string, number, number][]
+    const buys = () => [
+      placed(desk).filter((id) => id.includes("BTC15-1")).length,
+      placed(desk).filter((id) => id.includes("ETH15-1")).length,
+    ]
+    for (const [ticker, bid, ask] of quotes) desk.quote(ticker, bid, ask)
+    await desk.arm(once)
+    await pass(desk, 20_000, ...quotes)
+    expect(buys()).toEqual([1, 0])
+    const first = trader.state?.run?.id
+
+    // One rule becomes a set, and a strategy joins it in the middle of the window.
+    const btc = { id: "btc", rule: once, markets: on("BTC15") }
+    await desk.control(set(btc))
+    await pass(desk, 70_000, ...quotes)
+    const eth = { id: "eth", rule: once, markets: on("ETH15") }
+    await desk.control(set(btc, eth))
+    await pass(desk, 130_000, ...quotes)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run?.legs).toHaveLength(2)
+    expect(buys()).toEqual([1, 1])
+  })
+
   it("goes from a set to one rule and back with a new run each time", async () => {
     const { desk, trader, run } = await twoCoins()
     await desk.control({

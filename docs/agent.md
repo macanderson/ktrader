@@ -160,7 +160,8 @@ Anthropic with medium effort.
    Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
    word and says whether that worked.
 
-3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, with the header
+3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, or
+   `https://mcp.<your domain>` where the backend runs on servers of its own, with the header
    `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
 
 4. **The command line.** It runs with Node alone, nothing has to be installed. Save the value of

@@ -23,11 +23,13 @@
     "migrate-live": "tsx scripts/migrate-live.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "catalog:",
     "@ktrader/core": "workspace:*",
     "@vercel/blob": "^3.0.1",
     "@vercel/functions": "^4.0.8",
     "drizzle-orm": "catalog:",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
@@ -37,7 +39,6 @@
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "eslint": "catalog:",
-    "tsx": "^4.23.16",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

@@ -1,11 +1,21 @@
 /**
- * The deploy step as the build on Vercel starts it. What it does to the tables is tested in migrations.test.ts,
- * and that Vercel starts it in apps/web/app/api/cron/vercel.test.ts, beside the settings that say so.
+ * The deploy step as the build on Vercel starts it, and as our own server does. What it does to the tables is
+ * tested in migrations.test.ts, and that Vercel starts it in apps/web/app/api/cron/vercel.test.ts, beside the
+ * settings that say so.
  */
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-import { expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+
+import type * as Migrate from "../scripts/migrate"
+import { onServer } from "../scripts/migrate-live"
+
+// Only for `onServer` in this process. The programs that `run` starts have the real one.
+vi.mock("../scripts/migrate", async (original) => ({
+  ...(await original<typeof Migrate>()),
+  runDeploy: vi.fn(),
+}))
 
 const inPackage = (path: string): string =>
   fileURLToPath(new URL(`../${path}`, import.meta.url))
@@ -14,10 +24,10 @@ const inPackage = (path: string): string =>
 const at = (port: number) =>
   `postgres://somebody:made-up-word@127.0.0.1:${port}/nothing`
 
-const run = (env: Record<string, string>) => {
+const run = (env: Record<string, string>, ...args: string[]) => {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ["--import", "tsx", "scripts/migrate-live.ts"],
+    ["--import", "tsx", "scripts/migrate-live.ts", ...args],
     {
       cwd: inPackage("."),
       encoding: "utf8",
@@ -50,4 +60,58 @@ it("signs in as the owner of the tables when it has that login", () => {
 it("never touches a database from a preview, and passes without one", () => {
   expect(run({ VERCEL_ENV: "preview", DATABASE_URL: at(1) }).status).toBe(0)
   expect(run({ VERCEL_ENV: "production" }).status).toBe(0)
+})
+
+it("never touches a database from a frontend, also when it has a login", () => {
+  const { status, said } = run({
+    VERCEL_ENV: "production",
+    BACKEND_URL: "https://backend.example.com",
+    DATABASE_URL: at(1),
+  })
+  expect(said).toContain("its backend applies the migrations")
+  expect(status).toBe(0)
+})
+
+describe("on our own server", () => {
+  const MAIN = { KTRADER_BRANCH: "main" }
+
+  it("stops when the migrations cannot be applied, and does not show the login", () => {
+    const { status, said } = run(
+      { ...MAIN, DATABASE_URL: at(1), DATABASE_OWNER_URL: at(2) },
+      "--server"
+    )
+    expect(said).toContain("does not go live")
+    expect(said).toContain("127.0.0.1:2")
+    expect(said).not.toContain("made-up-word")
+    expect(status).toBe(1)
+  })
+
+  it("stops without a database, unlike a build on Vercel", () => {
+    const { status, said } = run(MAIN, "--server")
+    expect(said).toContain("Set DATABASE_OWNER_URL")
+    expect(status).toBe(1)
+  })
+
+  it("is started by the word alone, and by no setting", () => {
+    const { status, said } = run({ ...MAIN, DATABASE_URL: at(1) })
+    expect(said).toContain("no migration is applied")
+    expect(status).toBe(0)
+  })
+
+  it.each([
+    ["main", { KTRADER_BRANCH: "main" }, false],
+    ["another branch", { KTRADER_BRANCH: "try-this" }, true],
+    ["an image that does not say", {}, true],
+    // Vercel's word does not count here.
+    ["Vercel's main", { VERCEL_GIT_COMMIT_REF: "main" }, true],
+  ])("changes the tables only from main: %s", async (_, env, onlyLook) => {
+    const { runDeploy } = await import("../scripts/migrate")
+    vi.mocked(runDeploy)
+      .mockReset()
+      .mockResolvedValue(onlyLook ? 1 : 0)
+    const work = onServer({ DATABASE_URL: at(1), ...env })
+    if (onlyLook) await expect(work).rejects.toThrow("merge this branch")
+    else await work
+    expect(runDeploy).toHaveBeenCalledExactlyOnceWith(at(1), { onlyLook })
+  })
 })

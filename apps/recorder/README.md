@@ -113,7 +113,7 @@ The kinds of lines (`t`):
 | `trade`    | One trade, as Kalshi sent it                                                                  |
 | `market`   | News about a market or an event, as Kalshi sent it                                            |
 | `follow`   | A market is recorded from here on                                                             |
-| `unfollow` | A market is no longer recorded                                                                |
+| `unfollow` | A market is no longer recorded. A gap of its own ends here, without a `resume`                |
 | `index`    | One reading of the official index, as Kalshi sent it, with the coin                           |
 | `spot`     | Best bid, best ask and last trade on one exchange for one coin                                |
 | `halt`     | An exchange stopped matching orders, or started again                                         |
@@ -254,7 +254,9 @@ start it again and again.
 ### The two copies
 
 A folder is a mounted disk. `blob` is the project's private Blob store, the
-same one the web app uses (`packages/db/src/blob.ts`). Put the two copies in
+same one the web app uses (`packages/db/src/blob.ts`). When the web app keeps its
+documents in an S3 bucket (`DOCUMENTS_BUCKET`), it reads the health report there:
+set `RECORDER_HEALTH_STORE` to `s3:` and that bucket, without a folder. Put the two copies in
 two different places: two disks that do not fail together, or one disk and the
 Blob store. The recorder refuses two settings that name the same place.
 
@@ -588,7 +590,8 @@ that could not be checked. Look at each one on the first day.
    and `XRPUSD_RTI` are the names CF Benchmarks uses, and a guess for Kalshi.
    If Kalshi does not accept them within 20 seconds, the recorder goes on with
    `BRTI` alone and says so in the log and in health. Fix the names with
-   `RECORDER_INDEX_IDS`.
+   `RECORDER_INDEX_IDS`. Once Kalshi has accepted them all, a later refusal
+   drops none of them: the recorder goes on asking.
 2. **Several index names in one subscription.** The recorder sends
    `index_ids` with four names. Whether Kalshi takes more than one is not
    known. Whether the key may read this channel at all is not known either.

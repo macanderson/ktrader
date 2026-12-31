@@ -1,7 +1,7 @@
 /**
- * Writes the bot and all that it uses into one file, `bundle/process.mjs`, which
- * `src/main.ts` runs when it is there. Only the image builds it (`Dockerfile`): anywhere
- * else it would hide what changes in the source.
+ * Writes the bot and all that it uses into `bundle/process.mjs`, which `src/main.ts` runs
+ * when it is there, and into parts next to it. Only the image builds it (`Dockerfile`):
+ * anywhere else it would hide what changes in the source.
  *
  * A path that is made from `import.meta.url` starts from `bundle/` then, and not from `src/`.
  */
@@ -12,11 +12,16 @@ import { fileURLToPath, URL } from "node:url"
 import { build } from "esbuild"
 
 /** @satisfies {import("esbuild").BuildOptions} */
-export const ONE_FILE = {
+export const BUNDLE = {
   absWorkingDir: fileURLToPath(new URL("..", import.meta.url)),
-  entryPoints: ["src/process.ts"],
-  outfile: "bundle/process.mjs",
+  entryPoints: { process: "src/process.ts" },
+  outdir: "bundle",
+  outExtension: { ".js": ".mjs" },
   bundle: true,
+  // What the code loads with `import()` stays in files of its own, so that a thread that
+  // never needs it does not hold it in memory: the client for S3 is a third of all.
+  splitting: true,
+  chunkNames: "part-[name]-[hash]",
   platform: "node",
   target: "node22",
   format: "esm",
@@ -32,4 +37,4 @@ export const ONE_FILE = {
 
 // A test takes the settings alone.
 const started = process.argv[1] && realpathSync(process.argv[1])
-if (started === fileURLToPath(import.meta.url)) await build(ONE_FILE)
+if (started === fileURLToPath(import.meta.url)) await build(BUNDLE)

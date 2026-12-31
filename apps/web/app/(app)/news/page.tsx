@@ -1,13 +1,12 @@
-import { getDocuments } from "@ktrader/db"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { newsNotice, readNews } from "@/app/news/load"
-import { requireViewerPage } from "@/app/owner"
+import { newsNotice } from "@/app/news/load"
 import { SetupStatus } from "@/components/setup"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
-import { missingSettings, type SettingId } from "@/lib/setup"
+import type { SettingId } from "@/lib/setup"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "News" }
 
@@ -33,16 +32,18 @@ export default function NewsPage() {
 /** Read when the page is asked for, for an account with live prices: the job writes every minute. */
 async function NewsBody() {
   await connection()
-  const viewer = await requireViewerPage("live")
-  if (!viewer) return <NewsView data={null} notice={NOT_INCLUDED} />
-  const reading = await readNews(getDocuments())
+  const read = await pageReading("news", null)
+  if (read.ok && !read.value)
+    return <NewsView data={null} notice={NOT_INCLUDED} />
+  const reading = (read.ok && read.value) || { state: "unreachable" as const }
   const setup = <SetupStatus only={NEEDS} />
   if (reading.state === "ready")
     return <NewsView data={reading.page} setup={setup} />
+  const missing = await pageReading("missing", NEEDS)
   return (
     <NewsView
       data={null}
-      notice={newsNotice(reading.state, missingSettings(process.env, NEEDS))}
+      notice={newsNotice(reading.state, missing.ok ? missing.value : [])}
       setup={setup}
     />
   )

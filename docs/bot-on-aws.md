@@ -86,6 +86,24 @@ Real orders go to the main account at Kalshi until another one is picked on the 
 `docs/bot.md`, "A subaccount of its own". `/ktrader/bot/KALSHI_TRADE_SUBACCOUNT` names another one
 to begin with. It is not needed.
 
+When the web app keeps its documents in an S3 bucket (`DOCUMENTS_BUCKET` in
+`docs/architecture.md`), make `/ktrader/bot/DOCUMENTS_BUCKET` with the bucket's name. The
+bot then reads and writes there from its next start on, and
+`/ktrader/bot/BLOB_READ_WRITE_TOKEN` is not needed. Before you make it:
+
+- The bucket is in the server's region, and every document has been copied into it while
+  neither the bot nor the web app wrote. Both change over together.
+- The bot's version knows the bucket. An older one refuses to start with this parameter,
+  so that it never trades by the old books.
+- The role of the server may use the bucket, and the container reaches that role.
+  `stack.yaml` keeps the container away from it with `HttpPutResponseHopLimit: 1`, and
+  gives the role no bucket. So set the limit to 2 and give the role that one bucket.
+
+A Postgres of our own has a certificate of a private authority. Put that certificate, never
+its key, into `/ktrader/bot/DATABASE_CA` as PEM, together with the new
+`/ktrader/bot/DATABASE_URL`. The bot then trusts that authority alone, and only under the name
+in the address. A version from before this setting refuses the certificate and does not start.
+
 ### 2. The server
 
 From the root of the repository, with `main` pushed:
@@ -323,7 +341,7 @@ messages: the Bot page shows how they are. Each message names the bot.
 | the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
 | an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
-| what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| what the bots have learned is old or gone                     | Nothing was learned for a day and a half, or no finished market has taught anything for one day. The bots trade on. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
 | the bot's server learns in place of the web app               | The minute job has learned nothing for a day and a half, or the nights job missed two nights. The server does it. Needs no parameter   | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the web app learns again                                      | Its jobs have learned by themselves what the server did for them. The nights job shows that after the next midnight UTC                | Nothing                                                                                             |
