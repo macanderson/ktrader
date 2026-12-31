@@ -4,6 +4,7 @@
  * Bitcoin and on the euro and another on Bitcoin alone. Before that it traded a series that
  * the list of series does not have.
  */
+import { CAPABILITIES } from "@ktrader/capabilities/registry"
 import type { SignalEntry, SignalLine } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { orderPrefix, type SetPlan } from "@ktrader/core/plan-legs"
@@ -78,6 +79,31 @@ const BOUGHT = [
   // A strategy that the plan of its run does not name.
   ["before", "z", BITCOIN, 200, 2_900, 30_001, "yes"],
 ] as const
+/** Profit and fees that the bot booked for all contracts of a run, in micro-dollars. */
+const BOOKED: Readonly<Record<string, { pnl: number; fees: number }>> = {
+  now: { pnl: 53_000_019, fees: 320_031 },
+  before: { pnl: -7_000_023, fees: 160_018 },
+}
+
+const signal = (
+  ticker: string,
+  order: Extract<SignalLine, { kind: "signal" }>["order"] = null
+): SignalLine => ({
+  ...{ kind: "signal", ts: NOW - HOUR, runId: "now", ticker, side: "yes" },
+  ...{ closeTs: NOW, reason: "Cheap", book: null, model: 0.6, blended: 0.6 },
+  quote: { ts: NOW - HOUR, bid: 5_200, bidQty: 100, ask: 5_400, askQty: 100 },
+  ...{ index: null, order, refused: order ? null : "Held back." },
+})
+const ended = (of: number, filledQty = 0): SignalLine => ({
+  ...{ kind: "order", ts: NOW - HOUR, signal: of, clientId: "x", filledQty },
+  ...{ status: filledQty > 0 ? "filled" : "canceled", error: null },
+})
+const chained = (lines: readonly SignalLine[]): SignalEntry[] => {
+  const entries: SignalEntry[] = []
+  for (const line of lines)
+    entries.push(chainSignal(entries.at(-1) ?? NO_SIGNALS, line))
+  return entries
+}
 
 let database: TestDatabase
 let asker: Asker
@@ -120,7 +146,7 @@ beforeAll(async () => {
     )
     await saveBotHistory(database.db, PAPER, {
       run: run({
-        ...{ id, mode: "paper", plan: PLAN, updatedTs: NOW },
+        ...{ id, mode: "paper", plan: PLAN, updatedTs: NOW, ...BOOKED[id] },
         startedTs: id === "now" ? NOW - HOUR : NOW - 30 * HOUR,
       }),
       orders: own.map(({ clientId, ticker, n, rest: [qty, price, fees] }) =>
@@ -169,20 +195,11 @@ beforeAll(async () => {
       recordedTs: NOW,
     }))
   )
-  const entries: SignalEntry[] = []
-  const signal = (ticker: string): SignalLine => ({
-    ...{ kind: "signal", ts: NOW - HOUR, runId: "now", ticker, side: "yes" },
-    ...{ closeTs: NOW, reason: "Cheap", book: null, model: 0.6, blended: 0.6 },
-    quote: { ts: NOW - HOUR, bid: 5_200, bidQty: 100, ask: 5_400, askQty: 100 },
-    ...{ index: null, order: null, refused: "Held back." },
-  })
-  const ended = (of: number): SignalLine => ({
-    ...{ kind: "order", ts: NOW - HOUR, signal: of, clientId: "x" },
-    ...{ status: "canceled", filledQty: 0, error: null },
-  })
-  for (const line of [signal(BITCOIN), signal(EURO), ended(1), ended(2)])
-    entries.push(chainSignal(entries.at(-1) ?? NO_SIGNALS, line))
-  await appendSignals(tools.store, PAPER, entries)
+  await appendSignals(
+    tools.store,
+    PAPER,
+    chained([signal(BITCOIN), signal(EURO), ended(1), ended(2)])
+  )
   for (const ticker of [BITCOIN, EURO])
     await saveOwnTrade(tools.store, PAPER, {
       ...{ ticker, side: "yes", price: 5_000, ts: NOW },
@@ -222,7 +239,11 @@ interface Status {
   bot: { positions: { ticker: string }[]; openOrders: { ticker: string }[] }
 }
 interface History {
-  orders: { orders: { ticker: string }[]; profitNowDollars: number }
+  orders: {
+    orders: { ticker: string }[]
+    profitNowDollars: number
+    runs: { id: string; profitDollars: number; feesDollars: number }[]
+  }
   record: Contracts & {
     newestRun: Sums
     runs: {
@@ -234,13 +255,17 @@ interface History {
       profitDollars: number
     }[]
   }
-  signals: { title: string; line: number }[]
+  signals: { title: string; detail: string; line: number }[]
   olderLine: number | null
   pricesYouNoted: { ticker: string }[]
 }
 
-async function read<T>(name: string, choice: object): Promise<T> {
-  const answer = await invoke(name, { bot: "paper", ...choice }, asker)
+async function read<T>(
+  name: string,
+  choice: object,
+  from: Asker = asker
+): Promise<T> {
+  const answer = await invoke(name, { bot: "paper", ...choice }, from)
   if (!answer.ok) throw new Error(answer.refusal.error)
   if (answer.value.kind !== "done") throw new Error("It asked first.")
   return answer.value.value as T
@@ -253,6 +278,15 @@ const total = <T>(list: readonly T[], of: (one: T) => number): number =>
   list.reduce((sum, one) => sum + of(one), 0)
 
 describe("a bot's trades for a choice of contracts", () => {
+  it("counts no trade, order or run of another bot on the list", async () => {
+    const { allRuns, runs } = (await historyOf()).record
+    expect(allRuns.orders.sent).toBe(BOUGHT.length)
+    expect(allRuns.trades).toMatchObject({ settled: 4, waitingForResult: 1 })
+    expect(runs.map(({ id }) => id)).toEqual(["now", "before"])
+    const { tradesByContract } = await statusOf({ asset: "BTC" })
+    expect(tradesByContract.allRuns.trades.waitingForResult).toBe(0)
+  })
+
   it("has a row for each strategy on each series, and they add up to the whole", async () => {
     const { rows, allRuns, contracts, everyContract } = (await statusOf())
       .tradesByContract
@@ -368,6 +402,47 @@ describe("a bot's trades for a choice of contracts", () => {
     expect(await linesOf(3)).toEqual({ lines: [1], olderLine: null })
   })
 
+  it("keeps what became of an order whose signal is the last line of the page before", async () => {
+    // An answer has 40 lines. So of these 60 the newest begins with line 21, a fill of the signal in line 20.
+    const order = {
+      ...{ clientId: "x", book: "bid", price: 5_500, qty: 100 },
+      expiresTs: null,
+    } as const
+    const filled: SignalLine = {
+      ...{ kind: "fill", ts: NOW - HOUR, fillTs: NOW - HOUR, signal: 20 },
+      ...{ clientId: "x", price: 5_500, qty: 100, fee: 0, maker: false },
+    }
+    const lines = Array.from({ length: 60 }, () => signal(EURO))
+    lines.splice(19, 3, signal(BITCOIN, order), filled, ended(20, 100))
+    const entries = chained(lines)
+    const tools = testTools()
+    await appendSignals(tools.store, PAPER, entries)
+    await writeBotStatus(tools.store, PAPER, {
+      ...botStatus("paper"),
+      signals: { seq: 60, hash: entries.at(-1)?.hash ?? "" },
+    })
+    const pageOfLog = async (choice: object) => {
+      const from = { ...asker, tools }
+      const answer = await read<History>("bot_history", choice, from)
+      const { signals, olderLine } = answer
+      return { signals, lines: signals.map(({ line }) => line), olderLine }
+    }
+    const newest = await pageOfLog({ asset: "BTC" })
+    expect(newest).toMatchObject({ lines: [22, 21], olderLine: 21 })
+    const before = await pageOfLog({ asset: "BTC", beforeLine: 21 })
+    expect(before).toMatchObject({ lines: [20], olderLine: null })
+    // The fill on the page after it says what the signal cost.
+    expect(before.signals[0]?.detail).toContain("It paid 55.0¢ a contract")
+
+    // The choices together have every line of the page, and each of them once.
+    const of = await Promise.all(
+      ["BTC", "EURUSD"].map((asset) => pageOfLog({ asset }))
+    )
+    expect(of.flatMap((one) => one.lines).sort((a, b) => b - a)).toEqual(
+      (await pageOfLog({})).lines
+    )
+  })
+
   it("shows each run with its own profit, and draws only the run that is asked for", async () => {
     // Both runs bought Bitcoin's contracts.
     const first = 300 * 3_900 - 70_013
@@ -406,6 +481,28 @@ describe("a bot's trades for a choice of contracts", () => {
       { ts: NOW - 30 * HOUR, pnl: 0 },
       { ts: half, pnl: before },
     ])
+  })
+
+  it("lists whole runs beside the orders whatever is chosen, and tells an agent so", async () => {
+    const booked = (id: string) => ({
+      profitDollars: (BOOKED[id]?.pnl ?? NaN) / 1e6,
+      feesDollars: (BOOKED[id]?.fees ?? NaN) / 1e6,
+    })
+    const { orders, record } = await historyOf({ asset: "EURUSD" })
+    expect(orders.runs).toEqual((await historyOf()).orders.runs)
+    expect(orders.runs).toMatchObject([
+      { id: "now", ...booked("now") },
+      { id: "before", ...booked("before") },
+    ])
+    // The same run in the record: what the euro alone made in it.
+    expect(record.runs.find(({ id }) => id === "now")?.profitDollars).toBe(
+      (500 * 5_900 - 110_011) / 1e6
+    )
+    const { description } = CAPABILITIES.bot_history
+    expect(description).toContain(
+      "orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each."
+    )
+    expect(description).not.toContain("all but")
   })
 
   it.each([

@@ -272,7 +272,10 @@ export type OrderHistory =
   | { state: "unreachable" }
   | {
       state: "ready"
-      /** Newest first. */
+      /**
+       * Newest first, and always whole: profit and fees are of every contract of the run,
+       * whatever was chosen. What the chosen ones made in a run is in `TradeRecord.runs`.
+       */
       runs: RunView[]
       /** The run whose orders are listed. Null when there is no run yet. */
       runId: string | null
