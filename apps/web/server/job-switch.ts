@@ -14,6 +14,12 @@ export const RECORDERS_JOBS: readonly JobName[] = ["record", "pack"]
 
 type Settings = Readonly<Record<string, string | undefined>>
 
+/** The jobs that nobody writes down as runs any more, for `/api/jobs/health`. */
+export const jobsElsewhere = (
+  env: Settings = process.env
+): readonly JobName[] =>
+  env.KTRADER_JOBS?.trim() === "on" ? RECORDERS_JOBS : []
+
 /** Why this server does not run the job. Null when it does. */
 export function whyNotHere(
   job: string,

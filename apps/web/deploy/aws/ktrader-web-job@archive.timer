@@ -1,0 +1,11 @@
+# 43 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
+
+[Unit]
+Description=ktrader scheduled job archive, on time
+
+[Timer]
+OnCalendar=*:43:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -21,6 +21,7 @@ only check the secret, call the job, log one line and answer with its report.
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
+On our own server systemd's timers start them: `docs/web-on-aws.md`.
 
 ## What every job has in common
 
@@ -28,6 +29,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   comparison takes the same time whatever was sent. A wrong or missing secret gets
   `401`. When `CRON_SECRET` is not set, everybody gets `503` and a sentence that
   says what to do. Nothing is read before the check.
+- **The switch.** With `KTRADER_JOBS` set, a server runs no job, or with `on` all but record
+  and pack (`apps/web/server/job-switch.ts`). A job that is switched off answers `503` with the
+  reason `not_here`, reads nothing and leaves no trace.
 - **The report.** Every job answers with a small JSON report, `200` when it went well:
 
   ```ts
@@ -772,6 +776,7 @@ Notes for whoever wires a page:
 | Variable                                  | Needed for                                             |
 | ----------------------------------------- | ------------------------------------------------------ |
 | `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set    |
+| `KTRADER_JOBS`                            | Which jobs this server runs. All when not set          |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                               |
 | `DATABASE_URL`                            | The permanent journal                                  |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set        |
