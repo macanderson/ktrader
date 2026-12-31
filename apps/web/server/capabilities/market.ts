@@ -3,7 +3,6 @@ import { endingOf, type ParentOrder } from "@ktrader/core"
 import type { TierTotal } from "@ktrader/db"
 import {
   BITCOIN,
-  BITCOIN_15M,
   BITCOIN_HOURLY,
   coinOf,
   UPDOWN_SERIES,
@@ -103,12 +102,11 @@ export const marketReaders: Pick<
         "Hourly contracts are followed for Bitcoin only. Ask for updown."
       )
     // `eventsAround` leaves out the hourly events that close later than the next one or two.
-    const around =
-      "hourly" in asked
-        ? nextEvents(asked.hourly, now, HOURS_AHEAD)
-        : eventsAround(now, asked.of).filter(
-            ({ series }) => series === asked.of.series
-          )
+    const around = asked.hourly
+      ? nextEvents(asked.hourly, now, HOURS_AHEAD)
+      : eventsAround(now, asked.of).filter(
+          ({ series }) => series === asked.of.series
+        )
     const open = around
       .filter(({ openTs, closeTs }) => openTs <= now && closeTs > now)
       .sort((a, b) => a.closeTs - b.closeTs)

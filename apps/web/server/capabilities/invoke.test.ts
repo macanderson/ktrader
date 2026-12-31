@@ -452,7 +452,8 @@ describe("every capability", () => {
 
   it("reads what a contract paid that was settled between yes and no", async () => {
     const ticker = "KXBTC15M-26DEC281430-30"
-    const quote = { ts: NOW, bid: null, bidQty: 0, ask: null, askQty: 0 }
+    const sides = { bid: null, bidQty: 0, ask: null, askQty: 0 }
+    const quote = { ...sides, ticker, ts: NOW, last: null }
     const spec = market({ ticker, status: "settled", payout: 5_000 })
     vi.spyOn(tools.rest, "markets").mockResolvedValue([
       { spec, quote, volume: 0, openInterest: 0 },
