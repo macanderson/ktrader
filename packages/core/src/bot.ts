@@ -1283,6 +1283,8 @@ export type SignalLine =
       minuteAgeMs?: number
       /** Midnight UTC of the night whose numbers gave these odds. Left out where the rule goes by the usual numbers. */
       nightTs?: number
+      /** Until when the markets had closed from which the trust behind `blended` was learned. Left out where nothing was learned from odds like these, and by an older bot. */
+      through?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

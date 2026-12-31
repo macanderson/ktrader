@@ -465,6 +465,11 @@ export async function runBot(
         settings: { bankroll: DEFAULT_MONEY.bankroll, risk: "standard" },
       },
     })
+    /** How far the trust had learned that the engine has right now. */
+    const learnedThrough: Record<"usual" | "nightly", Learning["through"]> = {
+      usual: {},
+      nightly: {},
+    }
     const learnedProblem = learnedNews()
     const readNightly = createNightlyReader(store)
     const tellOfInputs = {
@@ -529,6 +534,7 @@ export async function runBot(
           readLearning(store).then((learning) => {
             got.learning = learning
             desk.update({ learned: learning.learned })
+            learnedThrough.usual = learning.through
             return learnedProblem(learning, traded(), now)
           })
         ),
@@ -539,6 +545,7 @@ export async function runBot(
             (reading) => {
               got.nightly = reading
               desk.update({ nightly: reading.numbers })
+              learnedThrough.nightly = reading.through
               return nightNews(reading, traded("nightly"), now, onNight())
             },
             (error: unknown) => {
@@ -648,6 +655,8 @@ export async function runBot(
         shiftEndsTs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
         engine: { view: desk.viewDespiteProblem },
+        learnedThrough: (series, numbers) =>
+          learnedThrough[numbers ?? "usual"][series],
         seriesProblem: (series, now) =>
           crew.seriesTaken(bot, series) ?? desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.

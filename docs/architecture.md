@@ -564,7 +564,7 @@ in `docs/jobs.md`), so the trust grows for some days after it has begun.
 `trust/nightly/earlier/<series>.json` keeps what they taught. Bot and server read nights and
 trust through `createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
 `jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
-line names the night behind its odds (`nightTs`). Without a night, or without a trust in
+line names the night behind its odds (`nightTs`) and how far their trust had learned (`through`). Without a night, or without a trust in
 its odds where the rule needs one, the fixed numbers would stand in, on which no such rule
 was tested. So the bot takes the odds away (`apps/bot/src/nights.ts`), and the rule buys
 nothing until they are there. With a night that is old the bot trades on.

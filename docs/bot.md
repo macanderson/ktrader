@@ -573,7 +573,8 @@ night alone (`seriesOnNight` in `apps/bot/src/inputs.ts`). `nights` names the se
 null, and `problem` says so when no strategy of the run can buy. The others go on. When
 the newest night is more than a day and a half old, the bot trades on with it, writes its
 age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
-signal line names its night, `nightTs`.
+signal line names its night, `nightTs`, and until when the trust in its odds had learned,
+`through`. A line of the usual numbers has `through` alone.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
 number for each thing that can come of a turn: bought, or the reason why not. A ladder
@@ -1066,15 +1067,15 @@ without gaps. `prev` is the hash of the line before, 64 zeros for the first.
 fixed order. So a line cannot be changed, removed or moved without breaking
 every line after it.
 
-| Line     | Written                                             | Holds                                                                                             |
-| -------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                             |
-| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how late the index was, the order |
-| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                   |
-| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                             |
-| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                  |
-| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                   |
-| `stop`   | when a run ends                                     | the reason and a sentence                                                                         |
+| Line     | Written                                             | Holds                                                                                                                              |
+| -------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                                                              |
+| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how far their trust had learned, how late the index was, the order |
+| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                                                    |
+| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                                                              |
+| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                                                   |
+| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                                                    |
+| `stop`   | when a run ends                                     | the reason and a sentence                                                                                                          |
 
 A `fill` line can come after the `order` line of its order, when the exchange tells
 of a trade late. A quote more than five seconds older than its moment is not written
