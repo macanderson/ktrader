@@ -210,7 +210,7 @@ export interface BotReading {
   release: BotRelease | null
 }
 
-/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+/** The newest nightly test of one of our setups: one new account that trades all of it. */
 export type SetupTest =
   | {
       /** How many days of prices it had, with the first open and the last close of them. */
@@ -272,7 +272,10 @@ export type OrderHistory =
   | { state: "unreachable" }
   | {
       state: "ready"
-      /** Newest first. */
+      /**
+       * Newest first, and always whole: profit and fees are of every contract of the run,
+       * whatever was chosen. What the chosen ones made in a run is in `TradeRecord.runs`.
+       */
       runs: RunView[]
       /** The run whose orders are listed. Null when there is no run yet. */
       runId: string | null
@@ -338,8 +341,6 @@ export type TradeRecord =
       every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
-      /** True when there are more trades than were read, so the oldest are left out. */
-      isCut: boolean
     }
 
 export type CommandList =

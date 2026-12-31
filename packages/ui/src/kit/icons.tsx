@@ -21,20 +21,15 @@ function Frame({ children, ...props }: React.SVGProps<SVGSVGElement>) {
   )
 }
 
-export function NowIcon(props: React.SVGProps<SVGSVGElement>) {
+export function HomeIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <Frame {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path fill="currentColor" stroke="none" d="M7.6 16L14 8h2.8L10.4 16Z" />
-    </Frame>
-  )
-}
-
-export function LevelsIcon(props: React.SVGProps<SVGSVGElement>) {
-  return (
-    <Frame {...props}>
-      <path d="M3 5h18M3 19h18M3 12h3.5M17.5 12H21" />
-      <path fill="currentColor" stroke="none" d="M7.9 15L12.7 9h3.4L11.3 15Z" />
+      <path d="M2.500 11.500 12 3.500l9.500 8M5 10v11h14V10" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M8.6 18.5L13.4 12.5h2.6L11.2 18.5Z"
+      />
     </Frame>
   )
 }

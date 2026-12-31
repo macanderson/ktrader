@@ -4,9 +4,9 @@
  * (`series-rows.ts`), so a new row there shows up wherever this is asked. Safe in
  * the browser.
  *
- * Every ticker gets an answer. The class and the kind of a series that is not in the
- * list are "Unknown", and its asset keeps the ticker for a name. So its trades still
- * count, the parts of a sum still make the whole, and none is taken for Bitcoin's.
+ * Every ticker gets an answer. A series that is not in the list is of the class
+ * "Other" and keeps its ticker as the name of its asset, so that its trades still
+ * count and the parts of a sum still make the whole.
  */
 import { seriesOf } from "./coins"
 import { ASSETS, CLASSES, COINS, KALSHI_SERIES } from "./series-rows"
@@ -30,7 +30,7 @@ export interface SeriesFacts {
 }
 
 /** The class and the kind of a series that is not in the list. */
-export const UNKNOWN: Named = { id: "unknown", name: "Unknown" }
+export const OTHER: Named = { id: "other", name: "Other" }
 
 const LENGTHS: Readonly<Record<number, string>> = {
   60: "Hourly",
@@ -50,10 +50,17 @@ const kindOf = ({ kind, minutes }: KalshiSeries): Named => ({
 
 const CLASS_OF = new Map<ClassId, Named>(CLASSES.map((one) => [one.id, one]))
 
+/** Almost every row of `COINS` is a coin, so one that is not says its class. */
 const ASSET_OF = new Map<string, Pick<SeriesFacts, "class" | "asset">>(
-  [...COINS, ...ASSETS].map(({ id, name, class: of }) => [
+  [
+    ...COINS.map(({ id, name, class: of = "crypto" }) => ({
+      ...{ id, name },
+      class: of,
+    })),
+    ...ASSETS,
+  ].map(({ id, name, class: of }) => [
     id,
-    { asset: { id, name }, class: CLASS_OF.get(of) ?? UNKNOWN },
+    { asset: { id, name }, class: CLASS_OF.get(of) ?? OTHER },
   ])
 )
 
@@ -75,9 +82,9 @@ export function factsOf(ticker: string): SeriesFacts {
   return (
     FACTS.get(series) ?? {
       series,
-      class: UNKNOWN,
+      class: OTHER,
       asset: { id: series, name: series },
-      kind: UNKNOWN,
+      kind: OTHER,
     }
   )
 }

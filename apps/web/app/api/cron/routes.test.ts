@@ -8,9 +8,10 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/scores
- * 7. /api/cron/candidates
- * 8. /api/cron/watch
- * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 7. /api/cron/track
+ * 8. /api/cron/candidates
+ * 9. /api/cron/watch
+ * 10. /api/cron/history, /api/cron/archive and /api/cron/nights
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -32,6 +33,7 @@ import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { TrackDid } from "@ktrader/live/jobs/track"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
@@ -70,6 +72,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
+  track: () => import("./track/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
 }
@@ -283,6 +286,16 @@ describe("GET /api/cron/scores", () => {
   })
 })
 
+describe("GET /api/cron/track", () => {
+  it("does without a database, and says so", async () => {
+    connect(blobLike())
+    const { status, report } = await call<TrackDid>("track")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", lines: 0 })
+  })
+})
+
 describe("GET /api/cron/candidates", () => {
   it("has nothing to judge while no candidate is written down", async () => {
     const store = blobLike()
@@ -447,6 +460,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "archive",
       "nights",
       "scores",
+      "track",
       "watch",
       "candidates",
     ]) {
@@ -455,6 +469,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | ArchiveDid
         | NightsDid
         | ScoreStrategiesDid
+        | TrackDid
         | WatchDid
         | CandidatesDid
       >(job)

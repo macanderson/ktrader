@@ -5,9 +5,11 @@ import {
   DirectionMark,
 } from "@ktrader/ui/kit/direction"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
+  betweenDollars,
   dayOfYear,
   dollars,
   percent,
@@ -121,22 +123,33 @@ export function MoneyTiles({ account }: { account: AccountResult }) {
   )
 }
 
-/** How sure the end is, how the stakes followed the measured edge, and what came between the rule and the money. */
+/** How sure the end is. How the stakes followed the measured edge, and what came between the rule and the money, stand behind the icon. */
 export function MoneyNotes({ account }: { account: AccountResult }) {
-  const edge = edgeWords(account)
-  const notes = [...(edge === null ? [] : [edge]), ...limitsWords(account)]
-  return (
-    <div className="grid max-w-[70ch] gap-2 text-ui">
-      <p>
-        {account.trades === 0
-          ? "The rule traded, but with these sizes the account never did. Pick another size of each trade to see what the rule makes of this money."
-          : rangeWords(account.range, account.tradingDays)}
+  const { range, tradingDays, trades } = account
+  if (trades === 0)
+    return (
+      <p className="max-w-[70ch] text-ui">
+        The rule traded, but with these sizes the account never did. Pick
+        another size of each trade to see what the rule makes of this money.
       </p>
-      {notes.map((text) => (
-        <p key={text} className="text-muted-foreground">
-          {text}
-        </p>
-      ))}
+    )
+  const edge = edgeWords(account)
+  return (
+    <div className="flex items-center gap-1 text-ui">
+      <p>
+        {range
+          ? `9 of 10 replays ended ${betweenDollars(range.low, range.high)}`
+          : "Too few days to say how sure this is"}
+      </p>
+      <Explain about="how sure the end is" isLong>
+        {[
+          rangeWords(range, tradingDays),
+          ...(edge === null ? [] : [edge]),
+          ...limitsWords(account),
+        ].map((text) => (
+          <p key={text}>{text}</p>
+        ))}
+      </Explain>
     </div>
   )
 }
@@ -197,7 +210,8 @@ export function MoneyOverTime({
     <>
       <Panel
         title={label}
-        description={`${period}. The dashed line is the ${plainDollars(settings.start)} it started with.`}
+        fact={period}
+        explain={`The dashed line is the ${plainDollars(settings.start)} that it started with.`}
       >
         <EquityChart
           label={label}
@@ -209,7 +223,10 @@ export function MoneyOverTime({
         />
       </Panel>
       {byMonth.length > 0 && (
-        <Panel title="Month by month" description="After fees">
+        <Panel
+          title="Month by month"
+          explain="What the account made in each month, after fees."
+        >
           <DataTable
             caption="The account month by month"
             columns={MONTH_COLUMNS}

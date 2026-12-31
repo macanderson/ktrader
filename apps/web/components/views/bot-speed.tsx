@@ -27,7 +27,10 @@ export function SpeedPanel({
     return measured ? [{ key, ...speedName(key), ...measured }] : []
   })
   return (
-    <Panel title="How fast it is" description="The last 24 hours">
+    <Panel
+      title="How fast it is"
+      explain="How old the numbers were when the bot decided, and how long its orders took, over the last 24 hours."
+    >
       {clock && <p className="mb-4 max-w-[80ch] text-ui">{clock}</p>}
       {speed === undefined || rows.length === 0 ? (
         <EmptyState

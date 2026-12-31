@@ -5,7 +5,8 @@ import { accountValue } from "@ktrader/core/money"
 import type { Accounts, AccountTotal, BotReading } from "./api"
 import { strategyNow } from "./words"
 
-function totalOf({
+/** What one account is worth, and since when that is known. */
+export function totalOf({
   side,
   status,
   statusUnreachable,

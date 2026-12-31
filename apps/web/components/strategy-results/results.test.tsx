@@ -27,6 +27,8 @@ const stats = (net: number, pnl: number): BacktestStats => ({
 /** Followed on two coins. The paper bot traded it on the first one. */
 const row: StrategyRow = {
   ref: "version:learned-odds@2",
+  title: "Learned odds 2: every minute",
+  isOffered: true,
   name: "Every minute",
   note: null,
   rule: EVERY_MINUTE,
@@ -67,6 +69,7 @@ const row: StrategyRow = {
   backtested: null,
   assigned: ["paper"],
   trading: [],
+  duty: [],
   stakes: [],
 }
 

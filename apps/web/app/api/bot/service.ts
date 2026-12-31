@@ -236,8 +236,7 @@ export const ORDERS_AT_ONCE = 100
 const NEWEST_RUNS = 20
 /** Runs whose plans say which strategy made a trade. */
 const MOST_RUNS = 500
-/** Markets that the record counts, one for each strategy of a run that traded it, and how many of them are listed. */
-export const MOST_TRADES = 5_000
+/** Trades that the record lists. It counts every one. */
 export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
@@ -457,9 +456,7 @@ async function curveOf(
   choice: ContractChoice
 ): Promise<EquityPoint[]> {
   const noted = await readNoted(store)
-  const tallies = await listTradeTallies(db, viewer, mode, MOST_TRADES, noted, {
-    run: id,
-  })
+  const tallies = await listTradeTallies(db, viewer, mode, { runId: id, noted })
   const trades = tallies
     .filter(({ ticker }) => isChosen(choice, ticker))
     .map(tradeOf)
@@ -474,7 +471,7 @@ async function seriesIn(
   choice: ContractChoice
 ): Promise<string[] | undefined> {
   if (isEveryContract(choice)) return undefined
-  const tallies = await listOrderTallies(db, viewer, mode, { run: id })
+  const tallies = await listOrderTallies(db, viewer, mode, { runId: id })
   return tallies.flatMap(({ series }) =>
     isChosen(choice, series) ? [series] : []
   )
@@ -595,11 +592,11 @@ export async function readRecord(
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
     const noted = await readNoted(store)
-    const bot = botIdOf(viewer)
+    const botId = botIdOf(viewer)
     const [{ rows: runs }, tallies, orders, { control }] = await Promise.all([
-      listRuns(db, viewer, { limit: MOST_RUNS, modes: [mode], botId: bot }),
-      listLegTallies(db, viewer, mode, MOST_TRADES, noted, { bot }),
-      listOrderTallies(db, viewer, mode, { bot }),
+      listRuns(db, viewer, { limit: MOST_RUNS, modes: [mode], botId }),
+      listLegTallies(db, viewer, mode, { botId, noted }),
+      listOrderTallies(db, viewer, mode, { botId }),
       readBotControl(store, viewer, unread("reading the bot's commands")),
     ])
     const isWhole = isEveryContract(choice)
@@ -659,7 +656,6 @@ export async function readRecord(
           pnl,
         }
       }),
-      isCut: tallies.length === MOST_TRADES,
     }
   } catch (error) {
     logError("reading the bot's record", error)

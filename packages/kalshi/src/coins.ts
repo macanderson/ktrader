@@ -63,10 +63,7 @@ const fits = ({ tradingHours }: Coin, minutes: number): boolean =>
     .flat()
     .some(([from, to]) => (Math.ceil(from / minutes) + 1) * minutes <= to)
 
-/**
- * Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one
- * first. Only a followed coin's: nothing here reads the price of any other asset.
- */
+/** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
 export const UPDOWN_SERIES: readonly UpDownSeries[] = KALSHI_SERIES.flatMap(
   ({ series, asset, kind, minutes, title, tested = false }) => {
     need(
@@ -74,7 +71,7 @@ export const UPDOWN_SERIES: readonly UpDownSeries[] = KALSHI_SERIES.flatMap(
       `asset ${asset}, which ${series} names`
     )
     const coin = BY_ID.get(asset)
-    if (coin === undefined || kind !== "updown") return []
+    if (!coin || kind !== "updown") return []
     if (!fits(coin, minutes))
       throw new Error(
         `The trading hours of ${coin.name} in series-rows.ts have no room for a contract of ${series}.`

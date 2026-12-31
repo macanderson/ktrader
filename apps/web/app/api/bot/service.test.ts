@@ -174,7 +174,7 @@ const REAL_BOT = {
 /** A bot that says which paper account it trades with, as the paper run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0, paperRecord: null }
 const START: BotCommand = { kind: "paper_run", starts: true }
-/** The button of "Our best setup". */
+/** The button of a setup. */
 const OVER = {
   kind: "start_over",
   strategy: "version:learned-odds@5",
@@ -1497,12 +1497,10 @@ describe("a command", () => {
         grows: true,
       }
       await writeBotStatus(tools.store, owner, newest)
-      // What the card "Our best setup" sends for it.
-      const command = setupWords(
-        valueOf(await readBot(tools)),
-        NOW,
-        {}
-      )?.choices.find((choice) => choice.name === name)?.command
+      // What the button of a setup sends for it.
+      const command = setupWords(valueOf(await readBot(tools)), NOW, {}, [
+        setup,
+      ])?.choices.find((choice) => choice.name === name)?.command
       const plan = planOfSetup(setup, newest)?.plan
       if (!command || !plan) throw new Error("The card does not offer it.")
       const { reading, commands } = valueOf(await sendCommand(tools, command))
@@ -1522,8 +1520,9 @@ describe("a command", () => {
       })
       // It is on now, so there is nothing to start.
       expect(
-        setupWords(reading, NOW, {})?.choices.find(({ has }) => has !== null)
-          ?.name
+        setupWords(reading, NOW, {}, [setup])?.choices.find(
+          ({ has }) => has !== null
+        )?.name
       ).toBe(name)
     }
   )
@@ -1559,11 +1558,12 @@ describe("a command", () => {
         const { control: before } = await readBotControl(tools.store, REAL)
         expect(before.enabled).toBe(isOn)
         tools.clock.now += MINUTE
-        // What the card "Our best setup" sends for it.
+        // What the button of a setup sends for it.
         const command = setupWords(
           valueOf(await readBot(tools)),
           tools.clock.now,
-          {}
+          {},
+          [setup]
         )?.choices.find((choice) => choice.name === name)?.command
         const plan = planOfSetup(setup, newest)?.plan
         if (!command || !plan) throw new Error("The card does not offer it.")
@@ -1583,8 +1583,8 @@ describe("a command", () => {
           "missing"
         )
         expect(
-          setupWords(reading, now, {})?.choices.flatMap(({ has, name }) =>
-            has === null ? [] : [[name, has]]
+          setupWords(reading, now, {}, [setup])?.choices.flatMap(
+            ({ has, name }) => (has === null ? [] : [[name, has]])
           )
         ).toEqual([
           [
@@ -2681,7 +2681,6 @@ describe("the history", () => {
           },
           { id: "run-0", stopReason: "expired", markets: 0, sent: 1 },
         ],
-        isCut: false,
       })
       if (first.state !== "ready") throw new Error("No orders were read.")
       expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])

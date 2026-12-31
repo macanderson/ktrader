@@ -6,6 +6,7 @@ import type {
   Rule,
   TrialRecord,
 } from "@ktrader/core"
+import type { RunMoney } from "@ktrader/core/account"
 import { describeRule, ruleInWords } from "@ktrader/core/rules/describe"
 import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -18,6 +19,7 @@ import {
 } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
@@ -52,10 +54,9 @@ import {
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { KScoresView } from "@/components/strategy-results/k-scores"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
-import type { RunMoney } from "@ktrader/core/account"
 import { missingCount, missingWords } from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
 import {
@@ -181,7 +182,11 @@ export function BacktestView({
       {lock}
       <Panel
         title="Rules tried"
-        description={`Every run counts, because the more are tried, the easier it is to get lucky.${tried.count > LATEST_TRIALS ? ` The newest ${LATEST_TRIALS} of ${tried.count.toLocaleString("en-US")}:` : ""}`}
+        fact={
+          tried.count > LATEST_TRIALS &&
+          `The newest ${LATEST_TRIALS} of ${tried.count.toLocaleString("en-US")}`
+        }
+        explain="Every run counts, because the more are tried, the easier it is to get lucky."
       >
         <Trials trials={tried.list.slice(0, LATEST_TRIALS)} />
       </Panel>
@@ -226,7 +231,7 @@ export function BacktestView({
             {account ? (
               <MoneyOverTime account={account} period={period} />
             ) : (
-              <Panel title="Profit over time, after fees" description={period}>
+              <Panel title="Profit over time, after fees" fact={period}>
                 <div className="grid items-start gap-x-8 gap-y-5 @3xl/panel:grid-cols-[minmax(0,1fr)_17rem]">
                   <EquityChart points={result.equity} table={false} />
                   <EquityTable points={result.equity} />
@@ -357,6 +362,13 @@ function Verdict({
 }) {
   const { all, account, verdict, locked } = result
   const isSure = verdict === "promising" || verdict === "loses"
+  const leftOut = [
+    ...(!locked && hasLocked
+      ? ["The newest weeks are locked and not part of this."]
+      : []),
+    ...ignoredWords(result.ignored),
+    ...missingWords(missing),
+  ]
   return (
     <section
       aria-label="Result"
@@ -380,23 +392,25 @@ function Verdict({
             {BACKTEST_WORDS[verdict].title}
           </p>
           <p className="mt-1 max-w-[60ch]">{moneyMeaning(result, bar)}</p>
-          {(locked || hasLocked) && (
-            <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
-              {locked
-                ? "This was the one look at the locked weeks."
-                : "The newest weeks are locked and not part of this."}
-            </p>
-          )}
           {[
+            ...(locked ? ["This was the one look at the locked weeks."] : []),
             ...(fewerDays ? [fewerDays] : []),
-            ...ignoredWords(result.ignored),
-            ...missingWords(missing),
             ...(noMoney ? [noMoney] : []),
           ].map((text) => (
             <p key={text} className="mt-2 max-w-[60ch] text-ui">
               {text}
             </p>
           ))}
+          {leftOut.length > 0 && (
+            <div className="mt-2 flex items-center gap-1 text-ui text-muted-foreground">
+              <p>What this test leaves out</p>
+              <Explain about="what this test leaves out" isLong>
+                {leftOut.map((text) => (
+                  <p key={text}>{text}</p>
+                ))}
+              </Explain>
+            </div>
+          )}
         </div>
         {account && account.trades > 0 && <MoneyTiles account={account} />}
       </div>
@@ -455,7 +469,19 @@ function OneContract({
   return (
     <Panel
       title="On one contract"
-      description="The same whatever you start with, so rules can be compared by it"
+      explain={
+        <>
+          <p>
+            The same whatever you start with, so rules can be compared by it.
+          </p>
+          <p>
+            {bar
+              ? triesWords(all, bar, verdict)
+              : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
+          </p>
+          {bids !== null && <p>{bids}</p>}
+        </>
+      }
     >
       <StatRow>
         <StatTile
@@ -481,19 +507,9 @@ function OneContract({
         <StatTile
           label="Delay"
           value={delay(reaction.delayMs)}
-          note="Between the signal and the order"
+          explain="The time between the signal and the order."
         />
       </StatRow>
-      <p className="mt-5 max-w-[70ch] text-ui text-muted-foreground">
-        {bar
-          ? triesWords(all, bar, verdict)
-          : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
-      </p>
-      {bids !== null && (
-        <p className="mt-2 max-w-[70ch] text-ui text-muted-foreground">
-          {bids}
-        </p>
-      )}
     </Panel>
   )
 }
@@ -542,7 +558,7 @@ function Breakdown({ result }: { result: BacktestResult }) {
   return (
     <Panel
       title="Does it hold up?"
-      description="A real edge shows in most slices, not in one. The small numbers are where the average can lie, 95% sure."
+      explain="A real edge shows in most slices, not in one. The small numbers are where the average can lie, 95% sure."
     >
       <div className="grid gap-x-10 gap-y-8 @2xl/panel:grid-cols-2">
         {groups.map(({ title, slices }) => (
@@ -599,10 +615,9 @@ function Trades({ result: { trades, all } }: { result: BacktestResult }) {
   return (
     <Panel
       title="Trades"
-      description={
-        latest.length > 0
-          ? `The last ${latest.length} of ${all.trades.toLocaleString("en-US")}, at the size in the rule`
-          : undefined
+      fact={
+        latest.length > 0 &&
+        `The last ${latest.length} of ${all.trades.toLocaleString("en-US")}, at the size in the rule`
       }
     >
       {latest.length === 0 ? (
@@ -739,21 +754,19 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
   )
 }
 
-/** The strategy by its name where the rule is one, and always what the rule does. */
+/** The strategy by its name where the rule is one. A rule without a name is told by the start of what it does. The icon has the whole rule. */
 function TriedName({ rule }: { rule: Rule }) {
   const { title, version } = strategyOf(rule)
+  const does = describeRule(rule)
   return (
-    <>
-      {version && <p className="text-ui font-medium">{title}</p>}
-      <p
-        className={cn(
-          "leading-snug",
-          version ? "text-xs text-muted-foreground" : "text-ui"
-        )}
-      >
-        {describeRule(rule)}
-      </p>
-    </>
+    <div className="flex items-start gap-1">
+      {version ? (
+        <p className="text-ui font-medium">{title}</p>
+      ) : (
+        <p className="line-clamp-2 min-w-0 text-ui leading-snug">{does}</p>
+      )}
+      <Explain about={version ? title : "this rule"}>{does}</Explain>
+    </div>
   )
 }
 
@@ -761,7 +774,7 @@ export function BacktestHeader() {
   return (
     <PageHeader
       title="Backtest"
-      description="Try a rule on past contracts before it touches money."
+      explain="Try a rule on past contracts before it touches money."
     />
   )
 }

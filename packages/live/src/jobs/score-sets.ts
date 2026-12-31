@@ -1,5 +1,5 @@
 /**
- * Tests the sets of strategies that the card "Our best setup" starts in one account
+ * Tests the sets of strategies that a setup starts in one account
  * (`BEST_SETUPS`), as a bot trades them (`runSetBacktest`): the scores of its strategies
  * do not tell what a set makes. This is a part of the scores job: `score-strategies.ts`
  * runs it after the single strategies, under the same lease.
