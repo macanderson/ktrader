@@ -9,7 +9,7 @@ import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import { watchStateDocument } from "@ktrader/live/watch-state"
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 import { readAccount, saveAccount } from "./service"
 import type { SettingsTools } from "./service"
@@ -102,6 +102,7 @@ it.each([
 
 it("refuses what the plan does not include, before the database is opened", async () => {
   const openDb = () => Promise.reject(new Error("not to be opened"))
+  const warned = vi.spyOn(console, "warn").mockReturnValue()
   expect(
     await save({ bankroll: 2_500 * DOLLAR }, { viewer: member, openDb })
   ).toEqual({
@@ -112,6 +113,14 @@ it("refuses what the plan does not include, before the database is opened", asyn
       error: "Your plan does not include Bankroll.",
     },
   })
+  expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+    expect.objectContaining({
+      event: "request_refused",
+      reason: "not_allowed",
+      account: member.userId,
+    }),
+  ])
+  warned.mockRestore()
 })
 
 it("names what is locked and leaves its saved value out", async () => {

@@ -156,7 +156,11 @@ describe("the choice of the account at Kalshi", () => {
       "The bot still has orders, or contracts without a result, in the main account. You can pick another account once they have ended."
     )
     const page = drawn(shown)
-    expect(page).toContain("You can pick another account once they have ended.")
+    // In sight, and not behind the icon of a hint.
+    expect(page).toMatch(
+      /<p [^>]*>[^<]*You can pick another account once they have ended\.<\/p>/
+    )
+    expect(page).not.toContain('sr-only">The bot still has')
     expect(page).toMatch(/<select[^>]* disabled=""/)
     expect(page).not.toContain("Trade in this account")
   })

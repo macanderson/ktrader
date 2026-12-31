@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { contractUrl, eventUrl, seriesUrl, slugify } from "./links"
+import { KALSHI_SERIES } from "./series-rows"
 
 describe("contractUrl", () => {
   it.each([
@@ -30,6 +31,17 @@ describe("contractUrl", () => {
     ],
   ])("points at the exact contract of %s", (ticker, url) => {
     expect(contractUrl({ ticker })).toBe(url)
+  })
+
+  it("leads to the event page of every series of the list, with the contract picked", () => {
+    for (const { series } of KALSHI_SERIES) {
+      const ticker = `${series}-27JAN0515-X`
+      const url = new URL(contractUrl({ ticker }))
+      expect(url.pathname, series).toMatch(
+        new RegExp(`^/markets/${series.toLowerCase()}/[a-z0-9-]+/`)
+      )
+      expect(url.searchParams.get("op_market_ticker")).toBe(ticker)
+    }
   })
 
   it("prefers the API's own event and series over reading the ticker", () => {
