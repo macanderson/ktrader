@@ -2465,21 +2465,9 @@ export class Trader {
     // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
     const { shown } = look
     if (!shown) return
-    if (
-      shown.cash !== null &&
-      shown.positions !== null &&
-      draft.mode !== "paper"
-    )
+    // Nothing is shown on paper. At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
+    if (shown.cash !== null && shown.positions !== null)
       this.takeCash(look, shown.cash, now, shown.positions)
-    else if (shown.cash !== null && isClean(draft, look.held))
-      this.moveCash(look, shown.cash)
-    // At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
-    if (shown.positions !== null && draft.mode === "paper")
-      look.mismatch ??= positionMismatch(
-        draft.account,
-        shown.positions,
-        this.comparable(look, shown.positions, -Infinity)
-      )
   }
 
   /**
@@ -3832,7 +3820,10 @@ export class Trader {
           held
         )
         const opensNothing = isSale || isClosing
-        if (!mayOpen && !opensNothing) continue
+        if (!mayOpen && !opensNothing) {
+          this.freeTurn(look, spec, before, leg)
+          continue
+        }
         const fitted =
           money !== null && !opensNothing && isAlone
             ? this.fit(look, view, planned, money, leg)
