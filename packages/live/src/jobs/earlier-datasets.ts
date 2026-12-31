@@ -268,7 +268,7 @@ export async function fillEarlierDatasets(
     }
   }
 
-  let isLeft = false
+  let isLeft = true
   let problem: string | null = null
   try {
     for (;;) {
@@ -278,7 +278,6 @@ export async function fillEarlierDatasets(
       await goThrough(next)
     }
   } catch (error) {
-    isLeft = true
     if (!signal.aborted && !(error instanceof OutOfTime))
       problem = sentenceOf(error)
   } finally {
