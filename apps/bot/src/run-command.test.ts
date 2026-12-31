@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -163,6 +169,59 @@ describe("pnpm bot:run", () => {
     expect(String(said)).toContain(
       "sudo /usr/local/bin/ktrader-bot run start real 2"
     )
+  })
+
+  /** AWS that knows only the servers in `stacks`. Without `stacks` it knows nobody. */
+  const withStacks = (stacks: Record<string, string> | null) => {
+    const folder = mkdtempSync(join(bin, "aws-"))
+    const cases = Object.entries(stacks ?? {})
+      .map(([stack, server]) => `*"--stack-name ${stack} "*) echo ${server} ;;`)
+      .join("\n")
+    const other = stacks
+      ? "Stack 'x' does not exist"
+      : "The security token included in the request is expired"
+    writeFileSync(
+      join(folder, "aws"),
+      `#!/bin/sh\necho "$*" >>${folder}/calls\ncase "$*" in\n*start-session*) echo "$*" ;;\n${cases}\n*) echo "An error occurred: ${other}" >&2; exit 254 ;;\nesac\n`
+    )
+    chmodSync(join(folder, "aws"), 0o755)
+    const result = spawnSync("bash", [script, "stop", "real"], {
+      env: { PATH: `${folder}:${env.PATH}` },
+    })
+    const calls = readFileSync(join(folder, "calls"), "utf8")
+    return {
+      ...{ status: result.status, calls },
+      ...{ said: String(result.stdout), error: String(result.stderr) },
+    }
+  }
+
+  it.each([
+    ["a server of its own", { "ktrader-bot": "i-bot" }, "i-bot"],
+    ["the recorder's server", { "ktrader-recorder": "i-rec" }, "i-rec"],
+    [
+      "a server of its own beside the recorder's",
+      { "ktrader-bot": "i-bot", "ktrader-recorder": "i-rec" },
+      "i-bot",
+    ],
+  ])("finds the bot on %s", (_name, stacks, server) => {
+    const { status, said } = withStacks(stacks)
+    expect(status).toBe(0)
+    expect(said).toContain(`ssm start-session --target ${server} `)
+  })
+
+  it("says what AWS says when it cannot tell, and asks for no other server", () => {
+    const { status, calls, error } = withStacks(null)
+    expect(status).toBe(1)
+    expect(error).toContain("token included in the request is expired")
+    expect(error).toContain("Nothing was changed.")
+    expect(calls.trim().split("\n")).toHaveLength(1)
+  })
+
+  it("names both stacks when neither is there", () => {
+    const { status, error } = withStacks({})
+    expect(status).toBe(1)
+    expect(error).toContain("ktrader-bot")
+    expect(error).toContain("ktrader-recorder")
   })
 
   it.each([[["start", "real; reboot"]], [["start", '"']], [["reboot"]], [[]]])(
