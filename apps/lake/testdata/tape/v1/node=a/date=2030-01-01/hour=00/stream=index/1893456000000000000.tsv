@@ -6,3 +6,17 @@
 
 1893456000004000012	{"type":"cfbenchmarks_value","sid":1,"seq":4,"msg":{"index_id":"MADEUP_RTI","data":"not JSON","avg_60s_data":"none"}}
 
+1893456000005000015	{"type":"cfbenchmarks_value","sending_ts_ms":1893456002082,"sid":1,"seq":5,"msg":{"index_id":"MADEUP_RTI","received_at":1893456002081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456002080,\"value\":\"0.0000000100\"}","avg_60s_data":{"value":"65000.1234","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000006000018	{"type":"cfbenchmarks_value","sending_ts_ms":1893456003082,"sid":1,"seq":6,"msg":{"index_id":"MADEUP_RTI","received_at":1893456003081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456003080,\"value\":\"65000.123456789999\"}","avg_60s_data":{"value":"65000.12345678","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000007000021	{"type":"cfbenchmarks_value","sending_ts_ms":1893456004082,"sid":1,"seq":7,"msg":{"index_id":"MADEUP_RTI","received_at":1893456004081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456004080,\"value\":\"1.5e-9\"}","avg_60s_data":{"value":"0.00000000","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000008000024	{"type":"cfbenchmarks_value","sending_ts_ms":1893456005082,"sid":1,"seq":8,"msg":{"index_id":"MADEUP_RTI","received_at":1893456005081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456005080,\"value\":\"65000.12\"}","avg_60s_data":{"value":65000.12,"window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081},"last_60s_windowed_average_15min":{"value":"65000.123456789","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000009000027	{"type":"cfbenchmarks_value","sending_ts_ms":"soon","sid":1,"seq":9,"msg":{"index_id":"","received_at":"soon","data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":\"late\",\"value\":\"7\"}","avg_60s_data":{"value":"7.5","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000010000030	{"type":"cfbenchmarks_value","sending_ts_ms":1893456007082,"sid":1,"seq":10,"msg":{"index_id":"MADEUP_RTI","received_at":1893456007081,"data":"{\"value\":\"7\"}","avg_60s_data":{"value":"7.5","window_size":3,"window_start_ts_ms":1893455942081,"window_end_ts_exclusive":1893456002081}}}
+
+1893456000011000033	{"type":"cfbenchmarks_value","sending_ts_ms":1893456008082,"sid":1,"seq":11,"msg":"none"}
+

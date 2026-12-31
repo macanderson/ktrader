@@ -209,6 +209,8 @@ function convert() {
         "--output_format_json_quote_decimals=1",
         "--output_format_decimal_trailing_zeros=1",
         "--print_pretty_type_names=0",
+        // Not the default: no column may depend on how the session parses a float.
+        "--precise_float_parsing=0",
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
     )
@@ -456,6 +458,22 @@ function frameOf(table, row) {
   return { ...frame, ...around }
 }
 
+/** A JSON number's value as text, the same for `1.50`, `1.5` and `15e-1`. */
+function numberForm(source) {
+  const [, sign, whole, part = "", power = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([-+]?\d+))?$/.exec(source)
+  const digits = (whole + part).replace(/^0+/, "")
+  const kept = digits.replace(/0+$/, "")
+  if (kept === "") return `${sign}0`
+  return `${sign}${kept}e${Number(power) - part.length + digits.length - kept.length}`
+}
+
+/** JSON.parse rounds a number to a double. This keeps what the text says. */
+const exact = (text) =>
+  JSON.parse(text, (_name, value, { source }) =>
+    typeof value === "number" ? { number: numberForm(source) } : value
+  )
+
 // 3 The tests.
 
 test("every table has the common columns first, then the columns of the contract", () => {
@@ -523,6 +541,53 @@ for (const table of Object.keys(BACK)) {
     }
   })
 }
+
+test("a number in extra is the frame's number, digit for digit", () => {
+  // The test above compares after JSON.parse, which rounds both sides alike.
+  for (const table of Object.keys(BACK)) {
+    for (const row of rowsOf(table)) {
+      const frame = exact(textOf(row))
+      const { _frame: around = {}, ...rest } = exact(row.extra)
+      for (const [name, value] of Object.entries(rest))
+        assert.deepEqual(value, frame.msg[name], `${name} of ${textOf(row)}`)
+      for (const [name, value] of Object.entries(around))
+        assert.deepEqual(value, frame[name], `${name} of ${textOf(row)}`)
+    }
+  }
+  // Every number that a double or 64 bits hold comes back, however it is written.
+  const kept = rowWith("trades", '"kept"')
+  assert.equal(
+    kept.extra,
+    '{"kept":[0.30000000000000004,100000,1.5,18446744073709551615,-9223372036854775808,' +
+      "9007199254740993,1e-7,-1500,5e-324,1.7976931348623157e308,0]," +
+      '"said":"0.12345678901234567890123 and -1e-400, in a text"}'
+  )
+})
+
+test("a frame with a number that no row could give back lands in notes, whole", () => {
+  const inexact = rowsOf("notes").filter(
+    (row) => row.event === "lake: inexact number"
+  )
+  assert.deepEqual(
+    inexact.map((row) => /"msg":\{.*?,.*?,"(\w+)"/.exec(row.body)[1]),
+    [
+      "rounded",
+      "past_64_bits",
+      "digits",
+      "tiny",
+      "new_tomorrow",
+      "minus_zero",
+      "minus_zero_in_a_list",
+    ]
+  )
+  for (const row of inexact) {
+    assert.equal(row.body, textOf(row))
+    assert.equal(row.stream, "trades")
+  }
+  // A table with `body` keeps such a frame: the number is in `body` as it came.
+  const life = rowWith("life", '"floor_strike":0.12345678901234567890123')
+  assert.deepEqual([life.ticker, life.extra], ["KXMADEUP-30JAN01-T3", "{}"])
+})
 
 test("columns hold what the frame says, in the types the contract wants", () => {
   const delta = rowWith("book_changes", '"seq":3,')
@@ -606,6 +671,11 @@ test("columns hold what the frame says, in the types the contract wants", () => 
     ["121500.000000", "101.2000", "1893456000114", 0.000125, "1893459600000"]
   )
   assert.equal(rowWith("perp_quotes", "-1e-7").funding_rate, -1e-7)
+  // toFloat64OrNull without precise_float_parsing reads this one as 0.00010776812216046621.
+  assert.equal(
+    rowWith("perp_quotes", "0.0001077681221604662").funding_rate,
+    0.0001077681221604662
+  )
 })
 
 test("a form that a column cannot hold stays whole in extra, and the column is empty", () => {
@@ -680,7 +750,7 @@ test("an unknown field survives in extra and is named by lake_unknown", () => {
     perp_trades: ["new_tomorrow"],
     life: ["_frame.region", "new_tomorrow"],
     index_1s: ["new_tomorrow"],
-    index_5hz: ["new_tomorrow"],
+    index_5hz: ["new_tomorrow", "source_ts_ms"],
   }
   for (const [table, names] of Object.entries(expected)) {
     const rows = rowsOf(table).filter((row) =>
@@ -709,18 +779,145 @@ test("a frame as Kalshi documents it raises no alarm", () => {
   assert.deepEqual(rowsOf("perp_quotes")[1].unknown, [])
   assert.deepEqual(rowWith("perp_changes", '"last_update_reason"').unknown, [])
   assert.deepEqual(rowWith("perp_full", '"id":9').unknown, [])
-  for (const table of ["life", "index_1s", "index_5hz", "notes"]) {
-    const loud = rowsOf(table).filter((row) => row.extra !== "{}")
-    assert.ok(
-      loud.every((row) => textOf(row).includes("new_tomorrow")),
-      `${table}: extra is {} unless a field is new`
-    )
+  // The tape asks every book in full each hour, and the answer carries the command's id.
+  const asked = rowWith("book_full", '"id":6')
+  assert.deepEqual([asked.extra, asked.unknown], ['{"_frame":{"id":6}}', []])
+  // Where `body` has the message, `extra` holds only what raises the alarm.
+  for (const table of ["life", "index_1s", "index_5hz"]) {
+    for (const row of rowsOf(table)) {
+      assert.deepEqual(
+        row.unknown,
+        row.extra === "{}"
+          ? []
+          : Object.keys(exact(row.extra)).flatMap((name) =>
+              name === "_frame"
+                ? Object.keys(exact(row.extra)._frame).map(
+                    (inner) => `_frame.${inner}`
+                  )
+                : [name]
+            ),
+        textOf(row)
+      )
+    }
   }
+  assert.ok(rowsOf("notes").every((row) => row.extra === "{}"))
+})
+
+test("life and the indexes: a field that its column cannot hold is in extra and named", () => {
+  const alarm = (table, needle) => {
+    const row = rowWith(table, needle)
+    assert.deepEqual(
+      [...row.unknown].sort(),
+      Object.keys(JSON.parse(row.extra))
+        .flatMap((name) =>
+          name === "_frame"
+            ? Object.keys(JSON.parse(row.extra)._frame).map(
+                (inner) => `_frame.${inner}`
+              )
+            : [name]
+        )
+        .sort()
+    )
+    // What is in `extra` is the frame's own field, whole.
+    const frame = JSON.parse(textOf(row))
+    const { _frame: around = {}, ...rest } = JSON.parse(row.extra)
+    for (const [name, value] of Object.entries(rest))
+      assert.deepEqual(value, frame.msg[name])
+    for (const [name, value] of Object.entries(around))
+      assert.deepEqual(value, frame[name])
+    return [...row.unknown].sort()
+  }
+  const settled = rowWith("life", '"close_ts":1.5')
+  assert.deepEqual(
+    [
+      settled.open_ts,
+      settled.close_ts,
+      settled.result,
+      settled.settlement_value,
+    ],
+    [null, null, null, null]
+  )
+  assert.deepEqual(alarm("life", '"close_ts":1.5'), [
+    "close_ts",
+    "open_ts",
+    "result",
+    "settlement_value",
+  ])
+  assert.deepEqual(alarm("life", '"early"'), [
+    "event_type",
+    "market_ticker",
+    "open_ts",
+    "result",
+    "settlement_value",
+  ])
+  assert.deepEqual(alarm("life", '"seq":17,"msg":"none"'), ["_frame.msg"])
+  assert.equal(rowWith("life", '"event_ticker":5').event_ticker, null)
+  assert.deepEqual(alarm("life", '"event_ticker":5'), ["additional_metadata"])
+  assert.deepEqual(alarm("life", '"additional_metadata":null'), [
+    "_frame.sending_ts_ms",
+    "additional_metadata",
+  ])
+  // A corporate action: its ticker, type and time are read out of the object.
+  assert.deepEqual(alarm("life", '"made-up-action"'), [])
+  assert.deepEqual(alarm("life", '"made-up-action-2"'), ["corporate_action"])
+  assert.deepEqual(alarm("life", '"made-up-action-3"'), ["market_ticker"])
+
+  // The index. `value` is equal to the text's number, or NULL: never a cut one.
+  const values = (table) =>
+    rowsOf(table).map((row) => [row.value, [...row.unknown].sort()])
+  assert.deepEqual(values("index_1s"), [
+    ["123.45000000", []],
+    ["123.50000000", ["new_tomorrow"]],
+    [null, ["avg_60s_data", "data"]],
+    ["0.00000001", []],
+    [null, ["data"]], // "65000.123456789999": ten decimals
+    [null, ["data"]], // "1.5e-9"
+    ["65000.12000000", ["avg_60s_data", "last_60s_windowed_average_15min"]],
+    ["7.00000000", ["_frame.sending_ts_ms", "data", "index_id", "received_at"]],
+    ["7.00000000", []],
+    [null, ["_frame.msg"]],
+  ])
+  assert.deepEqual(
+    rowsOf("index_1s").map((row) => [row.avg_60s, row.avg_60s_15min]),
+    [
+      ["123.45000000", "123.46000000"],
+      ["123.47000000", null],
+      [null, null],
+      ["65000.12340000", null],
+      ["65000.12345678", null],
+      ["0.00000000", null],
+      [null, null], // a number where text is due, and nine decimals
+      ["7.50000000", null],
+      ["7.50000000", null],
+      [null, null],
+    ]
+  )
+  for (const row of rowsOf("index_1s")) alarm("index_1s", textOf(row))
+  assert.deepEqual(values("index_5hz"), [
+    ["123.45000000", []],
+    ["123.40000000", ["new_tomorrow", "source_ts_ms"]],
+    [null, ["value_usd"]], // "65000.123456789999"
+    [null, ["value_usd"]], // "1.5e-9"
+    [null, ["value_usd"]], // 68000.12, a number where text is due
+  ])
+  for (const row of rowsOf("index_5hz")) alarm("index_5hz", textOf(row))
 })
 
 test("life, the indexes and notes keep the whole message in body, byte for byte", () => {
   for (const table of ["life", "index_1s", "index_5hz"]) {
     for (const row of rowsOf(table)) assert.equal(row.body, textOf(row))
+  }
+  // They have no frame-back test, so the time that Kalshi sent a message at is checked here.
+  for (const table of ["life", "index_1s", "index_5hz", "notes"]) {
+    const sent = rowsOf(table)
+      .filter((row) => row.event !== "lake: unreadable")
+      .map((row) => [row.sent_ms, JSON.parse(textOf(row)).sending_ts_ms])
+    for (const [column, field] of sent)
+      assert.equal(column, Number.isInteger(field) ? String(field) : "0", table)
+    assert.ok(
+      sent.some(([column]) => column !== "0"),
+      table
+    )
   }
   const created = rowWith(
     "life",
@@ -822,6 +1019,8 @@ test("life: columns for what people ask first", () => {
         "1893456000137",
       ],
       ["market_lifecycle_v2", "activated", "KXMADEUPPERP", "0"],
+      ["corporate_actions_delta", "stock_split", "", "0"],
+      ["corporate_actions_delta", "stock_split", "", "0"],
     ]
   )
   // Forms that no column can hold leave the column empty. `body` has them.
@@ -920,6 +1119,11 @@ test("notes: the recorder's own lines and every answer to a command, with the st
   // A trade in the stream of the tickers: the stream decides, so it is news.
   assert.deepEqual(events("ticker"), ["lake: unknown type"])
   assert.deepEqual(events("perps"), ["lake: unknown type"])
+  assert.deepEqual(events("trades"), [
+    "connected",
+    "stopped",
+    ...Array(7).fill("lake: inexact number"),
+  ])
   const gap = rowWith("notes", '"event":"gap"')
   assert.equal(
     gap.body,
