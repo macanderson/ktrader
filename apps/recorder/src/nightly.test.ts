@@ -394,7 +394,7 @@ describe("what the line says is missing", () => {
     )
   })
 
-  it("names an hour that stops short, as after a crash", async () => {
+  it("names an hour that stops short", async () => {
     const { report } = await check({
       manifest: entriesOf("SPOT", (entry) => {
         if (entry.hour === hourOfDay(7) && entry.stats)
