@@ -27,6 +27,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import type { BotCommand, BotReading } from "../bot/api"
 import { planKey, strategyOf } from "../bot/plan-set"
+import { isPlanUnknown } from "../bot/reading"
 import type { BotSide } from "../bot/side"
 
 import { hashOf } from "./hash"
@@ -69,13 +70,10 @@ export type NoPlaces = "unreadable" | "plan_lost" | "unknown_rule"
 export function placesOf(
   reading: ProposalReading | null
 ): ProposalPlace[] | NoPlaces {
-  if (
-    reading === null ||
-    reading.controlProblem === "damaged" ||
-    reading.controlProblem === "unreachable"
-  )
-    return "unreadable"
-  if (reading.lost?.includes("plan")) return "plan_lost"
+  if (reading === null) return "unreadable"
+  if (isPlanUnknown(reading))
+    // Storage can answer again in a moment. What a damaged document held is gone.
+    return reading.controlProblem === "unreachable" ? "unreadable" : "plan_lost"
   const plan = reading.control.plan ?? defaultPlan()
   const places = legsOf(plan, DEFAULT_SERIES).flatMap(
     ({ id, rule, markets }) => {
