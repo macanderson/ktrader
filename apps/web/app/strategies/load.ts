@@ -645,7 +645,12 @@ export interface Everything extends StrategiesRead {
   onDuty: Record<BotSide, OnDuty[]>
   /** Every fill of each bot. */
   fills: Record<BotSide, LegTally[]>
-  /** What the old bot on that side traded with a strategy on a series, day by day. */
+  /**
+   * What the old bot on that side traded with a strategy, series by series. `StrategyRow.coins`
+   * has the trades of every bot on that side.
+   */
+  tradedOf: (side: BotSide, hash: string) => ReadonlyMap<string, Traded>
+  /** The same on one series, day by day. */
   daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
   /** The `bodyHash` of each strategy that the owner deleted. */
   gone: string[]
@@ -941,6 +946,8 @@ export async function readEverything(
     assigned,
     onDuty,
     fills: found.fills,
+    tradedOf: (side, hash) =>
+      found.oldBots[side].find((one) => one.hash === hash)?.traded ?? new Map(),
     daysOf: (side, hash, series) =>
       found.oldBots[side].find((one) => one.hash === hash)?.days.get(series) ??
       [],

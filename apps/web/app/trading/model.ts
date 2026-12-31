@@ -143,7 +143,14 @@ export interface Trading {
 
 type Sources = Pick<
   Everything,
-  "byHash" | "onDuty" | "fills" | "daysOf" | "readings" | "gone" | "now"
+  | "byHash"
+  | "onDuty"
+  | "fills"
+  | "tradedOf"
+  | "daysOf"
+  | "readings"
+  | "gone"
+  | "now"
 >
 
 /** The test of a strategy on a series that its trades there are held against. */
@@ -179,15 +186,18 @@ export const testedOn = (
 const lineKey = (side: BotSide, hash: string, series: string): string =>
   `${side} ${series} ${hash}`
 
-function linesOf(side: BotSide, { byHash, onDuty }: Sources): TradedLine[] {
+/** The trades come from `tradedOf`: those in `row.coins` are of every bot on that side. */
+function linesOf(
+  side: BotSide,
+  { byHash, onDuty, tradedOf }: Sources
+): TradedLine[] {
   const lineOf = (
     hash: string,
     row: StrategyRow,
     series: string,
     duty: Duty
   ): TradedLine => {
-    const coin = row.coins.find((one) => one.series === series)
-    const live = coin?.traded[side]?.each ?? null
+    const live = tradedOf(side, hash).get(series)?.each ?? null
     const test = testOn(row, series)
     return {
       key: lineKey(side, hash, series),
@@ -210,12 +220,9 @@ function linesOf(side: BotSide, { byHash, onDuty }: Sources): TradedLine[] {
   })
   const known = new Set(now.map(({ key }) => key))
   const past = Array.from(byHash).flatMap(([hash, row]) =>
-    row.coins
-      .filter(
-        ({ series, traded }) =>
-          traded[side] !== null && !known.has(lineKey(side, hash, series))
-      )
-      .map(({ series }) => lineOf(hash, row, series, "past"))
+    [...tradedOf(side, hash).keys()]
+      .filter((series) => !known.has(lineKey(side, hash, series)))
+      .map((series) => lineOf(hash, row, series, "past"))
   )
   return [...now, ...past]
 }
