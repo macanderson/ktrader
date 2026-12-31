@@ -7,11 +7,11 @@ import { DEFAULT_EDGE } from "../edge-track"
 import type { EdgeFollowing } from "../edge-track"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
-import { DEFAULT_MONEY, moneySizer, PAPER_LIMITS, stakeOf } from "../money"
+import { DEFAULT_MONEY, fitTrade, moneySizer, PAPER_LIMITS } from "../money"
 import type { MoneySizing } from "../money"
 import type { Position } from "../orders"
 import { flatPosition, openAccount, STANDARD_FEES } from "../risk/account"
-import { fitOrder } from "../risk/fit"
+import type { OrderContext } from "../risk/limits"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
@@ -1174,7 +1174,7 @@ describe("the cash check of an account", () => {
     return qty
   }
 
-  it("cuts an order to the same hundredth of a contract as the bot's last check does", () => {
+  it("cuts an order to the same hundredth of a contract as the bot does", () => {
     const random = createRandom(23)
     const between = (low: number, high: number): number =>
       low + Math.floor(random.uniform() * (high - low + 1))
@@ -1216,7 +1216,7 @@ describe("the cash check of an account", () => {
       // The bot counts what an order can lose with either result. With a cent in cash only one of them matters.
       if (start - cost < 10_000 && held.qty * side < 0) continue
 
-      const bot = fitOrder(order, {
+      const context: OrderContext = {
         now: OPEN + MINUTE,
         spec,
         quoteAgeMs: 0,
@@ -1226,7 +1226,8 @@ describe("the cash check of an account", () => {
         orders: waits,
         sentTimes: [],
         limits: PAPER_LIMITS,
-      })
+      }
+      const bot = fitTrade(order, context, 0)
       const fits = bot.ok ? bot.qty : 0
       const asked = [order, OPEN + MINUTE, held, waits, false] as const
       expect(sizeOf({ start }, ...asked)).toBe(fits)
@@ -1234,12 +1235,13 @@ describe("the cash check of an account", () => {
       else if (fits < order.qty) seen.smaller++
       else seen.whole++
 
-      // The bot sends nothing when a limit left less than the smallest trade (`fit` in apps/bot/src/trader.ts).
+      // And neither sends anything when that is less than the smallest trade.
       const minTrade = Math.round(10 ** (3 + 6 * random.uniform()))
-      const costs = stakeOf({ ...order, qty: fits }, spec.fees)
-      const isBelow = bot.ok && bot.cut !== null && costs < minTrade
-      if (isBelow) seen.below++
-      expect(sizeOf({ start, minTrade }, ...asked)).toBe(isBelow ? 0 : fits)
+      const bounded = fitTrade(order, context, minTrade)
+      if (!bounded.ok && bounded.isBelowSmallest) seen.below++
+      expect(sizeOf({ start, minTrade }, ...asked)).toBe(
+        bounded.ok ? bounded.qty : 0
+      )
     }
     // All four happen often enough to count for something.
     expect(Math.min(...Object.values(seen))).toBeGreaterThan(100)

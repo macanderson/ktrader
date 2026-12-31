@@ -1,4 +1,5 @@
 import type { Rule } from "@ktrader/core"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
@@ -66,6 +67,162 @@ describe("the counts of turns in the bot's status", () => {
     await desk.arm(BY_EDGE)
     await pass(60)
     expect(await run()).toEqual({ no_odds: 1 })
+  })
+
+  it("counts what keeps the rule out anyway before the odds that are missing", async () => {
+    const { desk, run } = counted()
+    await desk.arm({
+      ...BY_EDGE,
+      filters: { ...BY_EDGE.filters, maxSpread: 3 },
+    })
+    const pass = async (seconds: number, bid: number, ask: number) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        desk.quote(TICKER, bid, ask)
+        await desk.run(1_000)
+      }
+    }
+    // There are no odds in any turn. In the first the gap between the prices keeps the rule out anyway.
+    await pass(60, 30, 50)
+    expect(await run()).toEqual({ spread: 1 })
+    await pass(60, 48, 50)
+    expect(await run()).toEqual({ spread: 1, no_odds: 1 })
+    // Twelve minutes on, the last turn has less time left than the rule wants.
+    await pass(720, 48, 50)
+    expect(await run()).toEqual({ spread: 1, no_odds: 12, late: 1 })
+    expect((await desk.status())?.turns?.at(-1)).toMatchObject({
+      why: "late",
+      sides: [],
+    })
+  })
+
+  /** A bot whose rule gets no look past its filters, or none past what the bot waits for. `quote` is told every second. */
+  async function without(
+    rule: Rule,
+    quote: { bid: number | null; ask: number | null },
+    options: Parameters<ReturnType<typeof bench>["trader"]>[1] = {}
+  ) {
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a", options)
+    desk.list(market())
+    await desk.arm(rule)
+    return async (seconds: number, isQuoted = true) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        const size = { bidQty: 10_000, askQty: 10_000, last: null }
+        const quotes = [{ ticker: TICKER, ts: desk.now, ...quote, ...size }]
+        if (isQuoted) desk.feed({ type: "quotes", quotes })
+        await desk.run(1_000)
+      }
+      return (await desk.status())?.counts?.run
+    }
+  }
+
+  it("counts no look as lost at a price that the rule does not buy at any odds", async () => {
+    const rule = {
+      ...BY_EDGE,
+      filters: {
+        ...BY_EDGE.filters,
+        price: { min: 70, max: 98 },
+        maxSpread: 3,
+      },
+    }
+    // Somebody bids 99.4 cents for UP and nobody offers it, so there is no blend. DOWN costs 0.6.
+    const oneSided = await without(rule, { bid: 9_940, ask: null })
+    expect(await oneSided(60)).toEqual({ price: 1 })
+    // The book is empty, which is no price that the bot failed to hear.
+    const empty = await without(rule, { bid: null, ask: null })
+    expect(await empty(60)).toEqual({ spread: 1 })
+    const even = await without(rule, { bid: 4_900, ask: 5_000 })
+    expect(await even(60)).toEqual({ price: 1 })
+    const dear = await without(rule, { bid: 9_000, ask: 9_100 })
+    expect(await dear(60)).toEqual({ no_odds: 1 })
+    // The same while nobody vouches for the price of the coin.
+    const options = { seriesProblem: () => "The index is away." }
+    const away = await without(rule, { bid: 4_900, ask: 5_000 }, options)
+    expect(await away(60)).toEqual({ price: 1 })
+    const missed = await without(rule, { bid: 9_000, ask: 9_100 }, options)
+    expect(await missed(60)).toEqual({ no_odds: 1 })
+  })
+
+  it("does not go by a price that is too old, and says that it was", async () => {
+    const rule = {
+      ...BY_EDGE,
+      filters: { ...BY_EDGE.filters, price: { min: 70, max: 98 } },
+    }
+    const options = { seriesProblem: () => "The index is away." }
+    for (const [given, reason] of [
+      [{}, "old_price"],
+      [options, "no_odds"],
+    ] as const) {
+      // The rule does not buy at 50 cents. Nobody knows whether it still costs that.
+      const pass = await without(rule, { bid: 4_900, ask: 5_000 }, given)
+      await pass(10)
+      expect(await pass(50, false)).toEqual({ [reason]: 1 })
+    }
+  })
+
+  /** A bot of a published version whose prices stop 10 seconds before its first turn. The odds stay as fresh as ever. */
+  async function silent(version: string, ask: number, odds: number) {
+    const desk = bench(OPEN + 30_000)
+    const lines: string[] = []
+    desk.trader("a", {
+      trace: ({ kind, text }) => {
+        if (kind === "minute") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.setOdds(TICKER, odds)
+    desk.setNight(TICKER, { nightTs: OPEN - 60_000, model: odds })
+    await desk.arm(findVersion(version)!.rule)
+    const pass = async (seconds: number, isQuoted: boolean) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        if (isQuoted) desk.quote(TICKER, ask - 1, ask)
+        await desk.run(1_000)
+      }
+    }
+    await pass(20, true)
+    return { desk, lines, pass }
+  }
+
+  it.each([
+    // By the old price: worth no more than it costs, with too small an edge, outside of the rule's range, and with no edge again.
+    ["learned-odds@12", 81, 0.81],
+    ["learned-odds@12", 81, 0.83],
+    ["learned-odds@12", 61, 0.7],
+    ["above-98@2", 91, 0.9],
+  ])(
+    "does not take the no of %s to %i cents at odds of %d for an answer when that price is too old",
+    async (version, ask, odds) => {
+      const { desk, lines, pass } = await silent(version, ask, odds)
+      await pass(8 * 60, false)
+      expect(desk.sends).toEqual([])
+      const status = await desk.status()
+      expect(status?.counts?.run).toEqual({ old_price: 8 })
+      expect(status?.turns?.at(-1)).toMatchObject({ why: "missed", sides: [] })
+      expect(lines.at(-1)).toBe(
+        "7 min left. Turn missed. The price was too old."
+      )
+    }
+  )
+
+  it("takes the rule's no for an answer again at the first turn with a new price", async () => {
+    const { desk, pass } = await silent("learned-odds@12", 81, 0.81)
+    await pass(60, false)
+    await pass(60, true)
+    expect((await desk.status())?.counts?.run).toEqual({
+      old_price: 1,
+      fair: 1,
+    })
+  })
+
+  it("counts no look as lost once the rule has bought as often as it may", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm({ ...TURNS, maxEntries: 1 })
+    await pass(60)
+    expect(await run()).toMatchObject({ bought: 1 })
+    // Three turns by a price that is too old.
+    await pass(180, false)
+    expect(await run()).toMatchObject({ bought: 1, most_buys: 3 })
+    expect(await run()).not.toHaveProperty("old_price")
   })
 
   it("counts an order that a limit refused as no buy", async () => {

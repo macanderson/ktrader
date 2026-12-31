@@ -3,6 +3,7 @@ import type { Lock } from "../desk"
 import type { MarketSpec, Quote } from "../market"
 import { createRandom } from "../testing/random"
 import { WHOLE_CENTS } from "../ticks"
+import { qtyFromContracts } from "../units"
 import { fairValue, oddsFrom } from "./fair-value"
 import type { Distribution } from "./fair-value"
 import {
@@ -64,13 +65,14 @@ function quoted(
   contracts = 10,
   ts = NOW
 ): Rung {
+  const qty = qtyFromContracts(contracts)
   const quote: Quote = {
     ticker: spec.ticker,
     ts,
     bid: bid === null ? null : cents(bid),
-    bidQty: bid === null ? 0 : contracts * 100,
+    bidQty: bid === null ? 0 : qty,
     ask: ask === null ? null : cents(ask),
-    askQty: ask === null ? 0 : contracts * 100,
+    askQty: ask === null ? 0 : qty,
     last: null,
   }
   return { spec, quote }
@@ -314,9 +316,23 @@ describe("ladderBuckets", () => {
 })
 
 describe("findLocks", () => {
-  /** 7% of price times one minus price, rounded up to a hundredth of a cent. Worked out here on its own. */
-  const paid = (price: number): number =>
-    price + Math.ceil((0.07 * price * (10_000 - price)) / 10_000 - 1e-9)
+  const roundedUp = (value: number, step: number): number =>
+    value + ((step - (value % step)) % step)
+  /**
+   * What one order of `qty` hundredths of a contract takes out of the account, in millionths of a dollar. The
+   * fee is 7% of price times one minus price, rounded up to a millionth, and all of it is rounded up to a
+   * hundredth of a cent. Worked out here on its own, in whole numbers only.
+   */
+  const paidInAll = (price: number, qty: number): number => {
+    const fee = roundedUp(7 * qty * price * (10_000 - price), 1_000_000)
+    return roundedUp(price * qty + fee / 1_000_000, 100)
+  }
+  /** What is left of `payout` price units for each set when ten sets are bought, one order for each of `prices`. */
+  const leftOfTen = (payout: number, prices: number[]): number =>
+    prices.reduce(
+      (left, price) => left - paidInAll(price, 1_000),
+      payout * 1_000
+    ) / 1_000
   const legs = (lock: Lock | undefined): string[] =>
     (lock?.legs ?? [])
       .map(({ ticker, side, price }) => `${side} ${ticker} ${price}`)
@@ -337,7 +353,78 @@ describe("findLocks", () => {
       "yes above-50000 4000",
     ])
     // One of the two always pays: $1 less 40¢, 50¢ and the fees of 1.68¢ and 1.75¢.
-    expect(locks[0]).toMatchObject({ profit: 657, sets: 7 })
+    expect(locks[0]).toMatchObject({ profit: 657, qty: 700 })
+  })
+
+  it("counts a part of a set, with what rounding takes from an order that small", () => {
+    const profits = (contracts: number, bid: number) =>
+      findLocks(
+        [
+          quoted(above(50_000), 38, 40, contracts),
+          quoted(above(50_100), bid, bid + 2),
+        ],
+        NOW
+      ).map(({ profit, qty }) => [qty, profit])
+    // Half a set costs 20.84¢ and 25.875¢. The second is rounded up by 0.005¢, a hundredth of a cent for a whole set.
+    expect(profits(0.5, 50)).toEqual([[50, 656]])
+    // A hundredth costs 0.4168¢ and 0.5175¢, and 0.42¢ and 0.52¢ are paid: 57 more for a whole set.
+    expect(profits(0.01, 50)).toEqual([[1, 600]])
+    // NO for 56¢ leaves 59 of a whole set, 50 of a tenth, and nothing of a hundredth.
+    expect(profits(1, 44)).toEqual([[100, 59]])
+    expect(profits(0.1, 44)).toEqual([[10, 50]])
+    expect(profits(0.01, 44)).toEqual([])
+  })
+
+  it("lists a set exactly when it leaves money in the account, and never one that makes nothing", () => {
+    /** YES of the lower strike for `yes` cents and NO of the higher one for `no` cents. */
+    const listed = (yes: number, no: number, qty: number) =>
+      findLocks(
+        [
+          quoted(above(50_000), yes - 1, yes, qty / 100),
+          quoted(above(50_100), 100 - no, 101 - no, 10),
+        ],
+        NOW
+      )
+    // 0.07 contracts for 6¢ and 93¢ cost 0.45¢ and 6.55¢ with their fees, and one of the two pays 7¢.
+    expect(paidInAll(600, 7) + paidInAll(9_300, 7)).toBe(70_000)
+    expect(listed(6, 93, 7)).toEqual([])
+
+    let [withNothing, withProfit] = [0, 0]
+    for (let yes = 2; yes <= 97; yes++)
+      for (let no = Math.max(2, 93 - yes); no <= 99 - yes; no++)
+        for (const qty of [
+          1, 2, 3, 5, 7, 10, 30, 50, 70, 99, 100, 250, 1_000,
+        ]) {
+          const whole = paidInAll(yes * 100, 100) + paidInAll(no * 100, 100)
+          // The search goes by the price of one whole set.
+          if (whole >= 1_000_000) continue
+          const made =
+            10_000 * qty - paidInAll(yes * 100, qty) - paidInAll(no * 100, qty)
+          if (made === 0) withNothing += 1
+          if (made > 0) withProfit += 1
+          expect(listed(yes, no, qty), `${yes} and ${no}, ${qty}`).toEqual(
+            made > 0
+              ? [expect.objectContaining({ profit: made / qty, qty })]
+              : []
+          )
+        }
+    expect(Math.min(withNothing, withProfit)).toBeGreaterThan(20)
+  })
+
+  it("looks further when rounding takes all that the smallest offer would make", () => {
+    const locks = findLocks(
+      [
+        quoted(above(49_900), 38, 40, 5),
+        quoted(above(50_000), 38, 40, 0.01),
+        quoted(above(50_100), 44, 46),
+      ],
+      NOW
+    )
+    expect(locks.map(legs)).toEqual([
+      ["no above-50100 5600", "yes above-49900 4000"],
+    ])
+    // Five sets cost $2.084 and $2.88624 with their fees. The second is rounded up to $2.8863.
+    expect(locks[0]).toMatchObject({ profit: 297 / 5, qty: 500 })
   })
 
   it("finds nothing when the fees eat the difference", () => {
@@ -359,9 +446,10 @@ describe("findLocks", () => {
     const [lock, ...others] = findLocks(ranges, NOW)
     expect(others).toEqual([])
     expect(lock?.legs.map(({ side }) => side)).toEqual(Array(4).fill("yes"))
-    expect(lock?.profit).toBe(
-      10_000 - paid(2_000) - paid(3_000) - paid(2_600) - paid(1_500)
-    )
+    expect(lock).toMatchObject({
+      profit: leftOfTen(10_000, [2_000, 3_000, 2_600, 1_500]),
+      qty: 1_000,
+    })
     expect(findLocks(ranges.slice(1), NOW)).toEqual([])
   })
 
@@ -380,7 +468,7 @@ describe("findLocks", () => {
       "no range-50100-null 6200",
       "no range-null-50000 7000",
     ])
-    expect(lock?.profit).toBe(20_000 - paid(6_000) - paid(6_200) - paid(7_000))
+    expect(lock?.profit).toBe(leftOfTen(20_000, [6_000, 6_200, 7_000]))
   })
 
   it("compares ranges with strikes", () => {
@@ -411,8 +499,10 @@ describe("findLocks", () => {
     const cheap = locks.filter(({ legs }) =>
       legs.some(({ ticker }) => ticker === "above-50000")
     )
-    expect(cheap.map(({ sets }) => sets).sort((a, b) => a - b)).toEqual([4, 6])
-    const worth = locks.map(({ profit, sets }) => profit * sets)
+    expect(cheap.map(({ qty }) => qty).sort((a, b) => a - b)).toEqual([
+      400, 600,
+    ])
+    const worth = locks.map(({ profit, qty }) => profit * qty)
     expect(worth).toEqual([...worth].sort((a, b) => b - a))
   })
 
@@ -426,7 +516,8 @@ describe("findLocks", () => {
     expect(count(quoted(cheap, 38, 40, 10, NOW + 5_001))).toBe(0)
     expect(count(quoted({ ...cheap, status: "paused" }, 38, 40))).toBe(0)
     expect(count(quoted(cheap, 40, 40))).toBe(0)
-    expect(count(quoted(cheap, 38, 40, 0.99))).toBe(0)
+    expect(count(quoted(cheap, 38, 40, 0.99))).toBe(1)
+    expect(count(quoted(cheap, 38, 40, 0))).toBe(0)
     expect(count({ spec: cheap, quote: null })).toBe(0)
   })
 
@@ -451,8 +542,8 @@ describe("findLocks", () => {
     const maybe = (price: number): number | null =>
       price >= 1 && price <= 99 && random.uniform() < 0.9 ? price : null
 
-    /** What one contract earns at each outcome after the fee, or null when nobody sells it. */
-    function earnings({ spec, quote }: Rung, side: "yes" | "no") {
+    /** What `qty` in one order earn at each outcome after the fee, in millionths of a dollar, or null when nobody sells it. */
+    function earnings({ spec, quote }: Rung, side: "yes" | "no", qty = 100) {
       const offer = side === "yes" ? quote?.ask : quote?.bid
       if (offer === null || offer === undefined) return null
       const price = side === "yes" ? offer : 10_000 - offer
@@ -460,7 +551,8 @@ describe("findLocks", () => {
         const inside =
           outcome > (spec.floorStrike ?? 0) &&
           outcome < (spec.capStrike ?? Infinity)
-        return (inside === (side === "yes") ? 10_000 : 0) - paid(price)
+        const pays = inside === (side === "yes") ? 10_000 * qty : 0
+        return pays - paidInAll(price, qty)
       })
     }
     const add = (a: number[], b: number[]) => a.map((v, i) => v + (b[i] ?? 0))
@@ -481,21 +573,21 @@ describe("findLocks", () => {
       const locks = findLocks(rungs, NOW)
       const left = new Map(
         rungs.flatMap(({ spec, quote }) => [
-          [`yes ${spec.ticker}`, (quote?.askQty ?? 0) / 100],
-          [`no ${spec.ticker}`, (quote?.bidQty ?? 0) / 100],
+          [`yes ${spec.ticker}`, quote?.askQty ?? 0],
+          [`no ${spec.ticker}`, quote?.bidQty ?? 0],
         ])
       )
-      for (const { legs, profit, sets } of locks) {
+      for (const { legs, profit, qty } of locks) {
         let result = nothing
         for (const { ticker, side } of legs) {
           const rung = rungs.find(({ spec }) => spec.ticker === ticker)
-          result = add(result, (rung && earnings(rung, side)) ?? [])
+          result = add(result, (rung && earnings(rung, side, qty)) ?? [])
           const key = `${side} ${ticker}`
-          left.set(key, (left.get(key) ?? 0) - sets)
+          left.set(key, (left.get(key) ?? 0) - qty)
         }
         expect(profit).toBeGreaterThan(0)
-        expect(sets).toBeGreaterThan(0)
-        expect(Math.min(...result)).toBe(profit)
+        expect(qty).toBeGreaterThan(0)
+        expect(profit).toBe(Math.min(...result) / qty)
       }
       expect(Math.min(...left.values())).toBeGreaterThanOrEqual(0)
 

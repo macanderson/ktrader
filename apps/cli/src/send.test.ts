@@ -97,6 +97,8 @@ describe("ktrader without an answer", () => {
   const errorsAt = async (url: URL): Promise<string> => {
     const err: string[] = []
     const code = await run(["bot_start"], {
+      home: "/nowhere",
+      isTerminal: false,
       env: { KTRADER_URL: url.href },
       send,
       out: () => undefined,

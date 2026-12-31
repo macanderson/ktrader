@@ -18,7 +18,7 @@ possible, and this document is the design that each of them is built against:
 | The list of capabilities, its runner, and the doors       | `docs/agent.md`                                                                       |
 | The log of what agents change                             | `docs/agent.md`, "How a change is made"                                               |
 | The list of candidate rules, its judge and what they tell | `packages/live/src/candidate-store.ts`, `jobs/candidates.ts`, `candidate-standing.ts` |
-| The watch on a running bot                                | no code yet                                                                           |
+| The signs that read a running bot                         | `packages/live/src/result-signs.ts`, `jobs/watch-results.ts`                          |
 | The shepherd                                              | `apps/web/server/shepherd/`, `docs/jobs.md`, "The shepherd's job"                     |
 
 This repository is public. A weakness that is still open, a result of a private test and a number worked out
@@ -164,16 +164,47 @@ Rules that every use of the watch keeps:
   before it. A sign fills its past with the days before its first day, so this one would read those weeks as
   soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
   `gap-signs.ts`.
-- **An alarm of a gap sign is written down, and it wakes the shepherd** (section 4), whose report tells the
-  owner. The record is `SavedGapSign.alarms` in `watch/gap-signs.json`. Whatever tells of an alarm reads it
-  there and keeps a mark of its own for what it told: the report of a run is a log, and it can miss an alarm
-  or name one twice.
+- **Two signs read each running bot: its results and its odds.** `packages/core/src/watch/result-sign.ts` says
+  what a round gives each of them, and `packages/live/src/result-signs.ts` keeps their state. There is one
+  detector for each bot, strategy (`bodyHash` of its rule) and series, so a change of the strategy begins a new
+  one. The series comes from the lines of the signal log, so a sign works for every kind of contract that a bot
+  trades. A strategy that sells before the result has no sign on results, and one that buys by no odds of ours,
+  or by the model's own, has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
+  log wrote down before the result was known. What a ring means is `RESULT_SIGN_SAYS` there, for every text that
+  tells of one: the sign on the odds rings when the truth lies part of the way from our odds to the price, so
+  also while ours are the better ones and the orders earn. They read the log of every bot on the list, also of one
+  that was made with `bot_create`, those with real money first (`watchedBots` in `jobs/watch-results.ts`). A bot
+  that was put away is read for 30 more days. Every stream shares the owner's number, so with more bots each sign
+  rings less often by chance and a little later when an edge is lost.
+- **A round goes to these signs when nothing more will be known of it:** its orders are over and Kalshi has given
+  every result, or a day has passed. Until then it holds back the later rounds of its own stream, so the
+  order is the order of the closes. `watchWaitsUntil` holds for them as well: of Bitcoin's 15-minute windows they
+  take nothing before the test of January 2027. The rounds that they pass until then are not lost: `waits` in
+  the documents keeps where in the log they begin, and once the wait has an end, those after it are taken. Lines
+  of a deleted run count nowhere, and a stream that had taken some begins again at zero.
+- **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
+  Alarm rates add up, so it is divided among all detectors. One half goes to the gap signs, because they are
+  few and the only ones that see a fade early. The other half goes to the signs that read the bots: one for each
+  sign of each stream that had a round in the last 30 days. A new choice moves the lines of all of them, and a
+  stream more those of the other streams, and never the evidence that they have. What the watch goes by is in `watch/state.json`. The job writes
+  it, and so does whoever saves the setting (`saveWatchChoice`), so the pages and the capabilities show the lines
+  that count, also while no bot trades.
+- **What the owner has to hear of is `news` in `watch/state.json`** (`watchNews` in
+  `packages/live/src/watch-state.ts`). It follows from the alarms that the signs keep in their documents and
+  from no report of a run, which can miss one or name one twice. `GET /api/jobs/health` passes it on for a week without
+  calling it a fault, and the bots' server sends each one once ("Messages" in `docs/bot-on-aws.md`).
+- **An alarm of a gap sign wakes the shepherd as well** (section 4). `apps/web/server/shepherd/alarms.ts` reads
+  it in `SavedGapSign.alarms` of `watch/gap-signs.json`, and the shepherd keeps a mark of its own for what woke
+  it. The alarms of the two signs on a bot do not wake it: that file reads the gap signs alone.
 - **No bot runs the watch or reads what it stores.** `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
 - **How the signs stand is read with the capability `watch_read`**, by the agent, MCP, the command line and
-  HTTP alike. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
+  HTTP alike. For the signs that read a bot, `resultSigns` says how far each is on its way, its newest rounds, how
+  many it could not use, and about how many rounds a lost edge takes to show. One is `idle` once its strategy has
+  given no signal on the series for 30 days, and a strategy that has given none since the signs were set is not
+  named. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
   begun, fills its past or watches, how far its level is on its way to the alarm, whether it is in doubt, on
   which days it rang, what its newest days measured and how many of them in a row had no reading. It reads only
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
@@ -186,18 +217,20 @@ Rules that every use of the watch keeps:
   false alarms is much sooner. So where an edge is thin, the signs on results guard against a break, and what
   tells a fade in time is a sign that needs no result.
 - **The sign on our odds is fed the odds that the rule trades on.** It rings when the truth lies part of the
-  way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds for a
-  rule that trades on learned ones, it rings on the distance between the two, whatever the edge.
+  way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds, it rings
+  on the distance between the two, whatever the edge. So only a rule that trades on learned odds has this sign.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
   A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
-  too few days of its kind does, because it joins the window.
+  too few days of its kind does, because it joins the window. A day on which the price of the series is not
+  made is not refused and is none of those three: its outcome is `closed` (`IsClosedDay` in `day-sign.ts`).
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
-its line at most that many times as often: it is a mark to look at, and no message. No alarm stops anything by
-itself (the owner's decision of 30 December 2026): it wakes the shepherd, and what the shepherd does about it is
-an act of its own that is written down.
+its line at most that many times as often: it is a mark to look at, and sends a message only when the owner
+wants that (`TELLS_DOUBT_KEY`). No alarm stops anything by itself (the owner's decision of 30 December 2026):
+one of a gap sign wakes the shepherd, and what the shepherd does about it is an act of its own that is
+written down.
 
 The detectors are code that the server runs after each round. They need no agent. When the shepherd is down,
 the alarms still ring.
@@ -231,6 +264,9 @@ How a new rule earns its place:
    later day. With each entry it tells how its test stands, as the judge last wrote it
    (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
    is on the way, when it earned its place or why its test ended, and the days on which it took no round.
+   The page `/shepherd` shows the same answer as "Rules on trial" (`app/shepherd/candidates.ts`,
+   `components/views/candidates.tsx`): both read `apps/web/server/capabilities/candidates-read.ts`, which cannot
+   write.
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.
@@ -299,7 +335,7 @@ the date.
 
 An agent that wakes by itself and looks after the owner's ktrader. Its goal is the owner's word above: the most
 profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of
-something financial. It wakes once a day and at every alarm of the watch. `docs/jobs.md`, "The shepherd's job",
+something financial. It wakes once a day and at every alarm of a gap sign. `docs/jobs.md`, "The shepherd's job",
 says when a wake is due, what it may cost and what follows one that ended badly.
 
 A wake has three parts:

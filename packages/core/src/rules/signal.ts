@@ -6,7 +6,14 @@ import type { MarketView } from "../engine"
 import { feePerContract } from "../fees"
 import type { Side } from "../market"
 import type { Rule, Stance } from "../rule"
-import { CONTRACT, DOLLAR, MOST_QTY, PRICE_ONE, priceFromCents } from "../units"
+import {
+  CONTRACT,
+  DOLLAR,
+  MOST_QTY,
+  PRICE_ONE,
+  priceFromCents,
+  qtyFromContracts,
+} from "../units"
 import type { Price, Qty } from "../units"
 import { bestBid, bestOffer, onGrid, otherSide } from "./side"
 import { kellyMoney } from "./size"
@@ -301,7 +308,7 @@ export const inWholeContracts =
 function sizeInRule(buys: (dollars: number, each: number) => Qty): EntrySizer {
   return (rule, side, price, view) => {
     const { size } = rule
-    if (size.kind === "contracts") return size.contracts * CONTRACT
+    if (size.kind === "contracts") return qtyFromContracts(size.contracts)
     const each = entryCost(rule, price, view)
     let dollars: number
     if (size.kind === "dollars") dollars = size.dollars

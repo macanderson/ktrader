@@ -131,7 +131,6 @@ describe("createIndexDays", () => {
   })
 
   it("reads the hourly charts of a coin that has no others", async () => {
-    // The stand-in draws three hours on every chart. An hour of it is all that is needed.
     const rest = charts(NOW)
     const day = await load(rest, noCandles, { coin: NEAR })
     expect(day?.moved).toHaveLength(1_440)

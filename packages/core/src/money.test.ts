@@ -701,6 +701,14 @@ describe("the example of the next trade", () => {
     const shared = { ...HALF, shares: { maxMarketLoss: 0.025 } }
     expect(next(shared, 1_000 * DOLLAR).contracts).toBe(30.8)
     expect(next(shared, 10_000 * DOLLAR).contracts).toBe(308.17)
+    // A limit that leaves less than the smallest trade leaves nothing, and so does the bot.
+    expect(
+      next({ ...HALF, minTrade: 50 * DOLLAR }, 1_000 * DOLLAR, tight)
+    ).toEqual({
+      contracts: 0,
+      cost: 0,
+      cut: "Only $24.98 of it fits, and your smallest trade is $50.00. This could bring the loss on this market to $102.76. The limit is $25.00.",
+    })
     // A cap on the contracts in one order.
     const capped = { ...PAPER_LIMITS, maxOrderContracts: 10 }
     expect(next(HALF, 1_000 * DOLLAR, capped)).toMatchObject({ contracts: 10 })

@@ -8,7 +8,7 @@ import { loadScores, loadWeights } from "@ktrader/live/jobs/readers"
 import type { Scores, Weights } from "@ktrader/live/jobs/readers"
 import { heldBack } from "@ktrader/live/jobs/seal"
 
-import { quarterOf, type Sources } from "../journal/sources"
+import { type Permanent, quarterOf, type Sources } from "../journal/sources"
 import type { HeldBack } from "@/lib/records"
 
 export interface LabRead {
@@ -33,17 +33,16 @@ export type ReadScores = (quarter: number) => Promise<Scores | null>
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function scoresFromDatabase(
-  openDb: Sources["openDb"],
+  { openDb, store }: Permanent,
   quarter: number
 ): Promise<Scores | null> {
   const db = await openDb()
-  return db ? loadScores(db, quarter) : null
+  return db ? loadScores(db, store, quarter) : null
 }
 
 export async function readLab(
   sources: Sources,
-  fromDatabase: ReadScores = (quarter) =>
-    scoresFromDatabase(sources.openDb, quarter)
+  fromDatabase: ReadScores = (quarter) => scoresFromDatabase(sources, quarter)
 ): Promise<LabRead> {
   const { now, store } = sources
   const problems: string[] = []

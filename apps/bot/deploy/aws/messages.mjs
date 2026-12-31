@@ -486,12 +486,16 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
   }
 }
 
-/** More than the web app names at once: one for each bot and day of a week and a half, and for its cash. */
+/**
+ * More than the web app names at once: the newest of the watch (`NEWS_KEPT` in
+ * packages/live/src/watch-state.ts), and of the books one for each day of a week with real money
+ * and on paper, and one for the cash of each bot (packages/live/src/jobs/books-news.ts).
+ */
 const HEARD = 100
 
 /**
  * What the web app has to tell the owner that is no fault of a job, such as a day whose books
- * differ from Kalshi's. The web app says what is news and in which words (`OwnerNews` in
+ * differ from Kalshi's, or a sign of the watch that an edge may have faded. The web app says what is news and in which words (`OwnerNews` in
  * packages/live/src/owner-news.ts), and each one is sent once by its id. So a second one is
  * told while the first one stands, and one that the web app no longer names is not called over.
  *

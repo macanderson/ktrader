@@ -22,6 +22,13 @@ import {
   startOver,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
+import { startResultSign } from "@ktrader/core/watch/result-sign"
+import {
+  NO_RESULT_SIGNS,
+  resultSignDocuments,
+  streamKey,
+} from "@ktrader/live/result-signs"
+import type { SavedResultStream } from "@ktrader/live/result-signs"
 import {
   afterAll,
   beforeAll,
@@ -108,6 +115,37 @@ describe("deleting a run on paper", () => {
     if (orders.state !== "ready") throw new Error("No runs were read.")
     return orders.runs.map(({ id }) => id).sort()
   }
+
+  it("takes the run out of the signs of the watch, which have counted it", async () => {
+    const tools = bench()
+    await save("gone")
+    const stream: SavedResultStream = {
+      side: "paper",
+      series: "KXETH15M",
+      hash: "a".repeat(64),
+      version: null,
+      has: true,
+      seenTs: NOW,
+      state: { ...startResultSign(), lastTs: NOW, counted: 4 },
+      rounds: [{ ts: NOW, share: 0.5, counted: true, measure: null }],
+      rang: [],
+      doubted: [],
+      runs: ["gone"],
+    }
+    await resultSignDocuments.results.save(tools.store, {
+      ...NO_RESULT_SIGNS,
+      streams: { [streamKey(stream)]: stream },
+    })
+    expect(await deleteRun(tools, { runId: "gone" })).toMatchObject({
+      ok: true,
+    })
+    const { value } = await resultSignDocuments.results.load(tools.store)
+    expect(value?.streams[streamKey(stream)]).toMatchObject({
+      state: { counted: 0, lastTs: NOW },
+      rounds: [],
+      runs: [],
+    })
+  })
 
   it("takes the run and its lines in the log, and leaves the others", async () => {
     const tools = bench()

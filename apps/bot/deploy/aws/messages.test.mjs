@@ -348,6 +348,13 @@ describe("what the web app has to tell", () => {
     text: `What ktrader booked on ${id} differs.`,
   })
   const [FIRST, SECOND] = [day("2026-12-26"), day("2026-12-27")]
+  /** The other source: a sign of the watch. */
+  const FADED = {
+    id: "faded-results-paper-KXETH15M-abc-1",
+    ts: 1,
+    title: "an edge may have faded",
+    text: "The orders lost more than chance explains.",
+  }
   /** Rounds five minutes apart, each with what the web app says is news. */
   function rounds() {
     const { look } = owner()
@@ -375,6 +382,35 @@ describe("what the web app has to tell", () => {
       SECOND.text,
     ])
     expect(round(well(FIRST, SECOND))).toEqual([])
+  })
+
+  it("is sent once from each source: the books, and the signs of the watch", () => {
+    const round = rounds()
+    round(well(FIRST))
+    expect(round(well(FIRST, FADED))).toEqual([
+      {
+        id: `web-${FADED.id}`,
+        subject: "ktrader: an edge may have faded",
+        text: FADED.text,
+      },
+    ])
+    const doubt = { ...FADED, id: "doubt-1", title: "a sign is in doubt" }
+    expect(subjects(round(well(FIRST, FADED, doubt)))).toEqual([
+      "ktrader: a sign is in doubt",
+    ])
+    expect(round(well(FIRST, FADED, doubt))).toEqual([])
+  })
+
+  it("is not sent again after rounds in which the web app was away", () => {
+    const round = rounds()
+    round(well(FADED))
+    round(null, 0)
+    expect(subjects(round(null, 0))).toEqual([
+      "ktrader: a scheduled job of the web app needs a look",
+    ])
+    expect(subjects(round(well(FADED)))).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
   })
 
   it("is never called over when the web app no longer names it, and not sent again", () => {

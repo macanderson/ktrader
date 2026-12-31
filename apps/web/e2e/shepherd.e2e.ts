@@ -22,6 +22,7 @@ test("without its setting the shepherd is off, and the page says how to switch i
   const main = await open(page, "/shepherd", "shepherd-off")
   await expect(main).toContainText("SHEPHERD_WAKE_LIMIT_USD")
   await expect(main).toContainText("No report yet")
+  await expect(main).toContainText("No rule on trial yet")
 })
 
 test("the newest report is open, and a press opens another", async ({
@@ -33,4 +34,20 @@ test("the newest report is open, and a press opens another", async ({
   await expect(quiet).toBeHidden()
   await main.getByText("No changes, $0.41").click()
   await expect(quiet).toBeVisible()
+})
+
+test("a press on a rule on trial shows its rule and its numbers", async ({
+  page,
+}) => {
+  await page.goto("/kit/shepherd")
+  const main = seen(page.getByRole("main"))
+  const needs = main.getByText("Needs 164")
+  await expect(needs).toBeHidden()
+  await main.getByText("On trial, 36% of the way").click()
+  await expect(needs).toBeVisible()
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: `test-results/screens/${test.info().project.name}/shepherd-rules.png`,
+    fullPage: true,
+  })
 })

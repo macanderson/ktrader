@@ -64,28 +64,32 @@ describe("indexHealth", () => {
     const night = { ...ether, tradingHours: CLOSES_AT_NIGHT }
     const evening = Date.parse("2027-01-08T16:00:00-05:00")
     expect(indexHealth(null, evening, night).note).toBe(
-      "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time."
+      "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time. Without the official index, Ethereum's price is an estimate from Kraken and Bitstamp."
     )
     expect(indexHealth(null, evening - 1, { ...night, pair: null }).note).toBe(
       "Without the official index there is no price of Ethereum."
     )
   })
 
-  it("finds no fault with a price that is closed on schedule, and one with a key that may not read it", () => {
+  it("finds no fault with a price that is closed on schedule, and one with a key that may not read it or without a feed", () => {
     const night: Coin = { ...ether, tradingHours: CLOSES_AT_NIGHT }
     const said = (
       now: number,
       lastTs: number | null,
       problem: string | null = null,
-      coin = night
+      coin = night,
+      canArrive = problem !== refusal
     ) => {
       const { state, note } = indexHealth(
-        { lastTs, delayMs: null, problem },
+        { canArrive, lastTs, delayMs: null, problem },
         now,
         coin
       )
       return { state, note }
     }
+    const refusal = "This API key may not read the official index."
+    const without =
+      "Without the official index, Ethereum's price is an estimate from Kraken and Bitstamp."
     const closed = {
       state: "live",
       note: "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time.",
@@ -98,10 +102,23 @@ describe("indexHealth", () => {
     expect(said(now, evening, silence)).toEqual(closed)
     // The app was started during the night.
     expect(said(now, null)).toEqual(closed)
-    const refusal = "This API key may not read the official index."
-    expect(said(now, null, refusal)).toEqual({
+    // A refusal is no silence, whether or not a reading had arrived before it.
+    for (const lastTs of [null, evening])
+      expect(said(now, lastTs, refusal)).toEqual({
+        state: "down",
+        note: `${refusal} ${closed.note} ${without}`,
+      })
+    // Nor is a line on which Kalshi is no longer heard, or not yet.
+    expect(said(now, evening, silence, night, false)).toEqual({
       state: "down",
-      note: `${refusal} ${closed.note}`,
+      note: `${silence} ${closed.note} ${without}`,
+    })
+    expect(said(now, null, null, night, false).state).toBe("connecting")
+    // Without a feed nothing comes in the morning, so it is as bad as by day.
+    expect(indexHealth(null, evening - HOUR, night).state).toBe("down")
+    expect(indexHealth(null, now, night)).toMatchObject({
+      state: "down",
+      note: `${closed.note} ${without}`,
     })
     // A coin that is silent for so long is a fault, on a Saturday too.
     expect(said(now, evening, silence, ether).state).toBe("down")
@@ -114,6 +131,7 @@ describe("indexHealth", () => {
       state: "live",
       note: null,
     })
+    expect(said(morning + 4_000, before, refusal).state).toBe("down")
     const late = said(morning + 5_000, before, silence)
     expect(late.state).toBe("down")
     expect(late.note).toMatch(
@@ -123,19 +141,23 @@ describe("indexHealth", () => {
 
   it("puts the feed's own reason first, and says nothing while the index arrives", () => {
     const problem = "This API key may not read the official index."
+    const arriving = { canArrive: true, delayMs: 40, problem: null }
     expect(
-      indexHealth({ lastTs: null, delayMs: null, problem }, 10_000, ether)
+      indexHealth(
+        { canArrive: false, lastTs: null, delayMs: null, problem },
+        10_000,
+        ether
+      )
     ).toMatchObject({
       state: "down",
       note: `${problem} Without the official index, Ethereum's price is an estimate from Kraken and Bitstamp.`,
     })
     expect(
-      indexHealth({ lastTs: 9_000, delayMs: 40, problem: null }, 10_000, ether)
+      indexHealth({ ...arriving, lastTs: 9_000 }, 10_000, ether)
     ).toMatchObject({ state: "live", note: null, delayMs: 40 })
     // Five seconds without a reading, and it is away.
     expect(
-      indexHealth({ lastTs: 5_000, delayMs: 40, problem: null }, 10_000, ether)
-        .state
+      indexHealth({ ...arriving, lastTs: 5_000 }, 10_000, ether).state
     ).toBe("connecting")
   })
 })

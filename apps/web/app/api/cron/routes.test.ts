@@ -13,6 +13,7 @@
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
  * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 12. /api/cron/underlying-values
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -36,12 +37,14 @@ import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import type { TrackDid } from "@ktrader/live/jobs/track"
+import type { UnderlyingValuesDid } from "@ktrader/live/jobs/underlying-values"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { addSignals, windowTicker } from "@ktrader/live/testing/bot-log"
 import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -80,6 +83,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
+  "underlying-values": () => import("./underlying-values/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -395,6 +399,24 @@ describe("GET /api/cron/watch", () => {
     ])
     expect(offline).not.toHaveBeenCalled()
   })
+
+  it("asks for the database only once a round of a bot has closed, and is well without one", async () => {
+    const store = blobLike()
+    const round = (closeTs: number) =>
+      addSignals(store, [
+        { ticker: windowTicker("KXETH15M", closeTs), closeTs },
+      ])
+    connect(store)
+    await round(NOW + 10 * 60 * SECOND)
+    expect((await call<WatchDid>("watch")).report.missing).toEqual([])
+    // The clock went on while the first call was answered.
+    vi.setSystemTime(NOW + 15 * 60 * SECOND)
+    const { status, report } = await call<WatchDid>("watch")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.left).toMatch(/no database/)
+    expect(offline).not.toHaveBeenCalled()
+  })
 })
 
 describe("GET /api/cron/shepherd", () => {
@@ -503,5 +525,24 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       expect(report.did.state).toBe("no_file_storage")
     }
     expect(offline).not.toHaveBeenCalled()
+  })
+})
+
+describe("GET /api/cron/underlying-values", () => {
+  it("leaves the work for the next run when Kalshi cannot be reached", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } =
+      await call<UnderlyingValuesDid>("underlying-values")
+    expect(status).toBe(500)
+    expect(report.did).toMatchObject({ state: "behind", charts: 0 })
+    expect(report.failed).toBe(report.did.problem)
+    expect(report.left).toBe(
+      "There are days left to read. The next run carries on."
+    )
+    const lease = await store.read("jobs/leases/kalshi.json")
+    expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
+      until: 0,
+    })
   })
 })

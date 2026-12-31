@@ -1219,6 +1219,7 @@ describe("a line of the signal log", () => {
       filledQty: 1_000,
       paid: 3_700,
       paidWithFee: 3_870,
+      rounding: 0,
       after: { 60000: 3_700, 180000: 3_500, 300000: null },
       gain3m: -370,
     }

@@ -48,6 +48,8 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
   "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
+  "app/api/cron/underlying-values/route.ts": () =>
+    import("./underlying-values/route"),
 }
 
 describe("vercel.json", () => {
@@ -89,10 +91,11 @@ describe("vercel.json", () => {
     expect(track?.schedule).toBe("31 * * * *")
   })
 
-  it("feeds the watch twice an hour, five minutes after the history job starts", () => {
-    // The day that the history job saves in one run is read in the next half hour at the latest.
+  it("feeds the watch twice an hour, four minutes after a round of the bots closed", () => {
+    // By then the bots have written their last line of it, and the minute job, which
+    // copies the journal at a quarter of an hour, has woken the database.
     const watch = settings.crons.find(({ path }) => path.endsWith("/watch"))
-    expect(watch?.schedule).toBe("12,42 * * * *")
+    expect(watch?.schedule).toBe("4,34 * * * *")
   })
 
   it("judges the candidates twice an hour, on minutes that it shares with no job but the two that run every minute", () => {
@@ -144,6 +147,15 @@ describe("vercel.json", () => {
     )
     expect(shepherd?.schedule).toBe("9,24,39,54 * * * *")
     expect(LONGEST).toBeLessThan(15 * 60)
+  })
+
+  it("saves the prices of the underlyings twice an hour, half an hour apart", () => {
+    // Some charts only show the hour before the request. So every second is in the charts of
+    // two runs, the last ones before the close at 4 PM in New York in those of 3:56 and 4:26.
+    const underlyings = settings.crons.find(({ path }) =>
+      path.endsWith("/underlying-values")
+    )
+    expect(underlyings?.schedule).toBe("26,56 * * * *")
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

@@ -2,7 +2,8 @@
 import { searchArxiv } from "./arxiv"
 import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
-import { candidateChanges, candidateReaders } from "./candidates"
+import { candidateChanges } from "./candidates"
+import { candidateReaders } from "./candidates-read"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
@@ -11,6 +12,7 @@ import { marketReaders } from "./market"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
 import { strategyReaders } from "./strategies"
+import { underlyingReaders } from "./underlyings"
 
 export const READERS: Readers = {
   ...marketReaders,
@@ -21,6 +23,7 @@ export const READERS: Readers = {
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
+  ...underlyingReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
 }

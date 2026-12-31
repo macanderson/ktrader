@@ -23,12 +23,15 @@ import {
   spaceInWords,
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
+import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import type { OwnerNews } from "../owner-news"
 import { readScores, readSetScores } from "../scores"
+import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
+import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { booksNews, readBooksFound } from "./books-news"
 import { readCandidatesDue } from "./candidates"
@@ -64,6 +67,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   scores: 3 * HOUR,
   shepherd: 3 * HOUR,
   track: 3 * HOUR,
+  "underlying-values": 3 * HOUR,
   watch: 3 * HOUR,
   candidates: 3 * HOUR,
 }
@@ -140,8 +144,8 @@ export interface JobsHealth {
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
   /**
-   * What the owner has to hear of once, and what is no fault of a job: it leaves `ok` as it
-   * is. The bots' server asks here and sends each one by its id.
+   * What the owner has to hear of once, and what is no fault of a job: books that differ from
+   * Kalshi's, and signs of the watch that an edge may have faded. It leaves `ok` as it is. The bots' server asks here and sends each one by its id.
    */
   news: OwnerNews[]
 }
@@ -417,6 +421,27 @@ export async function jobsHealth({
       `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
   for (const why of await silentJudge(store, now)) markLate("candidates", why)
+  const unsaved = lateUnderlyings(
+    await readUnderlyingsKept(store),
+    UNDERLYING_CHARTS,
+    now
+  )
+  const never = unsaved.filter(({ newestTs }) => newestTs === null)
+  if (never.length > 0)
+    markLate(
+      "underlying-values",
+      never.length === UNDERLYING_CHARTS.length
+        ? "No price of the underlyings is saved yet."
+        : `No price is saved yet of ${never.map(({ row }) => row.name).join(", ")}.`
+    )
+  const tooOld = unsaved.flatMap(({ row, newestTs }) =>
+    newestTs === null ? [] : [`${row.name} (${when(newestTs)})`]
+  )
+  if (tooOld.length > 0)
+    markLate(
+      "underlying-values",
+      `The newest saved prices are too old while the market is open: ${tooOld.join(", ")}.`
+    )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(
@@ -438,6 +463,9 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
-    news: booksNews(await readBooksFound(store, viewer), now),
+    news: [
+      ...booksNews(await readBooksFound(store, viewer), now),
+      ...(await readWatchNews(store, now)),
+    ],
   }
 }

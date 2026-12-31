@@ -40,6 +40,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import type { Fall, PeriodDay } from "@ktrader/core/records/period"
 import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
 import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 
@@ -56,6 +57,7 @@ export const PATHS = {
   accounts: "/api/bot/accounts",
   ownTrades: "/api/bot/own-trades",
   deleteRun: "/api/bot/runs/delete",
+  report: "/api/bot/report",
 } as const
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */
@@ -361,6 +363,23 @@ export type TradeRecord =
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
     }
+
+/** What the trades of a bot made between two days, over all its runs. `bot_report` is made of the same. */
+export interface PeriodReport {
+  mode: RunMode
+  trades: TradeStats
+  /** Oldest first, only days with a trade. */
+  days: PeriodDay[]
+  /** Each strategy on each series with a trade in the period. Together they are `trades`. */
+  parts: TradedPart[]
+  fall: Fall | null
+  /** Every series that the bot traded on any day, whatever was asked for: what can be chosen. */
+  series: string[]
+}
+
+/** What the page is told: a database that is missing or away is no error of the address. */
+export type PeriodAnswer =
+  { state: "no_database" | "unreachable" } | ({ state: "ready" } & PeriodReport)
 
 export type CommandList =
   | { state: "ready"; entries: CommandEntry[] }

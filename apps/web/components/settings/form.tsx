@@ -12,7 +12,7 @@ import { SettingsFieldView } from "@/components/settings/fields"
 import { retrySettings, useAccountState } from "@/lib/live"
 import type { AccountState } from "@/lib/live"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
-import type { SettingsField } from "@/lib/settings/registry"
+import type { SettingsField, SettingsPage } from "@/lib/settings/registry"
 
 /** One page of settings, drawn from its entry in the registry. */
 export function SettingsForm({
@@ -30,6 +30,7 @@ export function SettingsForm({
   // Icons and the rest of an entry do not travel from the server, so it is looked up here again.
   const page = findPage(slug)
   if (!page) return null
+  const isMixed = isKeptInTwoPlaces(page)
   return (
     <>
       <PageHeader title={page.title} explain={page.description} />
@@ -46,10 +47,11 @@ export function SettingsForm({
                     profile={profile}
                   />
                 ))}
+                {isMixed && <Whereabouts fields={fields} />}
               </div>
             </Panel>
           ))}
-          <Whereabouts fields={fieldsOf(page)} />
+          {!isMixed && <Whereabouts fields={fieldsOf(page)} />}
         </div>
       ) : (
         <FieldsSkeleton />
@@ -78,11 +80,18 @@ function FieldsSkeleton() {
   )
 }
 
-/** Where the choices on this page are kept, and whether they have got there. */
+const scopesOf = (fields: readonly SettingsField[]) =>
+  new Set(fields.map((field) => ("scope" in field ? field.scope : null)))
+
+/** Whether some choices of a page follow the person and others stay in the browser. Each group says it for itself then. */
+function isKeptInTwoPlaces(page: SettingsPage<SettingsField>): boolean {
+  const scopes = scopesOf(fieldsOf(page))
+  return scopes.has("account") && scopes.has("device")
+}
+
+/** Where these choices are kept, and whether they have got there. */
 function Whereabouts({ fields }: { fields: readonly SettingsField[] }) {
-  const scopes = new Set(
-    fields.map((field) => ("scope" in field ? field.scope : null))
-  )
+  const scopes = scopesOf(fields)
   if (scopes.has("account")) return <AccountStatus />
   if (!scopes.has("device")) return null
   return (

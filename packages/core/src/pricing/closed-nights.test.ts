@@ -120,6 +120,15 @@ describe("the live price over a closed weekend", () => {
     expect(start().volatility(MORNING)).toBeNull()
   })
 
+  it("goes on with the numbers of a night too", () => {
+    const { hours, minutes, horizons } = BITCOIN_MODEL
+    const night = { ts: Date.parse("2027-01-11T00:00:00Z") }
+    const price = start(CLOSES_AT_NIGHT)
+    expect(
+      price.volatility(MORNING, [{ ...night, hours, minutes, horizons }])
+    ).toMatchObject(friday)
+  })
+
   it("adds the minutes of the morning to those of the evening", () => {
     const price = start(CLOSES_AT_NIGHT)
     for (const { ts, close } of CLOSES.filter(({ ts }) => ts > MORNING))

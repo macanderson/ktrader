@@ -1,6 +1,6 @@
 /** What a change to a bot really stores, held against what the card said, and which strategies an agent may give to the bot with real money. */
 import { MOST_STRATEGIES } from "@ktrader/capabilities/registry"
-import { type BotControl, ruleChecksum } from "@ktrader/core"
+import { type BotControl, defaultPlan, ruleChecksum } from "@ktrader/core"
 import { PAPER_RUN, PAPER_RUN_LIMITS } from "@ktrader/core/go-live/paper-run"
 import {
   DEFAULT_MONEY,
@@ -260,7 +260,8 @@ describe("several strategies", () => {
 
   it("starts over on each setup exactly as bot_status hands it out", async () => {
     const read = await invoke("bot_status", { bot: "paper" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { bestSetups } = read.value.value as {
       bestSetups: {
         setups: { name: string; inputOfBotStartOver: object }[]
@@ -294,7 +295,8 @@ describe("several strategies", () => {
       limits: { ...REAL_LIMITS, maxDailyLoss: 60_000_000 },
     }))
     const read = await invoke("bot_status", { bot: "real" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { bestSetups } = read.value.value as {
       bestSetups: {
         setups: {
@@ -326,10 +328,40 @@ describe("several strategies", () => {
     }
   })
 
+  it("reads how Kalshi answers the bot's pings, and nothing from a bot that does not count them", async () => {
+    const pingsOf = async (): Promise<unknown> => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      const { bot } = read.value.value as { bot: { pingsToKalshi: unknown } }
+      return bot.pingsToKalshi
+    }
+    const older = { ...botStatus("live"), ...NEWEST }
+    await writeBotStatus(tools.store, REAL, older)
+    expect(await pingsOf()).toBeNull()
+    await writeBotStatus(tools.store, REAL, {
+      ...older,
+      pings: {
+        sinceTs: Date.UTC(2026, 11, 30, 12),
+        opened: 2,
+        sent: 60,
+        answered: 59,
+        slowestMs: 140,
+      },
+    })
+    expect(await pingsOf()).toEqual({
+      since: "2026-12-30T12:00:00.000Z",
+      sent: 60,
+      answered: 59,
+      slowestAnswerMs: 140,
+      connectionsOpened: 2,
+    })
+  })
+
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)
-      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      if (!read.ok || read.value.kind !== "done")
+        throw new Error(`No status: ${JSON.stringify(read)}`)
       const { bestSetups } = read.value.value as {
         bestSetups: { setups: { name: string; kScores: object }[] }
       }
@@ -359,7 +391,8 @@ describe("several strategies", () => {
     await card("bot_assign_strategies", { bot: "paper", strategies: SET })
     const before = await control()
     const read = await invoke("bot_status", { bot: "paper" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { trades } = read.value.value as {
       trades: { id: string; ref: string; markets: object[] }[]
     }
@@ -372,6 +405,82 @@ describe("several strategies", () => {
       })),
     })
     expect((await stored()).plan).toEqual(before.plan)
+  })
+
+  it("says every reason for buying nothing, for the bot and for each strategy", async () => {
+    const [main, other] = [
+      { fair: 40, bought: 3, ordered: 3, filled: 3, markets: 2, late: 9 },
+      { fair: 30, no_odds: 12, spread: 8, price: 7, old_price: 1 },
+    ]
+    const run = { ...main, ...other, fair: 70 }
+    await writeBotStatus(tools.store, PAPER, {
+      ...botStatus("paper"),
+      ...NEWEST,
+      legs: ["btc", "eth"].map((id) => ({
+        id,
+        strategy: ruleChecksum(defaultPlan().rule),
+        markets: [{ series: `KX${id.toUpperCase()}15M`, share: 1 }],
+        pnl: 0,
+        fees: 0,
+        edge: null,
+      })),
+      counts: {
+        sinceTs: NOW,
+        today: run,
+        day: run,
+        run,
+        legs: { btc: main },
+        windows: [],
+      },
+    })
+    const read = await invoke("bot_status", { bot: "paper" }, asker)
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
+    const { bot } = read.value.value as { bot: Record<string, unknown> }
+    const all = [
+      { why: "The price was fair", times: 70, lostLook: false },
+      {
+        why: "There were no odds, as when the price of the coin is too old or missing",
+        times: 12,
+        lostLook: true,
+      },
+      {
+        why: "It was too close to the end of the window",
+        times: 9,
+        lostLook: false,
+      },
+      {
+        why: "The gap between the two prices was too wide",
+        times: 8,
+        lostLook: false,
+      },
+      {
+        why: "The price was outside the rule's range",
+        times: 7,
+        lostLook: false,
+      },
+      { why: "The contract's price was too old", times: 1, lostLook: true },
+    ]
+    expect(bot.whyNothingWasBoughtToday).toEqual(all)
+    expect(bot.whyNothingWasBoughtInTheRun).toEqual(all)
+    expect(bot.strategies).toMatchObject([
+      {
+        id: "btc",
+        decidedInTheRun: expect.stringMatching(
+          /^52 looks, 3 buys\. .* 3 orders sent, 3 filled\./
+        ) as string,
+        whyNothingWasBoughtInTheRun: [
+          { why: "The price was fair", times: 40, lostLook: false },
+          {
+            why: "It was too close to the end of the window",
+            times: 9,
+            lostLook: false,
+          },
+        ],
+      },
+      // Its bot did not count it apart.
+      { id: "eth", decidedInTheRun: null, whyNothingWasBoughtInTheRun: null },
+    ])
   })
 
   it("names each strategy that others take the place of, with its contracts", async () => {

@@ -1,5 +1,5 @@
 import { flushJournal, memoryStore, recordMinute } from "@ktrader/db"
-import type { Db } from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
@@ -43,13 +43,13 @@ const ALL = Object.keys(MARKETS).sort()
 
 let test: TestDatabase
 let db: Db
+const store = memoryStore()
 
 beforeAll(async () => {
   test = await openTestDatabase()
   db = test.db
   await ensureSchema(db)
   // The way every row gets there in production.
-  const store = memoryStore()
   const recorded = await recordMinute(store, RECORDED, {
     tierResults: Object.entries(MARKETS).flatMap(([ticker, closeTs]) => [
       tierResult("mega", { ticker, closeTs, orders: 1, yes: 7_000_000_000 }),
@@ -74,7 +74,7 @@ afterAll(() => test.close())
 
 /** The tickers behind everything a reading shows. */
 async function shown(now: number) {
-  const { totals, days, whales } = await readFlowHistory(db, now)
+  const { totals, days, whales } = await readFlowHistory(db, store, now)
   return {
     totals: totals.map(({ tier, markets }) => [tier, markets]),
     days: days
@@ -91,7 +91,7 @@ describe("the history of the Flow page and the sealed weeks", () => {
       Date.UTC(2026, 11, 26, 12),
       OPENED - 1,
     ]) {
-      const { totals, days, whales } = await readFlowHistory(db, now)
+      const { totals, days, whales } = await readFlowHistory(db, store, now)
       const tickers = whales.map(({ ticker }) => ticker)
       for (const ticker of tickers) expect(OPEN).toContain(ticker)
       const counted = OPEN.filter(
@@ -114,7 +114,7 @@ describe("the history of the Flow page and the sealed weeks", () => {
   })
 
   it("leaves out an order that was placed before the sealed weeks in a market that closed in them", async () => {
-    const { whales } = await readFlowHistory(db, OPENED - 1)
+    const { whales } = await readFlowHistory(db, store, OPENED - 1)
     const early = "KXBTC15M-26DEC051915-15"
     expect((MARKETS[early] ?? 0) - 2 * HOUR).toBeLessThan(WINDOWS)
     expect(whales.map(({ ticker }) => ticker)).not.toContain(early)
@@ -129,7 +129,7 @@ describe("the history of the Flow page and the sealed weeks", () => {
       days: 7,
       whales: ALL,
     })
-    const { days } = await readFlowHistory(db, OPENED)
+    const { days } = await readFlowHistory(db, store, OPENED)
     expect([...new Set(days.map(({ day }) => day))]).toEqual([
       "2026-12-30",
       "2026-12-28",
@@ -138,8 +138,19 @@ describe("the history of the Flow page and the sealed weeks", () => {
     ])
   })
 
+  it("needs no file storage for what the database has", async () => {
+    const down: DocumentStore = {
+      ...store,
+      read: () => Promise.reject(new Error("No answer.")),
+      list: () => Promise.reject(new Error("No answer.")),
+    }
+    expect(await readFlowHistory(db, down, OPENED)).toEqual(
+      await readFlowHistory(db, store, OPENED)
+    )
+  })
+
   it("crosses to the browser as plain data", async () => {
-    const history = await readFlowHistory(db, OPENED)
+    const history = await readFlowHistory(db, store, OPENED)
     expect(history.ts).toBe(OPENED)
     expect(JSON.parse(JSON.stringify(history))).toEqual(history)
   })
@@ -180,7 +191,7 @@ describe("a database that is missing or does not answer", () => {
   })
 
   it("hands on what was read", async () => {
-    const history = await readFlowHistory(db, OPENED)
+    const history = await readFlowHistory(db, store, OPENED)
     expect(await flowHistoryReading(() => Promise.resolve(history))).toEqual({
       state: "ready",
       history,
@@ -193,7 +204,9 @@ describe("a database that is missing or does not answer", () => {
     )
     try {
       expect(
-        await flowHistoryReading(() => readFlowHistory(broken.db, OPENED))
+        await flowHistoryReading(() =>
+          readFlowHistory(broken.db, store, OPENED)
+        )
       ).toEqual({ state: "unreachable" })
     } finally {
       await broken.close()

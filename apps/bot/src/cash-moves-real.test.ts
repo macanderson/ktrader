@@ -5,7 +5,7 @@
  * Real-money mode against the stand-in exchange on this computer. No order and no
  * move of cash of these tests leaves it.
  */
-import type { BotMoney } from "@ktrader/core"
+import type { BotControl, BotMoney } from "@ktrader/core"
 import { DAY_PAUSE, planFor } from "@ktrader/core"
 import { setKalshiAccount } from "@ktrader/db"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
@@ -618,9 +618,12 @@ describe("a move of cash whose answer never comes", () => {
 
 describe("the size of an order while cash is on its way", () => {
   /** $20 are here and $80 on their way, a few seconds before the turn with 12 minutes left. */
-  const halfway = async () => {
+  const halfway = async (changes: Partial<BotControl> = {}) => {
     const { log, trace, told } = listener()
-    const { desk, trader } = await started(dollars(20), {}, 0, { log, trace })
+    const { desk, trader } = await started(dollars(20), changes, 0, {
+      log,
+      trace,
+    })
     const { floor } = desk.exchange
     await toTurn(desk, 13)
     floor.transferring = "pending"
@@ -646,6 +649,20 @@ describe("the size of an order while cash is on its way", () => {
         /^Made smaller .* \$20\.00 in cash does not cover this order .* Another \$80\.00 is on its way from another of Kalshi's exchanges\.$/
       )
     )
+  })
+
+  it("is nothing when less than the smallest trade is here, and the turn says what is coming", async () => {
+    const { desk } = await halfway({
+      money: { ...HALF, minTrade: dollars(30) },
+    })
+    await turn(desk, 12, 86, 88)
+    await desk.until(async () => {
+      const { turns = [] } = (await desk.status()) ?? {}
+      expect(turns.at(-1)?.refused).toMatch(
+        /^Only \$19\.\d\d of it fits, and your smallest trade is \$30\.00\. \$20\.00 in cash does not cover .* Another \$80\.00 is on its way/
+      )
+    })
+    expect(sent(desk)).toEqual([])
   })
 
   it("is half of all of it once it has arrived", async () => {

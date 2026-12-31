@@ -547,6 +547,20 @@ describe("the bot's status", () => {
     }
   })
 
+  it("loads with fields that a later version adds, because the web app can be older than the bot", async () => {
+    const later = { later: { sent: 1 } }
+    const { shift, openOrders, positions } = status
+    const saved = {
+      ...status,
+      ...later,
+      shift: { ...shift, ...later },
+      openOrders: openOrders.map((one) => ({ ...one, ...later })),
+      positions: positions.map((one) => ({ ...one, ...later })),
+    }
+    await store.write("bot/owner/status.json", JSON.stringify(saved))
+    expect(await readBotStatus(store, owner)).toMatchObject(status)
+  })
+
   it("is nothing when it is damaged", async () => {
     for (const broken of [
       "{",
@@ -655,6 +669,24 @@ describe("the bot's status", () => {
     })
     for (const clockGapMs of ["2 s", 0.5, null]) {
       await writeBotStatus(store, owner, { ...status, clockGapMs } as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
+  it("keeps how Kalshi answers the pings, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const pings = {
+      sinceTs: Date.UTC(2026, 11, 30),
+      opened: 2,
+      sent: 3_600,
+      answered: 3_599,
+      slowestMs: 212,
+    }
+    await writeBotStatus(store, owner, { ...status, pings })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, pings })
+    for (const broken of [3_600, null, { ...pings, answered: "all" }]) {
+      const saved = { ...status, pings: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
       expect(await readBotStatus(store, owner)).toEqual(status)
     }
   })

@@ -40,6 +40,8 @@ const HOUR = 60 * MINUTE
 
 let test: TestDatabase
 let db: Db
+/** No day is packed in these tests: `journal-packed.test.ts` has that. */
+const documents = memoryStore()
 
 /**
  * Written down and inserted the way production does it, but with every prediction:
@@ -109,10 +111,12 @@ describe("listPredictions", () => {
   beforeAll(() => save({ predictions: rows, outcomes: [result] }))
 
   const find = async (query: PredictionQuery) =>
-    (await listPredictions(db, query)).rows.map((row) => row.prediction)
+    (await listPredictions(db, documents, query)).rows.map(
+      (row) => row.prediction
+    )
 
   it("gives back exactly what was recorded, with the result where there is one", async () => {
-    const { rows: found, next } = await listPredictions(db)
+    const { rows: found, next } = await listPredictions(db, documents)
     expect(next).toBe(null)
     expect(found.map((row) => row.prediction)).toEqual(newest)
     for (const { prediction: made, outcome: known } of found)
@@ -122,7 +126,7 @@ describe("listPredictions", () => {
   it("shows every row once, whatever the page size", async () => {
     for (const limit of [1, 2, 3, 4, 20, 21, 22]) {
       const pages = await all((cursor) =>
-        listPredictions(db, { limit, cursor })
+        listPredictions(db, documents, { limit, cursor })
       )
       expect(pages.flat().map((row) => row.prediction)).toEqual(newest)
       expect(pages.map((page) => page.length)).toEqual(
@@ -134,11 +138,14 @@ describe("listPredictions", () => {
   })
 
   it("does not shift when new rows arrive between two pages", async () => {
-    const first = await listPredictions(db, { limit: 5 })
+    const first = await listPredictions(db, documents, { limit: 5 })
     const late = prediction({ ts: NOW + 9 * MINUTE, ticker: "LATE" })
     await save({ predictions: [late] })
     try {
-      const second = await listPredictions(db, { limit: 5, cursor: first.next })
+      const second = await listPredictions(db, documents, {
+        limit: 5,
+        cursor: first.next,
+      })
       expect(second.rows.map((row) => row.prediction)).toEqual(
         newest.slice(5, 10)
       )
@@ -206,7 +213,7 @@ describe("listPredictions", () => {
 
   it("filters and pages at the same time", async () => {
     const pages = await all((cursor) =>
-      listPredictions(db, { limit: 2, cursor, kind: "above" })
+      listPredictions(db, documents, { limit: 2, cursor, kind: "above" })
     )
     expect(pages.flat().map((row) => row.prediction)).toEqual(
       newest.filter((row) => row.kind === "above")
@@ -220,7 +227,7 @@ describe("listPredictions", () => {
   })
 
   it("gives core everything it needs to score them", async () => {
-    const { rows: found } = await listPredictions(db, {
+    const { rows: found } = await listPredictions(db, documents, {
       settled: true,
       features: false,
     })
@@ -241,9 +248,13 @@ describe("listPredictions", () => {
 
   it("stays within its limits and ignores a cursor it cannot read", async () => {
     for (const limit of [0, -3, NaN, 0.5])
-      expect((await listPredictions(db, { limit })).rows).toHaveLength(1)
+      expect(
+        (await listPredictions(db, documents, { limit })).rows
+      ).toHaveLength(1)
     for (const limit of [Infinity, 1e12])
-      expect((await listPredictions(db, { limit })).rows).toHaveLength(21)
+      expect(
+        (await listPredictions(db, documents, { limit })).rows
+      ).toHaveLength(21)
     for (const cursor of [
       "",
       "?",
@@ -252,7 +263,9 @@ describe("listPredictions", () => {
       Buffer.from(`${"9".repeat(30)}:x`).toString("base64url"),
       Buffer.from(`${NOW}:\0`).toString("base64url"),
     ])
-      expect((await listPredictions(db, { cursor })).rows).toHaveLength(21)
+      expect(
+        (await listPredictions(db, documents, { cursor })).rows
+      ).toHaveLength(21)
   })
 })
 
@@ -335,7 +348,7 @@ describe("listTierDays", () => {
   })
 
   it("adds up what a calculation by hand adds up", async () => {
-    const pages = await all((cursor) => listTierDays(db, { cursor }))
+    const pages = await all((cursor) => listTierDays(db, documents, { cursor }))
     expect(rounded(pages.flat())).toEqual(rounded(byHand(rows)))
   })
 
@@ -344,7 +357,9 @@ describe("listTierDays", () => {
     expect(days).toContain("2026-11-01")
     expect(days).toContain("2027-03-14")
     for (const limit of [1, 2, 3, 5]) {
-      const pages = await all((cursor) => listTierDays(db, { limit, cursor }))
+      const pages = await all((cursor) =>
+        listTierDays(db, documents, { limit, cursor })
+      )
       expect(rounded(pages.flat())).toEqual(rounded(byHand(rows)))
       for (const page of pages)
         expect(new Set(page.map((row) => row.day)).size).toBeLessThanOrEqual(
@@ -363,7 +378,7 @@ describe("listTierDays", () => {
         closeTs <= midnight
     )
     expect(lastDay.some(({ closeTs }) => closeTs === midnight)).toBe(true)
-    const { rows: found } = await listTierDays(db, { limit: 500 })
+    const { rows: found } = await listTierDays(db, documents, { limit: 500 })
     expect(
       found.find(({ day, tier }) => day === "2026-12-31" && tier === "whale")
         ?.markets
@@ -377,29 +392,33 @@ describe("listTierDays", () => {
     const leftOut = { HOUR: cut, NOBODY: 0 }
     for (const limit of [1, 2, 30]) {
       const pages = await all((cursor) =>
-        listTierDays(db, { limit, cursor, leftOut })
+        listTierDays(db, documents, { limit, cursor, leftOut })
       )
       expect(rounded(pages.flat())).toEqual(rounded(byHand(kept)))
       // No page is spent on the days that were left out.
       for (const page of pages) expect(page.length).toBeGreaterThan(0)
     }
-    expect(await listTierDays(db, { leftOut: { HOUR: 0 } })).toEqual({
-      rows: [],
-      next: null,
-    })
-    await expect(listTierDays(db, { leftOut: { HOUR: NaN } })).rejects.toThrow(
-      "not a moment"
+    expect(await listTierDays(db, documents, { leftOut: { HOUR: 0 } })).toEqual(
+      {
+        rows: [],
+        next: null,
+      }
     )
+    await expect(
+      listTierDays(db, documents, { leftOut: { HOUR: NaN } })
+    ).rejects.toThrow("not a moment")
   })
 
   it("can be limited to one kind of market", async () => {
     const pages = await all((cursor) =>
-      listTierDays(db, { cursor, kind: "above" })
+      listTierDays(db, documents, { cursor, kind: "above" })
     )
     const odd = rows.filter((row) => Number(row.ticker.split("-")[1]) % 2 === 1)
     expect(rounded(pages.flat())).toEqual(rounded(byHand(odd)))
     expect(
-      await all((cursor) => listTierDays(db, { cursor, kind: "range" }))
+      await all((cursor) =>
+        listTierDays(db, documents, { cursor, kind: "range" })
+      )
     ).toSatisfy((none: TierDay[][]) => none.flat().length === 0)
   })
 
@@ -411,7 +430,7 @@ describe("listTierDays", () => {
         tierResult("whale", { ticker: "FREE", closeTs, after60s: null }),
       ],
     })
-    const { rows: found } = await listTierDays(db, { limit: 1 })
+    const { rows: found } = await listTierDays(db, documents, { limit: 1 })
     expect(found.map((row) => [row.tier, row.after60s])).toEqual([
       ["mega", null],
       ["whale", null],
@@ -434,13 +453,13 @@ describe("listWhaleOrders", () => {
 
   it("page through everything, newest first, exactly as recorded", async () => {
     const found = await all((cursor) =>
-      listWhaleOrders(db, { limit: 2, cursor })
+      listWhaleOrders(db, documents, { limit: 2, cursor })
     )
     expect(found.flat()).toEqual(orders.toReversed())
   })
 
   it("can be limited to one contract", async () => {
-    const { rows } = await listWhaleOrders(db, { ticker: "TEST-A" })
+    const { rows } = await listWhaleOrders(db, documents, { ticker: "TEST-A" })
     expect(rows).toEqual(
       orders.filter((order) => order.ticker === "TEST-A").toReversed()
     )
@@ -460,8 +479,12 @@ describe("listWhaleOrders", () => {
       ],
     })
     const leftOut = { LATE: NOW }
-    const ids = async (query: Parameters<typeof listWhaleOrders>[1]) =>
-      (await all((cursor) => listWhaleOrders(db, { ...query, cursor })))
+    const ids = async (query: Parameters<typeof listWhaleOrders>[2]) =>
+      (
+        await all((cursor) =>
+          listWhaleOrders(db, documents, { ...query, cursor })
+        )
+      )
         .flat()
         .map(({ id }) => id)
     expect(await ids({ leftOut, limit: 2 })).toEqual([
@@ -475,7 +498,7 @@ describe("listWhaleOrders", () => {
       "late-1",
     ])
     await expect(
-      listWhaleOrders(db, { leftOut: { LATE: Infinity } })
+      listWhaleOrders(db, documents, { leftOut: { LATE: Infinity } })
     ).rejects.toThrow("not a moment")
   })
 })
@@ -524,7 +547,7 @@ describe("listSettledPicks", () => {
   )
 
   it("gives one pick of each finished contract, with the prices of the minutes after it", async () => {
-    const found = await listSettledPicks(db, {
+    const found = await listSettledPicks(db, documents, {
       from: FROM,
       kind: "updown",
       secondsLeft: LEFT,
@@ -568,7 +591,7 @@ describe("listSettledPicks", () => {
         predictions: kept,
         outcomes: [{ ...settled(ticker), seriesTicker }],
       })
-      const { rows: scored } = await listPredictions(db, {
+      const { rows: scored } = await listPredictions(db, documents, {
         ticker,
         settled: true,
         secondsLeft: SCORED_SECONDS_LEFT,
@@ -578,7 +601,7 @@ describe("listSettledPicks", () => {
   )
 
   it("has no prices for a pick of the last minute", async () => {
-    const found = await listSettledPicks(db, {
+    const found = await listSettledPicks(db, documents, {
       from: FROM,
       kind: "above",
       secondsLeft: { min: 60, max: 60 },
@@ -590,7 +613,7 @@ describe("listSettledPicks", () => {
     const query = { kind: "updown", secondsLeft: LEFT } as const
     const count = async (from: number, after?: number) =>
       (
-        await listSettledPicks(db, {
+        await listSettledPicks(db, documents, {
           ...query,
           from,
           leftOut: after === undefined ? undefined : { PICKS: after },

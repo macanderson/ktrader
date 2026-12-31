@@ -368,8 +368,9 @@ fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of 
 | $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
 
 The Settings tab shows the same example with the owner's own settings, for the account as it
-is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
-limits and the same check of the cash as a real order, and it names the limit that cut it.
+is now and for ten and a hundred times that (`exampleTrade`). The function that decides the
+size of a real order decides this one too (`fitTrade`), with the same limits, cash and
+smallest trade, and it names the limit that cut it.
 
 - **By the edge.** The Kelly stake is the share of the account that grows it
   fastest over time when the odds are right. It is larger the more the odds beat
@@ -391,9 +392,10 @@ limits and the same check of the cash as a real order, and it names the limit th
   price at that moment. A rule with `maxSlippage`, or one that pays up to its edge, names a
   higher price in its order. No fill then makes a trade larger than the owner set.
 - **An order that is too large for a limit or for the cash is made smaller**, to the
-  largest size that fits, to the hundredth of a contract (`fitOrder`). The live log says
+  largest size that fits, to the hundredth of a contract (`fitTrade`). The live log says
   so. When that is worth less than the smallest trade, nothing is sent, and the signal
-  log has the reason.
+  log has the reason. A limit refuses the size in a rule and the two orders of a strategy
+  that quotes both sides whole: "Size and limits" in `docs/strategies.md`.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
   smallest and the largest trade are for one order, so they are not multiplied. When two
@@ -542,6 +544,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500  |
+| `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot          |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -590,9 +593,13 @@ restart goes on with them. A new run starts its own count.
 | `bought`                           | Turns whose order went out                                                       |
 | `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
 | `large_edge`                       | The better side has more edge than the rule buys (`entry.maxEdge`)               |
-| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `most_buys`                        | The rule has bought as often as it may in this market                            |
+| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old, and it could have bought             |
 | `no_strike`                        | A ladder rule did not know the levels around the strike of the 15-minute window  |
-| `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
+| `open_order`                       | An earlier order in this market was still open                                   |
+| `not_seen`                         | The bot did not get to look in the first five seconds of the turn                |
+| `limit`                            | The rule wanted an order, and a limit stood in the way                           |
+| `exchange`                         | No order could go to the exchange at that moment                                 |
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
 | `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
@@ -705,7 +712,7 @@ changing the bot keeps the tab.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Profit and loss | One run, the newest unless another is chosen: what it made, that against the tests, every trade, each strategy of a run with several, and the list of runs                                               |
 | Now             | What is open now, then every contract type that it trades with what it does there                                                                                                                        |
-| History         | What is over in all runs: the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                                            |
+| History         | What is over in all runs: a report of chosen days, the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                   |
 | Settings        | What the owner decides: its name, the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, which strategies it has, how far each stop is, the limits |
 
 The page is about what the bot does. What a strategy is, how good it is and in which runs it took
@@ -752,7 +759,28 @@ whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot fro
 **Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
 looks it took, how many bought, what became of the orders, and every reason with its
 number. Orders and trades have their own numbers there, because 13 orders in one market are
-one trade.
+one trade. An agent reads the same from `bot_status`, also for each strategy
+(`whyNothingWasBoughtInTheRun`).
+
+A look that nobody decided gets its reason from `whyUndecided`
+(`packages/core/src/sim/turn-words.ts`). What keeps the rule itself from buying goes first:
+the time, the news, the hours, the purchases it may make, the gap between the prices, and a
+price at which no odds would make it buy. With everything there it would have bought
+nothing either.
+
+What is left is a **lost look**: some odds would have made the tested rule buy, and something
+that the bot needed was missing. `isLostLook` (`packages/core/src/records/turn-counts.ts`)
+says which reasons those are: `no_odds`, `no_strike`, `no_price`, `old_price`, `open_order`,
+`not_seen` and `exchange`. `bot_status` marks each with `lostLook`. A bot that buys less often
+than its rule was tested shows up there. Every other reason is the rule itself, or the
+owner's money and limits. The bot counts and the web app marks, so a bot that was built before
+`isLostLook` still has looks among them at a price that its rule never buys.
+
+A price that is too old tells nothing about the rule, so that look counts as lost, whatever the
+odds are. In the last second of a turn the rule does go by the old price, or by the other
+strikes of an hour in which one has no new price. When it buys nothing then, nobody has decided
+the look: it counts as `old_price` and stands in the log as a missed turn (`TurnTracer.look` in
+`apps/bot/src/turn-trace.ts`).
 
 **How fast it is** shows how late the bot's numbers were when it decided, from
 `status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
@@ -772,9 +800,8 @@ that reading. A turn comes right after a minute has ended, so near 0 seconds thi
 in the forecast, and near 59 seconds it is missing.
 
 Both are taken at the look that decides. They stand in the `signal` line of the log and in
-each of `status.turns`. The counts have every turn in which the rule looked at the market,
-bought or not. A rule without turns looks all the time, so only its looks that send an
-order are counted. A strategy of several is counted for itself. The counts are part of the
+each of `status.turns`. The counts have every turn that was decided, bought or not. A rule
+without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
 
@@ -818,6 +845,10 @@ the sums, each day, each strategy on each series, YES against NO, and the larges
 (`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
 York day of its last fill, and a market has one day also when it was bought on two, so the parts add
 up to the whole. Without days its sums are those of the record.
+The History tab shows the same report (`components/bot/period-report.tsx`, `GET /api/bot/report`) for the
+last 7 or 30 days, all trades, or two days of one's own. Both read `readPeriodReport`, so for the same days
+and contracts they say the same. The choice stands in the address: `days=30`, `days=all` or
+`days=2026-12-01_2026-12-30`, and `class`, `asset` and `kind`.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -1585,7 +1616,10 @@ only.
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) a buy is
   refused, also one that only sets off what is held. The refusal is in the log. A
-  sale goes out at any age, so that the bot can always get out.
+  sale goes out at any age, so that the bot can always get out. `pings` in the status,
+  `pingsToKalshi` in `ktrader bot_status`, says how many pings were sent and answered
+  since the bot started, how long the slowest answer took, and how many connections were
+  opened. `old_price` in `counts` is how often a turn was refused for the age of a price.
 - **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
   the answer left Kalshi after the question left the bot. An age is never younger than that
   proves, and it can come out older by about the time a ping takes there and back. The

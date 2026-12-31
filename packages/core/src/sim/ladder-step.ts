@@ -11,10 +11,10 @@
 import type { MarketView } from "../engine"
 import type { Side } from "../market"
 import type { Rule } from "../rule"
-import { edgeAt, entryPrice, entrySize } from "../rules/signal"
+import { edgeAt, entryCost, entryPrice, entrySize } from "../rules/signal"
 import type { EntrySizer } from "../rules/signal"
 import { CONTRACT, priceFromCents } from "../units"
-import { judgeTurn, sinceTurn, stepRule } from "./rule-engine"
+import { judgeTurn, sinceTurn, stepRule, whyKeptOut } from "./rule-engine"
 import type { RuleState, RuleStep } from "./rule-engine"
 
 /** Which strike a look is about does not depend on how much the order would buy. */
@@ -25,15 +25,17 @@ interface Candidate {
   view: MarketView
   /** 2: the rule buys it. 1: its price is in the range of the rule. 0: neither. */
   rank: 0 | 1 | 2
-  /** What is left after the price and the fee, in price units. */
+  /** What is left after the price and the fee, in price units. For a rule that lacks its odds: as if the side were sure to lose. */
   edge: number
 }
 
+/** The moment that a look is judged by: that of its turn, for a rule that buys in turns. */
+const momentOf = ({ every }: Rule, { ts, spec }: MarketView): number =>
+  every ? ts - sinceTurn(every * 1_000, spec.closeTs, ts) : ts
+
 /** The side of one strike that the rule would buy now if there were no other strike. Null when it would buy none. */
 function sideToBuy(rule: Rule, view: MarketView): Side | null {
-  const { ts, spec } = view
-  const late = rule.every ? sinceTurn(rule.every * 1_000, spec.closeTs, ts) : 0
-  const { side, request } = judgeTurn(rule, view, ts - late, ONE)
+  const { side, request } = judgeTurn(rule, view, momentOf(rule, view), ONE)
   return request === null ? null : side
 }
 
@@ -50,10 +52,18 @@ function candidate(
     price !== null &&
     price >= priceFromCents(filters.price.min) &&
     price <= priceFromCents(filters.price.max)
+  // Without its odds such a rule buys nothing. The cheapest strike that the filters let in leaves the most
+  // room for an edge, so when no odds would make the rule buy this one (`whyUndecided`), none would for another.
+  const isOpenToOdds =
+    entry.kind === "edge" &&
+    price !== null &&
+    whyKeptOut(filters, view, momentOf(rule, view)) === null
   return {
     view,
     rank: isBought ? 2 : isInRange ? 1 : 0,
-    edge: edgeAt(rule, side, price, view, odds) ?? -Infinity,
+    edge:
+      edgeAt(rule, side, price, view, odds) ??
+      (isOpenToOdds ? -entryCost(rule, price, view) : -Infinity),
   }
 }
 
@@ -63,7 +73,8 @@ function candidate(
  * YES goes before NO, and then the lower strike.
  *
  * When it may buy none, it is the one that comes closest, for whoever tells why: a
- * price in the rule's range goes before one outside of it.
+ * price in the rule's range goes before one outside of it, and without odds the
+ * cheapest goes first.
  *
  * The orders are those on all strikes, because an order on any of them is the hour's.
  * Null without a strike.

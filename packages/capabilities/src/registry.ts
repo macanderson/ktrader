@@ -18,6 +18,8 @@ import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
 } from "@ktrader/core/watch/candidate-list"
+import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
+import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
 import {
@@ -404,7 +406,7 @@ export const CAPABILITIES = {
   journal_read: capability({
     title: "Read the journal",
     description:
-      "Past predictions with their results, how good the odds were, and big orders against small ones.",
+      "Past predictions with their results, how good the odds were, and big orders against small ones. For chosen contracts one answer reads ten old days at most, so it can have no predictions and still have older: go on from there.",
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -441,8 +443,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description:
-      "How each sign of the watch stands. A sign reads one series day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed in a way that chance rarely gives. That hints that the market has caught up with us, and it proves nothing. Says for each sign whether it watches yet, how far its level is on its way to the alarm, whether it is in doubt, on which days it rang and what its newest days measured. system_health says whether the job that feeds the signs runs.",
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -452,7 +453,7 @@ export const CAPABILITIES = {
         // `LINES_KEPT` in packages/live/src/gap-signs.ts: the days that the watch keeps for each sign.
         .max(120)
         .default(7)
-        .describe("How many of each sign's newest days to tell."),
+        .describe("How many of each sign's newest days or rounds to tell."),
     }),
   }),
 
@@ -658,7 +659,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much to be earned, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be trusted, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -857,7 +858,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1132,7 +1133,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll and how careful suggestions are.",
+      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch may give.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1140,17 +1141,26 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, or how careful they are.",
+      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
         risk: z.enum(["careful", "standard"]).optional(),
+        falseAlarms: z
+          .enum(FALSE_ALARM_CHOICES)
+          .optional()
+          .describe(
+            "How often all signs of the watch together may ring by chance."
+          ),
+        mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk }) =>
-          bankrollDollars !== undefined || risk !== undefined,
+        ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
+          [bankrollDollars, risk, falseAlarms, mailWhenInDoubt].some(
+            (one) => one !== undefined
+          ),
         "Give at least one setting."
       ),
   }),
@@ -1277,6 +1287,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  underlying_values_list: capability({
+    title: "List the saved prices of the underlyings",
+    description:
+      "For which days the prices are saved that Kalshi settles its currency, index, yield, metal and oil contracts on. For each of them: who makes the price, whether it is kept by the second or by the minute, the first and the last day that was read, the days in between that may still get prices, the days on which its market was open and Kalshi had none, when its oldest and its newest saved price were known, and whether older days are still being read. Days are in UTC, and a day on which the market is closed counts as saved. It gives no prices. The scheduled job underlying-values saves them, and system_health says when one is missing or too old.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
   kalshi_check: capability({
     title: "Check the connection to Kalshi",
     description:
@@ -1307,6 +1325,7 @@ export const CAPABILITIES = {
         "watch",
         "candidates",
         "shepherd",
+        "underlying-values",
       ]),
     }),
   }),

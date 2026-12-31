@@ -1,3 +1,4 @@
+import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { expect, it } from "vitest"
 
 import { chartSummary } from "./chart"
@@ -45,6 +46,12 @@ it("knows what changes something", () => {
       expect(isChange(name), name).toBe(name !== "backtest_run")
 })
 
+it("leaves the name output to the command line", () => {
+  // `--output json` of apps/cli/src/run.ts says how an answer is printed.
+  for (const [name, { input }] of Object.entries(CAPABILITIES))
+    expect(Object.keys(input.shape), name).not.toContain("output")
+})
+
 it("offers nothing that sends money away", () => {
   // Such a capability has the effect `money`, and `callProblem` refuses it to every agent.
   const effects: string[] = NAMES.map((name) => CAPABILITIES[name].effect)
@@ -63,6 +70,12 @@ it("lists each as a tool that every model and MCP client can read", () => {
     expect(input).toMatchObject({ type: "object", additionalProperties: false })
   }
   expect(listAll()).toHaveLength(NAMES.length)
+})
+
+it("says what an alarm of the watch means in the words of the sign: agents stop bots by them", () => {
+  const { description } = CAPABILITIES.watch_read
+  for (const says of Object.values(RESULT_SIGN_SAYS))
+    expect(description).toContain(says)
 })
 
 it("tells a model of no change that it has to be approved", () => {

@@ -1,14 +1,21 @@
 import { choiceOf, EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
-import { type Db, memoryStore, notePayouts } from "@ktrader/db"
+import {
+  type Db,
+  type DocumentStore,
+  memoryStore,
+  notePayouts,
+} from "@ktrader/db"
+import { packedDays } from "@ktrader/db/schema"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { sampleSources } from "../../e2e/journal-lab-samples"
 
-import { journalPath, journalRequest } from "./address"
+import { journalPath, journalRequest, type Show } from "./address"
 import {
   DATABASE_PROBLEM,
   emptyList,
   type JournalRead,
+  OLD_DAYS_PROBLEM,
   readJournal,
   STORAGE_PROBLEM,
 } from "./load"
@@ -301,6 +308,64 @@ describe("a journal that cannot be read", () => {
   })
 })
 
+describe("a journal while file storage is down", () => {
+  let store: DocumentStore
+  beforeAll(async () => {
+    store = (await sampleSources("failed")).store
+  })
+
+  it("lacks the newest minutes and nothing that the database has", async () => {
+    for (const show of ["scored", "calls", "all"]) {
+      const request = journalRequest({ show })
+      const healthy = await readJournal(opened, request)
+      const read = await readJournal({ ...opened, store }, request)
+      expect(read.problems).toEqual(show === "all" ? [] : [STORAGE_PROBLEM])
+      expect(read.from).toBe("database")
+      expect(read.data?.score).not.toBeNull()
+      expect({ ...read.data, entries: [] }).toEqual({
+        ...healthy.data,
+        entries: [],
+      })
+      const listed = entriesOf(read)
+      expect(listed.length).toBeGreaterThan(show === "calls" ? 10 : 199)
+      expect(entriesOf(healthy).slice(-listed.length)).toEqual(listed)
+      expect(read.older).toBe(healthy.older)
+    }
+  })
+
+  it("lacks a list of old days that are packed, and blames file storage and not the database", async () => {
+    const day = Date.UTC(2026, 11, 5)
+    const request = journalRequest({
+      show: "all",
+      // The place in the list where that day ends.
+      before: Buffer.from(`${day + 1_440 * MINUTE}:A`).toString("base64url"),
+    })
+    const healthy = await readJournal(opened, request)
+    expect(entriesOf(healthy).length).toBeGreaterThan(0)
+
+    const db = (await opened.openDb())!
+    await db.insert(packedDays).values({ day })
+    try {
+      const read = await readJournal({ ...opened, store }, request)
+      expect(read.problems).toEqual([OLD_DAYS_PROBLEM])
+      expect(read.data).toEqual({ ...healthy.data, entries: [] })
+      expect(read.data?.score).not.toBeNull()
+      expect(read.older).toBeNull()
+      // The newest page does not reach that far.
+      expect(
+        (
+          await readJournal(
+            { ...opened, store },
+            journalRequest({ show: "all" })
+          )
+        ).problems
+      ).toEqual([])
+    } finally {
+      await db.delete(packedDays)
+    }
+  })
+})
+
 describe("where the pages read from", () => {
   it("reads stand-ins only on a server that was started for it, never on Vercel", async () => {
     expect(samplesAllowed({})).toBe(false)
@@ -321,11 +386,34 @@ describe("where the pages read from", () => {
   })
 })
 
-it("does not call the record empty when it could not be read", () => {
-  for (const show of ["calls", "all"] as const)
-    expect(emptyList(show, { problems: [DATABASE_PROBLEM] })).toBe(
-      "The journal could not be read just now."
+describe("what an empty list says", () => {
+  const says = (
+    show: Show,
+    read: Partial<Pick<JournalRead, "problems" | "older">> = {},
+    before: string | null = null
+  ) => emptyList({ show, before }, { problems: [], older: null, ...read })
+
+  it("does not call the record empty when it could not be read", () => {
+    for (const show of ["calls", "all"] as const)
+      for (const older of [null, "cursor"])
+        expect(says(show, { problems: [DATABASE_PROBLEM], older })).toBe(
+          "The journal could not be read just now."
+        )
+    expect(says("calls")).toMatch(/has not said buy yet/)
+    expect(says("all")).toMatch(/^No prediction/)
+  })
+
+  it("never says that nothing was written while there is an older page", () => {
+    for (const show of ["scored", "calls", "all"] as const)
+      for (const before of [null, "cursor"])
+        expect(says(show, { older: "cursor" }, before)).toBe(
+          "There is no prediction of this kind on these days. There may be older ones: choose Older."
+        )
+  })
+
+  it("says after the last older page that there are no more", () => {
+    expect(says("calls", {}, "cursor")).toBe(
+      "There are no older predictions of this kind."
     )
-  expect(emptyList("calls", { problems: [] })).toMatch(/has not said buy yet/)
-  expect(emptyList("all", { problems: [] })).toMatch(/^No prediction/)
+  })
 })

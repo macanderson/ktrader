@@ -3,7 +3,7 @@
  * visits. Postgres changes once in a quarter, and waking it for every visit
  * would use up the database's free hours.
  */
-import { getDb } from "@ktrader/db"
+import { getDb, getDocuments } from "@ktrader/db"
 import { cacheLife } from "next/cache"
 
 import { requireOwnerPage } from "@/app/owner"
@@ -29,7 +29,7 @@ async function keptFlowHistory(
   "use cache: remote"
   cacheLife({ stale: 300, revalidate: 900, expire: 3_600 })
   const db = await getDb()
-  return db && readFlowHistory(db, quarter)
+  return db && readFlowHistory(db, getDocuments(), quarter)
 }
 
 /**

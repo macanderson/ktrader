@@ -170,8 +170,8 @@ These markets are small. If every bot buys at once, the price moves and nobody h
 
 - Each signal has a **capacity**: how many contracts the order book can take before the edge is gone.
 - One allocator, `allocate`, splits that capacity between the accounts that want it. Everybody gets an equal share, up to what
-  they asked for. What is left is shared out again. The last whole contracts go out in an order that changes from
-  signal to signal.
+  they asked for. What is left is shared out again. It counts in hundredths of a contract, as orders do. The last
+  hundredths go out in an order that changes from signal to signal.
 - Several bots of one account share that account's part, so more bots do not mean a bigger share.
 - The owner's own bot is one more account, with no priority.
 - When typical shares get too small, the catalog stops selling bot places for that contract type or strategy. What

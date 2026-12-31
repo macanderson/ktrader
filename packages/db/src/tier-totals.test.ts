@@ -11,6 +11,8 @@ const HOUR = 3_600_000
 
 let test: TestDatabase
 let db: Db
+/** No day is packed in these tests: `journal-packed.test.ts` has that. */
+const documents = memoryStore()
 
 /** The way every row gets there in production. */
 async function save(rows: Partial<Minute>): Promise<void> {
@@ -72,7 +74,7 @@ afterAll(() => test.close())
 
 describe("sumTiers", () => {
   it("adds up every size class, largest first, and weighs the move by dollars", async () => {
-    expect(await sumTiers(db)).toEqual([
+    expect(await sumTiers(db, documents)).toEqual([
       {
         tier: "mega",
         markets: 1,
@@ -106,7 +108,9 @@ describe("sumTiers", () => {
 
   it("keeps to the stretch of time: after `from`, up to and including `to`", async () => {
     const whale = async (from?: number, to?: number) =>
-      (await sumTiers(db, { from, to })).find(({ tier }) => tier === "whale")
+      (await sumTiers(db, documents, { from, to })).find(
+        ({ tier }) => tier === "whale"
+      )
     expect((await whale(NOW))?.markets).toBe(2)
     expect((await whale(NOW - 1))?.markets).toBe(3)
     expect((await whale(undefined, NOW + HOUR))?.markets).toBe(2)
@@ -115,13 +119,14 @@ describe("sumTiers", () => {
       orders: 1,
       after60s: -20,
     })
-    expect(await sumTiers(db, { from: NOW + 2 * HOUR })).toEqual([])
+    expect(await sumTiers(db, documents, { from: NOW + 2 * HOUR })).toEqual([])
   })
 
   it("leaves out the contracts of a series that close after a moment", async () => {
     const whales = async (leftOut: Record<string, number>) =>
-      (await sumTiers(db, { leftOut })).find(({ tier }) => tier === "whale")
-        ?.markets
+      (await sumTiers(db, documents, { leftOut })).find(
+        ({ tier }) => tier === "whale"
+      )?.markets
     // The series is the start of the ticker: all three are of TEST.
     expect(await whales({ TEST: NOW - 1 })).toBeUndefined()
     expect(await whales({ TEST: NOW })).toBe(1)
@@ -129,7 +134,7 @@ describe("sumTiers", () => {
     expect(await whales({ TES: 0, "TEST-A": 0, OTHER: 0 })).toBe(3)
     expect(await whales({})).toBe(3)
     expect(
-      await sumTiers(db, { leftOut: { TEST: NOW }, kind: "above" })
+      await sumTiers(db, documents, { leftOut: { TEST: NOW }, kind: "above" })
     ).toEqual([])
   })
 
@@ -143,10 +148,9 @@ describe("sumTiers", () => {
     })
     const markets = async (leftOut: Record<string, number>) =>
       Object.fromEntries(
-        (await sumTiers(db, { leftOut })).map(({ tier, markets }) => [
-          tier,
-          markets,
-        ])
+        (await sumTiers(db, documents, { leftOut })).map(
+          ({ tier, markets }) => [tier, markets]
+        )
       )
     const all = { mega: 1, whale: 3, mid: 2, retail: 1 }
     expect(await markets({})).toEqual(all)
@@ -164,7 +168,7 @@ describe("sumTiers", () => {
       retail: 1,
     })
     // What is left takes part in the average, what is left out does not.
-    const [whale] = await sumTiers(db, {
+    const [whale] = await sumTiers(db, documents, {
       leftOut: { TEST: NOW },
       kind: "updown",
     })
@@ -173,20 +177,19 @@ describe("sumTiers", () => {
 
   it("refuses a moment that is none, instead of leaving nothing out", async () => {
     for (const after of [NaN, Infinity, -1])
-      await expect(sumTiers(db, { leftOut: { TEST: after } })).rejects.toThrow(
-        "not a moment"
-      )
+      await expect(
+        sumTiers(db, documents, { leftOut: { TEST: after } })
+      ).rejects.toThrow("not a moment")
   })
 
   it("can keep to one kind of market", async () => {
-    expect(await sumTiers(db, { kind: "above" })).toEqual([
+    expect(await sumTiers(db, documents, { kind: "above" })).toEqual([
       expect.objectContaining({ tier: "whale", markets: 1, no: 3_000_000 }),
     ])
     expect(
-      (await sumTiers(db, { kind: "updown" })).map(({ tier, markets }) => [
-        tier,
-        markets,
-      ])
+      (await sumTiers(db, documents, { kind: "updown" })).map(
+        ({ tier, markets }) => [tier, markets]
+      )
     ).toEqual([
       ["mega", 1],
       ["whale", 2],

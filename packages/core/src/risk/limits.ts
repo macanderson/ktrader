@@ -590,11 +590,11 @@ function lossProblem(
   ]
   for (const [loss, limit, where] of worst)
     if (limit !== null && !(loss <= limit))
-      return `This could bring the loss ${where} to ${dollars(loss)}. The limit is ${dollars(limit)}.`
+      return `This could bring the loss ${where} to ${dollarsText(loss)}. The limit is ${dollarsText(limit)}.`
 
   return freeCash(account, everything) >= 0
     ? null
-    : `${dollars(wholeCents(account.cash))} in cash does not cover this order and the others that are open.`
+    : `${dollarsText(wholeCents(account.cash))} in cash does not cover this order and the others that are open.`
 }
 
 /** One cent of cash. */
@@ -605,5 +605,5 @@ const wholeCents = (micros: Micros): Micros =>
   Math.floor(micros / A_CENT) * A_CENT
 
 /** A sum in a reason, as the page writes one: "$0.53", "$1,026.99". */
-const dollars = (micros: Micros): string =>
+export const dollarsText = (micros: Micros): string =>
   `$${(micros / DOLLAR).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}`

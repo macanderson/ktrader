@@ -10,10 +10,10 @@
 import type { Bucket, Lock } from "../desk"
 import { cashChange, tradeFee } from "../fees"
 import { impliedOdds, quoteAge } from "../market"
-import type { FeeSchedule, MarketSpec, Quote, Side } from "../market"
+import type { FeeSchedule, MarketSpec, Quote } from "../market"
 import { studentInv, studentPdf } from "../math/student"
 import { CONTRACT, opposite, PRICE_ONE } from "../units"
-import type { Price, Qty } from "../units"
+import type { Micros, Price, Qty } from "../units"
 import {
   HOURLY_TAILS,
   oddsFrom,
@@ -159,11 +159,29 @@ const FRESHNESS_MS = 5_000
 interface Road {
   from: number
   to: number
-  /** In price units. */
+  /**
+   * What it costs to go this way with `qty` contracts in one order: a whole number, so a
+   * set that makes exactly nothing adds up to exactly 0. The balance is rounded once for
+   * each order, so a part of a contract costs up to a cent a contract more than a whole one.
+   */
+  costOf: (qty: Qty) => Micros
+  /** `costOf` one contract, in price units. The search goes by it. */
   cost: number
-  /** The purchase this road stands for, and how many whole contracts are left. */
-  offer?: { leg: Lock["legs"][number]; left: number }
+  /** The purchase this road stands for, and how much of it is left. */
+  offer?: Offer
 }
+
+interface Offer {
+  leg: Lock["legs"][number]
+  left: Qty
+}
+
+const roadOf = (
+  from: number,
+  to: number,
+  costOf: Road["costOf"],
+  offer?: Offer
+): Road => ({ from, to, costOf, cost: costOf(CONTRACT) / CONTRACT, offer })
 
 /**
  * Sets of quotes that pay more than they cost whatever happens, after fees. The
@@ -183,7 +201,7 @@ export function findLocks(rungs: readonly Rung[], now: number): Lock[] {
         now
       )
     )
-    .sort((a, b) => b.profit * b.sets - a.profit * a.sets)
+    .sort((a, b) => b.profit * b.qty - a.profit * a.qty)
 }
 
 function locksAmong(rungs: readonly Rung[], now: number): Lock[] {
@@ -195,11 +213,11 @@ function locksAmong(rungs: readonly Rung[], now: number): Lock[] {
   // What is true without any quote: a higher strike is never likelier than a lower one ...
   const roads: Road[] = strikes
     .slice(1)
-    .map((from, i) => ({ from, to: strikes[i] ?? -Infinity, cost: 0 }))
+    .map((from, i) => roadOf(from, strikes[i] ?? -Infinity, () => 0))
   // ... and some price is certain to come out. It takes and gives a full dollar to go around that way.
   roads.push(
-    { from: -Infinity, to: Infinity, cost: PRICE_ONE },
-    { from: Infinity, to: -Infinity, cost: -PRICE_ONE }
+    roadOf(-Infinity, Infinity, (qty) => PRICE_ONE * qty),
+    roadOf(Infinity, -Infinity, (qty) => -PRICE_ONE * qty)
   )
   roads.push(...rungs.flatMap((rung) => offersOf(rung, now)))
 
@@ -211,13 +229,15 @@ function locksAmong(rungs: readonly Rung[], now: number): Lock[] {
     )
     if (!trip) return locks
     const offers = trip.flatMap(({ offer }) => (offer ? [offer] : []))
-    const sets = Math.min(...offers.map(({ left }) => left))
-    for (const offer of offers) offer.left -= sets
-    locks.push({
-      legs: offers.map(({ leg }) => leg),
-      profit: -sum(trip.map(({ cost }) => cost)),
-      sets,
-    })
+    const qty = Math.min(...offers.map(({ left }) => left))
+    const made: Micros = -sum(trip.map(({ costOf }) => costOf(qty)))
+    // The rounding of so small an order takes all of it. Then the offer that is too small for this one counts as sold.
+    if (made <= 0) {
+      for (const offer of offers) if (offer.left === qty) offer.left = 0
+      continue
+    }
+    for (const offer of offers) offer.left -= qty
+    locks.push({ legs: offers.map(({ leg }) => leg), profit: made / qty, qty })
   }
 }
 
@@ -231,28 +251,33 @@ function offersOf({ spec, quote }: Rung, now: number): Road[] {
   if (bid !== null && ask !== null && bid >= ask) return []
 
   const { from, to } = pays
-  const offer = (side: Side, price: Price, qty: Qty): Road["offer"] => ({
-    leg: { ticker: spec.ticker, side, price },
-    left: Math.floor(qty / CONTRACT),
-  })
+  const { ticker, fees } = spec
   const roads: Road[] = []
-  if (ask !== null) {
-    const cost = costOfOne(ask, spec.fees)
-    roads.push({ from, to, cost, offer: offer("yes", ask, askQty) })
-  }
+  if (ask !== null)
+    roads.push(
+      roadOf(from, to, (qty) => cashToBuy(ask, qty, fees), {
+        leg: { ticker, side: "yes", price: ask },
+        left: askQty,
+      })
+    )
   if (bid !== null) {
     const price = opposite(bid)
     // NO pays wherever YES does not: a dollar for certain, less what YES would have paid.
-    const cost = costOfOne(price, spec.fees) - PRICE_ONE
-    roads.push({ from: to, to: from, cost, offer: offer("no", price, bidQty) })
+    const costOf = (qty: Qty): Micros =>
+      cashToBuy(price, qty, fees) - PRICE_ONE * qty
+    roads.push(
+      roadOf(to, from, costOf, {
+        leg: { ticker, side: "no", price },
+        left: bidQty,
+      })
+    )
   }
   return roads
 }
 
-/** What one contract takes out of the account, fee and rounding included, in price units. */
-const costOfOne = (price: Price, fees: FeeSchedule): number =>
-  -cashChange(price, CONTRACT, tradeFee(price, CONTRACT, fees, "taker"), -1) /
-  CONTRACT
+/** What one order that buys at once takes out of the account, fee and rounding included. */
+const cashToBuy = (price: Price, qty: Qty, fees: FeeSchedule): Micros =>
+  -cashChange(price, qty, tradeFee(price, qty, fees, "taker"), -1)
 
 /** Bellman-Ford: when costs keep falling after as many rounds as there are strikes, they go around in a circle. */
 function roundTripBelowZero(

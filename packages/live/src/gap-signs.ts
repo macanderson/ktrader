@@ -27,7 +27,9 @@ import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { daySignRunLength } from "@ktrader/core/watch/day-sign"
 import type { DaySign } from "@ktrader/core/watch/day-sign"
+import { isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { EDetector } from "@ktrader/core/watch/e-detector"
+import { watchChoiceOf, yearsForEach } from "@ktrader/core/watch/false-alarms"
 import { gapDaysOf, hasGapDayReading } from "@ktrader/core/watch/gap-day"
 import type {
   GapDay,
@@ -53,18 +55,14 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
 } from "@ktrader/db/check"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
-/**
- * Each sign may ring by mistake once in so many years, on average or rarer
- * (`daySignRunLength`). It stands in for the owner's one number for all signs of the
- * watch, which no setting holds yet. That number is then divided among the signs.
- */
-export const GAP_SIGN_YEARS = 6
+import { isClosedDay } from "./bars"
 
 /**
  * Whose odds the signs read: the coin's fixed numbers. A sign keeps them from its first
@@ -95,7 +93,9 @@ const FIRST_DAY = Date.UTC(2026, 11, 30)
  * sign fills its past with the 56 days before its first day, and the job reads those as
  * soon as a day stands here (`jobs/watch.ts`), also when that day is still to come. They
  * are the weeks of the test. So write the day after the test when it has run, and never
- * take the row out. gap-signs.test.ts refuses a day before 18 January 2027.
+ * take the row out. From then on the signs that read the bots also take the rounds since
+ * that day, which they have passed (`ResultSignsRecord.waits` in result-signs.ts).
+ * gap-signs.test.ts refuses a day before 18 January 2027.
  */
 const WATCH_WAITS: Readonly<Record<string, number | null>> = {
   [BITCOIN_15M.series]: null,
@@ -121,8 +121,20 @@ const SEEDS: Readonly<Record<string, number>> = {
 const MINUTES = 15
 const DAY = 86_400_000
 
+/**
+ * Once in so many years each gap sign may ring by mistake while the owner has chosen
+ * nothing. With another number the job says how many years it is (`jobs/watch.ts`).
+ */
+const USUAL_YEARS = yearsForEach(
+  watchChoiceOf({}),
+  "gaps",
+  Object.keys(SEEDS).length
+)
+
 /** One series with a gap sign. */
 export interface GapSignPlan {
+  /** Kalshi's name of the series. */
+  series: string
   /** The id of the series' dataset: where its saved days are, and the name of its sign in the document. */
   dataset: string
   /** `Coin.id` of the coin it is about. */
@@ -135,7 +147,11 @@ export interface GapSignPlan {
  * kind, and it rings when the spread falls. The 56 days with a reading before the
  * first day fill the past.
  */
-const ruleOf = (seed: number, firstPlace: number | null): GapSignRule => ({
+const ruleOf = (
+  seed: number,
+  firstPlace: number | null,
+  years: number
+): GapSignRule => ({
   sign: {
     windowDays: 56,
     gapDays: 0,
@@ -143,7 +159,7 @@ const ruleOf = (seed: number, firstPlace: number | null): GapSignRule => ({
     fillDays: 56,
     step: 0.001,
     side: "down",
-    runLength: daySignRunLength(GAP_SIGN_YEARS, 1),
+    runLength: daySignRunLength(years, 1),
     seed,
   },
   leastGaps: 20,
@@ -157,9 +173,12 @@ const ruleOf = (seed: number, firstPlace: number | null): GapSignRule => ({
  * begun (`GapSignRule.firstPlace` is null) and the job reads no day of the series.
  *
  * @param waitsUntil Until when the watch waits with a series: `watchWaitsUntil`.
+ * @param years Once in so many years each of them may ring by mistake: the sign's part of
+ *   the owner's one number for all signs of the watch (`yearsForEach`).
  */
 export const gapSignsOf = (
-  waitsUntil: (series: string) => number | null = watchWaitsUntil
+  waitsUntil: (series: string) => number | null = watchWaitsUntil,
+  years: number = USUAL_YEARS
 ): GapSignPlan[] =>
   UPDOWN_SERIES.flatMap(({ coin, minutes, dataset, series }) => {
     const seed =
@@ -170,10 +189,11 @@ export const gapSignsOf = (
     const until = waitsUntil(series)
     const firstPlace =
       until === null ? null : Math.max(FIRST_DAY / DAY, Math.ceil(until / DAY))
-    return [{ dataset, coin: coin.id, rule: ruleOf(seed, firstPlace) }]
+    const rule = ruleOf(seed, firstPlace, years)
+    return [{ series, dataset, coin: coin.id, rule }]
   })
 
-/** The gap signs that run. */
+/** The gap signs that run, for whoever asks nothing about how often they ring. */
 export const GAP_SIGNS: readonly GapSignPlan[] = gapSignsOf()
 
 /** What `addGapDay` answers for a day that it took. */
@@ -217,6 +237,8 @@ export interface SavedGapSign {
   lines: GapSignLine[]
   /** The UTC days on which it rang, in days since 1970, oldest first. */
   alarms: number[]
+  /** The UTC days on which it got into doubt. Left out before the first one. */
+  doubts?: number[]
 }
 
 /** "watch/gap-signs.json" */
@@ -235,6 +257,13 @@ const isCuts: Check<GapDayCuts> = (value): value is GapDayCuts =>
   Array.isArray(value) && value.length === 2 && value.every(isAmount)
 const isKind = oneOf<GapDayKind>({ quiet: true, middle: true, wild: true })
 
+/** For every document that keeps a detector. */
+export const isDetector = shape<EDetector>({
+  levels: listOf(isAmount),
+  seen: isCount,
+  refused: isCount,
+})
+
 const isState = shape<GapSign>({
   fill: listOf(shape({ place: isInteger, day: isGapDay })),
   cuts: orNull(isCuts),
@@ -242,11 +271,7 @@ const isState = shape<GapSign>({
     past: listOf(shape({ place: isInteger, value: isAmount, kind: isText })),
     lastPlace: orNull(isInteger),
     readings: isCount,
-    detector: shape<EDetector>({
-      levels: listOf(isAmount),
-      seen: isCount,
-      refused: isCount,
-    }),
+    detector: isDetector,
     counted: isCount,
     refused: isCount,
     alarms: isCount,
@@ -266,6 +291,7 @@ const isLine = shape<GapSignLine>({
     before_first: true,
     filling: true,
     no_reading: true,
+    closed: true,
     too_few_same: true,
     counted: true,
   }),
@@ -281,6 +307,7 @@ const isRecord = shape<GapSignsRecord>({
       state: isState,
       lines: listOf(isLine),
       alarms: listOf(isInteger),
+      doubts: orMissing(listOf(isInteger)),
     })
   ),
 })
@@ -305,6 +332,8 @@ export const readGapSigns = async (
  * carry our odds, or it had no market. Such a sign is silent whatever happens, so
  * `jobs/health.ts` names it. A day with a reading and too few days of its kind is not
  * counted: it joins the window, so that passes by itself after `leastSame` such days.
+ * Nor is a day on which the price of the series is not made (outcome `closed`): there was
+ * nothing to read, and the sign goes on with the next open day.
  * Counted among the days that the document keeps (`LINES_KEPT`).
  */
 export function gapSignUnreadDays(
@@ -314,7 +343,8 @@ export function gapSignUnreadDays(
   const lastRead = lines.findLastIndex((line) =>
     hasGapDayReading(line, rule.leastGaps)
   )
-  return lines.length - 1 - lastRead
+  return lines.slice(lastRead + 1).filter(({ outcome }) => outcome !== "closed")
+    .length
 }
 
 /** A sign that has taken no day. */
@@ -337,7 +367,7 @@ const kept = (value: number | null): number | null =>
  *   not begun, or the day is not after its last one. Nothing has changed then.
  */
 export function takeGapDay(
-  { rule }: GapSignPlan,
+  { series, rule }: GapSignPlan,
   saved: SavedGapSign,
   place: number,
   markets: readonly MarketBars[]
@@ -348,7 +378,8 @@ export function takeGapDay(
     rule,
     saved.state,
     place,
-    measured.day
+    measured.day,
+    (day) => isClosedDay(series, (day + 1) * DAY)
   )
   if (
     outcome === "bad_rule" ||
@@ -371,9 +402,21 @@ export function takeGapDay(
     share,
     alarm,
   }
+  const { runLength } = rule.sign
+  // After an alarm the detector stands at zero, so a day that rang is no doubt as well.
+  const isDoubt =
+    isInDoubt(state.sign.detector, runLength) &&
+    !isInDoubt(saved.state.sign.detector, runLength)
   return {
     state,
     lines: [...saved.lines, line].slice(-LINES_KEPT),
     alarms: alarm ? [...saved.alarms, place].slice(-ALARMS_KEPT) : saved.alarms,
+    ...(isDoubt || saved.doubts
+      ? {
+          doubts: [...(saved.doubts ?? []), ...(isDoubt ? [place] : [])].slice(
+            -ALARMS_KEPT
+          ),
+        }
+      : {}),
   }
 }

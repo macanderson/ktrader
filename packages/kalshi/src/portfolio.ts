@@ -4,7 +4,7 @@
  * and decides nothing. Like `rest.ts` it holds no key itself, but every call here
  * needs a signature.
  */
-import { CONTRACT, formatQtyWire } from "@ktrader/core"
+import { formatQtyWire, qtyFromContracts } from "@ktrader/core"
 import type {
   CashMover,
   CashSplit,
@@ -268,7 +268,7 @@ export class Portfolio {
       path: "/portfolio/order_groups/create",
       body: {
         ...this.place,
-        contracts_limit_fp: formatQtyWire(contracts * CONTRACT),
+        contracts_limit_fp: formatQtyWire(qtyFromContracts(contracts)),
       },
       urgent,
     })

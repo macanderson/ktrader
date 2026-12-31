@@ -297,6 +297,8 @@ messages: the Bot page shows how they are. Each message names the bot.
 | the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                           | Nothing                                                                                             |
 | the books with real money, or on paper, differ from Kalshi's  | What ktrader booked for a day is not what Kalshi says. One message for each day. The bots trade on                                     | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
+| an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
+| a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
 | what the bots have learned is old or gone                     | Nothing was learned for a day and a half about contracts that a bot trades. The bot trades on with the old weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
 | ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of these bots has been silent for five minutes, or the server is gone                                             | "What to do when an alarm goes off" in `docs/operations.md`                                         |
@@ -330,14 +332,15 @@ needed: the next round reads them. After a change of `CRON_SECRET`, change `JOBS
 too. The bots do not need the web app, and nothing of this touches their trading.
 
 The answer about the jobs also carries `news`: what the owner has to hear of once and what is no
-fault of a job, such as a day whose books differ from Kalshi's. Each comes once by its id, at the
+fault of a job, such as a day whose books differ from Kalshi's, or a sign of the watch that an edge
+of a bot may have faded (`docs/shepherd.md`, section 2). Each comes once by its id, at the
 first round that names it, in the words of the web app. None is ever called over, and none stops
 a bot. It needs a version of the bots and of `ktrader-bot.sh` that knows it: an older one sends
 nothing about it.
 
-For the jobs and the recorder a message comes when two rounds in a row show the same trouble, so
-after five to ten minutes. A deployment does not send one. It comes once, and again only when
-another job is late as well. The minute job is late in Kalshi's maintenance every Thursday from 3:00 to
+For the jobs and the recorder a message comes when two rounds in a row show the same
+trouble, so after five to ten minutes. A deployment does not send one. It comes once, and again only when another job is
+late as well. The minute job is late in Kalshi's maintenance every Thursday from 3:00 to
 5:00 AM in New York, and that sends none.
 
 When the recorder records for good on the same server, the server asks it directly. That

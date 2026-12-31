@@ -22,7 +22,8 @@ export const runAddress = (
   run: string | null
 ): string => addressWith(path, search, "run", run)
 
-function addressWith(
+/** The address with this parameter in it, or without it for null. */
+export function addressWith(
   path: string,
   search: string,
   name: string,
