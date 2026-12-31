@@ -21,8 +21,9 @@ export const DAY = 24 * HOUR
 export const ROOT = "recordings"
 
 /**
- * Where a recorder on a server leaves its health report in the primary store.
- * The web app reads it there, because nothing can reach the server itself.
+ * The name of a server's health report in the store for health reports
+ * (`healthStore` in `config.ts`), which on AWS is the Blob store and not the
+ * primary one. The web app reads it there, because nothing can reach the server.
  */
 export const SERVER_HEALTH = `${ROOT}/server/health.json`
 

@@ -21,7 +21,7 @@ It writes
 Both files go into a public repository.  They hold fitted numbers and made-up prices, and never a reading of the
 index: the made-up prices start at the power of ten nearest to the coin's price.
 
-A coin is fitted when its index covers the fitted weeks.  ``data/kalshi/index/<COIN>/`` holds it
+A coin is fitted when its index covers the fitted weeks, and left out otherwise.  ``data/kalshi/index/<COIN>/`` holds it
 (``fetch/official_index.py``), and the older ``data/kalshi/coins/<COIN>_average.parquet``.
 
 The numbers are a picture of the fitted weeks.  The daily rhythm goes by the UTC hour, so it shifts when the United
@@ -83,7 +83,11 @@ def main() -> None:
 
     params, vectors = {}, []
     for coin in asked:
-        index, digits = index_of(coin, start, until)
+        try:
+            index, digits = index_of(coin, start, until)
+        except FileNotFoundError as error:
+            print(f"{coin}: left out, {error}")
+            continue
         variance, holes = minute_variance(index)
         if holes > MOST_HOLES:
             print(f"{coin}: left out, {holes:.1%} of the minutes from {start.date()} to {until.date()} have no index")

@@ -164,7 +164,13 @@ export function unowned(
   const flat = flatPosition(ticker)
   const legs = Object.values(parts[ticker] ?? {}).reduce(together, flat)
   const qty = (held?.qty ?? 0) - legs.qty
-  if (held === undefined || held.qty === 0 || held.qty > 0 !== qty > 0)
+  if (
+    held === undefined ||
+    held.qty === 0 ||
+    // The account can have paid another price than the legs did. Nothing left costs nothing.
+    qty === 0 ||
+    held.qty > 0 !== qty > 0
+  )
     return { ...flat, qty }
   const isSum = legs.qty === 0 || legs.qty > 0 === qty > 0
   const cost = isSum

@@ -285,11 +285,16 @@ pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
 state_of() { systemctl show --property ActiveState --value "ktrader-bot@$1"; }
 
 # Which of the two bots in this place, "paper" and "real", have read their books
-# since then. Each of them says so, because it holds the lease or waits for it.
+# since then. Each of them says so, because it holds the lease or waits for it: the texts
+# of `takeOver` in apps/bot/src/trader.ts. Every other bot of the list says the same with
+# its name in front (`prefixOf` in apps/bot/src/start.ts), and is not counted.
 ready_sides() {
   journalctl --unit "ktrader-bot@$1" --since "@$2" --output cat |
     jq -rR 'fromjson? | objects | select(.event == "lease_taken" or .event == "lease_waiting")
-      | if (.message | startswith("Real money: ")) then "real" else "paper" end' |
+      | .message
+      | if startswith("Real money: ") then "real"
+        elif startswith("Took the lease.") or startswith("Another process trades.") then "paper"
+        else empty end' |
     sort -u | paste -sd ' ' -
 }
 

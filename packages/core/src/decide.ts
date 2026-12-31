@@ -21,13 +21,13 @@ export const THRESHOLDS = {
   minErrors: 2,
   /** Widest gap between the best prices: 2¢. In a wider market the middle says little. */
   maxSpread: 200,
-  /** An older price may be gone. The bot has the same limit. */
+  /** An older price may be gone. The bot goes by its owner's limit, which starts looser (`PAPER_LIMITS` in money.ts). */
   maxQuoteAgeMs: 2_000,
   /** Bitcoin is read once a second, so this forgives one late reading. */
   maxIndexAgeMs: 2_000,
   /** Fee and spread cost most right after the open: 2.1¢ a contract in the study, against 0.6¢ at the end. */
   secondsAfterOpen: 90,
-  /** Too late for an order to arrive, be checked and fill. The bot has the same limit. */
+  /** Too late for an order to arrive, be checked and fill. The bot goes by its owner's limit, which starts looser. */
   secondsBeforeClose: 20,
 } as const
 

@@ -286,6 +286,8 @@ interface OpenTrade {
   qty: Qty
   paid: Micros
   received: Micros
+  /** How many of `qty` were sold. */
+  soldQty: Qty
   before: Position
 }
 
@@ -355,18 +357,27 @@ export function openBooks(
       qty: 0,
       paid: 0,
       received: 0,
+      soldQty: 0,
       before,
     }
     const money = onYesScale(trade.side, price) * qty
-    if (isExit) trade.received += money
-    else {
+    if (isExit) {
+      trade.received += money
+      trade.soldQty += qty
+    } else {
       trade.qty += qty
       trade.paid += money
     }
     if (position.qty === 0) finish(trade, ts, exitOf(order))
   }
 
-  function finish(done: OpenTrade, exitTs: number, exit: ExitReason): void {
+  /** @param sold What was sold before the result: `BacktestTrade.sold`. */
+  function finish(
+    done: OpenTrade,
+    exitTs: number,
+    exit: ExitReason,
+    sold?: BacktestTrade["sold"]
+  ): void {
     const { side, ts, waited, qty, paid, received, before } = done
     const { realized, fees: allFees } = position
     booked.trades.push({
@@ -382,6 +393,7 @@ export function openBooks(
       fees: allFees - before.fees,
       pnl: realized - allFees - (before.realized - before.fees),
       waited,
+      ...(sold !== undefined && { sold }),
     })
     trade = null
   }
@@ -394,10 +406,12 @@ export function openBooks(
     settle() {
       if (!trade) return
       const { qty } = position
+      const { soldQty, received } = trade
+      const sold = soldQty > 0 ? { qty: soldQty, received } : undefined
       // A market that was settled between yes and no pays each side its part, as the exchange does.
       trade.received += Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result)
       position = settlePosition(position, result)
-      finish(trade, closeTs, "result")
+      finish(trade, closeTs, "result", sold)
     },
   }
 }

@@ -1,7 +1,9 @@
+import type * as NodeFs from "node:fs"
 import { spawn } from "node:child_process"
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   utimesSync,
   writeFileSync,
@@ -9,14 +11,32 @@ import {
 import { hostname } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { BEAT_EVERY, LockError, STALE_AFTER, takeLock } from "./lock"
+import type { Lock } from "./lock"
 import { cleanFolders, tempFolder } from "./testing/files"
 
 const T = Date.parse("2027-01-05T17:00:00Z")
 
-afterEach(cleanFolders)
+/** Runs once, right before the next folder is moved: what another process does in between. */
+const between = vi.hoisted(() => ({ run: null as (() => void) | null }))
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof NodeFs>()
+  const renameSync: typeof fs.renameSync = (from, to) => {
+    const run = between.run
+    between.run = null
+    run?.()
+    fs.renameSync(from, to)
+  }
+  return { ...fs, renameSync, default: { ...fs, renameSync } }
+})
+
+afterEach(() => {
+  between.run = null
+  cleanFolders()
+})
 
 /** A lock left behind by somebody else, last touched at `touchedTs`. */
 function leave(dir: string, owner: object, touchedTs: number): void {
@@ -106,6 +126,29 @@ describe("the lock that keeps two recorders apart", () => {
       `Another recorder is already writing to ${dir}. Stop it first`
     )
     takeLock(dir, T + STALE_AFTER + 1)
+  })
+
+  it("is taken over by one of two that find it dead at the same moment", () => {
+    for (const owner of [
+      { token: "old", pid: 1, host: "elsewhere" },
+      // Half made, so it does not say whose it was.
+      null,
+    ]) {
+      const dir = tempFolder()
+      if (owner) leave(dir, owner, T)
+      else {
+        mkdirSync(join(dir, "lock"))
+        utimesSync(join(dir, "lock"), T / 1_000, T / 1_000)
+      }
+      const now = T + STALE_AFTER + 1
+      let first: Lock | null = null
+      between.run = () => {
+        first = takeLock(dir, now)
+      }
+      expect(() => takeLock(dir, now)).toThrow(LockError)
+      expect((first as Lock | null)?.beat(now + 1)).toBe(true)
+      expect(readdirSync(dir)).toEqual(["lock"])
+    }
   })
 
   it("tells its old owner to stop when another recorder took it over", () => {

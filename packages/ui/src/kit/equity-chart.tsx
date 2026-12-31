@@ -22,6 +22,13 @@ const DAY = 86_400_000
 const roundDollars = (amount: number): string =>
   signedCompactDollars(amount).replace(/\.?0+(?=[KM])/, "")
 
+/** Whether `compact` drops no digit of these whole dollars: it keeps three, and four from $10K to $1M. */
+function isRound(amount: number): boolean {
+  const size = Math.abs(amount) / DOLLAR
+  const step = size < 1e3 ? 1 : size < 1e4 ? 10 : size < 1e6 ? 100 : 1e4
+  return size % step === 0
+}
+
 /**
  * The amounts beside the plot. A curve of a few dollars needs its cents, or two lines get the same label.
  * With a `start` they say what the account was worth, which carries no sign.
@@ -30,7 +37,11 @@ function amounts(low: number, high: number, start: number | undefined) {
   const from = start ?? 0
   const values = ticks(low + from, high + from)
   const whole = values.every((value) => value % DOLLAR === 0)
-  const text = whole ? roundDollars : signedDollars
+  const text = !whole
+    ? signedDollars
+    : values.every(isRound)
+      ? roundDollars
+      : (value: number) => signedDollars(value, 0)
   return values.map((value) => ({
     value: value - from,
     label:

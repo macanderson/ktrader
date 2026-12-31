@@ -126,7 +126,7 @@ export async function addNights(
 export interface NightsState {
   /** By coin: the newest night in its document. */
   nights: Record<string, number>
-  /** By coin: the last day of its index that did not load, by its last midnight, and when that was first so. */
+  /** By coin: the day of its index that it is stuck on, by its last midnight, and since when. It counts while that day is missing, also when newer ones fail too. */
   stuck: Record<string, { to: number; since: number }>
 }
 

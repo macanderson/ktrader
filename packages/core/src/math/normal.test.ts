@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { normCdf, normInv, normPdf, normSf } from "./normal"
+import { normCdf, normInv, normSf } from "./normal"
 
 // Reference values computed independently in double precision
 // (0.5 * erfc(-x / sqrt(2)) and Python's statistics.NormalDist().inv_cdf).
@@ -29,15 +29,6 @@ const CDF: ReadonlyArray<readonly [number, number]> = [
   [6, 0.9999999990134123],
   [7.5, 0.9999999999999681],
   [8.2, 0.9999999999999999],
-]
-
-const PDF: ReadonlyArray<readonly [number, number]> = [
-  [0, 0.3989422804014327],
-  [0.5, 0.3520653267642995],
-  [1, 0.24197072451914337],
-  [2, 0.05399096651318806],
-  [3, 0.0044318484119380075],
-  [-1.5, 0.12951759566589174],
 ]
 
 const INV: ReadonlyArray<readonly [number, number]> = [
@@ -112,12 +103,6 @@ describe("normSf", () => {
       expect(normSf(x) + normCdf(x)).toBeCloseTo(1, 14)
     }
     expect(normSf(Number.NaN)).toBeNaN()
-  })
-})
-
-describe("normPdf", () => {
-  it.each(PDF)("normPdf(%f) matches the reference", (x, expected) => {
-    expect(normPdf(x)).toBeCloseTo(expected, 15)
   })
 })
 

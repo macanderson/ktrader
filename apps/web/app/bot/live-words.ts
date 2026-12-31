@@ -5,6 +5,7 @@ import type { BotTrade } from "@ktrader/core/records/bot-trades"
 import type { Decision } from "@ktrader/core/records/decisions"
 import { paidMore } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import type { SideReading, TurnReading } from "@ktrader/core/sim/turn-reading"
 import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 import {
@@ -37,18 +38,6 @@ function pauseWords({ part, pause }: Pick<LiveView, "part" | "pause">): string {
     : "Kalshi is closed for maintenance"
 }
 
-/** Beside the time that is left: what trades until then. */
-export function windowWords(
-  view: Pick<LiveView, "window" | "pause" | "part" | "kind">
-): string {
-  const { window, kind } = view
-  if (window === null) return pauseWords(view)
-  const { openTs, closeTs } = window
-  return kind === UPDOWN
-    ? `Contract ${timeRange(openTs, closeTs)}`
-    : `Hourly levels of ${hourOfDay(closeTs)}`
-}
-
 /** What the card is about: when it trades, and where its first side wins. */
 export function contractWords({
   window,
@@ -66,24 +55,6 @@ export function contractWords({
     return `${time}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
   const level = contract === null ? null : levelOf(contract)
   return `Hourly levels of ${hourOfDay(window.closeTs)}, traded ${time}${level === null ? "" : `. YES wins at ${level} or above`}`
-}
-
-/** Beside the newest buy of all strategies: when it was called, and on what where the side alone does not say it. */
-export function calledWords({
-  calls,
-  parts,
-}: Pick<LiveView, "calls" | "parts">): string | null {
-  const [newest] = calls
-  if (newest === undefined) return null
-  const { ticker, turn } = newest
-  const name =
-    kindOf(ticker) !== UPDOWN
-      ? tickerName(ticker)
-      : parts.length > 1
-        ? (coinOfTicker(ticker)?.name ?? null)
-        : null
-  const more = calls.length > 1 ? `, and ${calls.length - 1} more` : ""
-  return `${name === null ? "Called" : `${name}, called`} at ${timeOfDay(turn)}${more}`
 }
 
 /** The title over the minutes of a window, and what each of their boxes shows. */
@@ -202,13 +173,27 @@ export function liveWords({
     return "This page reads live prices of Bitcoin's 15-minute windows only. The numbers here are the ones that the bot itself saw."
   if (live === null)
     return "There are no live prices of this contract here yet."
-  if (isOld) return "The newest price is too old to act on."
+  if (isOld) return "The newest price is too old for this page to judge."
   if (call.kind === "buy")
     return isDeciding
       ? "The rule buys at the price of this moment. The bot itself decides at its next minute."
       : "The rule buys at the price of this moment. The bot itself is not running."
   const why = noTradeWords(live)
   return why === null ? null : `Right now the rule would not buy: ${why}.`
+}
+
+/** What the rule makes of one side, beside its price and its edge. */
+export function sideRuleWords(
+  { edge, meets }: Pick<SideReading, "edge" | "meets">,
+  { needed, neededBelow }: Pick<TurnReading, "needed" | "neededBelow">
+): string {
+  // Such a rule does not go by the price.
+  if (needed === null) return meets ? "Wanted" : "Not wanted"
+  if (edge === null) return "–"
+  if (meets) return "Cheap enough"
+  return neededBelow !== undefined && edge >= neededBelow
+    ? "Edge too large"
+    : "Too dear"
 }
 
 /** When the bot decides next. */

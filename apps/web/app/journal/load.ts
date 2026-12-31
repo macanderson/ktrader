@@ -40,6 +40,17 @@ export interface JournalRead {
   storage: Sources["store"]["kind"]
 }
 
+/** What an empty list says. One that could not be read says nothing about what was written. */
+export function emptyList(
+  show: Show,
+  { problems }: Pick<JournalRead, "problems">
+): string {
+  if (problems.length > 0) return "The journal could not be read just now."
+  return show === "calls"
+    ? "ktrader has not said buy yet. Wait is the normal answer."
+    : "No prediction of this kind has been written yet."
+}
+
 /** Rows in the list. */
 const MOST = 200
 const MINUTE = 60_000
@@ -68,14 +79,14 @@ export type ReadDatabase = (
 export async function journalFromDatabase(
   openDb: Sources["openDb"],
   quarter: number,
-  { show, before, choice }: JournalRequest
+  { show, before, choice, most = MOST }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
   return loadJournal(db, quarter, {
     choice,
     entries: {
-      limit: MOST,
+      limit: most,
       cursor: before,
       ...(show === "scored" && { secondsLeft: SCORED_SECONDS_LEFT }),
       ...(show === "calls" && { trades: true }),

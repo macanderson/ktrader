@@ -332,6 +332,20 @@ describe("what is going on right now", () => {
     expect(titles(await poll(NOW + 14 * MINUTE))).toEqual(["Trading halted"])
     expect(titles(await poll(NOW + 16 * MINUTE))).toEqual([])
   })
+
+  it("is listed again when a silent source is back, although nothing changed there", async () => {
+    const page = { body: "1@1@Trading halted", headers: { etag: '"v1"' } }
+    const { fetch, calls, replies } = web({ a: page })
+    const poll = reader({ fetch, sources: [ongoing] })
+    await poll(NOW)
+    replies.a = 503
+    await poll(NOW + 16 * MINUTE)
+    // Whoever says which version it knows would hear only that nothing changed.
+    replies.a = page
+    const later = await poll(NOW + 2 * HOUR)
+    expect(calls.at(-1)?.headers).not.toHaveProperty("If-None-Match")
+    expect(titles(later)).toEqual(["Trading halted"])
+  })
 })
 
 describe("right after a scheduled event", () => {

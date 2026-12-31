@@ -12,9 +12,7 @@ import type {
   Position,
   Price,
   Qty,
-  Quote,
   SeenBook,
-  SeenQuote,
 } from "@ktrader/core"
 import { CENT, contractsText, PRICE_ONE } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
@@ -361,21 +359,6 @@ export function differences(
     return (account.positions[ticker]?.qty ?? 0) === other.qty ? [] : [other]
   })
 }
-
-/** A quote as the signal log keeps it. */
-export const seenQuote = ({
-  ts,
-  bid,
-  bidQty,
-  ask,
-  askQty,
-}: Quote): SeenQuote => ({
-  ts,
-  bid,
-  bidQty,
-  ask,
-  askQty,
-})
 
 /** How many prices of each side of the book a signal line keeps. */
 const LEVELS_KEPT = 5

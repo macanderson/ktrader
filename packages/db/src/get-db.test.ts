@@ -59,10 +59,11 @@ it("only looks at which migrations there are, and refuses a database without the
   apply("0007_platform_guards")
   // The bot writes how the limits of a run changed, and the page shows it.
   await expect(getDb()).rejects.toThrow("0008_limit_changes")
-  // It does not wait for the three after it. The first two let the journal take a
+  // It does not wait for the four after it. The first two let the journal take a
   // reason to wait that no prediction is written with, so a bot that is updated before
   // the deploy step has run goes on working. The third makes the table of payouts, and
-  // those wait in the document store until it is there.
+  // those wait in the document store until it is there. The fourth lets a run on paper
+  // be deleted, and until it is there nothing was deleted.
   apply("0008_limit_changes")
   expect(await getDb()).not.toBe(null)
   apply("0010_validate_predictions_no_model")

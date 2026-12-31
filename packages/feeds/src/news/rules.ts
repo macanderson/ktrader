@@ -7,7 +7,7 @@
  */
 import type { Impact, NewsTopic } from "@ktrader/core"
 
-import { words } from "./words"
+import { withoutBitcoinCash, words } from "./words"
 
 export interface Rating {
   impact: Impact
@@ -32,12 +32,12 @@ const EXCHANGE = words(
   `kalshi | ${exchanges} | bitcoin exchange* | crypto exchange* | cryptocurrency exchange*`
 )
 const CRYPTO = words(
-  `bitcoin* | btc | crypto | cryptos | cryptocurrenc* | blockchain* | stablecoin* |
+  `bitcoin* | btc | bch | crypto | cryptos | cryptocurrenc* | blockchain* | stablecoin* |
    defi | token* | onchain | on-chain | digital asset* | digital currenc* |
    digital financial technolog* | ${exchanges}`
 )
 const OTHER_COINS = words(
-  `altcoin* | cardano | doge* | eth | ether* | litecoin | memecoin* | nft* | ripple |
+  `altcoin* | bch | cardano | doge* | eth | ether* | litecoin | memecoin* | nft* | ripple |
    sol | solana | xrp | zcash`
 )
 
@@ -252,7 +252,7 @@ const UNSURE = words(
 
 /** Null when a headline is not for us. An office's own name counts as part of its headlines. */
 export function rate(title: string, from: "press" | "official"): Rating | null {
-  const headline = title.replaceAll("’", "'")
+  const headline = withoutBitcoinCash(title.replaceAll("’", "'"))
   if (NOISE.test(headline) || headline.search(NOISE_AT_START) === 0) return null
   const rules = RULES.filter(({ all }) =>
     all.every((list) => list.test(headline))

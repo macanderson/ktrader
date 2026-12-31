@@ -37,7 +37,6 @@ import sys
 import threading
 import time
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -53,7 +52,6 @@ BASE = "https://api.elections.kalshi.com/trade-api/v2"
 USER_AGENT = "research-fetch/1.0 (python-httpx)"
 OUT = ROOT / "data/kalshi/tapes"
 SEED = 20261228
-EASTERN = ZoneInfo("America/New_York")
 SCHEMA = pa.schema(
     [
         ("ticker", pa.dictionary(pa.int32(), pa.string())),
@@ -160,11 +158,6 @@ def plan_opens(rng: np.random.Generator) -> pd.DataFrame:
     return pd.DataFrame(
         {"ticker": q["ticker"], "start": q["open_time"], "end": q["open_time"] + pd.Timedelta(seconds=120), "close": q["close_time"], "volume": np.nan, "group": q["group"]}
     )
-
-
-def hourly_tag(close: pd.Timestamp) -> str:
-    local = close.tz_convert(EASTERN)
-    return f"{local:%y}{local:%b}".upper() + f"{local:%d%H}"
 
 
 def plan_hourly(rng: np.random.Generator) -> pd.DataFrame:

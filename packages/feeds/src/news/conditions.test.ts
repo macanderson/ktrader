@@ -53,6 +53,7 @@ describe("readIncidents", () => {
   it("leaves out other coins, other businesses and announcements", () => {
     const names = [
       "Solana (SOL) deposits delayed",
+      "Bitcoin Cash (BCH) deposits delayed",
       "Outage for Cosmos deposits",
       "Perps trading unavailable",
       "Card platform unavailable",

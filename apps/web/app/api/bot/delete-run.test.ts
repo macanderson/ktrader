@@ -5,6 +5,7 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   appendSignals,
   type BotRun,
@@ -21,11 +22,25 @@ import {
   startOver,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { type Asker, invoke } from "../../../server/capabilities/invoke"
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
-import { type BotTools, deleteRun, readBot, readHistory } from "./service"
+import {
+  type BotTools,
+  deleteRun,
+  readAccounts,
+  readBot,
+  readHistory,
+} from "./service"
 
 const HOUR = 3_600_000
 const ask = { check: false, run: null, before: null } as const
@@ -249,8 +264,19 @@ describe("deleting a run on paper", () => {
       return answer.ok ? answer.value.status?.endedPaperRuns : null
     }
     expect(await shown()).toEqual([first, second])
+    // Another bot on paper traded at the same time. Its run was never a part of these.
+    const startedTs = NOW - 2.5 * HOUR
+    const others = newRunId(false, startedTs, "b00001")
+    await save(others, { startedTs, endedTs: NOW - 2 * HOUR })
+    expect((await deleteRun(tools, { runId: others })).ok).toBe(true)
+    expect(await shown()).toEqual([first, second])
     await deleteRun(tools, { runId: "gone" })
     expect(await shown()).toEqual([second])
+    // The bar on every page asks all the time, and leaves the database asleep.
+    const openDb = vi.fn(tools.openDb)
+    const asked = { ...tools, openDb }
+    expect((await readAccounts(asked, asked)).ok).toBe(true)
+    expect(openDb).not.toHaveBeenCalled()
   })
 
   it("refuses the run that is going on, and takes one that was cut off", async () => {

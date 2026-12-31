@@ -8,13 +8,13 @@
  * With `?practice` in the address everything runs on made-up prices, without a
  * server or a network. The desk's `feeds` then say so.
  */
-import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import * as React from "react"
 import { leaveForSignIn, ownerFetch } from "../owner/leave"
 import { createAccountSettings } from "../settings/account"
 import type { AccountState } from "../settings/account"
-import { alertsOf, callOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
+import { callOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
 import {
   browserBanner,
@@ -169,16 +169,6 @@ export const useIsPractice = (): boolean | null =>
     () => practice,
     () => null
   )
-
-/** What happened lately, newest first. At most 200. */
-export function useAlerts(): readonly Alert[] {
-  const { subscribe, get, getServer } = React.useContext(LiveSourceContext)
-  return React.useSyncExternalStore(
-    subscribe,
-    () => alertsOf(get()),
-    () => alertsOf(getServer())
-  )
-}
 
 /** Finished orders on the 15-minute and hourly contracts, newest first. */
 export function useOrders(): readonly ParentOrder[] {

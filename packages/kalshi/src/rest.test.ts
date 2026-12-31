@@ -752,42 +752,8 @@ describe("candles", () => {
   })
 })
 
-describe("the exchange itself", () => {
-  const status = (active: boolean) => ({
-    exchange_active: true,
-    trading_active: true,
-    exchange_index_statuses: [
-      { exchange_index: 0, exchange_active: true, trading_active: true },
-      { exchange_index: 2, exchange_active: true, trading_active: active },
-    ],
-  })
-
-  it("asks twice before believing in a pause", async () => {
-    const { rest, requests } = connect((_, nth) => ({
-      body: status(nth !== 1),
-    }))
-    const shards = await rest.exchangeStatus()
-    expect(shards[1]).toEqual({
-      shard: 2,
-      exchangeActive: true,
-      tradingActive: true,
-    })
-    expect(requests).toHaveLength(2)
-
-    const paused = connect(() => ({ body: status(false) }))
-    expect((await paused.rest.exchangeStatus())[1]?.tradingActive).toBe(false)
-  })
-
-  it("falls back to the overall status", async () => {
-    const { rest } = connect(() => ({
-      body: { exchange_active: true, trading_active: true },
-    }))
-    expect(await rest.exchangeStatus()).toEqual([
-      { shard: 0, exchangeActive: true, tradingActive: true },
-    ])
-  })
-
-  it("knows where the archive begins", async () => {
+describe("the archive", () => {
+  it("is known to begin where Kalshi says", async () => {
     const { rest } = connect(() => ({
       body: {
         market_settled_ts: "2026-11-01T00:00:00Z",

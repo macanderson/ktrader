@@ -6,7 +6,6 @@
 import {
   type MarketKind,
   type Micros,
-  type NewsItem,
   newYorkDayStart,
   type Outcome,
   type ParentOrder,
@@ -42,13 +41,7 @@ import {
   pageSize,
   toPage,
 } from "./paging"
-import {
-  newsItems,
-  outcomes,
-  predictions,
-  tierResults,
-  whaleOrders,
-} from "./schema"
+import { outcomes, predictions, tierResults, whaleOrders } from "./schema"
 
 export interface JournalEntry {
   prediction: Prediction
@@ -414,18 +407,4 @@ export async function listWhaleOrders(
     .orderBy(...newestFirst(whaleOrders.ts, whaleOrders.id))
     .limit(size + 1)
   return toPage(rows, size, (order) => order)
-}
-
-export async function listNews(
-  db: Db,
-  { cursor, limit }: PageRequest = {}
-): Promise<Page<NewsItem>> {
-  const size = pageSize(limit)
-  const rows = await db
-    .select()
-    .from(newsItems)
-    .where(olderThan(newsItems.ts, newsItems.id, cursor))
-    .orderBy(...newestFirst(newsItems.ts, newsItems.id))
-    .limit(size + 1)
-  return toPage(rows, size, (item) => item)
 }

@@ -476,20 +476,22 @@ def list_markets(client: PoliteClient, series: str, window_start: dt.datetime, c
 
 
 def load_or_list_markets(
-    client: PoliteClient, out: Path, series: str, window_start: dt.datetime, cutoffs: Cutoffs, max_age_minutes: float
+    client: PoliteClient, out: Path, series: str, window_start: dt.datetime, window_end: dt.datetime, cutoffs: Cutoffs,
+    max_age_minutes: float,
 ) -> list[Market]:
     """``list_markets`` with a short-lived on-disk cache, so that a quick re-run does not page the listing again.
 
-    Only finished UTC days are downloaded, and a market that had no volume when
-    it was listed cannot have traded on a day that was already over, so a
-    listing that is a little stale selects exactly the same markets.
+    ``window_end`` is the end of the newest wanted day.  A listing made after it
+    selects exactly the same markets, however old: a market that had no volume then
+    cannot have traded on a day that was already over.  One made before it lacks
+    markets that opened or first traded later that day, so it is not used.
     """
     cache = out / "_staging" / series / "markets.json"
     if cache.exists() and max_age_minutes > 0:
         try:
             cached = json.loads(cache.read_text())
             age_minutes = (time.time() - float(cached["listed_at"])) / 60
-            if age_minutes <= max_age_minutes and int(cached["window_start"]) <= epoch(window_start):
+            if age_minutes <= max_age_minutes and int(cached["window_start"]) <= epoch(window_start) and float(cached["listed_at"]) >= epoch(window_end):
                 markets = [Market.from_json(obj) for obj in cached["markets"]]
                 log.info("%s: using the market listing cached %.0f min ago (%d markets)", series, age_minutes, len(markets))
                 return [m for m in markets if m.close_time >= window_start]
@@ -805,7 +807,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                     shutil.rmtree(staging_dir(out, series, day), ignore_errors=True)
             cutoffs = get_cutoffs(client)
             log.info("archive cutoffs: trades %s, markets %s", cutoffs.trades_created.isoformat(), cutoffs.market_settled.isoformat())
-            markets = load_or_list_markets(client, out, series, day_bounds(min(todo))[0], cutoffs, args.listing_cache_minutes)
+            markets = load_or_list_markets(client, out, series, day_bounds(min(todo))[0], day_bounds(max(todo))[1], cutoffs, args.listing_cache_minutes)
             for day in todo:  # most recent first
                 fetch_day(client, out, series, day, markets, cutoffs, args.limit_markets)
     except StopRequested as stop:
@@ -932,7 +934,8 @@ def fetch_candles(client: PoliteClient, series: str, ticker: str, start: dt.date
         row = {"end_ts": int(candle["end_period_ts"])}
         for side in ("yes_bid", "yes_ask"):
             for field in ("open", "low", "high", "close"):
-                value = (candle.get(side) or {}).get(f"{field}_dollars")
+                quote = candle.get(side) or {}
+                value = quote.get(f"{field}_dollars", quote.get(field))  # the archive leaves out "_dollars"
                 row[f"{side}_{field}"] = float(value) if value is not None else np.nan
         rows.append(row)
     return pd.DataFrame(rows).set_index("end_ts") if rows else pd.DataFrame()

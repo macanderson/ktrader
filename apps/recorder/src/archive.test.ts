@@ -147,13 +147,13 @@ describe("from a finished hour to two copies", () => {
   })
 
   it("returns at once: the recording never waits for a copy", async () => {
-    const { open, hour, primary, second } = setup()
-    primary.down = second.down = true
+    const { open, hour, primary, second, dir } = setup()
     const archive = await open()
-    const before = performance.now()
     archive.add(hour())
-    expect(performance.now() - before).toBeLessThan(50)
+    // `add` has returned, and nothing was compressed or sent yet.
     expect(archive.status().unpacked).toBe(1)
+    expect(existsSync(join(dir, NAME))).toBe(false)
+    expect(primary.puts.size + second.puts.size).toBe(0)
     await archive.stop()
   })
 
@@ -211,6 +211,47 @@ describe("from a finished hour to two copies", () => {
       (await archive.manifest("2026-12-28"))?.files[0]?.copies.primary
     ).toBe(true)
     expect(primary.puts.get(NAME)).toBe(2)
+    await archive.stop()
+  })
+
+  it("copies later hours and their lists while one file cannot be copied", async () => {
+    const { open, hour, primary, second, dir, clock } = setup()
+    primary.down = second.down = true
+    const archive = await open()
+    archive.add(hour())
+    archive.add(hour("SPOT", "2026-12-29T03"))
+    await archive.settled()
+    // A power cut can leave this: the right name, and not what the list says.
+    writeFileSync(join(dir, NAME), "")
+    primary.down = second.down = false
+    for (let i = 0; i < 6; i++) {
+      clock.advance(300_000)
+      await archive.settled()
+    }
+
+    const later = fileName("SPOT", "2026-12-29T03")
+    for (const store of [primary, second]) {
+      expect(await store.read(later)).not.toBeNull()
+      expect((await manifestIn(store, "2026-12-29"))?.files[0]?.copies).toEqual(
+        { primary: true, second: true }
+      )
+      expect((await manifestIn(store))?.files[0]?.copies).toEqual({
+        primary: false,
+        second: false,
+      })
+    }
+    expect(existsSync(join(dir, later))).toBe(false)
+    expect(archive.status().waiting).toEqual({ primary: 1, second: 1 })
+    expect(archive.status().problems[0]).toContain("another checksum")
+
+    // Only one try each time: a store that is down is not asked for every file.
+    archive.add(hour("SPOT", "2026-12-29T04"))
+    await archive.settled()
+    primary.down = true
+    const before = primary.refusals
+    clock.advance(300_000)
+    await archive.settled()
+    expect(primary.refusals - before).toBe(1)
     await archive.stop()
   })
 

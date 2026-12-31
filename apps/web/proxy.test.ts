@@ -38,7 +38,7 @@ describe("the account that a page names", () => {
     const response = await ask("/levels", await signedIn())
     expect(response.status).toBe(200)
     expect(response.headers.get("set-cookie")).toBe(
-      "ktrader-account=owner; Path=/; Max-Age=2592000; SameSite=Lax; Secure"
+      "ktrader-account=owner; Path=/; Max-Age=34560000; SameSite=Lax; Secure"
     )
   })
 

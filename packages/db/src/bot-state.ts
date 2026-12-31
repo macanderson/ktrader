@@ -197,6 +197,8 @@ const isTracked = shape<TrackedOrder>({
   until: orNull(isMoment),
   booked: isInteger,
   mayHaveClosed: isInteger,
+  // Books of an older version come without it, and an older bot reads past it.
+  isSale: orMissing(isBoolean),
 })
 
 const isRuleState = shape<RuleState>({

@@ -74,7 +74,6 @@ import { closes } from "./legs"
 import { fedWith, OWNER, plainEngine } from "./testing/bench"
 import { dayOf, limitsOf, ruleOf, TICK_MS } from "./testing/day"
 import { flakyGateway } from "./testing/flaky-gateway"
-import type { FlakyGateway } from "./testing/flaky-gateway"
 import type { Trader, TraderTiming } from "./trader"
 
 const SEEDS = Number(process.env.SIM_SEEDS ?? 40)
@@ -210,7 +209,6 @@ interface Process {
   holder: string
   trader: Trader
   life: { isDead: boolean }
-  gateways: FlakyGateway[]
 }
 
 /** One day. With `loss` the owner narrows that limit during the day to what is lost by then. */
@@ -409,7 +407,6 @@ async function run(
   function spawn(): Process {
     const holder = `p${++born}`
     const life = { isDead: false }
-    const gateways: FlakyGateway[] = []
     const { engine } = plainEngine()
     const trader = fedWith(engine, {
       store: storeOf(life),
@@ -444,7 +441,6 @@ async function run(
           judgeLease(holder, "a stop")
           return halt()
         }
-        gateways.push(gateway)
         return {
           gateway,
           advance: (ts) => {
@@ -480,7 +476,7 @@ async function run(
       ...latest.books.values(),
     ])
       trader.hear(event, now)
-    return { holder, trader, life, gateways }
+    return { holder, trader, life }
   }
 
   function judgeLease(holder: string, what: string): void {

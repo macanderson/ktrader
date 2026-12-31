@@ -1,6 +1,8 @@
 /** What recovery puts into books that do not know an order: what counts, and what is not asked for. */
 import type { MarketSpec } from "@ktrader/core"
 import { CONTRACT, UNKNOWN_SHARD } from "@ktrader/core"
+import { tallyKey } from "@ktrader/core/edge-track"
+import { flatPosition } from "@ktrader/core/risk/account"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { NEW_RULE_STATE } from "@ktrader/core/sim/rule-engine"
 import { ruleKey } from "@ktrader/core/plan-legs"
@@ -15,6 +17,8 @@ import {
   kalshiBookkeeper,
   withLostOrders,
 } from "./journal-recovery"
+import { noteBought, noteOpening, settleEdge } from "./edge"
+import type { EdgeBooks } from "./edge"
 import { booksOf, shardOf } from "./saved"
 import { market } from "./testing/bench"
 import { dollars } from "./testing/shared-account"
@@ -89,6 +93,55 @@ describe("orders that the books do not know", () => {
     expect(others).toEqual([])
     expect(rule).toEqual({ ...NEW_RULE_STATE, entries: 1, sent: 5 })
     expect(Object.keys(whole.rules)).toEqual([ruleKey(null, A)])
+  })
+
+  it("leave their market out of the measure of the edge, because nobody knows what the rule expected of them", async () => {
+    const { saved, runId, spec } = await running()
+    const { run } = saved
+    if (!run) throw new Error("There is no run.")
+    const [known, lost] = [`${runId}-${A}-1`, `${runId}-${A}-2`]
+    const key = tallyKey(run.mode, run.rule)
+    const noted = noteOpening(booksOf(saved).books.edge, known, key, 100_000)
+    const buys = (books: EdgeBooks, clientId: string, before: boolean) =>
+      noteBought(books, { ticker: A, runId, clientId, qty: CONTRACT }, before)
+    const position = { ...flatPosition(A), qty: 2 * CONTRACT, cost: 940_000 }
+    const settle = (books: EdgeBooks) =>
+      settleEdge(books, A, { [runId]: position }, "yes", spec.closeTs, 30)
+    // Whether the first order had filled in the last copy of the books or not.
+    for (const edge of [buys(noted, known, false), noted]) {
+      const books = { ...saved, edge }
+      const { saved: whole } = await withLostOrders(
+        books,
+        [report(lost, { filledQty: CONTRACT })],
+        () => Promise.resolve(spec)
+      )
+      const first = edge === noted ? buys(whole.edge, known, false) : whole.edge
+      const both = buys(first, lost, true)
+      expect(both.open[A]?.[runId]).toMatchObject({ key, mixed: true })
+      expect(settle(both).tallies).toEqual({})
+    }
+    // The run has ended, and what it bought still waits for its result.
+    const past = `${runId}-old`
+    const bought = noteBought(
+      noteOpening(noted, `${past}-${A}-1`, "its tally", 100_000),
+      {
+        ticker: A,
+        runId: past,
+        clientId: `${past}-${A}-1`,
+        qty: CONTRACT,
+      },
+      false
+    )
+    const pastRuns = [{ row: { id: past, startedTs: 1 }, isSaved: true }]
+    const { saved: whole } = await withLostOrders(
+      Object.assign({ ...saved, edge: bought }, { pastRuns }),
+      [report(`${past}-${A}-2`, { filledQty: CONTRACT })],
+      () => Promise.resolve(spec)
+    )
+    expect(whole.edge.orders[`${past}-${A}-2`]).toEqual({
+      key: "its tally",
+      edge: null,
+    })
   })
 
   it("count for the hour that a ladder rule trades, on whichever strike each of them was", async () => {

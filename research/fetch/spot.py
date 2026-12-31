@@ -33,7 +33,11 @@ MINUTE = 60
 def page(client: httpx.Client, pair: str, start: int) -> pd.DataFrame:
     """Up to 1000 minutes from ``start`` (epoch seconds), oldest first."""
     for attempt in range(8):
-        response = client.get(URL.format(pair=pair), params={"step": MINUTE, "limit": 1000, "start": start})
+        try:
+            response = client.get(URL.format(pair=pair), params={"step": MINUTE, "limit": 1000, "start": start})
+        except httpx.TransportError:
+            time.sleep(min(60, 2**attempt))
+            continue
         if response.status_code in (401, 403, 451):
             raise SystemExit(f"Bitstamp refused access ({response.status_code}); not trying to get around it")
         if response.status_code == 200:
@@ -41,7 +45,7 @@ def page(client: httpx.Client, pair: str, start: int) -> pd.DataFrame:
             frame.insert(0, "ts", pd.to_datetime(frame.pop("timestamp"), unit="s", utc=True).astype("datetime64[ns, UTC]"))
             return frame
         time.sleep(min(60, 2**attempt))
-    raise SystemExit("Bitstamp kept answering with errors; run again later")
+    raise SystemExit("Bitstamp kept failing to answer; run again later")
 
 
 def main() -> None:
@@ -57,13 +61,14 @@ def main() -> None:
     now = int(time.time()) // MINUTE * MINUTE  # the minute in progress is never stored
     if args.end:
         now = min(now, int(pd.Timestamp(args.end, tz="UTC").timestamp()))
-    frames = [] if known is None else [known]
+    frames = []
     with httpx.Client(timeout=30, headers={"User-Agent": "ktrader-research/0.1"}) as client:
         for start in range(int(first.timestamp()), now, 1000 * MINUTE):
-            frames.append(page(client, args.pair, start))
+            new = page(client, args.pair, start)
+            frames.append(new[new["ts"] < pd.Timestamp(now, unit="s", tz="UTC")])  # never cuts what the file already has
             time.sleep(0.5)
-    table = pd.concat(frames, ignore_index=True)
-    table = table[table["ts"] < pd.Timestamp(now, unit="s", tz="UTC")].drop_duplicates("ts", keep="last").sort_values("ts")
+    table = pd.concat([*([] if known is None else [known]), *frames], ignore_index=True)
+    table = table.drop_duplicates("ts", keep="last").sort_values("ts")
     out.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(out.with_suffix(".tmp"), index=False)
     os.replace(out.with_suffix(".tmp"), out)

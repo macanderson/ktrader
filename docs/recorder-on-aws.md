@@ -141,10 +141,26 @@ After the day has started, and not before:
 
 1. Look at `/api/recorder/health`. `server` is filled, `recording` is true. It
    also says that shifts still record. That is right for now.
-2. Remove `/api/cron/record` from `apps/web/vercel.json` and deploy. Leave
-   `/api/cron/pack`: it still has to pack the last hours of the shifts.
+2. Take the job `record` out, as below, and deploy. Leave `pack`: it still has to pack the last hours of the shifts.
 3. On the next day, after 06:10 UTC, the last day of the shifts has its nightly
-   line. Then remove `/api/cron/pack` too.
+   line. Then take `pack` out too.
+
+**To take a job out,** remove all of this in one pull request. If something stays, CI fails, and
+`/api/jobs/health` would call the job late for ever:
+
+- its lines under `crons` and `functions` in `apps/web/vercel.json`,
+- its folder `apps/web/app/api/cron/<job>`, and the files of that folder in `EXCEPTIONS` in
+  `packages/eslint-config/boundaries.js`,
+- its name in `JOBS` (`packages/live/src/jobs/runs.ts`), in `LATE_AFTER_MS`
+  (`packages/live/src/jobs/health.ts`) and in the `job` list of `job_run`
+  (`packages/capabilities/src/registry.ts`),
+- its row and the sentences about it in `docs/jobs.md`,
+- what the tests say about it: `apps/web/app/api/cron/vercel.test.ts`,
+  `apps/recorder/src/shift/reads-only.test.ts`, `packages/live/src/jobs/health.test.ts` and
+  `packages/eslint-config/boundaries.test.js`.
+
+`packages/live/src/jobs/record` and `/api/recorder/health` stay: the health page of the server
+needs them.
 
 Between 1 and 2 both record, each into its own store, so neither can harm the
 other. The days before the switch stay in the Blob store until they are copied.
@@ -154,7 +170,7 @@ other. The days before the switch stay in the Blob store until they are copied.
 command (`apps/recorder/README.md`).
 
 **To go back:** `sudo systemctl disable --now ktrader-recorder` on the server,
-put both jobs back into `apps/web/vercel.json` and deploy. Do it soon after the
+revert the pull requests that took the jobs out, and deploy. Do it soon after the
 switch or at the start of a day. While `recordings/server/health.json` lies in
 the Blob store, the health page keeps talking about the server: delete it.
 

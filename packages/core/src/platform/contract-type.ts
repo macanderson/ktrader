@@ -2,8 +2,9 @@
  * A contract type: one kind of Kalshi contract that ktrader follows, makes odds for and sells.
  *
  * Everything that is special about it is behind this interface, so that nothing else in
- * the code has to name a series. There are two today: `btc-15m` (series KXBTC15M) and
- * `btc-hourly` (series KXBTCD and KXBTC).
+ * the code has to name a series. This repository has the sample, `sampleType` in
+ * `packages/contracts/src/sample`. `docs/platform.md` plans ktrader's own, `btc-15m` and
+ * `btc-hourly` first.
  *
  * Contract types make market work. It is done once and is the same for everybody, so
  * nothing in here knows an account, a balance or a position.
