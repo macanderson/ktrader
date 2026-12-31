@@ -106,6 +106,7 @@ type polyEvent struct {
 		// Outcomes and ClobTokenIDs are JSON lists inside a string.
 		Outcomes     string      `json:"outcomes"`
 		ClobTokenIDs string      `json:"clobTokenIds"`
+		Opened       string      `json:"startDate"`
 		Start        string      `json:"eventStartTime"`
 		End          string      `json:"endDate"`
 		SportsType   string      `json:"sportsMarketType"`
@@ -129,12 +130,13 @@ func polysOf(e polyEvent) []Poly {
 		if m.ConditionID == "" || len(outcomes) == 0 || len(outcomes) != len(assets) {
 			continue
 		}
+		opened, _ := time.Parse(time.RFC3339, m.Opened)
 		start, _ := time.Parse(time.RFC3339, m.Start)
 		end, _ := time.Parse(time.RFC3339, m.End)
 		out = append(out, Poly{
 			EventSlug: e.Slug, EventTitle: e.Title, Tags: tags,
 			ConditionID: m.ConditionID, Slug: m.Slug, Question: m.Question, Description: m.Description, GroupItemTitle: m.GroupItemTitle,
-			Outcomes: outcomes, Assets: assets, Start: start, End: end, SportsType: m.SportsType, Line: m.Line.String(),
+			Outcomes: outcomes, Assets: assets, Opened: opened, Start: start, End: end, SportsType: m.SportsType, Line: m.Line.String(),
 		})
 	}
 	return out
@@ -181,6 +183,7 @@ type kalshiEvent struct {
 	} `json:"product_metadata"`
 	Markets []struct {
 		Ticker      string         `json:"ticker"`
+		Status      string         `json:"status"`
 		Title       string         `json:"title"`
 		YesSubTitle string         `json:"yes_sub_title"`
 		Rules       string         `json:"rules_primary"`
@@ -195,12 +198,19 @@ type kalshiEvent struct {
 	} `json:"markets"`
 }
 
+// kalshiOver are the values of a market's `status` after its trading has ended, of Kalshi's eight
+// (https://docs.kalshi.com: initialized, inactive, active, closed, determined, disputed, amended, finalized).
+// The list of open events nests such markets beside the open ones. A status that is not named here keeps its
+// market: a paused one opens again, and a new word of Kalshi's must not empty the list.
+var kalshiOver = map[string]bool{"closed": true, "determined": true, "disputed": true, "amended": true, "finalized": true}
+
+// kalshisOf turns an event into its markets that can still trade.
 func kalshisOf(e kalshiEvent) []Kalshi {
 	var out []Kalshi
 	for _, m := range e.Markets {
 		open, _ := time.Parse(time.RFC3339, m.Open)
 		closes, err := time.Parse(time.RFC3339, m.Close)
-		if err != nil || m.Ticker == "" {
+		if err != nil || m.Ticker == "" || kalshiOver[m.Status] {
 			continue
 		}
 		city, _ := m.Custom["City"].(string)
@@ -215,7 +225,8 @@ func kalshisOf(e kalshiEvent) []Kalshi {
 	return out
 }
 
-// ListKalshi reads every open market of Kalshi that is not a combo: Kalshi's list of events has no combos.
+// ListKalshi reads every market of Kalshi that can still trade and is not a combo: Kalshi's list of events has
+// no combos, and kalshisOf leaves out the markets of an open event that are over.
 func (s Source) ListKalshi(ctx context.Context) ([]Kalshi, error) {
 	base := s.KalshiURL
 	if base == "" {

@@ -1,7 +1,7 @@
 package match
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,10 +55,16 @@ func (v Verdict) rows(pair Pair) []Row {
 		return nil
 	}
 	why := pair.Poly.Question + " = " + pair.Kalshi.Title
-	rows := []Row{rowOf(pair.Poly, pair.Kalshi, side{outcome: v.YesOutcome, yes: true}, Kind(v.Kind), v.Differs, why, v.By, "model")}
+	sides := []side{{outcome: v.YesOutcome, yes: true}}
 	// With Yes and No the other token is NO. With two named outcomes a third result may exist, so it is left out.
 	if binary(pair.Poly) {
-		rows = append(rows, rowOf(pair.Poly, pair.Kalshi, side{outcome: 1 - v.YesOutcome, yes: false}, Kind(v.Kind), v.Differs, why, v.By, "model"))
+		sides = append(sides, side{outcome: 1 - v.YesOutcome, yes: false})
+	}
+	var rows []Row
+	for _, s := range sides {
+		if row, ok := rowOf(pair.Poly, pair.Kalshi, s, Kind(v.Kind), v.Differs, why, v.By, "model"); ok {
+			rows = append(rows, row)
+		}
 	}
 	return rows
 }
@@ -66,6 +72,9 @@ func (v Verdict) rows(pair Pair) []Row {
 // Answers keeps every verdict in a file, one JSON line each, so that no pair is asked about twice.
 // A nil *Answers keeps nothing and knows nothing.
 type Answers struct {
+	// Unread counts the lines of the file that were no answer. Their pairs are asked again.
+	Unread int
+
 	mu    sync.Mutex
 	path  string
 	known map[string]Verdict
@@ -78,29 +87,71 @@ type answerLine struct {
 }
 
 // OpenAnswers reads the file, which may be missing.
+//
+// A line that cannot be read stops nothing: its pair is asked again, and Unread counts it. A write that broke
+// off leaves half a line at the end of the file. That half is cut off here, so that the next answer starts on a
+// line of its own. A whole last line that lost only its line end gets it back.
 func OpenAnswers(path string) (*Answers, error) {
 	a := &Answers{path: path, known: map[string]Verdict{}}
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return a, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	lines := bufio.NewScanner(file)
-	lines.Buffer(make([]byte, 1<<20), 1<<24)
-	for lines.Scan() {
-		if len(lines.Bytes()) == 0 {
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		whole := bytes.LastIndexByte(data, '\n') + 1
+		if _, ok := readAnswer(data[whole:]); ok {
+			data = append(data, '\n')
+			if err := appendTo(path, []byte{'\n'}); err != nil {
+				return nil, err
+			}
+		} else {
+			a.Unread++
+			data = data[:whole]
+			if err := os.Truncate(path, int64(whole)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, text := range bytes.Split(data, []byte{'\n'}) {
+		if len(bytes.TrimSpace(text)) == 0 {
 			continue
 		}
-		var line answerLine
-		if err := json.Unmarshal(lines.Bytes(), &line); err != nil {
-			return nil, fmt.Errorf("%s: %w. Take the broken line out: it is asked again", path, err)
+		line, ok := readAnswer(text)
+		if !ok {
+			a.Unread++
+			continue
 		}
 		a.known[line.ConditionID+"|"+line.KalshiTicker] = line.Verdict
 	}
-	return a, lines.Err()
+	return a, nil
+}
+
+// readAnswer reads one line. ok is false for anything that is not a whole answer to a named pair.
+func readAnswer(text []byte) (line answerLine, ok bool) {
+	if json.Unmarshal(text, &line) != nil || line.ConditionID == "" || line.KalshiTicker == "" || line.Verdict.Kind == "" {
+		return answerLine{}, false
+	}
+	return line, true
+}
+
+// appendTo adds to the file and waits until the disk has it: an answer was paid for.
+func appendTo(path string, text []byte) error {
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(text); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // Get returns the stored verdict of a pair.
@@ -125,15 +176,7 @@ func (a *Answers) Put(pair Pair, v Verdict) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(a.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(append(line, '\n')); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
+	if err := appendTo(a.path, append(line, '\n')); err != nil {
 		return err
 	}
 	a.known[pair.Key()] = v
