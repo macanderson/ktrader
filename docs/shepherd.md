@@ -200,7 +200,8 @@ Rules that every use of the watch keeps:
   calling it a fault, and the bots' server sends each one once ("Messages" in `docs/bot-on-aws.md`).
 - **An alarm of a gap sign wakes the shepherd as well** (section 4). `apps/web/server/shepherd/alarms.ts` reads
   it in `SavedGapSign.alarms` of `watch/gap-signs.json`, and the shepherd keeps a mark of its own for what woke
-  it. The alarms of the two signs on a bot do not wake it: that file reads the gap signs alone.
+  it. The alarms of the two signs on a bot do not wake it: that file reads the gap signs alone. What it says of an
+  alarm comes from `gapSignSeen` and `GAP_MOVES` in `watch-state.ts`, as the owner's message does.
 - **No bot runs the watch or reads what it stores.** `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or

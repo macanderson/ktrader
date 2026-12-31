@@ -143,8 +143,17 @@ const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
  * not be called a lost edge.
  */
 const ODDS_ALARM = "a strategy's odds may lie too far from the price"
-/** Added for a gap sign, whose number only sets its line: `false-alarms.ts` in the core says why. */
-const GAP_MOVES =
+/**
+ * What a gap sign has seen when it rings, and what that does not say. For every text that
+ * tells of one: the owner's message here, and the shepherd's (`server/shepherd/alarms.ts` in the web app).
+ */
+export const gapSignSeen = (dataset: string): string =>
+  `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)}) That would be a change in the market. It does not say that the edge is gone.`
+/**
+ * Follows the number of false alarms in every such text, because that number only sets the
+ * line of a gap sign: `false-alarms.ts` in the core says why.
+ */
+export const GAP_MOVES =
   "This sign can ring by chance more often than that, because the distance between our odds and the price also moves over weeks by itself."
 const NOTHING_STOPS =
   "This sign is still in its test, and it stops nothing: the bot trades on. To see how the signs stand, open the bot in ktrader."
@@ -192,7 +201,7 @@ export function watchNews(
   for (const [dataset, { alarms, doubts = [] }] of Object.entries(
     gaps?.signs ?? {}
   )) {
-    const seen = `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)}) That would be a change in the market. It does not say that the edge is gone.`
+    const seen = gapSignSeen(dataset)
     const more = { sure: [GAP_MOVES] }
     const endOf = (place: number): number => (place + 1) * DAY
     add("faded", alarms.map(endOf), ["gap", dataset], seen, more)

@@ -16,6 +16,7 @@
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { WATCH_UNREAD_DAYS } from "@ktrader/core/watch/gap-day"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { listDatasets } from "@ktrader/db"
 import {
@@ -83,8 +84,6 @@ const SCORES_LATE_MS = 36 * HOUR
  * is for what no run notices.
  */
 const WATCH_STALE_MS = 4 * DAY
-/** A day without a reading can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
-const WATCH_UNREAD_DAYS = 3
 /**
  * How long ago a day may have ended that the judge of the candidates has not taken.
  * Longer than a judge that never stopped waits for a part (`CANDIDATE_PATIENCE_MS`), and

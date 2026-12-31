@@ -102,7 +102,7 @@ export interface GapSignStanding {
   /**
    * Its newest days in a row without a reading (`gapSignUnreadDays`): too few of the
    * day's markets carried our odds, or it had no market. A day on which the price of the
-   * series is not made is not counted. From three on the sign reads nothing and cannot
+   * series is not made is not counted. From `WATCH_UNREAD_DAYS` on the sign reads nothing and cannot
    * ring, and `jobsHealth` names it.
    */
   unreadDays: number

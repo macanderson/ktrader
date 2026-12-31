@@ -78,6 +78,32 @@ describe("watchRows", () => {
     ])
   })
 
+  it("keeps the doubt and the days learned of a sign that lacks data, and tells of the lack from three days on", () => {
+    const doubt = { inDoubt: true, wayToAlarm: 0.8 }
+    const fills = {
+      stage: "filling" as const,
+      wayToAlarm: 0,
+      pastFilled: { days: 12, of: 56 },
+    }
+    expect(
+      states(
+        gap({ ...doubt, unreadDays: 1 }),
+        gap({ ...doubt, unreadDays: 2 }),
+        gap({ ...doubt, unreadDays: 3 }),
+        gap({ ...fills, unreadDays: 2 }),
+        gap({ ...fills, unreadDays: 3 }),
+        gap({ unreadDays: 2 })
+      ).map(([state]) => state)
+    ).toEqual([
+      "In doubt",
+      "In doubt",
+      "In doubt, no data for 3 days",
+      "Learning, 12 of 56 days",
+      "Learning, 12 of 56 days, no data for 3 days",
+      "Watching",
+    ])
+  })
+
   it("tells beside the level how long a lost edge takes to show, and what was refused", () => {
     const [row] = watchRows({ signs: [], resultSigns: [result()] }).bot
     expect(row).toMatchObject({

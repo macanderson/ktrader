@@ -1,4 +1,5 @@
 /** The signs of the watch as rows of one table on the Bot page. Every number is `watch_read`'s. */
+import { WATCH_UNREAD_DAYS } from "@ktrader/core/watch/gap-day"
 import type {
   GapSignStanding,
   WatchStanding,
@@ -51,9 +52,14 @@ function gapState({
   inDoubt,
 }: GapSignStanding): string {
   if (stage === "not_begun") return "Not begun"
-  if (unreadDays > 0) return `No data for ${many(unreadDays, "day")}`
-  if (pastFilled) return `Learning, ${pastFilled.days} of ${pastFilled.of} days`
-  return inDoubt ? "In doubt" : "Watching"
+  const state = pastFilled
+    ? `Learning, ${pastFilled.days} of ${pastFilled.of} days`
+    : inDoubt
+      ? "In doubt"
+      : null
+  if (unreadDays < WATCH_UNREAD_DAYS) return state ?? "Watching"
+  const days = many(unreadDays, "day")
+  return state ? `${state}, no data for ${days}` : `No data for ${days}`
 }
 
 const gapRow = (sign: GapSignStanding): WatchRow => ({
