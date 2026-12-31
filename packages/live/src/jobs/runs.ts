@@ -75,14 +75,20 @@ export const saveRun = (
     counts.asked += asked
     counts.refused += refused
   }
+  // A write can arrive and its answer get lost. This then runs again on its own result, and
+  // would add the counts a second time.
+  let written: string | null = null
   return updateDocument(store, documentOf(job), (saved) => {
+    if (saved !== null && JSON.stringify(saved) === written) return null
     const kalshi = addToDay(saved?.kalshi ?? [], ts, counts)
-    return {
+    const next: JobRun = {
       lastTs: ts,
       goodTs: failed === null ? ts : (saved?.goodTs ?? null),
       failed,
       ...(kalshi.length > 0 && { kalshi }),
     }
+    written = JSON.stringify(next)
+    return next
   })
 }
 

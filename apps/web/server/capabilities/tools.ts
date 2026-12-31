@@ -11,6 +11,7 @@ import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { askArxiv } from "@ktrader/feeds/arxiv/search"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
+import { countedFetch } from "@ktrader/live/jobs/kalshi"
 import { getDeadline, waitUntil } from "@vercel/functions"
 
 import { deployedJobsHealth } from "../../app/api/jobs/health/health"
@@ -58,7 +59,8 @@ export interface Tools {
 const LONGEST_MS = 800_000
 
 // Kept between requests: they remember what no longer changes and how much may be asked.
-const rest = new KalshiRest()
+// The shepherd uses them within its job, which counts its requests.
+const rest = new KalshiRest({ fetch: countedFetch("capabilities") })
 const history = createMinuteHistories(rest)
 
 export function openTools(viewer: Viewer): Tools {

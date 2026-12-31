@@ -42,6 +42,7 @@ import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
+import { noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
@@ -863,9 +864,9 @@ describe("jobsHealth", () => {
 describe("saveRun", () => {
   it("counts for a day how often a job asked Kalshi and was refused", async () => {
     const answers = {
+      ...noAnswers(),
       bulk: { asked: 10, refused: 4 },
       quick: { asked: 2, refused: 0 },
-      shift: { asked: 0, refused: 0 },
     }
     const run = (ts: number) =>
       saveRun(store, "archive", { ts, failed: null, answers })
@@ -882,6 +883,55 @@ describe("saveRun", () => {
       lastTs: NOW,
       goodTs: NOW,
       failed: null,
+    })
+  })
+
+  it("counts a run once when it was saved and the answer of the store got lost", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    await run(store, NOW - 1)
+    let isLost = false
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          const etag = await store.compareAndSwap(...write)
+          if (isLost) return etag
+          isLost = true
+          return null
+        },
+      },
+      NOW
+    )
+    expect(isLost).toBe(true)
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
+    })
+  })
+
+  it("counts both runs when another one was saved first", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    let isFirst = true
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          if (isFirst) {
+            isFirst = false
+            await run(store, NOW - 1)
+          }
+          return store.compareAndSwap(...write)
+        },
+      },
+      NOW
+    )
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
     })
   })
 

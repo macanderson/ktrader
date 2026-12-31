@@ -33,20 +33,29 @@ export const BULK_PATIENCE = 40
  */
 export const QUICK_PACE = { capacity: 300, perSecond: 10 }
 
-/** Requests at one pace. */
+/** Requests of one kind. */
 interface Answers {
   /** Every request that went out, the ones that were sent again too. */
   asked: number
   /** How many Kalshi refused with "too many requests". */
   refused: number
 }
-/** What Kalshi answered one run: at the two paces above, and at the one of the shifts. */
-export type KalshiAnswers = Record<"bulk" | "quick" | "shift", Answers>
+/**
+ * What Kalshi answered one run: at the two paces above, at the one of the shifts, to the
+ * signed requests for the owner's account (`books-account.ts`), and to the capabilities that
+ * the shepherd uses (`apps/web/server/capabilities/tools.ts`).
+ */
+export type KalshiAnswers = Record<
+  "bulk" | "quick" | "shift" | "account" | "capabilities",
+  Answers
+>
 
 export const noAnswers = (): KalshiAnswers => ({
   bulk: { asked: 0, refused: 0 },
   quick: { asked: 0, refused: 0 },
   shift: { asked: 0, refused: 0 },
+  account: { asked: 0, refused: 0 },
+  capabilities: { asked: 0, refused: 0 },
 })
 
 /** Vercel runs several jobs in one process, and they share clients. This tells whose request it is. */
@@ -56,11 +65,11 @@ const asking = new AsyncLocalStorage<KalshiAnswers>()
 export const countAnswers = <T>(answers: KalshiAnswers, run: () => T): T =>
   asking.run(answers, run)
 
-/** The `fetch` of a client whose requests are counted. */
+/** The `fetch` of a client whose requests are counted while `countAnswers` runs. Outside of it, it only fetches. */
 export const countedFetch =
-  (pace: keyof KalshiAnswers): typeof fetch =>
+  (kind: keyof KalshiAnswers): typeof fetch =>
   async (...request) => {
-    const count = asking.getStore()?.[pace]
+    const count = asking.getStore()?.[kind]
     if (count) count.asked += 1
     const response = await fetch(...request)
     if (count && response.status === 429) count.refused += 1

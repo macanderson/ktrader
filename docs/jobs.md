@@ -122,11 +122,12 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   four. When a part of a day still fails, its other requests are called off
   (`createBarsLoader`), so that the next one to read does not stand in line behind them.
 - **How often Kalshi refuses.** The line `job_run` in the log says it for each run, under
-  `kalshi`: how many requests went out in bulk, quickly and for a shift, and how many of them were
-  refused. Each run counts its own, also when several share a process (`countAnswers`).
+  `kalshi`: how many requests went out in bulk, quickly, for a shift, for the owner's account (the
+  books job) and for the capabilities that the shepherd uses, and how many of them were refused. Each run counts its own, also when several share a process (`countAnswers`).
   `jobs/runs/<job>.json` keeps the sums by the hour for a day, and `system_health` tells them for each
-  job. A run that Vercel kills is in neither. The live prices of a page and of the minute job's
-  desk are not counted.
+  job. A run that Vercel kills is in neither. Not counted are the
+  live prices of a page and of the minute job's desk, the exchange's state and schedule that the
+  news job reads, and the check of the key (`kalshi_check`).
 - **Neon.** Six jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after

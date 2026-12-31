@@ -1,5 +1,6 @@
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
+import { bulkRest } from "@ktrader/live/jobs/kalshi"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
 import { readRuns } from "@ktrader/live/jobs/runs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -55,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   connect(undefined)
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -223,6 +225,32 @@ describe("what a run leaves behind", () => {
       failed: "Refused with [hidden].",
     })
     expect(log).not.toHaveBeenCalled()
+  })
+
+  it("counts what the job asked Kalshi, in the log and for the day", async () => {
+    const empty = { markets: [], cursor: "" }
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("{}", { status: 429 }))
+      .mockResolvedValue(Response.json(empty))
+    vi.stubGlobal("fetch", fetch)
+    const pending = call(
+      cronJob("archive", 60, async (tools) => {
+        await bulkRest().markets({ seriesTicker: "KXBTCD" })
+        return report(tools)
+      }),
+      `Bearer ${SECRET}`
+    )
+    // The client waits a second and a little more before it asks again.
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect((await pending).status).toBe(200)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(lineOf(log)).toMatchObject({
+      kalshi: { bulk: { asked: 2, refused: 1 }, quick: { asked: 0 } },
+    })
+    expect((await readRuns(store)).archive?.kalshi).toMatchObject([
+      { asked: 2, refused: 1 },
+    ])
   })
 
   it("logs a job that breaks and one that never stops, once each", async () => {
