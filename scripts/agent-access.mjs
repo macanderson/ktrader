@@ -3,57 +3,65 @@
  * Lets agents outside of the web app reach the owner's ktrader. A person runs it on their own
  * computer, from anywhere inside their checkout: `node scripts/agent-access.mjs`.
  *
- * With `--widget` it does the same for the widgets of `apps/widget`, with two passwords of
- * their own: they open the summary of the bots and nothing else, and can be replaced alone. It
- * then puts the setup code, which holds both, on the clipboard of a Mac.
+ * With `--widget` it does the same for the widgets of `apps/widget`, with a password of their
+ * own: it opens the summary of the bots and nothing else, and can be replaced alone. It then
+ * puts the setup code, which holds it, on the clipboard of a Mac.
  *
- * It makes two random passwords, saves them in `.env.local` at the root of the checkout, puts
- * them on the Vercel project through the Vercel CLI, deploys production again and asks the app
- * whether they work. Run again, it keeps the passwords it finds and does only what is missing.
- * `--new` makes new ones. Then every agent needs the new ones, and the old way past Vercel's
- * login is taken back, by a later run when this one fails before that.
+ * It makes a random password, saves it in `.env.local` at the root of the checkout, puts it into
+ * Parameter Store, restarts the backend's machines one after the other and asks ktrader whether
+ * it works. Run again, it keeps the password it finds and does only what is missing. `--new`
+ * makes a new one, and the old one stops working.
  *
- * No password is printed, and none is an argument of another program, where `ps` shows it.
- * `docs/agent.md`, "Set it up", says what each password is for.
+ * It is never printed, and never an argument of another program, where `ps` shows it.
+ * `docs/web-on-aws.md`, "Settings", says how the backend reads it.
  */
 import { execFileSync, spawnSync } from "node:child_process"
 import { randomInt } from "node:crypto"
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { setTimeout as wait } from "node:timers/promises"
 import { parseEnv } from "node:util"
 
-const TEAM = "oxagen-inc"
-const PROJECT = "ktrader"
-const SITE = "https://ktrader-alpha.vercel.app"
+const SITE = "https://api.ktrader.app"
+/** As apps/bot/deploy/aws/server.sh. */
+const ACCOUNT = ["--profile", "ktrader", "--region", "us-east-2"]
+/** Every parameter below it is a setting of the backend: ktrader-web.sh, `secrets`. */
+const PARAMETERS = "/ktrader/web"
+/** The names in terraform/live/backend/servers.tf. */
+const MACHINES = "ktrader-backend-a,ktrader-backend-b"
 
 const IS_WIDGET = process.argv.includes("--widget")
 
 /**
- * `token` and `bypass` are names in `.env.local`, for agents those that apps/cli reads.
- * `setting` is what the web app calls the token, and `path` an address that it opens.
+ * `token` is the name in `.env.local`, for agents the one that apps/cli reads. `setting` is what
+ * the web app calls it, and `path` an address that it opens.
  */
 const {
   token: TOKEN,
-  bypass: BYPASS,
   setting: SETTING,
   path: PATH,
 } = IS_WIDGET
   ? {
-      ...{ token: "KTRADER_WIDGET_TOKEN", bypass: "KTRADER_WIDGET_BYPASS" },
-      ...{ setting: "KTRADER_WIDGET_TOKEN", path: "/api/bots/summary" },
+      ...{ token: "KTRADER_WIDGET_TOKEN", setting: "KTRADER_WIDGET_TOKEN" },
+      path: "/api/bots/summary",
     }
   : {
-      ...{ token: "KTRADER_TOKEN", bypass: "VERCEL_AUTOMATION_BYPASS_SECRET" },
-      ...{ setting: "AGENT_ACCESS_TOKEN", path: "/api/capabilities" },
+      ...{ token: "KTRADER_TOKEN", setting: "AGENT_ACCESS_TOKEN" },
+      path: "/api/capabilities",
     }
-/** Those that `--new` replaced and Vercel still has, with commas between. Gone once they are taken back. */
-const REPLACED = `${BYPASS}_OLD`
 
-/** Vercel takes a bypass of exactly 32 letters and digits. ktrader takes a token from 32 on. */
-const SHAPE = { [TOKEN]: /^\S{32,}$/, [BYPASS]: /^[A-Za-z0-9]{32}$/ }
-const LENGTH = { [TOKEN]: 48, [BYPASS]: 32 }
+/** ktrader takes a token from 32 characters on. */
+const SHAPE = /^\S{32,}$/
+const LENGTH = 48
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -61,8 +69,10 @@ class Problem extends Error {}
 
 const say = (text) => console.log(text)
 
-const randomPassword = (length) =>
-  Array.from({ length }, () => LETTERS[randomInt(LETTERS.length)]).join("")
+const randomPassword = () =>
+  Array.from({ length: LENGTH }, () => LETTERS[randomInt(LETTERS.length)]).join(
+    ""
+  )
 
 /** The checkout that the command was typed in. The script itself can lie somewhere else. */
 function findRoot() {
@@ -86,229 +96,159 @@ const isLineOf = (name) => (line) =>
 const linesOf = (text) =>
   text === "" ? [] : text.replace(/\n$/, "").split("\n")
 
-/** The passwords in `.env.local`, and new ones for those that are missing. Saved before Vercel has them. */
-function savePasswords(root, isNew) {
+/** The password in `.env.local`, or a new one. Saved before the backend has it. */
+function savePassword(root, isNew) {
   const path = join(root, ".env.local")
   if (
     spawnSync("git", ["check-ignore", "-q", ".env.local"], { cwd: root })
       .status !== 0
   )
     throw new Problem(
-      "Git does not ignore .env.local here, so the passwords could be committed. Nothing was done."
+      "Git does not ignore .env.local here, so the password could be committed. Nothing was done."
     )
   const before = existsSync(path) ? readFileSync(path, "utf8") : ""
-  const saved = parseEnv(before)
-  const passwords = {}
-  const lines = linesOf(before)
-  const put = (name, value) => {
-    const line = `${name}=${value}`
-    const at = lines.findIndex(isLineOf(name))
-    if (at === -1) lines.push(line)
-    else lines[at] = line
+  const saved = parseEnv(before)[TOKEN] ?? ""
+  const password = !isNew && SHAPE.test(saved) ? saved : randomPassword()
+  if (password !== saved) {
+    const lines = linesOf(before)
+    const at = lines.findIndex(isLineOf(TOKEN))
+    lines.splice(at === -1 ? lines.length : at, 1, `${TOKEN}=${password}`)
+    writeFileSync(path, `${lines.join("\n")}\n`, { mode: 0o600 })
   }
-  const replaced = (saved[REPLACED] ?? "")
-    .split(",")
-    .filter((one) => SHAPE[BYPASS].test(one))
-  for (const name of [TOKEN, BYPASS]) {
-    const keeps = !isNew && SHAPE[name].test(saved[name] ?? "")
-    passwords[name] = keeps ? saved[name] : randomPassword(LENGTH[name])
-    if (!keeps) put(name, passwords[name])
-  }
-  // In the same write: a run that fails later must not lose sight of the old one.
-  if (isNew && SHAPE[BYPASS].test(saved[BYPASS] ?? "")) {
-    replaced.push(saved[BYPASS])
-    put(REPLACED, replaced.join(","))
-  }
-  const after = `${lines.join("\n")}\n`
-  if (after !== before) writeFileSync(path, after, { mode: 0o600 })
   chmodSync(path, 0o600)
-  return { path, passwords, replaced }
+  return { path, password }
 }
 
-/** Takes the line with the replaced ones out of `.env.local`. */
-function forgetReplaced(path) {
-  const lines = linesOf(readFileSync(path, "utf8"))
-  const left = lines.filter((line) => !isLineOf(REPLACED)(line))
-  if (left.length < lines.length) writeFileSync(path, `${left.join("\n")}\n`)
-}
-
-/** The installed Vercel CLI, or the newest one through npx. */
-function findVercel() {
-  const has = spawnSync("vercel", ["--version"], { stdio: "ignore" })
-  return has.error ? ["npx", "--yes", "vercel@latest"] : ["vercel"]
-}
-
-function connect(hidden) {
-  const [program, ...first] = findVercel()
-  const hide = (text) =>
-    hidden().reduce((left, one) => left.replaceAll(one, "[password]"), text)
-
-  function run(args, input) {
-    const { status, stdout, stderr } = spawnSync(
-      program,
-      [...first, ...args, "--scope", TEAM],
-      { encoding: "utf8", input, maxBuffer: 64 * 1024 * 1024 }
+/** One command of the AWS CLI. `input` goes through a file that only this user can read. */
+function aws(args, input) {
+  const folder = input && mkdtempSync(join(tmpdir(), "ktrader-"))
+  try {
+    const sends = []
+    if (folder) {
+      const file = join(folder, "input.json")
+      writeFileSync(file, JSON.stringify(input), { mode: 0o600 })
+      sends.push("--cli-input-json", `file://${file}`)
+    }
+    const { error, status, stdout, stderr } = spawnSync(
+      "aws",
+      [...args, ...sends, ...ACCOUNT, "--output", "json", "--no-cli-pager"],
+      { encoding: "utf8" }
     )
-    if (status === 0) return stdout
+    if (error) throw new Problem("The AWS CLI is missing: brew install awscli")
+    if (status === 0) return JSON.parse(stdout)
+    const said = input?.Value
+      ? stderr.replaceAll(input.Value, "[password]")
+      : stderr
     throw new Problem(
       [
-        `Vercel refused: vercel ${args.join(" ")}`,
-        hide(`${stderr ?? ""}\n${stdout ?? ""}`).trim(),
-        `Your Vercel account needs access to the team ${TEAM}. An old Vercel CLI may not know this command: npm i -g vercel@latest`,
+        `AWS refused: aws ${args.join(" ")}`,
+        said.trim(),
+        `Perhaps nobody is signed in. Run: aws login ${ACCOUNT.join(" ")}`,
       ].join("\n")
     )
-  }
-
-  return {
-    /** Asks in the browser when nobody is signed in. */
-    signIn() {
-      const who = [...first, "whoami"]
-      if (spawnSync(program, who, { stdio: "ignore" }).status === 0) return
-      spawnSync(program, [...first, "login"], { stdio: "inherit" })
-      if (spawnSync(program, who, { stdio: "ignore" }).status !== 0)
-        throw new Problem("Nobody is signed in to Vercel. Run: vercel login")
-    },
-    api(path, method = "GET", body) {
-      const sends = body === undefined ? [] : ["--input", "-"]
-      const answer = run(
-        ["api", path, "-X", method, "--raw", ...sends],
-        body && JSON.stringify(body)
-      )
-      return answer.trim() === "" ? {} : JSON.parse(answer)
-    },
-    redeploy: (url) =>
-      run(["redeploy", url, "--environment", "production"]).trim(),
+  } finally {
+    if (folder) rmSync(folder, { recursive: true })
   }
 }
 
-/** Null when the app answers as it should. */
-async function problemOf(passwords) {
-  try {
-    const answer = await fetch(`${SITE}${PATH}`, {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${passwords[TOKEN]}`,
-        "x-vercel-protection-bypass": passwords[BYPASS],
-      },
-      redirect: "error",
-    })
-    if (answer.ok) return null
-    const said = await answer.text()
-    return said.includes('"protection"')
-      ? "Vercel's login still refuses it."
-      : `ktrader answered with ${answer.status}.`
-  } catch {
-    return `${SITE} did not answer.`
+/**
+ * Null when ktrader answers as it should. The load balancer takes turns, so several questions
+ * reach both machines: after a run that failed only one of them may know the password.
+ */
+async function problemOf(password) {
+  for (let asked = 0; asked < 4; asked += 1)
+    try {
+      const { ok, status } = await fetch(`${SITE}${PATH}`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${password}`,
+        },
+        redirect: "error",
+      })
+      if (!ok) return `ktrader answered with ${status}.`
+    } catch {
+      return `${SITE} did not answer.`
+    }
+  return null
+}
+
+/**
+ * On one machine: start again, which reads the parameters, and wait until it answers. Then as long
+ * as the load balancer needs to see that, before the other machine stops: two checks, 10 s apart.
+ */
+const RESTART = `systemctl restart ktrader-web || exit 1
+for _ in $(seq 30); do
+  curl --silent --fail --max-time 5 --output /dev/null http://127.0.0.1:3000/sign-in && sleep 30 && exit 0
+  sleep 2
+done
+exit 1`
+
+/** One machine after the other. The second one stays as it is when the first does not come back. */
+async function restartBackend() {
+  const { Command: sent } = aws(["ssm", "send-command"], {
+    DocumentName: "AWS-RunShellScript",
+    Comment: `Read ${SETTING} again`,
+    Targets: [{ Key: "tag:Name", Values: MACHINES.split(",") }],
+    MaxConcurrency: "1",
+    MaxErrors: "0",
+    Parameters: { commands: [RESTART] },
+  })
+  const look = ["ssm", "list-commands", "--command-id", sent.CommandId]
+  for (;;) {
+    const [{ Status: status }] = aws(look).Commands
+    if (status === "Success") return
+    if (!["Pending", "InProgress"].includes(status))
+      throw new Problem(
+        `The backend did not restart as it should: ${status}. The password is saved and set. "When it is unwell" in terraform/live/backend/README.md says where to look. Then run this again.`
+      )
+    await wait(PAUSE_MS)
   }
 }
 
 async function main(args) {
-  const isNew = args.includes("--new")
   if (args.some((one) => !["--new", "--widget"].includes(one)))
     throw new Problem("Usage: node scripts/agent-access.mjs [--widget] [--new]")
   const root = findRoot()
-  const known = []
-  const vercel = connect(() => known)
-  vercel.signIn()
-  // Before anything is written: this fails when the account cannot see the project.
-  const project = vercel.api(`/v9/projects/${PROJECT}`)
+  // Before anything is written: this fails when nobody is signed in.
+  aws(["sts", "get-caller-identity"])
+  const { path, password } = savePassword(root, args.includes("--new"))
+  say(`The password is in ${path}`)
 
-  const { path, passwords, replaced } = savePasswords(root, isNew)
-  const at = `/v1/projects/${project.id}/protection-bypass`
-  const bypasses = project.protectionBypass ?? {}
-  // Those of the other mode too: Vercel can name any of them in an error.
-  known.push(...Object.values(passwords), ...replaced, ...Object.keys(bypasses))
-  say(`Saved both passwords in ${path}`)
-
-  /**
-   * Only once the new passwords work, so that whoever uses an old one is not shut out by a run
-   * that failed. That run left its old ones in the file, for the next one that ends well.
-   */
-  const takeBack = () => {
-    const left = replaced.filter(
-      (one) => one !== passwords[BYPASS] && Object.hasOwn(bypasses, one)
-    )
-    // One bypass is always the default of the project, and the default cannot be taken back. The
-    // agents' one takes its place. The widgets' one does only where theirs was it: they came first.
-    // Vercel leaves `isEnvVar` out for a default from before it had several.
-    const wasDefault = left.some((one) => bypasses[one].isEnvVar !== false)
-    if (left.length > 0 && (!IS_WIDGET || wasDefault)) {
-      const update = { secret: passwords[BYPASS], isEnvVar: true }
-      vercel.api(at, "PATCH", { update })
-    }
-    for (const secret of left)
-      vercel.api(at, "PATCH", { revoke: { secret, regenerate: false } })
-    forgetReplaced(path)
-    return left.length > 0
+  if ((await problemOf(password)) === null) {
+    say("ktrader already takes it. Nothing to change.")
+    return finish(path, password)
   }
-
-  if ((await problemOf(passwords)) === null) {
-    say(
-      takeBack()
-        ? "ktrader already takes them. The old way past Vercel's login is taken back."
-        : "ktrader already takes them. Nothing to change in Vercel."
-    )
-    return finish(path, passwords)
-  }
-
-  if (!Object.hasOwn(bypasses, passwords[BYPASS]))
-    vercel.api(at, "PATCH", { generate: { secret: passwords[BYPASS] } })
-  say("Vercel's login lets the bypass password through.")
-
-  vercel.api(`/v10/projects/${project.id}/env?upsert=true`, "POST", {
-    key: SETTING,
-    value: passwords[TOKEN],
-    type: "sensitive",
-    target: ["production"],
+  aws(["ssm", "put-parameter"], {
+    Name: `${PARAMETERS}/${SETTING}`,
+    Value: password,
+    Type: "SecureString",
+    Overwrite: true,
   })
-  say(`${SETTING} is set for production.`)
-
-  // The newest one and not the one that is live: a merge may be deploying right now, and an
-  // older commit must not take its place.
-  const { deployments = [] } = vercel.api(
-    `/v6/deployments?projectId=${project.id}&target=production&limit=20`
-  )
-  const newest = deployments.find(
-    ({ state, readyState }) =>
-      !["ERROR", "CANCELED", "DELETED"].includes(state ?? readyState)
-  )
-  if (!newest) throw new Problem("There is no production deployment to repeat.")
-  say("Deploying production again. This takes a few minutes.")
-  vercel.redeploy(newest.url)
-
-  let problem = await problemOf(passwords)
-  for (let tries = 1; problem !== null && tries < TRIES; tries += 1) {
-    await wait(PAUSE_MS)
-    problem = await problemOf(passwords)
-  }
+  say("The backend's settings have it. Restarting both machines, one by one.")
+  await restartBackend()
+  const problem = await problemOf(password)
   if (problem !== null)
     throw new Problem(
-      `${problem} The passwords are saved and set. Look at the newest deployment in Vercel, then run this again.`
+      `${problem} The password is saved and set, and the backend has restarted. Does it run a version that knows ${SETTING}?`
     )
-  takeBack()
-  say("ktrader takes both passwords.")
-  finish(path, passwords)
+  say("ktrader takes it.")
+  finish(path, password)
 }
 
-/** The site can need a moment to move to the new deployment. */
-const TRIES = 13
 const PAUSE_MS = Number(process.env.KTRADER_TEST_PAUSE_MS ?? 5000)
 
-const HOST = new URL(SITE).host
-const finish = (path, passwords) =>
-  IS_WIDGET ? handSetupCode(passwords) : tellAgents(path)
+const finish = (path, password) =>
+  IS_WIDGET ? handSetupCode(password) : tellAgents(path)
 
 /** What the app of `apps/widget` takes: `Access.init(setupCode:)` in Access.swift there reads it. */
-function handSetupCode(passwords) {
-  const code = Buffer.from(
-    JSON.stringify({
-      ...{ address: SITE, token: passwords[TOKEN], bypass: passwords[BYPASS] },
-    })
-  ).toString("base64url")
+function handSetupCode(token) {
+  const code = Buffer.from(JSON.stringify({ address: SITE, token })).toString(
+    "base64url"
+  )
   const { error, status } = spawnSync("pbcopy", { input: code })
   if (error || status !== 0)
     throw new Problem(
-      "Both passwords work, but the setup code could not be copied. Run this again on a Mac."
+      "The password works, but the setup code could not be copied. Run this again on a Mac."
     )
   say(`
 The setup code is on the clipboard. Open ktrader on this Mac or on your iPhone and press
@@ -322,14 +262,11 @@ const tellAgents = (path) =>
 On this computer:
   node --env-file=${path} apps/cli/bin/ktrader.mjs bot_status --bot paper
 
-For cloud sessions, save two network secrets for ${HOST} in the settings of the
-cloud environment. On a Mac, these copy each value:
-  1. Bearer token, header Authorization:
-     grep '^${TOKEN}=' ${path} | cut -d= -f2- | tr -d '\\n' | pbcopy
-  2. Header x-vercel-protection-bypass, with no word before the value:
-     grep '^${BYPASS}=' ${path} | cut -d= -f2- | tr -d '\\n' | pbcopy
+For cloud sessions, save a network secret for ${new URL(SITE).host} in the settings of the
+cloud environment, as a bearer token. On a Mac, this copies the value:
+  grep '^${TOKEN}=' ${path} | cut -d= -f2- | tr -d '\\n' | pbcopy
 
-Whoever has both can start and stop the bot, with real money too. Never paste them into a chat.`)
+Whoever has it can start and stop the bot, with real money too. Never paste it into a chat.`)
 
 try {
   await main(process.argv.slice(2))
