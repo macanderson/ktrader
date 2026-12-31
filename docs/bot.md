@@ -472,6 +472,9 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
   to the result. For a rule that bids first that is the price of the offer, as if nobody had
   met its bid. A signal that failed for another reason, such as an old price, does not count.
+  When the stream has not shown the result of its market, the bot asks Kalshi for it, as for a
+  market that it traded. A signal whose market still has no result an hour after the close,
+  and that nothing lists any more, is dropped.
 - **What is measured** is each strategy by itself, on paper and with real money apart, and
   only the bot's own orders. A market whose position the books took from the exchange is
   left out. Strategies that differ in their size alone share one measure.

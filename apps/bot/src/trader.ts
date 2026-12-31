@@ -511,7 +511,9 @@ export interface TraderOptions {
    * Looks up what one YES contract paid on a market that the stream no longer lists:
    * $1 for yes, nothing for no, or a value in between. Null when there is no result yet.
    */
-  findResult?: (spec: MarketSpec) => Promise<Price | null>
+  findResult?: (
+    market: Pick<MarketSpec, "ticker" | "eventTicker">
+  ) => Promise<Price | null>
   /** For tests: what this code calls a rule, in the way of the frozen name. */
   checksumLike?: typeof checksumLike
   /** Writes the history to Postgres. Left out, there is none. */
@@ -3672,6 +3674,7 @@ export class Trader {
       inTurns: rule.every !== undefined,
       side,
       closeTs: spec.closeTs,
+      eventTicker: spec.eventTicker,
       ...contract,
     })
   }
@@ -5148,19 +5151,27 @@ export class Trader {
     this.askAccounts(venue, now)
     const { findResult } = this.options
     if (!findResult) return
-    // Also where two runs, or two strategies of one run, hold opposite sides, so that the account holds nothing: each of them needs the result.
+    // Also where two runs, or two strategies of one run, hold opposite sides, so that the account holds nothing: each of them needs the result. So does a signal that no order went out for.
     const waiting = new Set([
       ...openPositions(draft.account).map(({ ticker }) => ticker),
       ...sharedMarkets(draft.shares),
       ...sharedMarkets(draft.parts),
+      ...Object.keys(draft.edge.signals),
     ])
     for (const ticker of waiting) {
       const spec = draft.markets[ticker]
+      const signals = draft.edge.signals[ticker] ?? []
+      // A market where nothing was ordered is not in the books. Its signals name the event.
+      const eventTicker =
+        spec?.eventTicker ??
+        signals.find((one) => one.eventTicker !== undefined)?.eventTicker
+      const closeTs =
+        spec?.closeTs ?? Math.max(...signals.map((one) => one.closeTs))
       // The stream shows a result for a few minutes. After that somebody has to go and look.
-      if (!spec || now < spec.closeTs + 60_000) continue
+      if (eventTicker === undefined || now < closeTs + 60_000) continue
       if (draft.results[ticker] || this.results.has(ticker)) continue
       if (!this.isDue(`result:${ticker}`, now, this.timing.resultMs)) continue
-      findResult(spec).then(
+      findResult({ ticker, eventTicker }).then(
         (payout) => {
           if (payout !== null) this.results.set(ticker, endingAt(payout))
         },

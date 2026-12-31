@@ -12,6 +12,7 @@ import {
   DEFAULT_MONEY,
   DOLLAR,
   PAPER_LIMITS,
+  PRICE_ONE,
 } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
@@ -256,6 +257,52 @@ describe("stakes that follow the measured edge", () => {
       made: 482_500,
     })
   })
+
+  it.each([
+    { name: "", restart: false },
+    { name: ", also in a program that starts after the close", restart: true },
+  ])(
+    "look up the result of a signal without an order that the stream never showed$name",
+    async ({ restart }) => {
+      const asked: { ticker: string; eventTicker: string }[] = []
+      const options: Partial<TraderOptions> = {
+        findResult: ({ ticker, eventTicker }) => {
+          asked.push({ ticker, eventTicker })
+          // A YES contract paid a dollar.
+          return Promise.resolve(PRICE_ONE)
+        },
+      }
+      // No order leaves, so the bot holds nothing there and the signal counts as one contract.
+      const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
+      const { desk, trader, show } = await armed(
+        money({ edge: OWN_TRADES }),
+        tight,
+        options
+      )
+      await show(A)
+      expect(await held(desk, A)).toBe(0)
+      // The exchange lists the market no more before it has a result.
+      desk.list()
+      if (restart) desk.kill(trader)
+      const pastClose = market({ ticker: A }).closeTs - desk.now + 90_000
+      if (restart) {
+        await desk.run(pastClose)
+        desk.trader("b", options)
+        await desk.run(120_000)
+      } else await desk.run(pastClose)
+      expect(asked).toContainEqual({
+        ticker: A,
+        eventTicker: market({ ticker: A }).eventTicker,
+      })
+      // One contract: 8.25 cents expected, and a dollar for 51.75 cents made.
+      expect((await desk.status())?.edge).toMatchObject({
+        share: 1,
+        orders: 1,
+        expected: 82_500,
+        made: 482_500,
+      })
+    }
+  )
 
   it("forget a signal whose market is long over and never got a result", async () => {
     const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }

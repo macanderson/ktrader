@@ -81,6 +81,8 @@ export interface UnboughtSignal extends UnboughtContract {
   side: Side
   /** When its market closes. The signal waits for the result from then on, however often the bot's program starts again. */
   closeTs: number
+  /** The event of its market, to ask for the result by when the stream has not shown it. A signal that an older bot saved has none. */
+  eventTicker?: string
 }
 
 export interface EdgeBooks {
