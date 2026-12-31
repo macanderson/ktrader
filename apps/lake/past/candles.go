@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ import (
 // (docs.kalshi.com, "Batch Get Market Candlesticks"). A day has 1,440 minutes.
 const batchMarkets = 10_000 / 1440
 
-// tickersOf is every market with a trade on that day, in order, read from the day's own files.
+// tickersOf is every market with a stored trade on that day, in order, read from the day's own files.
 func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) {
 	found := map[string]struct{}{}
 	for hour := range 24 {
@@ -45,13 +46,32 @@ func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) 
 	return tickers, nil
 }
 
-// candles stores the one-minute candles of the day that starts at `from` for every market
-// that traded on it: 24 files, one for each hour. A candle belongs to the hour in which its
-// minute starts, and `end_period_ts` is the end of the minute.
+// candles stores the one-minute candles of the day that starts at `from`: 24 files, one for
+// each hour. A candle belongs to the hour in which its minute starts, and `end_period_ts` is
+// the end of the minute.
+//
+// Asked for are the markets with a stored trade on that day, and the markets of the day's list
+// (markets.go) when the store has one. Only the list can show a market whose trades are all
+// missing: its candles then have a volume that no stored trade explains. Without a list the
+// day's note has no `listed`, and the check does not pass the day.
 func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
-	tickers, err := w.tickersOf(ctx, from)
+	traded, err := w.tickersOf(ctx, from)
 	if err != nil {
 		return 0, err
+	}
+	list, listed, err := marketsOf(ctx, w.Store, from)
+	if err != nil {
+		return 0, err
+	}
+	// Both are in order. `notListed` is what the list lacks: it is not whole then.
+	tickers := slices.Compact(slices.Sorted(slices.Values(slices.Concat(traded, list))))
+	notListed := []string{}
+	if listed {
+		for _, ticker := range traded {
+			if _, found := slices.BinarySearch(list, ticker); !found {
+				notListed = append(notListed, ticker)
+			}
+		}
 	}
 	start, end := from.Unix(), from.Add(day).Unix()
 	var files [24]*rawFile
@@ -99,7 +119,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 			some := list[:min(batchMarkets, len(list))]
 			list = list[len(some):]
 			query.Set("market_tickers", strings.Join(some, ","))
-			body, sent, err := w.Kalshi.get(ctx, "candles", "/markets/candlesticks", query, usualCost)
+			body, sent, err := w.Kalshi.get(ctx, "candles", "/markets/candlesticks", query, batchCost)
 			if err != nil {
 				return err
 			}
@@ -142,14 +162,14 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 		}
 		return nil
 	}
-	missing := func() []string {
-		var list []string
-		for _, ticker := range tickers {
+	missing := func(of []string) []string {
+		lacking := []string{}
+		for _, ticker := range of {
 			if !got[ticker] {
-				list = append(list, ticker)
+				lacking = append(lacking, ticker)
 			}
 		}
-		return list
+		return lacking
 	}
 	// A market is in the archive once it settled before Kalshi's cutoff, and nothing in a trade
 	// says when it settled. So one place is asked first, by the age of the day, and the other
@@ -161,7 +181,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	if err := first(tickers); err != nil {
 		return 0, err
 	}
-	if err := second(missing()); err != nil {
+	if err := second(missing(tickers)); err != nil {
 		return 0, err
 	}
 	var total int64
@@ -170,7 +190,11 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 		fields := map[string]any{"stream": CandleStream, "start": at.Unix(), "end": at.Add(time.Hour).Unix(), "rows": rows[hour]}
 		if hour == 0 {
 			// Markets that traded and have no candle anywhere. The check counts them as apart.
-			fields["markets"], fields["without_candles"] = len(tickers), missing()
+			// A market of the list without a trade and without a candle was quiet, and is not named.
+			fields["markets"], fields["without_candles"] = len(traded), missing(traded)
+			if listed {
+				fields["listed"], fields["not_listed"] = len(list), notListed
+			}
 		}
 		if err := firstError(file.note(w.Now(), "window", fields), file.finish()); err != nil {
 			return 0, err
@@ -193,6 +217,11 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	if err := w.between("candles stored"); err != nil {
 		return 0, err
 	}
-	w.Log("candles of %s: %d of %d markets, %d without", from.Format(time.DateOnly), total, len(tickers), len(missing()))
+	if listed {
+		w.Log("candles of %s: the list names %d markets, and %d with a trade are not on it", from.Format(time.DateOnly), len(list), len(notListed))
+	} else {
+		w.Log("candles of %s: no list of the day's markets (%s). Only markets with a stored trade were asked", from.Format(time.DateOnly), MarketsKey(from))
+	}
+	w.Log("candles of %s: %d of %d markets, %d with a trade and without a candle", from.Format(time.DateOnly), total, len(tickers), len(missing(traded)))
 	return total, nil
 }

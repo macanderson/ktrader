@@ -1,8 +1,8 @@
 # past: every trade and one-minute candle that Kalshi still gives
 
 A Go process that walks through Kalshi's public REST API, oldest first: every trade of every
-market, hour by hour, and behind it the one-minute candles of each market that traded, day by
-day. It stores each object unchanged below `rest/v1/`, and `sql/` turns the lines into rows of
+market, hour by hour, and behind it the one-minute candles of each market that traded or
+that the day's list names, day by day. It stores each object unchanged below `rest/v1/`, and `sql/` turns the lines into rows of
 `trades` and `candles_1m`. It needs no key, places no order and holds no market logic.
 `walk.go` maps the files. A module of its own, so that it builds without the rest of `apps/lake`.
 
@@ -20,7 +20,7 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
 | The first day           | `GET /historical/trades?max_ts=<midnight>&limit=1`, about eleven times, by halves                     | 10        |
 | Where the archive ends  | `GET /historical/cutoff`, again every ten minutes                                                     | 10        |
 | An hour of trades       | `GET /historical/trades` or `GET /markets/trades` with `min_ts`, `max_ts`, `limit=1000`, page by page | 10 a page |
-| A day of candles, young | `GET /markets/candlesticks`, 6 markets at once                                                        | 10        |
+| A day of candles, young | `GET /markets/candlesticks`, 6 markets at once                                                        | 50        |
 | A day of candles, old   | `GET /historical/markets/{ticker}/candlesticks`, one market                                           | 50        |
 
 - **Trades.** An hour before Kalshi's cutoff is in the archive, one after it on the live
@@ -28,14 +28,23 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
   `trade_id`: Kalshi copies before it deletes and moves the cutoff without notice.
 - **The edges of an hour.** `min_ts` and `max_ts` are whole seconds and both count. Kalshi does
   not say whether a trade at 12:59:59.7 is "at or before 12:59:59". So an hour is asked up to
-  and with 13:00:00, and what is not in [12:00, 13:00) by `created_time` is left for its own hour.
+  and with 13:00:00, and a trade less than a second outside [12:00, 13:00) by `created_time` is
+  left for the hour next to it. The hour's note counts those as `edge`.
+- **A trade of another hour.** Kalshi does not say that `min_ts` and `max_ts` are compared with
+  `created_time`. A trade that comes for an hour and lies a second or more outside it would
+  come for no other request: it is kept in that hour's file, and the note counts it as
+  `outside`. This was not seen from Kalshi. Its row has the right time, since `ts_ms` is made
+  from `created_time`.
 - **Candles.** For each UTC day that is at most `PAST_CANDLE_DAYS` old, once its 24 hours of
-  trades are stored: the markets with a trade on that day, read from those files. Nothing in a
+  trades are stored: the markets with a trade on that day, read from those files, and the
+  markets of the day's list when the store has one ("The list of a day's markets"). Nothing in a
   trade says whether its market is archived. A day up to 40 days old asks the batch first and
   the archive for what the batch lacked; an older day the other way round. The batch was seen
   to reach back 45 to 57 days (`research/README.md`). A market without a candle in either is
   named in the day's note. A day is asked with one minute more at its end: Kalshi gives the
   candle that ends at `start_ts`, and does not say whether it gives the one at `end_ts`.
+- **What a request costs.** The table has what was seen. A batch of candles with one market
+  cost 50 on 31 December 2026, and whether one with six costs more was not seen.
 - **The pace.** One request at a time, never more than `PAST_TOKENS` a second, with a bucket
   of one second. When an answer names its cost in `X-RateLimit-Cost`, that number counts from
   then on. A refusal (429) is asked again after `Retry-After`, or after the seconds of
@@ -46,6 +55,31 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
 - Kalshi's allowance belongs to the address, also for requests without a key: 600 tokens and
   200 more a second, seen in `X-RateLimit-Limit` on 31 December 2026. Everything else on the
   address spends the same tokens.
+
+## The list of a day's markets
+
+`rest/v1/_lists/past-markets/date=<UTC>.txt`: one ticker a line, every market that was open at
+some moment of that day and ever traded. It must not come from the stored trades. It comes from
+`ref_markets`, which `apps/lake/reference` fills from Kalshi's lists of markets:
+
+```bash
+lake ask "$(cat sql/day_markets.sql)" --param_day=2026-11-03 | past markets 2026-11-03
+```
+
+- **Why.** Without it, candles are asked only for markets with a stored trade. A market whose
+  trades are all missing is then in neither sum of the check, and the day passes. With the
+  list its candles are asked too, and they show a volume that no stored trade explains.
+- **Before the candles.** The walk reads the list when it asks the candles of the day. A day
+  whose candles were asked without one says so in its note, and its check does not pass. Store
+  the list and run the day again: "Settings" has the command for one month.
+- **Whole.** Make it with the login that reads sealed rows, after `reference cover` has brought
+  the markets that its lists lacked. A market with a stored trade that the list lacks fails the
+  day: such a list may lack others.
+- **What it costs.** A market on the list without a stored trade costs a request like any
+  other: a sixth of a batch for a young day, a request of 50 tokens for an old one. A quiet
+  market has no candle, or a few without volume. How many markets a day's list names was not
+  measured: count them before a list is stored for the whole past.
+- A list without a ticker is a list: it says that no market could trade.
 
 ## Format
 
@@ -61,9 +95,12 @@ tape and as `apps/lake/reference` writes below `rest/v1/`.
   names the market beside the list, not in the candle. It stands in the hour in which its
   minute starts. `end_period_ts` is the end of the minute.
 - The last line of every file is the walk's own: `{"type":"tape","event":"window",...}` with
-  `stream`, `start`, `end`, `rows`. For trades also `pages`, `sources`, `cutoff` and
-  `unreadable` (trades without a `trade_id` or a time, kept as they came). For the first hour
-  of a day of candles also `markets` and `without_candles`.
+  `stream`, `start`, `end`, `rows`. For trades also `pages`, `sources`, `cutoff`, `unreadable`
+  (trades without a `trade_id` or a time, kept as they came), `edge` (left for the hour next
+  to it) and `outside` (kept, though of another hour). For the first hour of a day of candles
+  also `markets` (with a stored trade) and `without_candles` (of those, with no candle
+  anywhere), and when the day had a list `listed` (markets on it) and `not_listed` (markets
+  with a stored trade that it lacks).
 - A file is whole or not there: it reaches the store only when its hour is done. An hour
   without a trade has a file with the note alone. So "the file is there" means "the hour was
   asked", and the same hour asked again replaces the file.
@@ -78,13 +115,14 @@ Run `sql/past_frames.sql` first, over
 `raw_lines (src_key String, src_line UInt32, node String, line String)` as `apps/lake/sql`
 describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 
-| File               | Gives rows of                                                         | From lines                           |
-| ------------------ | --------------------------------------------------------------------- | ------------------------------------ |
-| `past_trades.sql`  | `trades`, columns and types of `apps/lake/sql/trades.sql`             | `trade` in `past-trades`             |
-| `past_candles.sql` | `candles_1m`                                                          | `candle` in `past-candles`           |
-| `past_notes.sql`   | `notes`                                                               | every other line of the two streams  |
-| `have_trades.sql`  | `trades`, from the Parquet files of `research/fetch/kalshi_trades.py` | a view `have`                        |
-| `check_day.sql`    | one row: a day's trades against Kalshi's volume                       | the tables `trades` and `candles_1m` |
+| File               | Gives rows of                                                         | From lines                          |
+| ------------------ | --------------------------------------------------------------------- | ----------------------------------- |
+| `past_trades.sql`  | `trades`, columns and types of `apps/lake/sql/trades.sql`             | `trade` in `past-trades`            |
+| `past_candles.sql` | `candles_1m`                                                          | `candle` in `past-candles`          |
+| `past_notes.sql`   | `notes`                                                               | every other line of the two streams |
+| `have_trades.sql`  | `trades`, from the Parquet files of `research/fetch/kalshi_trades.py` | a view `have`                       |
+| `check_day.sql`    | one row: a day's trades against Kalshi's volume                       | `trades`, `candles_1m` and `notes`  |
+| `day_markets.sql`  | the list of a day's markets, one ticker a row                         | the table `ref_markets`             |
 
 - Every non-empty line is one row of one table.
 - A column holds a field only when it gives the field back exactly: a price is text with four
@@ -101,9 +139,19 @@ describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 
 `past check <UTC day>` reads the 48 files of a day and compares, market by market, the
 contracts in the trades with the volume in Kalshi's candles. The differences are added up,
-whichever way they point, and the day passes when they are at most 0.1% of the volume and
-no hour lacks a file. It ends with 1 otherwise and names the markets. `sql/check_day.sql` says
-the same from the tables, and a test holds the two together.
+whichever way they point. The day passes when all of this holds, and ends with 1 otherwise:
+
+- the differences are at most 0.1% of the volume. The markets that are apart are named;
+- no hour lacks a file;
+- the candles were asked with the list of the day's markets, and every market with a stored
+  trade is on it. Otherwise a market whose trades are all missing would not be seen;
+- every trade has a count and every candle a volume that is text with two decimals, which is
+  what the columns hold, and every line is a trade, a candle or a note of the walk. The check
+  says how many are not. They are in no sum.
+
+`sql/check_day.sql` says the same from the tables, column for field, and a test holds the two
+together. One difference: a trade of another hour (`outside`) that lies in another day counts
+for the day of its file here and for the day of its `created_time` there.
 
 A day older than `PAST_CANDLE_DAYS` has no candles and cannot be checked this way.
 
@@ -146,7 +194,10 @@ No study may read those rows before the test has run (due 17 January 2027,
 `past run` goes on until it is stopped, or until `PAST_TO`. `past status` prints the walk's
 document. Wrong settings end the process with code 78, and systemd leaves it stopped.
 
-One month for the check, beside the long walk:
+`past markets <UTC day>` reads tickers from its input, one a line, and stores them as the list
+of that day's markets.
+
+One month for the check, beside the long walk: `past markets` for each of its days, then
 `PAST_NAME=2026-11 PAST_FROM=2026-11-01 PAST_TO=2026-12-01 past run`, then `past check` for each day.
 
 ## Limits it lives with
@@ -155,6 +206,9 @@ One month for the check, beside the long walk:
   trade that Kalshi adds to an older hour later is missed, and the tape has the present anyway.
 - A busy hour of late 2026 has several hundred thousand trades: several hundred pages, one
   file, and one `trade_id` of each in memory until the hour is done.
-- Candles are asked only for markets with a trade on that day. A market that was quoted all
-  day and never traded has no candle here.
+- Without a list of a day's markets, candles are asked only for markets with a trade on that
+  day: a market that was quoted all day and never traded has no candle here, and the day's
+  check does not pass. The long walk has no lists unless somebody stores them.
+- The list is as good as `ref_markets`. A market that Kalshi's lists never named, with no
+  stored trade either, is seen by nothing here.
 - Recordings are Kalshi's data. They never go into this repository or to a customer.
