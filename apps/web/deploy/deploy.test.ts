@@ -354,9 +354,10 @@ describe("ktrader-web", () => {
     it("goes live after its migrations", () => {
       docker(true)
       fake("curl", "")
+      // docs/web-on-aws.md tells an older script, which changes the image alone, by its shorter sentence.
       expect(run("update", COMMIT)).toEqual({
         status: 0,
-        said: `ktrader-web: ${COMMIT} runs.\n`,
+        said: `ktrader-web: ${COMMIT} runs, with its script, unit and timers.\n`,
       })
       expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
     })
@@ -429,6 +430,37 @@ describe("ktrader-web", () => {
       expect(run("update", COMMIT).status).toBe(1)
       expect(onServer(NEWS)).toBe(read(`aws/${NEWS}`))
       expect(timersOnServer()).not.toContain("ktrader-web-job@fresh.timer")
+    })
+
+    it("leaves the server's own script when it is taken back to an image with an older one", () => {
+      expect(run("setup").status).toBe(0)
+      const own = read("aws/ktrader-web.sh")
+      // The script of such an image knows no more than how to put itself in place.
+      writeFileSync(
+        inImage("before", "ktrader-web.sh"),
+        `cp "$0" "$KTRADER_PROGRAMS/ktrader-web"\n`
+      )
+      writeFileSync(inImage("next", "ktrader-web.sh"), `${own}# newer\n`)
+      const unit = onServer("ktrader-web.service")
+      writeFileSync(inImage("before", "ktrader-web.service"), "older unit\n")
+      docker(true)
+      fake("curl", "exit 7")
+      const { status, said } = run("update", COMMIT)
+      expect(status).toBe(1)
+      expect(said).not.toContain("could not be put back")
+      expect(readFileSync(at("programs/ktrader-web"), "utf8")).toBe(own)
+      expect(onServer("ktrader-web.service")).toBe(unit)
+    })
+
+    it("changes nothing when the files of the server cannot be kept", () => {
+      expect(run("setup").status).toBe(0)
+      rmSync(at("units/ktrader-web.service"))
+      rmSync(at("calls"))
+      docker(true)
+      const { status, said } = run("update", COMMIT)
+      expect(status).toBe(1)
+      expect(said).toContain("Nothing was changed.")
+      expect(steps()).toEqual([])
     })
 
     it("is taken back when it does not answer", () => {

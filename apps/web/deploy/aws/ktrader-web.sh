@@ -154,6 +154,13 @@ unpack() {
   [[ $code == 0 && -f $2/ktrader-web.sh ]]
 }
 
+# Copies this script and the units as they are on the server into <folder>. Not from the image that
+# runs: the server can have newer ones, and an old script in their place could update no files.
+keep() {
+  cp "$PROGRAMS/ktrader-web" "$1/ktrader-web.sh" &&
+    cp "$UNITS"/ktrader-web.service "$UNITS"/ktrader-web-job@* "$1/"
+}
+
 # Puts the script and the units of an image in place, by its own script, and starts it.
 start() { bash "$1/ktrader-web.sh" setup && systemctl restart ktrader-web && healthy; }
 
@@ -176,19 +183,24 @@ update() {
   mkdir "$files/next" "$files/before"
   unpack next "$files/next" ||
     fail "the script and the timers of $commit could not be read. Nothing was changed."
+  if [[ -e $PROGRAMS/ktrader-web ]]; then
+    keep "$files/before" ||
+      fail "the script and the timers of this server could not be copied. Nothing was changed."
+  fi
   migrate next || fail "the migrations of $commit were not applied. Nothing was changed."
   docker tag ktrader-web:latest ktrader-web:before 2>/dev/null || true
   docker tag ktrader-web:next ktrader-web:latest
   if start "$files/next"; then
     docker image prune -f >/dev/null
-    say "$commit runs."
+    # docs/web-on-aws.md tells an older script, which changes the image alone, by this sentence.
+    say "$commit runs, with its script, unit and timers."
     return
   fi
   docker image inspect ktrader-web:before >/dev/null 2>&1 ||
     fail "$commit does not answer, and there is no version before it. See: journalctl -u ktrader-web"
   docker tag ktrader-web:before ktrader-web:latest
-  if ! unpack before "$files/before" || ! bash "$files/before/ktrader-web.sh" setup; then
-    say "The script and the timers of the version before could not be put back." >&2
+  if ! bash "$files/before/ktrader-web.sh" setup; then
+    say "The script and the timers from before the update could not be put back." >&2
   fi
   systemctl restart ktrader-web
   fail "$commit does not answer, so the version before it runs again. See: journalctl -u ktrader-web"

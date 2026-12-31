@@ -68,8 +68,22 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
    answers that it does not run here.
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
    applies the migrations, starts it, and takes it back when it does not answer. The script, the
-   unit and the timers come out of the same image each time, so a job that is new, gone or moved in
-   `vercel.json` needs no other step. What `web.env` says stays as it is.
+   unit and the timers come out of the same image, so a job that is new, gone or moved in
+   `vercel.json` needs no other step. What `web.env` says stays as it is. It has to end with
+   `<commit> runs, with its script, unit and timers.`
+
+**When it ends with `<commit> runs.` and no more**, the script on the server is an older one. That one
+changes the image alone, never itself, so no new or moved timer arrives, in this update and in every later
+one. Going back to a commit that has such a script brings it back too. Put the files of the commit that
+runs in place by hand, once on each server:
+
+```bash
+cd /opt/ktrader
+sudo git fetch --depth 1 https://github.com/macanderson/ktrader.git <commit>
+sudo git checkout --force FETCH_HEAD
+sudo apps/web/deploy/aws/ktrader-web.sh setup
+sudo systemctl restart ktrader-web
+```
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
 store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool

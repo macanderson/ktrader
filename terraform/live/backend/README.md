@@ -29,6 +29,10 @@ aws ssm start-session --region us-east-2 --target <id from: terraform/run.sh bac
 sudo ktrader-web update <commit>
 ```
 
+It has to end with `<commit> runs, with its script, unit and timers.` When it says only `<commit> runs.`,
+new timers do not arrive on that machine until its script is replaced by hand, once: `docs/web-on-aws.md`,
+"Set it up".
+
 ## The jobs run on one machine
 
 Machine `a` has `KTRADER_JOBS=on` in `/etc/ktrader/web.env`, `b` has `off`. When `a` is gone for long: set `on` at `b`
