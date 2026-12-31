@@ -187,6 +187,7 @@ describe("a test that reads outside its package", () => {
         ),
         'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
         'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
+        'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
         'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
         'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
