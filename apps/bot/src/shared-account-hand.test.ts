@@ -152,6 +152,53 @@ describe.each([
 )
 
 describe("a person trades by hand", () => {
+  it.each(["yes", "no"] as const)(
+    "beside the bot, and %s wins: what the bot reports is of its own orders alone",
+    async (outcome) => {
+      const told: string[] = []
+      const { desk, trader } = await started(
+        dollars(100),
+        { money: contracts(10), limits: NO_LIMITS },
+        0,
+        { trace: ({ text }) => void told.push(text) }
+      )
+      byHand(desk, "buys", 5)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(5 * CONTRACT)
+      })
+      // The account holds five contracts, and none of them is a trade of the bot.
+      expect((await desk.status())?.ownPositions).toEqual([])
+      await turn(desk, 13, 86, 88)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(15 * CONTRACT)
+      })
+      await settled(desk, trader)
+      const holding = await desk.status()
+      expect(holding?.positions).toMatchObject([{ qty: 15 * CONTRACT }])
+      expect(holding?.ownPositions).toMatchObject([
+        { ticker: A, qty: 10 * CONTRACT, cost: 10 * dollars(0.88) },
+      ])
+
+      desk.settle(A, outcome)
+      const made = 10 * dollars(outcome === "yes" ? 0.12 : -0.88) - fee(88, 10)
+      await desk.until(() => {
+        expect(ownProfit(trader)).toBe(made)
+      })
+      await settled(desk, trader)
+      expect(await desk.status()).toMatchObject({
+        pnlRun: made,
+        pnlToday: made,
+        pnlTotal: made,
+        ownPositions: [],
+      })
+      expect(told.filter((text) => text.startsWith("Settled"))).toEqual([
+        outcome === "yes"
+          ? "Settled: UP. Held 10 UP, made $1.20 before fees."
+          : "Settled: DOWN. Held 10 UP, lost $8.80 before fees.",
+      ])
+    }
+  )
+
   it("holds the other side: the bot buys its signal, and the books say what the exchange says", async () => {
     const { desk, trader } = await started(dollars(100), TEN)
     const runId = trader.state?.run?.id
