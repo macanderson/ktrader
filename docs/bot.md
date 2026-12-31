@@ -888,11 +888,14 @@ sides of every difference of the last 30 days. `bot_history` says the same to an
 report of results quotes it. A difference changes nothing in the books and does not stop a bot.
 The server of the bots mails each one once.
 
-**Deleting a run.** A run on paper that has ended can be deleted in the list of runs on the first
-tab, for example when a mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
-and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
-a run, and a run with real money or on the demo exchange stays for ever. The database holds
-to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql`):
+**Deleting a run.** A run that has ended can be deleted in the list of runs on the first
+tab, for example when a mistake in the code or an empty account made its numbers wrong. It goes whole: the run, its orders, its fills
+and its profit curve, and nothing counts it any more. A run on paper that was cut off without an end can go too.
+A run with real money or on the demo exchange can go only once it has ended (the owner's decision of
+31 December 2026, in place of "never" of the day before): Kalshi keeps its own record of every order,
+and the daily comparison with Kalshi reads the orders of a deleted run like trades made by hand.
+Nobody can delete or change a part of a run. The database holds
+to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql` and `0014_delete_ended_exchange_runs.sql`):
 
 - A row in `deleted_runs` is the delete. It takes the run with it in one step, and it never
   goes away.
