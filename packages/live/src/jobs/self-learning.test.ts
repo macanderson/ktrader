@@ -682,6 +682,23 @@ describe("a turn of learning by the bot's server", () => {
     })
   })
 
+  it("says nothing of a day that it waits for after a turn that learned something", async () => {
+    const report = await runSelfLearning({
+      store: await left(),
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { nightly: [] }),
+      load: past().load,
+      openIndex: () => () => Promise.resolve(null),
+    })
+    // A problem would cost the bot's server a quarter of an hour, with more to learn.
+    expect(report).toMatchObject({
+      state: "behind",
+      problem: null,
+      moved: { usual: { [WINDOWS]: NOW - 6 * MINUTE }, nights: {} },
+      daysRead: 0,
+    })
+  })
+
   it("stops as soon as it is told to, and leaves the lease to the next one", async () => {
     const store = await left()
     const before = await textsIn(store)

@@ -150,6 +150,8 @@ export async function runSelfLearning(
   let isBehind = false
   // Whoever has the lease holds up only what comes from Kalshi. Saved days are learned from all the same.
   let isBusy = false
+  /** The sentence of the nights job while a day is not in Kalshi's chart yet. */
+  let waits: string | null = null
   if (nights.length > 0) {
     const { did, left } = await runNights({
       store,
@@ -164,8 +166,7 @@ export async function runSelfLearning(
     daysRead = Object.values(did.days).reduce((all, one) => all + one, 0)
     if (did.state === "busy") isBusy = true
     else if (did.state !== "up_to_date") isBehind = true
-    // What waits for Kalshi did not run out of time, and the report says which it is.
-    if (did.state === "waiting" && left !== null) problems.push(left)
+    if (did.state === "waiting") waits = left
     if (did.problem !== null) problems.push(did.problem)
   }
 
@@ -189,7 +190,17 @@ export async function runSelfLearning(
   if (problem !== null) problems.push(problem)
   if (state === "busy") isBusy = true
   else if (state !== "up_to_date" || problems.length > 0) isBehind = true
-  return reportOf(isBusy ? "busy" : isBehind ? "behind" : "up_to_date")
+  const report = await reportOf(
+    isBusy ? "busy" : isBehind ? "behind" : "up_to_date"
+  )
+  // A turn that did nothing did not run out of time when it waits for Kalshi, so it says
+  // why. After one that did something the wait is no problem: the next one comes soon.
+  const didNothing =
+    daysRead === 0 &&
+    Object.values(report.moved).every((side) => Object.keys(side).length === 0)
+  return report.state === "behind" && report.problem === null && didNothing
+    ? { ...report, problem: waits }
+    : report
 }
 
 async function progressOf(
