@@ -5,7 +5,7 @@ import { logit, sigmoid } from "../learning/odds"
 import { learnFrom, trustOn } from "../learning/trust"
 import { normCdf } from "../math/normal"
 import { createRandom } from "../math/random"
-import type { CalendarEvent } from "../news"
+import type { KnownEvent } from "../news"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { WHOLE_CENTS } from "../ticks"
@@ -194,17 +194,12 @@ describe("everyTrade and replayOn", () => {
   })
 
   it("stays out of the news that runBacktest stays out of", () => {
-    const event: CalendarEvent = {
+    // Of the seven days of its quiet time the first was over when it became known.
+    const event: KnownEvent = {
       id: "test",
-      ts: OPEN + 3 * DAY,
-      title: "A made-up number",
-      source: "Test",
-      url: null,
-      impact: 3,
-      topic: "inflation",
-      quietFrom: OPEN + 3 * DAY,
+      quietFrom: OPEN + 2 * DAY,
       quietTo: OPEN + 9 * DAY,
-      exact: true,
+      knownFrom: OPEN + 3 * DAY,
     }
     // The last ten days are missing from the calendar: nobody knows what was due then.
     const calendar: CalendarDay[] = daily

@@ -321,6 +321,14 @@ the bot or by hand. On bars of a second it meets the price of the bar that has e
 and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
 is a setting of the replay, and the checks below run it.
 
+**Scheduled news.** A rule with `skipNews` stays out in a test when the bot did. The news job
+writes down what the bots' calendar said of each day (`packages/live/src/news-days.ts`), the
+history job copies the events of a day to that day (`events` in the manifest), and `wasQuiet`
+in `packages/core/src/live/calendar.ts` counts an event only from the moment on at which it
+was known. The Backtest page and its checks, `backtest_run` and the scores job go by that. A
+day from before this was written down has no `events`. That means that nobody knows, not that
+nothing was due: the rule trades all day, and the result names the filter in `ignored`.
+
 **A turn that bids first.** Its bid waits for a few seconds, at the best bid or one price step
 below the offer (`order.bidAt`), and what the bid did not buy is bought at once. The replay
 asks the rule again at the moment the bid is over, inside a bar too, as the bot does. The bid

@@ -8,8 +8,8 @@
 import type {
   BacktestStats,
   BacktestVerdict,
-  CalendarEvent,
   DatasetInfo,
+  KnownEvent,
   Reaction,
   Rule,
 } from "@ktrader/core"
@@ -31,7 +31,7 @@ export interface DayView {
   /** Events that are not in it, because they had no result in time. Missing where nobody counted them, which is not the same as none. */
   missingEvents?: number
   /** The scheduled news of the day. Missing where the data does not know it, which is not the same as none. */
-  events?: CalendarEvent[]
+  events?: KnownEvent[]
 }
 
 /** A day of a dataset that nothing came back for. There is no file to load. */

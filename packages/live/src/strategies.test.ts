@@ -19,8 +19,10 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
+import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
+import { newsAt } from "./testing/calendar"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
 
@@ -222,6 +224,29 @@ describe("advanceStrategies", () => {
     )
     expect(trades.length).toBeGreaterThan(2_000)
     expect(version?.days).toEqual(tallyDays(trades))
+  })
+
+  it("stays out around news on the days whose calendar was kept, as the bot did", async () => {
+    const careful = versionOf(ruleWith({ filters: { skipNews: true } }))
+    const store = memoryStore()
+    const midnight = Date.UTC(2026, 11, 20)
+    await keepNewsDays(store, midnight - HOUR, [
+      newsAt("cpi", midnight + 10 * HOUR),
+    ])
+    // The calendar got the second one late, so the bot was still in the market before that.
+    await keepNewsDays(store, midnight + 15 * HOUR, [
+      newsAt("speech", midnight + 15 * HOUR),
+    ])
+    const { load } = fakePast()
+    await catchUp(store, load, NOW, [UP, careful])
+    expect((await statsOf(store, UP))?.trades).toBe(45 * 96)
+    expect((await statsOf(store, careful))?.trades).toBe(45 * 96 - 8 - 4)
+
+    // Where nobody kept a day it trades as it always did.
+    const unknown = memoryStore()
+    await catchUp(unknown, load, NOW, [UP, careful])
+    const [up, same] = (await read(unknown))?.versions ?? []
+    expect(same?.days).toEqual(up?.days)
   })
 
   it("does not get ahead of what is known about our odds", async () => {

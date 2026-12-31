@@ -23,11 +23,11 @@ import { errorsFor95 } from "../learning/margins"
 import { logit, sigmoid } from "../learning/odds"
 import { learnFrom, trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
-import { isQuiet } from "../live/calendar"
+import { wasQuiet } from "../live/calendar"
 import { impliedOdds, paidFor } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
-import type { CalendarEvent } from "../news"
+import type { KnownEvent } from "../news"
 import type { BookSide } from "../orders"
 import { feeOnFill } from "../risk/account"
 import type { Rule } from "../rule"
@@ -76,9 +76,9 @@ const usesBlendedOdds = ({ entry, size }: Rule): boolean =>
 function eventsAround(
   calendar: readonly CalendarDay[],
   markets: readonly TestMarket[]
-): (readonly CalendarEvent[])[] {
+): (readonly KnownEvent[])[] {
   const all = calendar.flatMap(({ events }) => events)
-  const found = new Map<string, readonly CalendarEvent[]>()
+  const found = new Map<string, readonly KnownEvent[]>()
   return markets.map(({ openTs, closeTs }) => {
     const key = `${openTs}-${closeTs}`
     const before = found.get(key)
@@ -139,7 +139,7 @@ function replayOf(input: BacktestInput): { own: TestMarket[]; on: Replay } {
         const settings: ReplaySettings = {
           ...same,
           trust: trustOn(nights, market.openTs),
-          isQuiet: (ts) => isQuiet(events, ts),
+          isQuiet: (ts) => wasQuiet(events, ts),
         }
         return missed
           ? hardReplay(market, settings, missed)

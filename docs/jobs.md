@@ -301,6 +301,10 @@ results keep the decimals of the coin's row.
   the data. The manifest keeps the number of them with the day (`missingEvents`), the
   report adds them up as `unsettled`, and the Backtest page shows them. A day from before
   this was counted has no number, which is not the same as zero.
+- **Scheduled news.** The manifest keeps the scheduled news that touches a day with the day
+  (`events`), out of the document of that day that the news job wrote (`readKnownEvents` in
+  `news-days.ts`). So the shard and the version of the dataset stay as they are. A day whose
+  calendar nobody kept has no `events`, which is not the same as an empty list.
 - **Empty days.** When nothing at all comes back for a day, it stays open and every run
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,

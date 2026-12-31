@@ -187,6 +187,39 @@ describe("datasets", () => {
     expect(await loadDataset(store, "windows")).toBeNull()
   })
 
+  it("keep the scheduled news of a day, and read a day that does not know its own", async () => {
+    const event = {
+      id: "cpi-2027-01-13T13:30",
+      quietFrom: NOW,
+      quietTo: NOW + 3_600_000,
+      knownFrom: NOW - 14 * DAY,
+      knownTo: NOW + 1,
+    }
+    const busy = await saveShard(store, "windows", day(0))
+    const calm = await saveShard(store, "windows", day(1))
+    const unknown = await saveShard(store, "windows", day(2))
+    await publishDataset(store, about, [
+      { ...busy, events: [event] },
+      { ...calm, events: [] },
+      unknown,
+    ])
+    const saved = await loadDataset(store, "windows")
+    const shards = saved?.shards ?? []
+    expect(shards.map(({ events }) => events)).toEqual([[event], [], undefined])
+    // A day without them is stored as it was before there were any.
+    expect(JSON.stringify(shards[2])).toBe(JSON.stringify(unknown))
+
+    const reads = async (one: object) => {
+      const changed = { ...saved, shards: [{ ...busy, events: [one] }] }
+      const name = "datasets/manifests/windows.json"
+      await store.write(name, JSON.stringify(changed))
+      return (await loadDataset(store, "windows")) !== null
+    }
+    expect(await reads({ ...event, knownTo: undefined })).toBe(true)
+    // Without the time at which it became known no test could use it fairly.
+    expect(await reads({ ...event, knownFrom: undefined })).toBe(false)
+  })
+
   it("cannot be published without a shard, and the version before stays", async () => {
     const one = await saveShard(store, "windows", day(0))
     const before = await publishDataset(store, about, [one])

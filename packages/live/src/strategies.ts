@@ -49,6 +49,8 @@ import {
   RESULT_WAIT_MS,
   stepOf,
 } from "./bars"
+import { dayOfClose } from "./jobs/saved-days"
+import { type QuietTimes, readQuietTimes } from "./news-days"
 import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
@@ -192,11 +194,19 @@ export async function advanceStrategies(
   if (!next) return false
 
   const rules = followed.map(({ hash, rule }) => ({ id: hash, rule }))
+  /** By UTC day. A day that nobody kept has none, and then no version stays out. */
+  const quietTimes = new Map<number, QuietTimes | undefined>()
   const traded = new Map<string, DayTally[]>()
   for (const markets of byClose(next.bars)) {
-    const openTs = markets[0]?.openTs ?? 0
-    const window = playEvent(markets, rules, () =>
-      trustOn(trust.nights, openTs)
+    const { openTs, closeTs } = markets[0] ?? { openTs: 0, closeTs: 0 }
+    const day = dayOfClose(closeTs)
+    if (!quietTimes.has(day))
+      quietTimes.set(day, (await readQuietTimes(store, day)) ?? undefined)
+    const window = playEvent(
+      markets,
+      rules,
+      () => trustOn(trust.nights, openTs),
+      quietTimes.get(day)
     )
     if (!window) continue
     for (const [hash, trades] of window.trades)

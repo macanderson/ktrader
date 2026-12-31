@@ -1,4 +1,8 @@
-import type { MarketBars } from "@ktrader/core"
+import type { CalendarEvent, MarketBars } from "@ktrader/core"
+import { BOT_REACTION } from "@ktrader/core"
+import { calendarOf } from "@ktrader/core/live/calendar"
+import { runBacktest } from "@ktrader/core/sim/backtest"
+import { ruleWith } from "@ktrader/core/sim/testing"
 import type { DocumentStore } from "@ktrader/db"
 import {
   isLocked,
@@ -13,6 +17,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { BarsLoader, BarsRequest } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { keepNewsDays } from "../news-days"
+import { newsAt } from "../testing/calendar"
 import { windowAt } from "../testing/fake-past"
 import {
   DATASETS,
@@ -22,6 +28,7 @@ import {
   runHistory,
 } from "./history"
 import { KALSHI_LEASE, takeLease } from "./lease"
+import { runNews } from "./news"
 import { blobLike } from "./testing/market"
 
 const SECOND = 1_000
@@ -201,8 +208,10 @@ describe("runHistory", () => {
   it("moves the lock on when a new week begins, without reading anything", async () => {
     const store = blobLike()
     const { load, asked } = past()
+    await keepNewsDays(store, utc(11, 20, 20), [newsAt("cpi", utc(11, 21, 14))])
     await run(store, load, clockAt(utc(11, 22, 12)))
     const before = await loadDataset(store, "btc-15m")
+    expect(before?.shards.at(-1)?.events).toMatchObject([{ id: "cpi" }])
     asked.length = 0
 
     // Monday, half an hour in: Sunday is not due yet, but the lock is.
@@ -305,6 +314,93 @@ describe("runHistory", () => {
     }
     return { load, gone, asked }
   }
+
+  it("saves when news was due with each day, so that a test stays out when the bot did", async () => {
+    const cpi = newsAt("cpi", utc(11, 19, 14))
+    // The office announces it when its quiet time has begun.
+    const speech = newsAt("speech", utc(11, 19, 7))
+    const [first, second] = [utc(11, 18, 20), utc(11, 19, 6) + 40 * MINUTE]
+
+    /** What the two jobs left: the news job first with one calendar and then with another. */
+    const storeAfter = async (...calendars: CalendarEvent[][]) => {
+      const store = blobLike()
+      for (const [i, now] of [first, second].entries())
+        await runNews({
+          store,
+          clock: clockAt(now),
+          deadline: now + MINUTE,
+          pollNews: () =>
+            Promise.resolve({ items: [], statuses: [], state: {} }),
+          loadCalendar: () =>
+            Promise.resolve({ events: calendars[i] ?? [], statuses: [] }),
+        })
+      await run(store, past().load, clockAt(NOW))
+      return store
+    }
+    /** A rule that buys in every window, on the newest days of what the history job saved. */
+    const testOn = async (
+      store: DocumentStore,
+      days: number,
+      skipNews = true
+    ) => {
+      const saved = await loadDataset(store, "btc-15m")
+      const shards = saved?.shards.slice(-days) ?? []
+      const markets = await Promise.all(
+        shards.map((shard) => readShard(store, saved!, shard))
+      )
+      return runBacktest({
+        rule: ruleWith({ filters: { skipNews } }),
+        markets: markets.flatMap((day) => unpackBars(day!)),
+        calendar: calendarOf(shards),
+        reaction: BOT_REACTION,
+        dataset: { id: "btc-15m", version: "any", lockedFrom: Infinity },
+        locked: false,
+        tried: 1,
+      })
+    }
+
+    const busy = await storeAfter([cpi], [cpi, speech])
+    const calm = await storeAfter([], [])
+    const eventsOf = async (store: DocumentStore) =>
+      (await loadDataset(store, "btc-15m"))?.shards.map(({ events }) => events)
+    // Nobody wrote anything down before the evening of the 18th, so that day does not know.
+    const unknown = Array.from({ length: 43 }, () => undefined)
+    expect(await eventsOf(busy)).toEqual([
+      ...unknown,
+      [
+        {
+          id: "cpi",
+          quietFrom: utc(11, 19, 13),
+          quietTo: utc(11, 19, 15),
+          knownFrom: first,
+        },
+        {
+          id: "speech",
+          quietFrom: utc(11, 19, 6),
+          quietTo: utc(11, 19, 8),
+          knownFrom: second,
+        },
+      ],
+    ])
+    expect(await eventsOf(calm)).toEqual([...unknown, []])
+
+    const [withNews, without] = [await testOn(busy, 1), await testOn(calm, 1)]
+    expect(without.trades).toHaveLength(96)
+    const kept = new Set(withNews.trades.map(({ ticker }) => ticker))
+    const left = without.trades.filter(({ ticker }) => !kept.has(ticker))
+    // Two hours around the number, and of the speech only what came after it was known.
+    const quiet = [
+      ...Array.from({ length: 5 }, (_, i) => second + 5 * MINUTE + i * WINDOW),
+      ...Array.from({ length: 8 }, (_, i) => utc(11, 19, 13) + i * WINDOW),
+    ]
+    expect(
+      left.map(({ entryTs }) => Math.floor(entryTs / WINDOW) * WINDOW)
+    ).toEqual(quiet)
+    expect(withNews.ignored).toEqual([])
+    // The same rule without the filter trades on both days alike, and a day more is one that does not know.
+    expect(await testOn(busy, 1, false)).toEqual(await testOn(calm, 1, false))
+    expect((await testOn(busy, 2)).ignored).toEqual(["skipNews"])
+  })
 
   it("saves how many events a day lacks with the day", async () => {
     const store = blobLike()
