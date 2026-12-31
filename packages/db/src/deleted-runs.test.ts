@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type Db, ensureSchema, sqlState } from "./client"
-import { deletePaperRun, listDeletedRuns, withoutRuns } from "./deleted-runs"
+import { deleteWholeRun, listDeletedRuns, withoutRuns } from "./deleted-runs"
 import { MIGRATIONS } from "./migrations"
 import {
   getRun,
@@ -61,12 +61,12 @@ const codeOf = (work: PromiseLike<unknown>) =>
     (error: unknown) => sqlState(error)
   )
 
-describe("deleting a run on paper", () => {
+describe("deleting a run", () => {
   it("takes everything of this run and nothing of another", async () => {
     await save("gone", { endedTs: NOW + 1 })
     await save("stays")
     await save("gone", {}, OTHER)
-    expect(await deletePaperRun(db, ME, "gone")).toBe(true)
+    expect(await deleteWholeRun(db, ME, "gone")).toBe(true)
     expect(await rowsOf("gone")).toEqual([0, 0, 0, 0])
     expect(await rowsOf("stays")).toEqual([1, 1, 1, 1])
     expect(await rowsOf("gone", OTHER)).toEqual([1, 1, 1, 1])
@@ -82,17 +82,17 @@ describe("deleting a run on paper", () => {
   })
 
   it("answers false for a run that is not there, a second time too", async () => {
-    expect(await deletePaperRun(db, ME, "none")).toBe(false)
+    expect(await deleteWholeRun(db, ME, "none")).toBe(false)
     await save("gone")
-    await deletePaperRun(db, ME, "gone")
-    expect(await deletePaperRun(db, ME, "gone")).toBe(false)
+    await deleteWholeRun(db, ME, "gone")
+    expect(await deleteWholeRun(db, ME, "gone")).toBe(false)
   })
 
   it("answers false to the slower of two that delete the same run at once", async () => {
     await save("gone")
     const both = [
-      deletePaperRun(db, ME, "gone"),
-      deletePaperRun(db, ME, "gone"),
+      deleteWholeRun(db, ME, "gone"),
+      deleteWholeRun(db, ME, "gone"),
     ]
     expect(await Promise.all(both)).toEqual([true, false])
     expect(await rowsOf("gone")).toEqual([0, 0, 0, 0])
@@ -101,7 +101,7 @@ describe("deleting a run on paper", () => {
 
   it("lets a bot that runs send rows of it on, and keeps none of them", async () => {
     await save("gone")
-    await deletePaperRun(db, ME, "gone")
+    await deleteWholeRun(db, ME, "gone")
     await save("gone", { updatedTs: NOW + 1, pnl: 7 })
     expect(await rowsOf("gone")).toEqual([0, 0, 0, 0])
     // What comes with it for the next run is kept.
@@ -112,24 +112,52 @@ describe("deleting a run on paper", () => {
 
 describe("the database itself", () => {
   it.each(["live", "demo"] as const)(
-    "refuses to delete a run in the mode %s",
+    "deletes a run in the mode %s once it has ended, and refuses it before",
     async (mode) => {
-      await save("kept", { mode })
-      expect(await deletePaperRun(db, ME, "kept")).toBe(false)
+      await save("open", { mode })
+      expect(await deleteWholeRun(db, ME, "open")).toBe(false)
       const at = sql`now()`
       expect(
         await codeOf(
           db.execute(
-            sql`insert into ktrader.deleted_runs values ('owner', 'owner', 'kept', ${at}, null, ${at})`
+            sql`insert into ktrader.deleted_runs values ('owner', 'owner', 'open', ${at}, null, ${at})`
           )
         )
       ).toBe("23001")
       expect(await codeOf(db.update(botRuns).set({ mode: "paper" }))).toBe(
         "23001"
       )
-      expect(await rowsOf("kept")).toEqual([1, 1, 1, 1])
+      expect(await rowsOf("open")).toEqual([1, 1, 1, 1])
+
+      await save("ended", { mode, endedTs: NOW + 1 })
+      expect(await deleteWholeRun(db, ME, "ended")).toBe(true)
+      expect(await rowsOf("ended")).toEqual([0, 0, 0, 0])
+      expect(await rowsOf("open")).toEqual([1, 1, 1, 1])
+      expect(await listDeletedRuns(db, ME)).toMatchObject([
+        { runId: "ended", endedTs: NOW + 1 },
+      ])
     }
   )
+
+  it("still refuses an ended run on an exchange from before migration 0014", async () => {
+    const old = await openTestDatabase()
+    try {
+      const at = MIGRATIONS.findIndex(
+        ({ tag }) => tag === "0014_delete_ended_exchange_runs"
+      )
+      await ensureSchema(old.db, MIGRATIONS.slice(0, at))
+      await saveBotHistory(
+        old.db,
+        ME,
+        historyOf("kept", { mode: "live", endedTs: NOW + 1 })
+      )
+      expect(await codeOf(deleteWholeRun(old.db, ME, "kept"))).toBe("23001")
+      await ensureSchema(old.db)
+      expect(await deleteWholeRun(old.db, ME, "kept")).toBe(true)
+    } finally {
+      await old.close()
+    }
+  })
 
   it("refuses to take out or change a part of a run", async () => {
     await save("kept")
@@ -147,7 +175,7 @@ describe("the database itself", () => {
 
   it("keeps what was deleted deleted", async () => {
     await save("gone")
-    await deletePaperRun(db, ME, "gone")
+    await deleteWholeRun(db, ME, "gone")
     expect(
       await codeOf(db.execute(sql`delete from ktrader.deleted_runs`))
     ).toBe("23001")
@@ -171,7 +199,7 @@ describe("the database itself", () => {
         .from(botRuns)
         .where(eq(botRuns.id, "before"))
       expect(row).toEqual({ endedTs: NOW + 1 })
-      expect(await deletePaperRun(old.db, ME, "before")).toBe(true)
+      expect(await deleteWholeRun(old.db, ME, "before")).toBe(true)
       const { rows } = await listRuns(old.db, ME, { limit: 5 })
       expect(rows).toEqual([])
     } finally {

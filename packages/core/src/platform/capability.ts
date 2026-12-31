@@ -43,7 +43,7 @@
  *   to take it: a payout address, a withdrawal, a person who can sign in. Moving the
  *   owner's cash between the owner's own accounts is a `setting`.
  * - `record`: writes, changes or removes something saved: a rule, a candidate, a job's
- *   run, a whole run on paper. What the database refuses, such as a change to a part of
+ *   run, a whole run of a bot. What the database refuses, such as a change to a part of
  *   a run, it refuses for everybody (`packages/db/src/deleted-runs.ts`).
  */
 export const CAPABILITY_EFFECTS = [

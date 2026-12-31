@@ -1,4 +1,4 @@
-/** Deleting a run on paper, from the button and from an agent's request. */
+/** Deleting a run, from the button and from an agent's request. */
 import {
   DEFAULT_LIMITS,
   defaultPlan,
@@ -62,7 +62,7 @@ const stop = (runId: string): SignalLine => ({
 /** The first two are of the run that is deleted. */
 const LINES = [stop("gone"), stop("gone"), stop("other"), stop("other")]
 
-describe("deleting a run on paper", () => {
+describe("deleting a run", () => {
   let database: TestDatabase
   beforeAll(async () => {
     database = await openTestDatabase()
@@ -308,6 +308,11 @@ describe("deleting a run on paper", () => {
     await save(others, { startedTs, endedTs: NOW - 2 * HOUR })
     expect((await deleteRun(tools, { runId: others })).ok).toBe(true)
     expect(await shown()).toEqual([first, second])
+    // The bot with real money traded then as well. Its run was of no paper account.
+    const real = newRunId(true, startedTs)
+    await save(real, { mode: "live", startedTs, endedTs: NOW - 2 * HOUR })
+    expect((await deleteRun(tools, { runId: real })).ok).toBe(true)
+    expect(await shown()).toEqual([first, second])
     await deleteRun(tools, { runId: "gone" })
     expect(await shown()).toEqual([second])
     // The bar on every page asks all the time, and leaves the database asleep.
@@ -334,16 +339,20 @@ describe("deleting a run on paper", () => {
   })
 
   it.each(["live", "demo"] as const)(
-    "refuses a run in the mode %s",
+    "takes a run in the mode %s once it has ended, and refuses it before",
     async (mode) => {
       const tools = bench()
-      await save("kept", { mode })
-      expect(await deleteRun(tools, { runId: "kept" })).toMatchObject({
+      await save("open", { mode, endedTs: null })
+      expect(await deleteRun(tools, { runId: "open" })).toMatchObject({
         ok: false,
         status: 409,
-        refusal: { reason: "not_paper" },
+        refusal: { reason: "run_open" },
       })
-      expect(await getRun(database.db, OWNER, "kept")).not.toBeNull()
+      expect(await getRun(database.db, OWNER, "open")).not.toBeNull()
+      await save("ended", { mode })
+      expect((await deleteRun(tools, { runId: "ended" })).ok).toBe(true)
+      expect(await getRun(database.db, OWNER, "ended")).toBeNull()
+      expect(await getRun(database.db, OWNER, "open")).not.toBeNull()
     }
   )
 
