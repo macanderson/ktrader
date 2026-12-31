@@ -1,0 +1,32 @@
+{
+  "name": "stella",
+  "version": "0.1.0",
+  "description": "Stella's server: holds many coding sessions at once, and passes the turns of the in-app agent on to stella-serve",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "coding-session": "./bin/coding-session.mjs"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --testTimeout 60000"
+  },
+  "dependencies": {
+    "tsx": "^4.23.16",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ktrader/agent": "workspace:*",
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
