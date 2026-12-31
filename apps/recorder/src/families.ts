@@ -101,6 +101,13 @@ export const INDEX_COINS = [
 ] as const
 export type IndexCoin = (typeof INDEX_COINS)[number]
 
+/**
+ * Whether a missing official index of this coin is a fault. Kalshi may not send that
+ * of a coin outside `COINS`: health and the nightly line then say so as expected.
+ */
+export const needsIndex = (coin: string): boolean =>
+  COINS.some((one) => one === coin)
+
 /** The official index of every coin, one reading a second. */
 export const INDEX_STREAM = "INDEX"
 /** Best prices on Kraken and Bitstamp. */

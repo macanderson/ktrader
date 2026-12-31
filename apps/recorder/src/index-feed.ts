@@ -21,7 +21,7 @@ import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { asRow } from "@ktrader/kalshi/wire"
 import type { Frame } from "@ktrader/kalshi/wire"
 
-import { COINS, INDEX_STREAM } from "./families"
+import { INDEX_STREAM, needsIndex } from "./families"
 import { SECOND } from "./format"
 import type { GapCause, Line } from "./format"
 import { Gaps } from "./gaps"
@@ -59,9 +59,6 @@ export interface IndexFeedStatus {
   /** What is missing of the coins that are recorded without an index when Kalshi has none. */
   notes: string[]
 }
-
-/** The coins whose missing index is a problem, not a note. */
-const isNeeded = (coin: string): boolean => COINS.some((one) => one === coin)
 
 export class IndexFeed {
   private readonly gaps: Gaps
@@ -165,7 +162,7 @@ export class IndexFeed {
       )
     else
       for (const needed of [true, false]) {
-        const mine = this.coins.filter((coin) => isNeeded(coin) === needed)
+        const mine = this.coins.filter((coin) => needsIndex(coin) === needed)
         const refused = mine.filter((coin) => !this.asked.includes(coin))
         const quiet = mine.filter(
           (coin) => late.includes(coin) && !refused.includes(coin)
