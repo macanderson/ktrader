@@ -3,7 +3,7 @@ import { runUnderlyingValues } from "@ktrader/live/jobs/underlying-values"
 
 import { cronJob } from "../cron"
 
-/** It reads for four minutes at most, and may wait five for its turn before. */
+/** What is new takes four minutes at most, after up to five of waiting for its turn. The way back gets what is left. */
 export const maxDuration = 800
 
 const rest = bulkRest()

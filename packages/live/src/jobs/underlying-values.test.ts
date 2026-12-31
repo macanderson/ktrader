@@ -629,19 +629,30 @@ describe("taking turns", () => {
     expect(most).toBe(1)
   })
 
-  it("holds nobody up for the days that are long past", async () => {
-    await run({}, { rows: [GOLD], mostRequests: 17 })
-    vi.setSystemTime(NOW + 10 * MINUTE)
-    await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + HOUR)
-    const { report, asked } = await run({}, { rows: [GOLD] })
-    expect(asked).toEqual([])
-    expect(report.did.state).toBe("behind")
-    // Whoever waits writes it into the lease, and then nobody else may take it.
-    const { body } = (await store.read("jobs/leases/kalshi.json"))!
-    expect(JSON.parse(Buffer.from(body).toString())).toMatchObject({
-      wantedUntil: 0,
-    })
-  })
+  it.each([
+    ["not begun", 17],
+    ["broken off", 50],
+  ])(
+    "holds nobody up for a day that is long past and %s",
+    async (_, before) => {
+      await run({ since: utc(12, 1) }, { rows: [GOLD], mostRequests: before })
+      const open = Object.entries((await kept("GOLD"))?.open ?? {})
+      const isBrokenOff = open.some(
+        ([name, ts]) => ts === 0 && name < "2026-12-28"
+      )
+      expect(isBrokenOff).toBe(before === 50)
+      vi.setSystemTime(NOW + 10 * MINUTE)
+      await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + HOUR)
+      const { report, asked } = await run({}, { rows: [GOLD] })
+      expect(asked).toEqual([])
+      expect(report.did.state).toBe("behind")
+      // Whoever waits writes it into the lease, and then nobody else may take it.
+      const { body } = (await store.read("jobs/leases/kalshi.json"))!
+      expect(JSON.parse(Buffer.from(body).toString())).toMatchObject({
+        wantedUntil: 0,
+      })
+    }
+  )
 
   it("reads nothing while another job reads Kalshi's past", async () => {
     await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)

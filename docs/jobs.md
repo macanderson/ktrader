@@ -571,11 +571,12 @@ keeps them. This job saves them, so that a later study of such contracts has the
   what two runs in a row could not read, only the minutes are left.
 - **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, 300
   charts in a run at most. An hour of trading brings about 40 new ones. For those of today and
-  yesterday it waits in line, and reads for four minutes at most. All older ones are the way
-  back, tens of thousands of requests in the first weeks. It waits in nobody's way: it reads
-  for a minute at a time, only while nobody else has the lease or waits for it, and leaves it
-  free for a minute before each turn. Three answers in a row that fail end the run. When Kalshi
-  asks for fewer requests, nothing is read for ten minutes.
+  yesterday it waits in line, and reads for four minutes at most. Learning waits meanwhile, and
+  a bot gets what it learns that much later: nothing else of this job reaches a bot. All older
+  charts are the way back, tens of thousands of requests in the first weeks. It waits in
+  nobody's way: it reads for a minute at a time, only while nobody else has the lease or waits
+  for it, and leaves it free for a minute before each turn. Three answers in a row that fail
+  end the run. When Kalshi asks for fewer requests, nothing is read for ten minutes.
 - **Who reads them.** `readUnderlyingValues` gives the values that were known between two
   moments and nothing later. They are for the owner's studies: no page, no customer and no bot
   gets them (`.github/checks/bot-imports.test.mjs`). Whether Kalshi's terms allow a model to
