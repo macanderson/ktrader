@@ -1,28 +1,23 @@
-/** What a bot's trades made between two days, over all its runs: the report behind `bot_report`. */
+/** What a bot's trades made between two days, over all its runs: the report behind `bot_report` and the Bot page. */
 import {
   mergeTallies,
   tradeOf,
-  type TradeStats,
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import {
-  type Fall,
+  isDay,
   largestFall,
   type Period,
-  type PeriodDay,
   periodDays,
   talliesOfPeriod,
 } from "@ktrader/core/records/period"
-import {
-  type TradedPart,
-  tradedParts,
-} from "@ktrader/core/strategy/traded-parts"
-import type { RunMode } from "@ktrader/core/orders"
+import { tradedParts } from "@ktrader/core/strategy/traded-parts"
 import { botIdOf, can, listLegTallies, listRuns } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { type ContractChoice, isChosen } from "@ktrader/kalshi/contract-choice"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
+import type { PeriodReport } from "@/app/bot/api"
 import { logError } from "@/server/log"
 
 import {
@@ -37,13 +32,21 @@ import {
   yes,
 } from "./service"
 
-export interface PeriodReport {
-  mode: RunMode
-  trades: TradeStats
-  days: PeriodDay[]
-  /** Each strategy on each series with a trade in the period. Together they are `trades`. */
-  parts: TradedPart[]
-  fall: Fall | null
+/** The two days that somebody asks for. Null is no end on that side. */
+export function askedPeriod(
+  from: string | null,
+  to: string | null
+): Answer<Period> {
+  for (const day of [from, to])
+    if (day !== null && !isDay(day))
+      return no(400, "bad_request", `There is no day ${day.slice(0, 40)}.`)
+  if (from !== null && to !== null && from > to)
+    return no(
+      400,
+      "bad_request",
+      `The first day, ${from}, is after the last day, ${to}. Swap them.`
+    )
+  return yes({ from, to })
 }
 
 const NO_DATABASE = no(
@@ -84,6 +87,7 @@ export async function readPeriodReport(
         ...{ plan: null, defaults: DEFAULT_SERIES, runs, tallies, seriesOf },
       }),
       fall: largestFall(trades),
+      series: [...new Set(all.map(({ ticker }) => seriesOf(ticker)))].sort(),
     })
   } catch (error) {
     logError("reading the bot's trades for a report", error)

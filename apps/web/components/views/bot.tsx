@@ -50,6 +50,7 @@ export function BotView({
   empty,
   setup,
   liveLog,
+  report,
 }: {
   data: BotData | null
   /** The moment the page is looked at, by the clock of the server that read the status. */
@@ -69,6 +70,8 @@ export function BotView({
   setup?: React.ReactNode
   /** The bot's live log. It reads itself again while it is open. */
   liveLog?: React.ReactNode
+  /** What the trades made between two days. */
+  report?: React.ReactNode
 }) {
   if (!data || !handlers || !onTab || !onAskedRun)
     return (
@@ -140,6 +143,7 @@ export function BotView({
             busy={busy}
             handlers={handlers}
             liveLog={liveLog}
+            report={report}
           />
         )}
         {tab === "setup" && (

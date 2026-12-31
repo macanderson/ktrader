@@ -1,0 +1,126 @@
+/**
+ * The list of candidate rules as `candidates_list` answers it, with how the test of each entry
+ * stands as the judge last wrote it (`@ktrader/live/candidate-standing`). It only reads, so the
+ * Shepherd page may load it too. `candidates.ts` writes an entry down.
+ */
+import type { InputOf } from "@ktrader/capabilities/registry"
+import type { Rule } from "@ktrader/core"
+import { toRule } from "@ktrader/core/strategy/body"
+import { versionOf } from "@ktrader/core/strategy/catalog"
+import { readBody } from "@ktrader/core/strategy/upgrade"
+import { priceToCents } from "@ktrader/core/units"
+import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
+import {
+  type CandidateSeries,
+  readCandidateDoor,
+  seriesCountsFrom,
+} from "@ktrader/live/candidate-door"
+import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
+import { type Context, type Readers, yes } from "./handler"
+import { at, plainRule } from "./plain"
+
+/** A candidate is replayed at one contract, so its rule is put into words with that size. */
+const ONE_CONTRACT = { kind: "contracts", contracts: 1 } as const
+
+/** A stored rule. Null for one that a newer ktrader than this one wrote. */
+export function ruleOf(body: CandidateEntry["body"]): Rule | null {
+  const read = readBody(body)
+  return read.ok ? toRule(read.body, ONE_CONTRACT) : null
+}
+
+/** The latest moment that a date can hold. A list that was changed by hand can name a later one. */
+const LAST_DATE = 8.64e15
+
+function told(entry: CandidateEntry) {
+  const rule = ruleOf(entry.body)
+  const version = rule && versionOf(rule)
+  return {
+    place: entry.place,
+    // Null for a time that is none: the list is then shown with its problem.
+    written: Math.abs(entry.ts) <= LAST_DATE ? at(entry.ts) : null,
+    by: entry.by.kind === "person" ? "a signed-in person" : "an agent",
+    claim: entry.claim,
+    // As `strategies_list` and `strategy_read` name it, when the catalog has this very rule.
+    strategy: version ? `version:${version.id}` : null,
+    rule: rule && plainRule(rule),
+    // Not the fingerprint of a request about a bot: that one changes with the size too.
+    ruleHash: entry.bodyHash,
+    series: entry.series,
+    lineCents: priceToCents(entry.line),
+  }
+}
+
+const openTold = ({ open }: CandidateSeries): string[] =>
+  open.map(({ series }) => series)
+
+/** The series that a candidate can name now and that count only from a later moment (`seriesCountsFrom`). */
+const laterTold = (door: CandidateSeries, now: number) =>
+  openTold(door)
+    .map((series) => ({ series, from: seriesCountsFrom(series) }))
+    .filter(({ from }) => from > now)
+    .map(({ series, from }) => ({ series, from: at(from) }))
+
+/** What the list is read with. The Shepherd page brings no more (`app/shepherd/candidates.ts`). */
+export interface CandidatesContext {
+  tools: Pick<Context["tools"], "store" | "now">
+}
+
+/** What `candidates_list` answers, and the Shepherd page shows. */
+export async function candidatesPage(
+  { before, most }: InputOf<"candidates_list">,
+  { tools }: CandidatesContext
+) {
+  const [{ list, tests, ...judged }, door] = await Promise.all([
+    readCandidatesStanding(tools.store),
+    readCandidateDoor(tools.store),
+  ])
+  const { entries, problem } = list
+  const upTo = Math.min(before === null ? Infinity : before - 1, entries.length)
+  // By where an entry stands and not by the place it holds: a list that was changed
+  // by hand is shown with its problem, and its pages still come to an end.
+  const from = Math.max(0, upTo - most)
+  const upOrDown = door("updown")
+  // The candidates come last: a model is given the beginning of a long answer only
+  // (`forModel`), and what is cut off is then the oldest of the page, never whether
+  // the list goes on, its problem or where the judge stands.
+  return {
+    listed: entries.length,
+    older: from > 0 ? from + 1 : null,
+    problem,
+    // What the judge last wrote (`runCandidates`). Whether it still runs: `system_health`.
+    judged: {
+      ...judged,
+      // On every page, so that nobody has to read them all to hear of one. Null while no
+      // test is shown. One whose test ended later holds its place no more.
+      earnedPlaces:
+        tests?.flatMap(({ state }, at) =>
+          state === "earned" ? [at + 1] : []
+        ) ?? null,
+    },
+    // Empty for a kind of market on which no candidate is judged yet.
+    replayedOn: {
+      updown: openTold(upOrDown),
+      above: openTold(door("above")),
+      range: openTold(door("range")),
+    },
+    // An entry counts from its own time everywhere else.
+    countsLater: laterTold(upOrDown, tools.now()),
+    withoutASavedDay: upOrDown.unsaved,
+    candidates: entries
+      .slice(from, upTo)
+      // By where an entry stands, as its test is kept: `candidateTestsStanding`.
+      // Null while `judged.problem` says why no test is shown.
+      .map((entry, at) => ({
+        ...told(entry),
+        test: tests?.[from + at] ?? null,
+      }))
+      .reverse(),
+  }
+}
+
+export type CandidatesPage = Awaited<ReturnType<typeof candidatesPage>>
+
+export const candidateReaders: Pick<Readers, "candidates_list"> = {
+  candidates_list: async (input, context) =>
+    yes(await candidatesPage(input, context)),
+}
