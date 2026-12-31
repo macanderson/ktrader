@@ -9,6 +9,7 @@ import {
   UPDOWN_SERIES,
 } from "@ktrader/kalshi/coins"
 import type { MarketRow } from "@ktrader/kalshi/rest"
+import { nextEvents } from "@ktrader/kalshi/tickers"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 import { eventsAround } from "@ktrader/live/listing"
 
@@ -37,11 +38,14 @@ const MOST_CONTRACTS = 24
 /** The series of a coin's up-or-down contracts, or one of Bitcoin's hourly ladders. Null where Kalshi has none that is followed. */
 function seriesOf(kind: "updown" | "above" | "range", coin: string) {
   const updown = UPDOWN_SERIES.find((one) => one.coin.id === coin)
-  if (kind === "updown") return updown && { of: updown, series: updown.series }
+  if (kind === "updown") return updown && { of: updown }
   return coin === BITCOIN.id
-    ? { of: BITCOIN_15M, series: BITCOIN_HOURLY[kind === "above" ? 0 : 1] }
+    ? { hourly: BITCOIN_HOURLY[kind === "above" ? 0 : 1] }
     : undefined
 }
+
+/** The Friday 5 PM event opens a week and an hour before it closes. No hourly event is open for longer. */
+const HOURS_AHEAD = 7 * 24 + 1
 
 const plainMarket = ({ spec, quote, volume, openInterest }: MarketRow) => ({
   ticker: spec.ticker,
@@ -99,11 +103,15 @@ export const marketReaders: Pick<
         "no_series",
         "Hourly contracts are followed for Bitcoin only. Ask for updown."
       )
-    const open = eventsAround(now, asked.of)
-      .filter(
-        ({ series, openTs, closeTs }) =>
-          series === asked.series && openTs <= now && closeTs > now
-      )
+    // `eventsAround` leaves out the hourly events that close later than the next one or two.
+    const around =
+      "hourly" in asked
+        ? nextEvents(asked.hourly, now, HOURS_AHEAD)
+        : eventsAround(now, asked.of).filter(
+            ({ series }) => series === asked.of.series
+          )
+    const open = around
+      .filter(({ openTs, closeTs }) => openTs <= now && closeTs > now)
       .sort((a, b) => a.closeTs - b.closeTs)
       .slice(0, events)
     const found = await Promise.all(

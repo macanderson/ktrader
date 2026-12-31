@@ -328,7 +328,9 @@ export const CAPABILITIES = {
         .min(1)
         .max(3)
         .default(1)
-        .describe("How many closing times, the nearest first."),
+        .describe(
+          "How many closing times, the nearest first. Only one up-or-down contract of a length is open at a time."
+        ),
     }),
   }),
   market_read: capability({

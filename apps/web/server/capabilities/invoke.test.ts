@@ -449,6 +449,22 @@ describe("every capability", () => {
     expect(event.mock.calls[0]?.[0]).toMatch(/^KXETH15M-/)
   })
 
+  it("lists every hourly event that is open, also the one of 5 PM", async () => {
+    // 2:22 PM in New York on a Monday.
+    vi.spyOn(tools, "now").mockReturnValue(Date.parse("2026-12-28T19:22:30Z"))
+    const event = vi.spyOn(tools.rest, "event")
+    await invoke(
+      "markets_list",
+      { coin: "BTC", kind: "above", events: 3 },
+      asker
+    )
+    expect(event.mock.calls.map(([ticker]) => ticker)).toEqual([
+      "KXBTCD-26DEC2815",
+      "KXBTCD-26DEC2817",
+      "KXBTCD-27JAN0117",
+    ])
+  })
+
   it("says what is wrong with an input", async () => {
     const answer = await invoke("bot_start", { side: "both" }, asker)
     expect(answer).toMatchObject({
