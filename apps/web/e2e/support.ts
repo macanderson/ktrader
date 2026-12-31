@@ -167,6 +167,8 @@ export const wordsOf = (page: Page): Promise<string> =>
  * there for a few frames only. Without the fade it measures the colours that stay.
  */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
+  // Next.js takes the title away for a moment while one page replaces another. One has to come.
+  await expect(page).toHaveTitle(/\S/)
   const still = await page.evaluateHandle(() => {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync("*, ::before, ::after { transition: none !important }")

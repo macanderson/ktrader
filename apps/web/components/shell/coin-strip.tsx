@@ -88,7 +88,7 @@ const Coins = ({ coins }: { coins: readonly CoinNow[] }) => (
   <div className="relative overflow-x-auto border-t border-border/60 [scrollbar-width:none]">
     <ul
       aria-label="Coins"
-      className="flex h-9 w-max items-center gap-x-1 px-2 text-xs md:px-4"
+      className="flex h-8 w-max items-center gap-x-1 px-2 text-xs md:px-4"
     >
       {coins.map((coin) => (
         <Coin key={coin.series} coin={coin} />
