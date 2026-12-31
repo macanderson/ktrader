@@ -4,6 +4,7 @@
 // `msg` is one object of Kalshi's answer, byte for byte: nothing is parsed, renamed or left
 // out, so a field that Kalshi adds tomorrow is kept. `type` is "series", "event", "market",
 // "milestone" or "live_data", and names the table `ref_*` that `sql/` makes of it.
+// What an answer holds beside its list and its cursor is kept too, in a note (`besideLine`).
 //
 // Sources, all of them documented at docs.kalshi.com/api-reference: `market/get-series-list`,
 // `events/get-events`, `events/get-multivariate-events`, `market/get-markets`,
@@ -15,7 +16,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 )
 
@@ -95,6 +98,8 @@ var (
 type page struct {
 	objects []json.RawMessage
 	cursor  string
+	// Every other field at the top of the answer, as sent. Nil when there is none.
+	beside map[string]json.RawMessage
 }
 
 func readPage(body []byte, field string) (page, error) {
@@ -112,18 +117,56 @@ func readPage(body []byte, field string) (page, error) {
 		// A cursor that is no text ends the list, as an empty one does.
 		_ = json.Unmarshal(raw, &p.cursor)
 	}
+	delete(top, field)
+	delete(top, "cursor")
+	if len(top) > 0 {
+		p.beside = top
+	}
 	return p, nil
 }
 
-// line wraps one object. A line break inside the object would end the line, so it is taken
-// out: `json.Compact` removes white space between tokens and nothing else.
-func line(kind, from string, sent int64, object json.RawMessage) []byte {
+// besideLine is the note that keeps what an answer held beside its list: a field that
+// Kalshi adds to an answer tomorrow, or one that it sends only when asked (`milestones` of
+// `GET /events`). The values stand as sent, the names in the order of the alphabet. Nil
+// when there is nothing to keep.
+func besideLine(l list, query string, beside map[string]json.RawMessage) []byte {
+	if len(beside) == 0 {
+		return nil
+	}
+	out := []byte(`{"type":"tape","event":"unlisted","list":`)
+	out = strconv.AppendQuote(out, l.name)
+	out = append(out, `,"path":`...)
+	out = strconv.AppendQuote(out, l.path)
+	out = append(out, `,"query":`...)
+	out = strconv.AppendQuote(out, query)
+	out = append(out, `,"fields":{`...)
+	for i, name := range slices.Sorted(maps.Keys(beside)) {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		// A name can hold any character, so it is written as JSON writes it.
+		quoted, _ := json.Marshal(name)
+		out = append(append(out, quoted...), ':')
+		out = append(out, tight(beside[name])...)
+	}
+	return append(out, "}}"...)
+}
+
+// tight takes line breaks out of an object: one inside it would end the line.
+// `json.Compact` removes white space between tokens and nothing else.
+func tight(object json.RawMessage) json.RawMessage {
 	if bytes.ContainsAny(object, "\n\r") {
-		var tight bytes.Buffer
-		if json.Compact(&tight, object) == nil {
-			object = tight.Bytes()
+		var out bytes.Buffer
+		if json.Compact(&out, object) == nil {
+			return out.Bytes()
 		}
 	}
+	return object
+}
+
+// line wraps one object, without its line breaks (`tight`).
+func line(kind, from string, sent int64, object json.RawMessage) []byte {
+	object = tight(object)
 	out := make([]byte, 0, len(object)+len(kind)+len(from)+48)
 	out = append(out, `{"type":`...)
 	out = strconv.AppendQuote(out, kind)
