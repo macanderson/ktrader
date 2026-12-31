@@ -1,6 +1,7 @@
 /**
  * @ktrader/db: storage and ownership. Postgres holds the permanent journal and
- * everything personal; a private Blob store holds what changes every minute.
+ * everything personal; a private store of documents (`blob.ts`) holds what changes
+ * every minute.
  *
  * Server only. A browser may load one part of it, `@ktrader/db/bars`, to unpack
  * the backtest data. `package.json` closes everything else to it.
@@ -17,6 +18,7 @@
 export { type Db, getDb } from "./client"
 export {
   blobStore,
+  DocumentsSettingError,
   type DocumentStore,
   folderStore,
   getDocuments,

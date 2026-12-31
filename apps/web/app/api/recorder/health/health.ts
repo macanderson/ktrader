@@ -48,7 +48,7 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
   return async () => {
     const { env } = options
     if ((await options.viewer()).role !== "owner")
-      return new Response(null, { status: 403 })
+      return new Response(null, { status: 403, headers: HEADERS })
     const settings = readShiftSettings(env)
     const length = readShiftMinutes(env)
     const store = options.store()

@@ -1,0 +1,336 @@
+/**
+ * What the server is given: the image's settings, the timers of the jobs, and the script,
+ * which runs here with stand-ins for AWS, Docker and systemd.
+ */
+import { spawnSync } from "node:child_process"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+
+import { VERCEL_SIGNS } from "../lib/owner/lock"
+import { RECORDERS_JOBS } from "../server/job-switch"
+
+const read = (path: string): string =>
+  readFileSync(new URL(path, import.meta.url), "utf8")
+const AWS = fileURLToPath(new URL("aws/", import.meta.url))
+
+describe("the timers of the jobs", () => {
+  const { crons } = JSON.parse(read("../vercel.json")) as {
+    crons: { path: string; schedule: string }[]
+  }
+  const onVercel = Object.fromEntries(
+    crons.map(({ path, schedule }) => [
+      path.replace("/api/cron/", ""),
+      schedule,
+    ])
+  )
+  const TIMER = /^ktrader-web-job@([a-z-]+)\.timer$/
+  const timers = Object.fromEntries(
+    readdirSync(AWS).flatMap((file) => {
+      const job = TIMER.exec(file)?.[1]
+      return job ? [[job, read(`aws/${file}`)]] : []
+    })
+  )
+  /** The minutes of the hour as cron writes them. Every timer here is on certain minutes of every hour. */
+  const cronOf = (timer: string): string => {
+    const lines = timer.match(/^OnCalendar=.*$/gm) ?? []
+    expect(lines).toHaveLength(1)
+    const minutes = /^OnCalendar=\*:(\*|\d\d(?:,\d\d)*):00$/.exec(
+      lines[0] ?? ""
+    )?.[1]
+    if (minutes === undefined)
+      throw new Error(`Cannot read the timer's "${lines[0]}".`)
+    const cron =
+      minutes === "*" ? "*" : minutes.split(",").map(Number).join(",")
+    return `${cron} * * * *`
+  }
+
+  it("are those of vercel.json, without the two jobs of the recorder", () => {
+    const expected = Object.fromEntries(
+      Object.entries(onVercel).filter(
+        ([job]) => !RECORDERS_JOBS.some((name) => name === job)
+      )
+    )
+    expect(Object.keys(onVercel)).toEqual(
+      expect.arrayContaining([...RECORDERS_JOBS])
+    )
+    expect(
+      Object.fromEntries(
+        Object.entries(timers).map(([job, timer]) => [job, cronOf(timer)])
+      )
+    ).toEqual(expected)
+  })
+
+  it("start on the second, and with the server", () => {
+    for (const [job, timer] of Object.entries(timers)) {
+      // Without this systemd may wait a minute, and the odds of a minute belong to it.
+      expect(timer, job).toContain("\nAccuracySec=1s\n")
+      expect(timer, job).toContain("\nWantedBy=timers.target\n")
+    }
+  })
+})
+
+describe("the image", () => {
+  const image = read("Dockerfile")
+
+  it("runs no job until the server says so, and no root", () => {
+    expect(image).toMatch(/^ENV KTRADER_JOBS=off$/m)
+    expect(image).toMatch(/^USER node$/m)
+    expect(read("aws/ktrader-web.service")).toContain("--read-only")
+  })
+
+  it("is started by the unit as it starts by itself", () => {
+    const words = JSON.parse(
+      /^CMD (\[.*\])$/m.exec(image)?.[1] ?? "[]"
+    ) as string[]
+    expect(read("aws/ktrader-web.service")).toContain(
+      `node --env-file=/run/ktrader/web.secrets ${words.slice(1).join(" ")}\n`
+    )
+  })
+})
+
+describe("ktrader-web", () => {
+  /** Made up. It opens nothing. */
+  const JOB_SECRET = "a-made-up-secret-for-the-jobs"
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567"
+  let root = ""
+  const at = (path: string): string => join(root, path)
+
+  /** Puts a program on the path. Each call of it goes into the file `calls`. */
+  function fake(name: string, body: string): void {
+    writeFileSync(
+      at(`bin/${name}`),
+      `#!/bin/bash\necho "${name} $*" >>"${at("calls")}"\n${body}\n`
+    )
+    chmodSync(at(`bin/${name}`), 0o755)
+  }
+  const calls = (): string =>
+    existsSync(at("calls")) ? readFileSync(at("calls"), "utf8") : ""
+
+  function run(...args: string[]) {
+    const { status, stdout, stderr } = spawnSync(
+      "bash",
+      [join(AWS, "ktrader-web.sh"), ...args],
+      {
+        encoding: "utf8",
+        env: {
+          NODE_ENV: "test",
+          PATH: `${at("bin")}:${process.env.PATH}`,
+          KTRADER_ETC: at("etc"),
+          KTRADER_RUN: at("run"),
+        },
+      }
+    )
+    return { status, said: stdout + stderr }
+  }
+
+  /** What Parameter Store holds. */
+  function store(parameters: Record<string, string>): void {
+    mkdirSync(at("store"), { recursive: true })
+    for (const [name, value] of Object.entries(parameters))
+      writeFileSync(at(`store/${name}`), value)
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "ktrader-web-"))
+    for (const folder of ["bin", "etc", "run"]) mkdirSync(at(folder))
+    writeFileSync(at("etc/aws.conf"), 'REGION="us-east-2"\n')
+    writeFileSync(at("etc/web.env"), "PORT=3123\nKTRADER_JOBS=on\n")
+    fake(
+      "aws",
+      `while (($#)); do
+        case $1 in
+        --path) printf '/ktrader/web/%s\\t' $(ls "${at("store")}"); exit ;;
+        --name) cat "${at("store")}/\${2##*/}"; exit ;;
+        esac
+        shift
+      done`
+    )
+    fake("chown", "")
+    fake("sleep", "")
+    fake("systemctl", "")
+    fake("systemd-run", "")
+    store({ CRON_SECRET: JOB_SECRET })
+  })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it("hands the secrets over exactly as they are, readable for nobody else", () => {
+    const secrets = {
+      CRON_SECRET: JOB_SECRET,
+      A_KEY_FILE: "-----BEGIN X-----\nab+/=\ncd\n-----END X-----",
+      WITH_SIGNS: 'a$b #c "d" \\n `e` ${F}',
+      WITH_A_QUOTE: "it's #1 \\n",
+    }
+    store(secrets)
+    const { status, said } = run("secrets")
+    expect(said).toBe("")
+    expect(status).toBe(0)
+    expect(statSync(at("run/web.secrets")).mode & 0o777).toBe(0o400)
+    const node = spawnSync(
+      process.execPath,
+      [
+        `--env-file=${at("run/web.secrets")}`,
+        "--print",
+        "JSON.stringify(process.env)",
+      ],
+      { encoding: "utf8", env: { NODE_ENV: "test" } }
+    )
+    expect(JSON.parse(node.stdout)).toMatchObject(secrets)
+    expect(readFileSync(at("run/web-job.header"), "utf8")).toBe(
+      `Authorization: Bearer ${JOB_SECRET}\n`
+    )
+    expect(calls()).not.toContain(JOB_SECRET)
+  })
+
+  it("does not take a setting that would make this server look like Vercel's", () => {
+    for (const name of VERCEL_SIGNS) {
+      store({ [name]: "1" })
+      const { status, said } = run("secrets")
+      expect(status, name).toBe(1)
+      expect(said).toContain(`/ktrader/web/${name} does not belong here`)
+      expect(existsSync(at("run/web.secrets"))).toBe(false)
+      rmSync(at(`store/${name}`))
+    }
+  })
+
+  it("keeps the secrets it has when one cannot be read", () => {
+    writeFileSync(at("run/web.secrets"), "OLD='1'\n")
+    fake(
+      "aws",
+      `[[ $* == *get-parameters-by-path* ]] && echo /ktrader/web/CRON_SECRET && exit\nexit 255`
+    )
+    expect(run("secrets").status).toBe(1)
+    expect(readFileSync(at("run/web.secrets"), "utf8")).toBe("OLD='1'\n")
+  })
+
+  describe("a job", () => {
+    /** The app answers so. */
+    const answers = (status: number, body: string): void =>
+      fake(
+        "curl",
+        `while (($#)); do [[ $1 == --output ]] && printf %s '${body}' >"$2"; shift; done; printf ${status}`
+      )
+    beforeEach(() => {
+      run("secrets")
+      rmSync(at("calls"))
+    })
+
+    it("is asked at its own address, and the secret is on no command line", () => {
+      answers(200, "{}")
+      expect(run("call", "news")).toEqual({
+        status: 0,
+        said: "ktrader-web: news is done.\n",
+      })
+      expect(calls()).toContain("http://127.0.0.1:3123/api/cron/news")
+      expect(calls()).toContain(`--header @${at("run/web-job.header")}`)
+      expect(calls()).not.toContain(JOB_SECRET)
+    })
+
+    it("that is switched off is no failure, and any other refusal is one", () => {
+      answers(503, '{"reason":"not_here","error":"Switched off."}')
+      expect(run("call", "news")).toMatchObject({ status: 0 })
+      answers(503, '{"error":"CRON_SECRET is not set."}')
+      expect(run("call", "news")).toMatchObject({ status: 1 })
+      answers(500, '{"error":"It broke."}')
+      const { status, said } = run("call", "news")
+      expect(status).toBe(1)
+      expect(said).toContain("It broke.")
+    })
+
+    it("is asked again while the app restarts, and never after it may have run", () => {
+      const asked = (): number => calls().split("curl ").length - 1
+      fake("curl", "exit 7")
+      expect(run("call", "news").status).toBe(1)
+      expect(asked()).toBe(6)
+      rmSync(at("calls"))
+      // The answer broke off.
+      fake("curl", "exit 52")
+      expect(run("call", "news").status).toBe(1)
+      expect(asked()).toBe(1)
+    })
+
+    it("starts as a unit of its own, so that a long run does not hold up the next", () => {
+      expect(run("job", "minute").status).toBe(0)
+      expect(calls()).toMatch(
+        /^systemd-run .*--unit ktrader-web-run-minute-\d+ .*ktrader-web call minute$/m
+      )
+      expect(run("job", "underlying-values").status).toBe(0)
+      expect(calls()).toContain("ktrader-web call underlying-values")
+      for (const wrong of ["minute; reboot", "-minute", "../news"])
+        expect(run("job", wrong).status, wrong).toBe(1)
+    })
+  })
+
+  describe("a new version", () => {
+    /** `migrates`: the deploy step ends well. `label`: the commit that the image says it is of. */
+    const docker = (migrates: boolean, label = COMMIT): void =>
+      fake(
+        "docker",
+        `case "$1 $2" in
+        "image inspect") echo ${label} ;;
+        "run --rm") exit ${migrates ? 0 : 1} ;;
+        esac`
+      )
+    /** The order in which the tables and the app were changed. */
+    const steps = (): string[] =>
+      calls()
+        .split("\n")
+        .flatMap((call) =>
+          call.includes("migrate-live.ts --server")
+            ? ["migrate"]
+            : call.startsWith("systemctl restart")
+              ? ["restart"]
+              : / tag (\S+) ktrader-web:latest/.exec(call)
+                ? [/ tag (\S+) /.exec(call)?.[1] ?? ""]
+                : []
+        )
+
+    it("goes live after its migrations", () => {
+      docker(true)
+      fake("curl", "")
+      expect(run("update", COMMIT)).toEqual({
+        status: 0,
+        said: `ktrader-web: ${COMMIT} runs.\n`,
+      })
+      expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
+    })
+
+    it("does not go live when they fail, or when it is of another commit", () => {
+      docker(false)
+      expect(run("update", COMMIT).status).toBe(1)
+      expect(steps()).toEqual(["migrate"])
+      rmSync(at("calls"))
+      docker(true, "f".repeat(40))
+      expect(run("update", COMMIT).status).toBe(1)
+      expect(steps()).toEqual([])
+    })
+
+    it("is taken back when it does not answer", () => {
+      docker(true)
+      fake("curl", "exit 7")
+      const { status, said } = run("update", COMMIT)
+      expect(status).toBe(1)
+      expect(said).toContain("the version before it runs again")
+      expect(steps()).toEqual([
+        "migrate",
+        "ktrader-web:next",
+        "restart",
+        "ktrader-web:before",
+        "restart",
+      ])
+    })
+  })
+})

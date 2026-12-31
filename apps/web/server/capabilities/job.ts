@@ -2,13 +2,17 @@
  * Starts a scheduled job at its own address, the way Vercel does. The address comes from
  * the deployment's settings and never from a request: the jobs' secret goes along with it.
  */
+import { whyNotHere } from "../job-switch"
 import { type Answer } from "../http"
 import { no, yes } from "./handler"
 
 /** How long to wait for a job that takes longer. It goes on without anybody waiting. */
 const WAIT_MS = 45_000
 
-/** Where this deployment answers. Null on a preview, whose jobs are production's own. */
+/**
+ * Where this deployment answers. Null on a preview, whose jobs are production's own. Our
+ * own server asks itself, unless `KTRADER_ADDRESS` names another address of it.
+ */
 export function ownAddress(
   env: Readonly<Record<string, string | undefined>>
 ): string | null {
@@ -16,7 +20,10 @@ export function ownAddress(
     return env.VERCEL_ENV === "production" && env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`
       : null
-  return `http://localhost:${env.PORT ?? "3000"}`
+  const named = env.KTRADER_ADDRESS?.trim()
+  return named
+    ? new URL(named).origin
+    : `http://localhost:${env.PORT ?? "3000"}`
 }
 
 export async function startJob(
@@ -33,6 +40,8 @@ export async function startJob(
       "no_jobs",
       "The scheduled jobs are switched off here. Set CRON_SECRET, then deploy again."
     )
+  const notHere = whyNotHere(job, env)
+  if (notHere !== null) return no(409, "not_here", notHere)
   if (address === null)
     return no(
       409,

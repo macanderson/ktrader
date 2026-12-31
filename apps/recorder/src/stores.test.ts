@@ -1,15 +1,15 @@
 import { readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { blobStore, folderStore, memoryStore } from "@ktrader/db/blob"
+import { blobStore, folderStore, memoryStore, s3Store } from "@ktrader/db/blob"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
+import { fakeS3 } from "@ktrader/db/testing/fake-s3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { openStore, StoreSettingError } from "./open-store"
 import { s3Files } from "./s3"
 import { documentFiles, fileChecksum, folderFiles, sha256 } from "./stores"
 import type { FileStore } from "./stores"
-import { fakeS3 } from "./testing/fake-s3"
 import { cleanFolders, tempFolder } from "./testing/files"
 
 beforeEach(() => {
@@ -150,6 +150,13 @@ describe("an S3 store", () => {
 })
 
 describe("the project's document store as a place for files", () => {
+  it("says that it is a bucket when it is one", () => {
+    const { settings } = fakeS3("documents-test")
+    expect(
+      documentFiles(s3Store("documents-test", "us-east-2", settings))
+    ).toMatchObject({ kind: "s3", label: "private S3 bucket" })
+  })
+
   it("is not used for folders, which it would read whole", () => {
     expect(() => documentFiles(folderStore(tempFolder()))).toThrow(
       "Use folderFiles"

@@ -1,16 +1,14 @@
-import { can } from "@ktrader/db"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { cachedScores } from "@/app/journal/cached"
 import { SampleNote } from "@/app/journal/sample-note"
-import { requestSources } from "@/app/journal/sources"
-import { readLab } from "@/app/lab/load"
+import { NoAnswer } from "@/components/no-answer"
 import { SetupStatus } from "@/components/setup"
 import { LabHeader, LabSkeleton, LabView } from "@/components/views/lab"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Lab" }
 
@@ -28,8 +26,9 @@ export default function LabPage() {
 /** Read when the page is asked for. */
 async function LabBody() {
   await connection()
-  const sources = await requestSources()
-  if (!can(sources.viewer, "journal"))
+  const answer = await pageReading("lab", null)
+  if (!answer.ok) return <NoAnswer />
+  if (!answer.value)
     return (
       <EmptyState
         size="page"
@@ -38,12 +37,10 @@ async function LabBody() {
         description="Its scores rest on Kalshi's prices, which are for the account holder only."
       />
     )
-  const read = await readLab(sources, (quarter) =>
-    cachedScores(sources.sample, quarter)
-  )
+  const { sample, read } = answer.value
   return (
     <>
-      <SampleNote sample={sources.sample} />
+      <SampleNote sample={sample} />
       <LabView
         scores={read.scores}
         weights={read.weights}
@@ -55,7 +52,7 @@ async function LabBody() {
             : undefined
         }
         setup={
-          sources.sample === null && (
+          sample === null && (
             <SetupStatus only={["journal", "storage", "jobs"]} />
           )
         }

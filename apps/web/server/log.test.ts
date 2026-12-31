@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { onRequestError } from "../instrumentation"
-import { inRequest, logError, whereOf } from "./log"
+import { inRequest, logError, requestIdOf, whereOf } from "./log"
 import { loggedLines } from "./testing"
 
 // Made up for these tests. They open nothing.
@@ -151,6 +151,24 @@ describe("logError", () => {
       )
     )
     for (const line of lines()) expect(line.route).toBe(line.doing)
+  })
+})
+
+describe("the name of a request", () => {
+  const named = (headers: Record<string, string>) =>
+    requestIdOf(new Headers(headers))
+
+  it("is Vercel's, or that of AWS's load balancer", () => {
+    const balancer = "Root=1-67891233-abcdef012345678912345678"
+    expect(named({ "x-amzn-trace-id": balancer })).toBe(balancer)
+    expect(
+      named({ "x-amzn-trace-id": balancer, "x-vercel-id": "cle1::made-up" })
+    ).toBe("cle1::made-up")
+    expect(named({})).toBeNull()
+  })
+
+  it("is cut when somebody sends a long one", () => {
+    expect(named({ "x-amzn-trace-id": "x".repeat(5_000) })).toHaveLength(200)
   })
 })
 

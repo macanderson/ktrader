@@ -1,8 +1,14 @@
 import type { NextConfig } from "next"
 
+import { backendAddress } from "./lib/backend/address"
 import { SECURITY_HEADERS } from "./server/headers"
 
+/** Null unless this build is a frontend. A wrong `BACKEND_URL` ends the build here. */
+const backend = backendAddress()
+
 const nextConfig: NextConfig = {
+  // The browser tests build a frontend next to the ordinary build: see `playwright.config.ts`.
+  distDir: process.env.E2E_FRONTEND_DIR || ".next",
   // Static shell first, live islands streamed in (Partial Prerendering).
   cacheComponents: true,
   partialPrefetching: true,
@@ -26,7 +32,25 @@ const nextConfig: NextConfig = {
         },
       ],
     },
+    // Vercel keeps answers that it passes on, unless it is told not to:
+    // https://vercel.com/docs/routing/rewrites#disabling-caching-for-rewrites-to-external-origins
+    ...(backend === null
+      ? []
+      : [
+          {
+            source: "/api/:path*",
+            headers: [{ key: "x-vercel-enable-rewrite-caching", value: "0" }],
+          },
+        ]),
   ],
+  // Before the files, because this build has every route under /api itself. `proxy.ts`
+  // comes earlier still: it turns strangers and the scheduled jobs away.
+  rewrites: async () => ({
+    beforeFiles:
+      backend === null
+        ? []
+        : [{ source: "/api/:path*", destination: `${backend}/api/:path*` }],
+  }),
 }
 
 export default nextConfig

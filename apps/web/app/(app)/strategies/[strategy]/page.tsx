@@ -1,6 +1,3 @@
-import { hashOf } from "@/app/strategies/hash"
-import { isStrategyRef, ruleOf } from "@/app/strategies/names"
-import { can } from "@ktrader/db"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
@@ -10,17 +7,18 @@ import { notFound } from "next/navigation"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { botTools } from "@/app/api/bot/tools"
-import { readVersionRuns } from "@/app/api/bots/runs"
+import type { Reply } from "@/app/bot/store"
+import type { VersionRuns } from "@/app/bots/api"
 import { SampleNote } from "@/app/journal/sample-note"
-import { readStrategyResults } from "@/app/strategies/load"
 import { refInPath, versionInPath } from "@/app/strategies/version-path"
+import { NoAnswer } from "@/components/no-answer"
 import {
   StrategyHeader,
   StrategySkeleton,
   StrategyView,
 } from "@/components/views/strategy"
 import { inRequest, requestIdOf } from "@/server/log"
+import { pageReading } from "@/server/pages/ask"
 
 type Props = PageProps<"/strategies/[strategy]">
 
@@ -45,8 +43,15 @@ export default function StrategyPage({ params }: Props) {
 async function Strategy({ params }: Pick<Props, "params">) {
   await connection()
   const ref = refInPath((await params).strategy)
-  const [paper, real] = [await botTools("paper"), await botTools("real")]
-  if (!can(paper.viewer, "practice_bot"))
+  const read = await pageReading("strategy", ref)
+  if (!read.ok)
+    return (
+      <>
+        <StrategyHeader title="Strategy" />
+        <NoAnswer />
+      </>
+    )
+  if (!read.value)
     return (
       <>
         <StrategyHeader title="Strategy" />
@@ -58,21 +63,21 @@ async function Strategy({ params }: Pick<Props, "params">) {
         />
       </>
     )
-  const rule = isStrategyRef(ref) ? await ruleOf(ref, paper) : null
-  const hash = rule && hashOf(rule)
-  if (hash === null) notFound()
-  const requestId = requestIdOf(await headers())
-  const [result] = await readStrategyResults({ paper, real }, { hash })
+  const { sample, result } = read.value
   if (!result) notFound()
+  const requestId = requestIdOf(await headers())
   return (
     <>
-      <SampleNote sample={paper.sample} />
+      <SampleNote sample={sample} />
       <StrategyView
         result={result}
         // Not waited for: it counts every trade of every run.
         runs={inRequest(
           { route: "/strategies", method: "GET", requestId },
-          () => readVersionRuns(paper, result.row.ref)
+          async (): Promise<Reply<VersionRuns>> => {
+            const runs = await pageReading("strategyRuns", result.row.ref)
+            return runs.ok ? runs.value : { ok: false, refusal: "offline" }
+          }
         )}
       />
     </>
