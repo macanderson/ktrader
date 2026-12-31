@@ -1,7 +1,7 @@
 import { JOBS } from "@ktrader/live/jobs/runs"
 import { describe, expect, it } from "vitest"
 
-import { RECORDERS_JOBS, whyNotHere } from "./job-switch"
+import { jobsElsewhere, RECORDERS_JOBS, whyNotHere } from "./job-switch"
 
 const running = (env: Record<string, string>) =>
   JOBS.filter((job) => whyNotHere(job, env) === null)
@@ -16,6 +16,17 @@ describe("KTRADER_JOBS", () => {
       JOBS.filter((job) => !RECORDERS_JOBS.includes(job))
     )
     expect(whyNotHere("record", { KTRADER_JOBS: "on" })).toContain("recorder")
+  })
+
+  it("tells the health check the same on both of our servers, and nothing on Vercel", () => {
+    expect(jobsElsewhere({})).toEqual([])
+    expect(jobsElsewhere({ KTRADER_JOBS: "on" })).toEqual(RECORDERS_JOBS)
+    expect(
+      jobsElsewhere({
+        KTRADER_JOBS: "off",
+        KTRADER_ADDRESS: "http://jobs.ktrader.test:3000",
+      })
+    ).toEqual(RECORDERS_JOBS)
   })
 
   it("keeps every job off for anything else, also for a slip", () => {

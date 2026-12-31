@@ -11,7 +11,7 @@ const WAIT_MS = 45_000
 
 /**
  * Where this deployment answers. Null on a preview, whose jobs are production's own. Our
- * own server asks itself, unless `KTRADER_ADDRESS` names another address of it.
+ * own server asks itself, unless `KTRADER_ADDRESS` names the one that runs the jobs.
  */
 export function ownAddress(
   env: Readonly<Record<string, string | undefined>>
@@ -40,7 +40,8 @@ export async function startJob(
       "no_jobs",
       "The scheduled jobs are switched off here. Set CRON_SECRET, then deploy again."
     )
-  const notHere = whyNotHere(job, env)
+  // Another server decides for itself whether it runs the job.
+  const notHere = env.KTRADER_ADDRESS?.trim() ? null : whyNotHere(job, env)
   if (notHere !== null) return no(409, "not_here", notHere)
   if (address === null)
     return no(

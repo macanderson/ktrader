@@ -21,6 +21,8 @@ const OPEN = [
   "AGENT_TURN_LIMIT_USD",
   "AWS_REGION",
   "BACKEND_URL",
+  // The certificate of an authority, never its key.
+  "DATABASE_CA",
   "DATABASE_POOL_SIZE",
   "E2E_FRONTEND_DIR",
   "JOURNAL_KEEP_DAYS",

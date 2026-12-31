@@ -23,7 +23,7 @@ Those without a secret stand in `/etc/ktrader/web.env`, one `NAME=value` a line,
 | `KTRADER_BALANCER`   | `on` when every request comes through AWS's load balancer. The last `x-forwarded-for` is then the caller. Without it all callers count as one, and one who guesses keys locks out everybody |
 | `KTRADER_MCP_HOST`   | The one host for MCP, such as `mcp.ktrader.app`. It has to begin with `mcp.`. It answers at `/`, `/mcp` and `/api/mcp`, everything else there is 404, and so is `/api/mcp` on other hosts   |
 | `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: Neon's limits                                                                                        |
-| `KTRADER_ADDRESS`    | Where the app asks itself to start a job. Not needed: it is `http://localhost:<PORT>`                                                                                                       |
+| `KTRADER_ADDRESS`    | The server that runs the jobs, for a second one with `KTRADER_JOBS=off`: a job that somebody starts by hand is started there. Not set: itself                                               |
 | `PORT`               | 3000 when not set                                                                                                                                                                           |
 | `AWS_REGION`         | The region of `DOCUMENTS_BUCKET`. Named by the Kalshi check on the settings page too                                                                                                        |
 

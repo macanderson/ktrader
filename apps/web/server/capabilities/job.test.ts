@@ -64,4 +64,14 @@ describe("starting a job", () => {
     }
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it("starts it at the server that runs the jobs when its own are off", async () => {
+    const fetch = fine()
+    const env = { ...OURS, CRON_SECRET: SECRET, KTRADER_JOBS: "off" }
+    expect((await startJob("news", env, fetch)).ok).toBe(true)
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.ktrader.test/api/cron/news",
+      expect.anything()
+    )
+  })
 })
