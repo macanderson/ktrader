@@ -642,15 +642,20 @@ describe("taking turns", () => {
       )
       expect(isBrokenOff).toBe(before === 50)
       vi.setSystemTime(NOW + 10 * MINUTE)
-      await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + HOUR)
+      const lease = () =>
+        takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + HOUR)
+      const held = await lease()
+      // While somebody waits in line, nobody who does not wait gets the lease.
+      let next: Awaited<ReturnType<typeof lease>> = null
+      setTimeout(() => {
+        void held?.release().then(async () => {
+          next = await lease()
+        })
+      }, 3 * MINUTE)
       const { report, asked } = await run({}, { rows: [GOLD] })
+      expect(next).not.toBeNull()
       expect(asked).toEqual([])
       expect(report.did.state).toBe("behind")
-      // Whoever waits writes it into the lease, and then nobody else may take it.
-      const { body } = (await store.read("jobs/leases/kalshi.json"))!
-      expect(JSON.parse(Buffer.from(body).toString())).toMatchObject({
-        wantedUntil: 0,
-      })
     }
   )
 
