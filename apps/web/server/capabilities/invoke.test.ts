@@ -110,6 +110,7 @@ describe("a change", () => {
   })
 
   it("is not open to another account", async () => {
+    const warned = vi.spyOn(console, "warn").mockReturnValue()
     const viewer = { userId: "someone", role: "member" as const }
     const answer = await invoke(
       "bot_start",
@@ -118,6 +119,18 @@ describe("a change", () => {
     )
     expect(answer.ok).toBe(false)
     expect(await isOn()).toBe(false)
+    // A refused change leaves its line, and a refused read none.
+    await invoke("bot_status", { bot: "real" }, { ...asker, viewer })
+    expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+      [
+        expect.objectContaining({
+          event: "request_refused",
+          reason: "not_allowed",
+          account: "someone",
+        }),
+      ]
+    )
+    warned.mockRestore()
   })
 })
 
