@@ -3,10 +3,12 @@
  * own and no handler opens a store, a clock or a connection by itself.
  */
 import { randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
 
 import type { CodingServer } from "@ktrader/agent/sessions"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import { askArxiv } from "@ktrader/feeds/arxiv/search"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
 import { getDeadline, waitUntil } from "@vercel/functions"
@@ -38,6 +40,9 @@ export interface Tools {
   rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
   /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
   history: ReturnType<typeof createMinuteHistories>
+  /** One request to arXiv. Only for `arxiv.ts`, which knows whose turn it is. */
+  arxiv(address: string): Promise<string>
+  wait(ms: number): Promise<unknown>
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
   startJob: typeof startJob
@@ -75,6 +80,8 @@ export function openTools(viewer: Viewer): Tools {
     },
     rest,
     history,
+    arxiv: (address) => askArxiv(address),
+    wait: (ms) => sleep(ms),
     checks: {
       jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
       recorder: deployedRecorderHealth,

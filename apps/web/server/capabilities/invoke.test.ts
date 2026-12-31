@@ -417,6 +417,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    arxiv_search: { search: "all:odds" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

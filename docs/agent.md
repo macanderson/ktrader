@@ -104,6 +104,20 @@ node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On t
 node apps/cli/bin/ktrader.mjs coding_list
 ```
 
+## Research papers
+
+`arxiv_search` (`arxiv.ts` beside `handlers.ts`) finds papers on arXiv through its public API. It answers with
+the description of a paper, never with its text.
+
+- **What arXiv allows** (its [terms](https://info.arxiv.org/help/api/tou.html)): to keep and show the
+  descriptions, and to send one request every three seconds over one connection, for all our servers together.
+  Its PDFs and sources may not be served from ours, so an answer has the address of each paper.
+- **Whose turn it is** stands in `arxiv/turns.json`. A search waits up to 30 seconds for its turn. After a failure
+  nobody asks for a minute, or for as long as arXiv says.
+- **The same search is sent once a day**, because arXiv adds papers once a day and asks for that. The answers of
+  the day are in the same document.
+- The words of a search go to arXiv. The contract tells the model to name nothing private in them.
+
 ## Which model answers
 
 One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
