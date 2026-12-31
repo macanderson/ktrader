@@ -3,6 +3,7 @@ package match
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -256,8 +257,8 @@ func pairGame(p Poly, k Kalshi, all teams) ([]side, string) {
 }
 
 // sameFixture says which of b's teams each of a's teams is. Both teams have to fit, in exactly one order.
-// A team fits by the same short name, or by a name that fits no other team: aTeams and bTeams are all the teams
-// that a's and b's venue list in the league.
+// A team fits by the same short name, or by a name that has no rival: aTeams and bTeams are all the teams that
+// a's and b's venue list in the league.
 func sameFixture(a, b fixture, aTeams, bTeams []string) (bOf [2]int, ok bool) {
 	if a.league != b.league || a.date != b.date {
 		return bOf, false
@@ -266,7 +267,7 @@ func sameFixture(a, b fixture, aTeams, bTeams []string) (bOf [2]int, ok bool) {
 		if strings.EqualFold(a.shorts[i], b.shorts[j]) {
 			return true
 		}
-		return sameName(a.names[i], b.names[j]) && fitsNoOther(a.names[i], b.names[j], bTeams) && fitsNoOther(b.names[j], a.names[i], aTeams)
+		return sameName(a.names[i], b.names[j]) && noRival(a.names[i], b.names[j], bTeams, aTeams) && noRival(b.names[j], a.names[i], aTeams, bTeams)
 	}
 	straight := same(0, 0) && same(1, 1)
 	crossed := same(0, 1) && same(1, 0)
@@ -281,10 +282,13 @@ func sameFixture(a, b fixture, aTeams, bTeams []string) (bOf [2]int, ok bool) {
 
 // otherSchool are words that make another team of a team's name: "Northfield State" is not "Northfield".
 // A nickname has none of them, so a longer name that adds one is another team. "City" and "United" are not in
-// it: one venue writes "Easton" for the other's "Easton City FC". No list knows every such word: what this one
-// misses is fitsNoOther's to find.
+// it, nor is "College": one venue writes "Easton" for the other's "Easton City FC" and "Easton College Owls".
+// No list knows every such word: what this one misses is noRival's to find. What it costs: a team that one
+// venue writes without its "State" ("McNeese" for "McNeese State Cowboys") is paired only by the same short name.
 var otherSchool = map[string]bool{
-	"state": true, "st": true, "tech": true, "am": true, "college": true, "university": true,
+	"state": true, "st": true, "tech": true, "am": true,
+	"north": true, "south": true, "east": true, "west": true, "northeast": true, "southeast": true, "southwest": true,
+	"northeastern": true, "southeastern": true, "southwestern": true,
 	"central": true, "northern": true, "southern": true, "eastern": true, "western": true, "international": true,
 	"atlantic": true, "pacific": true, "coast": true, "valley": true, "poly": true, "christian": true, "baptist": true,
 	"methodist": true, "wesleyan": true, "upstate": true,
@@ -323,20 +327,45 @@ func teamWords(name string) []string {
 	return words(strings.NewReplacer("A&M", "AM", "a&m", "am").Replace(name))
 }
 
-// fitsNoOther reports that `name` of one venue fits no team of the other venue but `fit`. When it fits a second
-// one, which of the two it is would be a guess, and a guess is worse than no row. One case is no guess: a team
-// whose name is a part of `fit`, like "Northfield" beside "Northfield Rovers" for "Northfield Rovers FC". `fit` says more.
-func fitsNoOther(name, fit string, others []string) bool {
-	fitWords := strings.Join(teamWords(fit), " ")
+// fit says how well two names fit: 0 for not at all (sameName). More shared words fit better, and of two fits
+// with as many words the one in which the shorter name leads the longer: a school and then its nickname.
+// So "Northfield" fits "Northfield Owls" better than "Port Northfield Gulls".
+func fit(a, b string) int {
+	if !sameName(a, b) {
+		return 0
+	}
+	short, long := teamWords(a), teamWords(b)
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	n := 2 * len(short)
+	if slices.Equal(short, long[:len(short)]) {
+		n++
+	}
+	return n
+}
+
+// noRival reports that `name` of one venue is `to` of the other and nobody else there. A rival is a team among
+// `others`, the teams of `to`'s venue, that fits `name` at least as well as `to` does and has no better fit of
+// its own among `mine`, the teams of `name`'s venue. With a rival, which of the two `name` is would be a guess,
+// and a guess is worse than no row.
+//
+// Not a rival: the same team written twice ("Northfield Owls" and "Northfield Owls (W)"), and a team that
+// `mine` names more exactly: "Northfield-Marlow Hawks" is no rival for "Northfield" when `mine` has "Northfield-Marlow".
+func noRival(name, to string, others, mine []string) bool {
+	have := fit(name, to)
 	for _, other := range others {
-		otherWords := teamWords(other)
-		if strings.Join(otherWords, " ") == fitWords || !sameName(name, other) {
+		f := fit(name, other)
+		if f == 0 || f < have || (f == have && sameName(other, to)) {
 			continue
 		}
-		if len(otherWords) < len(teamWords(fit)) && sameName(other, fit) && len(otherWords) < len(teamWords(name)) {
-			continue
+		best := 0
+		for _, m := range mine {
+			best = max(best, fit(m, other))
 		}
-		return false
+		if f >= best {
+			return false
+		}
 	}
 	return true
 }

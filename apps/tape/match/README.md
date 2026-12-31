@@ -31,7 +31,8 @@ No rule names a Kalshi series: they read titles, rules, strikes and the event's 
 
 A game's teams fit by the same short name, or by a name: Polymarket writes "Northfield Owls" where Kalshi writes
 "Northfield". A name ties nothing when the longer one adds a word that makes another school (`otherSchool` in
-`game.go`: "Northfield State Bears"), or when it fits two teams that the other venue lists in that league.
+`game.go`: "Northfield State Bears"), or when it has a rival (`noRival`): a second team that the other venue
+lists in that league, on whatever day, and that fits as well.
 
 Of Kalshi's list only markets that can still trade are read (`kalshiOver` in `lists.go`): an open event nests
 its decided markets too.
@@ -104,5 +105,5 @@ and the share are data of the venues: they stay out of this repository.
 - A level pairs only when both venues settle at the same moment. Daily levels settle hours apart and are no twins.
 - The never list errs to the side of keeping out: a film with a war in its name stays out too. It is a list of
   words and cannot know every one: among the candidates the model's own `blocked` is the last guard.
-- A team's name that fits two teams of the other venue ties nothing, so such a game is paired only by the same
-  short names.
+- A team's name that fits two teams of the other venue ties nothing, and neither does a name that one venue
+  writes without its "State". Such a game is paired only by the same short names.

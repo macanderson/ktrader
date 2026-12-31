@@ -409,8 +409,33 @@ func TestATeamNameThatFitsTwoTeamsOfTheOtherVenueTiesNothing(t *testing.T) {
 		t.Fatalf("two teams of that name: rows %v, %d wait", sides(result.Rows), len(result.Waiting))
 	}
 	// The same short names still tie the game, whatever the names say.
-	game.Slug = "cbb-nof-eas-2027-01-04"
-	if rows := run(t, []Poly{game, other}, kalshis).Rows; len(rows) != 2 {
+	short := game
+	short.Slug = "cbb-nof-eas-2027-01-04"
+	if rows := run(t, []Poly{short, other}, kalshis).Rows; len(rows) != 2 {
 		t.Fatalf("the same short names: rows %v", sides(rows))
+	}
+
+	// Not every other team with the name in it is a rival.
+	// A school comes before its nickname, so "Port Northfield Gulls" fits "Northfield" worse than "Northfield Upland Bears" does.
+	port := collegePoly("0xp", "cbb-ptnf-marl-2027-01-07", "Port Northfield Gulls", "Marlow Lions")
+	// The same team written twice is one team.
+	twice := collegePoly("0xt", "cbb-nfup-marl-2027-01-09", "Northfield Upland Bears (W)", "Marlow Lions")
+	if rows := run(t, []Poly{game, port, twice}, kalshis).Rows; len(rows) != 2 {
+		t.Fatalf("a worse fit and the same team twice: rows %v", sides(rows))
+	}
+	// A team that Kalshi names more exactly is that team, and no rival for "Northfield".
+	exact := collegeGame("Northfield-Marlow vs Quill", "NFM vs QUI (Jan 7)", "KXC-27JAN07NFMQUI", "Northfield-Marlow", "Quill")
+	hawks := collegePoly("0xh", "cbb-nfma-qll-2027-01-07", "Northfield-Marlow Hawks", "Quill Herons")
+	hawks.End = at("2027-01-07T23:00:00Z")
+	want := []string{
+		"0xg-home KXC-27JAN04NOFEAS-0 yes", "0xg-away KXC-27JAN04NOFEAS-1 yes",
+		"0xh-home KXC-27JAN07NFMQUI-0 yes", "0xh-away KXC-27JAN07NFMQUI-1 yes",
+	}
+	if got := sides(run(t, []Poly{game, hawks}, append(kalshis, exact...)).Rows); !equal(got, want) {
+		t.Fatalf("a team that Kalshi names more exactly: rows %v, want %v", got, want)
+	}
+	// Without Kalshi's own name for it, the Hawks could be Kalshi's "Northfield", and nothing is guessed.
+	if rows := run(t, []Poly{game, hawks}, kalshis).Rows; len(rows) != 0 {
+		t.Fatalf("two teams that lead with the name: rows %v", sides(rows))
 	}
 }
