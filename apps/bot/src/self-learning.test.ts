@@ -78,6 +78,7 @@ function botAt(start: number, soFar: Partial<LearnedSoFar>) {
             state: "up_to_date",
             problem: null,
             moved,
+            daysRead: 0,
             ...end,
           }
           hearEnd({ report, detail })
@@ -454,6 +455,14 @@ describe("a turn that goes wrong", () => {
       detail: "the report",
     }
     expect(bot.lines).toEqual([line, line])
+  })
+
+  it("goes on soon, and complains about nothing, after a turn that only read days of the index", async () => {
+    const bot = await late()
+    bot.turn().finish({ state: "behind", daysRead: 3 })
+    await bot.pass(PAUSE_MS + MINUTE)
+    expect(bot.turns).toHaveLength(2)
+    expect(bot.lines).toEqual([])
   })
 
   it("does not hurry when a whole turn was not enough for anything", async () => {

@@ -49,7 +49,10 @@ const MINUTES_KEPT = 2 * HISTORY_MINUTES
 export interface CoinPrice {
   /** Late and repeated readings are fine. False when this one adds nothing. */
   add(tick: IndexTick): boolean
-  /** Adds a longer history, oldest first. Minutes seen here are kept if they ended later or were measured by official readings. */
+  /**
+   * Adds a longer history, oldest first. Minutes held from before its first one or after its last one
+   * are kept. In between it decides which there are, and one measured by official readings keeps that measure.
+   */
   addHistory(closes: readonly MinuteClose[]): void
   /** Forgets our own estimates, because the clock that dated them was wrong. Finished minutes stay, but for those that the next reading finds in the future. */
   dropEstimates(): void
@@ -233,20 +236,29 @@ export function createCoinPrice(
       const closes = history.filter(({ ts }) =>
         isTradingMinute(tradingHours, ts)
       )
-      const last = closes.at(-1)
-      if (!last) return
+      const [first, last] = [closes[0], closes.at(-1)]
+      if (!first || !last) return
       // An exchange only knows how a minute ended. What was measured here says more.
       const measured = new Map(
         minutes
           .filter(({ moved }) => moved !== undefined)
           .map((minute) => [minute.ts, minute])
       )
-      minutes = [
+      const covered = [
         ...closes.map(
           (minute) => measured.get(minute.ts) ?? measure(minute.ts) ?? minute
         ),
         ...minutes.filter(({ ts }) => ts > last.ts),
       ]
+      // A source that fails partway makes a read shorter. The minutes it does not reach back to stay:
+      // without them there can be too few for a forecast with a night's numbers.
+      minutes = [
+        ...minutes.filter(({ ts }) => ts < first.ts),
+        ...covered,
+      ].slice(
+        // The cap drops the oldest of those, never a minute of the read.
+        -Math.max(MINUTES_KEPT, covered.length)
+      )
       volatility = forecastFrom(minutes) ?? volatility
       // A minute that nobody watched is still known by its last price on one exchange.
       for (const { ts, close: value } of closes.slice(-MINUTES_OF_READINGS))
