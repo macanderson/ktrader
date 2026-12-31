@@ -80,7 +80,7 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
     "bot-trading",
     ["/", "/markets", "/markets/btc-updown-15?practice", "/strategies"],
   ],
-  ["bot-running", ["/bot?side=paper", "/bot", "/bots", "/shepherd"]],
+  ["bot-running", ["/bot?side=paper", "/bot", "/bots"]],
   ["bot-strategies", ["/strategies", "/strategies/learned-odds@2"]],
   [
     null,

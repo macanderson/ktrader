@@ -170,6 +170,7 @@ describe("a test that reads outside its package", () => {
       "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
       "apps/recorder/src/shift/reads-only.test.ts",
+      "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
