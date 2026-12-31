@@ -386,8 +386,13 @@ describe("the chain of the signal log", () => {
 
   it("takes the end of an order with and without its times, and finds a changed one", () => {
     const old = {
-      ...{ kind: "order", ts: 5_000, signal: 1, clientId: "r-1" },
-      ...{ status: "filled", filledQty: 100, error: null },
+      kind: "order",
+      ts: 5_000,
+      signal: 1,
+      clientId: "r-1",
+      status: "filled",
+      filledQty: 100,
+      error: null,
     } as const
     const times = { indexTs: 1, indexHeardTs: 2, sentTs: 3, answeredTs: 4 }
     const first = chainSignal(NO_SIGNALS, old)
