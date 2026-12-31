@@ -28,7 +28,16 @@ import {
   jsonDocument,
   type Viewer,
 } from "@ktrader/db"
-import { isCount, isId, isMoment, listOf, shape } from "@ktrader/db/check"
+import {
+  isAmount,
+  isCount,
+  isId,
+  isInteger,
+  isMoment,
+  isText,
+  listOf,
+  shape,
+} from "@ktrader/db/check"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import {
@@ -42,7 +51,6 @@ import {
 } from "./bars"
 import { dayOfClose } from "./jobs/saved-days"
 import { type QuietTimes, readQuietTimes } from "./news-days"
-import { isDayTally } from "./track"
 import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
@@ -84,6 +92,21 @@ export interface StrategiesRecord {
 export interface Saved extends StrategiesRecord {
   calculation: number
 }
+
+/** What `tallyDays` makes of a day. Three documents hold such days. */
+export const isDayTally = shape<DayTally>({
+  day: isText,
+  trades: isCount,
+  markets: isCount,
+  wins: isCount,
+  losses: isCount,
+  qty: isCount,
+  squares: isAmount,
+  worstLoss: isAmount,
+  paid: isAmount,
+  fees: isAmount,
+  pnl: isInteger,
+})
 
 const isSaved = shape<Saved>({
   calculation: isCount,

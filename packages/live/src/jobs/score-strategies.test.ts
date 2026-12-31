@@ -8,10 +8,9 @@ import { memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
-import { readScores, scoresDocument } from "../scores"
+import { readScores, SCORING, scoresDocument } from "../scores"
 import type { StrategyScore } from "../scores"
 import { takeLease } from "./lease"
-import { SCORING } from "./score-days"
 import {
   runScoreStrategies,
   SCORE_LEASE,

@@ -40,6 +40,8 @@ export interface TrackLine extends TradedDay {
   test: KnownTest | null
   /** The K Profit Score of the night before. Null for a line that was written later, and without a score. */
   profit: number | null
+  /** By which way of scoring `profit` was made (`SCORING` in `@ktrader/live/scores`). Missing without a score, and in a line from before this was written down. */
+  scoring?: number
 }
 
 /** Tells a line from every other one. */

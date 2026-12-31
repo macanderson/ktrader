@@ -34,6 +34,8 @@ const ODDS = { kind: "edge", minEdge: 1, odds: "model" } as const
 const EVERY_TURN: Rule = { ...EVERY_MINUTE, entry: ODDS }
 const turns = (changes: Partial<Rule>): Rule => ({ ...EVERY_TURN, ...changes })
 const ONCE = ruleWith({ entry: ODDS })
+/** Bids for so short a time that no bar ends before it is over: no bid ever trades here. */
+const BIDS = turns({ order: { kind: "take", maxSlippage: 10, bidFirst: 5 } })
 const PERCENT = { sizing: { kind: "percent", percent: 2 } } as const
 
 /** Markets of one day whose price walks at random, with odds that know a little of the result. */
@@ -229,7 +231,7 @@ describe("a day that is traded again in an account of another size", () => {
     ["buys once in each market", { rules: [ONCE], offer: 40 }],
     [
       "pauses after a buy",
-      { rules: [turns({ maxEntries: 3, cooldown: 180 })], offer: 40 },
+      { rules: [turns({ maxEntries: 3, cooldown: 180 })], offer: 30 },
     ],
     [
       "bids before it buys",
@@ -242,6 +244,10 @@ describe("a day that is traded again in an account of another size", () => {
         ],
         offer: 60,
       },
+    ],
+    [
+      "has two strategies that bid before they buy, and the second finds what the first leaves",
+      { rules: [BIDS, BIDS], offer: 60 },
     ],
     [
       "sells before the result",
@@ -281,6 +287,20 @@ describe("a day that is traded again in an account of another size", () => {
         ...where,
         isClose: true,
       })
+    }
+  })
+
+  // The largest error there is: an order that only this account sends starts a pause that the test
+  // never had, and nobody knows what the rule would have asked for after it.
+  it("is off by an eighth at most on a day of a rule that pauses, and by 3% on average, whatever the books offer", () => {
+    for (const offer of [20, 30, 40, 50, 60, 80, 120]) {
+      const rules = [turns({ maxEntries: 3, cooldown: 180 })]
+      const off = both({ rules, offer }, ACCOUNTS.slice(2)).map(
+        ({ again, really }) => (again - really) / Math.abs(really)
+      )
+      expect(Math.max(...off.map(Math.abs))).toBeLessThan(1 / 8)
+      const mean = off.reduce((sum, one) => sum + one, 0) / off.length
+      expect(Math.abs(mean)).toBeLessThan(0.03)
     }
   })
 })

@@ -218,16 +218,41 @@ describe("what an order took from a book", () => {
     ])
   })
 
-  it("no longer counts once the best price was another one, better or worse", () => {
-    const second = (other: number) => (bar: number) => (bar === 3 ? other : 50)
-    for (const other of [49, 51])
-      expect(boughtAt(second(other))).toEqual([
-        [60, 10],
-        [120, 10],
-        [180, 5],
-        [240, 10],
-        [300, 10],
-      ])
+  /** Another price for one minute, from the fourth on, and 50¢ in all others. */
+  const left = (other: number) => (bar: number) => (bar === 3 ? other : 50)
+
+  it("no longer counts once the best price was a worse one", () => {
+    expect(boughtAt(left(51))).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 5],
+      [240, 10],
+      [300, 10],
+    ])
+  })
+
+  it("stays gone behind a better price, which has contracts of its own", () => {
+    expect(boughtAt(left(49))).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 5],
+      [240, 10],
+    ])
+  })
+
+  it("is gone at the worse of two prices that take turns, and never at the better one", () => {
+    // 50¢ and 49¢, minute by minute. The book shows 50¢ all the time, and 49¢ is a new price each time.
+    const prices = market(at((bar) => (bar % 2 === 0 ? 50 : 49)))
+    const { orders } = play([turns({ maxEntries: 7 })], wants(10, 25), [prices])
+    expect(orders.map(([, second, , qty]) => [second, qty])).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 10],
+      [240, 10],
+      [300, 5],
+      [360, 10],
+      [480, 10],
+    ])
   })
 
   it("is missing from what the next look shows, however much that is", () => {
@@ -320,6 +345,40 @@ describe("an order that is held to the book", () => {
         ["yes", 10],
         ["yes", 10],
       ])
+    })
+
+    it("buys what the others left of the look by then", () => {
+      // Bids take nothing, so each turn can still have its 20 of the 25. The third one finds none.
+      const settings = wants(20, 25)
+      const { orders, account, days } = play([bids, bids, bids], settings, [
+        dips(false),
+      ])
+      expect(orders).toEqual([
+        [0, 60, "yes", 20],
+        [1, 60, "yes", 20],
+        [2, 60, "yes", 20],
+        [0, 120.25, "yes", 20],
+        [1, 120.25, "yes", 5],
+      ])
+      // The third one had the money. No order of it bought anything, so it is in no count.
+      expect(account).toMatchObject({ orders: 2, cutToBook: 1 })
+      expect(account).toMatchObject({ skipped: 0, unstaked: 0, trimmed: 0 })
+      const { start } = settings
+      expect(days.again(0, start)).toBe(account.end - start)
+    })
+
+    it("buys together no more than the look in an account of another size", () => {
+      const start = 100 * DOLLAR
+      const sizing = { kind: "percent", percent: 5 } as const
+      const settings = { ...wants(1, 25, { sizing }), start }
+      const { orders, days } = play([bids, bids], settings, [dips(false)])
+      expect(orders).toHaveLength(4)
+      // Every contract makes 48.25¢ after its fee of 1.75¢. The second one finds what the first one leaves.
+      for (const scale of [2, 10, 1_000, 1e6])
+        expect(days.again(0, scale * start) / DOLLAR).toBeCloseTo(
+          25 * 0.4825,
+          2
+        )
     })
   })
 

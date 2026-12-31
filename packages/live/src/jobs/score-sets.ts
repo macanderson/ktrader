@@ -33,7 +33,12 @@ import { updateDocument } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
-import { type SetScore, type SetScorePart, setScoresDocument } from "../scores"
+import {
+  SET_SCORING,
+  type SetScore,
+  type SetScorePart,
+  setScoresDocument,
+} from "../scores"
 import { sentenceOf } from "./learn"
 import {
   isDue,
@@ -44,9 +49,6 @@ import {
   type Testable,
   testableHours,
 } from "./score-days"
-
-/** Raise this when the same days would give a set other results than before. `SCORING` is that of a strategy by itself. */
-export const SET_SCORING = 3
 
 const DAY = 86_400_000
 /**
@@ -104,6 +106,8 @@ export const SCORED_SETS: readonly ScoredSet[] = setsOf(BEST_SETUPS)
 export interface DueSet {
   key: string
   name: string
+  /** Whether it has a test of an older `SET_SCORING`. */
+  isOutdated: boolean
   parts: readonly (ScoredSetPart & SeenDataset)[]
 }
 
@@ -134,8 +138,11 @@ export async function dueSets(
           ? { ...part, manifest: read.manifest, seenTs: read.seenTs }
           : []
       })
+      const key = keyOfSet(set)
+      const { scoring = SET_SCORING } = lines[key] ?? {}
+      const isOutdated = scoring !== SET_SCORING
       return parts.length === set.parts.length
-        ? { key: keyOfSet(set), name: set.name, parts }
+        ? { key, name: set.name, isOutdated, parts }
         : []
     })
     .filter(({ key, parts }) =>

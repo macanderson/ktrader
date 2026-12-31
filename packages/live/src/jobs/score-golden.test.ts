@@ -27,10 +27,10 @@ import { expect, it } from "vitest"
 import {
   readScores,
   readSetScores,
+  SCORING,
   type SetScore,
   type StrategyScore,
 } from "../scores"
-import { SCORING } from "./score-days"
 import { keyOfSet, SCORED_SETS, type ScoredSet } from "./score-sets"
 import {
   runScoreStrategies,

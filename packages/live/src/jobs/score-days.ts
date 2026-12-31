@@ -9,8 +9,7 @@ import { backtestProblem, marketsFor } from "@ktrader/core/sim/backtest"
 import type { DatasetManifest, DatasetShard, DocumentStore } from "@ktrader/db"
 import { readShard, unpackBars } from "@ktrader/db"
 
-/** Raise this when the same days would give a strategy other results than before. */
-export const SCORING = 2
+import { SCORING } from "../scores"
 
 const DAY = 86_400_000
 const STOOD_STILL_MS = 3_600_000

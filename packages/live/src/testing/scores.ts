@@ -4,7 +4,7 @@ import { DOLLAR } from "@ktrader/core/units"
 import { updateDocument } from "@ktrader/db"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 
-import { scoresDocument, type StrategyScore } from "../scores"
+import { SCORING, scoresDocument, type StrategyScore } from "../scores"
 
 const DAY = 86_400_000
 const START = 100 * DOLLAR
@@ -32,7 +32,7 @@ export function sampleScore(
 ): StrategyScore {
   const about = {
     parts: [{ hash, share: 1 }],
-    ...{ testedTs: through, version: "1", scoring: 1 },
+    ...{ testedTs: through, version: "1", scoring: SCORING },
     ...{ from: through - 60 * DAY, through },
   }
   if (profit === null)

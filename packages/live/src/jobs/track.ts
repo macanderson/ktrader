@@ -7,7 +7,8 @@
  * shown is written once and stays: it is by the days before that day, so it is the same
  * whether the line is written that evening or a month later. It waits until the test has
  * been through all of those days (`isReadUpTo`). Only a line that is written on its own day
- * also gets the K Profit Score, because the scores of earlier nights are not kept.
+ * also gets the K Profit Score, because the scores of earlier nights are not kept. One of an
+ * older way of scoring (`../scores.ts`) gives way to the new one, as soon as that is there.
  *
  * It is about the two bots from before the list of bots (`@ktrader/core/bots/list`), which
  * the pages show. Another paper bot can trade the same strategy on the same market at the
@@ -36,7 +37,7 @@ import {
 } from "@ktrader/db"
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 
-import { readScores } from "../scores"
+import { readScores, SCORING } from "../scores"
 import { monthOf, trackDocument, trackMonths } from "../track"
 import { readVersionTests, type VersionTest } from "../version-tests"
 import { DATASETS } from "./history"
@@ -107,7 +108,7 @@ export async function runTrack(
         (saved, isDamaged) => {
           const lines = linesOf(saved?.lines ?? [], fresh, (day) => ({
             test: known.before(day),
-            profit: day.live.day === today ? known.profitOf(day) : null,
+            ...(day.live.day === today ? known.scoreOf(day) : { profit: null }),
           }))
           now.lines = lines.length
           now.isNew =
@@ -127,27 +128,35 @@ export async function runTrack(
 
 /**
  * The lines of a month after this run. What was read takes the place of what was saved, and
- * a test that was written down stays. Always in the same order, so that a run without news
- * writes nothing.
+ * a test that was written down stays, and so does a score that was made as today's are. Always
+ * in the same order, so that a run without news writes nothing.
  */
 function linesOf(
   saved: readonly TrackLine[],
   fresh: readonly TradedDay[],
-  test: (day: TradedDay) => Pick<TrackLine, "test" | "profit">
+  test: (day: TradedDay) => Pick<TrackLine, "test"> & Scored
 ): TrackLine[] {
   const before = new Map(saved.map((line) => [trackKey(line), line]))
   const lines = new Map<string, TrackLine>()
   for (const day of fresh) {
     const old = before.get(trackKey(day))
     const now = test(day)
+    const { profit, scoring } = scoreOf(old, now)
     lines.set(trackKey(day), {
       ...day,
       test: old?.test ?? now.test,
-      profit: old?.profit ?? now.profit,
+      profit,
+      ...(scoring !== undefined && { scoring }),
     })
   }
   return [...lines].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, line]) => line)
 }
+
+type Scored = Pick<TrackLine, "profit" | "scoring">
+
+/** The score of a line. Without a new one an older one stays where it is, and `readTrack` leaves it out. */
+const scoreOf = (old: Scored | undefined, now: Scored): Scored =>
+  old && (old.scoring === SCORING || now.profit === null) ? old : now
 
 /** What each bot made, every day of it. */
 async function readBots(
@@ -205,7 +214,7 @@ const isReadUpTo = ({ through }: VersionTest, day: string): boolean =>
 interface Tests {
   /** By the days before that one. Null without any, and while the test has not been through all of them. */
   before: (part: TradedDay) => KnownTest | null
-  profitOf: (part: TradedDay) => number | null
+  scoreOf: (part: TradedDay) => Scored
 }
 
 /** What the tests of the traded strategies had shown, on the series that they were traded on. */
@@ -235,7 +244,11 @@ async function readTests(
       const test = testOn(strategy, series)
       return test && isReadUpTo(test, day) ? testBefore(test.days, day) : null
     },
-    profitOf: ({ strategy, series }) =>
-      profits.get(key(strategy, series)) ?? null,
+    scoreOf({ strategy, series }) {
+      const profit = profits.get(key(strategy, series))
+      return profit === undefined
+        ? { profit: null }
+        : { profit, scoring: SCORING }
+    },
   }
 }

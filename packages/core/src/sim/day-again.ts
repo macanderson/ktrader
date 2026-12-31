@@ -198,6 +198,15 @@ export function tradeDay(
     )
   }
 
+  /** What the orders of others leave of the look of a turn by the time that it buys what its bid left. No bound for any other order. */
+  const leftFor = (order: number, ask: number): Qty => {
+    const takers = orders.ahead[order] ?? null
+    const offer = asks.offer[ask] ?? null
+    return takers === null || offer === null
+      ? Infinity
+      : leftOf({ offer, takers }, (taker) => sizes[taker] ?? 0)
+  }
+
   /** Counts an order as one of the buys that the rule may make there. */
   const enter = (ask: number, { seat }: Spot): void => {
     entries[seat] = (entries[seat] ?? 0) + 1
@@ -218,7 +227,7 @@ export function tradeDay(
     }
     if (!(qty > 0)) return
     const all = outAt(contract)
-    const { goes, cut } = letOut(
+    const allowed = letOut(
       { book, price, qty },
       {
         own: mine,
@@ -231,10 +240,15 @@ export function tradeDay(
       },
       bounds
     )
-    if (goes === 0) {
-      isBelow ||= cut !== null && bounds.minTrade > 0
+    if (allowed.goes === 0) {
+      isBelow ||= allowed.cut !== null && bounds.minTrade > 0
       return
     }
+    const goes = Math.min(
+      allowed.goes,
+      ask === null ? Infinity : leftFor(at, ask)
+    )
+    if (goes === 0) return
     sizes[at] = goes
     if (ask === null) return
     const one = { book, price, qty: goes, filledQty: 0, at, seat: spot.seat }

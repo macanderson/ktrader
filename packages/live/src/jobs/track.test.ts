@@ -3,7 +3,12 @@ import { planFor } from "@ktrader/core"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
-import { deletePaperRun, type DocumentStore, saveBotHistory } from "@ktrader/db"
+import {
+  deletePaperRun,
+  type DocumentStore,
+  saveBotHistory,
+  updateDocument,
+} from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { outcomes } from "@ktrader/db/schema"
 import {
@@ -14,6 +19,7 @@ import { fill, outcome, run } from "@ktrader/db/testing/samples"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { systemClock } from "../clock"
+import { SCORING, scoresDocument } from "../scores"
 import { writeSampleScores } from "../testing/scores"
 import { sampleDays, saveStrategies } from "../testing/strategies"
 import { readTrack, trackDocument, trackMonths } from "../track"
@@ -188,6 +194,56 @@ describe("the track job", () => {
     expect(await desk.lines()).toMatchObject([
       { test: { trades: expect.any(Number) as number }, profit: 44 },
     ])
+  })
+
+  it("shows no score of an older way of scoring, and puts the new one in its place", async () => {
+    const desk = deskOf("rescored")
+    /** What is written down, with what nobody reads. */
+    const kept = async () => {
+      const { value } = await trackDocument(desk.viewer, "2026-12").load(
+        desk.store
+      )
+      return value?.lines.map(({ profit, scoring }) => [profit, scoring])
+    }
+    await desk.tested(10)
+    await desk.trade("p9", "paper", [
+      { ticker: "KXBTC15M-RESCORED-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    await desk.look()
+    expect(await kept()).toEqual([[44, SCORING]])
+    // As it was before the scoring changed, and from before a line named its scoring.
+    for (const scoring of [SCORING - 1, undefined]) {
+      await updateDocument(
+        desk.store,
+        trackDocument(desk.viewer, "2026-12"),
+        (saved) => ({
+          lines: (saved?.lines ?? []).map((line) => ({
+            ...line,
+            ...{ profit: 90, scoring },
+          })),
+        })
+      )
+      await updateDocument(
+        desk.store,
+        scoresDocument(desk.viewer, "btc-15m"),
+        (saved) => ({
+          strategies: Object.fromEntries(
+            Object.entries(saved?.strategies ?? {}).map(([hash, line]) => [
+              hash,
+              { ...line, scoring: SCORING - 1 },
+            ])
+          ),
+        })
+      )
+      expect(await desk.lines()).toMatchObject([{ profit: null }])
+      // Until the strategy is tested again nothing takes its place, and nothing is written.
+      expect((await desk.look()).did.written).toEqual([])
+      expect(await kept()).toEqual([[90, scoring]])
+      await desk.tested(10)
+      expect((await desk.look()).did.written).toEqual(["2026-12"])
+      expect(await kept()).toEqual([[44, SCORING]])
+      expect(await desk.lines()).toMatchObject([{ profit: 44 }])
+    }
   })
 
   it("leaves out a run that was deleted, at once and then for good", async () => {

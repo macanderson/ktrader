@@ -31,7 +31,7 @@ import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { NIGHT_LATE_MS, NIGHT_LEFT_MS } from "../nights"
 import type { OwnerNews } from "../owner-news"
-import { readScores, readSetScores } from "../scores"
+import { scoresDocument, setScoresDocument } from "../scores"
 import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
 import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
@@ -184,8 +184,9 @@ async function staleScores(
   const known = new Set(STRATEGY_VERSIONS.map(({ hash }) => hash))
   const stale = await Promise.all(
     manifests.map(async ({ info }) => {
-      const record = await readScores(store, viewer, info.id)
-      const isBehind = Object.values(record?.strategies ?? {}).some(
+      // All lines count, also those of an older way of scoring: they wait for their test.
+      const { value } = await scoresDocument(viewer, info.id).load(store)
+      const isBehind = Object.values(value?.strategies ?? {}).some(
         ({ parts, through }) =>
           parts.every(({ hash }) => known.has(hash)) &&
           info.to - through > SCORES_LATE_MS
@@ -204,8 +205,8 @@ async function hasStaleSet(
   now: number
 ): Promise<boolean> {
   const newest = new Map(manifests.map(({ info }) => [info.id, info.version]))
-  const record = await readSetScores(store, viewer)
-  return Object.values(record?.sets ?? {}).some(
+  const { value } = await setScoresDocument(viewer).load(store)
+  return Object.values(value?.sets ?? {}).some(
     ({ testedTs, versions }) =>
       now - testedTs > SCORES_LATE_MS &&
       Object.entries(versions).some(([id, tested]) => newest.get(id) !== tested)

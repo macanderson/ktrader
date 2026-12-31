@@ -15,9 +15,13 @@
  * (`docs/jobs.md`, "The underlying-values job"), so what is saved there or missing can
  * change nothing that a bot does. The same walk shows it.
  *
+ * It also shows that no bot reads the nightly scores or the track that is written beside
+ * them. After a change of the scoring all scores are made again, and for some hours there are
+ * none: the stakes and the trust of a run stay as they are.
+ *
  * Letting a bot read the watch is a decision of the owner. Record it first
  * (`node scripts/adr.mjs new "Title"`), then change `WATCH` here in the same pull
- * request. The same goes for `SAVED_PRICES`.
+ * request. The same goes for `SAVED_PRICES` and `SCORES`.
  */
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -72,6 +76,19 @@ const SAVED_PRICES = [
 ]
 /** The job that saves them. It shows that this walk can find them. */
 const SAVES_THE_PRICES = ["apps/web/app/api/cron/underlying-values/route.ts"]
+
+/** The code that makes, saves and reads the nightly scores and the track. */
+const SCORES = [
+  /^packages\/live\/src\/scores\.ts$/,
+  /^packages\/live\/src\/track\.ts$/,
+  /^packages\/live\/src\/jobs\/score-[a-z]+\.ts$/,
+  /^packages\/live\/src\/jobs\/track\.ts$/,
+]
+/** The jobs that make them. They show that this walk can find them. */
+const MAKES_THE_SCORES = [
+  "apps/web/app/api/cron/scores/route.ts",
+  "apps/web/app/api/cron/track/route.ts",
+]
 
 const CODE = /\.[cm]?[jt]sx?$/
 /** Files that only tests load. No process of the bot starts from one. */
@@ -224,6 +241,16 @@ describe("what the bot loads", () => {
       "The saved prices of the underlyings are for studies, and no bot reads them. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
     )
   })
+
+  it("has nothing of the nightly scores in it", () => {
+    assert.deepEqual(
+      loaded
+        .filter((path) => SCORES.some((part) => part.test(path)))
+        .map((path) => wayTo(bot.cameFrom, path)),
+      [],
+      "No bot goes by the nightly scores: they are missing for hours after a change of the scoring. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
+    )
+  })
 })
 
 describe("the walk of this check", () => {
@@ -233,6 +260,15 @@ describe("the walk of this check", () => {
       assert.ok(
         reached.some((path) => part.test(path)),
         `${SAVES_THE_PRICES.join(", ")} does not lead to ${part} any more. Bring SAVED_PRICES and SAVES_THE_PRICES in .github/checks/bot-imports.test.mjs up to date.`
+      )
+  })
+
+  it("finds the nightly scores from the jobs that make them", () => {
+    const reached = [...loadedBy(MAKES_THE_SCORES).cameFrom.keys()]
+    for (const part of SCORES)
+      assert.ok(
+        reached.some((path) => part.test(path)),
+        `${MAKES_THE_SCORES.join(", ")} do not lead to ${part} any more. Bring SCORES and MAKES_THE_SCORES in .github/checks/bot-imports.test.mjs up to date.`
       )
   })
 

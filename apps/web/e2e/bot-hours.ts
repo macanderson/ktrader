@@ -27,7 +27,7 @@ import {
   formatMarket,
   nextEvents,
 } from "@ktrader/kalshi/tickers"
-import { scoresDocument } from "@ktrader/live/scores"
+import { SCORING, scoresDocument } from "@ktrader/live/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
 import { type SetLeg, strategyOf } from "../app/bot/plan-set"
@@ -164,7 +164,11 @@ export async function writeHourlyResults(
     strategies: {
       [hash]: {
         parts: [{ hash, share: 1 }],
-        ...{ testedTs: BOT_SAMPLE_NOW - 2 * HOUR, version: "1", scoring: 1 },
+        ...{
+          testedTs: BOT_SAMPLE_NOW - 2 * HOUR,
+          version: "1",
+          scoring: SCORING,
+        },
         ...{ from: through - 60 * DAY, through, days: 60 },
         stats: {
           ...{ trades: 840, markets: 840, days: 60, net: 34, margin: 41 },
