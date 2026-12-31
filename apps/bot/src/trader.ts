@@ -1999,7 +1999,7 @@ export class Trader {
     if (account === before) return
     draft.account = account
     const runId = this.runOf(draft, clientId)
-    if (runId === null) this.credit(look, before, [])
+    if (runId === null) this.credit(look, before, fill.ts, [])
     else {
       const result = before.results[ticker]
       // In a run of several strategies each one is measured by itself.
@@ -2038,7 +2038,7 @@ export class Trader {
           held,
           boughtOn(draft, ticker)
         )
-      this.credit(look, before, [gain], change)
+      this.credit(look, before, fill.ts, [gain], change)
     }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
@@ -2093,10 +2093,13 @@ export class Trader {
   /**
    * Shares out what the account has just booked. A run that has ended gets its part
    * in its row. For the run on duty it is noted how much of it is not its own.
+   *
+   * @param ts When the trade or the result was.
    */
   private credit(
     look: Look,
     before: Account,
+    ts: number,
     gains: readonly RunGain[],
     change?: OwnChange
   ): void {
@@ -2104,14 +2107,8 @@ export class Trader {
     // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
     if (draft.mode !== "paper") {
       const own = gains.reduce((sum, { pnl }) => sum + pnl, 0)
-      const byHand = totalPnl(draft.account) - totalPnl(before) - own
-      if (byHand !== 0)
-        draft.account = withoutHandProfit(
-          draft.account,
-          before.peak,
-          byHand,
-          now
-        )
+      if (totalPnl(draft.account) - totalPnl(before) !== own)
+        draft.account = withoutHandProfit(draft.account, before, own, ts)
     }
     const { run, account } = draft
     draft.lossBase = followMoney(draft.lossBase, before, account, now, change)
@@ -2554,12 +2551,13 @@ export class Trader {
       )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       const change = ownChange(draft.shares, shares, ticker)
+      const own = heldByBot(draft.shares, ticker)
       draft.shares = shares
       draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
-      this.credit(look, before, gains, change)
+      this.credit(look, before, ts, gains, change)
       this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
@@ -2569,11 +2567,8 @@ export class Trader {
           look,
           "order",
           ticker,
-          settledWords(
-            spec,
-            result,
-            draft.account.settled[ticker] ?? { qty: 0, cost: 0 }
-          ),
+          // The account can hold more or less there: a person trades by hand too.
+          settledWords(spec, result, own),
           "info",
           // One run alone bought there. Otherwise the run on duty tells it.
           gains.length === 1 ? gains[0]?.runId : undefined
@@ -5401,6 +5396,9 @@ export class Trader {
       drawdown: drawdown(account),
       openOrders: orders.map(plain),
       positions: openPositions(account),
+      ownPositions: Object.keys(saved.shares)
+        .map((ticker) => heldByBot(saved.shares, ticker))
+        .filter(({ qty }) => qty !== 0),
       armedUntil: this.control.armedUntil,
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
       strategy: run ? bodyHash(run.rule) : null,

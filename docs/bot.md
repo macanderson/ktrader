@@ -1310,7 +1310,13 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   what a person holds beside them in `byHand`.
 - **What a person bought stays theirs.** The bot never sells more than its own orders bought.
   The profit of a run, its fees, and the measured edge are about its own contracts at its own
-  prices, also when a person sells them by hand before the result.
+  prices, also when a person sells them by hand before the result. So is all that the app shows
+  as the bot's: today's and the total profit, open trades and the line about a result. The status
+  has `ownPositions` for it beside `positions`, which is what the account holds. Read it with
+  `botsPositions` in `packages/core/src/bot.ts`. A profit made by hand goes to the sum that the
+  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`).
+- **The size of the account measures nothing.** A percentage of success divides by what the
+  bot's contracts cost (`returnOnPaid`), never by the account.
 - **A stake by the edge** counts everything that the account holds on that market, whoever
   bought it.
 

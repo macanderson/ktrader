@@ -605,6 +605,23 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps what the bot's own orders hold, and does without it when it is damaged", async () => {
+    const own = {
+      ...{ ticker: "KXBTC15M-26DEC281430-30", qty: 1, cost: 5_000 },
+      ...{ realized: 0, fees: 0 },
+    }
+    await writeBotStatus(store, owner, { ...status, ownPositions: [own] })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      ownPositions: [own],
+    })
+    await store.write(
+      "bot/owner/status.json",
+      JSON.stringify({ ...status, ownPositions: [{ ...own, qty: "1" }] })
+    )
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
   it("keeps the bot's newest turns, and does without them when one is damaged", async () => {
     const turn: BotTurn = {
       ...emptyTurn(

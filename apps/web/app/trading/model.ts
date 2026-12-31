@@ -8,6 +8,7 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
+import { botsPositions } from "@ktrader/core/bot"
 import { mergeTallies, tradeOf } from "@ktrader/core/records/bot-trades"
 import {
   profitByDay,
@@ -301,9 +302,7 @@ export function tradingOf(
   }
   const filled = { real: bySeries(fills.real), paper: bySeries(fills.paper) }
   const held = (side: BotSide): string[] =>
-    (readings[side]?.status?.positions ?? []).map(({ ticker }) =>
-      seriesOf(ticker)
-    )
+    botsPositions(readings[side]?.status).map(({ ticker }) => seriesOf(ticker))
   const holding = { real: held("real"), paper: held("paper") }
   const others = BOTH.flatMap((side) => [
     ...filled[side].keys(),
