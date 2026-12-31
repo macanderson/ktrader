@@ -1,5 +1,9 @@
 import { type BotStatus, DEFAULT_LIMITS, planFor } from "@ktrader/core"
-import { bodyHash, findVersion } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
   type DocumentStore,
@@ -25,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { BotTools } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
+import { deleteStrategies } from "../strategies/deleted"
 import { readOverview } from "../../server/capabilities/trading"
 import {
   contractId,
@@ -33,12 +38,7 @@ import {
   contractWith,
 } from "./contracts"
 import { readContract, readTrading } from "./load"
-import {
-  activeContracts,
-  type ContractTrading,
-  loudest,
-  strategiesOn,
-} from "./model"
+import { activeContracts, type ContractTrading, loudest } from "./model"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -262,9 +262,9 @@ it("says of several strategies what asks most for a look", () => {
 })
 
 describe("the strategies on the page of a contract type", () => {
-  /** A bot trades one of three tested versions. The best two pass the bar. */
+  /** Three versions with a score. A bot trades the last one. */
   const scored = async () => {
-    const tools = toolsFor("proven", blobStore(), false)
+    const tools = toolsFor("tested", blobStore(), false)
     const [best, close, far] = [
       "learned-odds@13",
       "learned-odds@12",
@@ -291,23 +291,37 @@ describe("the strategies on the page of a contract type", () => {
     return tools
   }
 
-  it("are those of the bots first, and then what passes the bar there", async () => {
-    const found = await readContract(await scored(), factsNamed("KXBTC15M"))
-    if (!found) throw new Error("No page.")
-    expect(found.contract.proven.map(({ scores }) => scores?.profit)).toEqual([
-      60, 55,
-    ])
-    const rows = strategiesOn(found.contract)
-    expect(
-      rows.map(({ ref, proven, sides }) => [
+  it("are those of the bots first, and then every other one, the best first", async () => {
+    const tools = await scored()
+    const bitcoin = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "updown"
+    )
+    const rows = async () => {
+      const found = await readContract(tools, factsNamed("KXBTC15M"))
+      if (!found) throw new Error("No page.")
+      expect(found.contract.strategies).toBe(found.strategies.length)
+      return found.strategies.map(({ ref, scores, sides }) => [
         ref,
-        proven?.scores?.profit ?? null,
+        scores?.profit ?? null,
         sides.paper?.duty ?? null,
       ])
-    ).toEqual([
-      ["version:above-98@1", null, "assigned"],
+    }
+    const all = await rows()
+    expect(all.slice(0, 3)).toEqual([
+      ["version:above-98@1", 20, "assigned"],
       ["version:learned-odds@13", 60, null],
       ["version:learned-odds@12", 55, null],
+    ])
+    expect(all).toHaveLength(bitcoin.length)
+    // One that was deleted is only there where a bot has it.
+    await deleteStrategies(
+      ["version:above-98@1", "version:learned-odds@13"],
+      tools.paper
+    )
+    const less = await readContract(tools, factsNamed("KXBTC15M"))
+    expect(less?.strategies.slice(0, 2).map(({ ref }) => ref)).toEqual([
+      "version:above-98@1",
+      "version:learned-odds@12",
     ])
   })
 
@@ -320,11 +334,10 @@ describe("the strategies on the page of a contract type", () => {
           contract: "btc-updown-15",
           assetClass: "Crypto",
           bots: { paper: { duty: "assigned" } },
-          strategies: [
-            { passesTheBar: false },
-            { passesTheBar: true, kProfitScore: 60 },
-            { passesTheBar: true, kProfitScore: 55 },
-          ],
+          strategies: expect.arrayContaining([
+            expect.objectContaining({ kProfitScore: 60 }),
+            expect.objectContaining({ kProfitScore: 55 }),
+          ]) as unknown,
         },
       })
     const all = await readOverview(tools, undefined)

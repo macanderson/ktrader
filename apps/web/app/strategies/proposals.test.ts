@@ -78,6 +78,14 @@ describe("the proposals for a bot", () => {
     expect(proposal?.to).toContain("Learned odds 12")
   })
 
+  it("never proposes one that the owner deleted", () => {
+    const on = reading(planFor(ON_DUTY.rule))
+    const names = (...gone: string[]) =>
+      proposalsFor("real", on, evidence, new Set(gone))
+    expect(names(ON_DUTY.hash)).toHaveLength(1)
+    expect(names(BETTER.hash)).toEqual([])
+  })
+
   it("changes one strategy of a set, and keeps every other one with its coins and shares", () => {
     const own: Rule = { ...BESIDE.rule, cooldown: 123 }
     const legs = [

@@ -66,6 +66,7 @@ export function StrategyTrend({
         key={on.series}
         weeks={on.weeks}
         trend={on.trend}
+        newest={NEW_WEEKS}
         bots={on.bots}
         label={`${title} on ${on.name}`}
       />

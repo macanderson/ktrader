@@ -181,6 +181,7 @@ describe("the routes of the Backtest page", () => {
       problems: [],
       datasets: [],
       rules: [],
+      gone: [],
     })
     const run = await start()
     expect(run.status).toBe(503)

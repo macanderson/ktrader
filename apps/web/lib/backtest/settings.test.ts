@@ -3,11 +3,7 @@ import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { backtestHash } from "@ktrader/core/rules/trade-hash"
-import {
-  OFFERED_VERSIONS,
-  STRATEGY_VERSIONS,
-  versionName,
-} from "@ktrader/core/strategy/catalog"
+import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { FIRST_ACCOUNT } from "./account"
@@ -66,7 +62,7 @@ const dataset = (
   ...changes,
 })
 
-const [once, favorites] = OFFERED_VERSIONS
+const [once, favorites] = STRATEGY_VERSIONS
 if (!once || !favorites) throw new Error("the strategies are gone")
 const ONCE = `version:${once.id}`
 const FAVORITES = `version:${favorites.id}`
@@ -86,7 +82,7 @@ const saved = (
 
 describe("the rules to start from", () => {
   it("are the owner's own, then ktrader's strategies, for this kind of market only", () => {
-    const forHours = OFFERED_VERSIONS.filter(
+    const forHours = STRATEGY_VERSIONS.filter(
       ({ rule }) => contractKind(rule.market) === "above"
     )
     const [hourly] = forHours
@@ -104,9 +100,8 @@ describe("the rules to start from", () => {
       true
     )
     expect(quarter.every(({ rule }) => rule.market === "updown")).toBe(true)
-    // Each version that is offered, and none that is not.
     expect(quarter.slice(1).map(({ value }) => value)).toEqual(
-      OFFERED_VERSIONS.filter(({ rule }) => rule.market === "updown").map(
+      STRATEGY_VERSIONS.filter(({ rule }) => rule.market === "updown").map(
         ({ id }) => `version:${id}`
       )
     )
@@ -121,6 +116,16 @@ describe("the rules to start from", () => {
       label: versionName(hourly),
       note: hourly.note,
     })
+  })
+
+  it("leave out what the owner deleted, unless nothing would be left to test", () => {
+    const quarter = dataset("updown")
+    const refs = (gone: string[]) =>
+      ruleChoices(quarter, [], gone).map(({ value }) => value)
+    const all = refs([])
+    expect(refs([once.hash])).toEqual(all.filter((ref) => ref !== ONCE))
+    expect(refs(STRATEGY_VERSIONS.map(({ hash }) => hash))).toEqual(all)
+    expect(settingsFor(quarter, [], [once.hash])?.source).not.toBe(ONCE)
   })
 })
 
@@ -171,8 +176,9 @@ describe("the form", () => {
     })
     expect(settingsWith("saved:a", both, [saved("a")])?.source).toBe("saved:a")
     expect(settingsWith("saved:gone", both, [])).toBeNull()
-    // A bot can still trade it, but nobody starts a new test from it.
-    expect(settingsWith("version:learned-odds@1", both, [])).toBeNull()
+    expect(settingsWith("version:learned-odds@1", both, [])?.source).toBe(
+      "version:learned-odds@1"
+    )
     expect(settingsWith(FAVORITES, [], [])).toBeNull()
   })
 

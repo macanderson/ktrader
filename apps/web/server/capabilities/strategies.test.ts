@@ -1,6 +1,6 @@
 /** What the nightly job works out is what `strategies_list` hands to a program. */
 import { CAPABILITIES } from "@ktrader/capabilities/registry"
-import { findVersion, OFFERED_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
 import { runScoreStrategies } from "@ktrader/live/jobs/score-strategies"
@@ -22,7 +22,6 @@ interface Listed {
   strategies: {
     versions: {
       ref: string
-      isOffered: boolean
       nightlyTests: Record<string, unknown>[]
     }[]
   }[]
@@ -67,24 +66,22 @@ it("reports the nightly test of a strategy with its scores", async () => {
     {
       series: "KXBTC15M",
       coin: "Bitcoin",
-      passesTheBar: expect.any(Boolean) as boolean,
       account: {
         startDollars: expect.any(Number) as number,
         kScores: { outOf: 100, kProfitScore: expect.any(Number) as number },
       },
     },
   ])
-  const other = OFFERED_VERSIONS.find(({ rule }) => rule.market === "updown")
+  const other = STRATEGY_VERSIONS.find(({ rule }) => rule.market === "updown")
   expect(testsOf(`version:${other?.id}`)).toEqual([
     expect.objectContaining({
       none: "No night has tested it yet",
-      passesTheBar: false,
-      why: "It has no K Profit Score there yet.",
     }),
   ])
-  expect(
-    versions.filter(({ isOffered }) => !isOffered).map(({ ref }) => ref)
-  ).toEqual([`version:${tested.id}`])
+  // Every version of the catalog, whatever it made.
+  expect(versions.map(({ ref }) => ref).toSorted()).toEqual(
+    STRATEGY_VERSIONS.map(({ id }) => `version:${id}`).toSorted()
+  )
 })
 
 it("hands on what the last days propose, with an input that the named capability takes", async () => {
@@ -135,4 +132,87 @@ it("hands on what the last days propose, with an input that the named capability
   expect(
     CAPABILITIES.bot_assign_strategies.input.safeParse(carry?.input).success
   ).toBe(true)
+})
+
+it("deletes strategies for an agent, leaves the bots alone, and puts them back", async () => {
+  const tools = testTools()
+  const ask = async (name: string, input: unknown = {}) => {
+    const answer = await invoke(name, input, {
+      ...{ viewer: OWNER, tools, via: "mcp" as const, conversation: null },
+    })
+    if (!answer.ok || answer.value.kind !== "done")
+      throw new Error(`${name}: ${JSON.stringify(answer)}`)
+    return answer.value.value
+  }
+  const list = async () => {
+    const read = (await ask("strategies_list")) as Listed & {
+      deleted: { ref: string; assignedTo: string[] }[]
+    }
+    return {
+      deleted: read.deleted,
+      refs: read.strategies.flatMap((one) =>
+        one.versions.map(({ ref }) => ref)
+      ),
+    }
+  }
+  // What both bots trade while nobody gave them anything.
+  const [used, unused] = ["version:learned-odds@5", "version:learned-odds@2"]
+  const before = await ask("bot_status", { bot: "paper" })
+  await ask("strategy_delete", { strategies: [used, unused] })
+  const { deleted, refs } = await list()
+  expect(deleted.map(({ ref }) => ref).toSorted()).toEqual(
+    [used, unused].toSorted()
+  )
+  expect(deleted.find(({ ref }) => ref === used)?.assignedTo).toEqual([
+    ...["paper", "real"],
+  ])
+  expect(refs).toHaveLength(STRATEGY_VERSIONS.length - 2)
+  // No setup trades one of the two, so all that the bot is and can start stays the same.
+  expect(await ask("bot_status", { bot: "paper" })).toEqual(before)
+  await ask("strategy_restore", { strategies: [unused] })
+  const back = await list()
+  expect(back.refs).toContain(unused)
+  expect(back.deleted.map(({ ref }) => ref)).toEqual([used])
+})
+
+it("says of each strategy week by week whether it improves", async () => {
+  const tools = testTools()
+  const [version] = STRATEGY_VERSIONS
+  if (!version) throw new Error("The catalog is empty.")
+  await saveStrategies(tools.store, OWNER, "KXBTC15M", {
+    through: NOW,
+    versions: [
+      {
+        hash: version.hash,
+        from: NOW - 60 * DAY,
+        days: [
+          // The four weeks end today, and the newest day of the record is yesterday.
+          ...followedDays(NOW - 27 * DAY, 33, 20, 7_000, () => 18),
+          ...followedDays(NOW, 27, 20, 7_000, () => 14),
+        ],
+      },
+    ],
+  })
+  const answer = await invoke(
+    "strategies_list",
+    {},
+    { viewer: OWNER, tools, via: "mcp", conversation: null }
+  )
+  if (!answer.ok || answer.value.kind !== "done") throw new Error("No list.")
+  const { strategies } = answer.value.value as {
+    strategies: {
+      versions: { ref: string; coins: { followedOnKalshisPrices: unknown }[] }[]
+    }[]
+  }
+  const row = strategies
+    .flatMap(({ versions }) => versions)
+    .find(({ ref }) => ref === `version:${version.id}`)
+  expect(row?.coins[0]?.followedOnKalshisPrices).toMatchObject({
+    trend: {
+      result: "getting worse",
+      last4WeeksCentsAContract: -1,
+      the8WeeksBeforeCentsAContract: 19,
+      differenceCents: -20,
+    },
+  })
 })

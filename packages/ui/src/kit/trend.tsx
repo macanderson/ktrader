@@ -5,13 +5,19 @@ import {
   TrendingUpIcon,
 } from "lucide-react"
 
-import {
-  NEW_WEEKS,
-  type TrendKind,
-  type TrendWeek,
-} from "@ktrader/core/strategy/trend"
-
 import { cn } from "@ktrader/ui/lib/utils"
+
+/** The kinds of `Trend` in `@ktrader/core/strategy/trend`. */
+export type TrendKind = "improving" | "fading" | "steady" | "too_early"
+
+/** One week of a strategy, as `trendWeeks` makes them. */
+export interface TrendWeek {
+  /** The New York day that it ends with, as "2026-12-30". */
+  last: string
+  trades: number
+  /** What one contract made on average, in price units. 0 without a trade. */
+  net: number
+}
 
 export const TREND_WORDS: Record<TrendKind, string> = {
   improving: "Improving",
@@ -63,10 +69,13 @@ const LEAST = 1.5
  */
 export function TrendBars({
   weeks,
+  newest,
   className,
 }: {
   /** The oldest first. */
   weeks: readonly TrendWeek[]
+  /** How many of them are the last ones that the others are held against. */
+  newest: number
   className?: string
 }) {
   const nets = weeks.map(({ net }) => net)
@@ -95,7 +104,7 @@ export function TrendBars({
             rx={1}
             className={cn(
               net >= 0 ? "fill-up-mark" : "fill-down-mark",
-              at < weeks.length - NEW_WEEKS && "opacity-40"
+              at < weeks.length - newest && "opacity-40"
             )}
           />
         )

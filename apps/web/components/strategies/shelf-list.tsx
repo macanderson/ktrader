@@ -182,7 +182,7 @@ function LineTrend({ line: { trend, facts } }: { line: ShelfLine }) {
   if (trend === null) return null
   return (
     <span className="col-span-2 flex items-center gap-3 md:col-span-1 md:col-start-2 md:row-start-1">
-      <TrendBars weeks={trend.weeks} />
+      <TrendBars weeks={trend.weeks} newest={NEW_WEEKS} />
       <span className="grid text-ui">
         <TrendWord kind={trend.trend.kind} />
         <span className="text-xs text-muted-foreground">

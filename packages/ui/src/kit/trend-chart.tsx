@@ -1,16 +1,11 @@
 "use client"
 
 import { CENT } from "@ktrader/core/units"
-import {
-  NEW_WEEKS,
-  type Trend,
-  TREND_WEEKS,
-  type TrendWeek,
-} from "@ktrader/core/strategy/trend"
 
 import { useReading } from "@ktrader/ui/hooks/use-reading"
 import { DIRECTION_TEXT, directionOf } from "@ktrader/ui/kit/direction"
 import { ChartTable, Crosshair, Dot, Legend, Plot } from "@ktrader/ui/kit/plot"
+import type { TrendWeek } from "@ktrader/ui/kit/trend"
 import { pad, scale, ticks } from "@ktrader/ui/lib/chart"
 import { dayOfYear, signedCents } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
@@ -29,15 +24,13 @@ export interface TrendOfBot {
   weeks: readonly TrendWeek[]
 }
 
-const WIDTH = 100 / TREND_WEEKS
 /** The part of its week that a bar covers. */
 const COVERS = 0.64
-const middleOf = (at: number): number => (at + 0.5) * WIDTH
 
 const ended = ({ last }: TrendWeek): string =>
   dayOfYear(Date.parse(`${last}T17:00:00Z`))
 
-const made = (week: TrendWeek | undefined): string =>
+const madeIn = (week: TrendWeek | undefined): string =>
   week && week.trades > 0 ? signedCents(week.net) : "–"
 
 /** Whole cents where they tell the lines of the grid apart. */
@@ -50,6 +43,11 @@ const grid = (low: number, high: number) => {
   }))
 }
 
+interface Made {
+  trades: number
+  net: number
+}
+
 /**
  * What one contract made in each of the last weeks, after fees: the test as bars, each bot
  * as dots. Two lines draw what `trendOf` compares: the average of the last weeks and that of
@@ -58,13 +56,16 @@ const grid = (low: number, high: number) => {
 export function TrendChart({
   weeks,
   trend,
+  newest,
   bots,
   label,
   className,
 }: {
   /** The test, the oldest week first. Null for a strategy that only bots have traded. */
   weeks: readonly TrendWeek[] | null
-  trend: Trend | null
+  /** The averages of the last `newest` weeks and of those before them. */
+  trend: { recent: Made; before: Made } | null
+  newest: number
   bots: readonly TrendOfBot[]
   /** What the chart is about, for screen readers. */
   label: string
@@ -76,20 +77,23 @@ export function TrendChart({
   const [lowest, highest] = [Math.min(0, ...nets), Math.max(0, ...nets)]
   const [low, high] = lowest === highest ? [-CENT, CENT] : pad(lowest, highest)
   const y = scale(high, low)
-  const reading = useReading(
-    Array.from({ length: TREND_WEEKS }, (_, at) => middleOf(at))
-  )
   const days = known[0]
+  const count = days?.length ?? 0
+  const width = 100 / count
+  const middleOf = (at: number): number => (at + 0.5) * width
+  const reading = useReading(
+    Array.from({ length: count }, (_, at) => middleOf(at))
+  )
   if (!days || traded.length === 0) return null
-  const at = reading.index ?? TREND_WEEKS - 1
+  const at = reading.index ?? count - 1
   const read = [
     ...(weeks ? [{ label: "Test", week: weeks[at] }] : []),
     ...bots.map((one) => ({ label: one.label, week: one.weeks[at] })),
   ]
   const week = days[at]
   const sides = trend && [
-    { net: trend.before, from: 0, to: TREND_WEEKS - NEW_WEEKS },
-    { net: trend.recent, from: TREND_WEEKS - NEW_WEEKS, to: TREND_WEEKS },
+    { made: trend.before, from: 0, to: count - newest },
+    { made: trend.recent, from: count - newest, to: count },
   ]
   return (
     <figure className={cn("min-w-0", className)}>
@@ -103,7 +107,7 @@ export function TrendChart({
                 DIRECTION_TEXT[directionOf(one?.trades ? one.net : 0)]
               )}
             >
-              {made(one)}
+              {madeIn(one)}
             </span>
             <span className="text-2xs text-muted-foreground tabular-nums">
               {one?.trades ?? 0} {one?.trades === 1 ? "trade" : "trades"}
@@ -119,12 +123,12 @@ export function TrendChart({
         role="slider"
         aria-label={`${label}, one week at a time`}
         aria-valuemin={0}
-        aria-valuemax={TREND_WEEKS - 1}
+        aria-valuemax={count - 1}
         aria-valuenow={at}
         aria-valuetext={`Week to ${week && ended(week)}: ${read
           .map(({ label: name, week: one }) =>
             one && one.trades > 0
-              ? `${name} ${made(one)} a contract`
+              ? `${name} ${madeIn(one)} a contract`
               : `${name} no trades`
           )
           .join(", ")}`}
@@ -132,29 +136,34 @@ export function TrendChart({
           at: y(value),
           label: name,
         }))}
-        columns={[0, TREND_WEEKS - NEW_WEEKS, TREND_WEEKS - 1].flatMap(
-          (one) => {
-            const there = days[one]
-            return there ? [{ at: middleOf(one), label: ended(there) }] : []
-          }
-        )}
+        columns={[0, count - newest, count - 1].flatMap((one) => {
+          const there = days[one]
+          return there ? [{ at: middleOf(one), label: ended(there) }] : []
+        })}
         marks={
           <>
             {reading.index !== null && <Crosshair at={middleOf(at)} />}
             {weeks?.map((one, index) => (
-              <Bar key={one.last} week={one} at={index} y={y} />
+              <Bar
+                key={one.last}
+                week={one}
+                middle={middleOf(index)}
+                width={width * COVERS}
+                isPale={index < count - newest}
+                y={y}
+              />
             ))}
             {sides?.map(
-              ({ net, from, to }) =>
-                net.trades > 0 && (
+              ({ made: { trades, net }, from, to }) =>
+                trades > 0 && (
                   <span
                     key={from}
                     aria-hidden="true"
                     className="pointer-events-none absolute h-0.5 -translate-y-1/2 bg-foreground"
                     style={{
-                      left: `${from * WIDTH + 1}%`,
-                      width: `${(to - from) * WIDTH - 2}%`,
-                      top: `${y(net.net)}%`,
+                      left: `${from * width + 1}%`,
+                      width: `${(to - from) * width - 2}%`,
+                      top: `${y(net)}%`,
                     }}
                   />
                 )
@@ -196,7 +205,7 @@ export function TrendChart({
                   ),
                 },
                 {
-                  label: `Average of the last ${NEW_WEEKS} weeks, and of the ${TREND_WEEKS - NEW_WEEKS} before`,
+                  label: `Average of the last ${newest} weeks, and of the ${count - newest} before`,
                   mark: <span className="h-0.5 w-4 bg-foreground" />,
                 },
               ]
@@ -216,7 +225,7 @@ export function TrendChart({
         rows={days.map((one, index) => [
           ended(one),
           ...known.flatMap((its) => [
-            made(its[index]),
+            madeIn(its[index]),
             String(its[index]?.trades ?? 0),
           ]),
         ])}
@@ -228,11 +237,16 @@ export function TrendChart({
 /** One week of the test, from the line of zero up or down. */
 function Bar({
   week: { trades, net },
-  at,
+  middle,
+  width,
+  isPale,
   y,
 }: {
   week: TrendWeek
-  at: number
+  middle: number
+  width: number
+  /** One of the weeks that the newest are held against. */
+  isPale: boolean
   y: (value: number) => number
 }) {
   if (trades === 0) return null
@@ -243,11 +257,11 @@ function Bar({
       className={cn(
         "pointer-events-none absolute min-h-0.5",
         net >= 0 ? "rounded-t-sm bg-up-mark" : "rounded-b-sm bg-down-mark",
-        at < TREND_WEEKS - NEW_WEEKS && "opacity-40"
+        isPale && "opacity-40"
       )}
       style={{
-        left: `${middleOf(at) - (WIDTH * COVERS) / 2}%`,
-        width: `${WIDTH * COVERS}%`,
+        left: `${middle - width / 2}%`,
+        width: `${width}%`,
         top: `${top}%`,
         height: `${bottom - top}%`,
       }}
