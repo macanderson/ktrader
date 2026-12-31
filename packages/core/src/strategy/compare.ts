@@ -212,8 +212,11 @@ export function talliesByStrategy<T extends TradeTally & { runId: string }>(
   const groups = new Map<string, T[]>()
   for (const tally of tallies) {
     const hash = hashes.get(tally.runId)
-    if (hash !== undefined)
-      groups.set(hash, [...(groups.get(hash) ?? []), tally])
+    if (hash === undefined) continue
+    // Pushed, as everywhere a long record is grouped: a copy of the group for each line costs its square.
+    const group = groups.get(hash)
+    if (group) group.push(tally)
+    else groups.set(hash, [tally])
   }
   return groups
 }
@@ -243,7 +246,9 @@ export const liveByPart = (
       const parts = new Map<string, TradeTally[]>()
       for (const tally of group) {
         const part = partOf(tally.ticker)
-        parts.set(part, [...(parts.get(part) ?? []), tally])
+        const fills = parts.get(part)
+        if (fills) fills.push(tally)
+        else parts.set(part, [tally])
       }
       return [
         hash,
