@@ -38,6 +38,7 @@ import { basisOf } from "./k-scores"
 import { contractsOf, ladderHours } from "./ladder-hour"
 import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
+import { TURN_MS } from "./rule-engine"
 import { judge, neededT, summarize } from "./stats"
 
 export interface BacktestInput {
@@ -447,9 +448,17 @@ export function marketsFor(
  * owner. Null when they can. It acts between two bars, or needs to know what came first in one.
  */
 export function barsProblem(
-  { entry, order, exit }: Pick<Rule, "entry" | "order" | "exit">,
+  {
+    market,
+    entry,
+    order,
+    exit,
+    every,
+    filters: { secondsLeft },
+  }: Pick<Rule, "market" | "entry" | "order" | "exit" | "every" | "filters">,
   step: number
 ): string | null {
+  const tooFew = `This data has one price every ${step} seconds, too few for this rule.`
   const times: [words: string, seconds: number | null][] = [
     ["Its signal looks back", "seconds" in entry ? entry.seconds : null],
     ["Its orders wait", order.kind === "wait" ? order.cancelAfter : null],
@@ -458,7 +467,21 @@ export function barsProblem(
   ]
   for (const [words, seconds] of times)
     if (seconds !== null && seconds < step)
-      return `This data has one price every ${step} seconds, too few for this rule. ${words} ${seconds} seconds.`
+      return `${tooFew} ${words} ${seconds} seconds.`
+  // A turn is only taken up to `TURN_MS` late. Bars that are no longer than that see them all.
+  if (every !== undefined && step * 1_000 > TURN_MS && every % step !== 0)
+    return `${tooFew} It buys every ${every} seconds.`
+  // Any other rule is only asked where a bar ends before the close: not at the open.
+  // A 15-minute market is open for 900 seconds, as long as the widest window.
+  const mostLeft =
+    market === "updown"
+      ? Math.min(secondsLeft.max, 900 - step)
+      : secondsLeft.max
+  if (
+    every === undefined &&
+    Math.ceil(Math.max(secondsLeft.min, 1) / step) * step > mostLeft
+  )
+    return `${tooFew} It buys only between ${secondsLeft.min} and ${secondsLeft.max} seconds before the close.`
   if (entry.kind === "always" && entry.side === "both" && step > COARSE)
     return `This data has one price every ${step} seconds. That does not show which of two quotes would fill first.`
   return null

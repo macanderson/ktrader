@@ -438,6 +438,42 @@ describe("a rule that no data can answer for", () => {
       minutes,
     ],
     [
+      "takes turns that fall between two bars",
+      /buys every 30 seconds/,
+      ruleWith({ every: 30 }),
+      minutes,
+    ],
+    [
+      "takes every other turn between two bars",
+      /buys every 90 seconds/,
+      ruleWith({ every: 90 }),
+      minutes,
+    ],
+    [
+      "takes turns that no bar end comes soon after",
+      /buys every 45 seconds/,
+      ruleWith({ every: 45 }),
+      minutes,
+    ],
+    [
+      "buys only in a window that no bar ends in",
+      /only between 5 and 45 seconds/,
+      ruleWith({ filters: { secondsLeft: { min: 5, max: 45 } } }),
+      minutes,
+    ],
+    [
+      "buys only between two bar ends",
+      /only between 70 and 110 seconds/,
+      ruleWith({ filters: { secondsLeft: { min: 70, max: 110 } } }),
+      minutes,
+    ],
+    [
+      "buys only before the first bar of a 15-minute market has ended",
+      /only between 841 and 900 seconds/,
+      ruleWith({ filters: { secondsLeft: { min: 841, max: 900 } } }),
+      minutes,
+    ],
+    [
       "quotes both sides on bars that are too long",
       /which of two quotes/,
       ruleWith({ entry: { kind: "always", side: "both" }, order: WAIT }),
@@ -541,6 +577,30 @@ describe("a rule that no data can answer for", () => {
     expect(
       backtestProblem(kelly, [...minutes, ...known.slice(0, 1)])
     ).toBeNull()
+  })
+
+  it("takes every turn that a bar ends at, or ends soon after", () => {
+    for (const rule of [ruleWith({ every: 60 }), ruleWith({ every: 120 })])
+      expect(backtestProblem(rule, minutes)).toBeNull()
+    expect(backtestProblem(ruleWith({ every: 30 }), seconds)).toBeNull()
+    // A turn that is seen under `TURN_MS` late is still taken.
+    const fives = [
+      barsFrom(
+        Array.from({ length: 180 }, () => [48, 50] as const),
+        { stepMs: 5_000 }
+      ),
+    ]
+    expect(backtestProblem(ruleWith({ every: 32 }), fives)).toBeNull()
+    const { trades } = test(ruleWith({ every: 32, maxEntries: 100 }), fives)
+    expect(trades.reduce((sum, { qty }) => sum + qty, 0)).toBe(28 * CONTRACT)
+    // One bar end is enough for a window.
+    for (const secondsLeft of [
+      { min: 60, max: 100 },
+      { min: 800, max: 900 },
+    ])
+      expect(
+        backtestProblem(ruleWith({ filters: { secondsLeft } }), minutes)
+      ).toBeNull()
   })
 
   it("can go by the odds that the markets carry", () => {
