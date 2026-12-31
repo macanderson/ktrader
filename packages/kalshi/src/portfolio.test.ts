@@ -145,3 +145,15 @@ describe("making an order group", () => {
     expect(exchange.floor.groups.size).toBe(0)
   })
 })
+
+describe("tripping an order group", () => {
+  it("sends the JSON body that Kalshi asks of every PUT", async () => {
+    const { exchange, portfolio } = await setUp()
+    const id = await portfolio.createGroup(50)
+    await portfolio.tripGroup(id)
+    const sent = exchange.requests.find(({ call }) => call.startsWith("PUT "))
+    expect(sent?.body).toEqual({})
+    const [group] = await portfolio.groups()
+    expect(group).toMatchObject({ id, isTripped: true })
+  })
+})
