@@ -47,7 +47,6 @@ import {
   saveUnderlyingsKept,
 } from "../underlyings-kept"
 import type {
-  Draws,
   KeptUnderlying,
   UnderlyingsKept,
   WayBack,
