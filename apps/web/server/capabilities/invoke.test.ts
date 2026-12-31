@@ -307,6 +307,8 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   job_run: [{ job: "news" }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
+  strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
+  strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {

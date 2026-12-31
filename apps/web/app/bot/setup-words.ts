@@ -22,7 +22,6 @@ import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import {
   BEST_SETUPS,
-  offeredTo,
   bodyHash,
   type StrategySetup,
   versionName,
@@ -352,7 +351,7 @@ export function setupWords(
   const able = plans.flatMap(({ setup, found }) =>
     found === null ? [] : { setup, found }
   )
-  const choices = offeredTo(able).map(({ setup: { name, note }, found }) => {
+  const choices = able.map(({ setup: { name, note }, found }) => {
     const { legs, plan } = found
     return {
       name,

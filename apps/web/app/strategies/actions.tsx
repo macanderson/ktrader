@@ -61,12 +61,16 @@ export async function sendTo(
   }
 }
 
-async function deleteSaved(id: string): Promise<Ended> {
+/** Deletes strategies, or puts deleted ones back. Never rejects. */
+export async function changeListed(
+  change: "delete" | "restore",
+  strategies: readonly StrategyRef[]
+): Promise<Ended> {
   try {
-    const response = await fetch("/api/strategies/delete", {
+    const response = await fetch(`/api/strategies/${change}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ strategies }),
     })
     if (response.ok) return { ok: true, text: "" }
     const { error } = (await response.json()) as { error?: string }
@@ -77,7 +81,7 @@ async function deleteSaved(id: string): Promise<Ended> {
 }
 
 /** Runs one request at a time and reads the page again after one that worked. */
-function useRequest(onDone?: () => void) {
+export function useRequest(onDone?: () => void) {
   const router = useRouter()
   const [busy, setBusy] = React.useState<string | null>(null)
   const [ended, setEnded] = React.useState<Ended | null>(null)
@@ -380,7 +384,7 @@ export function Proposals({
   )
 }
 
-/** Deletes a saved rule after asking once. */
+/** Deletes a saved rule after asking once: unlike every other strategy, nobody can put it back. */
 export function DeleteSaved({ id, name }: { id: string; name: string }) {
   const { busy, ended, run, forget } = useRequest()
   const [isOpen, setOpen] = React.useState(false)
@@ -407,8 +411,9 @@ export function DeleteSaved({ id, name }: { id: string; name: string }) {
           <DialogHeader>
             <DialogTitle>Delete this strategy?</DialogTitle>
             <DialogDescription>
-              {name} is removed from your saved rules. A bot that trades it goes
-              on with it, and its backtests stay counted.
+              {name} is removed from your saved rules and cannot be put back. A
+              bot that trades it goes on with it, and its backtests stay
+              counted.
             </DialogDescription>
           </DialogHeader>
           <Problem problem={ended?.ok === false ? ended.text : null} />
@@ -418,7 +423,9 @@ export function DeleteSaved({ id, name }: { id: string; name: string }) {
               variant="destructive"
               disabled={busy !== null}
               onClick={() =>
-                void run("delete", () => deleteSaved(id)).then(({ ok }) => {
+                void run("delete", () =>
+                  changeListed("delete", [`saved:${id}`])
+                ).then(({ ok }) => {
                   if (ok) setOpen(false)
                 })
               }

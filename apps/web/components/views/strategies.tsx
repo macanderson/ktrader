@@ -1,15 +1,19 @@
 "use client"
 
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { Button } from "@ktrader/ui/components/button"
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@ktrader/ui/components/collapsible"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Folded } from "@ktrader/ui/kit/folded"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { Segmented } from "@ktrader/ui/kit/segmented"
 import { plainDollars } from "@ktrader/ui/lib/format"
 import { ChevronDownIcon } from "lucide-react"
+import * as React from "react"
 
 import { Proposals } from "@/app/strategies/actions"
 import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
@@ -22,12 +26,23 @@ import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
+  DeletedStrategies,
+  type Deleting,
+  DeletingBar,
+  useDeleting,
+} from "@/components/strategies/deleting"
+import {
   type Assigning,
   StrategyDetails,
 } from "@/components/strategies/details"
 import { TrackRecord } from "@/components/strategies/record"
 import { Setups } from "@/components/strategies/setups"
-import { seriesOnShelves, shelvesOf } from "@/components/strategies/shelf"
+import {
+  type Order,
+  ORDERS,
+  seriesOnShelves,
+  shelvesOf,
+} from "@/components/strategies/shelf"
 import { ShelfList } from "@/components/strategies/shelf-list"
 import {
   K_PROFIT,
@@ -42,17 +57,23 @@ export function StrategiesHeader() {
       details={
         <>
           <p>
-            What a bot can trade, by asset class, the best first. Each night
-            tests every strategy again with{" "}
-            {plainDollars(DEFAULT_ACCOUNT.start)} and the newest days.
+            What a bot can trade, by asset class. Each night tests every
+            strategy again with {plainDollars(DEFAULT_ACCOUNT.start)} and the
+            newest days.
           </p>
           <p>
             Both scores run from 1 to 100, higher is better. The {K_PROFIT} says
-            how much the test made of the money, the {K_SAFETY} how surely.
+            how much the test made of the money, the {K_SAFETY} how surely. A
+            strategy that trades rarely can make much on each contract and still
+            have a low {K_PROFIT}.
           </p>
           <p>
-            A strategy that lost money, or that is more than a tenth behind the
-            best one of its contract type, is not offered.
+            The bars show the last weeks of the test: above the line it made
+            money, below it lost. The dark ones are the newest.
+          </p>
+          <p>
+            A strategy that you delete goes from every list. A bot that has it
+            keeps it, and you can put it back at the end of this page.
           </p>
         </>
       }
@@ -67,23 +88,33 @@ export const StrategiesSkeleton = () => (
 )
 
 /**
- * What can be traded, by asset class and best first, then how it did live, what goes
- * together in one account, and the owner's own rules.
+ * What can be traded, by asset class, then how it did live, what goes together in one
+ * account, the owner's own rules, and last what the program proposes and what was deleted.
  */
 export function StrategiesView({
   strategies,
   own,
+  deleted,
   testedTs,
   proposals,
   problems,
   tracks,
   setupTests,
   readings,
+  gone,
   ...assigning
 }: StrategiesPage) {
   const [choice, setChoice] = useContractChoice()
-  const rows = strategies.flatMap((one) => one.rows)
-  const shelves = shelvesOf(rows, choice)
+  const [order, setOrder] = React.useState<Order>("score")
+  const deleting = useDeleting()
+  const rows = strategies
+    .flatMap((one) => one.rows)
+    .filter(({ ref }) => !deleting.isHidden(ref))
+  const shelves = shelvesOf(rows, choice, order)
+  // One that trades two asset classes stands on two shelves.
+  const listed = new Set(
+    shelves.flatMap((shelf) => shelf.rows.map(({ row }) => row))
+  )
   return (
     <div className="grid gap-10">
       <Problems problems={problems} />
@@ -98,31 +129,60 @@ export function StrategiesView({
         />
         {shelves.length === 0 ? (
           <EmptyState
-            title="No strategy for these contracts yet"
-            description="The nights test every strategy on the contracts that they have saved days of. One that passes shows up here."
+            title={
+              rows.length === 0
+                ? "No strategies left"
+                : "No strategy for these contracts yet"
+            }
+            description={
+              rows.length === 0
+                ? "You deleted all of them. Put one back at the end of this page."
+                : "Choose other contracts above."
+            }
           />
         ) : (
-          <ShelfList
-            shelves={shelves}
-            testedTs={testedTs}
-            assigning={assigning}
-          />
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <Segmented
+                label="Sort by"
+                segments={[...ORDERS]}
+                value={order}
+                onChange={setOrder}
+              />
+              {deleting.selected === null && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    deleting.close()
+                    deleting.select([])
+                  }}
+                  className="touch-target"
+                >
+                  Select
+                </Button>
+              )}
+            </div>
+            <ShelfList {...{ shelves, testedTs, order, assigning, deleting }} />
+          </>
         )}
       </div>
+      <TrackRecord tracks={tracks} choice={choice} />
+      <Setups readings={readings} tests={setupTests} gone={gone} />
+      <Own
+        rows={own.filter(({ ref }) => !deleting.isHidden(ref))}
+        assigning={assigning}
+        deleting={deleting}
+      />
       {proposals.length > 0 && (
-        <Panel
-          title="What the last days propose"
-          explain="Another version of a strategy that a bot trades did surely better. A bot gets it when you press, and at no other time."
-        >
+        <Folded title={`Suggestions (${proposals.length})`}>
           <Proposals
             proposals={proposals}
             paperRunEnds={assigning.paperRunEnds}
           />
-        </Panel>
+        </Folded>
       )}
-      <TrackRecord tracks={tracks} choice={choice} />
-      <Setups readings={readings} tests={setupTests} />
-      <Own rows={own} assigning={assigning} />
+      <DeletedStrategies rows={deleted} deleting={deleting} />
+      <DeletingBar rows={[...listed]} deleting={deleting} />
     </div>
   )
 }
@@ -130,9 +190,11 @@ export function StrategiesView({
 function Own({
   rows,
   assigning,
+  deleting,
 }: {
   rows: readonly StrategyRow[]
   assigning: Assigning
+  deleting: Deleting
 }) {
   return (
     <Panel
@@ -162,7 +224,11 @@ function Own({
                   />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="pb-4">
-                  <StrategyDetails row={row} assigning={assigning} />
+                  <StrategyDetails
+                    row={row}
+                    assigning={assigning}
+                    deleting={deleting}
+                  />
                 </CollapsibleContent>
               </Collapsible>
             </li>

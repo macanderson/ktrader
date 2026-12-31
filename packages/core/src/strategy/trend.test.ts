@@ -49,15 +49,21 @@ describe("the weeks of a chart", () => {
     ])
     expect(weeks[0]?.net).toBe(2 * CENT)
     expect(weeks[10]?.net).toBe(5 * CENT)
-    expect(weeks[11]).toEqual({ trades: 20, net: CENT, pnl: 0.2 * DOLLAR })
+    expect(weeks[11]).toEqual({
+      last: "2026-12-30",
+      trades: 20,
+      net: CENT,
+    })
+    expect(weeks[0]?.last).toBe("2026-10-14")
   })
 
   it("uses no day after the last moment", () => {
-    expect(
-      trendWeeks([day(0, 1), day(-1, 50)], NOON).at(-1)?.trades
-    ).toBe(10)
+    expect(trendWeeks([day(0, 1), day(-1, 50)], NOON).at(-1)?.trades).toBe(10)
     expect(trendOf([...every(() => 2), day(-1, 5_000)], NOON)).toEqual(
-      trendOf(every(() => 2), NOON)
+      trendOf(
+        every(() => 2),
+        NOON
+      )
     )
   })
 })

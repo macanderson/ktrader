@@ -9,6 +9,7 @@ import * as React from "react"
 import type { BotReading, SetupTests } from "@/app/bot/api"
 import { BestSetup } from "@/app/bot/best-setup"
 import { setupWords } from "@/app/bot/setup-words"
+import { setupsWithout } from "@/app/bot/setups"
 import { type BotSide, SIDES } from "@/app/bot/side"
 import { sendTo } from "@/app/strategies/actions"
 import { useReading } from "@/app/strategies/use-reading"
@@ -17,14 +18,19 @@ import { useReading } from "@/app/strategies/use-reading"
 export function Setups({
   readings,
   tests,
+  gone,
 }: {
   readings: Record<BotSide, BotReading | null>
   tests: SetupTests | null
+  /** The strategies that the owner deleted, by `bodyHash`. */
+  gone: readonly string[]
 }) {
   const router = useRouter()
   const [side, setSide] = React.useState<BotSide>("paper")
   const reading = useReading(readings, side)
-  const words = reading && setupWords(reading, reading.now, tests)
+  const words =
+    reading &&
+    setupWords(reading, reading.now, tests, setupsWithout(gone, reading.status))
   return (
     <Panel
       title="Setups"

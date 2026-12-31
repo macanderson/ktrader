@@ -59,6 +59,7 @@ import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
+import { setupsWithout } from "../../app/bot/setups"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import {
@@ -350,11 +351,13 @@ function setupInput(command: SetupChoice["command"]) {
 
 /**
  * @param setupTests What the nightly tests made of our setups. Null when they could not be read.
+ * @param gone The strategies that the owner deleted, by `bodyHash`.
  * @param record The bot's trades in the contracts of `choice`. Positions and open orders are about those too, and nothing else is.
  */
 export function plainReading(
   reading: BotReading,
   setupTests: SetupTests | null,
+  gone: readonly string[],
   record: TradeRecord,
   choice: ContractChoice = EVERY_CONTRACT
 ) {
@@ -365,7 +368,12 @@ export function plainReading(
   const lost = new Set(
     lostOrders(reading, reading.now).map(({ clientId }) => clientId)
   )
-  const best = setupWords(reading, reading.now, setupTests)
+  const best = setupWords(
+    reading,
+    reading.now,
+    setupTests,
+    setupsWithout(gone, status)
+  )
   return {
     id: reading.bot,
     name: reading.name,

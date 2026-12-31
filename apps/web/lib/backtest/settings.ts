@@ -8,7 +8,7 @@ import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
 import { backtestHash, tradeHash } from "@ktrader/core/rules/trade-hash"
-import { OFFERED_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
+import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
 import { missingIn } from "./calendar"
@@ -47,13 +47,21 @@ export interface RuleChoice {
   note: string | null
 }
 
-/** The rules to start from for this data: the owner's own first, then ktrader's strategies. */
+/**
+ * The rules to start from for this data: the owner's own first, then ktrader's strategies
+ * but those that the owner deleted (`gone`, by `bodyHash`). With nothing left all of them
+ * are there, because the form needs a rule to start from.
+ */
 export function ruleChoices(
   dataset: DatasetView,
-  rules: readonly SavedRuleView[]
+  rules: readonly SavedRuleView[],
+  gone: readonly string[] = []
 ): RuleChoice[] {
   const fits = ({ market }: Rule): boolean =>
     contractKind(market) === dataset.info.kind
+  const versions = STRATEGY_VERSIONS.filter(({ rule }) => fits(rule))
+  const listed = versions.filter(({ hash }) => !gone.includes(hash))
+  const isEmpty = listed.length === 0 && !rules.some(({ rule }) => fits(rule))
   return [
     ...rules
       .filter(({ rule }) => fits(rule))
@@ -68,7 +76,7 @@ export function ruleChoices(
             ? null
             : "Committed. It cannot be changed: a change makes it another rule.",
       })),
-    ...OFFERED_VERSIONS.filter(({ rule }) => fits(rule)).map((version) => ({
+    ...(isEmpty ? versions : listed).map((version) => ({
       value: `version:${version.id}`,
       label: versionName(version),
       group: "Strategies",
@@ -86,9 +94,10 @@ const days = (dataset: DatasetView): Pick<Settings, "firstDay" | "lastDay"> => {
 /** The form as it opens: the first rule for this data, on all of its open days. */
 export function settingsFor(
   dataset: DatasetView,
-  rules: readonly SavedRuleView[]
+  rules: readonly SavedRuleView[],
+  gone: readonly string[] = []
 ): Settings | null {
-  const [first] = ruleChoices(dataset, rules)
+  const [first] = ruleChoices(dataset, rules, gone)
   if (!first) return null
   return {
     datasetId: dataset.info.id,
@@ -104,16 +113,18 @@ export function settingsFor(
 export function withDataset(
   settings: Settings,
   dataset: DatasetView,
-  rules: readonly SavedRuleView[]
+  rules: readonly SavedRuleView[],
+  gone: readonly string[] = []
 ): Settings {
-  const fresh = settingsFor(dataset, rules)
+  const fresh = settingsFor(dataset, rules, gone)
   const { reaction, account } = settings
   return fresh ? { ...fresh, reaction, account } : settings
 }
 
 /**
  * The form with the rule that a link names, as in `/backtest?rule=version:learned-odds@2`,
- * on the first data that this rule is for. Null when no rule has that name.
+ * on the first data that this rule is for. A deleted strategy has its name still. Null when
+ * no rule has that name.
  */
 export function settingsWith(
   source: string,

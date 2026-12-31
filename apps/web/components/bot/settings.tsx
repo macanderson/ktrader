@@ -386,9 +386,12 @@ export function Limits({
 /** What this bot trades: one strategy version, or several side by side, each on its coin with its share of the stake. */
 export function Strategy({
   reading,
+  gone,
   onCommand,
 }: {
   reading: BotReading
+  /** `Trading.gone`. Empty until that was read. */
+  gone: readonly string[]
   onCommand: SendCommand
 }) {
   const { control, controlProblem, status, checksum, planProblem } = reading
@@ -422,6 +425,7 @@ export function Strategy({
   const action = canChange ? (
     <ChangeStrategies
       plan={plan}
+      gone={gone}
       lines={planEditLines(reading)}
       onCommand={onCommand}
     />

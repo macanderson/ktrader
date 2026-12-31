@@ -1,7 +1,7 @@
 /** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
-import { isProven } from "@ktrader/core/strategy/proven"
 import type { RecentEdge } from "@ktrader/core/strategy/recent"
+import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
@@ -17,6 +17,7 @@ import { readSetupTests } from "../../app/bot/setup-tests"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import { readDeletedStrategies } from "../../app/strategies/deleted"
 import {
   type StrategyRow,
   type Traded,
@@ -24,7 +25,6 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
-import { standingWords } from "../../app/strategies/standing-words"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { missingSettings } from "../../lib/setup"
 
@@ -71,6 +71,33 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   recent: plainRecent(recent),
 })
 
+const TREND_WORDS: Record<Trend["kind"], string> = {
+  improving: "improving",
+  fading: "getting worse",
+  steady: "no clear change",
+  too_early: "too early to say",
+}
+
+/** `trendOf` in cents, and the weeks that the chart of the page draws. */
+const plainTrend = ({
+  trend: { kind, recent, before, difference, margin },
+  weeks,
+}: {
+  trend: Trend
+  weeks: readonly TrendWeek[]
+}) => ({
+  result: TREND_WORDS[kind],
+  last4WeeksCentsAContract: recent.trades > 0 ? inCents(recent.net) : null,
+  the8WeeksBeforeCentsAContract: before.trades > 0 ? inCents(before.net) : null,
+  differenceCents: inCents(difference),
+  plusOrMinusCents: inCents(margin),
+  weeks: weeks
+    .filter(({ trades }) => trades > 0)
+    .map(({ last, trades, net }) => ({
+      ...{ weekTo: last, trades, centsAContract: inCents(net) },
+    })),
+})
+
 const plainTrack = (track: NamedTrack) => ({
   bot: track.side,
   strategy: track.title,
@@ -103,7 +130,6 @@ const plainStrategy = (row: StrategyRow) => ({
   name: row.name,
   note: row.note,
   rule: plainRule(row.rule),
-  isOffered: row.isOffered,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -115,16 +141,15 @@ const plainStrategy = (row: StrategyRow) => ({
       tradesADay: followed.tradesADay,
       ...plainStats(followed.stats),
       recent: plainRecent(followed.recent),
+      trend: plainTrend(followed),
     },
     tradedOnPaper: traded.paper && plainTraded(traded.paper),
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
   stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line, standing }) => ({
+  nightlyTests: row.nightly.map(({ series, market, line }) => ({
     series,
     coin: market,
-    passesTheBar: isProven(standing),
-    why: standingWords(standing),
     ...(line === null
       ? { none: "No night has tested it yet" }
       : {
@@ -279,6 +304,9 @@ export const recordReaders: Pick<
         versions: rows.map(plainStrategy),
       })),
       yourOwn: read.own.map(plainStrategy),
+      deleted: read.deleted.map(({ ref, name, deletedTs, assigned }) => ({
+        ...{ ref, name, deleted: at(deletedTs), assignedTo: assigned },
+      })),
       proposals: read.proposals.map(plainProposal),
       newestNightlyTest: at(read.testedTs),
       strategiesOfEachBot: read.strategiesOn,
@@ -335,15 +363,23 @@ export const recordReaders: Pick<
     const listed = await tools.listedBot(id)
     if (!listed.ok) return listed
     const bot = listed.value
-    const [answer, setupTests, record] = await Promise.all([
+    const [answer, setupTests, deleted, record] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      // The setups are the least of this answer: it does not fail for them.
+      readDeletedStrategies(bot.store, bot.viewer).catch(() => []),
       readRecord(bot, choice.value),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests, record, choice.value),
+      ...plainReading(
+        answer.value,
+        setupTests,
+        deleted.map(({ hash }) => hash),
+        record,
+        choice.value
+      ),
       ...(timings && {
         timings: {
           speed: status?.speed ? plainSpeed(status.speed) : null,

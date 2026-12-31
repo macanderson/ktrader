@@ -7,7 +7,6 @@
  */
 import { type DayTally, summarizeDays } from "../sim/stats"
 import { newYorkDay } from "../time"
-import type { Micros } from "../units"
 import { type Average, COMPARE_DAYS, COMPARE_TRADES } from "./compare"
 
 /** The weeks of a chart: the last `NEW_WEEKS`, and those before them that they are held against. */
@@ -15,11 +14,11 @@ export const TREND_WEEKS = 12
 export const NEW_WEEKS = 4
 
 export interface TrendWeek {
+  /** The New York day that it ends with, as "2026-12-30". */
+  last: string
   trades: number
   /** What one contract made on average, after fees, in whole price units. 0 without a trade. */
   net: number
-  /** What all of its trades made. */
-  pnl: Micros
 }
 
 export type TrendKind =
@@ -46,6 +45,9 @@ const DAY = 86_400_000
 const dayNumber = (day: string): number =>
   Math.round(Date.parse(`${day}T00:00:00Z`) / DAY)
 
+const dayNamed = (count: number): string =>
+  new Date(count * DAY).toISOString().slice(0, 10)
+
 /** For each week the days in it, the oldest week first. The last one ends with the New York day of `now`. */
 function byWeek(days: readonly DayTally[], now: number): DayTally[][] {
   const last = dayNumber(newYorkDay(now))
@@ -62,9 +64,10 @@ export const trendWeeks = (
   days: readonly DayTally[],
   now: number
 ): TrendWeek[] =>
-  byWeek(days, now).map((week) => {
-    const { trades, net, pnl } = summarizeDays(week)
-    return { trades, net: Math.round(net), pnl }
+  byWeek(days, now).map((week, at) => {
+    const { trades, net } = summarizeDays(week)
+    const last = dayNumber(newYorkDay(now)) - (TREND_WEEKS - 1 - at) * 7
+    return { last: dayNamed(last), trades, net: Math.round(net) }
   })
 
 const averageOf = (weeks: readonly DayTally[][]): Average => {

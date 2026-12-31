@@ -136,7 +136,11 @@ export function BotView({
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
-                <Strategy reading={reading} onCommand={onCommand} />
+                <Strategy
+                  reading={reading}
+                  gone={trading?.gone ?? []}
+                  onCommand={onCommand}
+                />
               </div>
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
