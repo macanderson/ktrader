@@ -387,7 +387,7 @@ export const CAPABILITIES = {
   journal_read: capability({
     title: "Read the journal",
     description:
-      "Past predictions with their results, how good the odds were, and big orders against small ones.",
+      "Past predictions with their results, how good the odds were, and big orders against small ones. For chosen contracts one answer reads ten old days at most, so it can have no predictions and still have older: go on from there.",
     needs: "journal",
     effect: "read",
     input: z.strictObject({

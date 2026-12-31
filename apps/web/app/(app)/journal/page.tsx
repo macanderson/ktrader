@@ -10,6 +10,7 @@ import { journalPath, journalRequest, type Show } from "@/app/journal/address"
 import { cachedJournal } from "@/app/journal/cached"
 import { JournalContracts, JournalFilter } from "@/app/journal/filter"
 import { type JournalRead, readJournal } from "@/app/journal/load"
+import { noRowsWords } from "@/app/journal/no-rows"
 import { SampleNote } from "@/app/journal/sample-note"
 import { requestSources } from "@/app/journal/sources"
 import { SetupStatus } from "@/components/setup"
@@ -90,10 +91,7 @@ async function JournalBody({
   const list: JournalList = {
     ...listWords(show, read),
     action: <JournalFilter show={show} choice={choice} />,
-    empty:
-      show === "calls"
-        ? "ktrader has not said buy yet. Wait is the normal answer."
-        : "No prediction of this kind has been written yet.",
+    empty: noRowsWords(request, read),
     footer: (before !== null || read.older !== null) && (
       <nav
         aria-label="More predictions"
