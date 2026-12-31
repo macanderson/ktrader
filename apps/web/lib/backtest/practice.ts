@@ -107,7 +107,13 @@ export function createPractice(now: () => number): Practice {
   }
 
   return {
-    setup: { missing: [], problems: [], datasets: [dataset()], rules: [] },
+    setup: {
+      missing: [],
+      problems: [],
+      datasets: [dataset()],
+      rules: [],
+      gone: [],
+    },
     tools: {
       createWorker,
       api: {

@@ -1,11 +1,7 @@
 /** `strategies_list` and `strategy_read` as the agent, MCP, the command line and HTTP get them. */
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { KScores } from "@ktrader/core/account"
-import {
-  type CatalogVersion,
-  findVersion,
-  STRATEGY_VERSIONS,
-} from "@ktrader/core/strategy/catalog"
+import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { systemClock } from "@ktrader/live/clock"
@@ -27,10 +23,6 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Asker, forModel, invoke } from "./invoke"
 
-/** Offered, or what both bots trade while nobody gave them anything. */
-const isListed = ({ id, retired }: CatalogVersion): boolean =>
-  retired !== true || id === "learned-odds@5"
-
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
 
@@ -44,12 +36,13 @@ interface Listed {
       ref: string
       kProfitScore?: number
       unscored?: string
-      passesTheBar: boolean
+      trend?: string
       test?: Record<string, string>
     }[]
     notShown: number
   }[]
   strategies: { ref: string; name: string; assignedTo: string[] }[]
+  deleted: { ref: string; assignedTo: string[] }[]
   proposals: {
     toCarryOut: { capability: CapabilityName; input: unknown }
   }[]
@@ -158,14 +151,9 @@ describe("strategies_list", () => {
     const kind = kindsOfContracts.find((one) => one.series === "KXETH15M")
     expect(kind?.contracts).toBe("Ethereum")
     const scoreOf = ({ kProfitScore = -1 }): number => kProfitScore
-    const scoresOf = (isIn: (version: CatalogVersion) => boolean) =>
-      STRATEGY_VERSIONS.flatMap((version, n) =>
-        isIn(version) &&
-        seriesOfMarket(version.rule.market).includes("KXETH15M")
-          ? [profitOf(n)]
-          : []
-      ).sort((a, b) => b - a)
-    const all = scoresOf(isListed)
+    const all = STRATEGY_VERSIONS.flatMap(({ rule }, n) =>
+      seriesOfMarket(rule.market).includes("KXETH15M") ? [profitOf(n)] : []
+    ).sort((a, b) => b - a)
     expect(kind?.bestFirst.slice(0, 6).map(scoreOf)).toEqual(all.slice(0, 6))
     // The same numbers as in `strategy_read`, which has all of them.
     const first = kind?.bestFirst[0]
@@ -188,11 +176,6 @@ describe("strategies_list", () => {
     const whole = await kindOf("KXETH15M", { series: "KXETH15M", most: 200 })
     expect(whole?.bestFirst.map(scoreOf)).toEqual(all)
     expect(whole?.notShown).toBe(0)
-    // The bar is a tenth below the best of all, also of what is not offered any more.
-    const [best = 0] = scoresOf(() => true)
-    expect(whole?.bestFirst.map(({ passesTheBar }) => passesTheBar)).toEqual(
-      all.map((profit) => profit >= best * 0.9)
-    )
     expect(kind?.notShown).toBe(all.length - (kind?.bestFirst.length ?? 0))
   })
 
@@ -417,5 +400,74 @@ describe("strategy_read", () => {
     expect(
       await invoke("strategy_read", { strategy: "version:gone@1" }, asker)
     ).toMatchObject({ ok: false, refusal: { reason: "no_such_strategy" } })
+  })
+})
+
+it("deletes strategies for an agent, leaves the bots alone, and puts them back", async () => {
+  await testEverything((n) => n)
+  const change = (name: CapabilityName, input: object) =>
+    invoke(name, input, asker)
+  const everything = async () => {
+    const { kindsOfContracts, deleted } = await list({ most: 200 })
+    return {
+      deleted,
+      refs: kindsOfContracts.flatMap(({ bestFirst }) =>
+        bestFirst.map(({ ref }) => ref)
+      ),
+    }
+  }
+  const status = () => change("bot_status", { bot: "paper" })
+  // What both bots trade while nobody gave them anything, and one that no bot trades.
+  const [used, unused] = ["version:learned-odds@5", "version:learned-odds@2"]
+  const before = await status()
+  expect(
+    await change("strategy_delete", { strategies: [used, unused] })
+  ).toMatchObject({ ok: true })
+  const { deleted, refs } = await everything()
+  expect(deleted.map(({ ref }) => ref).sort()).toEqual([used, unused].sort())
+  expect(deleted.find(({ ref }) => ref === used)?.assignedTo).toEqual([
+    ...["paper", "real"],
+  ])
+  for (const ref of [used, unused]) expect(refs).not.toContain(ref)
+  // No setup trades one of the two, so all that the bot is and can start stays the same.
+  expect(await status()).toEqual(before)
+  await change("strategy_restore", { strategies: [unused] })
+  const back = await everything()
+  expect(back.refs).toContain(unused)
+  expect(back.deleted.map(({ ref }) => ref)).toEqual([used])
+})
+
+it("says of a strategy whether it improves, and week by week what it made", async () => {
+  const [version] = STRATEGY_VERSIONS
+  if (!version) throw new Error("The catalog is empty.")
+  await saveStrategies(tools.store, OWNER, "KXBTC15M", {
+    through: NOW,
+    versions: [
+      {
+        hash: version.hash,
+        from: NOW - 60 * DAY,
+        days: [
+          // The four weeks end today, and the newest day of the record is yesterday.
+          ...followedDays(NOW - 27 * DAY, 33, 20, 7_000, () => 18),
+          ...followedDays(NOW, 27, 20, 7_000, () => 14),
+        ],
+      },
+    ],
+  })
+  const ref = `version:${version.id}`
+  const kind = await kindOf("KXBTC15M", { most: 200 })
+  expect(kind?.bestFirst.find((one) => one.ref === ref)?.trend).toBe(
+    "getting worse"
+  )
+  const { value } = await outcomeOf("strategy_read", { strategy: ref })
+  expect(
+    (value as ReadStrategy).results.coins[0]?.followedOnKalshisPrices
+  ).toMatchObject({
+    trend: {
+      result: "getting worse",
+      last4WeeksCentsAContract: -1,
+      the8WeeksBeforeCentsAContract: 19,
+      differenceCents: -20,
+    },
   })
 })

@@ -315,7 +315,9 @@ A wake has three parts:
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
    expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
    with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
-   line and HTTP read it without a model. No page shows it, and no message brings it.
+   line and HTTP read it without a model. The page `/shepherd` shows the newest ten wakes, and older ones on
+   further pages (`app/shepherd/load.ts`, `components/views/shepherd.tsx`). It reads through the same
+   `newestWakes` as `shepherd_read`. No message brings a report.
 
 What was decided about it, and why:
 

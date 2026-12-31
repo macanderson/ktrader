@@ -140,6 +140,7 @@ export function BotView({
                 <MeasuredEdge reading={reading} />
                 <Strategy
                   reading={reading}
+                  gone={trading?.gone ?? []}
                   scores={trading?.scores ?? null}
                   onCommand={onCommand}
                 />

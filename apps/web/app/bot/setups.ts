@@ -9,9 +9,11 @@ import {
   knowsSets,
 } from "@ktrader/core"
 import { freeLegId, type PlanLeg, someGrow } from "@ktrader/core/plan-legs"
-import type {
-  CatalogVersion,
-  StrategySetup,
+import {
+  BEST_SETUPS,
+  bodyHash,
+  type CatalogVersion,
+  type StrategySetup,
 } from "@ktrader/core/strategy/catalog"
 import { keyOfParts, partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
@@ -56,6 +58,22 @@ export function planOfSetup(
         key: keyOfParts(parts),
       }
 }
+
+/**
+ * The setups for a bot, without those that would give it a strategy that the owner
+ * deleted (`gone`, by `bodyHash`). One that this bot cannot trade yet stays: `setupWords`
+ * names it as what a newer bot trades.
+ */
+export const setupsWithout = (
+  gone: readonly string[],
+  status: Parameters<typeof planOfSetup>[1]
+): StrategySetup[] =>
+  BEST_SETUPS.filter(
+    (setup) =>
+      !planOfSetup(setup, status)?.legs.some(({ rule }) =>
+        gone.includes(bodyHash(rule))
+      )
+  )
 
 /**
  * What the button of a setup sends. The bot on paper starts over on the setup. The bot

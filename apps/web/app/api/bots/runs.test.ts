@@ -366,6 +366,30 @@ describe("the list of bots", () => {
     expect(bots[0]).toMatchObject({ isOn: false, state: { word: "Off" } })
   })
 
+  it("adds up the capital of every account at Kalshi, each by its newest report", async () => {
+    const of = (id: string) => ({ id, side: "real" }) as const
+    await changeBotList(tools.store, OWNER, (bots) =>
+      ["b00001", "b00002"].reduce(
+        (all, id, n) =>
+          addBot(all, {
+            ...{ ...of(id), name: id, share: 1_000, version: null },
+            ...{ series: ["KXETH15M", "KXSOL15M"][n] ?? "", createdTs: NOW },
+          }),
+        bots
+      )
+    )
+    const says = (id: string, used: number, ts: number, all: number) =>
+      writeBotStatus(tools.store, ownerOfBot(OWNER, of(id)), {
+        ...{ ...botStatus("live"), listed: true, heartbeatTs: ts },
+        accounts: { used, usable: null, isBound: false },
+        capital: { all: all * DOLLAR, of: 1, whole: 2 },
+      })
+    await says("real", 0, NOW - 2_000, 490)
+    await says("b00001", 0, NOW - 1_000, 500)
+    await says("b00002", 3, NOW - 3_000, 200)
+    expect((await view()).capital).toBe(700 * DOLLAR)
+  })
+
   it("still has the bots when the database does not answer", async () => {
     const openDb = () => Promise.reject(new Error("down"))
     const { bots, problem } = await view({ ...tools, openDb })

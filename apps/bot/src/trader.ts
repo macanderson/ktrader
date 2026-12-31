@@ -5091,9 +5091,14 @@ export class Trader {
   /** The accounts at Kalshi. The cash of the one in use is that of the books, which are newer than the list. */
   private accountsStatus(saved: Books): BotAccounts {
     const used = kalshiAccountOf(saved, this.options.switches)
+    const allotment = this.options.allotment?.()
+    // Books that hold the bot's part alone do not say what the account has: Kalshi's older number does.
+    const hasAllCash =
+      allotment === undefined ||
+      (allotment !== null && allotment.part.of === allotment.part.whole)
     const usable =
       this.usableAccounts?.map((one) =>
-        one.subaccount === used && !saved.awaitsCash
+        one.subaccount === used && hasAllCash && !saved.awaitsCash
           ? { ...one, cash: saved.account.cash }
           : one
       ) ?? null

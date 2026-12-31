@@ -12,9 +12,7 @@ import { PRICE_ONE } from "@ktrader/core/units"
 import {
   bodyHash,
   findVersion,
-  OFFERED_VERSIONS,
   STRATEGY_VERSIONS,
-  versionName,
 } from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
@@ -24,11 +22,9 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
-  publishDataset,
   recordTrial,
   saveBotHistory,
   saveRule,
-  saveShard,
   setBotMoney,
   startPaperRun,
   writeBotStatus,
@@ -40,8 +36,6 @@ import {
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, trial } from "@ktrader/db/testing/samples"
-import { windowAt } from "@ktrader/live/testing/fake-past"
-import { writeSampleScores } from "@ktrader/live/testing/scores"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -53,6 +47,7 @@ import {
   readStrategyResults,
   type StrategyRow,
 } from "./load"
+import { deleteStrategies, restoreStrategies } from "./deleted"
 import { ruleOf } from "./names"
 
 const HOUR = 3_600_000
@@ -138,70 +133,93 @@ const runOf = (id: string, mode: "paper" | "live", rule: Rule, ts = NOW) => ({
 })
 
 describe("the Strategies page", () => {
-  it("lists the versions that are offered, and one that is not while a bot trades it", async () => {
+  it("lists every version of the catalog, whatever it made", async () => {
     const found = await readStrategiesPage(
       toolsFor("new", blobStore(), () => Promise.resolve(null))
     )
     expect(found.problems).toEqual([])
     expect(found.own).toEqual([])
+    expect(found.deleted).toEqual([])
     expect(found.paperRunEnds).toBeNull()
     const rows = found.strategies.flatMap((one) => one.rows)
-    // What a bot trades to which nothing was assigned.
-    const first = "version:learned-odds@5"
-    expect(rows.map(({ ref }) => ref)).toEqual([
-      first,
-      ...OFFERED_VERSIONS.map(({ id }) => `version:${id}`),
-    ])
+    expect(rows.map(({ ref }) => ref).toSorted()).toEqual(
+      STRATEGY_VERSIONS.map(({ id }) => `version:${id}`).toSorted()
+    )
     for (const row of rows)
       expect(row).toMatchObject({
         coins: [],
         backtested: null,
-        isOffered: row.ref !== first,
-        assigned: row.ref === first ? ["paper", "real"] : [],
+        isDeleted: false,
+        // What a bot trades to which nothing was assigned.
+        assigned: row.ref === "version:learned-odds@5" ? ["paper", "real"] : [],
       })
-    // Both bots move on, so the version that is not offered is gone.
-    const store = blobStore()
-    const tools = toolsFor("moved", store, () => Promise.resolve(null))
-    const [offered] = OFFERED_VERSIONS
-    if (!offered) throw new Error("Nothing is offered.")
-    for (const { viewer } of [tools.paper, tools.real])
-      await assignRule(store, viewer, NOW, offered.rule)
-    const { strategies } = await readStrategiesPage(tools)
-    expect(
-      strategies.flatMap((one) => one.rows.map(({ title }) => title))
-    ).toEqual(OFFERED_VERSIONS.map(versionName))
   })
 
-  it("says of each nightly test whether the strategy passes the bar there", async () => {
-    const who = { userId: "barred", role: "owner" } as const
+  it("lists no strategy that the owner deleted, and names the bots that keep it", async () => {
+    const tools = toolsFor("tidy", blobStore(), () => Promise.resolve(null))
+    const refs = ["version:learned-odds@5", "version:learned-odds@2"] as const
+    const listed = async () => {
+      const read = await readStrategiesPage(tools)
+      return {
+        ...read,
+        refs: read.strategies.flatMap((one) => one.rows.map(({ ref }) => ref)),
+      }
+    }
+    await deleteStrategies(refs, tools.paper)
+    const { deleted, gone, ...after } = await listed()
+    expect(after.refs).toHaveLength(STRATEGY_VERSIONS.length - 2)
+    for (const ref of refs) expect(after.refs).not.toContain(ref)
+    expect(deleted).toMatchObject([
+      { ref: refs[0], deletedTs: NOW, assigned: ["paper", "real"] },
+      { ref: refs[1], deletedTs: NOW, assigned: [] },
+    ])
+    expect(gone.toSorted()).toEqual(
+      refs
+        .map((ref) => findVersion(ref.slice("version:".length))?.hash)
+        .toSorted()
+    )
+    await restoreStrategies([refs[1]], tools.paper)
+    expect((await listed()).refs).toContain(refs[1])
+    expect((await listed()).deleted).toHaveLength(1)
+  })
+
+  it("says week by week what a strategy made, and whether that gets better", async () => {
+    const who = { userId: "weekly", role: "owner" } as const
     const store = blobStore()
-    const tools = toolsFor("barred", store, () => Promise.resolve(null))
-    const [best, behind, untested] = OFFERED_VERSIONS.filter(
-      ({ rule }) => rule.market === "updown"
-    )
-    if (!best || !behind || !untested) throw new Error("Too few are offered.")
-    const id = "btc-15m"
-    await publishDataset(
-      store,
-      {
-        ...{ id, title: "Bitcoin, 15 minutes", kind: "updown", stepMs: 60_000 },
-        ...{ lockedFrom: NOW, source: "Made up for a test." },
-      },
-      [await saveShard(store, id, [windowAt(NOW - HOUR, 0.5)])]
-    )
-    const profits = { [best.hash]: 60, [behind.hash]: 53 }
-    await writeSampleScores(store, who, id, profits, NOW - HOUR)
-    const { strategies } = await readStrategiesPage(tools)
-    const standing = (id: string) =>
-      strategies
-        .flatMap(({ rows }) => rows)
-        .find(({ ref }) => ref === `version:${id}`)
-        ?.nightly.find(({ series }) => series === "KXBTC15M")?.standing
-    expect(standing(best.id)).toEqual({ kind: "alone", setups: [] })
-    expect(standing(behind.id)).toEqual({
-      ...{ kind: "behind", best: 60, bestHash: best.hash },
+    const tools = toolsFor("weekly", store, () => Promise.resolve(null))
+    const [version] = STRATEGY_VERSIONS
+    if (!version) throw new Error("The catalog is empty.")
+    // 60 days with 20 trades each. In the last four weeks more of them won.
+    await saveStrategies(store, who, "KXBTC15M", {
+      through: NOW,
+      versions: [
+        {
+          hash: version.hash,
+          from: NOW - 60 * DAY,
+          days: [
+            ...sampleDays(NOW - 28 * DAY, 32, 20, 7_000, () => 14),
+            ...sampleDays(NOW, 28, 20, 7_000, () => 18),
+          ],
+        },
+      ],
     })
-    expect(standing(untested.id)).toEqual({ kind: "no_score" })
+    const { strategies } = await readStrategiesPage(tools)
+    const row = strategies
+      .flatMap((one) => one.rows)
+      .find(({ ref }) => ref === `version:${version.id}`)
+    const followed = row?.coins[0]?.followed
+    expect(followed?.trend).toMatchObject({
+      kind: "improving",
+      // Its days end the day before the page is read.
+      recent: { trades: 27 * 20 },
+      before: { trades: 33 * 20 },
+    })
+    expect(followed?.weeks).toHaveLength(12)
+    expect(followed?.weeks.at(-1)).toMatchObject({
+      last: "2026-12-29",
+      trades: 6 * 20,
+    })
+    expect(followed?.weeks[0]?.trades).toBe(0)
   })
 
   it("puts results, backtests and runs with the strategy they belong to", async () => {
@@ -309,8 +327,8 @@ describe("the Strategies page", () => {
     expect(ether?.followed?.stats.net).toBeCloseTo(0.7 * PRICE_ONE - 6_100, 6)
     // One of four pays a dollar, and each cost 50 cents and one of fees.
     expect(xrp?.followed?.stats.net).toBeCloseTo(0.25 * PRICE_ONE - 5_100, 6)
-    // It is not offered, and no bot trades it.
-    expect(row("version:learned-odds@2")).toBeUndefined()
+    // Nothing was recorded of it. It is listed all the same.
+    expect(row("version:learned-odds@2")).toMatchObject({ coins: [] })
     expect(own.map(({ ref, name }) => [ref, name])).toEqual([
       ["saved:own", "Mine"],
       ["run:r1", null],
@@ -603,7 +621,7 @@ describe("the Strategies page", () => {
     const { strategies, problems, tracks, setupTests } =
       await readStrategiesPage(toolsFor("away", store, away))
     expect(strategies.flatMap((one) => one.rows)).toHaveLength(
-      OFFERED_VERSIONS.length
+      STRATEGY_VERSIONS.length
     )
     expect(strategies.flatMap((one) => one.rows)[0]?.assigned).toEqual([])
     // Of the results, the bots, the nightly tests and the stored record.

@@ -391,6 +391,46 @@ describe("a bot's trades for a choice of contracts", () => {
     ])
   })
 
+  it("draws every trade of a run, however many markets it had", async () => {
+    // A cut at the newest 5,000 markets would leave out the oldest, the only one that won.
+    const long = await openTestDatabase()
+    try {
+      await ensureSchema(long.db)
+      const markets = Array.from({ length: 5_001 }, (_, n) => `KXBTC15M-${n}`)
+      await saveBotHistory(long.db, PAPER, {
+        run: run({
+          ...{ id: "long", mode: "paper", plan: PLAN, updatedTs: NOW },
+          startedTs: NOW - HOUR,
+        }),
+        fills: markets.map((ticker, n) =>
+          fill({
+            ...{ id: `fill-${n}`, ticker, qty: 100, price: 4_000, fee: 0 },
+            ...{ book: "bid", ts: NOW - HOUR + n },
+          })
+        ),
+      })
+      const results = markets.map((ticker, n) => ({
+        ...outcome({ ticker, result: n === 0 ? "yes" : "no" }),
+        recordedTs: NOW,
+      }))
+      while (results.length > 0)
+        await long.db.insert(outcomes).values(results.splice(0, 1_000))
+      const tools = testTools(OWNER, () => Promise.resolve(long.db))
+      const { record, orders } = await read<History>(
+        "bot_history",
+        { asset: "BTC" },
+        { ...asker, tools }
+      )
+      const profit = (100 * 6_000 - 5_000 * 100 * 4_000) / 1e6
+      expect(record.runs[0]).toMatchObject({
+        ...{ id: "long", markets: 5_001, profitDollars: profit },
+      })
+      expect(orders.profitNowDollars).toBe(profit)
+    } finally {
+      await long.close()
+    }
+  })
+
   it("goes on to older lines of the log with the same choice", async () => {
     // Lines 1 and 2 are the signals of Bitcoin and the euro, 3 and 4 the ends of their orders.
     const linesOf = async (beforeLine?: number) => {
@@ -543,3 +583,66 @@ async function pageOf(params: ChoiceParams, run: string | null = null) {
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value
 }
+
+interface Report {
+  contracts: string
+  trades: Sums["trades"]
+  largestFall: { dollars: number; fromTime: string | null } | null
+  bySide: Record<"yes" | "no" | "both", { trades: number }>
+  byStrategy: Row[]
+  byDay: { day: string; trades: number; profitDollars: number }[]
+  earlierDaysNotShown: number
+}
+const reportOf = (choice: object = {}) => read<Report>("bot_report", choice)
+
+describe("the report of a period", () => {
+  it("has the sums of the record without days, and its parts add up to them", async () => {
+    for (const choice of [{}, { asset: "BTC" }]) {
+      const report = await reportOf(choice)
+      const { record } = await historyOf(choice)
+      expect(report.contracts).toBe(record.contracts)
+      expect(report.trades).toEqual(record.allRuns.trades)
+      const { profitDollars, feesDollars, settled } = report.trades
+      const profit = ({ profitDollars: one }: { profitDollars: number }) =>
+        micros(one)
+      expect(total(report.byDay, profit)).toBe(micros(profitDollars))
+      expect(total(report.byDay, ({ trades }) => trades)).toBe(settled)
+      expect(total(report.byStrategy, profit)).toBe(micros(profitDollars))
+      expect(total(report.byStrategy, (one) => micros(one.feesDollars))).toBe(
+        micros(feesDollars)
+      )
+      expect(total(Object.values(report.bySide), ({ trades }) => trades)).toBe(
+        settled
+      )
+      expect(report.earlierDaysNotShown).toBe(0)
+    }
+  })
+
+  it("is about the days asked for, both of them included", async () => {
+    const [first] = (await reportOf()).byDay
+    if (!first) throw new Error("The bot of these tests has no day.")
+    const { day } = first
+    const inside = await reportOf({ from: day, to: day })
+    expect(inside.trades.settled).toBe(first.trades)
+    expect(inside.byDay).toEqual([first])
+    const before = await reportOf({ to: "2026-12-01" })
+    expect(before).toMatchObject({ byDay: [], byStrategy: [] })
+    expect(before.trades).toMatchObject({ settled: 0, profitDollars: 0 })
+    expect(before.largestFall).toBeNull()
+  })
+
+  it("says how far the profit fell on the way", async () => {
+    const { largestFall } = await reportOf()
+    // The one trade that lost: 7 contracts at 55 cents and its fee.
+    expect(largestFall).toMatchObject({ dollars: 3.970007 })
+    // The market that won before it was bought once more after it, so the loss comes first.
+    expect(largestFall?.fromTime).toBeNull()
+  })
+
+  it.each([
+    [{ from: "2026-02-31" }, "There is no day 2026-02-31."],
+    [{ from: "2026-12-30", to: "2026-12-01" }, /first day.*after the last/],
+  ])("refuses %o", async (days, words) => {
+    await expect(reportOf(days)).rejects.toThrow(words)
+  })
+})

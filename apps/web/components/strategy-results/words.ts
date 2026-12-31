@@ -5,7 +5,6 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
-import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -449,13 +448,9 @@ export function tradingWords({
   return `${now.charAt(0).toUpperCase()}${now.slice(1)} ${trading.length > 1 ? "trade" : "trades"} it now.${waiting.length > 0 ? ` It ${told}` : ""}`
 }
 
-const VERSION = "version:"
-
-/** The Backtest page with this rule loaded. Null for a rule that the page does not offer by a name. */
+/** The Backtest page with this rule loaded. Null for a rule that the page cannot find by a name. */
 export const testAddress = (ref: StrategyRow["ref"]): string | null =>
-  ref.startsWith("saved:") ||
-  (ref.startsWith(VERSION) &&
-    findVersion(ref.slice(VERSION.length))?.retired !== true)
+  /^(?:version|saved):/.test(ref)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 

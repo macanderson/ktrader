@@ -18,13 +18,41 @@ const REPORT = {
     "what only new code can do, such as a new kind of contract, a source of prices or a fault. Describe it so that a coding agent can start from it.",
 } as const
 
+const NAMES = Object.keys(REPORT).join("|")
 /** A line that begins with the name of a part, with or without its colon, and not with a sentence such as "You are right". */
 const NAMED_PART = new RegExp(
-  String.raw`^\W*(?:${Object.keys(REPORT).join("|")})\b(?![ \t]+[a-z])`,
+  String.raw`^\W*(?:${NAMES})\b(?![ \t]+[a-z])`,
   "m"
+)
+/** The same with the name, and with the colon and the marks of a heading that stand behind it. */
+const EVERY_PART = new RegExp(
+  String.raw`^\W*(${NAMES})\b(?![ \t]+[a-z])[ \t]*[:*_]*`,
+  "gm"
 )
 /** Whether the last words of a model are its report. One that stopped at "Let me look at the bots first." wrote none. */
 export const isReport = (text: string): boolean => NAMED_PART.test(text)
+
+export interface ReportPart {
+  /** One of the names in `REPORT`. Null for words that stand before the first of them. */
+  name: string | null
+  text: string
+}
+/** A report as the page shows it: each part by its name, in the order they were written. */
+export function reportParts(report: string): ReportPart[] {
+  const parts: ReportPart[] = [{ name: null, text: "" }]
+  let from = 0
+  for (const found of report.matchAll(EVERY_PART)) {
+    const last = parts.at(-1)
+    if (last) last.text = report.slice(from, found.index)
+    parts.push({ name: found[1] ?? null, text: "" })
+    from = found.index + found[0].length
+  }
+  const last = parts.at(-1)
+  if (last) last.text = report.slice(from)
+  return parts
+    .map(({ name, text }) => ({ name, text: text.trim() }))
+    .filter(({ name, text }) => name !== null || text !== "")
+}
 
 export const INSTRUCTIONS = `You are the shepherd of ktrader. ktrader trades contracts on Kalshi for its owner with bots, with real money and on paper. You look after it by yourself. You wake once a day and at every alarm, see how everything stands, change what has to change and write a report. Nobody answers while you are awake, so do not ask: decide.
 
@@ -37,7 +65,7 @@ How to decide:
 - strategies_list has proposals: another version of a strategy that a bot trades. Its test made money in the last 28 days beyond what chance explains, and more than the test of the one on duty in the last 28 and 90 days. That it is really the better of the two is not shown beyond chance: compare both tests, they stand side by side. toCarryOut is the call that carries a proposal out.
 - bots_list has every bot, with what its newest run made and what the tests of its strategies promised for that time. The brief has bot_status of the first two. Read it for any other bot before you change that one.
 - Any strategy can run on any bot. Before you choose one, compare K Profit Score and K Safety Score, and say both in your report. A new idea begins on paper, in a bot of its own from bot_create, so that its run is counted by itself.
-- The bots with real money share one capital, each a part of it. When the results show that one earns more for what it risks than another, give it more with bot_shares_set.
+- The capital is shared among the bots in the same account at Kalshi, each a part of it. bot_status has the account under kalshiAccounts. When the results show that one earns more for what it risks than another in its account, give it more with bot_shares_set.
 - A bot that stands still earns nothing. When one is off, or on and not trading, find out why.
 - What the owner did by hand stays. bot_status and bot_history say who gave a bot each command, and bots_list who changed the list of bots or the shares. What nobody is written down for counts as the owner's. Do not undo it, and say in the report what you would do instead. The model that you are and how hard it thinks are the owner's choice as well: leave agent_settings_save alone.
 - An alarm of the watch says that an edge may have faded, and some alarms come by chance. Look at the newest results on those contracts and at whether the data is whole. Then decide whether that strategy goes on, trades less or makes room for another, and say why.

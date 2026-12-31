@@ -504,9 +504,6 @@ export async function listFills(
   return toPage(rows, size, (fill) => fill)
 }
 
-/** The fills of one run on one market, added up. */
-export type RunTally = TradeTally & { runId: string }
-
 /** The columns that add the fills of a group up. */
 function tallyColumns() {
   const { book, price, qty, fee, ts, ticker, runId } = botFills
@@ -602,50 +599,16 @@ const isCounted = ({ botId, runId }: TalliedRuns): SQL | undefined =>
   )
 
 /**
- * Every market that the owner's runs in this mode traded, a line for each run,
- * with the result of the market once the journal has it. Newest first, up to
- * 5,000. Postgres adds the fills up, so that only one line a market is sent.
- * For a market that was settled between yes and no the result is what one YES
- * contract paid.
- */
-export async function listTradeTallies(
-  db: Db,
-  { userId }: Viewer,
-  mode: RunMode,
-  {
-    limit = 5_000,
-    noted = new Map(),
-    ...runs
-  }: TalliedRuns & Noted & { limit?: number } = {}
-): Promise<RunTally[]> {
-  const { ticker, runId } = botFills
-  const columns = tallyColumns()
-  const tallies = await db
-    .select(columns)
-    .from(botFills)
-    .innerJoin(
-      botRuns,
-      and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
-    )
-    .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(
-      and(eq(botFills.userId, userId), eq(botRuns.mode, mode), isCounted(runs))
-    )
-    .groupBy(runId, ticker, outcomes.result)
-    .orderBy(desc(columns.ts), desc(ticker), desc(runId))
-    .limit(pageSize(limit, 5_000))
-  return withPayouts(db, tallies, noted)
-}
-
-/**
- * The same with a line for each strategy of a run that traded the market, so
- * that every trade can be given to the rule that made it: `legRuns` of
- * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
- * market, as in `listTradeTallies`. In a run of several strategies, a line
- * without one is the sale of everything after a stop.
+ * Every market that the owner's runs in this mode traded, newest first, with its result once
+ * the journal has it: a line for each strategy of a run that traded it, so that every trade
+ * can be given to the rule that made it (`legRuns` of `@ktrader/core/strategy/run-legs`).
+ * `mergeTallies` makes one line a market of them. A run of one rule has that already. In a
+ * run of several strategies, a line without one is the sale of everything after a stop.
+ * For a market that was settled between yes and no the result is what one YES contract paid.
  *
- * Every line there is: totals and the record of the tests are made of them, and a sum of
- * the newest only would be wrong without a word.
+ * Postgres adds the fills up, and every line there is comes back: totals, curves and the
+ * record of the tests are made of them, and a sum of the newest only would be wrong
+ * without a word.
  */
 export async function listLegTallies(
   db: Db,
