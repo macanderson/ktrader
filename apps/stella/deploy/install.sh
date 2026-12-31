@@ -79,11 +79,12 @@ install -d -o stella -g stella -m 0750 /srv/stella/trees /srv/stella/home
 # For everybody on this machine. `gh` finds the sign-in in GH_CONFIG_DIR, where `src/github.ts` keeps it fresh.
 git config --system credential.https://github.com.helper '!gh auth git-credential'
 
-# Stella takes such a file only from a folder of its own user.
-install -d -o stella -g stella -m 0750 /etc/stella/efforts
+# Stella takes such a file only from a folder of its own user, and sets the rights of the file
+# itself. So it cannot be in /etc, which a session cannot write to.
+install -d -o stella -g stella -m 0700 /srv/stella/efforts
 for effort in low medium high xhigh max; do
   printf '[meta]\nscope = "overlay"\n\n[agents.default]\neffort = "%s"\n' "$effort" |
-    install -o stella -g stella -m 0640 /dev/stdin "/etc/stella/efforts/$effort.toml"
+    install -o stella -g stella -m 0600 /dev/stdin "/srv/stella/efforts/$effort.toml"
 done
 
 # Six builds at once can want more than the machine has for a moment.

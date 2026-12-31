@@ -107,7 +107,8 @@ export function openBench({
         }),
       }
     },
-    stella: ["stella"],
+    // With a user in front, so that a test sees when it is handed over twice.
+    stella: ["as-another-user", "stella"],
     overlayOf: (effort) => `/etc/${effort}.toml`,
     atOnce,
     parameters: "/ktrader/stella",

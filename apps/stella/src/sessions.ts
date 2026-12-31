@@ -33,7 +33,7 @@ export interface Tools {
   /** Runs as the user of the sessions. */
   run: Command
   runTurn: RunTurn
-  /** `stella`, behind the words that make it another user. */
+  /** How `runTurn` starts `stella`: behind the words that make it another user. `run` adds them itself. */
   stella: readonly string[]
   overlayOf: (effort: NonNullable<Saved["effort"]>) => string
   atOnce: number
@@ -259,9 +259,8 @@ export function openSessions(tools: Tools): Sessions {
     change(id, { next: [...session.next, text] })
     const stella = running.get(id)?.stella()
     if (stella) {
-      const [file = "stella", ...before] = tools.stella
       await tools
-        .run(file, [...before, "whistle", "--session", stella, "--", text], {
+        .run("stella", ["whistle", "--session", stella, "--", text], {
           cwd: checkouts.folder(id),
           env: tools.envOf(session),
           timeoutMs: 15_000,
