@@ -4710,7 +4710,10 @@ export class Trader {
     if (!this.isDue("retire", now, 60_000)) return
     const open = new Set(openOrders(draft.ledger).map(({ ticker }) => ticker))
     const gone = new Set<string>()
-    const shared = new Set(sharedMarkets(draft.shares))
+    const shared = new Set([
+      ...sharedMarkets(draft.shares),
+      ...sharedMarkets(draft.parts),
+    ])
     for (const [ticker, spec] of Object.entries(draft.markets)) {
       if (now < spec.closeTs + this.timing.retireMs) continue
       if ((draft.account.positions[ticker]?.qty ?? 0) !== 0) continue
@@ -4874,10 +4877,11 @@ export class Trader {
     this.askAccounts(venue, now)
     const { findResult } = this.options
     if (!findResult) return
-    // Also where two runs hold opposite sides, so that the account holds nothing: each of them needs the result.
+    // Also where two runs, or two strategies of one run, hold opposite sides, so that the account holds nothing: each of them needs the result.
     const waiting = new Set([
       ...openPositions(draft.account).map(({ ticker }) => ticker),
       ...sharedMarkets(draft.shares),
+      ...sharedMarkets(draft.parts),
     ])
     for (const ticker of waiting) {
       const spec = draft.markets[ticker]

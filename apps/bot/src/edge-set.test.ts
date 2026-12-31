@@ -6,6 +6,7 @@
 import type { BotControl, BotMoney } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR, PAPER_LIMITS } from "@ktrader/core"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
+import { openPositions } from "@ktrader/core/risk/account"
 import { describe, expect, it } from "vitest"
 
 import { bench, market, OPEN, ruleWith } from "./testing/bench"
@@ -107,5 +108,50 @@ describe("a strategy of a set that asks until its order leaves", () => {
     expect(edge?.contracts).toBeCloseTo(1, 4)
     expect(edge?.expected).toBeCloseTo(0.0825 * DOLLAR, 0)
     expect(edge?.made).toBeCloseTo(0.4825 * DOLLAR, 0)
+  })
+})
+
+describe("two strategies of a set that hold opposite sides of one market", () => {
+  it("each get its result when the stream never showed it, although the account holds nothing", async () => {
+    const desk = bench(OPEN + 30_000)
+    const asked: string[] = []
+    const trader = desk.trader("a", {
+      series: SERIES,
+      timing: { retireMs: 600_000 },
+      findResult: ({ ticker }) => {
+        asked.push(ticker)
+        return Promise.resolve(0)
+      },
+    })
+    const down = ruleWith({ entry: { kind: "always", side: "no" } })
+    desk.list(bitcoin)
+    desk.setOdds(bitcoin.ticker, 0.6)
+    await desk.arm(TAKE, {
+      plan: {
+        kind: "set",
+        legs: [
+          { id: "up", rule: TAKE, markets: on("BTC15") },
+          { id: "down", rule: down, markets: on("BTC15") },
+        ],
+      },
+    })
+    desk.quote(bitcoin.ticker, 48, 50)
+    await desk.run(3_000)
+    expect(openPositions(trader.state!.account)).toEqual([])
+    expect(Object.keys(trader.state!.parts)).toEqual([bitcoin.ticker])
+    // The market leaves the list while nobody looks, and its result with it.
+    desk.list()
+    await desk.run(bitcoin.closeTs - desk.now + 70_000)
+    expect(new Set(asked)).toEqual(new Set([bitcoin.ticker]))
+    const { edge, parts } = trader.state!
+    const made = Object.values(edge.tallies).map((tally) => tally.made)
+    // DOWN won: UP lost its 50 cents, and DOWN got a dollar for 52.
+    expect(made).toEqual([
+      expect.closeTo(-0.5175 * DOLLAR, -4),
+      expect.closeTo(0.4625 * DOLLAR, -4),
+    ])
+    expect(parts).toEqual({})
+    await desk.run(700_000)
+    expect(trader.state!.markets).toEqual({})
   })
 })
