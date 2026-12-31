@@ -176,8 +176,10 @@ function mixOf(
     trades: Math.min(...counted.map(({ test }) => test.trades)),
     days: Math.min(...counted.map(({ test }) => test.days)),
     net: counted.reduce((sum, { test, share }) => sum + test.net * share, 0),
-    margin: Math.hypot(
-      ...counted.map(({ test, share }) => test.margin * share)
+    // Added up as they are and not as squares: coins rise and fall together (`compareTogether`).
+    margin: counted.reduce(
+      (sum, { test, share }) => sum + test.margin * share,
+      0
     ),
   }
 }

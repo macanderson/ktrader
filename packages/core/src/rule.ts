@@ -168,7 +168,8 @@ export interface Rule {
    * Buys in turns: every so many seconds, counted back from the close, the rule
    * looks once and may buy again, also while it holds what it bought before.
    * Then `maxEntries` counts the orders sent, filled or not, and `cooldown` counts
-   * from the turn that sent one: turns within it are left out (`turnPause`). Left
+   * from the turn that sent one: turns within it are left out (`turnPause`). For a
+   * rule with `bidFirst` both count only the turns that bought something. Left
    * out, the rule makes one trade after the other.
    */
   every?: number

@@ -150,7 +150,7 @@ export function turnReading(
   })
   const { side, request } = judged
   // A turn that bids first may pay as much as the order after the bid.
-  const last = judged.then ?? request
+  const last = judged.request && (judged.then ?? judged.request)
   const named = side ?? betterSide({ sides })?.side ?? null
   return {
     ...nameOf(spec),
@@ -160,7 +160,7 @@ export function turnReading(
     side,
     why: judged.why,
     qty: request?.qty ?? null,
-    limit: last === null ? null : onYesScale(side, last.price),
+    limit: side && last && onYesScale(side, last.price),
     highest: named && highestPrice(rule, named, view),
     needed,
     ...(neededBelow !== undefined && { neededBelow }),
