@@ -622,10 +622,13 @@ the web app because the shepherd works through the capabilities, and those live 
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of a gap sign, for a week after the
   day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
+- **Without `STELLA_URL` and `STELLA_TOKEN` no wake begins.** The run fails and says so, and the reasons stay: the
+  first run that has the settings wakes the shepherd.
 - **A wake that ends without a report is tried again** an hour after it began, three times in all.
   So the same reasons cost up to three times the limit, and an alarm in between starts the count anew.
   One that spent its limit is not tried again: the next one would only cost as much. After that the
-  reasons are over, and the next day or alarm wakes it as before. Three wakes that were cut off leave
+  reasons are over, and the next day or alarm wakes it as before. Until then each run fails, and says that the
+  reason is that of the last wake. Three wakes that were cut off leave
   their reasons open: an alarm among them comes along with the wake of the next day.
 - **What is stored, and when.** That a wake has begun, before anything is read: the next run sees
   one that was cut off. What it knew, before a model is asked. Its end, with the report, in one write
