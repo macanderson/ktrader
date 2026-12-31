@@ -52,6 +52,8 @@ export interface MarketBooks {
   ticker: string
   /** Contracts of YES that it held to the end. Below zero for contracts of NO. */
   held: Qty
+  /** All contracts that filled on it, on either side. `held` is nothing where bots in two accounts hold as much of both sides, and this is not. */
+  traded: Qty
   result: Ending | null
   /** Null when nobody noted it. */
   closeTs: number | null

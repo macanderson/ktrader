@@ -87,8 +87,8 @@ export function listBookedOrders(
 }
 
 /**
- * Every market with a fill from `fromTs` on: what all fills on it leave, those from
- * before as well, and its result. `noted` are the payouts that are not in the database
+ * Every market with a fill from `fromTs` on: what all fills on it come to and leave, those
+ * from before as well, and its result. `noted` are the payouts that are not in the database
  * yet (`payouts.ts`). The minute job looks up the result of a contract that got a
  * prediction, and of no other.
  */
@@ -107,6 +107,7 @@ export async function listBookedMarkets(
       held: sql`sum(case when ${book} = 'bid' then ${qty} else -${qty} end)`.mapWith(
         Number
       ),
+      traded: sql`sum(${qty})`.mapWith(Number),
       result,
       closeTs,
       isFollowed: sql<boolean>`exists (select 1 from ${predictions} where ${predictions.ticker} = ${ticker})`,

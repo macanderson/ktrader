@@ -148,11 +148,15 @@ const buy = (
   { ticker }: MarketSpec,
   clientId: string,
   contracts = 10,
-  subaccount = SUBACCOUNT
+  subaccount = SUBACCOUNT,
+  side: "yes" | "no" = "yes"
 ): MockOrder =>
   exchange.floor.place({
     ...{ clientId, ticker, subaccount, qty: contracts * CONTRACT },
-    ...{ book: "bid", price: 4_000, tif: "ioc", postOnly: false },
+    ...(side === "yes"
+      ? { book: "bid", price: 4_000 }
+      : { book: "ask", price: 3_900 }),
+    ...{ tif: "ioc", postOnly: false },
     ...{ reduceOnly: false, expiresTs: null, groupId: null },
   })
 
@@ -796,8 +800,11 @@ describe("the books of bots with real money in several accounts at Kalshi", () =
   })
 
   describe("that hold the same contract", () => {
-    /** Both bots buy it, 10 contracts each, and it ends in yes `days` later. */
-    async function tradeBoth(days = 0): Promise<MarketSpec> {
+    /** Both bots buy it, 10 contracts each, and it ends in yes `days` later. The first one buys YES. */
+    async function tradeBoth(
+      days = 0,
+      second: "yes" | "no" = "yes"
+    ): Promise<MarketSpec> {
       exchange.floor.openSubaccount(OTHER_SUBACCOUNT, 100 * DOLLAR)
       await addEther()
       const listed = list()
@@ -810,7 +817,7 @@ describe("the books of bots with real money in several accounts at Kalshi", () =
       now += MINUTE
       await saveFills([
         fillOf(buy(market, "m1-A-1")),
-        fillOf(buy(market, "m1-B-1", 10, OTHER_SUBACCOUNT)),
+        fillOf(buy(market, "m1-B-1", 10, OTHER_SUBACCOUNT, second)),
       ])
       return market
     }
@@ -857,6 +864,39 @@ describe("the books of bots with real money in several accounts at Kalshi", () =
         ...{ markets: 1, waiting: 0, differences: [] },
       })
     })
+
+    it.each([
+      ["bought today", 0],
+      ["bought days before", 3],
+    ])(
+      "miss what one account was not paid when the other one holds as much of the other side, %s",
+      async (_, days) => {
+        const market = await tradeBoth(days, "no")
+        await end(market, days)
+        const { settlements } = exchange.floor
+        const at = paidIn(SUBACCOUNT)
+        const row = settlements[at]
+        if (!row) throw new Error("Kalshi settled nothing.")
+        settlements[at] = { ...row, paid: 0 }
+        await books()
+        expect(await differences()).toEqual([
+          {
+            ...{ kind: "payout", ticker: market.ticker, orderId: null },
+            ...{ booked: 10 * DOLLAR, kalshi: 0 },
+          },
+        ])
+        settlements[at] = row
+        now += HOUR
+        await books()
+        expect(await last()).toMatchObject({
+          ...{ markets: 1, waiting: 0, differences: [] },
+          totals: {
+            booked: { payouts: 10 * DOLLAR },
+            kalshi: { payouts: 10 * DOLLAR },
+          },
+        })
+      }
+    )
 
     it("miss nothing in the account where a person had sold it", async () => {
       const market = await tradeBoth()

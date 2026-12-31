@@ -32,6 +32,7 @@ const order = (over: Partial<OrderBooks> = {}): OrderBooks => ({
 const market = (over: Partial<MarketBooks> = {}): MarketBooks => ({
   ticker: "MARKET",
   held: 1_000,
+  traded: 1_000,
   result: "yes",
   closeTs: NOON + HOUR,
   isFollowed: true,

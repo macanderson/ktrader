@@ -105,12 +105,15 @@ describe("what ktrader booked", () => {
       new Map([["OPEN", { payout: 7_500, closeTs: NOW + 5 }]])
     )
     const { closeTs } = outcome()
-    const is = { held: 200, isFollowed: false }
+    const is = { held: 200, traded: 200, isFollowed: false }
     expect(markets.sort((a, b) => (a.ticker < b.ticker ? -1 : 1))).toEqual([
       { ...is, ticker: "BETWEEN", result: 2_500, closeTs: NOW },
       { ...is, ticker: "OPEN", result: 7_500, closeTs: NOW + 5 },
-      // With the fill from before `fromTs`.
-      { ticker: "WON", held: 400, result: "yes", closeTs, isFollowed: true },
+      // With the fill from before `fromTs`, and 200 that were sold.
+      {
+        ...{ ticker: "WON", held: 400, traded: 800 },
+        ...{ result: "yes", closeTs, isFollowed: true },
+      },
     ])
     const paper = await listBookedMarkets(db, ME, "paper", NOW)
     expect(paper).toEqual([
