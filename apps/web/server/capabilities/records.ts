@@ -224,7 +224,7 @@ export const recordReaders: Pick<
   },
 
   watch_read: async ({ days }, { tools }) =>
-    yes(await readWatchStanding(tools.store, days)),
+    yes(await readWatchStanding(tools.store, days, tools.now())),
 
   async strategies_list(_, { tools }) {
     const [paper, real] = await Promise.all([
@@ -416,7 +416,7 @@ export const recordReaders: Pick<
           bankrollDollars: inDollars(bankroll),
         }),
       },
-      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes.",
+      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes, one false alarm of the watch a year and no mail when a sign is only in doubt.",
     })
   },
 

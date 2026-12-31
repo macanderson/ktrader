@@ -24,6 +24,9 @@ import {
   STANDARD_FEES,
 } from "./risk/account"
 import { fitOrder } from "./risk/fit"
+import type { FittedOrder } from "./risk/fit"
+import { dollarsText } from "./risk/limits"
+import type { OrderContext } from "./risk/limits"
 import {
   bookedBase,
   bookedLosses,
@@ -49,6 +52,7 @@ import {
   opposite,
   PRICE_ONE,
   priceFromCents,
+  qtyFromContracts,
 } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
@@ -681,7 +685,7 @@ export function stakeQty(
   let isFirst = own === null
   switch (sizing.kind) {
     case "contracts":
-      wanted = Math.floor(sizing.contracts * CONTRACT * part + 1e-9)
+      wanted = Math.floor(qtyFromContracts(sizing.contracts) * part + 1e-9)
       break
     case "dollars":
       wanted = buys(sizing.dollars * part)
@@ -778,6 +782,43 @@ export const moneySizer =
     )
   }
 
+export type FittedTrade =
+  | Extract<FittedOrder, { ok: true }>
+  /** Nothing leaves, and why. `isBelowSmallest` when a limit left something, and less than the smallest trade. */
+  | { ok: false; reason: string; isBelowSmallest: boolean }
+
+/**
+ * How large an order to open leaves by the owner's settings: the size that `moneySizer`
+ * asked for, made to fit the limits and the cash, or nothing where they leave less than
+ * the smallest trade. The bot sends this size and the Bot page shows it.
+ *
+ * The account of a backtest works out the same with one division, because it asks for
+ * every order of a year (`fit` in `sim/account.ts`). Its test holds it to this.
+ *
+ * @param minTrade The smallest trade right now: `tradeBounds`.
+ * @param step As in `fitOrder`.
+ */
+export function fitTrade(
+  request: OrderRequest,
+  context: OrderContext,
+  minTrade: Micros,
+  step?: Qty
+): FittedTrade {
+  const fitted = fitOrder(request, context, step)
+  if (!fitted.ok) return { ...fitted, isBelowSmallest: false }
+  const { qty, cut } = fitted
+  // Where only the room for rounding came off, there is no limit to name and no smallest trade that it falls below.
+  if (cut === null) return fitted
+  const cost = stakeOf({ ...request, qty }, context.spec.fees)
+  return cost >= minTrade
+    ? fitted
+    : {
+        ok: false,
+        reason: `Only ${dollarsText(cost)} of it fits, and your smallest trade is ${dollarsText(minTrade)}. ${cut}`,
+        isBelowSmallest: true,
+      }
+}
+
 /** A trade to show sizes with: YES on offer at a price, and the odds that the strategy gives it. */
 export interface TradeExample {
   /** What YES is offered at. */
@@ -800,7 +841,7 @@ export interface ExampleTrade {
   contracts: number
   /** What they cost at the price on offer, with the fee. */
   cost: Micros
-  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of the order check. Null when no limit did: the size is the one asked for, but for a cent or two that are kept for rounding. */
+  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of `fitTrade`. Null when no limit did: the size is the one asked for, but for a cent or two that are kept for rounding. */
   cut: string | null
 }
 
@@ -863,9 +904,9 @@ export function exampleOf(
 
 /**
  * What the next trade would be in an account of `worth` that holds nothing: the
- * size by the owner's settings, and then the cut by the owner's limits and the
- * cash, the way the order check makes it before an order leaves. So the page can
- * show the same settings at the account's size now and at ten and a hundred times that.
+ * size by the owner's settings, and then what `fitTrade` leaves of it, as for an order
+ * of the bot. So the page can show the same settings at the account's size now and at
+ * ten and a hundred times that. It knows no book: `withinBook` can make a real order smaller.
  *
  * @param shares The share of the edge that arrived and the market's part, as the bot has them right now.
  */
@@ -906,20 +947,24 @@ export function exampleTrade(
     expiresTs: SAMPLE_MARKET.openTs + 5_000,
     reason: "An example",
   }
-  const fitted = fitOrder(request, {
-    now: SAMPLE_MARKET.openTs,
-    spec: SAMPLE_MARKET,
-    quoteAgeMs: 0,
-    account: openAccount(worth),
-    orders: [],
-    sentTimes: [],
-    limits: limitsInForce(limits, money, {
-      now: worth,
-      dayStart: worth,
-      runStart: worth,
-      best: worth,
-    }),
-  })
+  const fitted = fitTrade(
+    request,
+    {
+      now: SAMPLE_MARKET.openTs,
+      spec: SAMPLE_MARKET,
+      quoteAgeMs: 0,
+      account: openAccount(worth),
+      orders: [],
+      sentTimes: [],
+      limits: limitsInForce(limits, money, {
+        now: worth,
+        dayStart: worth,
+        runStart: worth,
+        best: worth,
+      }),
+    },
+    tradeBounds(money, worth).minTrade
+  )
   if (!fitted.ok) return { contracts: 0, cost: 0, cut: fitted.reason }
   return {
     contracts: fitted.qty / CONTRACT,

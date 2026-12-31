@@ -554,7 +554,7 @@ export const isNearlyFull = ({
 }: JournalSpace): boolean => usedBytes >= limitBytes * NEARLY_FULL
 
 export const spaceInWords = ({ usedBytes, limitBytes }: JournalSpace): string =>
-  `The database holds ${Math.round(usedBytes / MB)} MB of the ${Math.round(limitBytes / MB)} MB the journal may fill (${Math.floor((100 * usedBytes) / limitBytes)}%). At 100% nothing more is copied into it.`
+  `The database holds ${Math.round(usedBytes / MB)} MB of the ${Math.round(limitBytes / MB)} MB the journal may fill (${Math.floor((100 * usedBytes) / limitBytes)}%). At 100% nothing more is copied into it. docs/jobs.md says how to make room.`
 
 interface Progress {
   /** The quarter of an hour somebody last started a run in. */

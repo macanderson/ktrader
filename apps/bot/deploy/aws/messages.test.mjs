@@ -341,6 +341,79 @@ describe("the health of the jobs and the recorder", () => {
   })
 })
 
+describe("what the watch has to tell", () => {
+  const FADED = {
+    id: "faded-results-paper-KXETH15M-abc-1",
+    ts: 1,
+    title: "an edge may have faded",
+    text: "The orders lost more than chance explains.",
+  }
+  /** Rounds five minutes apart, each with what the web app says is news. */
+  function rounds() {
+    const { look } = owner()
+    let ts = NOW
+    return (body, status = 200) => {
+      ts += 5 * MINUTE
+      const health = { ts, jobs: { status, body }, recorder: null }
+      return [1, 2, 3].flatMap(() => look({ health }))
+    }
+  }
+  const well = (...news) => ({ ok: true, late: [], problems: [], news })
+
+  it("is sent at once and once, in the words of the web app", () => {
+    const round = rounds()
+    expect(round(well())).toEqual([])
+    expect(round(well(FADED))).toEqual([
+      {
+        id: `watch-${FADED.id}`,
+        subject: "ktrader: an edge may have faded",
+        text: FADED.text,
+      },
+    ])
+    expect(round(well(FADED))).toEqual([])
+    // One answer without it is no reason to send it a second time.
+    expect(round(well())).toEqual([])
+    const doubt = { ...FADED, id: "doubt-1", title: "a sign is in doubt" }
+    expect(subjects(round(well(FADED, doubt)))).toEqual([
+      "ktrader: a sign is in doubt",
+    ])
+  })
+
+  it("is not sent again after rounds in which the web app was away", () => {
+    const round = rounds()
+    round(well(FADED))
+    round(null, 0)
+    expect(subjects(round(null, 0))).toEqual([
+      "ktrader: a scheduled job of the web app needs a look",
+    ])
+    expect(subjects(round(well(FADED)))).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
+  })
+
+  it("hides no fault of a job, and is none itself", () => {
+    const round = rounds()
+    const late = {
+      ...well(FADED),
+      ok: false,
+      late: ["news"],
+      problems: ["The news job is late."],
+    }
+    expect(round(late)).toHaveLength(1)
+    expect(subjects(round(late))).toEqual([
+      "ktrader: a scheduled job of the web app needs a look",
+    ])
+  })
+
+  it("takes an answer of an older web app, and leaves out what it cannot read", () => {
+    const round = rounds()
+    expect(round({ ok: true, late: [], problems: [] })).toEqual([])
+    expect(round(well(null, "x", { id: 4 }, { ...FADED, text: 1 }))).toEqual([])
+    const [message] = round(well({ ...FADED, id: "a b/c" }))
+    expect(message?.id).toBe("watch-a-b-c")
+  })
+})
+
 describe("the learning that the bots trade by", () => {
   it("is told once when it is old, and once when it is fresh again", () => {
     const { look } = owner()

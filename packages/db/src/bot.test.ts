@@ -657,6 +657,24 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps how Kalshi answers the pings, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const pings = {
+      sinceTs: Date.UTC(2026, 11, 30),
+      opened: 2,
+      sent: 3_600,
+      answered: 3_599,
+      slowestMs: 212,
+    }
+    await writeBotStatus(store, owner, { ...status, pings })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, pings })
+    for (const broken of [3_600, null, { ...pings, answered: "all" }]) {
+      const saved = { ...status, pings: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps the night behind the odds of each series, and does without them when they are damaged", async () => {
     const store = memoryStore()
     const nights = { KXBTC15M: Date.UTC(2026, 11, 30), KXETH15M: null }

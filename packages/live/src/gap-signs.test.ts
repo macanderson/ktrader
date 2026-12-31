@@ -53,7 +53,8 @@ describe("GAP_SIGNS", () => {
         fillDays: 56,
         step: 0.001,
         side: "down",
-        runLength: daySignRunLength(6, 1),
+        // Half of one false alarm a year over four signs, until the owner chooses another number.
+        runLength: daySignRunLength(8, 1),
         seed: 0,
       })
     }

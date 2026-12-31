@@ -46,7 +46,7 @@ import type { SpeedReport } from "./records/speed"
 import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
-import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
+import { CENT, CONTRACT, DOLLAR, PRICE_ONE, qtyFromContracts } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 /* The plan */
@@ -789,7 +789,7 @@ function whileHolding(
 ): unknown[] {
   const { exit } = rule
   const contracts = 1 + Math.floor(next() * 5)
-  const qty = contracts * CONTRACT
+  const qty = qtyFromContracts(contracts)
   const swing = Math.max(exit.stop ?? 0, exit.target ?? 0, 5)
   const paid =
     within(Math.round(bid / CENT - around(next, swing)), 1, 99) * CENT
@@ -934,6 +934,23 @@ export interface BotStatus {
 }
 
 /**
+ * How Kalshi answered one bot process, over all its connections. Nothing is decided by it:
+ * it shows from outside whether the pings do what `checkLine` in packages/kalshi/src/socket.ts
+ * needs them for.
+ */
+export interface PingReport {
+  /** When the process started. */
+  sinceTs: number
+  /** Connections that came about. More than there are at once: Kalshi or the way to it closed one. */
+  opened: number
+  sent: number
+  /** Those that were answered before the next ping, which waits for five seconds. */
+  answered: number
+  /** The longest that one of these answers took. */
+  slowestMs: number
+}
+
+/**
  * What the bot adds to the status it writes. A field may be missing: an older bot
  * does not know it, and a reader that does not know it leaves it out.
  */
@@ -972,6 +989,8 @@ export interface BotStatusDetails {
   speed?: SpeedReport
   /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
   clockGapMs?: number
+  /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
+  pings?: PingReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */

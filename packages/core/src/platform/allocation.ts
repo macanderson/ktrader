@@ -4,7 +4,6 @@
  * Every account is treated the same, the owner's too. How many bots an account runs
  * makes no difference to its part.
  */
-import { CONTRACT } from "../units"
 import type { Qty } from "../units"
 
 export interface Want {
@@ -22,7 +21,7 @@ export interface AllocationRequest {
 }
 
 /**
- * What each bot may buy, by bot id, in whole contracts. A bot that gets nothing is in it
+ * What each bot may buy, by bot id, to the hundredth of a contract. A bot that gets nothing is in it
  * with 0. The order of `wants` makes no difference. A size that makes no sense counts as
  * nothing, so that one broken bot does not stop the others.
  */
@@ -31,52 +30,52 @@ export function allocate({
   capacity,
   wants,
 }: AllocationRequest): Map<string, Qty> {
-  const room = wholeContracts(capacity)
-  const accounts = new Map<string, Map<string, number>>()
+  const room = countable(capacity)
+  const accounts = new Map<string, Map<string, Qty>>()
   const seen = new Set<string>()
   for (const { accountId, botId, qty } of wants) {
     if (seen.has(botId))
       throw new Error(`The bot ${botId} asks twice for ${signalId}.`)
     seen.add(botId)
-    const bots = accounts.get(accountId) ?? new Map<string, number>()
+    const bots = accounts.get(accountId) ?? new Map<string, Qty>()
     // Nobody can get more than there is, and small numbers add up exactly.
-    bots.set(botId, Math.min(wholeContracts(qty), room))
+    bots.set(botId, Math.min(countable(qty), room))
     accounts.set(accountId, bots)
   }
 
   const wanted = new Map(
     Array.from(accounts, ([accountId, bots]) => [
       accountId,
-      Array.from(bots.values()).reduce((sum, contracts) => sum + contracts, 0),
+      Array.from(bots.values()).reduce((sum, qty) => sum + qty, 0),
     ])
   )
   const parts = split(room, wanted, placeOf(signalId))
   const result = new Map<string, Qty>()
   for (const [accountId, bots] of accounts)
-    for (const [botId, contracts] of split(
+    for (const [botId, qty] of split(
       parts.get(accountId) ?? 0,
       bots,
-      // A place of its own: with the same one for both, the last contract could always go to the same bot.
+      // A place of its own: with the same one for both, the last hundredth could always go to the same bot.
       placeOf(`${signalId}:${accountId}`)
     ))
-      result.set(botId, contracts * CONTRACT)
+      result.set(botId, qty)
   return result
 }
 
 /**
  * Gives everybody an equal share up to what they want, and shares out what is left again.
- * When there is less than one for each, the last ones go around from `place`.
+ * When there is less than a hundredth of a contract for each, the last ones go around from `place`.
  */
 function split(
-  total: number,
-  wants: ReadonlyMap<string, number>,
+  total: Qty,
+  wants: ReadonlyMap<string, Qty>,
   place: number
-): Map<string, number> {
+): Map<string, Qty> {
   const given = new Map(Array.from(wants.keys(), (id) => [id, 0]))
-  const give = (id: string, count: number): void => {
-    given.set(id, (given.get(id) ?? 0) + count)
+  const give = (id: string, qty: Qty): void => {
+    given.set(id, (given.get(id) ?? 0) + qty)
   }
-  const missing = ([id, want]: readonly [string, number]): number =>
+  const missing = ([id, want]: readonly [string, Qty]): Qty =>
     want - (given.get(id) ?? 0)
 
   let left = total
@@ -92,17 +91,17 @@ function split(
       break
     }
     for (const entry of open) {
-      const count = Math.min(each, missing(entry))
-      give(entry[0], count)
-      left -= count
+      const qty = Math.min(each, missing(entry))
+      give(entry[0], qty)
+      left -= qty
     }
     open = open.filter((entry) => missing(entry) > 0)
   }
   return given
 }
 
-const wholeContracts = (qty: Qty): number =>
-  Number.isSafeInteger(qty) && qty > 0 ? Math.floor(qty / CONTRACT) : 0
+const countable = (qty: Qty): Qty =>
+  Number.isSafeInteger(qty) && qty > 0 ? qty : 0
 
 /** A number that follows from the text alone and lands anywhere, so that over many signals everybody is first equally often. */
 function placeOf(text: string): number {

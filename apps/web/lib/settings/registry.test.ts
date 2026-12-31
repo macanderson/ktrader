@@ -1,4 +1,6 @@
 import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
+import type { FalseAlarmChoice } from "@ktrader/core/watch/false-alarms"
+import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { MAX_TRADE_FIELD, SIZING_FIELDS } from "../../app/bot/money"
@@ -72,6 +74,8 @@ describe("the registry", () => {
       notifications: false,
       backgroundAlerts: false,
       botAlerts: false,
+      watchFalseAlarms: "yearly",
+      watchTellsDoubt: false,
     })
   })
 
@@ -92,8 +96,20 @@ describe("the registry", () => {
     expect(labelOf("maxTrade")).toBe(MAX_TRADE_FIELD.label)
   })
 
-  it("keeps money with the person and alerts with the device", () => {
-    expect(ACCOUNT_KEYS).toEqual(["bankroll", "risk", "maxTrade"])
+  it("keeps money and the watch with the person, and alerts with the device", () => {
+    expect(ACCOUNT_KEYS).toEqual([
+      "bankroll",
+      "risk",
+      "maxTrade",
+      "watchFalseAlarms",
+      "watchTellsDoubt",
+    ])
+  })
+
+  it("offers every number of false alarms that the watch knows", () => {
+    const field = SETTING_FIELDS.find(({ key }) => key === "watchFalseAlarms")
+    if (field?.type !== "choice") throw new Error("it is one of a few")
+    expect(field.options.map(({ value }) => value)).toEqual(FALSE_ALARM_CHOICES)
   })
 
   it("gives every setting its own type", () => {
@@ -105,6 +121,8 @@ describe("the registry", () => {
       notifications: boolean
       backgroundAlerts: boolean
       botAlerts: boolean
+      watchFalseAlarms: FalseAlarmChoice
+      watchTellsDoubt: boolean
     }>()
   })
 })

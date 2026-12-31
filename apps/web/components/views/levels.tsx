@@ -21,6 +21,7 @@ import { openCalls } from "@/lib/calls"
 import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { bitcoinPrice, hourAt, hourCloses, windowSpecs } from "@/lib/live/parts"
 import { offTitle } from "@/lib/live/problem-words"
+import { setsOnOffer } from "@/lib/live/set-words"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
@@ -247,7 +248,7 @@ function LockSet({
           {signedCents(lock.profit)} a set after fees
         </span>
         <span className="text-ui text-muted-foreground">
-          {lock.sets} {lock.sets === 1 ? "set" : "sets"} on offer
+          {setsOnOffer(lock)}
         </span>
       </p>
       <ul className="mt-2 divide-y text-ui">

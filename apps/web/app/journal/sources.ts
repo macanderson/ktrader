@@ -55,12 +55,10 @@ export async function openSources(sample: string | null): Promise<Sources> {
 }
 
 /**
- * The database behind a name, without the rest: null for the deployment's own.
- * For what is kept between requests, which may not read who is asking.
+ * The permanent journal: Postgres, and the file storage that its old days are packed in.
+ * What is kept between requests reads this and no more: it may not know who is asking.
  */
-export async function openDatabase(sample: string | null): Promise<Db | null> {
-  return (await openSources(sample)).openDb()
-}
+export type Permanent = Pick<Sources, "store" | "openDb">
 
 /**
  * The stores for the request at hand, for the owner only: anybody else is sent

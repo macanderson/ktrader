@@ -297,6 +297,8 @@ messages: the Bot page shows how they are. Each message names the bot.
 | a scheduled job of the web app needs a look                   | A job is late, the database fills up, or the web app does not answer. See "The jobs and the recorder"                                  | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the recorder needs a look                                     | It records nothing, or it names a problem                                                                                              | The same place                                                                                      |
 | the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                           | Nothing                                                                                             |
+| an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
+| a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
 | what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
 | the bot's server learns in place of the web app               | The minute job has learned nothing for a day and a half, or the nights job missed two nights. The server does it. Needs no parameter   | "What to do when an alarm goes off" in `docs/operations.md`                                         |
@@ -331,8 +333,12 @@ While one of them is missing, nobody asks the web app, and that is no error. No 
 needed: the next round reads them. After a change of `CRON_SECRET`, change `JOBS_SECRET`
 too. The bots do not need the web app, and nothing of this touches their trading.
 
-A message comes when two rounds in a row show the same trouble, so after five to ten
-minutes. A deployment does not send one. It comes once, and again only when another job is
+The answer about the jobs also carries what the watch has to tell: a sign that an edge of a
+bot may have faded (`docs/shepherd.md`, section 2). Each comes once, at the first round that
+names it, in the words of the web app. It is no trouble of a job, and it stops no bot.
+
+For the jobs and the recorder a message comes when two rounds in a row show the same
+trouble, so after five to ten minutes. A deployment does not send one. It comes once, and again only when another job is
 late as well. The minute job is late in Kalshi's maintenance every Thursday from 3:00 to
 5:00 AM in New York, and that sends none.
 

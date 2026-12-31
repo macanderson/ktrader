@@ -19,6 +19,7 @@ const OF_THE_AGENT = {
 /** Settings that the code reads and whose values anyone may see. */
 const OPEN = [
   "AGENT_TURN_LIMIT_USD",
+  "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",
   "KTRADER_SAMPLE_RECORDS",
   "NODE_ENV",

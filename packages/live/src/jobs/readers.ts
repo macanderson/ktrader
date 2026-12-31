@@ -5,7 +5,9 @@
  * A loader that takes a store reads private file storage: cheap, and as fresh as
  * the job's last run. A loader that takes a database reads Postgres, which only
  * changes every quarter of an hour: a page should keep its answer that long
- * instead of asking on every visit.
+ * instead of asking on every visit. It takes the store as well, because the old days
+ * of Postgres can be packed there (`packages/db/src/journal-packed.ts`). It asks the store
+ * for nothing that Postgres still has, so it works while file storage is down.
  *
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
  *
@@ -44,6 +46,7 @@ import {
   listSettledPicks,
   listTierDays,
   listWhaleOrders,
+  OldDaysError,
   payoutsOf,
   readMinutes,
   SCORED_SECONDS_LEFT,
@@ -210,6 +213,7 @@ export interface Scores {
  */
 export async function loadScores(
   db: Db,
+  store: DocumentStore,
   now: number,
   {
     days = 30,
@@ -222,7 +226,7 @@ export async function loadScores(
   const settled: JournalEntry[] = []
   let cursor: string | null = null
   for (let page = 0; page < MOST_PAGES; page++) {
-    const { rows, next } = await listPredictions(db, {
+    const { rows, next } = await listPredictions(db, store, {
       cursor,
       limit: 5_000,
       from: now - days * DAY,
@@ -280,6 +284,7 @@ const seriesIn = (choice: ContractChoice): string[] | undefined =>
  */
 export async function loadPicks(
   db: Db,
+  store: DocumentStore,
   now: number,
   {
     days = 30,
@@ -287,7 +292,7 @@ export async function loadPicks(
   }: Pick<ScoresQuery, "days" | "choice"> = {}
 ): Promise<PickRecord | null> {
   return scorePicks(
-    await listSettledPicks(db, {
+    await listSettledPicks(db, store, {
       from: now - days * DAY,
       kind: "updown",
       series: seriesIn(choice),
@@ -311,6 +316,11 @@ export interface JournalPage extends Pick<
   entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
   next: string | null
+  /**
+   * True when `entries` is empty because it needs days that are packed in file storage, and
+   * those could not be read. Everything else on the page is there.
+   */
+  oldDaysMissing: boolean
   /** How the picks turned out, over the same days as the score. Null until one has a result. */
   picks: PickRecord | null
   /** Largest size first, over the same days as the score. Sealed contracts are not counted. */
@@ -326,25 +336,29 @@ export interface JournalPage extends Pick<
  */
 export async function loadJournal(
   db: Db,
+  store: DocumentStore,
   now: number,
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
   const { days = 30, kind, choice = EVERY_CONTRACT } = query
   const series = seriesIn(choice)
   const [scores, picks, listed, tiers, newest] = await Promise.all([
-    loadScores(db, now, query),
-    loadPicks(db, now, { days, choice }),
-    listPredictions(db, {
+    loadScores(db, store, now, query),
+    loadPicks(db, store, now, { days, choice }),
+    listPredictions(db, store, {
       ...{ limit: 200, features: false, kind, series },
       ...entries,
+    }).catch((error: unknown) => {
+      if (error instanceof OldDaysError) return null
+      throw error
     }),
-    sumTiers(db, {
+    sumTiers(db, store, {
       ...{ from: now - days * DAY, kind, series },
       leftOut: sealedSeries(now),
     }),
-    listPredictions(db, { limit: 1, features: false }),
+    listPredictions(db, store, { limit: 1, features: false }),
   ])
-  const lines = listed.rows.map(withoutSealed(now))
+  const lines = (listed?.rows ?? []).map(withoutSealed(now))
   const open = lines.flatMap(({ prediction, outcome, held }) =>
     outcome || held ? [] : [prediction.ticker]
   )
@@ -355,7 +369,8 @@ export async function loadJournal(
     bins: scores.bins,
     picks,
     entries: withPayouts(lines, await payoutsOf(db, [...new Set(open)])),
-    next: listed.next,
+    next: listed?.next ?? null,
+    oldDaysMissing: listed === null,
     tiers,
     ts: newest.rows[0]?.prediction.ts ?? null,
   }
@@ -383,6 +398,7 @@ export interface FlowHistory {
  */
 export async function loadFlowHistory(
   db: Db,
+  store: DocumentStore,
   now: number,
   {
     days = 30,
@@ -397,9 +413,9 @@ export async function loadFlowHistory(
   )
   const firstDay = newYorkDay(from + DAY / 2)
   const [totals, byDay, whales] = await Promise.all([
-    sumTiers(db, { from, kind, leftOut }),
-    listTierDays(db, { limit: days, kind, leftOut }),
-    listWhaleOrders(db, { limit: orders, leftOut }),
+    sumTiers(db, store, { from, kind, leftOut }),
+    listTierDays(db, store, { limit: days, kind, leftOut }),
+    listWhaleOrders(db, store, { limit: orders, leftOut }),
   ])
   return {
     from,
