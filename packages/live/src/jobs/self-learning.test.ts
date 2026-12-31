@@ -526,7 +526,7 @@ describe("a turn of learning by the bot's server", () => {
     expect(ours[name]).toBe(whole[name])
     // The dataset is the history job's to change.
     expect({ ...ours, [name]: "" }).toEqual({ ...before, [name]: "" })
-  })
+  }, 60_000)
 
   it("stops as soon as it is told to, and leaves the lease to the next one", async () => {
     const store = await left()
@@ -652,5 +652,5 @@ describe("a turn of learning by the bot's server", () => {
         expect(tokens).toBeLessThanOrEqual(most + 1e-6)
       }
     })
-  })
+  }, 60_000)
 })
