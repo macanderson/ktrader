@@ -39,8 +39,10 @@ echo "docker $*" >>"$FOLDER/calls"
 cat >"$FOLDER/input"
 cat "$FOLDER/answer"
 [[ ! -e $FOLDER/silent ]]`
+/** Every question to AWS goes into a file of its own: `calls` has only what changes something. */
 const AWS = `#!/bin/bash
 all=$*
+echo "$*" >>"$FOLDER/asked-aws"
 case "$1 $2" in
 "ssm get-parameter")
   [[ ! -e $FOLDER/away ]] || { echo "Could not connect" >&2; exit 255; }
@@ -116,6 +118,7 @@ const message = (id) => ({ id, subject: `About ${id}`, text: `All of ${id}.` })
 
 function run(command = "heartbeat") {
   rmSync(at("calls"), { force: true })
+  rmSync(at("asked-aws"), { force: true })
   return spawnSync("bash", [at("ktrader-bot.sh"), command], {
     encoding: "utf8",
     env: {
@@ -145,12 +148,15 @@ describe("the messages of the bot's server", () => {
     assert.deepEqual(JSON.parse(input().memory), { seen: "both" })
   })
 
-  it("asks AWS for nothing but the sign of life while there is nothing to tell", () => {
+  it("asks AWS for no topic while there is nothing to tell", () => {
     run()
     assert.deepEqual(
       calls().filter((line) => !line.startsWith("docker")),
       ["metric"]
     )
+    const asked = readFileSync(at("asked-aws"), "utf8")
+    assert.match(asked, /^cloudwatch put-metric-data /m)
+    assert.doesNotMatch(asked, /ALARM_TOPIC|^sns /m)
   })
 
   it("tells the program what only the server knows", () => {
