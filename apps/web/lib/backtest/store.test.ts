@@ -3,6 +3,7 @@ import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { runChecks } from "@ktrader/core/sim/robust"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { fairMarkets, ruleWith } from "@ktrader/core/sim/testing"
 import { summarize } from "@ktrader/core/sim/stats"
 import { triesBar } from "@ktrader/core/tries"
@@ -320,7 +321,10 @@ describe("the bench", () => {
         runId: "run-1",
         request: {
           datasetId: "sample-15m",
-          end: { kind: "result", stats: RESULT.all, verdict: "too_few" },
+          end: {
+            ...{ kind: "result", stats: RESULT.all, verdict: "too_few" },
+            scoring: SCORING,
+          },
         },
       },
     ])

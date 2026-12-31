@@ -9,7 +9,6 @@
  * when they arrive. The run itself is over by then, so the next one may start.
  */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
-import { runMoneyOf } from "@ktrader/core/account"
 import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
@@ -26,6 +25,7 @@ import type {
   StartRequest,
 } from "./api"
 import type { FromWorker, ToWorker } from "./messages"
+import { reportOf } from "./report"
 
 /** The part of a Worker used here. */
 export type WorkerLike = Pick<
@@ -278,14 +278,7 @@ export function createBench({
 
   async function save(outcome: Outcome): Promise<void> {
     const { ticket, result } = outcome
-    const reply = await report(ticket, {
-      kind: "result",
-      stats: result.all,
-      verdict: result.verdict,
-      ...(result.account && {
-        account: runMoneyOf(result.account),
-      }),
-    })
+    const reply = await report(ticket, reportOf(result))
     // Another run may have finished since. Its result is not this one's to mark.
     if (state.outcome?.ticket.run.id !== ticket.run.id) return
     set({

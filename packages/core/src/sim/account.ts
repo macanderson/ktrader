@@ -479,13 +479,13 @@ export function playSetAccount(input: SetAccountInput): {
     const behind: Taker[] = []
     const book = side === "yes" ? "bid" : "ask"
     for (const taker of last ? [...last.takers, ...last.behind] : []) {
-      const { overTs, met } = taker
+      const { overTs, shown } = taker
       // The book does not show yet what an order takes that is still on its way.
       if (overTs >= ts) takers.push(taker)
-      else if (met !== null) {
+      else if (shown !== null) {
         // What one took is gone for as long as the book shows its price: the bot's paper exchange counts so (`show` in `paper-exchange.ts`).
         const since = Math.max(overTs, last?.ts ?? 0)
-        const at = standingOf(bars, { book, price: met }, since, ts)
+        const at = standingOf(bars, { book, price: shown }, since, ts)
         if (at === "best") takers.push(taker)
         else if (at === "behind") behind.push(taker)
       }
@@ -679,7 +679,8 @@ export function playSetAccount(input: SetAccountInput): {
       const one = { ts, book, price, postOnly: false, ask, takers }
       const over = { overTs: met.ts, met: met.price }
       const left = byDay.notSent(day, on(ticker).day, one, over)
-      const taker = { order: left, qty: 0, overTs: met.ts, met: met.price }
+      const { ts: overTs, shown } = met
+      const taker = { order: left, qty: 0, overTs, shown }
       ;(later ?? ask.look)?.takers.push(taker)
     }
     return {
@@ -804,11 +805,11 @@ export function playSetAccount(input: SetAccountInput): {
           notes.sent.set(clientId, { order: sent, buys })
           if (!postOnly) {
             // Says at the look of this moment what the order takes there, for the orders after it.
-            const { ts: overTs, price: met } = stepsOf().meets(order) ?? {
+            const { ts: overTs, shown } = stepsOf().meets(order) ?? {
               ts,
-              price: null,
+              shown: null,
             }
-            const taker = { order: sent, qty: goes, overTs, met }
+            const taker = { order: sent, qty: goes, overTs, shown }
             lookOn(books, side, ts)?.takers.push(taker)
           }
           return goes

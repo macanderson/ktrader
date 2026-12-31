@@ -218,6 +218,23 @@ describe("what an order took from a book", () => {
     ])
   })
 
+  it.each([
+    // An order for 50¢ gets it at 50¢, and one that may pay 51¢ pays that at 50.5¢.
+    [50.25, 0],
+    [50.5, 1],
+  ])(
+    "is gone for as long as the book shows %s¢, which no order can pay to the letter",
+    (cents, maxSlippage) => {
+      const rule = { ...five, order: { kind: "take", maxSlippage } } as const
+      const { orders } = play([rule], wants(10, 25), [market(at(() => cents))])
+      expect(orders.map(([, second, , qty]) => [second, qty])).toEqual([
+        [60, 10],
+        [120, 10],
+        [180, 5],
+      ])
+    }
+  )
+
   /** Another price for one minute, from the fourth on, and 50¢ in all others. */
   const left = (other: number) => (bar: number) => (bar === 3 ? other : 50)
 

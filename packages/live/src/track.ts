@@ -4,6 +4,7 @@
  * and `@ktrader/core/strategy/track` says what a line is and adds them up.
  */
 import type { BotSide } from "@ktrader/core"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import type { KnownTest, TrackLine } from "@ktrader/core/strategy/track"
 import { jsonDocument } from "@ktrader/db"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
@@ -19,7 +20,6 @@ import {
   shape,
 } from "@ktrader/db/check"
 
-import { SCORING } from "./scores"
 import { isDayTally } from "./strategies"
 
 export interface TrackMonth {

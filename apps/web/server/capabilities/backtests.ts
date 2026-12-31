@@ -45,6 +45,7 @@ import type {
 import { checkLines, checksSummary } from "../../lib/backtest/checks"
 import { dayOf, dayStart, openDays, periodOf } from "../../lib/backtest/draft"
 import type { FromWorker } from "../../lib/backtest/messages"
+import { reportOf } from "../../lib/backtest/report"
 import { runTicket } from "../../lib/backtest/run"
 import {
   finishRun,
@@ -363,15 +364,9 @@ async function replay(
       if (message.type === "failed") problem = message.problem
       if (message.type === "checks") checked = message.checks
       if (message.type !== "done") return
-      const { all, verdict, account: made } = message.result
       // The result counts from here on, so it is written down before anybody sees it. And before
       // the checks: they take as long again or longer, and being cut off then must not lose it.
-      const isSaved = await report({
-        kind: "result",
-        stats: all,
-        verdict,
-        ...(made && { account: runMoneyOf(made) }),
-      })
+      const isSaved = await report(reportOf(message.result))
       const answerWith = (known: Checks | null | undefined) =>
         yes({ ...plainResult(ticket, message, known), isSaved })
       answers.push(answerWith)

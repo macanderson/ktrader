@@ -7,8 +7,9 @@
  * shown is written once and stays: it is by the days before that day, so it is the same
  * whether the line is written that evening or a month later. It waits until the test has
  * been through all of those days (`isReadUpTo`). Only a line that is written on its own day
- * also gets the K Profit Score, because the scores of earlier nights are not kept. One of an
- * older way of scoring (`../scores.ts`) gives way to the new one, as soon as that is there.
+ * also gets the K Profit Score, because the scores of earlier nights are not kept. One of today
+ * from an older way of scoring (`../scores.ts`) gives way to the new one, as soon as that is
+ * there. One of an earlier day stays as it was written, and `readTrack` leaves it out for good.
  *
  * It is about the two bots from before the list of bots (`@ktrader/core/bots/list`), which
  * the pages show. Another paper bot can trade the same strategy on the same market at the
@@ -17,6 +18,7 @@
  * It only reads what the bots wrote, and no bot reads what it writes.
  */
 import { type BotSide, newYorkDay, type RunMode } from "@ktrader/core"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { legRuns } from "@ktrader/core/strategy/run-legs"
 import {
   type KnownTest,
@@ -37,7 +39,7 @@ import {
 } from "@ktrader/db"
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 
-import { readScores, SCORING } from "../scores"
+import { readScores } from "../scores"
 import { monthOf, trackDocument, trackMonths } from "../track"
 import { readVersionTests, type VersionTest } from "../version-tests"
 import { DATASETS } from "./history"

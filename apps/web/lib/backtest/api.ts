@@ -67,6 +67,8 @@ export type RunEnd =
       verdict: BacktestVerdict
       /** What it made of a sum of money. Missing in a run from before this was worked out. */
       account?: RunMoney
+      /** The way that it counts (`SCORING` in `@ktrader/core/sim/scoring`). Missing in a run from before this was written down. */
+      scoring?: number
     }
   /** It ended before it showed a result: it was stopped, or the data lacks what the rule needs. Such a run is not a try. */
   | { kind: "problem"; ts: number; problem: string }
@@ -172,6 +174,8 @@ export type EndReport =
       stats: BacktestStats
       verdict: BacktestVerdict
       account?: RunMoney
+      /** That of the page that made it, which can be older than the server. */
+      scoring?: number
     }
   | { kind: "problem"; problem: string }
 

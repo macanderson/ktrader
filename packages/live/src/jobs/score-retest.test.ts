@@ -8,31 +8,30 @@
  * oldest test goes first and a line stays until its new one is there, so no line is behind by
  * more than a day and a round. The sets come after the strategies. They wait the longest: a day
  * and a round of the strategies, which may take up to twelve hours before `SCORES_LATE_MS`.
+ *
+ * It is the real round: every strategy of the catalog on every dataset, and every set. On a year
+ * of made-up days for each coin and 84 days of hourly levels all of it takes about a quarter of
+ * an hour of one processor (`TEST_MS`, `SET_MS`), so two or three runs. The clock here is as
+ * much slower as makes a round last about ten hours.
  */
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db"
 import { expect, it } from "vitest"
 
-import {
-  readScores,
-  readSetScores,
-  SCORING,
-  scoresDocument,
-  SET_SCORING,
-  setScoresDocument,
-} from "../scores"
+import { scoresDocument, SET_SCORING, setScoresDocument } from "../scores"
+import { seriesOfMarket } from "../strategies"
 import { jobsHealth } from "./health"
+import { DATASETS } from "./history"
 import { saveRun } from "./runs"
-import type { ScoredSet } from "./score-sets"
+import { SCORED_SETS } from "./score-sets"
 import { runScoreStrategies } from "./score-strategies"
 import { blobLike } from "./testing/market"
 import {
   BEGIN,
-  BTC,
   clockAt,
   DAY,
-  ETH,
   MINUTE,
   OWNER,
   publish,
@@ -41,21 +40,18 @@ import {
 } from "./testing/scores"
 
 const HOUR = 60 * MINUTE
-/** So long that a run has time for one test, and a round of them all takes about ten hours. */
-const TEST_MS = 7 * MINUTE
-const CATALOG = STRATEGY_VERSIONS.filter(
-  ({ rule }) => rule.market === "updown"
-).slice(0, 8)
-const DATASETS = [BTC, ETH]
-const SETS = DATASETS.map(({ series }): ScoredSet => {
-  const [version] = CATALOG
-  if (!version) throw new Error("The catalog is empty.")
-  const { hash, rule } = version
-  return {
-    name: `on ${series}`,
-    parts: [{ hash, rule, market: { series, share: 1 } }],
-  }
-})
+/** What one strategy takes on one dataset, on average, and one set. */
+const TEST_MS = 4 * SECOND
+const SET_MS = 18 * SECOND
+const TESTS = DATASETS.flatMap(({ series }) =>
+  STRATEGY_VERSIONS.filter(({ rule }) =>
+    seriesOfMarket(rule.market).includes(series)
+  )
+).length
+/** So many runs of 740 seconds, half an hour apart. A run ends before its time, where the next test may not fit. */
+const RUNS = 18
+const SLOWER =
+  (RUNS * 740 * SECOND) / (TESTS * TEST_MS + SCORED_SETS.length * SET_MS)
 
 /** Every line as it would be had it been tested before the last raise. */
 async function raise(store: DocumentStore): Promise<void> {
@@ -89,12 +85,15 @@ it.each([3, 6, 9, 12, 15, 18, 21])(
       // Each test is written down once.
       compareAndSwap: async (name, ...more) => {
         const written = await memory.compareAndSwap(name, ...more)
-        if (name.includes("/scores/")) clock.pass(TEST_MS)
+        if (name.includes("/scores/"))
+          clock.pass(SLOWER * (name.endsWith("/sets.json") ? SET_MS : TEST_MS))
         return written
       },
     }
     let known = 0
-    let runs = 0
+    /** When the newest day came, and how long it took at most to test everything on one. */
+    let cameTs = 0
+    let round = 0
     const raisedTs = BEGIN + 4 * DAY + 3 * HOUR + hours * HOUR
     let isRaised = false
     for (
@@ -103,9 +102,11 @@ it.each([3, 6, 9, 12, 15, 18, 21])(
       ts += 30 * MINUTE
     ) {
       const days = Math.floor((ts - BEGIN - 3 * HOUR) / DAY)
-      if (days > known)
+      if (days > known) {
         for (const dataset of DATASETS)
           await publish(memory, dataset, usual(days))
+        cameTs = ts
+      }
       known = days
       if (!isRaised && ts >= raisedTs) {
         await raise(memory)
@@ -113,12 +114,12 @@ it.each([3, 6, 9, 12, 15, 18, 21])(
       }
       clock.pass(Math.max(0, ts - clock.now()))
       const { did } = await runScoreStrategies({
-        ...{ store, clock, viewer: OWNER, catalog: CATALOG, sets: SETS },
-        datasets: DATASETS,
+        ...{ store, clock, viewer: OWNER },
         openDb: () => Promise.resolve(null),
         deadline: clock.now() + 800 * SECOND,
       })
-      if (isRaised && did.state === "behind") runs++
+      if (!isRaised && did.state === "behind")
+        round = Math.max(round, ts - cameTs)
       await saveRun(memory, "scores", { ts: clock.now(), failed: null })
       const { late } = await jobsHealth({
         ...{ store: memory, now: clock.now(), viewer: OWNER },
@@ -126,17 +127,27 @@ it.each([3, 6, 9, 12, 15, 18, 21])(
       })
       expect(late).not.toContain("scores")
     }
-    // It took a run for each test, so the round was long enough to matter. All of it was tested again.
-    expect(runs).toBeGreaterThan(DATASETS.length * CATALOG.length)
+    // The round was long enough to matter, and all of it was tested again.
+    expect(round).toBeGreaterThan(8 * HOUR)
+    expect(round).toBeLessThan(12 * HOUR)
+    let tests = 0
     for (const { id } of DATASETS) {
-      const lines = (await readScores(memory, OWNER, id))?.strategies ?? {}
-      expect(Object.values(lines).map(({ scoring }) => scoring)).toEqual(
-        CATALOG.map(() => SCORING)
+      const { value } = await scoresDocument(OWNER, id).load(memory)
+      const lines = Object.values(value?.strategies ?? {})
+      expect(new Set(lines.map(({ scoring }) => scoring))).toEqual(
+        new Set([SCORING])
       )
+      tests += lines.length
     }
-    const sets = (await readSetScores(memory, OWNER))?.sets ?? {}
-    expect(Object.values(sets).map(({ scoring }) => scoring)).toEqual(
-      SETS.map(() => SET_SCORING)
-    )
+    expect(tests).toBe(TESTS)
+    const { value } = await setScoresDocument(OWNER).load(memory)
+    expect(
+      Object.values(value?.sets ?? {}).map(({ scoring }) => scoring)
+    ).toEqual(SCORED_SETS.map(() => SET_SCORING))
   }
 )
+
+it("has room for tests that take several times as long, or for a catalog that is several times as large", () => {
+  // Below that make the tests faster, or `SCORES_LATE_MS` longer.
+  expect(SLOWER).toBeGreaterThan(4)
+})

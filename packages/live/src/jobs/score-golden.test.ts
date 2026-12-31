@@ -1,12 +1,13 @@
 /**
- * Holds `SCORING` (`score-days.ts`) to its word: while it stays the same, the same days
+ * Holds `SCORING` (`../scores.ts`) to its word: while it stays the same, the same days
  * give the same results, to the last cent. The job tests the whole catalog and sets of it
  * on five weeks of made-up days, and `testing/scores-<SCORING>.txt` says what it wrote.
+ * `scores-<SCORING>-books.txt` is the same with looks at thin order books, which cut many orders.
  *
  * When this fails, the replay, the account, the odds or the scores give other results than
  * before. If that was not meant, undo it. If it was, raise `SCORING`, so that the job tests
- * every strategy again, and `SET_SCORING` (`score-sets.ts`) for the sets: when only their
- * lines differ, that one alone. Then write the new file, in `packages/live`:
+ * every strategy again, and `SET_SCORING` for the sets: when only their
+ * lines differ, that one alone. Then write the new files, in `packages/live`:
  *
  *     npx vitest run src/jobs/score-golden.test.ts -u
  *
@@ -19,18 +20,19 @@ import type { RunMoney } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
-import { DOLLAR } from "@ktrader/core/units"
+import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore } from "@ktrader/db"
 import { expect, it } from "vitest"
 
 import {
   readScores,
   readSetScores,
-  SCORING,
   type SetScore,
   type StrategyScore,
 } from "../scores"
+import { lookAt, writeLines } from "../testing/looks"
 import { keyOfSet, SCORED_SETS, type ScoredSet } from "./score-sets"
 import {
   runScoreStrategies,
@@ -100,7 +102,7 @@ async function publishDays(store: DocumentStore): Promise<void> {
     const windows = days.map((day) =>
       day.windows.map((market): MarketBars => ({
         ...market,
-        ticker: `${coin.id}-${market.ticker}`,
+        ticker: `${coin.series}-${market.ticker}`,
       }))
     )
     await publish(store, coin, windows)
@@ -151,8 +153,22 @@ function wordsOf(line: StrategyScore | SetScore): string {
   return `${line.days} days, ${trades}${moneyWords(line.account)}, ${digest(made)}`
 }
 
-it("gives the same days the same results as before while SCORING is the same", async () => {
-  const store = blobLike()
+/** Looks at the books of every series, with 2 to 41 contracts on offer. */
+const writeBooks = (store: DocumentStore): Promise<void> =>
+  writeLines(
+    store,
+    { ...OWNER, side: "paper" },
+    [...COINS, HOURLY].flatMap(({ series }) =>
+      Array.from({ length: 120 }, (_, n) =>
+        lookAt("run-1", n, (2 + ((n * 37) % 40)) * CONTRACT, {
+          ticker: `${series}-${n}`,
+        })
+      )
+    )
+  )
+
+/** What the job writes, a line for each strategy on each dataset, and for each set. */
+async function wordsIn(store: DocumentStore): Promise<string> {
   await publishDays(store)
   const run = (
     what: Pick<ScoreStrategiesRequest, "catalog" | "datasets" | "sets">
@@ -182,7 +198,19 @@ it("gives the same days the same results as before while SCORING is the same", a
     const line = sets[keyOfSet(set)]
     if (line) lines.push(`${set.name}: ${wordsOf(line)}`)
   }
-  await expect(`${lines.join("\n")}\n`).toMatchFileSnapshot(
+  return `${lines.join("\n")}\n`
+}
+
+it("gives the same days the same results as before while SCORING is the same", async () => {
+  await expect(await wordsIn(blobLike())).toMatchFileSnapshot(
     `./testing/scores-${SCORING}.txt`
+  )
+})
+
+it("does the same where order books offer too little", async () => {
+  const store = blobLike()
+  await writeBooks(store)
+  await expect(await wordsIn(store)).toMatchFileSnapshot(
+    `./testing/scores-${SCORING}-books.txt`
   )
 })

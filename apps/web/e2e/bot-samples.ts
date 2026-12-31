@@ -53,6 +53,7 @@ import {
 import { orderPrefix, type PlanLeg } from "@ktrader/core/plan-legs"
 import type { BotRelease } from "@ktrader/core/release"
 import { newClientId } from "@ktrader/core/risk/order-machine"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import {
   bodyHash,
   findVersion,
@@ -85,7 +86,7 @@ import {
 import { outcomes } from "@ktrader/db/schema"
 import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
-import { SCORING, scoresDocument } from "@ktrader/live/scores"
+import { scoresDocument } from "@ktrader/live/scores"
 import { windowAt } from "@ktrader/live/testing/fake-past"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
@@ -1236,6 +1237,7 @@ async function writeScoredRun(
       ts: BOT_SAMPLE_NOW - 5 * HOUR,
       stats: trialStats(140),
       verdict: "could_be_luck",
+      scoring: SCORING,
       account: {
         start,
         end: 140 * DOLLAR,

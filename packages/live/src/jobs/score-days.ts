@@ -6,10 +6,9 @@
 import type { MarketBars, Rule, TestMarket } from "@ktrader/core"
 import { hasNightlyOdds, numbersOf } from "@ktrader/core/pricing/nightly"
 import { backtestProblem, marketsFor } from "@ktrader/core/sim/backtest"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import type { DatasetManifest, DatasetShard, DocumentStore } from "@ktrader/db"
 import { readShard, unpackBars } from "@ktrader/db"
-
-import { SCORING } from "../scores"
 
 const DAY = 86_400_000
 const STOOD_STILL_MS = 3_600_000

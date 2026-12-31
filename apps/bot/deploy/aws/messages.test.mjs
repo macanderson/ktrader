@@ -420,6 +420,32 @@ describe("what the web app has to tell", () => {
     expect(round(well(FIRST))).toEqual([])
   })
 
+  it("is not sent again when a server from before the books had sent it under its older name", () => {
+    const NEWER = { ...FADED, id: "faded-results-paper-KXETH15M-def-2" }
+    let memory = readMemory(
+      JSON.stringify({ heard: [`watch-${FADED.id}`, "watch-gone"] })
+    )
+    let ts = NOW
+    const told = (...news) => {
+      ts += 5 * MINUTE
+      const health = {
+        ...{ ts, recorder: null },
+        jobs: { status: 200, body: well(...news) },
+      }
+      const facts = { bots: {}, server: null, release: null, health }
+      const next = newsFor(memory, { now: ts, ...facts })
+      memory = readMemory(JSON.stringify(next.memory))
+      return next.messages.map(({ id }) => id)
+    }
+    expect(told(FADED, NEWER, FIRST)).toEqual([
+      `web-${NEWER.id}`,
+      `web-${FIRST.id}`,
+    ])
+    expect(told(FADED, NEWER, FIRST)).toEqual([])
+    // From now on it is known by its own name as well.
+    expect(memory.heard).toContain(`web-${FADED.id}`)
+  })
+
   it("hides no fault of a job, and is none itself", () => {
     const round = rounds()
     const late = {

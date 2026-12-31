@@ -611,6 +611,16 @@ function newsOfLearning(
 const HEARD = 100
 
 /**
+ * Whether the owner was told of it. A server from before the news of the books named each one
+ * `watch-` in place of `web-`, and its memory goes on in this one.
+ *
+ * @param {readonly string[]} heard
+ * @param {string} id
+ */
+const isHeard = (heard, id) =>
+  heard.includes(id) || heard.includes(id.replace(/^web-/, "watch-"))
+
+/**
  * What the web app has to tell the owner that is no fault of a job, such as a day whose books
  * differ from Kalshi's, or a sign of the watch that an edge may have faded. The web app says what is news and in which words (`OwnerNews` in
  * packages/live/src/owner-news.ts), and each one is sent once by its id. So a second one is
@@ -642,7 +652,7 @@ function newsOfWebApp({ body }, heard) {
   return {
     // An answer that lacks one for once does not bring it a second time.
     heard: [...new Set([...heard, ...all.map(({ id }) => id)])].slice(-HEARD),
-    messages: all.filter(({ id }) => !heard.includes(id)),
+    messages: all.filter(({ id }) => !isHeard(heard, id)),
   }
 }
 

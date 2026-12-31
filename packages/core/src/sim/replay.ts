@@ -150,12 +150,13 @@ export interface ReplaySteps {
   /** What rounding took from all fills so far, in micro-dollars and no whole number: `roundingIn`. */
   rounding(): number
   /**
-   * What an order would trade for that went out now to buy at once, and when it would get
-   * there: for one that the money behind it does not let go. Null when it would be too late.
+   * What an order would trade for that went out now to buy at once, when it would get there,
+   * and what the book shows there: for one that the money behind it does not let go. Null when
+   * it would be too late.
    */
   meets(
     order: Pick<OrderRequest, "ticker" | "book" | "price">
-  ): { ts: number; price: Price | null } | null
+  ): { ts: number; price: Price | null; shown: Price | null } | null
   /** What happened so far. */
   result(): Replay
 }

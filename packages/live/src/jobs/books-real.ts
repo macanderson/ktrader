@@ -225,9 +225,10 @@ interface Traded {
 type LookBack = (tickers: readonly string[]) => Promise<Traded>
 
 /**
- * Adds what the bots bought earlier than `recent` goes back, for the markets of which it does
- * not explain all that they hold. Kalshi pays each account on its own, so the check has to know
- * what is where.
+ * Adds what the bots traded earlier than `recent` goes back, for the markets of which it does
+ * not have every contract. Kalshi pays each account on its own, so the check has to know
+ * what is where. What the bots hold together does not tell: with as much of both sides in two
+ * accounts that is nothing, and one of them is paid.
  *
  * @param isDue Whether the market ends, or was paid, on a day that is compared.
  */
@@ -237,11 +238,11 @@ async function withEarlier(
   isDue: (market: MarketBooks) => boolean,
   lookBack: LookBack
 ): Promise<Traded> {
-  const bought = new Map<string, Qty>()
+  const known = new Map<string, Qty>()
   for (const { ticker, qty } of recent.orders)
-    bought.set(ticker, (bought.get(ticker) ?? 0) + qty)
+    known.set(ticker, (known.get(ticker) ?? 0) + Math.abs(qty))
   const tickers = markets
-    .filter((one) => one.held !== (bought.get(one.ticker) ?? 0) && isDue(one))
+    .filter((one) => one.traded !== (known.get(one.ticker) ?? 0) && isDue(one))
     .map(({ ticker }) => ticker)
   if (tickers.length === 0) return recent
   const all = await lookBack(tickers)

@@ -2,6 +2,7 @@ import type { Fill, RunMode } from "@ktrader/core"
 import { planFor } from "@ktrader/core"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
   deletePaperRun,
@@ -19,7 +20,7 @@ import { fill, outcome, run } from "@ktrader/db/testing/samples"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { systemClock } from "../clock"
-import { SCORING, scoresDocument } from "../scores"
+import { scoresDocument } from "../scores"
 import { writeSampleScores } from "../testing/scores"
 import { sampleDays, saveStrategies } from "../testing/strategies"
 import { readTrack, trackDocument, trackMonths } from "../track"
@@ -244,6 +245,27 @@ describe("the track job", () => {
       expect(await kept()).toEqual([[44, SCORING]])
       expect(await desk.lines()).toMatchObject([{ profit: 44 }])
     }
+  })
+
+  it("leaves the score of an earlier day as it was, and never shows it again after the scoring changed", async () => {
+    const desk = deskOf("rescored-later")
+    await desk.tested(10)
+    await desk.trade("p9", "paper", [
+      { ticker: "KXBTC15M-LATER-1", ts: NOW - HOUR, result: "yes" },
+      { ticker: "KXBTC15M-LATER-2", ts: NOW - HOUR - DAY, result: "yes" },
+    ])
+    await desk.look()
+    const document = trackDocument(desk.viewer, "2026-12")
+    await updateDocument(desk.store, document, (saved) => ({
+      lines: (saved?.lines ?? []).map((line) => ({
+        ...line,
+        ...{ profit: 90, scoring: SCORING - 1 },
+      })),
+    }))
+    await desk.look()
+    const { value } = await document.load(desk.store)
+    expect(value?.lines.map(({ profit }) => profit)).toEqual([90, 44])
+    expect((await desk.lines()).map(({ profit }) => profit)).toEqual([null, 44])
   })
 
   it("leaves out a run that was deleted, at once and then for good", async () => {

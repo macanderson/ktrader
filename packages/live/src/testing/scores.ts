@@ -1,10 +1,11 @@
 /** Made-up nightly tests with K scores, for the tests and samples of what reads them (`scores.ts`). */
 import type { KScores, RunMoney } from "@ktrader/core/account"
+import { SCORING } from "@ktrader/core/sim/scoring"
 import { DOLLAR } from "@ktrader/core/units"
 import { updateDocument } from "@ktrader/db"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 
-import { SCORING, scoresDocument, type StrategyScore } from "../scores"
+import { scoresDocument, type StrategyScore } from "../scores"
 
 const DAY = 86_400_000
 const START = 100 * DOLLAR

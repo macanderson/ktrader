@@ -39,6 +39,7 @@ import {
 } from "@ktrader/db"
 import {
   type Check,
+  isCount,
   isId,
   isMoment,
   isText,
@@ -573,6 +574,7 @@ const isResultReport = shape<Extract<EndReport, { kind: "result" }>>({
   stats: isStats,
   verdict: isVerdict,
   account: orMissing(isRunMoney),
+  scoring: orMissing(isCount),
 })
 const isProblemReport = shape<Extract<EndReport, { kind: "problem" }>>({
   kind: oneOf({ problem: true }),
@@ -601,6 +603,9 @@ export async function finishRun(
           kind: body.end.kind,
           stats: body.end.stats,
           verdict: body.end.verdict,
+          ...(body.end.scoring !== undefined && {
+            scoring: body.end.scoring,
+          }),
           ...(body.end.account && {
             account: {
               start: body.end.account.start,

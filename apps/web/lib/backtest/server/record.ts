@@ -54,6 +54,7 @@ const isResult = shape<Extract<RunEnd, { kind: "result" }>>({
   stats: isStats,
   verdict: isVerdict,
   account: orMissing(isRunMoney),
+  scoring: orMissing(isCount),
 })
 const isProblem = shape<Extract<RunEnd, { kind: "problem" }>>({
   kind: oneOf({ problem: true }),

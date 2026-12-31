@@ -467,8 +467,9 @@ trade.
   results come up to hours after the close, and a version that is new in the catalog makes
   every version on its series read weeks again.
 - **The K Profit Score** is only in lines that were written on their own day. The scores of
-  earlier nights are not kept, so nobody could say later what they were. One of an older
-  `SCORING` gives way to the new one.
+  earlier nights are not kept, so nobody could say later what they were. One of today
+  from an older `SCORING` gives way to the new one. One of an earlier day stays as it was
+  written, and `readTrack` leaves it out for good.
 - **Every fill** is read each time, added up by the database for each run, strategy and market.
 - It is about the two bots from before the list of bots. Another paper bot can trade the same
   strategy on the same market at the same time, and one line would count both trades as one.
