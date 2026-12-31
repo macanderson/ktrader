@@ -173,7 +173,8 @@ Every address about one bot takes `?bot=<id>`.
   one side of one contract. It has what was bought, what was sold or that it was held to
   the close, the fees, the profit, and the edge at the trade: what a contract was worth by
   the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
-  strategy that goes by the price alone has none.
+  strategy that goes by the price alone has none. A sale of a later run of the bot shows
+  in the trade of the run that bought, and the later run has no trade for it.
 - **Trades against the tests** (`againstTest` in
   `packages/core/src/strategy/against-test.ts`): how many the run found, how many the tests
   of the same strategies on the same contracts would have found in that time, and how far
