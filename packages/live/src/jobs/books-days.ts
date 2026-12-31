@@ -93,7 +93,7 @@ export async function realBots({
   return bots.filter(({ side }) => side === "real")
 }
 
-/** The days that have to be compared now, oldest first. After an outage those since the newest saved one, however old. */
+/** The days that have to be compared now, oldest first. After an outage those since the newest saved one, at most `CATCH_UP_DAYS` back. */
 export function daysDue(
   saved: BooksCheck | null,
   startedTs: number,

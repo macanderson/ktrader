@@ -785,6 +785,21 @@ describe("the books of the bots with real money", () => {
     expect(did.real?.days.at(0)).toBe("2027-01-21")
     expect(did.real?.days).toHaveLength(30)
   })
+
+  it("leave what is older than the first run's week alone on the runs after it", async () => {
+    await saveBotHistory(db, ME, {
+      run: run({ id: "m1", mode: "live", startedTs: NOON - 40 * DAY }),
+      fills: [],
+      equity: [],
+    })
+    now = AFTER
+    await books()
+    const first = await savedDays()
+    expect(first?.at(0)).toBe("2026-12-30")
+    now += HOUR
+    expect((await books()).did.real).toMatchObject({ days: [] })
+    expect(await savedDays()).toEqual(first)
+  })
 })
 
 describe("the books of bots with real money in several accounts at Kalshi", () => {

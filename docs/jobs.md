@@ -689,8 +689,8 @@ day of New York on its own. A day is due three hours after it ended. While it ha
 difference or a market without a result it is compared again every hour for three days,
 because the repair job finds a lost result a day later. After that it stays as it is. The
 first run begins a week back, or with the first run of a bot. After an outage the job goes on
-from the newest day that it compared, at most 30 days back: what is older Kalshi no longer
-has in the lists that the job reads.
+from the newest day that it compared, at most 30 days back, because Kalshi keeps only recent
+weeks in the lists that the job reads.
 
 **Any number of bots** ("Many bots" in `docs/bot.md`). The days of all bots with real money
 are compared together, in whichever accounts at Kalshi they trade, and lie with the bot `real`. So are the days of
