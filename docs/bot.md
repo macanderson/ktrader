@@ -1289,14 +1289,18 @@ doubt:
   ahead of it has traded, or when somebody trades through its price.
 - Orders and cancels arrive 250 milliseconds late and meet the book as it is
   by then.
-
-The paper exchange pays a market out when the stream shows its result. The stream
-does that for a few minutes only. A result that the bot looks up after that goes
-to the paper exchange too, when the books take it (`Venue.settle`).
+- A market for which no order book comes, such as an hourly level, has only its
+  best prices. Nothing behind them is offered to an order that takes. An order
+  that waits at a worse price knows nobody ahead of it, and fills only once
+  somebody trades through its price.
 
 So a paper fill is never better than the true price. It can still be better
 than a real fill would have been: a real order moves the market, and the paper
 order does not. The trade record of the real-money bot is what shows the difference.
+
+The paper exchange pays a market out when the stream shows its result. The stream
+does that for a few minutes only. A result that the bot looks up after that goes
+to the paper exchange too, when the books take it (`Venue.settle`).
 
 ## The demo exchange
 

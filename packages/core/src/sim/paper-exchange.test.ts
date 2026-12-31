@@ -884,6 +884,88 @@ describe("the stream", () => {
   })
 })
 
+/** A contract of which only the best prices come, as for an hourly level: no book. */
+describe("a market of which only the best prices are known", () => {
+  type Best = readonly [cents: number, contracts: number]
+  const quoteAt = (ts: number, bid: Best, ask: Best): LiveEvent => ({
+    type: "quotes",
+    quotes: [
+      {
+        ticker: "TEST-1",
+        ts,
+        bid: bid[0] * 100,
+        bidQty: bid[1] * 100,
+        ask: ask[0] * 100,
+        askQty: ask[1] * 100,
+        last: null,
+      },
+    ],
+  })
+  function quoted(bid: Best, ask: Best) {
+    const paper = createPaperExchange({
+      account: openAccount(1_000 * DOLLAR),
+      delayMs: DELAY,
+    })
+    paper.push({ type: "markets", markets: [market()] }, START)
+    paper.push(quoteAt(START, bid, ask), START)
+    let ids = 0
+    let now = START
+    return {
+      paper,
+      quote(nextBid: Best, nextAsk: Best) {
+        now += 1_000
+        paper.push(quoteAt(now, nextBid, nextAsk), now)
+      },
+      order({
+        contracts,
+        ...rest
+      }: Partial<OrderRequest> & { contracts: number }) {
+        const clientId = `quoted-${++ids}`
+        const request = { clientId, qty: contracts * 100, ...rest }
+        paper.place(
+          requestWith({ expiresTs: CLOSE, postOnly: false, ...request }),
+          now
+        )
+        now += DELAY
+        return paper.advance(now)
+      },
+      print(cents: number, contracts: number, taker: Side) {
+        now += 1_000
+        return paper.push(printAt(now, cents, contracts, taker), now)
+      },
+    }
+  }
+
+  it("offers nothing of an old best price behind a new one", () => {
+    const desk = quoted([35, 300], [60, 100])
+    desk.quote([40, 10], [60, 100])
+    const sale = { book: "ask", price: 3_000, tif: "ioc" } as const
+    expect(deals(desk.order({ ...sale, contracts: 200 }))).toEqual([[40, 10]])
+  })
+
+  it("does not know who waits behind the best price", () => {
+    const desk = quoted([35, 300], [60, 100])
+    desk.quote([40, 10], [60, 100])
+    desk.order({ price: 3_700, contracts: 10 })
+    expect(deals(desk.print(37, 5, "no"))).toEqual([])
+    // Somebody sells below our price: that reaches us whoever waited.
+    expect(deals(desk.print(36, 5, "no"))).toEqual([[37, 5]])
+  })
+
+  it("keeps what was taken while a better price stood in front of it", () => {
+    const desk = quoted([30, 100], [50, 10])
+    const buy = { price: 5_000, tif: "ioc" } as const
+    expect(deals(desk.order({ ...buy, contracts: 4 }))).toEqual([[50, 4]])
+    desk.quote([30, 100], [49, 1])
+    desk.quote([30, 100], [50, 10])
+    expect(deals(desk.order({ ...buy, contracts: 10 }))).toEqual([[50, 6]])
+    // Once the best price was a worse one, what stands at 50 again is new.
+    desk.quote([30, 100], [51, 5])
+    desk.quote([30, 100], [50, 10])
+    expect(deals(desk.order({ ...buy, contracts: 10 }))).toEqual([[50, 10]])
+  })
+})
+
 describe("a clock that is set back", () => {
   const BACK = 45_000
   /** The true time when our clock, which runs ahead, shows `START`. */
