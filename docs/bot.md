@@ -779,8 +779,10 @@ each strategy of a run on each market.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
-same. Orders, record, runs, curve, signals and noted prices are then about those contracts alone,
-and `record.every` has the sums of all beside them. `record.all.parts` has a row for each strategy
+same. Orders, record, curve, signals and noted prices are then about those contracts alone,
+and `record.every` has the sums of all beside them. `orders.runs` is always about whole runs, with
+the profit and fees that the bot booked for all their contracts. What the chosen ones made in each
+run is in `record.runs`. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
 together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
