@@ -17,7 +17,7 @@ import { readingOf } from "../../bot/reading"
 import { OLD_FOR_LIST, strategyNow } from "../../bot/words"
 import type { BotLine, BotsView, RunLine } from "../../bots/api"
 import { botWord } from "../../bots/words"
-import type { Answer, BotTools } from "../bot/service"
+import { type Answer, type BotTools, seriesHeld } from "../bot/service"
 import { DATABASE_DOWN, NO_DATABASE, NOT_ALLOWED, runLines } from "./runs"
 
 const LIST_DOWN =
@@ -125,6 +125,13 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
         .filter(({ archivedTs }) => archivedTs !== null)
         .map((bot) => ({ bot, run: runs.get(bot.id) ?? null })),
       capital: newest?.capital?.all ?? null,
+      taken: bots.flatMap(({ bot, reading: { control, status } }) =>
+        bot.side === "paper"
+          ? []
+          : bot.series === null
+            ? seriesHeld(control, status)
+            : [bot.series]
+      ),
       noNewBot:
         list === null ? LIST_DOWN : knowsList(old) ? null : OLD_FOR_LIST,
       problem,

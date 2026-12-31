@@ -29,6 +29,7 @@ const WITHOUT_CALL = [
   LEVELS,
   "/markets/eth-updown-15",
   "/strategies",
+  "/bots",
   "/bot",
   "/journal",
 ]

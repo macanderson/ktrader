@@ -35,7 +35,7 @@ export function RecentEdges({ row }: { row: StrategyRow }) {
         <table className="w-full text-ui">
           <caption className="sr-only">
             What one contract made in the last 7, 28, and 90 days, in the test
-            and with each bot
+            and with bots
           </caption>
           <thead className="text-muted-foreground">
             <tr className="[&>th]:py-2 [&>th]:align-bottom [&>th]:font-medium">

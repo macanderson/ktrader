@@ -1,4 +1,3 @@
-import { defaultPlan, ruleChecksum } from "@ktrader/core"
 import { expect } from "@playwright/test"
 import type { Locator } from "@playwright/test"
 
@@ -6,6 +5,7 @@ import { openDesk, openKalshiDesk } from "./bot-desk"
 import { SET_LEGS } from "./bot-set"
 import {
   ask,
+  botSwitch,
   BITCOIN,
   looksRight,
   open,
@@ -16,7 +16,6 @@ import {
   SCREENS,
   settled,
   show,
-  sideButton,
   traded,
 } from "./bot.support"
 import { SAMPLE_COMMIT } from "./sample-commit"
@@ -49,8 +48,12 @@ test.describe("Bot", () => {
     )
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
-    // Nothing to tell a bot. Only the switch between the two is there.
-    await expect(buttons(main)).toHaveText(["Real money", "Paper"])
+    // Nothing to tell a bot. Only the switch to another one is there.
+    await expect(buttons(main)).toHaveCount(0)
+    await expect(botSwitch(main).getByRole("option")).toHaveText([
+      "Real money",
+      "Paper",
+    ])
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "bot-no-storage")
   })
@@ -138,7 +141,6 @@ test.describe("Bot", () => {
     const today = status.locator("div", { hasText: /^Today/ }).last()
     await expect(today).toContainText("−$4.25")
     await expect(today).toContainText("Stops at −$500.00")
-    await expect(status).toContainText("Fees $0.61")
     await expect(status).toContainText("$3.87")
     // The cash, and what was paid for the open position.
     await expect(status).toContainText("Account$995.75$992.05 in cash")
@@ -174,11 +176,11 @@ test.describe("Bot", () => {
     await expect(rule).toContainText(
       "Learned odds 5: favorites, pays up to 10¢ more"
     )
-    await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
-    await expect(rule).toContainText("Counts as proofNo")
-    await expect(rule).toContainText(
-      "Size: by your trading settings, not by this rule."
-    )
+    // What the strategy does is on its own page.
+    await expect(
+      rule.getByRole("link", { name: /^Learned odds 5/ })
+    ).toHaveAttribute("href", "/strategies/learned-odds@5")
+    await expect(rule).not.toContainText("Buys when")
     await looksRight(page, "bot-running-setup")
 
     await show(main, "History")
@@ -281,6 +283,8 @@ test.describe("Bot", () => {
     await expect(panel(main, "Strategy")).toBeVisible()
     await expect(panel(main, "What it trades")).toHaveCount(0)
     await show(main, "Now")
+    await expect(page).toHaveURL(/\/bot\?side=paper&tab=live$/)
+    await show(main, "Profit and loss")
     await expect(page).toHaveURL(/\/bot\?side=paper$/)
   })
 
@@ -335,6 +339,7 @@ test.describe("Bot", () => {
   }) => {
     await page.goto("/kit/bot")
     const main = seen(page.getByRole("main"))
+    await show(main, "Now")
     const call = await openRow(main)
     await expect(call).toContainText("Buy UP at 55¢")
     await expect(call).toContainText("2:15 – 2:30 PM, UP wins at $50,075.22")
@@ -411,10 +416,7 @@ test.describe("Bot", () => {
   }) => {
     await ask(context, "live")
     const main = await openReal(page)
-    await expect(sideButton(main, "Real money")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    )
+    await expect(botSwitch(main)).toHaveValue("real")
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Real money")
     await expect(status).toContainText("Running")
@@ -433,13 +435,10 @@ test.describe("Bot", () => {
     )
 
     // The same part of the page stays open.
-    await sideButton(main, "Paper").click()
+    await botSwitch(main).selectOption({ label: "Paper" })
     await page.waitForURL("**/bot?side=paper&tab=history")
     const paper = await settled(page)
-    await expect(sideButton(paper, "Paper")).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    )
+    await expect(botSwitch(paper)).toHaveValue("paper")
     // Nothing of the one is on the page of the other.
     await expect(panel(paper, "Bot status")).toContainText("No bot yet")
     await expect(panel(paper, "Bot status")).toContainText("Paper money")
@@ -447,8 +446,8 @@ test.describe("Bot", () => {
     await expect(panel(paper, "Commands")).toContainText("None yet")
 
     await show(paper, "Now")
-    await sideButton(paper, "Real money").click()
-    await page.waitForURL("**/bot")
+    await botSwitch(paper).selectOption({ label: "Real money" })
+    await page.waitForURL("**/bot?tab=live")
     await expect(panel(await settled(page), "Bot status")).toContainText(
       "Running"
     )
@@ -712,12 +711,12 @@ test.describe("Bot", () => {
     await log.getByRole("button", { name: "Hide" }).click()
     // The only trouble in the browser is the answer that the storage is away.
     expect(problems).toContainEqual(
-      expect.stringMatching(/^503: .*\/api\/bot\/activity\?side=paper$/)
+      expect.stringMatching(/^503: .*\/api\/bot\/activity\?bot=paper$/)
     )
     await expect
       .poll(() =>
         problems.every((problem) =>
-          /^503: .*\/api\/bot\/activity\?side=paper$|^console: Failed to load resource: .* 503 /.test(
+          /^503: .*\/api\/bot\/activity\?bot=paper$|^console: Failed to load resource: .* 503 /.test(
             problem
           )
         )
@@ -766,9 +765,7 @@ test.describe("Bot", () => {
     await expect(commands).toHaveCount(1)
     await expect(commands.first()).toContainText("Start for 12 hours")
     await show(main, "Settings")
-    await expect(panel(main, "Strategy")).toContainText(
-      ruleChecksum(defaultPlan().rule)
-    )
+    await expect(panel(main, "Strategy")).toContainText("Learned odds 5")
 
     // Change limits
     const limits = panel(main, "Limits")
@@ -952,8 +949,6 @@ test.describe("Bot", () => {
     await show(main, "History")
     const record = panel(main, "Trade record")
     await expect(record).toContainText("Win rate100.0%")
-    // Every run is in the list, with its orders and markets counted apart.
-    await expect(panel(main, "Runs")).toContainText("5 sent")
     await expect(record).toContainText("1 win, 100.0%")
     // A bot that never lost has a profit factor too.
     await expect(record).toContainText(
@@ -1166,6 +1161,21 @@ test.describe("Bot", () => {
       const main = seen(page.getByRole("main"))
       const status = panel(main, "Bot status")
       await expect(status).toContainText(word)
+      await expect(panel(main, "Against the tests")).toContainText(
+        "Trades found"
+      )
+      // The button is inside the panel on a phone too, so nobody has to scroll sideways for it.
+      const runs = panel(main, "Runs")
+      const right = async (item: Locator): Promise<number> => {
+        const box = await item.boundingBox()
+        if (!box) throw new Error("It is not on the page.")
+        return box.x + box.width
+      }
+      expect(
+        await right(runs.getByRole("button", { name: /^Show the run of/ }))
+      ).toBeLessThanOrEqual((await right(runs)) + 1)
+      await looksRight(page, `kit-${name}-run`)
+      await show(main, "Now")
       await expect(panel(main, "Open trades")).toContainText(says)
       await looksRight(page, `kit-${name}`)
       await show(main, "History")
@@ -1189,16 +1199,6 @@ test.describe("Bot", () => {
       )
       await stop.getByRole("button", { name: "Not now" }).click()
       await expect(stop).toHaveCount(0)
-      // The button is inside the panel on a phone too, so nobody has to scroll sideways for it.
-      const runs = panel(main, "Runs")
-      const right = async (item: Locator): Promise<number> => {
-        const box = await item.boundingBox()
-        if (!box) throw new Error("It is not on the page.")
-        return box.x + box.width
-      }
-      expect(
-        await right(runs.getByRole("button", { name: /^Show the run of/ }))
-      ).toBeLessThanOrEqual((await right(runs)) + 1)
       await looksRight(page, `kit-${name}-history`)
       await show(main, "Settings")
       await looksRight(page, `kit-${name}-setup`)
@@ -1455,18 +1455,16 @@ test.describe("Bot", () => {
     const [bitcoin, ethereum] = SET_LEGS
     if (!bitcoin?.edge || !ethereum?.edge)
       throw new Error("The scene has two strategies with a measured edge.")
-    // Each strategy by itself: its coin, its share, what it made in dollars, and its own edge.
+    // Each strategy by itself: its coin, its share, and its own edge. What it made is in the tab of the run.
     await expect(cards.nth(0)).toContainText(NAME)
     await expect(cards.nth(0)).toContainText("Bitcoin50% of the stake")
-    await expect(cards.nth(0)).toContainText(
-      "Since this run beganMade $3.20 after $0.42 in fees"
+    expect(await explained(cards.nth(0), "its measured edge")).toContain(
+      bitcoin.edge.sentence
     )
-    await expect(cards.nth(0)).toContainText(bitcoin.edge.sentence)
     await expect(cards.nth(1)).toContainText("Ethereum50% of the stake")
-    await expect(cards.nth(1)).toContainText(
-      "Since this run beganLost $1.10 after $0.21 in fees"
+    expect(await explained(cards.nth(1), "its measured edge")).toContain(
+      ethereum.edge.sentence
     )
-    await expect(cards.nth(1)).toContainText(ethereum.edge.sentence)
     await expect(
       strategies.getByRole("link", { name: "All strategies" })
     ).toBeVisible()
@@ -1531,12 +1529,10 @@ test.describe("Bot", () => {
     )
     await expect(cards).toHaveCount(3)
     await expect(cards.nth(2)).toContainText("Solana25% of the stake")
-    // The bot has not read the command yet. What the two made stays with them, and the third has no result.
+    // The bot has not read the command yet.
     await expect(strategies).toContainText(
       "The run under way still trades another one: 2 strategies. The bot changes over at its next look."
     )
-    await expect(cards.nth(0)).toContainText("Made $3.20 after $0.42 in fees")
-    await expect(cards.nth(2)).not.toContainText("Since this run began")
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
@@ -1559,7 +1555,6 @@ test.describe("Bot", () => {
     await expect(strategy).toContainText(
       `${NAME} is assigned. The bot changes over within seconds.`
     )
-    await expect(strategy).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(strategy).toContainText(
       "The run under way still trades another one: 2 strategies."
     )

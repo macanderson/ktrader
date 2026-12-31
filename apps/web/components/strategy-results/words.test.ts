@@ -9,7 +9,6 @@ import {
   backtestWords,
   comparedSide,
   compareWords,
-  comparisonOf,
   comparisons,
   isFollowed,
   kScoreWords,
@@ -20,7 +19,6 @@ import {
   testAddress,
   testOf,
   testWords,
-  tradingWords,
 } from "./words"
 
 const OCT_5 = Date.UTC(2026, 9, 5, 16)
@@ -238,7 +236,7 @@ describe("the lines of the table", () => {
   const live = (more: Partial<BacktestStats> = {}) =>
     traded(stats({ trades: 80, days: 9, margin: 300, ...more }))
 
-  it("names the coin on every line: its test, then each bot that traded there", () => {
+  it("names the coin on every line: its test, then what bots traded there", () => {
     const lines = resultLines(
       row({
         coins: [
@@ -262,10 +260,10 @@ describe("the lines of the table", () => {
     )
     expect(lines.map(({ name, stats: { net } }) => [name, net])).toEqual([
       ["Bitcoin test", 230],
-      ["Bitcoin paper bot", 100],
-      ["Bitcoin real money", 50],
+      ["Bitcoin on paper", 100],
+      ["Bitcoin with real money", 50],
       ["Ethereum test", -40],
-      ["Ethereum real money", -90],
+      ["Ethereum with real money", -90],
       ["Solana test", 10],
     ])
     expect(new Set(lines.map(({ key }) => key)).size).toBe(lines.length)
@@ -294,11 +292,11 @@ describe("the lines of the table", () => {
     expect(isFollowed(own)).toBe(false)
     expect(resultLines(own).map(({ name }) => name)).toEqual([
       "Backtest",
-      "Bitcoin paper bot",
+      "Bitcoin on paper",
     ])
     expect(
       resultLines(row({ coins, backtested: onEther() })).map(({ name }) => name)
-    ).toEqual(["Ethereum backtest", "Bitcoin paper bot"])
+    ).toEqual(["Ethereum backtest", "Bitcoin on paper"])
     expect(
       isFollowed(row({ coins: [bitcoin({ followed: followed() })] }))
     ).toBe(true)
@@ -333,7 +331,7 @@ describe("the bots against the test", () => {
         })
       )
     ).toEqual([
-      "Too few trades on Bitcoin to compare the paper bot with the test: 1 trade on 1 day so far. It takes 30 trades on 5 days.",
+      "Too few paper trades on Bitcoin to compare with the test: 1 trade on 1 day so far. It takes 30 trades on 5 days.",
     ])
     expect(
       comparisons(
@@ -360,14 +358,14 @@ describe("the bots against the test", () => {
         })
       )
     expect(against(130)).toEqual([
-      "On Bitcoin the real-money bot is in line with its test: it makes $0.010 less on each contract, which can be chance.",
+      "The real-money trades on Bitcoin are in line with the test: they make $0.010 less on each contract, which can be chance.",
     ])
-    expect(against(230)[0]).toContain("it makes the same on each contract")
+    expect(against(230)[0]).toContain("they make the same on each contract")
     expect(against(-700)).toEqual([
-      "On Bitcoin the real-money bot is behind its test: it makes $0.093 less on each contract. That is more than chance explains.",
+      "The real-money trades on Bitcoin are behind the test: they make $0.093 less on each contract. That is more than chance explains.",
     ])
     expect(against(900)[0]).toContain(
-      "is ahead of its test: it makes $0.067 more"
+      "are ahead of the test: they make $0.067 more"
     )
   })
 
@@ -394,50 +392,24 @@ describe("the bots against the test", () => {
       backtested: onEther(),
     })
     expect(comparisons(both)).toEqual([
-      "On Bitcoin the paper bot is in line with its test: it makes the same on each contract, which can be chance.",
-      "On Ethereum the paper bot is behind its test: it makes $0.067 less on each contract. That is more than chance explains.",
+      "The paper trades on Bitcoin are in line with the test: they make the same on each contract, which can be chance.",
+      "The paper trades on Ethereum are behind the test: they make $0.067 less on each contract. That is more than chance explains.",
       "There is no test on Solana to hold the bots against yet.",
     ])
   })
 
-  it("is about the bot of the page where the page has one", () => {
-    const coins = [
-      bitcoin({
-        followed: followed(),
-        traded: { paper: live({ net: 230 }), real: null },
-      }),
-      ether({
-        followed: followed(),
-        traded: { paper: null, real: live({ net: -700 }) },
-      }),
-    ]
-    expect(comparisons(row({ coins }), "paper")).toEqual([
-      "On Bitcoin the paper bot is in line with its test: it makes the same on each contract, which can be chance.",
-    ])
-    expect(comparisons(row({ coins }), "real")).toEqual([
-      "On Ethereum the real-money bot is behind its test: it makes $0.093 less on each contract. That is more than chance explains.",
-    ])
-    // A bot that did not trade it anywhere has nothing to compare.
-    expect(
-      comparisons(
-        row({ coins: [bitcoin({ followed: followed() })] }),
-        "real"
-      )[0]
-    ).toContain("nothing to compare")
-  })
-
-  it("names the bot whose trades wait for their result", () => {
+  it("says which trades wait for their result", () => {
     const waiting = bitcoin({
       followed: followed(),
       traded: { paper: null, real: live({ trades: 0 }) },
     })
     expect(comparedSide(row(), waiting)).toBe("real")
     expect(comparisons(row({ coins: [waiting] }))).toEqual([
-      "No trade of the real-money bot on Bitcoin has a result yet, so there is nothing to compare with the test.",
+      "No real-money trade on Bitcoin has a result yet, so there is nothing to compare with the test.",
     ])
   })
 
-  it("is about real money, unless only the paper bot can say something", () => {
+  it("is about real money, unless only the trades on paper can say something", () => {
     const paper = live({})
     const few = live({ trades: 3, days: 2 })
     const both = (real: Traded | null) =>
@@ -454,35 +426,6 @@ describe("the bots against the test", () => {
         bitcoin({ followed: followed(), traded: { paper: null, real: few } })
       )
     ).toBe("real")
-  })
-
-  it("says one sentence without a coin where nobody names one", () => {
-    const coin = bitcoin({
-      followed: followed(),
-      traded: { paper: null, real: live({ net: 130 }) },
-    })
-    expect(compareWords(comparisonOf(row(), coin, "real"), "real")).toBe(
-      "The real-money bot is in line with its test: it makes $0.010 less on each contract, which can be chance."
-    )
-  })
-})
-
-describe("who trades it", () => {
-  it("tells a bot that trades it from one that only will", () => {
-    expect(tradingWords({ trading: [], assigned: [] })).toBe(
-      "No bot trades it now."
-    )
-    expect(tradingWords({ trading: ["paper"], assigned: ["paper"] })).toBe(
-      "The paper bot trades it now."
-    )
-    expect(
-      tradingWords({ trading: ["paper"], assigned: ["paper", "real"] })
-    ).toBe(
-      "The paper bot trades it now. It is assigned to the real-money bot, which trades it from the next start on."
-    )
-    expect(tradingWords({ trading: [], assigned: ["paper", "real"] })).toBe(
-      "No bot trades it now. It is assigned to the paper bot and the real-money bot, which trade it from the next start on."
-    )
   })
 })
 
@@ -624,13 +567,13 @@ describe("the nightly tests", () => {
     )
     expect(resultLines(nightly).map(({ name }) => name)).toEqual([
       "Bitcoin (hourly levels, last 15 minutes) nightly test",
-      "Bitcoin (hourly levels, last 15 minutes) paper bot",
+      "Bitcoin (hourly levels, last 15 minutes) on paper",
     ])
     expect(comparisons(nightly)[0]).toContain(
-      "On Bitcoin (hourly levels, last 15 minutes) the paper bot is in line with its test"
+      "The paper trades on Bitcoin (hourly levels, last 15 minutes) are in line with the test"
     )
     expect(compareWords({ kind: "no_trades" }, "real", HOURLY)).toContain(
-      "No trade of the real-money bot on Bitcoin (hourly levels, last 15 minutes) has a result yet"
+      "No real-money trade on Bitcoin (hourly levels, last 15 minutes) has a result yet"
     )
     const followedOn = row({ coins: [hourly({ followed: followed() })] })
     expect(testWords(followedOn)).toContain(

@@ -1,18 +1,18 @@
 "use client"
 
-import type { StopDistance } from "@ktrader/core"
+import { defaultPlan, type StopDistance } from "@ktrader/core"
 import {
   knowsMoney,
   knowsOpenEnds,
   knowsSets,
-  moneyOf,
   ruleOf,
   usesMoney,
 } from "@ktrader/core/bot"
 import { DEFAULT_MONEY } from "@ktrader/core/money"
+import { legsOf } from "@ktrader/core/plan-legs"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
-import { Explain } from "@ktrader/ui/kit/explain"
 import { SwitchField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
@@ -50,7 +50,6 @@ import {
 import type { ScoreBook } from "@/app/strategies/picked"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
-import { RuleSummary } from "@/components/views/backtest"
 import { useNotificationAccess, useSettings } from "@/lib/live"
 
 const STOP_NAMES: Record<StopDistance["stop"], string> = {
@@ -384,7 +383,7 @@ export function Limits({
   )
 }
 
-/** What this bot trades: one strategy version, or several side by side, each on its coin with its share of the stake. */
+/** What this bot trades, each on its contracts with its share of the stake. What a strategy does and how it did is on its own page. */
 export function Strategy({
   reading,
   scores,
@@ -395,108 +394,53 @@ export function Strategy({
   scores: ScoreBook | null
   onCommand: SendCommand
 }) {
-  const { control, controlProblem, status, checksum, planProblem } = reading
+  const { control, controlProblem, status, planProblem } = reading
   const { plan } = control
-  const { name, note, isChosen, running: other } = strategyNow(reading)
-  const still = other !== null && (
-    <p className="text-ui font-medium text-warn">
-      The run under way still trades another one: {other}. The bot changes over
-      at its next look.
-    </p>
-  )
-  const about = (
-    <div className="grid gap-1 rounded-xl border bg-card p-4">
-      <p className="font-medium">{name}</p>
-      {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
-      {!isChosen && (
-        <p className="text-ui text-muted-foreground">
-          {reading.lost?.includes("plan")
-            ? "This is the standard strategy. The one that you chose is lost, so assign it again."
-            : "Nothing is assigned yet, so the first start takes this one."}
-        </p>
-      )}
-      {still}
-    </div>
-  )
-  const all = <MoreLink href="/strategies">All strategies</MoreLink>
+  const { isChosen, running: other } = strategyNow(reading)
   // A bot from before would take several strategies for damaged commands, and commands that cannot be read are not changed from here.
   const canChange =
     knowsSets(status) &&
     (controlProblem === null || controlProblem === "missing")
-  const action = canChange ? (
-    <ChangeStrategies
-      plan={plan}
-      lines={planEditLines(reading)}
-      scores={scores}
-      onCommand={onCommand}
-    />
-  ) : (
-    all
+  // A plan of one rule gives its strategy no name.
+  const legs = legsOf(plan ?? defaultPlan(), DEFAULT_SERIES).map(
+    ({ id, rule, markets }) => ({ id: id ?? "", rule, markets: [...markets] })
   )
-  // The heading row has room for one control. The link moves below when the button is there.
-  const more = canChange && <div className="flex justify-end">{all}</div>
-  if (!plan)
-    return (
-      <Panel title="Strategy" action={action}>
-        <div className="grid gap-3">
-          {about}
-          {more}
-        </div>
-      </Panel>
-    )
-  if (plan.kind === "set")
-    return (
-      <Panel title="Strategies" action={action}>
-        <div className="grid gap-3">
-          {planProblem !== null && <Problems problems={[planProblem]} />}
-          {still}
-          <PlanLegs legs={plan.legs} running={status?.legs} />
-          <PlanIndexes legs={plan.legs} indexes={status?.indexes} />
-          {more}
-        </div>
-      </Panel>
-    )
-  const running = status?.rule ?? null
+  const all = <MoreLink href="/strategies">All strategies</MoreLink>
   return (
-    <Panel title="Strategy" action={action}>
+    <Panel
+      title={legs.length > 1 ? "Strategies" : "Strategy"}
+      action={
+        canChange ? (
+          <ChangeStrategies
+            plan={plan}
+            lines={planEditLines(reading)}
+            scores={scores}
+            onCommand={onCommand}
+          />
+        ) : (
+          all
+        )
+      }
+    >
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
-        {about}
-        <RuleSummary rule={plan.rule} />
-        {moneyOf(control) !== null && knowsMoney(status) && (
+        {!isChosen && (
           <p className="text-ui text-muted-foreground">
-            Size: by your trading settings, not by this rule.
+            {reading.lost?.includes("plan")
+              ? "This is the standard strategy. The one that you chose is lost, so assign it again."
+              : "Nothing is assigned yet, so the first start takes this one."}
           </p>
         )}
-        <dl className={ROWS}>
-          <div className="grid gap-1 py-2.5">
-            <dt className="flex items-center gap-1 text-muted-foreground">
-              Checksum
-              <Explain about="the checksum">
-                It names exactly what the rule decides. A rule with another
-                checksum is another rule.
-              </Explain>
-            </dt>
-            <dd className="font-mono text-xs break-all">{checksum}</dd>
-          </div>
-          <div className="flex items-baseline justify-between gap-4 py-2.5">
-            <dt className="text-muted-foreground">Counts as proof</dt>
-            <dd className="font-medium">
-              {plan.counted ? "Yes, the rule is frozen" : "No"}
-            </dd>
-          </div>
-          {running !== null && running.checksum !== checksum && (
-            <div className="grid gap-1 py-2.5">
-              <dt className="text-muted-foreground">
-                The run under way trades another rule
-              </dt>
-              <dd className="font-mono text-xs break-all">
-                {running.checksum}
-              </dd>
-            </div>
-          )}
-        </dl>
-        {more}
+        {other !== null && (
+          <p className="text-ui font-medium text-warn">
+            The run under way still trades another one: {other}. The bot changes
+            over at its next look.
+          </p>
+        )}
+        <PlanLegs legs={legs} running={status?.legs} />
+        <PlanIndexes legs={legs} indexes={status?.indexes} />
+        {/* The heading row has room for one control. The link stands here when the button is there. */}
+        {canChange && <div className="flex justify-end">{all}</div>}
       </div>
     </Panel>
   )

@@ -223,8 +223,8 @@ Everywhere in the app a score has the colour of a traffic light, with a word bes
 `packages/core/src/account.ts`). **Before a bot gets a strategy, the app asks once** (`ConfirmStrategies`
 in `apps/web/components/strategies/confirm.tsx`): it lists all that the bot would trade then, asset class
 by asset class, with both scores beside each strategy on each contract type. Every place where a person
-picks a strategy opens it: the lists of the Strategies page, "Setups", a proposal, the Backtest page and
-"Change strategies" on the Bot page. "Move both bots" has the same list in its own window. A new place
+picks a strategy opens it: the page of a version, "Setups", a proposal, the Backtest page and
+"Change strategies" on the Bot page and "New bot" on the Bots page. "Move both bots" has the same list in its own window. A new place
 where strategies are picked opens it too (the owner's decision of 31 December 2026). It informs: its button
 always works.
 
@@ -234,7 +234,7 @@ from before the scores.
 Every strategy of the catalog is tested on every saved dataset without anybody asking
 (`docs/jobs.md`, "The scores job"). The Strategies page sorts by those scores inside each
 asset class (`shelvesOf` in `apps/web/components/strategies/shelf.ts`). Among equal K Profit
-Scores the one that made more stands first (`byKProfit`). An open row shows the newer of the
+Scores the one that made more stands first (`byKProfit`). The page of a version shows the newer of the
 nightly test and the last backtest, and says which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
@@ -377,16 +377,30 @@ The days need the strike of the 15-minute window (`MarketBars.windowStrike`). Th
 saves it, and the learning job reads the windows for it (`docs/jobs.md`). An hour without one
 is not tested.
 
+## One version
+
+`/strategies/<version>` (`learned-odds@13`, or `saved:<id>` for a rule of the owner's own) is all
+there is about one version (`StrategyView` in `apps/web/components/views/strategy.tsx`), and every
+name of a strategy leads there (`versionPath`):
+
+- **What it does**, in a sentence, and the rule in full at the end of the page.
+- **Its runs**: every run of any bot that traded it, with its own trades alone, how many it found of
+  those that the tests expect, and its profit against the tests. Each leads to the run on the page of
+  its bot. `GET /api/strategies/runs`, for agents `strategy_runs`.
+- **Its tests**: the next section.
+
+"New bot with it" opens the form for a new bot with this version chosen.
+
 ## The results of a strategy
 
-The Strategies, Bot and Backtest pages show one block for a strategy
+The page of a version and the Backtest page show one block for a strategy
 (`apps/web/components/strategy-results`), so its results read the same everywhere:
 
 - **The test.** What one contract made on average after fees, in dollars, where the true
   average most likely lies, and the days that it covers. The days that `advanceStrategies`
   followed come first. A rule that is not followed shows its newest backtest.
-- **Each bot.** The same numbers for the paper bot and the real-money bot, from every run
-  that traded this rule at any size. In a run of several strategies a trade counts for the
+- **Paper and real money.** The same numbers for all paper bots together and for all bots with real
+  money together, from every run that traded this rule at any size. In a run of several strategies a trade counts for the
   strategy that ordered it, because the id of every order names it (`listLegTallies` in
   `packages/db`). A stop sells what is held in one order that names no strategy. That sale
   is shared out among the strategies that held it, in the order of the plan (`legRuns` in
@@ -395,9 +409,6 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   against each other. A bot is behind or ahead only when the difference is larger than both
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
   side the page says that there are too few.
-- **Who trades it.** The bots whose run under way trades it, and the ones that will from
-  their next start on. For a part that grows, also where the bot says its stake is now
-  and where it began (`stakeWords`).
 
 "Assign to a bot" (`AssignButtons` in `apps/web/app/strategies/actions.tsx`) puts a strategy
 alone on duty, in the place of everything that the bot trades. It asks first in two cases
@@ -415,9 +426,9 @@ commands use: `version:learned-odds@12` or `saved:<id>`. A retired version has n
 
 ## What the last days propose
 
-An open row of the Strategies page shows what one contract made in the last 7, 28 and 90 days,
-in the test of the strategy and in each bot's own purchases (`recentEdges` in
-`packages/core/src/strategy/recent.ts`). What those days propose stands at the top of the page.
+The page of a version shows what one contract made in the last 7, 28 and 90 days,
+in the test of the strategy and in what bots bought on paper and with real money (`recentEdges` in
+`packages/core/src/strategy/recent.ts`). What those days propose stands at the top of the Strategies page.
 
 **The test comes from the backtest engine, and no second one runs with the bot's code.** The
 followed days replay every market with one contract an order. The bot is held to that engine

@@ -1,33 +1,27 @@
 "use client"
 
 import { Badge } from "@ktrader/ui/components/badge"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@ktrader/ui/components/collapsible"
 import { dayOfYear } from "@ktrader/ui/lib/format"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
+import Link from "next/link"
 
 import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
+import { strategyPath } from "@/app/strategies/version-path"
 import {
   KScorePair,
   KScoresInline,
 } from "@/components/strategy-results/k-scores"
 
-import { type Assigning, StrategyDetails } from "./details"
 import type { Shelf, ShelfLine, ShelfRow } from "./shelf"
 
-/** The strategies on offer, asset class by asset class, the best one first. A row opens to all that is known about it. */
+/** The strategies on offer, asset class by asset class, the best one first. A row leads to all that is known about it. */
 export function ShelfList({
   shelves,
   testedTs,
-  assigning,
 }: {
   shelves: readonly Shelf[]
   testedTs: number | null
-  assigning: Assigning
 }) {
   return (
     <div className="grid gap-8">
@@ -46,7 +40,7 @@ export function ShelfList({
           </div>
           <ol className="divide-y border-y">
             {rows.map((each) => (
-              <Row key={each.row.ref} each={each} assigning={assigning} />
+              <Row key={each.row.ref} each={each} />
             ))}
           </ol>
         </section>
@@ -55,36 +49,28 @@ export function ShelfList({
   )
 }
 
-function Row({
-  each: { row, lines, bots },
-  assigning,
-}: {
-  each: ShelfRow
-  assigning: Assigning
-}) {
+function Row({ each: { row, lines, bots } }: { each: ShelfRow }) {
   const [best] = lines
   return (
     <li>
-      <Collapsible>
-        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-          <span className="grid min-w-0 gap-1">
-            <span className="font-semibold text-pretty">{row.title}</span>
-            <Contracts lines={lines} />
-            <Duty bots={bots} isOffered={row.isOffered} />
-          </span>
-          <KScorePair
-            scores={best?.scores ?? null}
-            unscored={best?.unscored ?? "No scores yet"}
-          />
-          <ChevronDownIcon
-            aria-hidden="true"
-            className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pb-4">
-          <StrategyDetails row={row} assigning={assigning} />
-        </CollapsibleContent>
-      </Collapsible>
+      <Link
+        href={strategyPath(row.ref)}
+        className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]"
+      >
+        <span className="grid min-w-0 gap-1">
+          <span className="font-semibold text-pretty">{row.title}</span>
+          <Contracts lines={lines} />
+          <Duty bots={bots} isOffered={row.isOffered} />
+        </span>
+        <KScorePair
+          scores={best?.scores ?? null}
+          unscored={best?.unscored ?? "No scores yet"}
+        />
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="mt-1 size-4 text-muted-foreground"
+        />
+      </Link>
     </li>
   )
 }

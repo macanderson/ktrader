@@ -304,7 +304,7 @@ export function ChangeStrategies({
 }
 
 /** The K scores of the chosen rule on the chosen contracts. They follow every choice. */
-function ScoresHere({
+export function ScoresHere({
   rule,
   series,
   scores,

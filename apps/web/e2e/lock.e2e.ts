@@ -81,7 +81,7 @@ test.describe("locked with a key", () => {
     await page.waitForURL("**/bot")
     await expect(
       seen(page.getByRole("main")).getByRole("heading", {
-        name: "Bot",
+        name: "Real money",
         exact: true,
       })
     ).toBeVisible()
@@ -571,7 +571,7 @@ test.describe("a production build started with OWNER_LOCK=off", () => {
     expect(where(page)).toBe("/bot")
     await expect(
       seen(page.getByRole("main")).getByRole("heading", {
-        name: "Bot",
+        name: "Real money",
         exact: true,
       })
     ).toBeVisible()

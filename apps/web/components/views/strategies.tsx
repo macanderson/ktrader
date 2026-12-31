@@ -1,19 +1,16 @@
 "use client"
 
 import { DEFAULT_ACCOUNT, FAIR_SCORE, GOOD_SCORE } from "@ktrader/core/account"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@ktrader/ui/components/collapsible"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { plainDollars } from "@ktrader/ui/lib/format"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
+import Link from "next/link"
 
 import { Proposals } from "@/app/strategies/actions"
 import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
 import { scoreBook } from "@/app/strategies/picked"
+import { strategyPath } from "@/app/strategies/version-path"
 import {
   ContractChoiceBar,
   useContractChoice,
@@ -22,10 +19,6 @@ import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
-import {
-  type Assigning,
-  StrategyDetails,
-} from "@/components/strategies/details"
 import { TrackRecord } from "@/components/strategies/record"
 import { Setups } from "@/components/strategies/setups"
 import { seriesOnShelves, shelvesOf } from "@/components/strategies/shelf"
@@ -86,7 +79,7 @@ export function StrategiesView({
   tracks,
   setupTests,
   readings,
-  ...assigning
+  paperRunEnds,
 }: StrategiesPage) {
   const [choice, setChoice] = useContractChoice()
   const rows = strategies.flatMap((one) => one.rows)
@@ -110,11 +103,7 @@ export function StrategiesView({
             description="The nights test every strategy on the contracts that they have saved days of. One that passes shows up here."
           />
         ) : (
-          <ShelfList
-            shelves={shelves}
-            testedTs={testedTs}
-            assigning={assigning}
-          />
+          <ShelfList shelves={shelves} testedTs={testedTs} />
         )}
       </div>
       {proposals.length > 0 && (
@@ -124,25 +113,19 @@ export function StrategiesView({
         >
           <Proposals
             proposals={proposals}
-            paperRunEnds={assigning.paperRunEnds}
+            paperRunEnds={paperRunEnds}
             scores={scores}
           />
         </Panel>
       )}
       <TrackRecord tracks={tracks} choice={choice} />
       <Setups readings={readings} tests={setupTests} scores={scores} />
-      <Own rows={own} assigning={assigning} />
+      <Own rows={own} />
     </div>
   )
 }
 
-function Own({
-  rows,
-  assigning,
-}: {
-  rows: readonly StrategyRow[]
-  assigning: Assigning
-}) {
+function Own({ rows }: { rows: readonly StrategyRow[] }) {
   return (
     <Panel
       title="Your own"
@@ -159,25 +142,23 @@ function Own({
         <ul className="divide-y border-y">
           {rows.map((row) => (
             <li key={row.ref}>
-              <Collapsible>
-                <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-                  <span className="grid min-w-0 gap-0.5">
-                    <span className="font-semibold">{row.title}</span>
-                    <span className="text-ui text-soft">{testWords(row)}</span>
-                  </span>
-                  <KScorePair
-                    scores={scoresOf(row)}
-                    unscored={lacks(newestTest(row)?.account ?? null)}
-                  />
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
-                  />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pb-4">
-                  <StrategyDetails row={row} assigning={assigning} />
-                </CollapsibleContent>
-              </Collapsible>
+              <Link
+                href={strategyPath(row.ref)}
+                className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]"
+              >
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="font-semibold">{row.title}</span>
+                  <span className="text-ui text-soft">{testWords(row)}</span>
+                </span>
+                <KScorePair
+                  scores={scoresOf(row)}
+                  unscored={lacks(newestTest(row)?.account ?? null)}
+                />
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="mt-1 size-4 text-muted-foreground"
+                />
+              </Link>
             </li>
           ))}
         </ul>
