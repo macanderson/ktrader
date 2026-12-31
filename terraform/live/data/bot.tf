@@ -1,5 +1,5 @@
 # The way of the bot's server to the database. That server is in the account's default network and is
-# made by CloudFormation (apps/recorder/deploy/aws). It is only read here: nothing on it changes.
+# made by CloudFormation (apps/recorder/deploy/aws). Here its role gets the documents, nothing else on it changes.
 data "aws_vpc" "default" {
   default = true
 }
@@ -62,4 +62,28 @@ resource "aws_vpc_security_group_ingress_rule" "bot" {
 resource "aws_route53_zone_association" "bot" {
   zone_id = aws_route53_zone.internal.id
   vpc_id  = data.aws_vpc.default.id
+}
+
+# The bot keeps its books among the documents once /ktrader/bot/DOCUMENTS_BUCKET names the bucket. Its
+# container gets this role through one more hop, so the server's metadata hop limit has to be 2.
+data "aws_iam_instance_profile" "bot" {
+  name = data.aws_instance.bot.iam_instance_profile
+}
+
+# No way to destroy a version of a document: the bucket keeps what was overwritten.
+data "aws_iam_policy_document" "bot" {
+  statement {
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.this["documents"].arn]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.this["documents"].arn}/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "bot" {
+  name   = "documents"
+  role   = data.aws_iam_instance_profile.bot.role_name
+  policy = data.aws_iam_policy_document.bot.json
 }

@@ -1,6 +1,13 @@
-/** What only goes wrong in the image, where the bot is one file in `bundle/` and not many in `src/`. */
+/** What only goes wrong in the image, where the bot is a few files in `bundle/` and not many in `src/`. */
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
@@ -10,12 +17,13 @@ import { promisify } from "node:util"
 import { build } from "esbuild"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
-import { ONE_FILE } from "./bundle.mjs"
+import { BUNDLE } from "./bundle.mjs"
 
-/** Next to `src`, as `bundle` is. The real file would hide the source from everybody who starts the bot meanwhile. */
-const outfile = fileURLToPath(
-  new URL(`../node_modules/bundle-test-${process.pid}.mjs`, import.meta.url)
+/** Next to `src`, as `bundle` is. The real files would hide the source from everybody who starts the bot meanwhile. */
+const outdir = fileURLToPath(
+  new URL(`../bundle-test-${process.pid}`, import.meta.url)
 )
+const outfile = join(outdir, "process.mjs")
 
 /** @type {string} */
 let folder
@@ -25,24 +33,37 @@ beforeEach(async () => {
   await writeFile(join(folder, "pnpm-workspace.yaml"), "")
 })
 afterEach(async () => {
-  await rm(outfile, { force: true })
+  await rm(outdir, { recursive: true, force: true })
   await rm(folder, { recursive: true, force: true })
 })
 
-it("is a file that Node can read", async () => {
-  await build({ ...ONE_FILE, outfile })
-  await promisify(execFile)(process.execPath, ["--check", outfile])
+it("is files that Node can read, with the client for S3 apart from the bot", async () => {
+  await build({ ...BUNDLE, outdir })
+  const parts = await readdir(outdir)
+  expect(parts).toContain("process.mjs")
+  const isWithS3 = await Promise.all(
+    parts.map(async (part) => {
+      const file = join(outdir, part)
+      await promisify(execFile)(process.execPath, ["--check", file])
+      return (await readFile(file, "utf8")).includes("DeleteObjectsCommand")
+    })
+  )
+  expect(parts.filter((_, index) => isWithS3[index])).toEqual([
+    expect.stringMatching(/^part-s3-documents-/),
+  ])
 })
 
 it("finds the process that learns in place of the web app", async () => {
   // A program of its own, as the bot is one in the image.
   const contents = `
-    import { selfLearningStarter } from "./src/self-learning-process"
+    import { selfLearningStarter } from "../src/self-learning-process"
     const { ended } = selfLearningStarter(process.env)(JSON.parse(process.argv[2]))
     console.log(JSON.stringify(await ended))
   `
-  const stdin = { contents, resolveDir: ONE_FILE.absWorkingDir }
-  await build({ ...ONE_FILE, entryPoints: [], stdin, outfile })
+  const program = join(outdir, "program.ts")
+  await mkdir(outdir)
+  await writeFile(program, contents)
+  await build({ ...BUNDLE, entryPoints: { process: program }, outdir })
   const now = Date.UTC(2026, 11, 29, 5)
   const nothing = { usual: [], nightly: [], nights: [] }
   const order = JSON.stringify({ now, until: now + 60_000, ...nothing })
