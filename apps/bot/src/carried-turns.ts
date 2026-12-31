@@ -26,9 +26,10 @@ type Kept = Pick<Books, "rules" | "ledger" | "markets">
 
 /**
  * The memories that the next run starts with: how often a rule that buys in
- * turns has bought a market, and until when it pauses there. Each goes to the
- * strategies of the next run that trade the same rule, whatever their names.
- * A rule without turns counts what it finds held, so it starts over.
+ * turns has bought a market, and until when it pauses there. A strategy of the
+ * next run takes over from the one of its name when that had the same rule, and
+ * else from all that had it. A rule without turns counts what it finds held, so
+ * it starts over.
  *
  * @param last The run before. Null for the first one.
  * @param next The strategies of the run that starts.
@@ -40,23 +41,25 @@ export function carriedTurns(
 ): Record<string, RuleState> {
   if (last === null) return {}
   const before: readonly Leg[] = last.legs ?? [{ id: null, rule: last.rule }]
+  const inTurns = before.filter(({ rule }) => rule.every !== undefined)
   const carried: Record<string, RuleState> = {}
-  for (const [memory, state] of Object.entries(books.rules)) {
-    const market = tickerOfRuleKey(memory)
-    const leg = before.find(({ id }) => ruleKey(id, market) === memory)
-    if (leg?.rule.every === undefined) continue
-    const { entries, pausedUntil } = counted(books, last.id, leg, market, state)
-    const same = ruleHash(leg.rule)
-    for (const { id, rule } of next) {
-      if (ruleHash(rule) !== same) continue
-      const key = ruleKey(id, market)
-      const soFar = carried[key] ?? NEW_RULE_STATE
-      carried[key] = {
-        ...NEW_RULE_STATE,
-        entries: Math.max(soFar.entries, entries),
-        pausedUntil: Math.max(soFar.pausedUntil, pausedUntil),
+  for (const { id, rule } of next) {
+    const same = ruleHash(rule)
+    const alike = inTurns.filter((leg) => ruleHash(leg.rule) === same)
+    const named = alike.filter((leg) => leg.id === id)
+    for (const leg of named.length > 0 ? named : alike)
+      for (const [memory, state] of Object.entries(books.rules)) {
+        const market = tickerOfRuleKey(memory)
+        if (ruleKey(leg.id, market) !== memory) continue
+        const found = counted(books, last.id, leg, market, state)
+        const key = ruleKey(id, market)
+        const soFar = carried[key] ?? NEW_RULE_STATE
+        carried[key] = {
+          ...NEW_RULE_STATE,
+          entries: Math.max(soFar.entries, found.entries),
+          pausedUntil: Math.max(soFar.pausedUntil, found.pausedUntil),
+        }
       }
-    }
   }
   return carried
 }

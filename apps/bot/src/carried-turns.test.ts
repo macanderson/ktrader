@@ -88,6 +88,28 @@ describe("what a new run knows of the turns of the last one", () => {
     }
   )
 
+  it("keeps the memory of a strategy that stays apart from another one of the same rule", () => {
+    const rules = {
+      [ruleKey("a", SPEC.ticker)]: { ...NEW_RULE_STATE, entries: 1 },
+      [ruleKey("b", SPEC.ticker)]: NEW_RULE_STATE,
+    }
+    const set = (...ids: string[]) => ids.map((id) => ({ id, rule: BID }))
+    const last = {
+      id: "run1",
+      rule: BID,
+      legs: set("a", "b").map((leg) => ({ ...leg, markets: [] })),
+    } as unknown as Books["run"]
+    const carried = carriedTurns(
+      { rules, ledger: {}, markets: {} },
+      last,
+      set("a", "b", "c")
+    )
+    expect(carried[ruleKey("a", SPEC.ticker)]).toMatchObject({ entries: 1 })
+    expect(carried[ruleKey("b", SPEC.ticker)]).toMatchObject({ entries: 0 })
+    // A strategy under a new name takes over from those that had its rule.
+    expect(carried[ruleKey("c", SPEC.ticker)]).toMatchObject({ entries: 1 })
+  })
+
   it("counts no turn whose bid bought nothing", () => {
     const carried = carriedTurns(books(0), runOf(BID), [
       { id: null, rule: BID },
