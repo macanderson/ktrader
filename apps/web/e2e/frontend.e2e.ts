@@ -115,11 +115,16 @@ for (const [sample, paths] of SHOWN)
           ? words.replace(/[\d.,:%$¢+−-]+/g, "#")
           : words
       await expect(async () => {
-        const there = await openAt(own, BACKEND, path)
-        const here = await openAt(page, FRONTEND, path)
-        expect(here).not.toContain(NO_ANSWER)
-        expect(here.length).toBeGreaterThan(40)
-        expect(still(here)).toBe(still(there))
+        await openAt(own, BACKEND, path)
+        await openAt(page, FRONTEND, path)
+        // What was streamed in shows a moment after the page has loaded.
+        await expect(async () => {
+          const there = await wordsOf(own)
+          const here = await wordsOf(page)
+          expect(here).not.toContain(NO_ANSWER)
+          expect(here.length).toBeGreaterThan(40)
+          expect(still(here)).toBe(still(there))
+        }).toPass({ timeout: 5_000 })
       }).toPass({ timeout: 45_000 })
       if (sample !== null)
         await expect(seen(page.locator("[data-sample-note]"))).toBeVisible()
@@ -247,6 +252,8 @@ test("without its backend every page says so, and the menu stays", async ({
       .poll(() => wordsOf(page), { message: path })
       .toContain(NO_ANSWER)
   }
+  // The settings have no menu on a phone.
+  await openAt(page, addressOf(ALONE_PORT), "/bot")
   await expect(
     seen(page.getByRole("button", { name: "Account, account menu" })).first()
   ).toBeAttached()
