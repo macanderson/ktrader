@@ -181,6 +181,12 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
       })
     },
 
+    reachOf(clientId) {
+      const order = latest.get(clientId)
+      if (order) return order.status === "pending" ? "sent" : "answered"
+      return refused.has(clientId) ? "kept" : "sent"
+    },
+
     renew({ clientId }, expiresTs) {
       const order = latest.get(clientId)
       if (!order)

@@ -153,6 +153,44 @@ it("does not look for the save of an order before the order has left", async () 
   expect(times.momentsOf("r-A-1")).toEqual(told[0])
 })
 
+it("says nothing of an order that never left, and no answer of one that was written off", async () => {
+  const { told, times } = timing()
+  const listeners: ((order: Order) => void)[] = []
+  const reach = { "r-A-1": "kept", "r-A-2": "sent" } as const
+  const gateway: Parameters<OrderTimes["follow"]>[0] = {
+    place: (asked) => {
+      const order = { ...asked, status: "rejected" } as Order
+      for (const hear of listeners) hear(order)
+      return Promise.resolve(order)
+    },
+    reachOf: (clientId) => reach[clientId as keyof typeof reach],
+    onOrder: (hear) => {
+      listeners.push(hear)
+      return () => undefined
+    },
+    onFill: () => () => undefined,
+  }
+  times.follow(gateway)
+  await gateway.place(request)
+  expect(times.momentsOf("r-A-1")).toBeNull()
+  expect(told).toEqual([])
+  await gateway.place({ ...request, clientId: "r-A-2" })
+  expect(lineTimes(times.momentsOf("r-A-2"))).toEqual({ sentTs: 100 })
+  expect(told).toMatchObject([{ sentTs: 100, answeredTs: null }])
+})
+
+it("lets go of the saved books of orders that never get an answer", () => {
+  const { times } = timing()
+  for (let n = 0; n < 200; n += 1)
+    void times.time(
+      { ...request, clientId: `r-A-${n}` },
+      () => new Promise(() => undefined)
+    )
+  const { notes } = times as unknown as { notes: Map<string, unknown> }
+  expect(notes.size).toBe(50)
+  expect(times.momentsOf("r-A-0")).not.toBeNull()
+})
+
 it("takes the first word of the exchange, whichever way it comes", async () => {
   const { clock, told, times } = timing()
   const listeners: ((order: Order) => void)[] = []

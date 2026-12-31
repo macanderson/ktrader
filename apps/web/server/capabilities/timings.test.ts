@@ -17,6 +17,7 @@ import {
   testTools,
 } from "../testing/tools"
 
+import { readDelays } from "../../app/api/bot/delays"
 import { invoke } from "./invoke"
 import { signalTiming } from "./timings"
 
@@ -209,6 +210,38 @@ describe("bot_delays", () => {
       days: [...lately, day(1, 9_000)],
       readToTheFirstDay: true,
     })
+  })
+
+  it("counts days by the date, also on the days of 25 and of 23 hours", async () => {
+    const at = (iso: string): SignalLine => {
+      const sentTs = Date.parse(iso)
+      return {
+        ...{ kind: "order", ts: sentTs, signal: 1, clientId: `r1-${iso}` },
+        ...{ status: "filled", filledQty: 100, error: null },
+        times: { sentTs },
+      }
+    }
+    const daysAt = async (iso: string): Promise<unknown> => {
+      const paper = { ...tools, viewer: PAPER }
+      const read = await readDelays(paper, 2, Date.parse(iso))
+      return read.ok && read.value.days.map(({ day }) => day)
+    }
+    await leave([
+      ...["2026-10-31T16:00:00Z", "2026-11-01T16:00:00Z"].map(at),
+      ...["2027-03-13T17:00:00Z", "2027-03-14T17:00:00Z"].map(at),
+      at("2027-03-15T04:10:00Z"),
+    ])
+    // Half past midnight after the short day.
+    expect(await daysAt("2027-03-15T04:30:00Z")).toEqual([
+      "2027-03-15",
+      "2027-03-14",
+    ])
+    await leave(["2026-10-31T16:00:00Z", "2026-11-01T16:00:00Z"].map(at))
+    // Half past eleven at night on the long day.
+    expect(await daysAt("2026-11-02T04:30:00Z")).toEqual([
+      "2026-11-01",
+      "2026-10-31",
+    ])
   })
 
   it("has no day for a bot whose orders name no times", async () => {

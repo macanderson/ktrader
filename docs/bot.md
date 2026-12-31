@@ -828,7 +828,8 @@ books, so a restart goes on with them. The server's health file has them too
 a signal is over, has `times` (`OrderLineTimes`): the second of the index reading in the odds,
 when the bot heard it, when the order left and when the exchange first said something of it.
 `OrderTimes` (`apps/bot/src/order-times.ts`) takes them and nothing waits for it. What nobody can
-tell is left out: the index of a rule without odds, all of it for an order that never left or that
+tell is left out: the index of a rule without odds, the answer to an order that the exchange never
+spoke of, all of it for an order that the gateway turned down itself (`OrderGateway.reachOf`) or that
 was over only after a restart. `bot_delays` gives the middle and the slowest tenth of each day
 (`packages/core/src/records/order-delay.ts`), and `bot_history` the milliseconds of each order.
 `heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it

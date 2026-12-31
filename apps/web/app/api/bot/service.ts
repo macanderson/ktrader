@@ -381,7 +381,7 @@ async function readCheck(
 export async function readDeleted({
   openDb,
   viewer,
-}: BotTools): Promise<DeletedRun[]> {
+}: Pick<BotTools, "openDb" | "viewer">): Promise<DeletedRun[]> {
   try {
     const db = await openDb()
     return db ? await listDeletedRuns(db, viewer) : []

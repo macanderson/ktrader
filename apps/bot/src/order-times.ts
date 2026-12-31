@@ -10,7 +10,8 @@
  * - `sentTs`: the order was handed to the place to trade.
  * - `answeredTs`: the exchange had said something of the order, in its answer or on its stream.
  *
- * Every order has them in the live log (`order_times`). The trader puts those of a signal's
+ * An order that the gateway turned down itself has none of them (`OrderGateway.reachOf`): it
+ * would count as answered at once. Every other order has them in the live log (`order_times`). The trader puts those of a signal's
  * order into the signal log too, where `bot_delays` reads them by the day.
  *
  * Nothing here is waited for, and nothing here can hold an order up.
@@ -20,6 +21,7 @@ import type {
   Order,
   OrderGateway,
   OrderLineTimes,
+  OrderReach,
   OrderRequest,
 } from "@ktrader/core"
 import { confirmedTs } from "@ktrader/core/market"
@@ -65,11 +67,13 @@ const NO_INDEX: IndexMoments = { indexTs: null, indexHeardTs: null }
 const READINGS_KEPT_MS = 60_000
 /** Orders whose times are remembered: a bid can wait for minutes before it is over. */
 const ORDERS_KEPT = 1_000
+/** Orders whose saved books are held until the answer. A paper order whose run ends never gets one. */
+const NOTES_KEPT = 50
 
 /** Takes the oldest ones out of a map that is too large. */
-function keepNewest(map: Map<string, unknown>): void {
+function keepNewest(map: Map<string, unknown>, kept = ORDERS_KEPT): void {
   for (const key of map.keys()) {
-    if (map.size <= ORDERS_KEPT) return
+    if (map.size <= kept) return
     map.delete(key)
   }
 }
@@ -179,15 +183,28 @@ export class OrderTimes implements OrderClock {
   }
 
   /** Times every order that goes through this gateway from now on. For before anybody else listens to it. */
-  follow(gateway: Pick<OrderGateway, "place" | "onOrder" | "onFill">): void {
+  follow(
+    gateway: Pick<OrderGateway, "place" | "onOrder" | "onFill" | "reachOf">
+  ): void {
     const place = gateway.place.bind(gateway)
-    gateway.place = (request) => this.time(request, place)
+    const reachOf = (clientId: string): OrderReach =>
+      gateway.reachOf?.(clientId) ?? "answered"
+    gateway.place = (request) => this.time(request, place, reachOf)
     gateway.onOrder(({ clientId, status }) => {
-      if (status !== "pending" && status !== "unknown") this.hearOf(clientId)
+      if (status === "pending" || status === "unknown") return
+      const reach = reachOf(clientId)
+      if (reach === "kept") this.forget(clientId)
+      else if (reach === "answered") this.hearOf(clientId)
     })
     gateway.onFill(({ clientId }) => {
       this.hearOf(clientId)
     })
+  }
+
+  /** Of an order that never left there is nothing to say. */
+  private forget(clientId: string): void {
+    this.notes.delete(clientId)
+    this.moments.delete(clientId)
   }
 
   /** The stream can say what became of an order before its answer is here. */
@@ -196,14 +213,17 @@ export class OrderTimes implements OrderClock {
     if (moments?.answeredTs !== null) return
     const answeredTs = this.now()
     const note = this.notes.get(clientId)
-    if (note) note(answeredTs)
-    else this.moments.set(clientId, { ...moments, answeredTs })
+    if (note) {
+      note(answeredTs)
+      this.notes.delete(clientId)
+    } else this.moments.set(clientId, { ...moments, answeredTs })
   }
 
   /** Sends an order with `place`, and tells its times once it is answered. */
   time(
     request: OrderRequest,
-    place: (request: OrderRequest) => Promise<Order>
+    place: (request: OrderRequest) => Promise<Order>,
+    reachOf: (clientId: string) => OrderReach = () => "answered"
   ): Promise<Order> {
     const sentTs = this.now()
     const { saves } = this
@@ -232,6 +252,7 @@ export class OrderTimes implements OrderClock {
     })
     keepNewest(this.moments)
     this.notes.set(clientId, note)
+    keepNewest(this.notes, NOTES_KEPT)
     const answer = place(request)
     const tell = (answeredTs: number | null): void => {
       this.notes.delete(clientId)
@@ -239,7 +260,9 @@ export class OrderTimes implements OrderClock {
     }
     answer.then(
       ({ status }) => {
-        tell(status === "unknown" ? null : this.now())
+        const reach = reachOf(clientId)
+        if (reach === "kept") this.forget(clientId)
+        else tell(status === "unknown" || reach === "sent" ? null : this.now())
       },
       () => {
         tell(null)

@@ -465,6 +465,9 @@ export async function runBot(
           measure: clock.measure,
           ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
         }),
+      onIndex: (event) => {
+        orderTimes.hear(event, clock.now())
+      },
       inputs: {
         learned: {},
         events: [],

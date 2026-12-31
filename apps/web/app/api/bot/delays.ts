@@ -29,13 +29,17 @@ export interface Delays {
 
 /** The newest `days` days in New York, today included. */
 export async function readDelays(
-  tools: BotTools,
+  tools: Pick<BotTools, "openDb" | "store" | "viewer">,
   days: number,
   now: number
 ): Promise<Answer<Delays>> {
   const { store, viewer } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
-  const firstDay = newYorkDay(now - (days - 1) * DAY_MS)
+  // By the date and not by hours: a day in New York can have 23 or 25 of them.
+  const today = Date.parse(newYorkDay(now))
+  const firstDay = new Date(today - (days - 1) * DAY_MS)
+    .toISOString()
+    .slice(0, 10)
   try {
     const [status, deleted] = await Promise.all([
       readBotStatus(store, viewer),
