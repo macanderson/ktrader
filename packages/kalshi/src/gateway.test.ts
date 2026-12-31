@@ -1185,14 +1185,15 @@ describe("a lost answer", () => {
 
   it.each([
     ["another coin", "KXETH15M", 900_000],
-    // Not a series that is followed: its ticker alone says when it is over.
-    ["a series without a row", "KXDOGE15M", 900_000],
+    // Its ticker alone says when it is over.
+    ["a series that is not followed", "KXLTC15M", 900_000],
   ])(
     "is certain after the result of a contract of %s",
     async (_, series, length) => {
       const { gateway, exchange, clock, request, latest, halts } = await setUp()
       const closeTs = NOON + length
       const followed = upDownOf(series)
+      expect(followed === null).toBe(series === "KXLTC15M")
       const spec = followed
         ? windowSpec(NOON, {}, followed)
         : windowSpec(NOON, {
@@ -2024,6 +2025,21 @@ describe("without news from Kalshi", () => {
       expect(gateway.problem).toBeNull()
     })
     expect(await gateway.place(request())).toMatchObject({ error: null })
+  })
+
+  it("a slow answer does not make the lists look old", async () => {
+    const { gateway, exchange, clock } = await setUp()
+    const LIST = "GET /portfolio/orders"
+    const slow = exchange.hold(LIST, "answer")
+    const next = exchange.hold(LIST, "answer")
+    await slow.arrived
+    expect(gateway.problem).toBeNull()
+    clock.jump(6_000)
+    slow.release()
+    // The look-up with the slow answer is over by now, and what it found still stands.
+    await next.arrived
+    expect(gateway.problem).toBeNull()
+    next.release()
   })
 })
 
