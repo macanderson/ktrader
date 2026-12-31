@@ -1,0 +1,188 @@
+/** One turn: one `stella run`, from its start to its last line. `stream-json` is Stella's own form: one event a line. */
+import { spawn } from "node:child_process"
+
+import type { CodingEntry } from "@ktrader/agent/sessions"
+
+export interface TurnAsked {
+  /** `stella`, behind the words that make it another user. */
+  command: readonly string[]
+  cwd: string
+  env: NodeJS.ProcessEnv
+  model: string
+  /** Stella's settings for the effort. */
+  overlay: string | null
+  /** The conversation that goes on. Null for a new one. */
+  resume: string | null
+  /** Null lets a turn that was cut off go on where it stopped. */
+  prompt: string | null
+}
+
+export interface TurnHeard {
+  /** Once, when the model has answered for the first time: it has read the prompt. */
+  onRead(stella: string): void
+  onEntry(entry: CodingEntry): void
+  /** A message that was sent into the running turn has reached the model. */
+  onSteered(): void
+  onCost(usd: number): void
+}
+
+export interface TurnEnd {
+  ok: boolean
+  problem: string | null
+}
+
+export interface Turn {
+  /** Stella's name for the conversation, as soon as it is known. */
+  stella(): string | null
+  stop(): void
+  ended: Promise<TurnEnd>
+}
+
+/** How long Stella may take to put itself and its commands to an end. */
+const STOP_MS = 10_000
+/** The most that is shown of the input of a tool. */
+const MOST_OF_INPUT = 300
+/** Stella's words for a turn that had ended just before the machine stopped. */
+const NOTHING_LEFT = "nothing to continue"
+
+export type RunTurn = (asked: TurnAsked, heard: TurnHeard) => Turn
+
+export const runTurn: RunTurn = (asked, heard) => {
+  const [file = "stella", ...before] = asked.command
+  const child = spawn(
+    file,
+    [
+      ...before,
+      "run",
+      "--output-format",
+      "stream-json",
+      "--model",
+      asked.model,
+      ...(asked.overlay ? ["--config-overlay", asked.overlay] : []),
+      ...(asked.resume ? ["--resume", asked.resume] : []),
+      ...(asked.prompt === null ? [] : ["-"]),
+    ],
+    { cwd: asked.cwd, env: asked.env, stdio: ["pipe", "pipe", "pipe"] }
+  )
+  // It may end before it has read everything.
+  child.stdin.on("error", () => undefined)
+  child.stdin.end(asked.prompt ?? "")
+
+  let stella = asked.resume
+  let isRead = false
+  let end: TurnEnd | null = null
+  let complaint = ""
+  const hear = (line: string): void => {
+    const event = eventIn(line)
+    if (event === null) return
+    if (event.status === "error")
+      end = event.reason?.includes(NOTHING_LEFT)
+        ? { ok: true, problem: null }
+        : { ok: false, problem: event.reason ?? null }
+    if (event.type === "run_complete") end ??= { ok: true, problem: null }
+    if (event.type === "step_usage") {
+      heard.onCost(event.cost_usd ?? 0)
+      if (!isRead && stella !== null) {
+        isRead = true
+        heard.onRead(stella)
+      }
+    }
+    if (event.type === "steered" && event.cause === "user") heard.onSteered()
+    const entry = entryOf(event)
+    if (entry) heard.onEntry(entry)
+  }
+  eachLine(child.stdout, hear)
+  eachLine(child.stderr, (line) => {
+    const named = /^stella: session (ses-[\w-]+)$/.exec(line)?.[1]
+    if (named) stella = named
+    else if (line.trim() !== "") complaint = line.trim()
+  })
+
+  let killer: NodeJS.Timeout | null = null
+  return {
+    stella: () => stella,
+    stop() {
+      child.kill("SIGTERM")
+      killer ??= setTimeout(() => child.kill("SIGKILL"), STOP_MS)
+    },
+    ended: new Promise((resolve) => {
+      child.once("error", (error) => {
+        resolve({ ok: false, problem: `Stella did not start: ${error.message}` })
+      })
+      child.once("close", () => {
+        if (killer) clearTimeout(killer)
+        resolve(
+          end ?? {
+            ok: false,
+            problem: complaint || "Stella ended without a word.",
+          }
+        )
+      })
+    }),
+  }
+}
+
+interface Event {
+  type?: string
+  status?: string
+  reason?: string
+  text?: string
+  message?: string
+  cause?: string
+  cost_usd?: number
+  call?: { name: string; input: Record<string, unknown> }
+  phase?: { phase: string; instruction_preview?: string }
+  sub_agent_id?: string
+}
+
+function eventIn(line: string): Event | null {
+  try {
+    return JSON.parse(line) as Event
+  } catch {
+    return null
+  }
+}
+
+/** What of an event a reader wants to see. The work of a subagent is shown as one line. */
+function entryOf(event: Event): CodingEntry | null {
+  if (event.sub_agent_id) return null
+  const { type, text = "", message = "", call, phase } = event
+  if (type === "text" && text.trim() !== "")
+    return { kind: "said", text: text.trim() }
+  if (type === "error") return { kind: "problem", text: message }
+  if (type === "sub_agent" && phase?.phase === "started")
+    return {
+      kind: "did",
+      text: `subagent: ${phase.instruction_preview ?? ""}`,
+    }
+  if (type === "tool_start" && call && call.name !== "delegate")
+    return { kind: "did", text: `${call.name}: ${inputWords(call.input)}` }
+  return null
+}
+
+function inputWords(input: Record<string, unknown>): string {
+  const { command, path } = input
+  const words =
+    typeof command === "string"
+      ? command
+      : typeof path === "string"
+        ? path
+        : JSON.stringify(input)
+  return words.slice(0, MOST_OF_INPUT)
+}
+
+function eachLine(
+  from: NodeJS.ReadableStream,
+  hear: (line: string) => void
+): void {
+  let rest = ""
+  from.setEncoding("utf8")
+  from.on("data", (part: string) => {
+    const lines = (rest + part).split("\n")
+    rest = lines.pop() ?? ""
+    lines.forEach(hear)
+  })
+  from.on("end", () => {
+    if (rest !== "") hear(rest)
+  })
+}
