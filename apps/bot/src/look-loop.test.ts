@@ -36,6 +36,7 @@ function loopWith(nextTurn: (ts: number) => number | null = () => null) {
     looks,
     state,
     ended,
+    step,
     pass: async (ms: number): Promise<void> => {
       await settle()
       for (let i = 0; i < ms; i++) {
@@ -62,6 +63,20 @@ describe("the look loop", () => {
     // The net counts from there.
     await pass(LOOK_EVERY_MS)
     expect(looks).toEqual([0, 100, 350])
+  })
+
+  it("looks at once after an event also when the one before came together with the net", async () => {
+    const { loop, looks, step } = loopWith()
+    await settle()
+    step.runUntil(OPEN + LOOK_EVERY_MS - 1)
+    loop.wake()
+    // The timer of the net comes before what `wake` put off to the end of the moment.
+    step.runUntil(OPEN + LOOK_EVERY_MS)
+    await settle()
+    step.runUntil(OPEN + 300)
+    loop.wake()
+    await settle()
+    expect(looks).toEqual([0, 250, 300])
   })
 
   it("makes one look of a burst", async () => {
