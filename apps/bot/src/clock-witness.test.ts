@@ -51,7 +51,7 @@ describe("the first connection of a process", SLOW, () => {
 
   it("does not move the bot's time by an hour when its server alone has the wrong time", async () => {
     const { clock, offBy } = await setUp(0, 60 * MINUTE)
-    expect(clock.measure.ahead()).toBeNull()
+    expect(Math.abs(clock.measure.ahead() ?? Infinity)).toBeLessThan(1_000)
     expect(offBy()).toBeLessThan(1_000)
   })
 

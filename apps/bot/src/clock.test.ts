@@ -159,11 +159,102 @@ describe("the first measurement of a process", () => {
       await Promise.resolve()
       // Nothing better will come, so nobody waits for longer than asked.
       expect(isKnown).toBe(second >= 4)
+      // The connection hears that the computer's clock counts.
+      expect(clock.measure.ahead()).toBe(0)
     }
     // A second connection says otherwise, and from then on the first one is an odd one like any other.
     clock.measure.set(40)
     clock.measure.set(HOUR)
     expect(clock.now()).toBe(truth() + 40)
+  })
+
+  it.each([
+    { ms: -10_000, doubt: 10_000 },
+    { ms: -6_350, doubt: 1_500 },
+    { ms: 6_000, doubt: 5_000 },
+    // REST is less than five seconds from both, and nearer to the computer's clock.
+    { ms: -5_300, doubt: 0 },
+    { ms: 5_600, doubt: 90 },
+  ])(
+    "is never followed with $ms ms and a doubt of $doubt ms while REST is nearer to the computer's clock",
+    ({ ms, doubt }) => {
+      for (const isFirst of [true, false]) {
+        const test = setUp()
+        const { clock, pass, truth } = test
+        if (isFirst) answer(test, 0)
+        clock.measure.set(ms, doubt)
+        if (!isFirst) answer(test, 0)
+        for (let second = 0; second < 700; second++) {
+          expect(clock.now()).toBe(truth())
+          pass(1_000)
+          clock.measure.set(ms, doubt)
+        }
+      }
+    }
+  )
+
+  it.each([
+    { ms: -6_000, doubt: 3_000, truly: -9_000 },
+    { ms: -20_000, doubt: 40_000, truly: -60_000 },
+    { ms: 6_000, doubt: 3_000, truly: 9_000 },
+    { ms: 20_000, doubt: 40_000, truly: 60_000 },
+    // REST is less than five seconds from both, and nearer to the measurement.
+    { ms: -5_300, doubt: 0, truly: -5_300 },
+  ])(
+    "is followed at once with $ms ms and a doubt of $doubt ms when REST says $truly ms",
+    ({ ms, doubt, truly }) => {
+      const test = setUp()
+      answer(test, truly)
+      test.clock.measure.set(ms, doubt)
+      expect(test.clock.now()).toBe(NOON + ms)
+    }
+  )
+
+  it("is not followed as the wait of its messages gets shorter, until next to nothing is left of it", () => {
+    const test = setUp()
+    const { clock, pass, truth } = test
+    answer(test, 0)
+    for (let ms = -8_000; ms < -250; ms += 50) {
+      clock.measure.set(ms, 60)
+      expect(clock.now()).toBe(truth())
+      pass(100)
+    }
+    clock.measure.set(-200, 60)
+    expect(clock.measure.ahead()).toBe(-200)
+  })
+
+  it("gives way to one that is right on a computer whose clock is seconds off", () => {
+    const test = setUp()
+    answer(test, -3_000)
+    // This line waits for six seconds more, and the next one does not wait.
+    test.clock.measure.set(-9_000, 60)
+    expect(test.clock.measure.ahead()).toBe(0)
+    test.clock.measure.set(-3_000, 60)
+    expect(test.clock.measure.ahead()).toBe(-3_000)
+  })
+
+  it("keeps the time that REST has backed when somebody sets the computer's clock", () => {
+    const test = setUp()
+    const { clock, pass, set, truth, wall } = test
+    answer(test, 0)
+    clock.measure.set(-8_000)
+    set(HOUR)
+    for (let second = 0; second < 60; second++) {
+      pass(1_000)
+      clock.measure.set(-8_000)
+      expect(clock.now()).toBe(truth())
+      expect(clock.gapMs()).toBe(truth() - wall.now())
+    }
+  })
+
+  it("is followed after all when REST only backed the computer's clock with an old answer", () => {
+    const test = setUp()
+    const { clock, truth } = test
+    answer(test, 0)
+    clock.measure.set(MINUTE)
+    expect(clock.now()).toBe(truth())
+    answer(test, MINUTE)
+    expect(clock.now()).toBe(truth() + MINUTE)
   })
 
   it.each(["no answer", "an answer that agrees with neither clock"])(
@@ -219,7 +310,12 @@ describe("the bot's clock once Kalshi's time is known", () => {
   /** REST bears witness to what the first connection says. */
   const setUp = (offMs = 0): ReturnType<typeof unwitnessed> => {
     const test = unwitnessed(offMs)
-    test.clock.measure.witness(-Infinity, Infinity)
+    const { measure } = test.clock
+    const { set } = measure
+    measure.set = (ms, doubtMs) => {
+      measure.witness(ms - 400, ms + 700)
+      set(ms, doubtMs)
+    }
     return test
   }
 

@@ -81,7 +81,7 @@ export function timePassed(
 export interface KalshiClock extends Clock {
   /** For every connection that reads prices: see `ConnectionOptions.measure`. */
   measure: Required<ClockMeasure>
-  /** How far this clock is ahead of the computer's, below zero when it is behind. 0 until it was measured. */
+  /** How far this clock is ahead of the computer's, below zero when it is behind. 0 until the difference is known. */
   gapMs(): number
   /** Resolves once Kalshi's time is known, and after `ms` in any case, or as soon after that as a measurement that waits for a second witness is believed. */
   known(ms: number): Promise<void>
@@ -97,6 +97,12 @@ export function kalshiClock(
   let last = -Infinity
   /** How far Kalshi's clock is ahead of `base`. Null until it was measured. */
   let ahead: number | null = null
+  /**
+   * The same by the computer's clock, once REST has backed that against the first measurement.
+   * It counts until a measurement is believed. The connection has to hear of it: it is how a
+   * line whose messages have waited at Kalshi from the start learns that its prices are old.
+   */
+  let backed: number | null = null
   /** How much larger than that the difference may be. */
   let doubt = 0
   /** Since when somebody says something else, and nobody `ahead`. */
@@ -118,7 +124,8 @@ export function kalshiClock(
   }
 
   function now(): number {
-    const next = ahead === null ? computer.now() : base() + ahead
+    const gap = ahead ?? backed
+    const next = gap === null ? computer.now() : base() + gap
     last = last - next > STAND_MS ? next : Math.max(last, next)
     return last
   }
@@ -144,27 +151,33 @@ export function kalshiClock(
     return ts - unsaidSince >= (isBack ? UNSAID_BACK_MS : UNSAID_MS)
   }
 
-  /** Whether the second witness allows this difference between the clocks. Without one it allows none. */
-  const isWitnessed = (ms: number, doubtMs: number): boolean =>
-    witness !== null &&
-    ms <= witness.most + NEAR_MS &&
-    ms + doubtMs >= witness.least - NEAR_MS
+  /** How far a difference between `least` and `most` is from what the second witness says. */
+  const offWitness = (least: number, most: number): number =>
+    witness === null
+      ? Infinity
+      : Math.max(0, least - witness.most, witness.least - most)
 
   /**
-   * How long the first measurement still has to wait until the clock follows it. Never, when
-   * the second witness and the computer's clock both contradict it. A witness that agrees
-   * with neither settles nothing.
+   * How long the first measurement still has to wait until the clock follows it. Never, as
+   * long as the second witness is no further from the computer's clock than from it. A
+   * witness that agrees with neither settles nothing.
    */
   function waitOf({ ms, doubt, sinceTs }: NonNullable<typeof first>): number {
     const ts = base()
-    const own = computer.now() - ts
-    if (Math.abs(ms - own) <= NEAR_MS || isWitnessed(ms, doubt)) return 0
-    if (isWitnessed(own, 0)) return Infinity
+    const own = backed ?? computer.now() - ts
+    const isNear = Math.abs(ms - own) <= NEAR_MS
+    if (isNear && backed === null) return 0
+    // The doubt makes a difference larger. So a clock that is behind is further behind, never less.
+    const off = ms < 0 ? offWitness(ms - doubt, ms) : offWitness(ms, ms + doubt)
+    const ownOff = offWitness(own, own)
+    // Messages that no longer wait as long as at first are still late. So near alone is not enough any more.
+    if (isNear && off === ownOff) return isCredible(ms, own) ? 0 : Infinity
+    if (Math.min(off, ownOff) <= NEAR_MS) return off < ownOff ? 0 : Infinity
     return Math.max(0, sinceTs + ALONE_MS - ts)
   }
 
   function follow(ms: number, doubtMs: number): void {
-    first = witness = unsaidSince = null
+    first = witness = unsaidSince = backed = null
     ahead = Math.round(ms)
     doubt = doubtMs
     for (const go of waiting) go()
@@ -175,6 +188,8 @@ export function kalshiClock(
     if (ahead !== null || first === null) return 0
     const ms = waitOf(first)
     if (ms === 0) follow(first.ms, first.doubt)
+    else if (ms === Infinity) backed ??= Math.round(computer.now() - base())
+    else backed = null
     return ms
   }
 
@@ -183,7 +198,7 @@ export function kalshiClock(
     now,
     measure: {
       base,
-      ahead: () => ahead,
+      ahead: () => ahead ?? backed,
       set(ms, doubtMs = 0) {
         if (ahead === null) {
           first = { ms, doubt: doubtMs, sinceTs: first?.sinceTs ?? base() }
@@ -198,7 +213,10 @@ export function kalshiClock(
       },
       pings: { opened: 0, sent: 0, answered: 0, slowestMs: 0 },
     },
-    gapMs: () => (ahead === null ? 0 : base() + ahead - computer.now()),
+    gapMs: () => {
+      const gap = ahead ?? backed
+      return gap === null ? 0 : base() + gap - computer.now()
+    },
     known: (ms) =>
       ahead !== null
         ? Promise.resolve()
