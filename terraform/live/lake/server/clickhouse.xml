@@ -4,6 +4,15 @@
     <!-- This machine only: no port is open, and people come through Session Manager. -->
     <listen_host replace="replace">127.0.0.1</listen_host>
 
+    <!-- What the door (apps/lake/door) counts on. These are ClickHouse's own values today: written down, so
+         that a new version cannot change them unseen. -->
+    <access_control_improvements>
+        <users_without_row_policies_can_read_rows>true</users_without_row_policies_can_read_rows>
+        <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
+        <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
+        <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
+    </access_control_improvements>
+
     <!-- S3 with the machine's own role, and no key anywhere. An entry counts for addresses that begin
          with its `endpoint`, so write a bucket in this form in every table, view and question. -->
     <s3>

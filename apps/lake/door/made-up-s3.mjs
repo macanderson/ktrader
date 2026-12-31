@@ -1,5 +1,6 @@
 // A stand-in for S3 for tests of the lake: put, get (whole or a range), head and list, for any key. It
 // checks no signature. Files lie in `folder` under <bucket>/<key>. It answers on 127.0.0.1 only.
+import { createHash } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
@@ -11,7 +12,11 @@ import {
 import { createServer } from "node:http"
 import { dirname, join, relative, resolve, sep } from "node:path"
 
-const FACTS = { ETag: '"1"', "Last-Modified": "Tue, 01 Jan 2030 00:00:00 GMT" }
+// The tag comes from the bytes, as in S3: ClickHouse keeps what it knows of a file under its tag.
+const facts = (bytes) => ({
+  ETag: `"${createHash("md5").update(bytes).digest("hex")}"`,
+  "Last-Modified": "Tue, 01 Jan 2030 00:00:00 GMT",
+})
 
 const filesBelow = (folder) =>
   !existsSync(folder)
@@ -37,7 +42,7 @@ export async function madeUpS3(folder) {
       request.on("end", () => {
         mkdirSync(dirname(path), { recursive: true })
         writeFileSync(path, Buffer.concat(parts))
-        response.writeHead(200, FACTS).end()
+        response.writeHead(200, facts(Buffer.concat(parts))).end()
       })
       return
     }
@@ -45,12 +50,16 @@ export async function madeUpS3(folder) {
       const bucket = join(folder, url.pathname.split("/")[1])
       const prefix = url.searchParams.get("prefix") ?? ""
       const found = filesBelow(bucket)
-        .map((file) => [relative(bucket, file), statSync(file).size])
+        .map((file) => [
+          relative(bucket, file),
+          statSync(file).size,
+          facts(readFileSync(file)).ETag,
+        ])
         .filter(([key]) => key.startsWith(prefix))
         .sort(([a], [b]) => (a < b ? -1 : 1))
         .map(
-          ([key, size]) =>
-            `<Contents><Key>${key}</Key><LastModified>2030-01-01T00:00:00.000Z</LastModified><ETag>"1"</ETag><Size>${size}</Size></Contents>`
+          ([key, size, tag]) =>
+            `<Contents><Key>${key}</Key><LastModified>2030-01-01T00:00:00.000Z</LastModified><ETag>${tag}</ETag><Size>${size}</Size></Contents>`
         )
       response
         .writeHead(200, { "Content-Type": "application/xml" })
@@ -72,7 +81,7 @@ export async function madeUpS3(folder) {
       ? Math.min(Number(range[2]), whole.length - 1)
       : whole.length - 1
     response.writeHead(range ? 206 : 200, {
-      ...FACTS,
+      ...facts(whole),
       "Accept-Ranges": "bytes",
       "Content-Length": to - from + 1,
       ...(range && { "Content-Range": `bytes ${from}-${to}/${whole.length}` }),

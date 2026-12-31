@@ -8,11 +8,7 @@
 // The contract: `notes/platform/all-data/SPEC.md` of ktrader-data, "The door". Part 1 says it a second
 // time on purpose, so a change of the door that opens a table fails here until this file agrees.
 //
-// The door is the program that DOOR names, otherwise apply.mjs beside this file. It runs again whenever
-// a table or a setting changed, finds the tables in the server, and is given by its environment:
-//   CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD   the server and a login that may make logins
-//   AUTHOR_PASSWORD, JUDGE_PASSWORD, LOADER_PASSWORD       what the three logins get
-//   HOLD_DAYS                                              the hold. Missing: every held row stays shut
+// The door is the program that DOOR names, otherwise door.sh beside this file.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -28,7 +24,7 @@ import { madeUpS3 } from "./made-up-s3.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const clickhouse = process.env.CLICKHOUSE ?? "clickhouse"
-const door = process.env.DOOR ?? join(here, "apply.mjs")
+const door = process.env.DOOR ?? join(here, "door.sh")
 
 // 1 What the contract says ------------------------------------------------------------------------
 
@@ -82,7 +78,7 @@ const PASSWORDS = {
 }
 const DAY = 86_400_000
 const HOLD = 28
-let folder, server, s3, url, today
+let folder, server, s3, url, port, today
 
 const freePort = () =>
   new Promise((done) => {
@@ -139,10 +135,11 @@ async function makeTable(database, table, kind, mark) {
 
 async function applyDoor(hold) {
   const { HOLD_DAYS: _, ...env } = process.env
-  await promisify(execFile)(process.execPath, [door], {
+  return await promisify(execFile)(door, {
     env: {
       ...env,
-      CLICKHOUSE_URL: url,
+      CLICKHOUSE: clickhouse,
+      CLICKHOUSE_PORT: port,
       CLICKHOUSE_USER: "boss",
       CLICKHOUSE_PASSWORD: PASSWORDS.boss,
       AUTHOR_PASSWORD: PASSWORDS.author,
@@ -164,6 +161,7 @@ before(async () => {
   s3 = await madeUpS3(join(folder, "s3"))
   const [http, tcp] = [await freePort(), await freePort()]
   url = `http://127.0.0.1:${http}/`
+  port = String(tcp)
   // What the package's own config.xml has and matters here: the four switches of access.
   writeFileSync(
     join(folder, "config.xml"),
@@ -179,6 +177,7 @@ before(async () => {
         <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
       </access_control_improvements>
       <query_log><database>system</database><table>query_log</table></query_log>
+      <s3><lake><endpoint>${s3.address}/lake/</endpoint><access_key_id>k</access_key_id><secret_access_key>s</secret_access_key></lake></s3>
     </clickhouse>`
   )
   writeFileSync(
@@ -484,6 +483,68 @@ test("every read is logged with its login and its purpose, refused ones too, and
   )
 })
 
+test("the log is copied to the bucket, and a second copy holds the first one too", async () => {
+  // A stand-in for `aws s3 cp <options> <file> s3://<bucket>/<key>`.
+  const program = join(folder, "aws")
+  writeFileSync(
+    program,
+    `#!/bin/bash\n[[ $1 == s3 && $2 == cp ]] && curl -sSf --noproxy '*' -T "$4" "${s3.address}/\${5#s3://}"\n`,
+    { mode: 0o755 }
+  )
+  const copy = () =>
+    promisify(execFile)(join(here, "log.sh"), {
+      env: {
+        ...process.env,
+        CLICKHOUSE: clickhouse,
+        CLICKHOUSE_PORT: port,
+        CLICKHOUSE_USER: "loader",
+        CLICKHOUSE_PASSWORD: PASSWORDS.loader,
+        PATH: `${folder}:${process.env.PATH}`,
+        LAKE_BUCKET: "lake",
+      },
+    })
+  const copied = () =>
+    boss(
+      `SELECT purpose, count() FROM s3('${s3.address}/lake/log/reads/date=${new Date(today).toISOString().slice(0, 10)}/*.parquet', 'Parquet')
+       WHERE purpose LIKE 'a read to be copied%' GROUP BY purpose ORDER BY purpose FORMAT TSV`
+    )
+  const sql = "SELECT count() FROM lake.trades"
+  await ask("author", sql, "a read to be copied, 1")
+  await copy()
+  assert.equal(await copied(), "a read to be copied, 1\t1")
+  await ask("judge", sql, "a read to be copied, 2")
+  await copy()
+  assert.equal(
+    await copied(),
+    "a read to be copied, 1\t1\na read to be copied, 2\t1"
+  )
+})
+
+test("a kind of table that no policy is known to hold on stays shut, and the door says so", async () => {
+  await boss(
+    "CREATE TABLE lake.over_others AS lake.book_full_fast ENGINE = Merge('lake', '^book_full_fast$')"
+  )
+  const { stdout } = await applyDoor(HOLD)
+  assert.match(stdout, /lake\.over_others \(Merge\)/)
+  assert.match(stdout, /lake\.past_the_door \(View\)/)
+  for (const login of ["author", "judge"])
+    assert.equal(await marks(login, "lake.over_others"), "refused")
+  await boss("DROP TABLE lake.over_others")
+})
+
+test("a right that somebody added by hand is gone after the door ran", async () => {
+  await boss("GRANT SELECT ON lake_sealed.trades TO author")
+  await boss("GRANT READ ON S3 TO judge")
+  await applyDoor(HOLD)
+  assert.equal(await marks("author", "lake_sealed.trades"), "refused")
+  assert.equal(
+    await boss(
+      "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (access_type != 'SELECT' OR database != 'lake')"
+    ),
+    "0"
+  )
+})
+
 // Last: it changes the hold.
 test("the hold is as long as the setting says, and without a setting nothing held opens", async () => {
   await applyDoor(HOLD + 1)
@@ -493,7 +554,7 @@ test("the hold is as long as the setting says, and without a setting nothing hel
     open: 3,
     held: 2,
   })
-  await applyDoor(undefined).catch(() => {})
+  await assert.rejects(applyDoor(undefined), { code: 78 })
   for (const table of ["lake.book_full_fast", "lake.book_full_older"]) {
     const got = await marks("author", table)
     assert.ok(
