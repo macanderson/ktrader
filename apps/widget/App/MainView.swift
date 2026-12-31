@@ -29,21 +29,30 @@ struct SetupView: View {
         .font(.system(.footnote, design: .monospaced)).foregroundStyle(Color.ink)
         .textSelection(.enabled)
         .padding(12).background(Color.card, in: .rect(cornerRadius: 10))
-      PasteButton(payloadType: String.self) { codes in
-        guard let code = codes.first else { return }
-        Task { @MainActor in await model.setUp(with: code) }
-      }
-      .buttonBorderShape(.capsule).tint(Color(red: 0, green: 0.45, blue: 0.34))
-      .disabled(model.isBusy)
+      PasteCode(model: model)
       if model.isBusy { ProgressView() }
-      if let problem = model.setupProblem {
-        Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.warn)
-      }
       Text("The code only lets this app read. It cannot start, stop or change a bot.")
         .font(.footnote).foregroundStyle(Color.quiet)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: 420).padding(24)
+  }
+}
+
+/// The button that takes the setup code, and what was wrong with the code.
+struct PasteCode: View {
+  let model: Model
+
+  var body: some View {
+    PasteButton(payloadType: String.self) { codes in
+      guard let code = codes.first else { return }
+      Task { @MainActor in await model.setUp(with: code) }
+    }
+    .buttonBorderShape(.capsule).tint(Color(red: 0, green: 0.45, blue: 0.34))
+    .disabled(model.isBusy)
+    if let problem = model.setupProblem {
+      Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.warn)
+    }
   }
 }
 
@@ -59,6 +68,7 @@ struct BotsView: View {
       VStack(alignment: .leading, spacing: 14) {
         head
         if let problem = model.reading.problem { warning(problem.localizedDescription) }
+        if model.reading.problem == .refused { PasteCode(model: model) }
         if let summary = model.reading.summary {
           ForEach(summary.problems, id: \.self) { warning($0) }
           card { SideBlock(summary: summary, money: .real) }
