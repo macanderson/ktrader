@@ -98,7 +98,7 @@ import type { Order, OrderRequest, Position } from "../orders"
 import { growsFrom, stakeShares } from "../plan-legs"
 import type { PlanMarket } from "../plan-legs"
 import { applyFill, flatPosition, settlePosition } from "../risk/account"
-import { holdsToResult } from "../rule"
+import { leavesOnlyAtLine } from "../rule"
 import type { Rule } from "../rule"
 import { onYesScale } from "../rules/side"
 import { takeLimit } from "../rules/signal"
@@ -670,8 +670,9 @@ export function playSetAccount(input: SetAccountInput): {
       ts: number,
       later: BookLook | null = null
     ): void => {
-      // Nobody knows when a rule would have sold what it did not buy.
-      if (order === null || !holdsToResult(part.rule)) return
+      // Nobody knows when a rule would have sold what it did not buy. A stop line is the one way out
+      // that does not go by what was paid: the sale that the test made is the moment for any account.
+      if (order === null || !leavesOnlyAtLine(part.rule)) return
       const met = stepsOf().meets(order)
       if (met === null) return
       const { book, price, ticker } = order
@@ -755,6 +756,8 @@ export function playSetAccount(input: SetAccountInput): {
         takeIn(about, stepsOf(), ts)
         const books = on(order.ticker)
         const { book, price, postOnly, clientId, ticker } = order
+        // The sale at a stop line is the one order of a rule in turns that only sells. It is no turn and no signal.
+        const buysInTurns = inTurns && !order.reduceOnly
         const side = sideOf(order)
         const mine = contracts.reduce(
           (sum, { position, counted }) =>
@@ -772,14 +775,15 @@ export function playSetAccount(input: SetAccountInput): {
             held: books.position,
             out: [...ordersOn(books, place), ...entries],
             cash: cash + mine - (aside - books.aside),
-            inTurns,
+            inTurns: buysInTurns,
             fees,
           },
           { most, minTrade }
         )
         const { wanted, cut } = allowed
         // A rule that does not buy in turns opens a position or sells what it holds.
-        const answer = inTurns || wanted > 0 ? notes.answers[side] : undefined
+        const answer =
+          buysInTurns || wanted > 0 ? notes.answers[side] : undefined
         const ask = answer?.ask ?? null
         // What the bid of a turn left goes out later than the turn asked. By then others may have
         // taken from its look: the bot asks for all of it, and the exchange has only the rest.
@@ -798,7 +802,7 @@ export function playSetAccount(input: SetAccountInput): {
         const opens = Math.max(0, allowed.opens - (allowed.goes - goes))
         const send = (buys: Sent["buys"]): Qty => {
           // Its turn had the money after all, even where the bid was refused.
-          if (inTurns) notes.unbought.delete(signalOf(side, ts))
+          if (buysInTurns) notes.unbought.delete(signalOf(side, ts))
           const takers = later?.takers
           const one = { ts, book, price, postOnly, ask, takers }
           const sent = byDay.out(day, books.day, one)
@@ -823,13 +827,13 @@ export function playSetAccount(input: SetAccountInput): {
           )
         // It had the money and found nothing, which is in no count.
         if (goes === 0 && isShort) {
-          if (inTurns) notes.unbought.delete(signalOf(side, ts))
+          if (buysInTurns) notes.unbought.delete(signalOf(side, ts))
           return 0
         }
         const edge = answer?.edge ?? null
         if (wanted === 0) {
           if (goes === 0) return 0
-          return send(inTurns ? { qty: goes, edge, opens: null } : null)
+          return send(buysInTurns ? { qty: goes, edge, opens: null } : null)
         }
         if (goes > 0 && opens === 0) {
           // It opens nothing, but it goes out, so the measured edge counts it. The bot does the same.
