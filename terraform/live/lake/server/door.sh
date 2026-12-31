@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs the door of the lake (apps/lake/door) with this machine's settings, and copies the log of reads to
 # the bucket. After every start of ClickHouse, because an emptied disk has no logins left, and once an
-# hour. Any time by hand, after a new table or a new HOLD_DAYS: sudo systemctl start ktrader-lake-door
+# hour. By hand, after a new table or a new HOLD_DAYS: sudo systemctl restart ktrader-lake-door
+# (`start` would only wait for a run that is already going, and that one may have missed the table).
 set -euo pipefail
 set -a
 # shellcheck source=/dev/null

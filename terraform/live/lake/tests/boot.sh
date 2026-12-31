@@ -168,7 +168,7 @@ count() { # login, table: how many rows it is given
 rows() { # A held table with one old row and one of now, and the door again.
   ask "CREATE TABLE lake.quotes (recv_ns Int64) ENGINE = MergeTree ORDER BY recv_ns"
   ask "INSERT INTO lake.quotes SELECT toUnixTimestamp64Nano(now64(9)) - number * 10 * 86400 * 1000000000 FROM numbers(2)"
-  inside systemctl start ktrader-lake-door || fail "The door failed: $(inside journalctl --unit ktrader-lake-door --lines 10 --no-pager)"
+  inside systemctl restart ktrader-lake-door || fail "The door failed: $(inside journalctl --unit ktrader-lake-door --lines 10 --no-pager)"
 }
 door() {
   [[ $(count author lake.quotes) == 1 ]] || fail "author has to get the old row alone, and gets: $(count author lake.quotes)"
@@ -179,7 +179,7 @@ door() {
 rows
 door
 ! inside runuser -u ktrader-lake -- cat /etc/ktrader/login/judge 2>/dev/null || fail "The loader's user can read the password of judge."
-inside systemctl start ktrader-lake-door
+inside systemctl restart ktrader-lake-door
 said=$(inside journalctl --unit ktrader-lake-door --output cat --no-pager)
 grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log/reads/date=[0-9-]{10}/[0-9a-f-]{36}\.parquet$' <<<"$said" ||
   fail "The log of reads was not copied: $said"
@@ -187,11 +187,11 @@ grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log
 
 # Without a hold every held row is shut, and the sign of life stays out, so that somebody hears of it.
 inside sed -i 's/^HOLD_DAYS=.*/HOLD_DAYS=/' /etc/ktrader/lake.conf
-! inside systemctl start ktrader-lake-door 2>/dev/null || fail "The door took a missing HOLD_DAYS for a good one."
+! inside systemctl restart ktrader-lake-door 2>/dev/null || fail "The door took a missing HOLD_DAYS for a good one."
 [[ $(count author lake.quotes) == 0 ]] || fail "Without HOLD_DAYS author has to get no held row, and gets: $(count author lake.quotes)"
 ! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "The sign of life went out while the door had failed."
 inside sed -i 's/^HOLD_DAYS=.*/HOLD_DAYS=3/' /etc/ktrader/lake.conf
-inside systemctl start ktrader-lake-door
+inside systemctl restart ktrader-lake-door
 door
 
 # The loader is not started by the boot, and on a disk that was made anew it waits for a word.
@@ -235,7 +235,7 @@ inside systemctl start clickhouse-server
 answers
 [[ $(ask "EXISTS TABLE kept") == 0 ]] || fail "The disk was not empty after all."
 # The logins were gone with the disk, and the door makes them again at every start of ClickHouse.
-inside systemctl start ktrader-lake-door
+inside systemctl restart ktrader-lake-door
 inside runuser -u ktrader-lake -- lake health >/dev/null || fail "lake health is not ok on a disk that was made anew."
 rows
 door

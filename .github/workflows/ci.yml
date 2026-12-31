@@ -357,7 +357,7 @@ jobs:
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
