@@ -52,6 +52,7 @@ import type { BooksRequest } from "./books-days"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
 
+const SECOND = 1_000
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
@@ -924,6 +925,48 @@ describe("the cash of a bot with real money", () => {
     await writeBotStatus(store, REAL, status({ cash: 100 * DOLLAR }))
     await books()
     expect(await cash()).toMatchObject({ ts: now, booked: 100 * DOLLAR })
+  })
+
+  describe("whose status is always some seconds old", () => {
+    /** The bot writes one every 30 seconds. At each look the newest is 15 seconds old. */
+    const say = (cash: number) =>
+      writeBotStatus(
+        store,
+        REAL,
+        status({ cash, heartbeatTs: now - 15 * SECOND })
+      )
+    beforeEach(async () => {
+      await saveFills([])
+      now = AFTER
+    })
+
+    it("is no difference while the bot cannot know yet what Kalshi says", async () => {
+      await say(95 * DOLLAR)
+      let looks = 1
+      meanwhile = async () => {
+        looks += 1
+        // Money arrives right before the second look. The bot reads its cash only after the status that the third one finds.
+        if (looks === 2) exchange.floor.openSubaccount(SUBACCOUNT, 110 * DOLLAR)
+        await say((looks < 4 ? 100 : 110) * DOLLAR)
+      }
+      await books()
+      expect(looks).toBe(4)
+      const found = await cash()
+      expect(found).toMatchObject({
+        ...{ booked: 110 * DOLLAR, kalshi: 110 * DOLLAR },
+      })
+      expect(found?.offSince).toBeUndefined()
+    })
+
+    it("is one when the bot had the time and says another number all the same", async () => {
+      await say(95 * DOLLAR)
+      meanwhile = () => say(95 * DOLLAR)
+      await books()
+      expect(await cash()).toMatchObject({
+        ...{ booked: 95 * DOLLAR, kalshi: 100 * DOLLAR },
+        offSince: AFTER + 80 * SECOND,
+      })
+    })
   })
 
   describe("right after a result that Kalshi has not paid yet", () => {

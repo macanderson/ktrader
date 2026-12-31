@@ -50,7 +50,7 @@ const LOOK_AGAIN_MS = 40 * SECOND
 const LEAST_LOOKS = 3
 /** Enough for a payout to come, for the bot to read its cash after it, and for one more trade in between. */
 const MOST_LOOKS = 12
-/** Until the bot has read its cash once more after a payout may be late. */
+/** Until the bot has surely read its cash once more, after Kalshi's number changed or a payout may be late. */
 const READ_AGAIN_MS = MINUTE
 
 /** A bot whose cash has to be compared now. */
@@ -97,7 +97,9 @@ export async function compareRealCash(request: BooksRequest): Promise<void> {
  * does not trade, and for one about which nothing can be said: the next run tries again.
  *
  * What differs is looked at again, and only counts when at two looks in a row the bot held
- * nothing and Kalshi's number was the same, and no payout can be on its way. While the bot
+ * nothing and Kalshi's number was the same, the bot has written its status long enough after the
+ * first of them to know that number, and no payout can be on its way. A status is up to
+ * `BOT_SILENT_MS` old, so without that it could be from before the number changed. While the bot
  * holds something it may go by its own sum, so an order under way, a trade by hand or a
  * deposit makes a difference that is none. So does a result that is booked: Kalshi may take
  * `PAYOUT_MS` to pay it. A trade of another bot, or another share, moves Kalshi's number for
@@ -112,8 +114,8 @@ async function compareCash(
   due: readonly CashDue[]
 ): Promise<void> {
   const { store, clock, viewer, deadline, signal } = request
-  /** The last look at a bot, when it held nothing: what Kalshi said for it. */
-  const calm = new Map<string, Micros>()
+  /** The last look at a bot, when it held nothing: what Kalshi said for it, and since which look it has said that. */
+  const calm = new Map<string, { cash: Micros; sinceTs: number }>()
   let open = [...due]
   let known = await readBots(request, bots)
   for (let look = 1; look <= MOST_LOOKS; look++) {
@@ -166,9 +168,12 @@ async function compareCash(
       if (!isCashOff(found)) return keep(found)
       if (status.positions.length > 0 || status.openOrders.length > 0)
         return false
-      calm.set(bot.id, cash)
+      const isSame = last?.cash === cash
+      const sinceTs = isSame ? last.sinceTs : ts
+      calm.set(bot.id, { cash, sinceTs })
       return look >= LEAST_LOOKS &&
-        last === cash &&
+        isSame &&
+        status.heartbeatTs >= sinceTs + READ_AGAIN_MS &&
         ts - lastResultOf(saved) > PAYOUT_MS + READ_AGAIN_MS
         ? keep({ ...found, offSince: before?.offSince ?? ts })
         : false
